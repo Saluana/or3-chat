@@ -21,7 +21,7 @@ describe('useOpenRouterAuth', () => {
         sessionData.value = { session: null };
         vi.doMock('#imports', () => ({
             useRuntimeConfig: () => runtimeConfig,
-            useToast: () => ({ add: toastAdd }),
+            useToast: () => ({ add: toastAdd, remove: vi.fn() }),
         }));
         kvDelete.mockReset().mockResolvedValue(undefined);
         vi.doMock('~/db', () => ({ kv: { delete: kvDelete } }));
@@ -47,6 +47,87 @@ describe('useOpenRouterAuth', () => {
         expect(url.searchParams.get('code_challenge')).toBe(createHash('sha256').update(verifier).digest('base64url'));
         expect(url.searchParams.get('state')).toBe(attempt.state);
         expect(localStorage.getItem('openrouter_code_verifier')).toBeNull();
+    });
+
+    it.each([['a code', 'connected'], [null, 'cancelled']] as const)('connects through the browser in the Mac app when it brings back %s', async (code, outcome) => {
+        runtimeConfig.public.ssrAuthEnabled = false;
+        const assign = vi.fn();
+        const exchangeOpenRouterCode = vi.fn(async () => ({ ok: true, userKey: 'sk-or-v1-made-up', status: 200 }));
+        const persistUserApiKey = vi.fn(async () => {});
+        const openRouter = vi.fn(async (_attempt: { challenge: string; state: string }) => code);
+        vi.doMock('~/composables/agents/agentTransport', () => ({ agentClientKind: () => 'desktop' }));
+        vi.doMock('~/features/desktop/shell', () => ({ desktopBridge: () => ({ openRouter }) }));
+        vi.doMock('~/core/auth/openrouter-auth', () => ({ exchangeOpenRouterCode }));
+        vi.doMock('~/core/auth/useUserApiKey', () => ({ persistUserApiKey, disconnectOpenRouterConnection: vi.fn() }));
+        vi.stubGlobal('window', { location: { origin: 'tauri://localhost', assign } });
+        try {
+            const { useOpenRouterAuth } = await import('~/core/auth/useOpenrouter');
+            const auth = useOpenRouterAuth();
+            await auth.startLogin();
+            expect(auth.isLoggingIn.value).toBe(false);
+            expect(assign).not.toHaveBeenCalled();
+            if (outcome === 'cancelled') return void expect(exchangeOpenRouterCode).not.toHaveBeenCalled();
+            const { verifier } = (exchangeOpenRouterCode.mock.calls as unknown as [{ code: string; verifier: string }][])[0]![0];
+            // The shell gets the fingerprint, never the secret.
+            const { challenge, state } = openRouter.mock.calls[0]![0];
+            expect(challenge).toBe(createHash('sha256').update(verifier).digest('base64url'));
+            expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+            expect(state).toMatch(/^[a-f0-9]{32}$/);
+            expect(persistUserApiKey).toHaveBeenCalledWith('sk-or-v1-made-up');
+            expect(toastAdd).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'OpenRouter connected' }));
+        } finally {
+            for (const path of ['~/composables/agents/agentTransport', '~/features/desktop/shell', '~/core/auth/openrouter-auth']) vi.doUnmock(path);
+        }
+    });
+
+    it('says where connecting stands in the Mac app, where it can be started again or cancelled', async () => {
+        runtimeConfig.public.ssrAuthEnabled = false;
+        const answers: ((code: string | null) => void)[] = [];
+        const openRouter = vi.fn(() => new Promise<string | null>(done => { answers.push(done); }));
+        const server = vi.fn(async () => { answers.at(-1)!(null); });
+        const exchange = vi.fn(async () => ({ ok: false, status: 0, reason: 'network' }));
+        vi.doMock('~/composables/agents/agentTransport', () => ({ agentClientKind: () => 'desktop' }));
+        vi.doMock('~/features/desktop/shell', () => ({ desktopBridge: () => ({ openRouter, server }) }));
+        vi.doMock('~/core/auth/openrouter-auth', () => ({ exchangeOpenRouterCode: exchange }));
+        vi.doMock('~/core/auth/useUserApiKey', () => ({ persistUserApiKey: vi.fn(), disconnectOpenRouterConnection: vi.fn() }));
+        try {
+            const { useOpenRouterAuth } = await import('~/core/auth/useOpenrouter');
+            let shown = true;
+            const auth = useOpenRouterAuth({ shown: () => shown });
+            const first = auth.startLogin();
+            await vi.waitFor(() => expect(openRouter).toHaveBeenCalledTimes(1));
+            expect([auth.browserStep.value, auth.isLoggingIn.value]).toEqual(['waiting', false]);
+
+            // The shell ends the first when the second starts, and the first must not end the second's wait.
+            const second = auth.startLogin();
+            await vi.waitFor(() => expect(openRouter).toHaveBeenCalledTimes(2));
+            answers[0]!(null);
+            await first;
+            expect(auth.browserStep.value).toBe('waiting');
+            answers[1]!('a-code');
+            await second;
+            expect([auth.browserStep.value, auth.isLoggingIn.value]).toEqual(['failed', false]);
+
+            const third = auth.startLogin();
+            await vi.waitFor(() => expect(openRouter).toHaveBeenCalledTimes(3));
+            await auth.cancelLogin();
+            await third;
+            expect(server).toHaveBeenCalledWith({ action: 'cancel' });
+            expect(auth.browserStep.value).toBe('');
+
+            const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+            await auth.startLogin();
+            expect(auth.browserStep.value).toBe('offline');
+            expect(openRouter).toHaveBeenCalledTimes(3);
+            // Everything was on screen until now.
+            expect(toastAdd).not.toHaveBeenCalled();
+            shown = false;
+            await auth.startLogin();
+            expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: 'You’re offline' }));
+            online.mockRestore();
+        } finally {
+            for (const path of ['~/composables/agents/agentTransport', '~/features/desktop/shell', '~/core/auth/openrouter-auth']) vi.doUnmock(path);
+        }
     });
 
     it.each(['getter', 'write'] as const)(

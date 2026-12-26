@@ -18,9 +18,7 @@
                         <div class="mb-1.5 flex items-center justify-between gap-3 text-xs">
                             <span>Context usage</span><span class="text-(--md-on-surface-variant)">{{ usageLabel }}</span>
                         </div>
-                        <div role="meter" aria-label="Estimated context used" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="percent" :aria-valuetext="meterDescription" class="h-1.5 overflow-hidden rounded-full bg-(--md-surface-container)">
-                            <div class="h-full rounded-full transition-[width]" :class="percent >= 90 ? 'bg-error' : percent >= 70 ? 'bg-warning' : 'bg-(--md-primary)'" :style="{ width: `${percent}%` }" />
-                        </div>
+                        <ChatContextMeter label="Estimated context used" :percent="percent" :description="meterDescription" />
                     </div>
                     <div class="mt-3 flex items-center justify-between gap-3">
                         <label :for="switchId" class="text-[0.8125rem]">Summarize automatically</label>
@@ -85,6 +83,7 @@
 </template>
 
 <script setup lang="ts">
+import ChatContextMeter from './ChatContextMeter.vue';
 import { useIcon } from '~/composables/useIcon';
 import { computed, ref, shallowRef, watch, useId, nextTick } from 'vue';
 import { getDb, getWorkspaceGeneration } from '~/db/client';

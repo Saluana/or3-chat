@@ -61,7 +61,7 @@ const props = withDefaults(
         label: string;
         description?: string;
         icon: string;
-        accent?: 'chats' | 'docs' | 'projects';
+        accent?: 'chats' | 'docs' | 'projects' | 'agents';
         /** A slim row for the home page's link list. */
         compact?: boolean;
     }>(),
@@ -80,6 +80,8 @@ const accentClass = computed(() => `page-link-accent-${props.accent}`);
 
 const iconToneClass = computed(() => {
     switch (props.accent) {
+        case 'agents':
+            return 'bg-[color:var(--md-warning)]/10 text-[color:var(--md-warning)]';
         case 'docs':
             return 'bg-[color:var(--md-success)]/12 text-[color:var(--md-success)]';
         case 'projects':

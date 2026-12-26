@@ -4,6 +4,9 @@ import { getCurrentInstance, nextTick, ref } from 'vue';
 import ChatWelcomeCard from '../ChatWelcomeCard.vue';
 
 const startLogin = vi.fn();
+const cancelLogin = vi.fn();
+const browserStep = ref('');
+const isLoggingIn = ref(false);
 const persistUserApiKey = vi.fn();
 const toastAdd = vi.fn();
 const runtimeConfig = ref({
@@ -28,7 +31,9 @@ vi.mock('~/composables/useIcon', () => ({
 vi.mock('~/core/auth/useOpenrouter', () => ({
     useOpenRouterAuth: () => ({
         startLogin,
-        isLoggingIn: ref(false),
+        cancelLogin,
+        isLoggingIn,
+        browserStep,
     }),
 }));
 
@@ -56,6 +61,8 @@ const UInputStub = {
 describe('ChatWelcomeCard a11y', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        browserStep.value = '';
+        isLoggingIn.value = false;
         runtimeConfig.value = {
             public: {
                 branding: { appName: 'OR3' },
@@ -134,6 +141,38 @@ describe('ChatWelcomeCard a11y', () => {
         await wrapper.get('.welcome-card-connect').trigger('click');
         expect(startLogin).toHaveBeenCalledOnce();
         expect(persistUserApiKey).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
+    it('stays and says how connecting goes while the browser has it', async () => {
+        const wrapper = mountCard();
+        const connect = wrapper.get<HTMLButtonElement>('.welcome-card-connect');
+        const said = () => wrapper.get('#chat-welcome-description');
+
+        browserStep.value = 'waiting';
+        await nextTick();
+        expect(said().text()).toContain('Continue in your browser');
+        expect(said().attributes('role')).toBe('status');
+        expect(connect.text()).toBe('Open the browser again');
+        await connect.trigger('click');
+        expect(startLogin).toHaveBeenCalledOnce();
+        wrapper.vm.dismissFromBackdrop();
+        expect(wrapper.emitted('dismiss')).toBeUndefined();
+
+        cancelLogin.mockImplementationOnce(() => { browserStep.value = ''; });
+        await wrapper.get('[data-cancel-connect]').trigger('click');
+        await nextTick();
+        expect(connect.text()).toBe('Connect with OpenRouter');
+        expect(document.activeElement).toBe(connect.element);
+
+        browserStep.value = 'failed';
+        await nextTick();
+        expect(said().attributes('role')).toBe('alert');
+        expect(said().text()).toContain('wasn’t connected');
+        expect(connect.text()).toBe('Try again');
+        expect(connect.element.disabled).toBe(false);
+        expect(wrapper.find('[data-cancel-connect]').exists()).toBe(false);
+        expect(toastAdd).not.toHaveBeenCalled();
         wrapper.unmount();
     });
 

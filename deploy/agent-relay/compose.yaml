@@ -1,0 +1,67 @@
+# OR3's own relay for linked devices. See README.md. Nothing here is deployed automatically.
+name: or3-agent-relay
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging:
+    # journald is the only one of the two that can delete by age. The README caps it at 7 days.
+    driver: ${RELAY_LOG_DRIVER:-journald}
+    options:
+      tag: or3-agent-relay
+
+services:
+  relay:
+    <<: *hardening
+    image: n0computer/iroh-relay:v1.7.0@sha256:078355bb51c14833cdf023563767df6e76d72d08f19c47e983c27608b4f229c0
+    command: ["--config-path", "/etc/iroh-relay/relay.toml"]
+    environment:
+      IROH_RELAY_HTTP_BEARER_TOKEN: ${OR3_AGENT_RELAY_TOKEN:?Set OR3_AGENT_RELAY_TOKEN in .env}
+      RUST_LOG: ${RELAY_LOG:-warn}
+    volumes:
+      - ${RELAY_CONFIG:-./relay.toml}:/etc/iroh-relay/relay.toml:ro
+      - certs:/data
+    cap_add:
+      - NET_BIND_SERVICE
+    tmpfs:
+      - /tmp:size=16m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/generate_204"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # The only public door. It limits connections per address, which the relay can't, and keeps the
+  # relay's "may this ID in?" answers so a short OR3 outage doesn't disconnect linked devices.
+  gate:
+    <<: *hardening
+    image: nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    user: "101:101"
+    command:
+      - /bin/sh
+      - -c
+      - envsubst '$$OR3_URL' < /etc/or3/gate.conf.template > /tmp/nginx.conf && exec nginx -e stderr -c /tmp/nginx.conf -g 'daemon off;'
+    environment:
+      OR3_URL: ${OR3_URL:?Set OR3_URL in .env}
+    ports:
+      - "${RELAY_HTTP_BIND:-80}:8080"
+      - "${RELAY_HTTPS_BIND:-443}:8443"
+    volumes:
+      - ./gate.conf.template:/etc/or3/gate.conf.template:ro
+    tmpfs:
+      - /tmp:size=64m,uid=101,gid=101
+    depends_on:
+      relay:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  certs:

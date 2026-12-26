@@ -8,6 +8,7 @@
     >
         <div id="nav-top-section" class="px-1 py-2 flex flex-1 min-h-0 flex-col space-y-2">
             <div
+                ref="createAnchor"
                 class="new-chat-wrapper shrink-0 flex items-center justify-center w-full pr-0.5"
             >
                 <UPopover
@@ -32,15 +33,14 @@
                     <template #content>
                         <div
                             id="rail-create-menu"
-                            class="or3-action-menu flex flex-col gap-0.5 p-1.5 min-w-[200px]"
+                            class="or3-action-menu flex flex-col gap-0.5 p-1.5 min-w-[200px] max-w-[18rem]"
                         >
+                            <template v-for="item in createItems" :key="item.kind">
                             <button
-                                v-for="item in createItems"
                                 :id="`rail-create-${item.kind}`"
-                                :key="item.kind"
                                 type="button"
-                                class="rail-create-item flex items-center gap-3 w-full min-h-[44px] pl-1.5 pr-3 py-1 rounded-[var(--md-border-radius-small,var(--md-border-radius))] text-[14px] font-medium text-left text-[var(--md-on-surface)] hover:bg-[var(--md-surface-hover)] active:bg-[var(--md-surface-active)] transition-colors duration-[var(--app-motion-duration-fast,150ms)] ease-[var(--app-motion-easing-standard,ease)] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)]"
-                                :class="`page-link-accent-${item.accent}`"
+                                :aria-label="`New ${item.kind}`"
+                                :class="[CREATE_ITEM_CLASS, `page-link-accent-${item.accent}`]"
                                 @click="onCreate(item.kind)"
                             >
                                 <span
@@ -54,9 +54,17 @@
                                 </span>
                                 <span>{{ item.label }}</span>
                             </button>
+                            <AgentCreateItem
+                                v-if="item.kind === 'chat'"
+                                :item-props="createAgentProps"
+                                @select="onCreateAgent"
+                                @choose="chooseAgent"
+                            />
+                            </template>
                         </div>
                     </template>
                 </UPopover>
+                <AgentPicker v-model:open="agentsOpen" :reference="createAnchor" @select="onCreateAgent" />
             </div>
 
             <ClientOnly>
@@ -302,6 +310,10 @@ if (compactViewport) {
     }
 }
 
+import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
+import AgentCreateItem from '~/components/agents/AgentCreateItem.vue';
+import AgentPicker from '~/components/agents/AgentPicker.vue';
+const { error: agentError, connected: connectedAgents, newAgentThread } = useAgentNavigation();
 const iconPlus = useIcon('ui.plus');
 const iconNewChat = useIcon('sidebar.new_chat');
 const iconNewNote = useIcon('sidebar.new_note');
@@ -324,12 +336,19 @@ const DASHBOARD_RAIL_ID = 'dashboard';
 
 type CreateKind = 'chat' | 'document' | 'project';
 
+const CREATE_ITEM_CLASS =
+    'rail-create-item flex items-center gap-3 w-full min-h-[44px] pl-1.5 pr-3 py-1 rounded-[var(--md-border-radius-small,var(--md-border-radius))] text-[14px] font-medium text-left text-[var(--md-on-surface)] hover:bg-[var(--md-surface-hover)] active:bg-[var(--md-surface-active)] transition-colors duration-[var(--app-motion-duration-fast,150ms)] ease-[var(--app-motion-easing-standard,ease)] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)]';
+const createAgentProps = {
+    id: 'rail-create-agent',
+    class: `${CREATE_ITEM_CLASS} max-w-full page-link-accent-agents`,
+};
+
 const createOpen = ref(false);
 // Tones match the Chats/Documents/Projects page links in the expanded sidebar.
 const createItems = computed(() => [
     {
         kind: 'chat' as const,
-        label: 'New chat',
+        label: connectedAgents.value.length ? 'Chat' : 'New chat',
         icon: iconNewChat.value,
         accent: 'chats',
         tone: 'bg-[color:var(--md-primary)]/10 text-[color:var(--md-primary)]',
@@ -338,7 +357,7 @@ const createItems = computed(() => [
         ? [
               {
                   kind: 'document' as const,
-                  label: 'New document',
+                  label: connectedAgents.value.length ? 'Document' : 'New document',
                   icon: iconNewNote.value,
                   accent: 'docs',
                   tone: 'bg-[color:var(--md-success)]/12 text-[color:var(--md-success)]',
@@ -347,7 +366,7 @@ const createItems = computed(() => [
         : []),
     ...(!viewOnly.value ? [{
         kind: 'project' as const,
-        label: 'New project',
+        label: connectedAgents.value.length ? 'Project' : 'New project',
         icon: iconNewFolder.value,
         accent: 'projects',
         tone: 'bg-[color:var(--md-secondary)]/15 text-[color:var(--md-on-surface-variant)]',
@@ -359,6 +378,20 @@ function onCreate(kind: CreateKind) {
     if (kind === 'chat') emit('new-chat');
     else if (kind === 'document') emit('new-document');
     else emit('new-project');
+}
+
+const agentsOpen = ref(false);
+const createAnchor = ref<HTMLElement>();
+function chooseAgent() {
+    createOpen.value = false;
+    agentsOpen.value = true;
+}
+
+async function onCreateAgent(bindingId: string) {
+    createOpen.value = false;
+    await newAgentThread(bindingId);
+    // The Agents page explains what went wrong, but only in an open sidebar.
+    if (agentError.value) emit('expand-sidebar');
 }
 
 // The dashboard opens as a modal over the current page, so it takes the
@@ -459,6 +492,7 @@ const orderedPages = computed(() => {
         'sidebar-chats',
         'sidebar-docs',
         'sidebar-projects-home',
+        'sidebar-agents',
     ]);
     // Plugin pages live in the plugin library until pinned.
     const filtered = projectedPages.value.filter(

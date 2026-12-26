@@ -579,6 +579,11 @@ describe('ChatInputDropper', () => {
     });
 
     it('restores a saved version into the composer and preserves its current draft', async () => {
+        // This fixture expects a reasoning model even when the offline catalog
+        // is empty. Leave the actual effort selection and draft capture intact.
+        const reasoning = await import('~~/shared/openrouter/reasoning');
+        const support = vi.spyOn(reasoning, 'modelSupportsReasoning').mockReturnValue(true);
+        onTestFinished(() => support.mockRestore());
         const previous = process.client; process.client = true;
         const workspace = `draft-restore-choice-${crypto.randomUUID()}`;
         const db = setActiveWorkspaceDb(workspace); await db.open();
@@ -590,10 +595,15 @@ describe('ChatInputDropper', () => {
             global: { mocks: { $theme: createThemeMock() } } });
         try {
             await flushPromises();
-            const vm = wrapper.vm as unknown as { setText: (text: string) => void;
+            const vm = wrapper.vm as unknown as { setText: (text: string) => void; captureDraft: () => void;
                 $: { setupState: { restoreSavedVersion: (version: typeof row) => Promise<void> } } };
             vm.setText('live draft');
             await waitForSendEnabled(wrapper);
+            // The editor and reasoning setting load on their own time, and either one changes the draft.
+            await vi.waitFor(() => {
+                vm.captureDraft();
+                expect(drafts.read('here')).toMatchObject({ editorJson: { type: 'doc' }, composer: { reasoningEffort: 'medium' } });
+            });
             await vm.$.setupState.restoreSavedVersion(row);
             expect(drafts.read('here')?.text).toBe('previous version');
             expect((await drafts.listVersions()).map(version => version.draft?.text)).toContain('live draft');

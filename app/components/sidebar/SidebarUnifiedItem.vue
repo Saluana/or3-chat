@@ -10,12 +10,17 @@
                 !active,
         }"
     >
-        <button type="button" class="flex flex-1 min-w-0 -my-2.5 items-center gap-2.5 py-2.5 pr-7 sm:pr-0 text-left rounded-[var(--md-border-radius-small)] focus-visible:outline-2 focus-visible:outline-(--md-focus-ring)" :aria-label="`Open ${item.title || 'Untitled'}`"
+        <button type="button" class="flex flex-1 min-w-0 -my-2.5 items-center gap-2.5 py-2.5 pr-7 sm:pr-0 text-left rounded-[var(--md-border-radius-small)] focus-visible:outline-2 focus-visible:outline-(--md-focus-ring)"
+            :aria-label="item.type === 'agent' ? `Open ${item.title} with ${item.agentName}${item.online ? '' : ' (unavailable)'}` : `Open ${item.title || 'Untitled'}`"
+            :title="item.type === 'agent' ? `${item.agentName} · ${item.title}` : undefined"
             @auxclick.middle="openModified" :aria-current="active ? 'true' : undefined"
-            :aria-description="description || undefined"
+            :aria-description="item.type === 'agent' && item.unread ? 'New activity' : description || undefined"
             @click="openModified($event) || emit('select', item.id)">
         <!-- Icon -->
-        <slot name="icon"><UIcon
+        <span v-if="item.type === 'agent'" class="size-[18px] shrink-0">
+            <AgentAvatar :agent-key="item.agentKey" :avatar="item.avatar" :sleeping="!item.online" size="tab" />
+        </span>
+        <slot v-else name="icon"><UIcon
             :name="item.icon ?? (item.family?.kind === 'group-header' ? iconBranched : item.type === 'thread' ? iconChat : iconNote)"
             class="w-[18px] h-[18px] shrink-0 transition-colors sb-btn-icon"
             :class="{
@@ -41,11 +46,12 @@
         <slot name="subtitle" />
         </span>
 
-        <SidebarActivityMark v-if="status !== 'idle'"
+        <SidebarActivityMark v-if="item.type === 'agent' && item.unread" status="unread" description="New activity" class="transition-opacity sm:group-hover:opacity-0 sm:group-focus-within:opacity-0" />
+        <SidebarActivityMark v-else-if="status !== 'idle'"
             :active="active" :status="status" :description="description" class="transition-opacity sm:group-hover:opacity-0 sm:group-focus-within:opacity-0" />
         <!-- Time Label (desktop only - hide on hover, show action button instead) -->
         <span
-            v-else class="hidden sm:inline-block min-w-7 shrink-0 text-end text-[10px] opacity-40 font-medium transition-[opacity,color] group-hover:opacity-0! group-focus-within:opacity-0! sb-item-time"
+            v-else class="hidden sm:inline-block min-w-7 shrink-0 text-end text-[10px] opacity-40 font-medium transition-[opacity,color] sb-item-time group-hover:opacity-0! group-focus-within:opacity-0!"
             :class="
                 active
                     ? 'text-[color:var(--md-primary)] opacity-80! sb-item-time-active'
@@ -60,8 +66,9 @@
         <div
             class="sb-item-action-anchor absolute right-1 top-1/2 -translate-y-1/2 opacity-100 transition-[opacity,translate] sm:translate-x-1 sm:opacity-0 sm:group-hover:translate-x-0 sm:group-hover:opacity-100 sm:group-focus-within:translate-x-0 sm:group-focus-within:opacity-100"
         >
+            <AgentThreadMenu v-if="item.type === 'agent'" :thread-id="item.id" :title="item.chatTitle" />
             <UButton
-                v-if="!actionsMounted"
+                v-else-if="!actionsMounted"
                 v-bind="actionTriggerProps"
                 :aria-label="`Actions for ${item.title || 'Untitled'}`"
                 aria-haspopup="dialog"
@@ -105,6 +112,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
+import type { HomeHistoryItem } from '~/utils/sidebar/home-history';
+import AgentAvatar from '~/components/agents/AgentAvatar.vue';
+import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
+import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
 import { useSidebarActionMenu } from '~/composables/sidebar/useSidebarActionMenu';
@@ -115,7 +126,7 @@ import { vTitleMarquee } from '~/utils/title-marquee';
 import SidebarUnifiedItemActions from './SidebarUnifiedItemActions.vue';
 
 const props = defineProps<{
-    item: UnifiedSidebarItem;
+    item: HomeHistoryItem;
     // Activation skips the colour fade: opening a chat can block the next
     // frames, so a fade-in would not paint until the destination is ready.
     active: boolean;
@@ -156,9 +167,11 @@ const actionTriggerProps = computed(() => ({
 }));
 
 const workspaceResource = computed(() =>
-    props.item.type === 'thread'
-        ? { kind: 'chat' as const, threadId: props.item.id }
-        : { kind: 'document' as const, documentId: props.item.id }
+    props.item.type === 'agent'
+        ? { kind: 'app' as const, appId: AGENT_PANE, recordId: props.item.id }
+        : props.item.type === 'thread'
+            ? { kind: 'chat' as const, threadId: props.item.id }
+            : { kind: 'document' as const, documentId: props.item.id }
 );
 const {
     status, description, openModified,

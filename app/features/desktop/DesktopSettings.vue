@@ -1,0 +1,115 @@
+<script setup lang="ts">
+/** The Mac app's own settings. The shell keeps them. A switch moves with the press, and back if the shell says no. */
+import { computed, onMounted, ref, useId } from 'vue';
+import { useRouter } from 'vue-router';
+import type { DesktopSettings, DesktopSettingsChange } from '../../../packages/agent-link/src/contract';
+import { desktopBridge, screenRoute } from './shell';
+import { useServer } from './useServer';
+import '~/components/agents/agent-rows.css';
+
+const emit = defineEmits<{ forgotten: [] }>();
+const bridge = desktopBridge();
+const ids = useId();
+const settings = ref<DesktopSettings>();
+const error = ref('');
+const router = useRouter();
+const server = useServer();
+const { host, inUse, doing, problem } = server;
+async function forget() {
+    await server.forget();
+    if (!inUse.value) emit('forgotten');
+}
+const switchServer = () => router.push(screenRoute('server'));
+
+let asked = 0;
+async function apply(change?: DesktopSettingsChange) {
+    if (!bridge) return false;
+    error.value = '';
+    const mine = ++asked;
+    const before = settings.value;
+    if (before && change) settings.value = { ...before, ...change };
+    try {
+        const saved = await bridge.settings(change);
+        if (mine === asked) settings.value = saved;
+        return true;
+    } catch {
+        settings.value = change && await bridge.settings().catch(() => before);
+        error.value = change ? 'Couldn’t change that. Try again.' : 'Couldn’t read the settings.';
+        return false;
+    }
+}
+onMounted(() => void apply());
+
+const switches = computed(() => [
+    { key: 'startAtLogin' as const, label: 'Start OR3 when you log in' },
+    { key: 'keepAwake' as const, label: 'Stay awake while an agent works' },
+    {
+        key: 'automaticUpdates' as const, label: 'Update automatically',
+        hint: settings.value?.updateReady && `Version ${settings.value.updateReady} installs when you restart OR3.`,
+    },
+]);
+</script>
+
+<template>
+    <div class="desktop-settings">
+        <p v-if="error" role="alert" class="desktop-settings__error">
+            {{ error }}
+            <UButton v-if="!settings" color="neutral" variant="link" class="px-1" @click="apply()">Try again</UButton>
+        </p>
+        <template v-if="settings || !error">
+            <section class="desktop-settings__server" :aria-labelledby="`${ids}-server`" :aria-busy="doing !== ''">
+                <div class="desktop-settings__text">
+                    <span :id="`${ids}-server`" class="desktop-settings__label">{{ inUse ? host : 'No account' }}</span>
+                    <span class="desktop-settings__hint" role="status">{{ doing === 'signing-in' ? 'Finish signing in in your browser.' : '' }}</span>
+                    <span v-if="problem" role="alert" class="desktop-settings__error">{{ problem }}</span>
+                </div>
+                <div class="desktop-settings__actions">
+                    <UButton v-if="doing === 'signing-in'" color="neutral" variant="ghost" data-cancel-sign-in @click="server.cancel()">Cancel</UButton>
+                    <template v-else-if="inUse">
+                        <UButton color="neutral" variant="ghost" data-forget-server :disabled="doing !== ''" @click="forget">Remove</UButton>
+                        <UButton color="neutral" variant="outline" data-switch-server :disabled="doing !== ''" @click="switchServer">Switch server</UButton>
+                    </template>
+                    <template v-else>
+                        <UButton color="neutral" variant="ghost" data-switch-server :disabled="doing !== ''" @click="switchServer">Use your own server</UButton>
+                        <UButton color="primary" variant="soft" data-sign-in :loading="doing === 'checking'" :disabled="doing !== ''" @click="server.signIn()">Sign in</UButton>
+                    </template>
+                </div>
+            </section>
+            <ul class="desktop-settings__list">
+                <li v-for="item in switches" :key="item.key" class="agent-wide-row">
+                    <label class="desktop-settings__text" :for="`${ids}-${item.key}-switch`">
+                        <span :id="`${ids}-${item.key}`" class="desktop-settings__label">{{ item.label }}</span>
+                        <span v-if="item.hint" :id="`${ids}-${item.key}-hint`" class="desktop-settings__hint">{{ item.hint }}</span>
+                    </label>
+                    <!-- Its place is kept while the settings are read, so nothing moves. -->
+                    <USwitch :id="`${ids}-${item.key}-switch`" :class="{ invisible: !settings }" :data-setting="item.key" :aria-labelledby="`${ids}-${item.key}`"
+                        :aria-describedby="item.hint ? `${ids}-${item.key}-hint` : undefined" :model-value="settings?.[item.key] === true"
+                        @update:model-value="apply({ [item.key]: $event })" />
+                </li>
+            </ul>
+
+            <p class="desktop-settings__version">{{ settings ? `OR3 ${settings.appVersion}` : '\u00a0' }}</p>
+        </template>
+    </div>
+</template>
+
+<style scoped>
+.desktop-settings { display: flex; flex-direction: column; gap: 1.25rem; color: var(--md-on-surface); }
+.desktop-settings p { margin: 0; }
+.desktop-settings__server { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
+.desktop-settings__server .desktop-settings__label { overflow-wrap: anywhere; }
+.desktop-settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.desktop-settings__server .desktop-settings__text::after { content: none; }
+.desktop-settings__list { margin: 0; padding: 0; list-style: none; }
+.desktop-settings__list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; }
+/* On its own, so the row's round corners don't bend it. */
+.desktop-settings__list, .desktop-settings__list li { position: relative; }
+.desktop-settings__list::before, .desktop-settings__list li::before { content: ''; position: absolute; inset: auto 0 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.desktop-settings__list::before { inset: 0 0 auto; }
+.desktop-settings__text::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.desktop-settings__text { display: flex; flex-direction: column; min-width: 0; }
+.desktop-settings__label { font-size: 0.9375rem; font-weight: 500; }
+.desktop-settings__hint { font-size: 0.8125rem; line-height: 1.45; color: var(--md-on-surface-variant); }
+.desktop-settings__error { font-size: 0.8125rem; color: var(--md-error); }
+.desktop-settings__version { font-size: 0.75rem; color: var(--md-on-surface-variant); }
+</style>

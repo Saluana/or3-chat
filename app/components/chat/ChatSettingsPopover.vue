@@ -8,8 +8,13 @@
         ]"
         :data-theme-target="containerProps?.['data-theme-target']"
         :data-theme-matches="containerProps?.['data-theme-matches']"
-        :style="rootStyle"
+        :style="showAgentSettings ? undefined : rootStyle"
     >
+        <!-- Agent threads get their own view in the same popover or sheet. -->
+        <AgentChatSettingsView v-if="showAgentSettings" :thread-id="agentThread?.id ?? threadId"
+            :binding="agentBinding" :thread="agentThread" :sheet="sheet" @close="emit('close')"
+            @new-thread="emit('new-agent-thread', $event)" />
+        <template v-else>
         <header class="chat-settings-header">
             <button
                 v-if="subView"
@@ -552,6 +557,7 @@
         </div>
         </Transition>
         </div>
+        </template>
     </div>
 </template>
 
@@ -561,6 +567,8 @@ import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { isChatToolSelected } from '~/utils/chat/tool-registry';
 import { makeLeavingInert } from '~/utils/motion';
 import ChatMemorySettings from './ChatMemorySettings.vue';
+import AgentChatSettingsView from '~/components/agents/AgentChatSettingsView.vue';
+import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
 import { isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
 import { connectorStatusBadge, savedSignInsFirst } from '~/components/connectors/connector-status';
 import ConnectorKeyForm from '~/components/connectors/ConnectorKeyForm.vue';
@@ -632,6 +640,9 @@ const props = defineProps<{
     variantOptions?: readonly ModelOptionDescriptor[];
     /** Connector whose row should open and take focus. */
     focusConnector?: string | null;
+    /** Override the agent resolved from the trusted session. */
+    agentBinding?: import('~~/shared/agents/types').AgentBinding;
+    agentThread?: import('~~/shared/agents/types').AgentThread;
 }>();
 
 const emit = defineEmits<{
@@ -643,7 +654,12 @@ const emit = defineEmits<{
     (e: 'open-model-catalog'): void;
     (e: 'pending-prompt-selected', id: string): void;
     (e: 'prompt-selected', id: string): void;
+    (e: 'new-agent-thread', threadId: string): void;
 }>();
+
+const agentIsolation = useAgentThreadIsolation(() => props.threadId);
+const showAgentSettings = computed(() =>
+    Boolean(props.agentBinding || props.agentThread) || agentIsolation.isAgent.value);
 
 // Tool Registry
 const toolRegistry = useToolRegistry();
@@ -858,6 +874,19 @@ const rootStyle = computed(() => {
 });
 
 const openModelTouch = useTouchActivation(() => { void openLibraryPage('models'); });
+
+// Switching conversations never leaves another thread's picker open. A new
+// chat receiving its first id is the same conversation.
+watch(() => props.threadId, (next, previous) => {
+    if (!previous || next === previous) return;
+    libraryPage.value = null;
+    detailModelId.value = null;
+    toolsView.value = false;
+    activeCategory.value = null;
+    activeConnectorId.value = null;
+    lockedHeight.value = undefined;
+    memoryHeight.value = undefined;
+});
 
 async function openLibraryPage(page: LibraryPage) {
     const active = document.activeElement;

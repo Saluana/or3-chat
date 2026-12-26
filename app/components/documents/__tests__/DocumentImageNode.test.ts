@@ -10,7 +10,7 @@ vi.mock('~/db/files', () => ({ getFileBlob: (...args: unknown[]) => state.read(.
 vi.mock('~/db/client', () => ({ getDb: () => state.db, getWorkspaceGeneration: () => state.generation,
     subscribeActiveWorkspaceDb: (listener: () => void) => { state.listeners.add(listener); return () => state.listeners.delete(listener); } }));
 vi.mock('~/composables/auth/useSessionContext', () => ({ getCachedSessionContext: () => ({ user: { id: state.account?.value } }) }));
-vi.mock('@tiptap/vue-3', () => ({ NodeViewWrapper: defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.()); } }) }));
+vi.mock('@tiptap/vue-3', async (original) => ({ nodeViewProps: (await original<typeof import('@tiptap/vue-3')>()).nodeViewProps, NodeViewWrapper: defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.()); } }) }));
 
 function deferred() { let resolve!: (blob: Blob | undefined) => void; let reject!: (error: Error) => void;
     const promise = new Promise<Blob | undefined>((yes, no) => { resolve = yes; reject = no; });

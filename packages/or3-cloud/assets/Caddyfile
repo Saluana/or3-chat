@@ -19,10 +19,11 @@
 	header @hostDocument {
 		defer
 		X-Frame-Options "DENY"
-		# Nuxt needs same-origin scripts plus inline hydration styles/scripts. The
-		# browser exchanges OpenRouter PKCE authorization codes directly with the
-		# OpenRouter API, so that origin must remain available to connect-src.
-		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://openrouter.ai; media-src 'self' blob:; worker-src 'self' blob:; frame-src 'self'; upgrade-insecure-requests"
+		# The default for everything OR3 sent without a policy of its own. Its pages
+		# bring one (shared/security/content-policy.ts) that also names the relay
+		# linked devices use, and plugin frames bring stricter ones. Keep this the
+		# same as that file, without a relay.
+		?Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://openrouter.ai; media-src 'self' blob:; worker-src 'self' blob:; frame-src 'self'; upgrade-insecure-requests"
 	}
 
 	# Preserve the portable route's hash-authorized, opaque-origin sandbox CSP.
@@ -43,5 +44,8 @@
 	# Caddy recognizes text/event-stream and flushes it immediately. Keeping the
 	# default stream behavior also lets client disconnects cancel foreground
 	# provider requests instead of leaving a paid generation running.
-	reverse_proxy or3:3000
+	reverse_proxy or3:3000 {
+		# Asks OR3 to send its pages' content policy. Set here, so it replaces anything a visitor sent.
+		header_up X-OR3-Send-Content-Policy "1"
+	}
 }

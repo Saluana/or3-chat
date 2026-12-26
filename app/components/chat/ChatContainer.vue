@@ -13,10 +13,6 @@
         :aria-busy="paneRebinding || undefined"
     >
         <div v-if="paneRebinding" class="chat-rebinding-status or3-loading-delay" role="status">Loading…</div>
-        <!-- Virtualized messages (Req 3.1) -->
-        <!-- Or3Scroll is now the scroll container -->
-        <!-- Virtualized messages (Req 3.1) -->
-        <!-- Or3Scroll is now the scroll container -->
         <!-- The editor draws its draft backdrop itself. -->
         <WorkspaceChatHomeBackdrop
             v-if="emptyScreen && !workspaceHomeEditorOpen"
@@ -28,82 +24,60 @@
         <div v-if="viewActive && actionIconClasses.size" hidden aria-hidden="true">
             <UIcon v-for="{ key, name } in sharedMessageTheme.actionIconPreloads.value" :key="key" :name="name" />
         </div>
-        <Or3Scroll
+        <ChatTranscript
             v-if="!emptyScreen && mounted && (!messageRendererLoad || readyMessageRenderer || visibleSubmission)"
-            ref="scroller"
+            :viewport="viewport"
             :items="scrollItems"
             :item-key="messageKey"
-            :estimate-height="160"
-            :overscan="chatOverscan"
-            :tail-count="retainedImageRows"
-            :class="{ 'chat-stable-rows': retainedImageRows > 0 }"
-            :prefetch-overscan="2400"
             :content-key="scrollContentKey"
-            mutation-mode="append-prepend"
+            :tail-count="retainedImageRows"
             :maintain-bottom="!anyEditing"
-            :bottom-threshold="5"
             :padding-bottom="bottomPad"
-            :padding-top="28"
-            class="chat-message-list"
-            :data-scrolled="hasScrolledPastTop || undefined"
+            :input-height="effectiveInputHeight"
+            :entering="enteringMessageKeys"
+            :last-row="setLastRowElement"
             :aria-busy="historyLoading || undefined"
-            :style="scrollParentStyle"
-            @wheel.passive="historyNavigation = true"
-            @touchmove.passive="historyNavigation = true"
-            @pointerdown.self="historyNavigation = true"
-            @keydown="historyNavigation = true"
-            @focusin="historyNavigation = true"
-            @scroll="onScroll"
+            @arrival-end="onMessageArrivalEnd"
             @prefetchRange="onPrefetchRange"
             @reachTop="emit('reached-top')"
             @reachBottom="emit('reached-bottom')"
         >
-            <template #default="{ item, index }">
+            <template #default="{ item }">
                 <div
-                    :key="messageKey(item) || index"
-                    class="chat-message-row"
-                    :class="[CHAT_MESSAGE_ROW_CLASS, { 'or3-new-content': enteringMessageKeys.has(messageKey(item)) }]"
-                    :data-msg-id="item.id"
-                    :ref="index === scrollItems.length - 1 ? setLastRowElement : undefined"
-                    :data-stream-id="item.stream_id"
-                    @animationend.self="onMessageArrivalEnd($event, item)"
+                    v-if="messageRendererLoad && !readyMessageRenderer && item.id === visibleSubmission?.message.id"
+                    class="chat-message-container cm-user retro-message-user bg-primary text-(--md-on-primary) ml-auto w-fit min-w-[140px] max-w-full rounded-[var(--md-border-radius)] p-2 px-4 pb-5 first:mt-3 first:mb-6"
                 >
-                    <div
-                        v-if="messageRendererLoad && !readyMessageRenderer && item.id === visibleSubmission?.message.id"
-                        class="chat-message-container cm-user retro-message-user bg-primary text-(--md-on-primary) ml-auto w-fit min-w-[140px] max-w-full rounded-[var(--md-border-radius)] p-2 px-4 pb-5 first:mt-3 first:mb-6"
-                    >
-                        <ul v-if="visibleSubmission.attachmentNames.length" class="mb-3 text-sm">
-                            <li v-for="(name, i) in visibleSubmission.attachmentNames" :key="i">{{ name }}</li>
-                        </ul>
-                        <div class="cm-text-user whitespace-pre-wrap wrap-anywhere">
-                            <div class="line-clamp-6">{{ item.text }}</div>
-                        </div>
+                    <ul v-if="visibleSubmission.attachmentNames.length" class="mb-3 text-sm">
+                        <li v-for="(name, i) in visibleSubmission.attachmentNames" :key="i">{{ name }}</li>
+                    </ul>
+                    <div class="cm-text-user whitespace-pre-wrap wrap-anywhere">
+                        <div class="line-clamp-6">{{ item.text }}</div>
                     </div>
-                    <ChatMessageHost
-                        v-else
-                        :renderer="readyMessageRenderer ?? messageRenderer"
-                        :message="item"
-                        :thread-id="props.threadId"
-                        :can-retry="item.id === retryTargetId"
-                        :retry-disabled="busy"
-                        :revision-disabled="busy"
-                        :compaction-action="compactionActionFor(item)"
-                        :history-retrieval-available="
-                            historyRetrievalAvailable
-                        "
-                        @retry="onRetry"
-                        @select-answer-version="onSelectAnswerVersion"
-                        @continue="onContinue"
-                        @branch="onBranch"
-                        :on-view-compaction-source="onViewCompactionSource"
-                        :on-view-related-thread="onViewRelatedThread"
-                        @edited="onEdited"
-                        :on-begin-edit="onBeginEdit"
-                        :on-end-edit="onEndEdit"
-                    />
                 </div>
+                <ChatMessageHost
+                    v-else
+                    :renderer="readyMessageRenderer ?? messageRenderer"
+                    :message="item"
+                    :thread-id="props.threadId"
+                    :can-retry="item.id === retryTargetId"
+                    :retry-disabled="busy"
+                    :revision-disabled="busy"
+                    :compaction-action="compactionActionFor(item)"
+                    :history-retrieval-available="
+                        historyRetrievalAvailable
+                    "
+                    @retry="onRetry"
+                    @select-answer-version="onSelectAnswerVersion"
+                    @continue="onContinue"
+                    @branch="onBranch"
+                    :on-view-compaction-source="onViewCompactionSource"
+                    :on-view-related-thread="onViewRelatedThread"
+                    @edited="onEdited"
+                    :on-begin-edit="onBeginEdit"
+                    :on-end-edit="onEndEdit"
+                />
             </template>
-        </Or3Scroll>
+        </ChatTranscript>
         <!-- Bottom-anchored like the real list, so messages replace the
              placeholder in place instead of dropping in from the top. -->
         <div
@@ -213,26 +187,11 @@
                     'relative',
                 ]"
             >
-                <Transition name="or3-fade">
-                <div v-show="scrollToBottomVisible"
-                    class="absolute bottom-full left-0 right-0 mb-2 flex justify-center pointer-events-none"
-                    :inert="!scrollToBottomVisible"
-                >
-                    <!-- The distance fade lives on an inner layer so it cannot
-                         override the wrapper's enter fade. -->
-                    <div
-                        class="chat-scroll-to-bottom-backdrop transition-opacity duration-200"
-                        :style="{ opacity: scrollToBottomOpacity }"
-                    >
-                        <UButton
-                            v-bind="scrollToBottomButtonProps"
-                            @click="scrollToBottom"
-                            class="chat-scroll-to-bottom"
-                            :class="{ 'pointer-events-auto': scrollToBottomVisible }"
-                        />
-                    </div>
-                </div>
-                </Transition>
+                <ChatScrollToBottom
+                    :distance="jumpDistance"
+                    :gap="bottomPad - effectiveInputHeight"
+                    @jump="scroller?.scrollToBottom?.($event)"
+                />
                 <Transition name="or3-reveal">
                 <div
                     v-if="retryPending && !loading"
@@ -279,7 +238,6 @@ import { useObservedElementSize } from '~/composables/ui/useObservedElementSize'
 import MobilePaneNavigation from './MobilePaneNavigation.vue';
 import { mobileChatNavigationKey } from './mobile-navigation';
 import { presentError } from '~~/shared/errors';
-import { disclosureMotionDuration } from '~/utils/motion';
 import { delegatedChatController } from '~/utils/chat/delegated-chat-runtime';
 import { provideToolCardFrameBudget } from '~/composables/chat/tool-card-frame-budget';
 import {
@@ -304,9 +262,7 @@ import {
     type CSSProperties,
     type Component,
     type ComponentPublicInstance,
-    onActivated,
     onBeforeUnmount,
-    onDeactivated,
     onMounted,
     nextTick,
     inject,
@@ -325,7 +281,10 @@ import type {
     ChatRequestState,
     SendResult,
 } from '~/utils/chat/types';
-import { Or3Scroll, type Or3ScrollPrefetchRange } from 'or3-scroll';
+import { useTranscriptMarkdown } from './useTranscriptMarkdown';
+import ChatTranscript from './ChatTranscript.vue';
+import { useChatViewport, useMessageArrival } from './useChatViewport';
+import { type Or3ScrollPrefetchRange } from 'or3-scroll';
 import { getComposerShell } from '~/theme/_shared/composer-shell';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import type { ChatInputSendPayload } from './chat-input/send-payload';
@@ -343,12 +302,10 @@ import { appendHomePrompt, focusPaneInput } from '~/composables/chat/useChatInpu
 import { useNuxtApp } from '#app';
 import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
-import 'or3-scroll/style.css';
-import { useEventListener, useMediaQuery, useTimeoutFn } from '@vueuse/core';
+import { useTimeoutFn } from '@vueuse/core';
 import { isMobile } from '~/state/global';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
-import { useThemeOverrides } from '~/composables/useThemeResolver';
-import { useIcon } from '~/composables/useIcon';
+import ChatScrollToBottom from './ChatScrollToBottom.vue';
 import { useToast, useHooks, useChat, useRuntimeConfig, useRoute, useState } from '#imports';
 import { getMaxMessageFileHashes } from '~/db/files-util';
 import { newId } from '~/db/util';
@@ -377,7 +334,11 @@ import {
 } from '~/core/auth/useUserApiKey';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import ChatWelcomeCard from '~/components/chat/ChatWelcomeCard.vue';
-import { CHAT_MESSAGE_ROW_CLASS } from '~/components/chat/message-layout';
+import { agentChatOpening } from '~/composables/agents/agentOpening';
+import {
+    chatBottomPadding,
+    DEFAULT_INPUT_HEIGHT, inputWrapperClass, innerInputContainerClass,
+} from '~/components/chat/message-layout';
 import { guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
 import { mediaKindForTool } from '~~/shared/or-media/registry';
 import { warmImageSizes } from '~/utils/or-media/image-sizes';
@@ -392,7 +353,6 @@ import type {
 import type { UiChatMessage } from '~/utils/chat/uiMessages';
 import type { UiWorkflowState } from '~/utils/chat/workflow-types';
 import type {
-    WorkspaceTabScrollState,
     WorkspaceTabStatus,
 } from '~/core/workspace-tabs/types';
 // Removed onMounted/watchEffect (unused)
@@ -409,9 +369,6 @@ const mobileNav = inject(mobileChatNavigationKey, null);
 const navigationBar = ref<InstanceType<typeof MobilePaneNavigation> | null>(null);
 const { height: navigationHeight } = useObservedElementSize(navigationBar, undefined, 'border-box');
 const emittedInputHeight = ref<number | null>(null);
-// CLS fix: use a stable default height that matches typical input to prevent shift during initial render
-// Conservative estimate for chat input (single line + padding + controls)
-const DEFAULT_INPUT_HEIGHT = 140;
 // Rely on emitted height; fallback to stable default when unavailable
 const effectiveInputHeight = computed(
     () => (emittedInputHeight.value ?? DEFAULT_INPUT_HEIGHT) + (navigationBar.value ? navigationHeight.value : 0)
@@ -423,11 +380,7 @@ const effectiveInputHeight = computed(
 // Freeze the padding while detached and apply the latest measurement on return.
 const bottomPad = computed<number>((previous) => {
     if (!viewActive.value && previous !== undefined) return previous;
-    const input = effectiveInputHeight.value;
-    if (!isMobile.value) return Math.round(input + 84);
-    const available = containerHeight.value - input;
-    const gap = containerHeight.value ? Math.min(108, Math.max(32, available - 120)) : 108;
-    return Math.round(input + gap);
+    return chatBottomPadding(effectiveInputHeight.value, containerHeight.value, isMobile.value);
 });
 
 // Use typed CSSProperties for template binding
@@ -436,20 +389,11 @@ const scrollParentStyle = computed<CSSProperties>(() => ({
     '--composer-height': `${effectiveInputHeight.value}px`,
 }));
 
-// Mobile fixed wrapper classes/styles
-// Use CSS breakpoints (not JS isMobile) so SSR HTML matches the first client
-// render. ChatContainer is async-hydrated after useResponsiveState may already
-// have flipped global isMobile, which previously caused hydration class mismatches.
-// Breakpoint matches useResponsiveState and Tailwind's md boundary.
-const inputWrapperClass =
-    'pointer-events-none absolute inset-x-0 bottom-0 z-10 max-md:z-40';
 const inputWrapperStyle = computed<CSSProperties>(() => ({
     minHeight: `${DEFAULT_INPUT_HEIGHT}px`, // Reserve space to prevent CLS
     // Prevent child content from changing wrapper height during hydration
     contain: 'layout' as const,
 }));
-const innerInputContainerClass =
-    'pointer-events-none flex justify-center md:pr-[11px] px-1 pb-2 max-md:pb-[calc(env(safe-area-inset-bottom)+6px)]';
 function onInputResize(e: { height: number }) {
     // Detached or temporarily hidden composers can report zero during layout.
     if (e?.height > 0) emittedInputHeight.value = e.height;
@@ -542,6 +486,7 @@ const showWelcomeCard = computed(
         welcomeContextReady.value &&
         welcomeReadyGeneration === delegatedWorkspaceGeneration.value &&
         !dashboardModalOpen.value &&
+        !agentChatOpening.value &&
         (welcomePreviewRequested.value
             ? !welcomePreviewDismissed.value
             : !welcomeDismissed.value &&
@@ -987,36 +932,12 @@ const stableMessageIdentities = computed(() => {
     return identities;
 });
 const allMessages = shallowRef<UiChatMessage[]>([]);
-const enteringMessageKeys = shallowRef<ReadonlySet<string>>(new Set());
-let messageEntryTimer: ReturnType<typeof setTimeout> | undefined;
-
-function animateMessages(keys: string[]) {
-    if (!keys.length) return;
-    const duration = disclosureMotionDuration();
-    if (!duration) return;
-    clearTimeout(messageEntryTimer);
-    enteringMessageKeys.value = new Set([...enteringMessageKeys.value, ...keys]);
-    // The first turn may have to mount the virtual scroller before it paints.
-    messageEntryTimer = setTimeout(() => {
-        enteringMessageKeys.value = new Set();
-    }, duration + 1_000);
-}
-
-function onMessageArrivalEnd(event: AnimationEvent, message: UiChatMessage) {
-    if (event.animationName !== 'or3-content-enter') return;
-    const key = messageKey(message);
-    if (!enteringMessageKeys.value.has(key)) return;
-    const remaining = new Set(enteringMessageKeys.value);
-    remaining.delete(key);
-    enteringMessageKeys.value = remaining;
-}
-
+const { enteringMessageKeys, animateMessages, resetArrival, onMessageArrivalEnd } = useMessageArrival();
 watch([currentThreadId, allMessages], ([threadId, rows], [previousThread, previous]) => {
     // The first send binds the draft pane to its newly created thread. Its
     // submitted row keeps entering; only a real conversation change resets.
     if (threadId !== previousThread && (previousThread || !inputLoading.value)) {
-        clearTimeout(messageEntryTimer);
-        enteringMessageKeys.value = new Set();
+        resetArrival();
         return;
     }
     const oldTail = previous.at(-1);
@@ -1025,7 +946,6 @@ watch([currentThreadId, allMessages], ([threadId, rows], [previousThread, previo
     if (!oldTail && !inputLoading.value && !streamingActive.value) return;
     animateMessages(rows.slice(anchor + 1).map(messageKey));
 });
-onBeforeUnmount(() => clearTimeout(messageEntryTimer));
 const retryTargetId = computed(() => {
     const rows = allMessages.value;
     const latest = rows.findLastIndex(row => row.role === 'user');
@@ -1178,10 +1098,11 @@ watch(
     { immediate: true }
 );
 
-// Mount extra pixels above and below the viewport for fast touch flings
-// so image-heavy rows have more time to render before they come into view.
-const finePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
-const chatOverscan = computed(() => finePointer.value ? 700 : 1200);
+const viewport = useChatViewport(props, scrollContentKey, viewActive, () => Boolean(themeEmptyAppearance.value || activeWorkspaceHome.value));
+const {
+    finePointer, historyNavigation, jumpDistance, scroller, cancelScrollRestore,
+    containerProps, inputWrapperProps, innerInputContainerProps, captureViewState, restoreViewState, revealRestoringScroll,
+} = viewport;
 
 // A short thread fits the initial estimated window, but measuring tall images
 // can evict the very rows we just loaded. Keep their DOM nodes through a fling.
@@ -1217,8 +1138,7 @@ function onPrefetchRange(range: Or3ScrollPrefetchRange) {
     mediaPrefetch.updateRange(allMessages.value, range);
     void warmImageSizes(allMessages.value, range);
     if (paneRebinding.value) return;
-    markdownPrefetchRange = range;
-    scheduleMarkdownPrefetch();
+    prefetchRange(range);
 }
 
 watch(
@@ -1228,28 +1148,6 @@ watch(
 
 onBeforeUnmount(() => mediaPrefetch.dispose());
 
-// Scroll handling centralized in VirtualMessageList
-// Ref is now the VirtualMessageList component instance, not a raw element
-type ScrollViewState = {
-    version: 1;
-    contentKey?: string | number;
-    mode: 'bottom' | 'anchor';
-    anchors?: Array<{
-        key: string | number;
-        withinItem: number;
-        index: number;
-    }>;
-    scrollTop: number;
-};
-
-type ScrollApi = {
-    scrollToBottom?: (opts?: { smooth?: boolean }) => void;
-    scrollToItemKey?: (key: string, opts?: { align?: 'start' | 'center' | 'end'; smooth?: boolean }) => void;
-    captureScrollState?: () => ScrollViewState;
-    restoreScrollState?: (state?: ScrollViewState) => Promise<void>;
-    refreshMeasurements?: () => void;
-};
-const scroller = ref<ScrollApi | null>(null);
 type MessageScrollTarget = { threadId: string; messageId: string; generation: number };
 const compactionNavigation = shallowRef<MessageScrollTarget & { origin: string | undefined; tabId: string | undefined }>();
 function onViewRelatedThread(message: UiChatMessage, target: { threadId: string; originThreadId: string; anchorMessageId: string; generation: number }) {
@@ -1316,156 +1214,6 @@ function onEndEdit(id: string) {
         editingIds.value = next;
     }
 }
-// Scroll state from VirtualMessageList (Task 5.1.2)
-const atBottom = ref(true);
-// Initial row measurement and anchoring can emit scroll events. Offer the
-// shortcut once the reader navigates the list or returns to a saved position.
-const historyNavigation = ref(false);
-const distanceFromBottom = ref(0);
-const isScrollable = ref(false);
-const hasScrolledPastTop = ref(false);
-let lastScrollTop = 0;
-let lastScrollActivityAt = 0;
-const iconScrollToBottom = useIcon('chat.scrollToBottom');
-
-const scrollToBottomOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'chat',
-    identifier: 'chat.scroll-to-bottom',
-    isNuxtUI: true,
-});
-
-const scrollToBottomButtonProps = computed(() => ({
-    icon: iconScrollToBottom.value || 'heroicons:arrow-down-20-solid',
-    size: 'sm' as const,
-    color: 'primary' as const,
-    variant: 'solid' as const,
-    ui: { base: 'rounded-[var(--app-radius-pill,9999px)]' },
-    class: 'shadow-lg',
-    ...scrollToBottomOverrides.value,
-}));
-
-const scrollToBottomVisible = computed(() =>
-    historyNavigation.value && !atBottom.value && isScrollable.value &&
-    // Traversing the trailing padding still leaves the latest message visible.
-    distanceFromBottom.value > bottomPad.value - effectiveInputHeight.value
-);
-const scrollToBottomOpacity = computed(() => {
-    // DOM height can grow before the virtualizer's measurement catches up.
-    // Its bottom state remains authoritative while following that growth.
-    if (atBottom.value) return 0;
-    return Math.min(1, Math.max(0, distanceFromBottom.value) / 150);
-});
-
-function scrollToBottom() {
-    scroller.value?.scrollToBottom?.({ smooth: disclosureMotionDuration() > 0 });
-}
-
-function onScroll(payload: {
-    scrollTop: number;
-    scrollHeight: number;
-    clientHeight: number;
-    isAtBottom: boolean;
-}) {
-    // Once the cached view's DOM is detached the scroller reports zeros;
-    // keep the last real position for reactivation.
-    if (!viewActive.value || !(scroller.value as { $el?: HTMLElement } | null)?.$el?.isConnected) return;
-    lastScrollActivityAt = Date.now();
-    lastScrollTop = payload.scrollTop;
-    hasScrolledPastTop.value = payload.scrollTop > 0 && payload.scrollHeight > payload.clientHeight;
-    atBottom.value = payload.isAtBottom;
-    const nextDistance = payload.scrollHeight - payload.scrollTop - payload.clientHeight;
-    if (atBottom.value || distanceFromBottom.value <= 200 || nextDistance <= 200) {
-        distanceFromBottom.value = nextDistance;
-    }
-    isScrollable.value = payload.scrollHeight > payload.clientHeight;
-}
-
-function captureViewState() {
-    const scrollState = scroller.value?.captureScrollState?.();
-    return {
-        scroll: {
-            version: 1 as const,
-            contentKey:
-                scrollState?.contentKey !== undefined
-                    ? String(scrollState.contentKey)
-                    : props.tabId ?? props.threadId,
-            mode:
-                scrollState?.mode ??
-                (atBottom.value ? ('bottom' as const) : ('anchor' as const)),
-            anchors: scrollState?.anchors?.map((anchor) => ({
-                key: String(anchor.key),
-                withinItem: anchor.withinItem,
-                fallbackIndex: anchor.index,
-            })),
-            scrollTop: scrollState?.scrollTop ?? lastScrollTop,
-        } satisfies WorkspaceTabScrollState,
-    };
-}
-
-async function restoreViewState(saved?: ReturnType<typeof captureViewState>) {
-    // A cached view that is putting back its exact pixel position wins over
-    // the tab's anchor memento, which cannot re-anchor reattached rows.
-    if (!saved?.scroll || keptViewRestored) return;
-    const revision = scrollRestoreRevision;
-    await nextTick();
-    if (revision !== scrollRestoreRevision || keptViewRestored || themeEmptyAppearance.value || activeWorkspaceHome.value) return;
-    if (!scroller.value) {
-        await new Promise<void>((resolve) => {
-            const stop = watch(scroller, (mountedScroller) => {
-                if (mountedScroller) finish();
-            }, { flush: 'post' });
-            function finish() {
-                stop();
-                pendingScrollRestores.delete(finish);
-                resolve();
-            }
-            pendingScrollRestores.add(finish);
-        });
-    }
-    if (revision !== scrollRestoreRevision || keptViewRestored) return;
-    if (saved.scroll.mode === 'bottom') {
-        scroller.value?.scrollToBottom?.({ smooth: false });
-        return;
-    }
-    historyNavigation.value = true;
-    // As on reactivation: hide the list until the anchor is back in place, so
-    // an uncached tab never paints at the bottom first and then jumps.
-    const restoringScroller = scroller.value;
-    const root = (restoringScroller as { $el?: HTMLElement } | null)?.$el;
-    let reveal: (() => void) | undefined;
-    if (root && !revealRestoringScroll.value) {
-        const previousVisibility = root.style.visibility;
-        reveal = () => { root.style.visibility = previousVisibility; };
-        revealRestoringScroll.value = reveal;
-        root.style.visibility = 'hidden';
-    }
-    try {
-        if (restoringScroller?.restoreScrollState) {
-            await restoringScroller.restoreScrollState({
-                version: 1,
-                contentKey: saved.scroll.contentKey,
-                mode: saved.scroll.mode,
-                anchors: saved.scroll.anchors?.map((anchor) => ({
-                    key: anchor.key,
-                    withinItem: anchor.withinItem,
-                    index: anchor.fallbackIndex,
-                })),
-                scrollTop: saved.scroll.scrollTop,
-            });
-            return;
-        }
-        // Compatibility fallback for a host that still provides an older scroll API.
-        if (root) root.scrollTop = Math.max(0, saved.scroll.scrollTop);
-    } finally {
-        // A newer restore or navigation already revealed it (cancelScrollRestore).
-        if (reveal && revealRestoringScroll.value === reveal) {
-            reveal();
-            revealRestoringScroll.value = undefined;
-        }
-    }
-}
-
 // (8.4) Auto-scroll already consolidated; tail growth handled via version watcher
 // Chat send abstraction (Req 3.5)
 const toast = useToast();
@@ -1900,29 +1648,6 @@ function onStopStream() {
     }
 }
 
-// Theme overrides
-const containerProps = useThemeOverrides({
-    component: 'div',
-    context: 'chat',
-    identifier: 'chat.container',
-    isNuxtUI: false,
-});
-
-
-const inputWrapperProps = useThemeOverrides({
-    component: 'div',
-    context: 'chat',
-    identifier: 'chat.input-wrapper',
-    isNuxtUI: false,
-});
-
-const innerInputContainerProps = useThemeOverrides({
-    component: 'div',
-    context: 'chat',
-    identifier: 'chat.inner-input-container',
-    isNuxtUI: false,
-});
-
 const hooks = useHooks();
 const cleanupWorkflowHook = hooks.on(
     'workflow.execution:action:state_update',
@@ -1982,134 +1707,12 @@ const composerBindings = computed(() => ({
     onPendingPromptSelected,
     onResize: onInputResize,
 }));
-let markdownPrefetchRange: Or3ScrollPrefetchRange | undefined;
-let markdownPrefetchRunning = false;
-let cancelScheduledMarkdownPrefetch: (() => void) | undefined;
-let markdownPrefetchGeneration = 0;
-let prefetchMarkdown: typeof import('./ChatMessage.vue')['prefetchChatMessageMarkdown'] | undefined;
-const prefetchedMarkdown = new Set<UiChatMessage>();
-const MAX_MARKDOWN_PREFETCH_LENGTH = 20_000;
-const MARKDOWN_PREFETCH_ROWS = 24;
-const MARKDOWN_PREFETCH_SCROLL_COOLDOWN = 400;
-const MARKDOWN_PREFETCH_RETRY_DELAY = 150;
-let dialogDelay = MARKDOWN_PREFETCH_RETRY_DELAY;
-
-function canPrefetchMarkdown() {
-    return !import.meta.server && viewActive.value && !paneRebinding.value &&
-        !streamingActive.value && !loading.value &&
-        messageRenderer.value === CORE_APP_COMPONENT_DEFAULTS['chat-message'];
-}
-
-function markdownPrefetchDelay() {
-    const cooldown = MARKDOWN_PREFETCH_SCROLL_COOLDOWN - (Date.now() - lastScrollActivityAt);
-    if (cooldown > 0) return cooldown;
-    if (document.querySelector('[role="dialog"]')) {
-        const delay = dialogDelay;
-        dialogDelay = Math.min(dialogDelay * 2, 3000);
-        return delay;
-    }
-    dialogDelay = MARKDOWN_PREFETCH_RETRY_DELAY;
-    return 0;
-}
-
-function scheduleMarkdownPrefetch() {
-    if (cancelScheduledMarkdownPrefetch || markdownPrefetchRunning || !canPrefetchMarkdown() || !allMessages.value.length) return;
-    const generation = markdownPrefetchGeneration;
-    const delay = markdownPrefetchDelay();
-    if (delay) {
-        const timer = setTimeout(() => {
-            cancelScheduledMarkdownPrefetch = undefined;
-            scheduleMarkdownPrefetch();
-        }, delay);
-        cancelScheduledMarkdownPrefetch = () => clearTimeout(timer);
-        return;
-    }
-
-    const run = async (deadline?: IdleDeadline) => {
-        if (generation !== markdownPrefetchGeneration) return;
-        cancelScheduledMarkdownPrefetch = undefined;
-        if (!canPrefetchMarkdown()) return;
-        if (markdownPrefetchDelay()) {
-            scheduleMarkdownPrefetch();
-            return;
-        }
-
-        const range = atBottom.value ? undefined : markdownPrefetchRange;
-        const messages = allMessages.value;
-        const end = Math.min(range?.endIndex ?? messages.length - 1, messages.length - 1);
-        const start = Math.min(range?.startIndex ?? 0, end);
-        // History opens at the bottom. Once the virtualizer reports a range,
-        // warm the area around its center (or the newest rows at the bottom).
-        const center = end === messages.length - 1 ? end : Math.floor((start + end) / 2);
-        const windowStart = Math.max(start, Math.min(center - MARKDOWN_PREFETCH_ROWS / 2, end + 1 - MARKDOWN_PREFETCH_ROWS));
-        const rows = messages.slice(windowStart, Math.min(end + 1, windowStart + MARKDOWN_PREFETCH_ROWS));
-
-        // Keep only the current neighborhood so a return visit can warm rows
-        // whose completed Markdown has since been evicted.
-        for (const row of prefetchedMarkdown) {
-            if (!rows.includes(row)) prefetchedMarkdown.delete(row);
-        }
-        const [candidate] = rows.map((row, index) => ({ row, distance: Math.abs(windowStart + index - center) }))
-            .filter(({ row }) => row.role === 'assistant' && !row.pending && !row.isWorkflow &&
-                row.text && row.text.length <= MAX_MARKDOWN_PREFETCH_LENGTH && !prefetchedMarkdown.has(row))
-            .sort((a, b) => a.distance - b.distance);
-        if (!candidate) return;
-        if (deadline && !deadline.didTimeout && deadline.timeRemaining() <= 8) {
-            scheduleMarkdownPrefetch();
-            return;
-        }
-
-        markdownPrefetchRunning = true;
-        try {
-            if (prefetchMarkdown) {
-                const theme = emptyTheme.current.value.startsWith('dark') ? 'github-dark' : 'github-light';
-                prefetchedMarkdown.add(candidate.row);
-                try {
-                    await prefetchMarkdown(candidate.row, theme);
-                } catch {
-                    // Markdown and syntax highlighting still load when the row mounts.
-                }
-            } else {
-                // Start the first message in a fresh idle callback after the import settles.
-                prefetchMarkdown = (await import('./ChatMessage.vue')).prefetchChatMessageMarkdown;
-            }
-        } catch {
-            // The renderer handles its own loading errors. Avoid repeated import retries.
-            return;
-        } finally {
-            if (generation === markdownPrefetchGeneration) markdownPrefetchRunning = false;
-        }
-        if (generation === markdownPrefetchGeneration) scheduleMarkdownPrefetch();
-    };
-    if (typeof window.requestIdleCallback === 'function') {
-        const idle = window.requestIdleCallback(run, { timeout: 1200 });
-        cancelScheduledMarkdownPrefetch = () => window.cancelIdleCallback(idle);
-    } else {
-        const timer = setTimeout(run, MARKDOWN_PREFETCH_RETRY_DELAY);
-        cancelScheduledMarkdownPrefetch = () => clearTimeout(timer);
-    }
-}
-
-function resetMarkdownPrefetch() {
-    markdownPrefetchGeneration++;
-    prefetchedMarkdown.clear();
-    cancelScheduledMarkdownPrefetch?.();
-    cancelScheduledMarkdownPrefetch = undefined;
-    markdownPrefetchRunning = false;
-}
-watch(scrollContentKey, () => {
-    markdownPrefetchRange = undefined;
-    resetMarkdownPrefetch();
-}, { flush: 'sync' });
-watch(viewActive, (active) => {
-    if (!active) resetMarkdownPrefetch();
-}, { flush: 'sync' });
-watch([messageRenderer, emptyTheme.current], () => {
-    resetMarkdownPrefetch();
-    scheduleMarkdownPrefetch();
+const prefetchRange = useTranscriptMarkdown({
+    messages: allMessages, toUi: row => row, scrollContentKey, viewActive, viewport,
+    theme: emptyTheme.current,
+    paused: computed(() => paneRebinding.value || streamingActive.value || loading.value ||
+        messageRenderer.value !== CORE_APP_COMPONENT_DEFAULTS['chat-message']),
 });
-watch([allMessages, viewActive, paneRebinding, atBottom, streamingActive], scheduleMarkdownPrefetch, { immediate: true, flush: 'post' });
-onBeforeUnmount(resetMarkdownPrefetch);
 
 const readyMessageRenderer = shallowRef<Component>();
 const sharedMessageTheme = useChatMessageSharedTheme();
@@ -2324,93 +1927,6 @@ async function onEmptyChatAction(id: EmptyChatActionId) {
     else emptyActionHost?.request(id, { paneId: props.paneId, tabId: props.tabId });
 }
 
-// The shell caches this view while a document tab shows in its pane. Moving
-// the DOM out and back resets its scroll, and the scroller cannot re-anchor
-// after the move. The messages are unchanged, so restore the last pixel
-// position seen by the scroll handler. A different thread is restored by its tab.
-let hiddenView: { threadId?: string; tabId?: string; top: number; bottom: boolean } | null = null;
-// The scroller's own event is not emitted for every scroll; read the element
-// directly while it is attached, before deactivation moves it out.
-let attachedScrollTop = 0;
-let attachedAtBottom = true;
-// Set while a reactivated view shows its own retained position, so the tab's
-// anchor memento (which cannot re-anchor reattached rows) does not move it.
-let keptViewRestored = false;
-let retainedScroller: ScrollApi | null = null;
-useEventListener(() => (scroller.value as { $el?: HTMLElement } | null)?.$el, 'scroll', (event: Event) => {
-    const root = event.currentTarget as HTMLElement;
-    if (!root.isConnected) return;
-    lastScrollActivityAt = Date.now();
-    attachedScrollTop = root.scrollTop;
-    attachedAtBottom = root.scrollHeight - root.scrollTop - root.clientHeight <= 2;
-}, { passive: true });
-let scrollRestoreRevision = 0;
-const pendingScrollRestores = new Set<() => void>();
-const revealRestoringScroll = shallowRef<() => void>();
-function cancelScrollRestore() {
-    scrollRestoreRevision++;
-    for (const finish of pendingScrollRestores) finish();
-    revealRestoringScroll.value?.();
-    revealRestoringScroll.value = undefined;
-}
-watch([() => props.threadId, () => props.tabId, scrollContentKey], () => {
-    historyNavigation.value = false;
-    keptViewRestored = false;
-    retainedScroller = null;
-    cancelScrollRestore();
-}, { flush: 'sync' });
-watch(viewActive, (active) => {
-    if (!active) {
-        cancelScrollRestore();
-        retainedScroller = scroller.value;
-    } else {
-        // The tab pool leaves the virtualizer and its scroll position intact.
-        keptViewRestored = retainedScroller !== null && retainedScroller === scroller.value;
-        retainedScroller = null;
-    }
-}, { flush: 'sync' });
-onBeforeUnmount(cancelScrollRestore);
-onDeactivated(() => {
-    cancelScrollRestore();
-    keptViewRestored = false;
-    hiddenView = { threadId: props.threadId, tabId: props.tabId, top: attachedScrollTop, bottom: attachedAtBottom };
-});
-onActivated(async () => {
-    cancelScrollRestore();
-    const revision = scrollRestoreRevision;
-    const view = hiddenView;
-    hiddenView = null;
-    if (!view || view.threadId !== props.threadId || view.tabId !== props.tabId) return;
-    keptViewRestored = true;
-    historyNavigation.value = !view.bottom;
-    // Hide the list until it is back in place, so the top of the thread does
-    // not flash while rows re-measure (activation runs before paint).
-    const root = (scroller.value as { $el?: HTMLElement } | null)?.$el;
-    if (!root) return;
-    const previousVisibility = root.style.visibility;
-    const restoringScroller = scroller.value;
-    revealRestoringScroll.value = () => { root.style.visibility = previousVisibility; };
-    root.style.visibility = 'hidden';
-    const isCurrent = () => revision === scrollRestoreRevision
-        && props.threadId === view.threadId && props.tabId === view.tabId
-        && viewActive.value && root.isConnected && scroller.value === restoringScroller;
-    try {
-        await nextTick();
-        if (view.bottom) {
-            if (isCurrent()) restoringScroller?.scrollToBottom?.({ smooth: false });
-            return;
-        }
-        // Retry until the list is tall enough to hold the position (≤ ~0.5s).
-        for (let attempt = 0; attempt < 30 && isCurrent(); attempt++) {
-            root.scrollTop = view.top;
-            if (Math.abs(root.scrollTop - view.top) < 2) break;
-            await new Promise(resolve => setTimeout(resolve, 16));
-        }
-    } finally {
-        if (revision === scrollRestoreRevision) cancelScrollRestore();
-    }
-});
-
 // The virtualizer can mount with only the first row while it measures a new
 // list. Keep the drawer covering that frame when opening at the latest turn.
 const lastRowElement = shallowRef<HTMLElement | null>(null);
@@ -2481,36 +1997,6 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     display: grid;
     place-items: center;
     color: var(--md-on-surface-variant);
-}
-/* With a stable window the slice never moves to recycle rows. Let WebKit
-   paint it with the native scroll content instead of promoting the whole thread. */
-.chat-message-list.chat-stable-rows .or3-scroll-slice {
-    will-change: auto;
-}
-
-/* Mask the scrolling content so the pane's image stays visible behind the composer. */
-.chat-message-list {
-    --or3-composer-fade: linear-gradient(to bottom,
-        var(--or3-chat-top-stops, black 0px),
-        black calc(100% - var(--composer-height, 0px) - 12px),
-        transparent calc(100% - var(--composer-height, 0px)));
-    mask-image: var(--app-chat-list-mask, none);
-}
-/* A soft, blurred surface ring keeps the control readable over message text,
-   including translucent theme buttons. */
-.chat-scroll-to-bottom-backdrop {
-    padding: 4px;
-    border-radius: var(--app-radius-pill, 9999px);
-    background: color-mix(in srgb, var(--md-surface) 72%, transparent);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-}
-@media (prefers-reduced-transparency: reduce) {
-    .chat-scroll-to-bottom-backdrop {
-        background: var(--md-surface);
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-    }
 }
 .home-published {
     position: absolute;

@@ -1,7 +1,8 @@
 {
   "id": "or3-runs",
-  "name": "OR3 Runs",
-  "description": "Expose OpenClaw to OR3 Chat through a minimal authenticated Sessions/Runs API.",
+  "name": "OR3",
+  "description": "Two-way OR3 Chat channel for OpenClaw.",
+  "channels": ["or3"],
   "activation": {
     "onStartup": true
   },
@@ -11,8 +12,14 @@
     "properties": {
       "agentId": {
         "type": "string",
-        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+        "description": "Primary agent for existing OR3 connections and the optional Sessions/Runs API.",
         "default": "main"
+      },
+      "enableLegacyRunsApi": {
+        "type": "boolean",
+        "default": false,
+        "description": "Also serve the older Sessions/Runs API at /or3/."
       },
       "token": {
         "type": "string",
@@ -29,6 +36,25 @@
           "minLength": 1
         },
         "uniqueItems": true
+      }
+    }
+  },
+  "channelConfigs": {
+    "or3": {
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "sessionMode": {
+            "type": "string",
+            "enum": ["per-conversation"],
+            "default": "per-conversation"
+          }
+        }
       }
     }
   }

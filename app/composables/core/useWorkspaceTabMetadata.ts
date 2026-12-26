@@ -1,7 +1,10 @@
 import { computed, getCurrentScope, onScopeDispose, shallowRef, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { usePaneApps } from '~/composables/core/usePaneApps';
+import { agentName } from '~~/shared/agents/names';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
 import { getCanonicalResourceKey } from '~/core/workspace-tabs/resource-key';
 
@@ -130,6 +133,15 @@ export function useWorkspaceTabMetadata(binding?: TabBinding) {
         const fallback = tab.cachedTitle || fallbackTitle(tab);
         if (tab.resource.kind === 'app') {
             const app = getPaneApp(tab.resource.appId);
+            const threadId = tab.resource.appId === AGENT_PANE && tab.resource.recordId;
+            if (threadId) {
+                const session = useAgentSession();
+                const thread = session.state.threads.find(t => t.id === threadId);
+                const binding = session.bindingFor(threadId);
+                const name = binding ? agentName(binding) : 'Agent';
+                const title = thread?.title && thread.title !== 'New chat' ? thread.title : name;
+                return { title, fullTitle: title === name ? name : name + ' · ' + title, icon: app?.icon };
+            }
             const custom = tab.cachedTitle.trim();
             const title = custom && custom !== tab.resource.appId ? custom : app?.label || fallback;
             return { title, fullTitle: title, icon: app?.icon, image: app?.image };
@@ -152,6 +164,8 @@ export function useWorkspaceTabMetadata(binding?: TabBinding) {
         }, { immediate: true });
         watch(metadata, values => {
             for (const tab of tabs()) {
+                // Agent conversation titles belong only in the encrypted connector journal.
+                if (tab.resource.kind === 'app' && tab.resource.appId === AGENT_PANE) continue;
                 const title = values.get(tab.id)?.title;
                 if (title && title !== tab.cachedTitle) binding.updateCachedTitle(tab.id, title);
             }

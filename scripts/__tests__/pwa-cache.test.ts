@@ -69,6 +69,7 @@ describe('public service worker routes', () => {
 
     it('only admits same-origin public requests with the expected destination and query', () => {
         expect(publicAsset(input('/logos/test.svg'))).toBe(true);
+        expect(publicAsset(input('/agent-birds/barry-poses.webp'))).toBe(true);
         expect(publicAsset(input('/_fonts/abc.woff2', 'font'))).toBe(true);
         expect(publicAsset(input('/api/_nuxt_icon/lucide.json?icons=a%2Cb-c', ''))).toBe(true);
         for (const path of [

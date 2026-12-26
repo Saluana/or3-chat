@@ -46,8 +46,19 @@
                 <h2 :id="titleId" class="welcome-card-title wrap-anywhere">
                     Welcome to {{ siteName }}
                 </h2>
-                <p :id="descriptionId" class="welcome-card-copy">
+                <p v-if="!browserStep" :id="descriptionId" class="welcome-card-copy">
                     {{ welcomeDescription }}
+                </p>
+                <p
+                    v-else
+                    :id="descriptionId"
+                    :key="browserStep"
+                    class="welcome-card-copy"
+                    :class="{ 'welcome-card-problem': browserStep !== 'waiting' }"
+                    :role="browserStep === 'waiting' ? 'status' : 'alert'"
+                    data-browser-step
+                >
+                    {{ browserText }}
                 </p>
             </div>
             <UButton
@@ -59,10 +70,24 @@
                 :loading="isConnecting"
                 @click="onConnect"
             >
-                Connect with OpenRouter
+                {{ connectLabel }}
                 <UIcon :name="iconNext" class="size-5 shrink-0" aria-hidden="true" />
             </UButton>
             <UButton
+                v-if="browserStep === 'waiting'"
+                block
+                color="neutral"
+                variant="subtle"
+                size="sm"
+                class="welcome-card-key-toggle welcome-card-disclosure"
+                :disabled="isConnecting"
+                data-cancel-connect
+                @click="onCancelConnect"
+            >
+                Cancel
+            </UButton>
+            <UButton
+                v-else
                 block
                 color="neutral"
                 variant="subtle"
@@ -75,7 +100,7 @@
                 <UIcon :name="iconKey" class="size-5 shrink-0" aria-hidden="true" />
                 Use an existing API key
             </UButton>
-            <div v-if="showExistingKey" id="chat-welcome-existing-key" class="mt-3">
+            <div v-if="showExistingKey && browserStep !== 'waiting'" id="chat-welcome-existing-key" class="mt-3">
                 <div class="flex items-center gap-2">
                     <UInput
                         v-model="pasteValue"
@@ -131,6 +156,9 @@
                 <p v-if="cloudMode">
                     Your key is stored encrypted on this {{ siteName }} server for your account and used only for your AI requests to OpenRouter.
                 </p>
+                <p v-else-if="onMac">
+                    Your key is saved in this app and sent only to OpenRouter, with your AI requests.
+                </p>
                 <p v-else>
                     Your key is saved in this browser and sent with AI requests to OpenRouter, directly or through this {{ siteName }} server.
                 </p>
@@ -154,6 +182,7 @@ import { useIcon } from '~/composables/useIcon';
 import { useMediaQuery } from '@vueuse/core';
 import { useVisibleDialogFrame } from '~/composables/ui/useDialogViewport';
 import { useBottomSheetDrag } from '~/composables/ui/useBottomSheetDrag';
+import { agentClientKind } from '~/composables/agents/agentTransport';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import { persistUserApiKey } from '~/core/auth/useUserApiKey';
 
@@ -199,8 +228,20 @@ const FOCUSABLE_SELECTOR =
 const cardRoot = ref<HTMLElement | null>(null);
 const previouslyFocusedEl = ref<HTMLElement | null>(null);
 
-const { startLogin, isLoggingIn } = useOpenRouterAuth();
+const onMac = agentClientKind() === 'desktop';
+const { startLogin, cancelLogin, isLoggingIn, browserStep } = useOpenRouterAuth({ shown: () => true });
 const isConnecting = computed(() => isLoggingIn.value);
+// In the Mac app connecting goes on in another program, and this card stays.
+const browserText = computed(() => {
+    if (browserStep.value === 'offline') return 'You’re offline, so connect to the internet and try again.';
+    if (browserStep.value === 'failed') return 'OpenRouter wasn’t connected, but you can try again.';
+    return isConnecting.value ? 'Almost done. Saving the connection.' : 'Continue in your browser. This closes by itself when you’re connected.';
+});
+const connectLabel = computed(() => {
+    if (!browserStep.value) return 'Connect with OpenRouter';
+    if (browserStep.value !== 'waiting') return 'Try again';
+    return isConnecting.value ? 'Connecting' : 'Open the browser again';
+});
 
 const pasteValue = ref('');
 const pasteError = ref('');
@@ -253,14 +294,21 @@ function onCardKeydown(event: KeyboardEvent): void {
 
 async function onConnect(): Promise<void> {
     await startLogin();
+    await nextTick();
     // The loading state blurs the button; a failed start must not leave focus
     // on the page behind this modal card, where Escape and Tab stop working.
     if (!isLoggingIn.value && document.activeElement === document.body) focusPrimaryCta();
 }
 
-// A stray tap or pull on the sheet must not throw away a key being entered.
+async function onCancelConnect(): Promise<void> {
+    void cancelLogin();
+    await nextTick();
+    focusPrimaryCta();
+}
+
+// A stray tap or pull on the sheet must not throw away a key being entered, or how connecting went.
 function dismissFromBackdrop(): void {
-    if (pasteValue.value || isSavingPaste.value || isConnecting.value) {
+    if (pasteValue.value || isSavingPaste.value || isConnecting.value || browserStep.value) {
         reset();
         return;
     }
@@ -408,6 +456,7 @@ onBeforeUnmount(() => {
     font-size: 1rem;
     line-height: 1.5;
 }
+.welcome-card-problem { color: var(--md-error); }
 
 .welcome-card-connect,
 .welcome-card-key-toggle {

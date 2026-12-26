@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { appContentPolicy } from '../../../shared/security/content-policy';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -73,7 +74,10 @@ test('Caddyfile sets the full security header set inside the site block', () => 
   expect(siteBlock).toContain('Permissions-Policy "camera=(), microphone=(), geolocation=()"');
   expect(siteBlock).toContain("Content-Security-Policy \"default-src 'self'");
   expect(siteBlock).toContain("frame-ancestors 'none'");
-  expect(siteBlock).toContain("connect-src 'self' https://openrouter.ai");
+  expect(siteBlock).toContain("connect-src 'self' https://openrouter.ai;");
+  // OR3's own policy wins, and this is the same one without a relay.
+  expect(siteBlock).toContain('?Content-Security-Policy "' + appContentPolicy() + '"');
+  expect(siteBlock).toContain('header_up X-OR3-Send-Content-Policy "1"');
 });
 
 test('Caddyfile keeps SSE streaming and compression intact', () => {

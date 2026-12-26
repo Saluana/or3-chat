@@ -69,6 +69,17 @@ describe('logoutCleanup', () => {
         sessionStorageMock.clear();
     });
 
+    it('keeps workspace links at startup and removes all browser keys on logout', async () => {
+        const { browserLink } = await import('~/utils/agents-browser-link');
+        const { logoutCleanup } = await import('~/utils/logout-cleanup');
+        for (const scope of ['a', 'b']) await browserLink(scope, { port: '1234', keys: {} as CryptoKeyPair });
+        await logoutCleanup(undefined, { preservePluginSecrets: true, preserveWorkspaceCaches: true });
+        expect(await browserLink('a')).toBeDefined();
+        await logoutCleanup();
+        expect(await browserLink('a')).toBeUndefined();
+        expect(await browserLink('b')).toBeUndefined();
+    });
+
     it('skips an unloaded portable runtime and awaits its stopper on logout', async () => {
         const { registerPortableRuntimeStopper, stopActivePortableRuntime } =
             await import('~/utils/plugins/portable-runtime-cleanup');

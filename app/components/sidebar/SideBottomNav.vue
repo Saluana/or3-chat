@@ -48,21 +48,25 @@
                 </UButton>
             </UTooltip>
             <template #content>
-                <div class="or3-action-menu flex flex-col items-start w-[140px] p-1">
-                    <UButton
-                        v-bind="activityButtonProps"
-                        @click="navigateToActivity"
-                    >
-                        <UIcon :name="iconActivity" class="mr-1.5" />
-                        Activity
-                    </UButton>
-                    <UButton
-                        v-bind="creditsButtonProps"
-                        @click="navigateToCredits"
-                    >
-                        <UIcon :name="iconCredits" class="mr-1.5" />
-                        Credits
-                    </UButton>
+                <div class="or3-action-menu flex flex-col items-start p-1" :class="inMacApp ? 'min-w-[140px] max-w-60' : 'w-[140px]'">
+                    <component :is="DesktopAccountItem" v-if="DesktopAccountItem" v-bind="activityButtonProps" />
+                    <!-- The Connections menu has both, once OpenRouter is connected. -->
+                    <template v-if="!inMacApp">
+                        <UButton
+                            v-bind="activityButtonProps"
+                            @click="navigateToActivity"
+                        >
+                            <UIcon :name="iconActivity" class="mr-1.5" />
+                            Activity
+                        </UButton>
+                        <UButton
+                            v-bind="creditsButtonProps"
+                            @click="navigateToCredits"
+                        >
+                            <UIcon :name="iconCredits" class="mr-1.5" />
+                            Credits
+                        </UButton>
+                    </template>
                 </div>
             </template>
         </UPopover>
@@ -76,10 +80,11 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, ref, useAttrs, watch } from 'vue';
+import { computed, defineAsyncComponent, ref, shallowRef, useAttrs, watch, type Component } from 'vue';
 import { useNuxtApp, useRuntimeConfig } from '#imports';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { useIcon } from '~/composables/useIcon';
+import { agentClientKind } from '~/composables/agents/agentTransport';
 import SidebarAuthButton from '~/components/sidebar/SidebarAuthButton.vue';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 
@@ -113,6 +118,12 @@ const modelCatalogModalComponent = computed(
 // Check if SSR auth is enabled via runtime config
 const config = useRuntimeConfig();
 const isSsrAuthEnabled = computed(() => config.public?.ssrAuthEnabled === true);
+
+/** The Mac app's own chats need no account, so this is where somebody looks for signing in. */
+const inMacApp = agentClientKind() === 'desktop';
+// Loaded ahead, so the menu opens with it in place and focused first.
+const DesktopAccountItem = shallowRef<Component>();
+if (inMacApp) void import('~/features/desktop/DesktopAccountItem.vue').then(item => { DesktopAccountItem.value = item.default; });
 
 defineOptions({ inheritAttrs: false });
 const showSettingsModal = ref(false);

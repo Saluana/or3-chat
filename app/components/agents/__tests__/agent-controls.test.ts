@@ -1,0 +1,119 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { ref } from 'vue';
+import { createAgentSession, setAgentSession } from '../../../composables/agents/useAgentSession';
+import { THREAD, agentThread, fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
+import { agentCommandWarning } from '../../../../shared/agents/commands';
+import AgentPermissionSelector from '../AgentPermissionSelector.vue';
+import AgentModelSelector from '../AgentModelSelector.vue';
+import AgentCommandMenu from '../AgentCommandMenu.vue';
+import AgentToolActivity from '../AgentToolActivity.vue';
+
+vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({}) }));
+vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
+enableAutoUnmount(afterEach);
+afterEach(() => setAgentSession(null));
+
+describe('Native agent controls', () => {
+    it('filters and inserts a command without executing it', async () => {
+        const wrapper = mount(AgentCommandMenu, {
+            props: { text: '/usa', focused: true, agent: 'Hermes', commands: [
+                { name: 'status', description: 'Model info' },
+                { name: 'usage', description: 'Token counts' },
+            ] },
+            global: { stubs: { UIcon: true } },
+        });
+        expect(wrapper.findAll('[role=option]')).toHaveLength(1);
+        await wrapper.get('[role=option]').trigger('click');
+        expect(wrapper.emitted('choose')).toEqual([['/usage ']]);
+        await wrapper.setProps({ text: '/usage ' });
+        expect(wrapper.find('[role=listbox]').exists()).toBe(false);
+        expect(agentCommandWarning('reset', false)).toBeTruthy();
+        expect(agentCommandWarning('status', false)).toBeUndefined();
+    });
+    it('changes edit permissions only after review and forks without replacing the original', async () => {
+        const connector = fakeConnector();
+        const session = createAgentSession({ transport: connector.transport });
+        setAgentSession(session);
+        await session.connect();
+        const catalog = {
+            models: [], canFork: true,
+            permission: { current: 'ask', options: [
+                { id: 'ask', label: 'Default' }, { id: 'session', label: 'Allow edits', description: 'Allow session edits' },
+            ] },
+        };
+        session.state.modelCatalogs[THREAD] = catalog;
+        const wrapper = mount(AgentPermissionSelector, {
+            props: { threadId: THREAD },
+            global: { stubs: {
+                UPopover: { template: '<div><slot/><slot name="content"/></div>' },
+                UIcon: true, UButton: { template: '<button><slot/></button>' },
+            } },
+        });
+        const route = '/api/threads/' + THREAD;
+        connector.on('POST ' + route + '/permission', () => ({ ...catalog, permission: { ...catalog.permission, current: 'session' } }));
+        await wrapper.get('button[aria-pressed=false]').trigger('click');
+        expect(wrapper.text()).toContain('Allow session edits');
+        expect(connector.calls.some(c => c.method === 'POST')).toBe(false);
+        await wrapper.get('button:last-child').trigger('click');
+        await flushPromises();
+        expect(connector.calls.at(-1)?.body).toMatchObject({ permissionId: 'session', confirmed: true });
+        expect(session.state.modelCatalogs[THREAD]?.permission?.current).toBe('session');
+        connector.on('POST ' + route + '/fork', () => ({ thread: agentThread({ id: 'or3-agent-branch' }) }));
+        expect(await session.forkThread(THREAD)).toMatchObject({ ok: true, threadId: 'or3-agent-branch' });
+        expect(session.state.threads.map(thread => thread.id)).toEqual(['or3-agent-branch', THREAD]);
+    });
+    it('shows a new effort level at once, and puts the old one back when the agent refuses', async () => {
+        const connector = fakeConnector();
+        const session = createAgentSession({ transport: connector.transport });
+        setAgentSession(session);
+        await session.connect();
+        const catalog = { models: [{ id: 'a', label: 'Model A' }], currentModelId: 'a', effort: { current: 'low', options: [
+            { id: 'low', label: 'low' }, { id: 'high', label: 'high' },
+        ] } };
+        const route = 'POST /api/threads/' + THREAD + '/models';
+        connector.on(route, () => catalog);
+        const wrapper = mount(AgentModelSelector, {
+            props: { threadId: THREAD, sending: false },
+            global: { stubs: { UPopover: { template: '<div><slot/><slot name="content"/></div>' }, UIcon: true, UButton: true } },
+        });
+        await flushPromises();
+        const shown = () => wrapper.get('[data-agent-model]').attributes('title');
+        expect(shown()).toBe('Model A · Low');
+        let refuse!: () => void;
+        connector.on(route, () => new Promise((_, reject) => { refuse = () => reject(new Error('no')); }));
+        await wrapper.findAll('.levels button')[1]!.trigger('click');
+        expect(shown()).toBe('Model A · High');
+        connector.on(route, () => catalog);
+        refuse();
+        await flushPromises();
+        expect(shown()).toBe('Model A · Low');
+    });
+    it('distinguishes a successful handoff from a completed child', () => {
+        const wrapper = mount(AgentToolActivity, {
+            props: { active: false, awaitingDecision: false, calls: [{
+                seq: 1, toolName: 'delegation', summary: 'Check totals', status: 'completed',
+                toolCallId: 'delegate-1', subagent: { id: 'a', name: 'Delegated task' },
+            }] },
+            global: { stubs: { UIcon: true, ToolCallIndicator: { template: '<div><slot/></div>' } } },
+        });
+        expect(wrapper.text()).toContain('Check totals');
+        expect(wrapper.text()).toContain('Delegated');
+        expect(wrapper.text()).not.toContain('Completed');
+    });
+    it('groups a child tool when its subagent arrives after the tool', async () => {
+        const subagent = { name: 'Verifier', id: 'a' };
+        const child = { seq: 1, toolName: 'read', summary: 'Read notes', status: 'completed' as const,
+            toolCallId: 'a:read', parentToolCallId: 'subagent:a', subagent };
+        const wrapper = mount(AgentToolActivity, {
+            props: { calls: [child], active: true, awaitingDecision: false },
+            global: { stubs: { UIcon: true, ToolCallIndicator: { template: '<div><slot/></div>' } } },
+        });
+        expect(wrapper.text()).toContain('Read notes');
+        await wrapper.setProps({ calls: [child, {
+            seq: 2, toolName: 'subagent', summary: 'Check count', status: 'running', toolCallId: 'subagent:a', subagent,
+        }] });
+        expect(wrapper.get('details summary').text()).toContain('Verifier');
+        expect(wrapper.get('details').text()).toContain('Read notes');
+    });
+});

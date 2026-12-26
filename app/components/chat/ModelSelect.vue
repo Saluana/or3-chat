@@ -4,15 +4,11 @@
         v-if="show"
         class="model-select-container inline-flex w-full justify-end min-w-0 max-w-full"
     >
-        <USelectMenu
+        <ChatModelMenu
             :id="`model-select-menu-${idPrefix}`"
-            :aria-label="`Current model: ${items.find(item => item.value === internalModel)?.label || internalModel || 'Choose model'}`"
             v-model="internalModel"
             :items="items"
-            :filter-fields="['label', 'description', 'value']"
-            :value-key="'value'"
             :disabled="loading"
-            v-bind="selectMenuProps"
         >
             <template #leading>
                 <ModelCatalogProviderLogo
@@ -23,25 +19,23 @@
             </template>
             <template #item-leading="{ item }">
                 <ModelCatalogProviderLogo
-                    :slug="item.slug"
+                    :slug="item.slug ?? ''"
                     :size="18"
                     class="shrink-0"
                 />
             </template>
-        </USelectMenu>
+        </ChatModelMenu>
     </div>
 </template>
 
 <script setup lang="ts">
+import ChatModelMenu from './ChatModelMenu.vue';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { isModelHidden, modelNickname } from '~~/shared/ai/workspace-models';
 import { formatModelName } from '~/utils/modelCatalog';
 import { modelIdentity } from '~~/shared/ai/model-catalog';
 import { computed, watch, ref, useId } from 'vue';
-import { useSelectMenuSearchFocus } from '~/composables/ui/useSelectMenuSearchFocus';
-import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useModelStore } from '~/composables/chat/useModelStore';
-import { useIcon } from '~/composables/useIcon';
 import { getProviderSlug } from '~/utils/modelCatalog';
 import ModelCatalogProviderLogo from '~/components/modal/model-catalog/ModelCatalogProviderLogo.vue';
 import type { OpenRouterModel } from '~/core/auth/models-service';
@@ -61,68 +55,6 @@ const emit = defineEmits<Emits>();
 
 const { favoriteModels } = useModelStore();
 const { policy } = useWorkspaceModels();
-
-// Theme overrides for select menu
-const searchIcon = useIcon('ui.search');
-const selectMenuSearch = useSelectMenuSearchFocus();
-const selectMenuPropsOverrides = useThemeOverrides({
-        component: 'selectmenu',
-        context: 'chat',
-        identifier: 'chat.model-select',
-        isNuxtUI: true,
-    });
-const selectMenuProps = computed(() => {
-
-    const overrideValue: Record<string, unknown> = selectMenuPropsOverrides.value || {};
-    const {
-        searchInput,
-        class: themeClass,
-        ...restOverrides
-    } = overrideValue;
-
-    const baseClass =
-        'h-[var(--app-control-height-small,32px)] text-[14px] px-2 w-full min-w-[100px] max-w-full truncate whitespace-nowrap';
-    const mergedClass = [
-        baseClass,
-        typeof themeClass === 'string' ? themeClass : '',
-    ]
-        .filter(Boolean)
-        .join(' ');
-
-    interface SelectSearchInput {
-        icon?: string;
-        autofocus?: boolean;
-        ui?: Record<string, unknown>;
-        [key: string]: unknown;
-    }
-
-    const defaultSearchInput = {
-        icon: searchIcon.value,
-        ui: {},
-    };
-
-    const themeSearchInput =
-        searchInput && typeof searchInput === 'object'
-            ? (searchInput as SelectSearchInput)
-            : undefined;
-
-    const mergedSearchInput = themeSearchInput
-        ? {
-              ...defaultSearchInput,
-              ...themeSearchInput,
-              ui: {
-                  ...defaultSearchInput.ui,
-                  ...(themeSearchInput.ui || {}),
-              },
-          }
-        : defaultSearchInput;
-
-    return {
-        class: mergedClass,
-        searchInput: selectMenuSearch.searchInput(mergedSearchInput),
-        ...restOverrides,
-    };
-});
 
 // Mirror v-model
 const internalModel = ref<string | undefined>(props.model);

@@ -95,6 +95,7 @@ export default [
             '.or3/**',
             '.artifacts/**',
             '.or3-pack/**',
+            'desktop/{web,gen,target,icons}/**',
             'public/**',
             '**/*.test.ts',
             '**/*.test-d.ts',

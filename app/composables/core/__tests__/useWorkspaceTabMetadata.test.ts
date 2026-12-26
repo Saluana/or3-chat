@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const bulkGetThreads = vi.fn();
 const bulkGetPosts = vi.fn();
-const getPaneApp = vi.fn();
+const getPaneApp = vi.hoisted(() => vi.fn());
 
 vi.mock('~/db/client', () => ({
     getWorkspaceGeneration: () => 0,

@@ -111,12 +111,10 @@ function profileSidebarPageIds() {
     // More can open the library even when a mobile profile lists only core pages.
     const ids = [...new Set([...navigation, ...libraryDestinations.value.map((page) => page.id)])];
     // Projects is an inline Home destination, not a rail/bottom-navigation item.
-    if (
-        ids.includes(DEFAULT_PAGE_ID) &&
-        !profile.navigation.hidden.includes('sidebar-projects-home') &&
-        !ids.includes('sidebar-projects-home')
-    ) {
-        return [...ids, 'sidebar-projects-home'];
+    if (ids.includes(DEFAULT_PAGE_ID)) {
+        for (const id of ['sidebar-projects-home', 'sidebar-agents']) {
+            if (!profile.navigation.hidden.includes(id) && !ids.includes(id)) ids.push(id);
+        }
     }
     return ids;
 }

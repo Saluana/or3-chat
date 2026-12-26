@@ -722,24 +722,28 @@ export function useWorkspaceTabDrafts() {
         if (drafts.get(memoryKey(scope, tabId))?.draft.attachments.some(item => item.status !== 'ready' || !item.hash)) {
             throw new Error('Wait for your attachments to finish saving, or remove the failed files, before restoring another draft.');
         }
-        const before = JSON.stringify(drafts.get(memoryKey(scope, tabId))?.draft ? toPersisted(drafts.get(memoryKey(scope, tabId))!.draft) : null);
-        markDirty(scope, tabId); await flushWorkspaceTabDrafts();
         const key = memoryKey(scope, tabId);
-        const current = drafts.get(key)?.draft;
-        const snapshot = current ? toPersisted(current) : null;
-        if (JSON.stringify(snapshot) !== before || !samePersistedContent(snapshot ?? null, durableDrafts.get(key) ?? null) || failedDrafts.has(key)) {
+        const live = () => { const draft = drafts.get(key)?.draft; return draft ? toPersisted(draft) : null; };
+        const before = live();
+        // Autosave may capture the same draft again meanwhile; only a real change stops the restore.
+        // A draft too large to save (undefined) can't be archived first, so it stops it too.
+        const same = (now: ReturnType<typeof live>) => now !== undefined && before !== undefined && samePersistedContent(now, before);
+        const changed = () => !isCurrent() || drafts.get(key)?.draft.attachments.some(item => item.status !== 'ready' || !item.hash) || !same(live());
+        markDirty(scope, tabId); await flushWorkspaceTabDrafts();
+        const snapshot = live();
+        if (snapshot === undefined || !same(snapshot) || !samePersistedContent(snapshot, durableDrafts.get(key) ?? null) || failedDrafts.has(key)) {
             throw new Error('Your current draft changed or could not be saved. Retry before restoring another version.');
         }
         // Copy, never move/delete the selected alternative. Recheck the displayed version.
         const fresh = (await listDraftVersions(scope.db, scope.accountKey)).find(row => row.id === version.id);
         if (JSON.stringify(fresh) !== JSON.stringify(version)) throw new Error('This saved draft changed. Review it again.');
-        if (!isCurrent() || drafts.get(key)?.draft.attachments.some(item => item.status !== 'ready' || !item.hash) || JSON.stringify(drafts.get(key)?.draft ? toPersisted(drafts.get(key)!.draft) : null) !== before) {
+        if (changed()) {
             throw new Error('Your current draft changed. Review saved versions again.');
         }
         // Selection intentionally replaces this writer's head: archive the live buffer first.
         if (snapshot) await commitDraftVersion(scope.db, { account: scope.accountKey, tab: tabId,
             writer: newId(), sequence: 1, draft: snapshot, archiveOnly: true });
-        if (!isCurrent() || drafts.get(key)?.draft.attachments.some(item => item.status !== 'ready' || !item.hash) || JSON.stringify(drafts.get(key)?.draft ? toPersisted(drafts.get(key)!.draft) : null) !== before) {
+        if (changed()) {
             throw new Error('Your current draft changed. Review saved versions again.');
         }
         const restored = version.draft ? fromPersisted(version.draft) : null;

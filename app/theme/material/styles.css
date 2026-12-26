@@ -3818,6 +3818,7 @@ html[data-theme='material'].dark :where(#rail-create-menu .rail-create-item, .mo
 /* Rail: items fan out of the FAB top-down; phone: bottom-up out of Create. */
 html[data-theme='material'] #rail-create-menu .rail-create-item:nth-child(2) { animation-delay: 30ms; }
 html[data-theme='material'] #rail-create-menu .rail-create-item:nth-child(3) { animation-delay: 60ms; }
+html[data-theme='material'] #rail-create-menu .rail-create-item:nth-child(4) { animation-delay: 90ms; }
 
 html[data-theme='material'] .mobile-nav-menu > button {
     animation-name: m3-fab-menu-item-enter-up;
@@ -3826,6 +3827,7 @@ html[data-theme='material'] .mobile-nav-menu > button {
 
 html[data-theme='material'] .mobile-nav-menu > button:nth-last-child(2) { animation-delay: 30ms; }
 html[data-theme='material'] .mobile-nav-menu > button:nth-last-child(3) { animation-delay: 60ms; }
+html[data-theme='material'] .mobile-nav-menu > button:nth-last-child(4) { animation-delay: 90ms; }
 
 html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button):hover {
     background: color-mix(in srgb, var(--m3-fab-item-fg) var(--md-sys-state-hover-state-layer-opacity), var(--m3-fab-item-bg));

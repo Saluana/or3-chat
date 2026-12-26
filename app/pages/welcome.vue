@@ -1,7 +1,14 @@
 <template>
+    <!-- The Mac app signs in through the normal browser, where Google and passkeys work. -->
+    <LockPageShell v-if="macSignIn">
+        <div class="space-y-3">
+            <UButton block size="touch" color="primary" data-mac-sign-in @click="macSignIn">Sign in with your browser</UButton>
+            <UButton block size="touch" color="neutral" variant="ghost" @click="macSignIn = undefined">Sign in here instead</UButton>
+        </div>
+    </LockPageShell>
     <!-- A custom full-page adapter registers on the client only, so the server
          cannot render it. -->
-    <ClientOnly v-if="customAdapterConfigured">
+    <ClientOnly v-else-if="customAdapterConfigured">
         <component
             :is="lockPageComponent"
             v-if="customAdapterOwnsPage"
@@ -68,6 +75,7 @@ definePageMeta({
 });
 
 import { computed, onMounted, shallowRef, useTemplateRef, watch } from 'vue';
+import { findThisMac } from '../../packages/agent-link/src/providers/this-mac/device';
 import { makeLeavingInert } from '~/utils/motion';
 import { navigateTo, useRoute, useRouter } from '#imports';
 import BasicAuthSsrForm from '~/components/lock-page/BasicAuthSsrForm.vue';
@@ -90,7 +98,12 @@ const lockPageConfig = useLockPageRuntimeConfig();
 const router = useRouter();
 // Register before the first await. The form replaces its placeholder once mounted.
 const mounted = shallowRef(false);
-onMounted(() => { mounted.value = true; });
+/** Only in the Mac app, and only when this server supports it. */
+const macSignIn = shallowRef<() => void>();
+onMounted(() => {
+    mounted.value = true;
+    if (!access.allowed && !showAccessNotice) macSignIn.value = findThisMac(window)?.signIn;
+});
 const basicAuthHost = useTemplateRef<HTMLElement>('basicAuthHost');
 const basicAuthSsrForm = useTemplateRef<BasicAuthSsrFormApi | null>('basicAuthSsrForm');
 const requestedDestination = resolvePostAuthRedirectTarget(route.query.next, lockPageConfig.route);
