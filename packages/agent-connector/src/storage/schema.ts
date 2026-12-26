@@ -21,6 +21,11 @@ CREATE TABLE IF NOT EXISTS terminal_question (id INTEGER PRIMARY KEY CHECK(id=1)
 CREATE TABLE IF NOT EXISTS agent_bindings (
   id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(owner_id,id)
 );
+CREATE TABLE IF NOT EXISTS agent_birds (
+  binding_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, bird_id TEXT UNIQUE NOT NULL,
+  recipe TEXT NOT NULL, portrait TEXT NOT NULL, poses TEXT,
+  FOREIGN KEY(owner_id,binding_id) REFERENCES agent_bindings(owner_id,id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS agent_threads (
   id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, binding_id TEXT NOT NULL, destination TEXT, payload TEXT NOT NULL,
   pending_summary_text TEXT,

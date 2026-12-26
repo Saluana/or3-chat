@@ -9,6 +9,7 @@ import {
     isIdentifier,
     isTurnRecord,
     type AgentBinding,
+    type BirdChoice,
     type AgentReasoning,
     type AgentSessionInfo,
     type AgentThread,
@@ -170,7 +171,7 @@ export class JournalStore extends ChannelRecords {
                     'invalid_binding',
                 );
                 // The owner's own choices come back with it.
-                const kept = { ...binding, displayName: old.displayName, lastFolder: old.lastFolder };
+                const kept = { ...binding, displayName: old.displayName, lastFolder: old.lastFolder, bird: old.bird };
                 this.saveBinding(kept);
                 return kept;
             }
@@ -190,6 +191,54 @@ export class JournalStore extends ChannelRecords {
             binding.ownerId,
             binding.id,
         );
+    }
+    chooseBird(ownerId: string, id: string, choice: BirdChoice) {
+        return this.transaction(() => {
+            const binding = this.getBinding(ownerId, id);
+            check(binding.status !== 'disconnected', 'invalid_request');
+            const lastHatch = binding.bird?.lastHatch;
+            const animated = binding.bird?.animated;
+            if (choice.kind === 'hatched') {
+                if (choice.art) {
+                    check(choice.id !== lastHatch, 'invalid_request');
+                    const context = [ownerId, id, choice.id];
+                    this.run(`INSERT INTO agent_birds(owner_id,binding_id,bird_id,recipe,portrait) VALUES(?,?,?,?,?)
+                        ON CONFLICT(binding_id) DO UPDATE SET bird_id=excluded.bird_id, recipe=excluded.recipe,
+                        portrait=excluded.portrait, poses=NULL`, ...context,
+                        this.envelope.encrypt(choice.art.recipe, 'bird-recipe', ...context),
+                        this.envelope.encrypt(choice.art.portrait, 'bird-portrait', ...context));
+                } else if (choice.id !== lastHatch) {
+                    check(!choice.id.startsWith('custom-'), 'invalid_request');
+                    this.run('DELETE FROM agent_birds WHERE owner_id=? AND binding_id=?', ownerId, id);
+                }
+                binding.bird = { mode: 'hatched', lastHatch: choice.id, animated: choice.id === lastHatch ? animated : undefined };
+            } else if (choice.kind === 'preset') binding.bird = { mode: 'preset', id: choice.id, lastHatch, animated };
+            else binding.bird = { mode: choice.kind, lastHatch, animated };
+            this.saveBinding(binding);
+            return binding;
+        });
+    }
+    saveBirdPoses(ownerId: string, id: string, birdId: string, poses: string) {
+        return this.transaction(() => {
+            const binding = this.getBinding(ownerId, id);
+            // A slow render may finish after switching portraits or keeping another hatch.
+            check(binding.status !== 'disconnected' && binding.bird?.lastHatch === birdId, 'invalid_request');
+            const context = [ownerId, id, birdId];
+            check(this.get('SELECT 1 FROM agent_birds WHERE owner_id=? AND binding_id=? AND bird_id=?', ...context), 'invalid_request');
+            if (!binding.bird.animated) {
+                this.run('UPDATE agent_birds SET poses=? WHERE owner_id=? AND binding_id=? AND bird_id=?',
+                    this.envelope.encrypt(poses, 'bird-poses', ...context), ...context);
+                binding.bird.animated = true;
+                this.saveBinding(binding);
+            }
+            return binding;
+        });
+    }
+    readBird(ownerId: string, id: string, birdId: string, part: 'portrait' | 'poses' | 'recipe') {
+        const context = [ownerId, id, birdId];
+        const column = { portrait: 'portrait', poses: 'poses', recipe: 'recipe' }[part];
+        const row = this.get(`SELECT ${column} FROM agent_birds WHERE owner_id=? AND binding_id=? AND bird_id=?`, ...context);
+        return row?.[part] ? this.envelope.decrypt<string>(row[part], 'bird-' + part, ...context) : undefined;
     }
     renameBinding(ownerId: string, id: string, name: string) {
         return this.transaction(() => {

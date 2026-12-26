@@ -20,6 +20,7 @@ import {
     type TurnRecord,
 } from '../../../packages/agent-connector/src/contracts';
 import { isLinkErrorCode, type ApiEvent, type LinkErrorCode } from '../../../packages/agent-link/src/contract';
+import { birdGenerator } from '~/components/agents/bird-generator';
 import { untouchedMetadata } from '~/utils/sidebar/agent-history';
 import { connectorApi } from '~~/shared/agents/connector-api';
 import { agentName } from '~~/shared/agents/names';
@@ -32,6 +33,7 @@ import {
     type AgentAnswer,
     type AgentAnswers,
     type AgentBinding,
+    type BirdChoice,
     type AgentDraft,
     type AgentHostState,
     type AgentMessage,
@@ -124,6 +126,9 @@ export interface AgentSessionState {
     modelBusy: Record<string, boolean>;
     turns: Record<string, AgentTurn>;
     approvals: ApprovalRequest[];
+    birdIds?: string[];
+    birdPresetIds?: string[];
+    canHatch?: boolean;
     detected: DetectedAgentCard[];
     deciding: Record<string, boolean>;
     /** What the owner answered, in this tab. The connector keeps only that they did. */
@@ -169,6 +174,9 @@ function emptyState(status: AgentSessionStatus): AgentSessionState {
         modelBusy: {},
         turns: {},
         approvals: [],
+        birdIds: undefined,
+        birdPresetIds: undefined,
+        canHatch: false,
         detected: [],
         deciding: {},
         answers: {},
@@ -193,6 +201,9 @@ export interface ConnectorState {
     pastThreads?: AgentThread[];
     needsYou: { threadId?: string }[];
     catalog: unknown;
+    birdIds?: string[];
+    birdPresetIds?: string[];
+    canHatch?: boolean;
     /** Journal position this snapshot reflects. */
     lastEventId?: number;
 }
@@ -373,6 +384,10 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.pastBindings = snapshot.pastBindings ?? [];
         state.pastThreads = (snapshot.pastThreads ?? []).filter(t => !removed.has(t.id));
         for (const thread of state.pastThreads) knownAgentThreadIds.add(thread.id);
+        state.birdIds = snapshot.birdIds;
+        state.birdPresetIds = snapshot.birdPresetIds;
+        state.canHatch = snapshot.canHatch === true;
+        pruneBirds();
         state.detected = detectedCards(snapshot.catalog);
         state.detection = Array.isArray(snapshot.catalog) ? 'ready' : 'unavailable';
         snapshotSeq = snapshot.lastEventId;
@@ -814,6 +829,8 @@ export function createAgentSession(options: AgentSessionOptions) {
     function disconnect(reason: 'disabled' | 'logout' | 'scope' | 'user' = 'user') {
         scopeEpoch++;
         panes.clear();
+        artwork.clear();
+        exportingBirds.clear();
         clearTimeout(refreshTimer);
         refreshTimer = undefined;
         refreshing = refreshAgain = false;
@@ -1726,6 +1743,101 @@ export function createAgentSession(options: AgentSessionOptions) {
         return thread;
     }
 
+    // Session-scoped and shared across tabs, sidebar rows and the current chat.
+    const artwork = new Map<string, Promise<string>>();
+    const exportingBirds = new Set<string>();
+    function pruneBirds() {
+        const kept = new Set(state.bindings.map(b => b.bird?.lastHatch));
+        for (const key of artwork.keys()) if (!kept.has(key.split('/')[0])) artwork.delete(key);
+    }
+    async function loadBird(id: string, part: 'portrait' | 'poses') {
+        const agent = state.bindings.find(b => b.bird?.lastHatch === id);
+        if (!agent || !transport) return;
+        if (part === 'poses' && !agent.bird?.animated) {
+            // Only a visible, motion-enabled host avatar needs to resume an interrupted export.
+            if (state.canHatch && state.status === 'ready' && id.startsWith('custom-')) {
+                void finishBird(agent.id, id);
+            }
+            return;
+        }
+        const key = id + '/' + part;
+        let pending = artwork.get(key);
+        if (!pending) {
+            pending = transport.request<{ birdImage: string }>('GET', connectorApi.birdImage(agent.id, id, part))
+                .then(({ birdImage }) => {
+                    if (!/^data:image\/(webp|png);base64,[a-zA-Z0-9+/]+={0,2}$/.test(birdImage)) throw Error('Invalid portrait');
+                    return birdImage;
+                });
+            artwork.set(key, pending);
+        }
+        try {
+            const value = await pending;
+            if (artwork.get(key) === pending) return value;
+        } catch {
+            if (artwork.get(key) === pending) artwork.delete(key);
+        }
+    }
+
+    async function finishBird(bindingId: string, id: string, render?: () => Promise<string>) {
+        if (!transport || exportingBirds.has(id)) return;
+        const epoch = scopeEpoch;
+        const binding = () => current(epoch) && state.bindings.find(b => b.id === bindingId && b.bird?.lastHatch === id);
+        exportingBirds.add(id);
+        try {
+            if (!render) {
+                const pending = await transport.request<{ recipe: string } | { animated: true }>(
+                    'GET', connectorApi.pendingHatch(bindingId, id));
+                const live = binding();
+                if (!live || !live.bird || live.bird.animated) return;
+                // A different window may already have saved the strip.
+                if ('animated' in pending) {
+                    live.bird = { ...live.bird, animated: true };
+                    return;
+                }
+                render = () => birdGenerator().animate(pending.recipe);
+            }
+            const poses = await render();
+            if (!binding()) return;
+            const saved = await mutate('PATCH', connectorApi.binding(bindingId), { birdAnimation: { id, poses } },
+                'Couldn’t save the animation.');
+            const live = binding();
+            if (saved.ok && live && live.bird) {
+                artwork.set(id + '/poses', Promise.resolve(poses));
+                live.bird = { ...live.bird, animated: true };
+            }
+        } catch {
+            // The saved portrait remains usable until the next visit or reconnect.
+        } finally {
+            if (current(epoch)) exportingBirds.delete(id);
+        }
+    }
+
+    async function chooseBird(bindingId: string, bird: BirdChoice): Promise<AgentActionResult> {
+        const epoch = scopeEpoch;
+        const result = await mutate<{ binding?: AgentBinding }>('PATCH', connectorApi.binding(bindingId), { bird },
+            'Couldn’t save this bird. Check the connection and try again.');
+        if (!current(epoch)) return { ok: false, error: '' };
+        if (result.ok) {
+            const live = state.bindings.find(item => item.id === bindingId);
+            const saved = result.value.binding;
+            if (live && saved?.bird && saved.id === bindingId && saved.bindingGeneration === live.bindingGeneration) {
+                live.bird = saved.bird;
+                pruneBirds();
+                if (bird.kind === 'hatched' && bird.art) artwork.set(bird.id + '/portrait', Promise.resolve(bird.art.portrait));
+                return { ok: true };
+            }
+            return { ok: false, error: 'The agent changed. Reopen settings and try again.' };
+        }
+        // The write may have reached the computer even if its reply was lost.
+        if (!result.status && await refresh() && current(epoch)) {
+            const saved = state.bindings.find(item => item.id === bindingId)?.bird;
+            if (saved?.mode === bird.kind &&
+                (bird.kind !== 'hatched' || bird.id === saved.lastHatch) &&
+                (bird.kind !== 'preset' || (saved.mode === 'preset' && bird.id === saved.id))) return { ok: true };
+        }
+        return result;
+    }
+
     async function change(
         path: string,
         body: unknown,
@@ -1840,6 +1952,9 @@ export function createAgentSession(options: AgentSessionOptions) {
         cardFor,
         signIn,
         cancelSignIn: () => signInAttempt?.abort(),
+        chooseBird,
+        finishBird,
+        loadBird,
         renameAgent: (bindingId: string, displayName: string) =>
             change(connectorApi.binding(bindingId), { displayName }, 'Couldn’t rename the agent. Try again.', 'PATCH'),
         disconnectAgent: (bindingId: string) =>

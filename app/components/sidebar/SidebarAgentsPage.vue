@@ -182,7 +182,7 @@ function toggleHistory(id: string) {
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
                         @pointerenter="row.target && session.preload(row.target.id)"
                         @click="openAgent(row.agent.id, row.target?.id)">
-                        <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :sleeping="!row.online" :preview="row.preview"
+                        <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :bird="row.agent.bird" :sleeping="!row.online" :preview="row.preview"
                             :preview-title="row.online ? undefined : row.status">
                             <AgentMatch :text="row.name" :query="query" />
                         </AgentIdentity>

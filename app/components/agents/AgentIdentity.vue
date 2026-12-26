@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /** An agent's picture, name and latest words, the same wherever agents are listed. */
+import type { BirdPreference } from '~~/shared/agents/types';
 import AgentAvatar from './AgentAvatar.vue';
 
 defineProps<{
     agentKey: string;
     avatar?: string;
+    bird?: BirdPreference;
     sleeping?: boolean;
     hideHarness?: boolean;
     /** Empty keeps the line's space while it loads. Leave it out for no line. */
@@ -15,7 +17,7 @@ defineProps<{
 
 <template>
     <span class="agent-identity">
-        <AgentAvatar :agent-key="agentKey" :avatar="avatar" :sleeping="sleeping" :hide-harness="hideHarness" />
+        <AgentAvatar :agent-key="agentKey" :avatar="avatar" :bird="bird" :sleeping="sleeping" :hide-harness="hideHarness" />
         <span class="flex min-w-0 flex-1 flex-col gap-0.5">
             <span class="agent-identity__name truncate"><slot /></span>
             <span v-if="preview !== undefined" class="agent-identity__preview truncate" :title="previewTitle">{{ preview || '\u00a0' }}</span>

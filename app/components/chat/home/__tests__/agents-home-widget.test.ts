@@ -211,6 +211,7 @@ describe('privacy', () => {
     it('shows samples in the editor, never the owner’s own agents', async () => {
         const { wrapper, view, previews } = await start({ preview: true, bindings: [agentBinding({ displayName: 'Private helper' })] });
         expect(view()).toBe('sample');
+        expect(wrapper.find('.harness-badge').exists()).toBe(false);
         expect(wrapper.html()).not.toMatch(/Private helper|flight|binding-/);
         expect(wrapper.find('button').exists()).toBe(false);
         expect(wrapper.text()).toContain('Everyone sees only their own agents.');
@@ -221,7 +222,6 @@ describe('privacy', () => {
     it('reads no messages while Home is out of sight', async () => {
         active.value = false;
         const { previews } = await start();
-        expect(wrapper.find('.harness-badge').exists()).toBe(false);
         expect(previews()).toBe(0);
         active.value = true;
         await flushPromises();

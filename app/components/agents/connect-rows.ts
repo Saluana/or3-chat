@@ -1,12 +1,13 @@
 /** The rows of the Add agent dialog and the Mac app's agents page. */
 import type { AgentSessionState } from '~/composables/agents/useAgentSession';
 import { cardNames } from '~~/shared/agents/names';
-import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
+import { detectedCardId, type BirdPreference, type DetectedAgentCard } from '~~/shared/agents/types';
 import { agentPresence } from './agent-presence';
 
 export interface ConnectCard extends DetectedAgentCard {
     id: string;
     name: string;
+    bird?: BirdPreference;
     presence?: { online: boolean; label: string };
 }
 export type ConnectRow =
@@ -28,7 +29,7 @@ function productRows(state: AgentSessionState, detected: DetectedAgentCard[], he
         const binding = held.has(id) ? undefined : bindings[index];
         return {
             ...card, id, name: names[index]!, avatar: binding ? binding.avatar : card.avatar,
-            connectedBindingId: binding?.id, presence: binding && agentPresence(state, binding),
+            bird: binding?.bird, connectedBindingId: binding?.id, presence: binding && agentPresence(state, binding),
         };
     });
     const alone = (list: ConnectCard[]) => list.map((card): ConnectRow => ({ kind: 'card', id: card.id, card }));

@@ -137,7 +137,7 @@ const samples = [['codex', 'Codex'], ['hermes', 'Hermes'], ['openclaw', 'OpenCla
             <li v-for="row in rows" :key="row.agent.id">
                 <button type="button" class="home-agents__row" :class="{ resting: row.resting }" :data-agent="row.agent.id" :title="row.name"
                     :disabled="!row.open" @pointerenter="row.open && row.recent && session.preload(row.recent.id)" @click="open(row)">
-                    <AgentIdentity hide-harness :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :sleeping="!row.awake" :preview="row.line">{{ row.name }}</AgentIdentity>
+                    <AgentIdentity hide-harness :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :bird="row.agent.bird" :sleeping="!row.awake" :preview="row.line">{{ row.name }}</AgentIdentity>
                     <span v-if="row.unread" class="home-agents__new" role="img" aria-label="New activity" />
                 </button>
             </li>

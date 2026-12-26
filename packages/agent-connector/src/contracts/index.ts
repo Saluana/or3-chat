@@ -103,6 +103,16 @@ export interface WorkingDirectoryPolicy {
     confirmedAt?: number;
     accessScopeLabel: string;
 }
+export type BirdChoice =
+    | { kind: 'auto' | 'base' }
+    | { kind: 'preset'; id: string }
+    | { kind: 'hatched'; id: string; art?: { recipe: string; portrait: string } };
+export type BirdPreference = { animated?: boolean } & (
+    | { mode: 'auto' | 'base'; lastHatch?: string }
+    | { mode: 'preset'; id: string; lastHatch?: string }
+    | { mode: 'hatched'; lastHatch: string }
+);
+
 export interface AgentBinding {
     id: string;
     schemaVersion: typeof SCHEMA_VERSION;
@@ -112,6 +122,7 @@ export interface AgentBinding {
     agentKey: 'hermes' | 'codex' | 'openclaw' | 'simulated' | string;
     displayName: string;
     avatar?: string;
+    bird?: BirdPreference;
     profileId: string;
     protocol: AgentProtocol;
     status: AgentConnectionStatus;
@@ -406,6 +417,9 @@ export const isAgentBinding = shape<AgentBinding>({
     agentKey: id,
     displayName: id,
     avatar: optional(string),
+    // An older client may not recognize a new bird yet. Only writes check catalog membership.
+    bird: optional(v => isRecord(v) && (v.animated === undefined || typeof v.animated === 'boolean') && (v.mode === 'hatched' ? id(v.lastHatch) :
+        (v.mode === 'auto' || v.mode === 'base' || (v.mode === 'preset' && id(v.id))) && optional(id)(v.lastHatch))),
     profileId: id,
     protocol: isAgentProtocol,
     status: isAgentConnectionStatus,

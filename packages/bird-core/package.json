@@ -1,0 +1,6 @@
+{
+    "name": "@or3/bird-core",
+    "private": true,
+    "type": "module",
+    "exports": "./index.js"
+}
