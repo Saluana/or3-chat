@@ -361,7 +361,7 @@ import { usePaginatedSidebarItems } from '~/composables/sidebar/usePaginatedSide
 import {
     computeTimeGroup,
     getTimeGroupLabel,
-    formatTimeDisplay,
+    createTimeDisplayFormatter,
 } from '~/utils/sidebar/sidebarTimeUtils';
 import { matchesSidebarTitle } from '~/utils/sidebar/title-match';
 import type { TimeGroup } from '~/utils/sidebar/sidebarTimeUtils';
@@ -670,6 +670,7 @@ const combinedItems = computed(() => {
     }
 
     // Time-grouped items (flattened for true per-item virtualization)
+    const formatTimeDisplay = createTimeDisplayFormatter();
     for (const [groupKey, groupItems] of groupedItems.value) {
         result.push({
             key: `time-group-header-${groupKey}`,

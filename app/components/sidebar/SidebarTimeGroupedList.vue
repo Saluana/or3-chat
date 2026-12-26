@@ -91,7 +91,7 @@ import { Or3Scroll } from 'or3-scroll';
 import 'or3-scroll/style.css';
 import { usePaginatedSidebarItems } from '~/composables/sidebar/usePaginatedSidebarItems';
 import { useSidebarEnvironment } from '~/composables/sidebar/useSidebarEnvironment';
-import { computeTimeGroup, getTimeGroupLabel, formatTimeDisplay } from '~/utils/sidebar/sidebarTimeUtils';
+import { computeTimeGroup, getTimeGroupLabel, createTimeDisplayFormatter } from '~/utils/sidebar/sidebarTimeUtils';
 import { useSidebarRowMotion } from '~/composables/sidebar/useSidebarRowMotion';
 import { getWorkspaceGeneration } from '~/db/client';
 import { useSidebarGroupDisclosure } from '~/composables/sidebar/useSidebarGroupDisclosure';
@@ -177,6 +177,7 @@ const groupedItemsList = computed(() => {
         groups.get(group)!.push(item);
     }
 
+    const formatTimeDisplay = createTimeDisplayFormatter();
     for (const [groupKey, groupItems] of groups.entries()) {
         result.push({
             key: `time-group-header-${groupKey}`,

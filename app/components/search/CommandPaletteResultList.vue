@@ -47,7 +47,7 @@
             role="listbox"
             aria-label="Search results"
         >
-            <template v-for="row in resultRows" :key="row.key">
+            <template v-for="row in resultRows()" :key="row.key">
                 <li
                     v-if="row.kind === 'heading'"
                     :id="`${listboxId}-group-${row.categoryId}`"
@@ -109,7 +109,7 @@
                         >
                             {{ rowDetail(row.result) }}
                         </span>
-                        <span v-if="timeLabel(row.result.updatedAt)" class="mt-1 block text-[11px] text-[color:var(--md-on-surface-variant)] sm:hidden">{{ timeLabel(row.result.updatedAt) }}</span>
+                        <span v-if="row.timeLabel" class="mt-1 block text-[11px] text-[color:var(--md-on-surface-variant)] sm:hidden">{{ row.timeLabel }}</span>
                     </span>
 
                     <span
@@ -122,11 +122,11 @@
                     <template v-else>
                         <span class="hidden shrink-0 grid-cols-1 items-center justify-items-end sm:grid">
                             <span
-                                v-if="timeLabel(row.result.updatedAt)"
+                                v-if="row.timeLabel"
                                 class="col-start-1 row-start-1 text-[10.5px] tabular-nums text-[color:var(--md-on-surface-variant)]/80 transition-opacity"
                                 :class="{ 'opacity-0': row.result.key === activeKey }"
                                 :aria-hidden="row.result.key === activeKey"
-                            >{{ timeLabel(row.result.updatedAt) }}</span>
+                            >{{ row.timeLabel }}</span>
                             <span
                                 class="col-start-1 row-start-1 rounded border border-[color:var(--md-border-color)] bg-[color:var(--md-surface)] px-1.5 py-0.5 text-[10px] leading-none text-[color:var(--md-on-surface-variant)] transition-opacity"
                                 :class="{ 'opacity-0': row.result.key !== activeKey }"
@@ -183,6 +183,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { createTimeDisplayFormatter } from '~/utils/sidebar/sidebarTimeUtils';
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { useIcon } from '~/composables/useIcon';
 import type { PaletteResultGroup } from '~/composables/search/useCommandPalette';
@@ -224,15 +225,24 @@ const searchIcon = useIcon('palette.search');
 const chevronIcon = useIcon('ui.chevron.right');
 const { iconForResult } = usePaletteIcons();
 
-const resultRows = computed(() => props.groups.flatMap(group => [
-    {
-        kind: 'heading' as const,
-        key: `group:${group.categoryId}`,
-        categoryId: group.categoryId,
-        label: group.label,
-    },
-    ...group.results.map(result => ({ kind: 'result' as const, key: `result:${result.key}`, result })),
-]));
+// Re-evaluate recency on each render, even when only the active key changed.
+function resultRows() {
+    const format = createTimeDisplayFormatter();
+    return props.groups.flatMap(group => [
+        {
+            kind: 'heading' as const,
+            key: `group:${group.categoryId}`,
+            categoryId: group.categoryId,
+            label: group.label,
+        },
+        ...group.results.map(result => ({
+            kind: 'result' as const,
+            key: `result:${result.key}`,
+            result,
+            timeLabel: paletteTimeLabel(result.updatedAt, format),
+        })),
+    ]);
+}
 
 const resultCount = computed(() =>
     props.groups.reduce((total, group) => total + group.results.length, 0)
@@ -319,9 +329,5 @@ function imageBytes(result: PaletteResult): number | null {
 
 function optionId(key: string): string {
     return paletteOptionDomId(key);
-}
-
-function timeLabel(updatedAt?: number): string {
-    return paletteTimeLabel(updatedAt);
 }
 </script>
