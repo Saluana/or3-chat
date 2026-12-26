@@ -28,6 +28,7 @@
     color: var(--md-on-surface-variant);
 }
 .agent-row-icon:hover:enabled { background: var(--md-surface-active); color: var(--md-on-surface); }
+.agent-row-icon:disabled { opacity: 0.38; cursor: not-allowed; }
 @media (pointer: coarse) { .agent-row-icon { width: 40px; height: 40px; } }
 
 /* A row in a column of plain text. Its highlight reaches a little past the words on both sides. */

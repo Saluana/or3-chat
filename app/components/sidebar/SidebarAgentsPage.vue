@@ -183,6 +183,7 @@ function toggleHistory(id: string) {
             <section v-for="row in rows" :key="row.agent.id" class="mb-1">
                 <div class="agent-row" :class="{ selected: row.active && !(row.history.length && (query || expanded.has(row.agent.id))) }">
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
+                        :title="!row.target && linked?.locked ? 'Unlock to start a conversation' : undefined"
                         @pointerenter="row.target && session.preload(row.target.id)"
                         @click="openAgent(row.agent.id, row.target?.id)">
                         <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :bird="row.agent.bird" :sleeping="!row.online" :preview="row.preview"
@@ -193,7 +194,7 @@ function toggleHistory(id: string) {
                     <span v-if="row.unread" class="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="New activity" />
                     <div class="agent-actions">
                         <button v-if="row.online && !viewOnly" type="button" class="agent-row-icon new-thread"
-                            :aria-label="'New chat with ' + row.name" title="New chat"
+                            :aria-label="'New chat with ' + row.name" :title="linked?.locked ? 'Unlock to start a new chat' : 'New chat'"
                             :disabled="creating || linked?.locked" @click="newAgentThread(row.agent.id)">
                             <UIcon :name="plus" class="size-4" />
                         </button>
@@ -277,7 +278,7 @@ function toggleHistory(id: string) {
     color: var(--md-on-surface);
 }
 .agent-row.selected, .history-row.selected { background: var(--md-surface-active); }
-.agent-row:hover, .history-row:hover { background: var(--md-surface-hover); }
+.agent-row:has(> .agent-open:enabled):hover, .history-row:hover { background: var(--md-surface-hover); }
 .agent-open {
     display: flex;
     flex: 1;
@@ -286,6 +287,7 @@ function toggleHistory(id: string) {
     text-align: start;
     padding-block: 9px;
 }
+.agent-open:disabled { opacity: 0.45; cursor: not-allowed; }
 .agent-preview { font-size: 13px; line-height: 18px; color: var(--md-on-surface-variant); }
 .agent-actions { display: flex; align-items: center; flex: none; }
 button:enabled { cursor: pointer; }
