@@ -1121,7 +1121,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Link a laptop, tablet or other device to the computer running your agents, unlock with a passkey or PIN, allow a blocked device again, choose shared agents, turn on approvals, preview a message held while the computer is asleep, remove devices, link without the Mac app with or3-agent-connector allow, and set up, check, change or turn off a relay in the admin area."
+                    "summary": "Link a laptop, tablet or other device to the computer running your agents, unlock in the chat or sidebar with a passkey or PIN, allow a blocked device again, choose shared agents, turn on approvals, preview a message held while the computer is asleep, remove devices, link without the Mac app with or3-agent-connector allow, and set up, check, change or turn off a relay in the admin area."
                 },
                 {
                     "name": "experimental-linked-devices-privacy.md",

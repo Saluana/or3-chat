@@ -26,7 +26,7 @@ The new device can use every agent that is connected when you link it. Approvals
 
 ## Choose how to unlock
 
-The new device asks once how you want to unlock it.
+Choose how to unlock in the open agent chat, or in **Agents** if no chat is open. On a phone you can also do this in the sidebar.
 
 - **Use a passkey.** Face ID, Touch ID, Windows Hello or a security key.
 - **Use a PIN instead.** Six digits, entered twice. Easy ones are refused.
@@ -68,7 +68,7 @@ Connecting, renaming, pausing or disconnecting agents, installing them, signing 
 - **Office Mac uses another OR3 server now** means someone switched servers in the Mac app. The device connects again when the Mac switches back.
 - **This page can't reach Office Mac any more** means the site moved to another relay while the page was open. Copy anything you haven't sent, then choose **Reload**.
 
-Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
+Look above the message box for the connection status. If no agent chat is open, check **Agents** in the sidebar. Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
 
 Write a message and choose **Send when it's back** to hold one message. A preview above the message box shows which message is waiting. It is held in that tab only. Keep the tab open, or choose **Cancel**. Nothing is held unless you choose it. Commands that need a yes from you, such as `/undo`, can't wait.
 

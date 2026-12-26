@@ -235,6 +235,6 @@ describe('linked device linking recovery', () => {
         const wrapper = mount(LinkedLinking, { global: { stubs } });
         expect(wrapper.text()).toContain('wasn’t allowed');
         expect(wrapper.text()).toContain('OR3 → Link your device');
-        expect(wrapper.text()).toContain('This page will notice');
+        expect(wrapper.text()).toContain('Your devices');
     });
 });

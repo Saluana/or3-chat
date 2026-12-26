@@ -20,6 +20,7 @@ import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentIdentity from '~/components/agents/AgentIdentity.vue';
 import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
 import '~/components/agents/agent-rows.css';
+import LinkedUnlink from '~/components/agents/link/LinkedUnlink.vue';
 import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
 import { dashboardOf } from '~/features/desktop/shell';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
@@ -42,7 +43,7 @@ const cloudOffered = useCloudOffered();
 const cloudOnly = computed(() => cloudOffered.value && !access.trustedClient && !access.visible.value);
 /** Until it is linked, and while reading is locked, there is nothing of the computer's to list. */
 const nothingToList = computed(() => cloud.state.agents.length > 0 || cloudOnly.value || (!!linked &&
-    (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked)));
+    (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked || !!linked.problem)));
 const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
 /** Inside the Mac app and not linked: the one button for that is in the list itself. */
 const macUnlinked = computed(() => !!linked?.showAgents && linked.saved === null);
@@ -225,6 +226,7 @@ function toggleHistory(id: string) {
                     </div>
                 </div>
             </section>
+            <LinkedUnlink v-if="linked?.problem && !linked.mustReload && !cloudOnly" class="mt-2" />
             <CloudAgentRows :query="query" />
             <AgentListSkeleton v-if="!rows.length && !nothingToList && state.status === 'connecting'" compact label="Connecting…" />
             <div v-else-if="!rows.length && !nothingToList" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
@@ -292,16 +294,8 @@ function toggleHistory(id: string) {
 .agent-actions { display: flex; align-items: center; flex: none; }
 button:enabled { cursor: pointer; }
 button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); border-radius: var(--md-border-radius-small); }
-/* Hung from a line under the middle of the agent's picture, which is 40px wide and 8px in. */
-.agent-history { position: relative; margin-block-end: 6px; padding-inline-start: 34px; }
-.agent-history::before {
-    content: '';
-    position: absolute;
-    inset-block: 4px;
-    inset-inline-start: 27.5px;
-    border-inline-start: 1px solid var(--md-outline-variant);
-    pointer-events: none;
-}
+/* Align history titles with the agent name. */
+.agent-history { margin-block-end: 6px; padding-inline-start: 50px; }
 .history-row { gap: 0; padding-inline: 0 2px; }
 .history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding-block: 7px; padding-inline: 8px 4px; font-size: 13px; text-align: start; }
 </style>
