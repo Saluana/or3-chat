@@ -447,10 +447,12 @@ test('search and open mentions follow renames, content edits, deletion, and work
 });
 
 test.describe('mobile mention input', () => {
-    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    test.use({ isMobile: true, hasTouch: true });
 
     test('opening the picker keeps typing in the composer until the user taps a control', async ({ page }) => {
         test.skip(process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true', 'Uses the production workspace fixture.');
+        // The shared onboarding hook uses the desktop palette button.
+        await page.setViewportSize({ width: 390, height: 844 });
         await openPlainChat(page, 'workspace=1');
         const input = page.getByRole('textbox', { name: 'Message input', exact: true });
         // Cover the mounted editor as well as the early input journeys above.
