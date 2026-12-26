@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Or3DB } from '~/db/client';
 import { getWriteTxTableNames } from '~/db/util';
 import * as generations from '~/core/storage/generation';
-import { pauseHistoryProtocol } from '../history-incarnation';
+import { pauseHistoryProtocol, protocolPauseId, releaseHistoryProtocol } from '../history-incarnation';
+import { isRecentOpId } from '../recent-op-cache';
 import { OutboxManager } from '../outbox-manager';
 import { getHookBridge, _resetHookBridge } from '../hook-bridge';
 import { FULL_HISTORY_PULL_RETENTION, type PendingOp, type PushBatch, type PushResult, type SyncProvider } from '~~/shared/sync/types';
@@ -371,6 +372,53 @@ describe('outbox durable recovery integration', () => {
             expect(await db.pending_ops.toArray()).toEqual([
                 expect.objectContaining({ id: rows[15]!.id, claimId: 'replacement' }),
             ]);
+        } finally { other.close(); }
+    });
+
+    it.each([
+        ['pause', 28], ['history', 28], // Another freeze group would follow.
+        ['pause', 4], ['history', 4],   // The current group is the last one.
+        ['pause', 1], ['history', 1],   // Per-item freeze path.
+        ['legacy pause', 4],
+    ] as const)('defers the full push when %s changes during freeze of %i puts', async (boundary, count) => {
+        await db.sync_state.put({ id: 'sync_history', historyIncarnation: 'I', phase: 'ready',
+            resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
+        const rows = Array.from({ length: count }, (_, i) => op('freeze-race-' + i, i + 1));
+        await db.pending_ops.bulkPut(rows);
+        const other = new Or3DB(db.name);
+        await other.open();
+        try {
+            const scope = { workspaceId: db.name };
+            const push = vi.fn(async ({ ops }: PushBatch) => ({ ...accepted(ops), historyIncarnation: 'I' }));
+            const p = provider(push);
+            let competing: Promise<unknown> | undefined;
+            db.pending_ops.hook('updating', changes => {
+                if (!('wireNormalized' in changes && changes.wireNormalized)) return;
+                competing ??= Dexie.ignoreTransaction(() => boundary === 'history'
+                    ? other.sync_state.update('sync_history', { historyIncarnation: 'J' })
+                    : pauseHistoryProtocol(other, p.id, scope, null));
+            });
+            const outbox = manager(boundary === 'legacy pause' ? p : { ...p, capabilities: { historyIncarnation: 'v1' } });
+            expect(await outbox.flush()).toBe(false);
+            await competing;
+            expect(push).not.toHaveBeenCalled();
+            expect(rows.some(row => isRecentOpId(row.stamp.opId,
+                { dbName: db.name, historyIncarnation: 'I' }))).toBe(false);
+            const retained = await db.pending_ops.toArray();
+            expect(retained).toHaveLength(count);
+            expect(retained.every(row => row.attempts === 0)).toBe(true);
+            if (boundary === 'history') {
+                // The old owner cannot update leases in the replacement history.
+                expect(retained.every(row => row.status === 'in_flight')).toBe(true);
+            } else {
+                const id = protocolPauseId(p.id, scope);
+                await releaseHistoryProtocol(other, id, (await other.sync_state.get(id))?.pauseId);
+                await outbox.flush();
+                expect(push).toHaveBeenCalledTimes(1);
+                expect(push.mock.calls[0]![0].ops.map(row => row.stamp.opId).sort())
+                    .toEqual(rows.map(row => row.stamp.opId).sort());
+                expect(await db.pending_ops.count()).toBe(0);
+            }
         } finally { other.close(); }
     });
 
