@@ -79,6 +79,8 @@ export function createContinuationDeltaNormalizer(
         prefixBuffer += value;
         if (!atEnd && prefixBuffer.length < prefix.length) return '';
         if (prefixBuffer.startsWith(prefix)) {
+            // The marker promises the exact next character, including any space.
+            boundaryPending = false;
             prefixBuffer = prefixBuffer.slice(prefix.length);
         }
         prefixPending = false;
@@ -102,4 +104,18 @@ export function createContinuationDeltaNormalizer(
             return resolveOverlap(true);
         },
     };
+}
+
+/** Only a failed provider read should drain pending text. Errors in the
+ * consuming loop (budget, persistence, ownership) close this iterator instead. */
+export async function* readContinuationEvents<T>(
+    events: AsyncIterable<T>,
+    onReadFailure: (error: unknown) => void | Promise<void>
+): AsyncGenerator<T> {
+    try {
+        yield* events;
+    } catch (error) {
+        await onReadFailure(error);
+        throw error;
+    }
 }

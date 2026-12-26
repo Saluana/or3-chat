@@ -425,7 +425,7 @@ describe('continue/retry regressions', () => {
                 (async function* () {
                     if (type === 'image' || type === 'superseded-image') {
                         yield { type: 'image', url: 'data:image/png;base64,AQ==' };
-                        yield { type: 'text', text: '>>after image' };
+                        yield { type: 'text', text: '>> after image' };
                     } else if (type === 'slow-text') {
                         yield { type: 'text', text: `>> ${'x'.repeat(32768)}` };
                         yield { type: 'text', text: ' world' };

@@ -31,15 +31,7 @@ beforeEach(async () => {
     ]);
 });
 afterEach(async () => { const db = getDb(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(db.name); setHookEngine(null); });
-it.each([false, true])('persists measured continuation usage through canonical reload (provider interruption %s)', async (interrupted) => {
-    provider.mockImplementation(async function* (input: Parameters<typeof captureUsagePrefix>[0] & { orMessages: Parameters<typeof captureUsagePrefix>[0]['messages'] }): AsyncGenerator<ORStreamEvent> {
-        const prefix = await captureUsagePrefix({ model: input.model, messages: input.orMessages, countText: countTokensApprox });
-        yield { type: 'text', text: '>> world' };
-        const usage = { prompt_tokens: 456, completion_tokens: 12, response_id: 'continued-request' };
-        yield { type: 'usage', usage, requestUsage: attachRequestUsage(prefix, usage, { requestId: 'host', iteration: 1, measuredAt: 123 }) };
-        if (interrupted) throw new Error('Scripted interruption after measurement');
-        yield { type: 'done' };
-    });
+function continuationFixture() {
     const db = getDb(); const accumulator = { reset: vi.fn(), append: vi.fn(), finalize: vi.fn(), state: { finalized: false } };
     const request = createChatRequest({ requestId: 'continue', kind: 'continue', originDb: db, workspaceId: workspace, threadId: 'thread', accumulator });
     request.ownsView = () => !request.cancelled;
@@ -50,6 +42,63 @@ it.each([false, true])('persists measured continuation usage through canonical r
         useAiSettings: () => ({ settings: ref(undefined) }), resetStream: vi.fn(),
         resolveContextPolicy: async () => ({ model: { context_length: 1_000_000 },
             userMaxContextTokens: null, source: 'openrouter-live' }) };
+    return { db, request, ctx, accumulator };
+}
+
+it.each(['disconnect', 'lost view', 'complete'])('handles buffered continuation on %s', async (end) => {
+    const { db, request, ctx, accumulator } = continuationFixture();
+    const base = 'She opened the door and he';
+    const tail = ' opened the door';
+    await db.messages.update('assistant', { error: 'stream_interrupted', data: { content: base } });
+    provider.mockImplementation(async function* () {
+        for (const text of ['>', '> opened', ' the door']) yield { type: 'text', text };
+        if (end === 'complete') return;
+        if (end === 'lost view') request.ownsView = () => false;
+        throw new Error('Provider disconnected');
+    });
+    await continueMessageImpl(ctx, 'assistant');
+    const stored = (await db.messages.get('assistant'))!;
+    const expected = end === 'lost view' ? base : base + tail;
+    expect(stored.pending).toBe(false);
+    expect(stored.error ?? null).toBe(end === 'complete' ? null : 'stream_interrupted');
+    expect(storedMessagesToCanonicalTranscript([stored])[0]?.content).toBe(expected);
+    expect(accumulator.append.mock.calls.map(([text]) => text).join('')).toBe(expected);
+});
+
+it('deduplicates replay after a second disconnect and recovers on the same reply', async () => {
+    const db = getDb();
+    const base = 'She opened the door and he';
+    await db.messages.update('assistant', { error: 'stream_interrupted', data: { content: base } });
+    const partial = base + ' opened the door';
+    for (const [delta, expected, interrupted] of [
+        [' opened the door', partial, true],
+        ['the door', partial, true],
+        ['the door again.', partial + ' again.', false],
+    ] as const) {
+        provider.mockImplementationOnce(async function* () {
+            yield { type: 'text', text: '>>' + delta };
+            if (interrupted) throw new Error('Provider disconnected');
+        });
+        const { ctx } = continuationFixture();
+        await continueMessageImpl(ctx, 'assistant');
+        const stored = (await db.messages.get('assistant'))!;
+        expect(storedMessagesToCanonicalTranscript([stored])[0]?.content).toBe(expected);
+        expect(stored.error ?? null).toBe(interrupted ? 'stream_interrupted' : null);
+        expect(stored.pending).toBe(false);
+    }
+    expect(provider).toHaveBeenCalledTimes(3);
+});
+
+it.each([false, true])('persists measured continuation usage through canonical reload (provider interruption %s)', async (interrupted) => {
+    provider.mockImplementation(async function* (input: Parameters<typeof captureUsagePrefix>[0] & { orMessages: Parameters<typeof captureUsagePrefix>[0]['messages'] }): AsyncGenerator<ORStreamEvent> {
+        const prefix = await captureUsagePrefix({ model: input.model, messages: input.orMessages, countText: countTokensApprox });
+        yield { type: 'text', text: '>> world' };
+        const usage = { prompt_tokens: 456, completion_tokens: 12, response_id: 'continued-request' };
+        yield { type: 'usage', usage, requestUsage: attachRequestUsage(prefix, usage, { requestId: 'host', iteration: 1, measuredAt: 123 }) };
+        if (interrupted) throw new Error('Scripted interruption after measurement');
+        yield { type: 'done' };
+    });
+    const { db, request, ctx } = continuationFixture();
     await continueMessageImpl(ctx, 'assistant');
     const wire = provider.mock.calls[0]?.[0].orMessages;
     expect(wire).toEqual([
