@@ -658,11 +658,16 @@ export function useWorkspaceTabDrafts() {
         if (!tabId) return;
         const key = memoryKey(scope, tabId);
         clearDiscardTimer(key);
-        drafts.set(key, { scope, tabId, draft });
         const persisted = toPersisted(draft);
         const durable = durableDrafts.get(key);
         if (persisted !== undefined && durable !== undefined && !dirty.has(key) && !inFlightDrafts.has(key)
-            && !failedDrafts.has(key) && samePersistedContent(persisted, durable)) return;
+            && !failedDrafts.has(key) && samePersistedContent(persisted, durable)) {
+            // Restore can flush this sequence again. Keep its exact timestamp
+            // while refreshing runtime details such as attachment previews.
+            drafts.set(key, { scope, tabId, draft: durable ? { ...draft, updatedAt: durable.updatedAt } : draft });
+            return;
+        }
+        drafts.set(key, { scope, tabId, draft });
         advanceSequence(key);
         if (persisted !== undefined) writeJournal(scope, tabId, persisted);
         markDirty(scope, tabId);
