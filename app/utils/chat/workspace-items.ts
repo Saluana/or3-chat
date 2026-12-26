@@ -1,3 +1,4 @@
+import { jsonTextPage } from './workspace-text-page';
 import type { Message, Post, Project, Thread } from '~/db/schema';
 import { resolveThreadProjection } from './compaction/history';
 import { normalizeMessageContent, tiptapToPlainText } from '~/core/search/command-palette/normalize';
@@ -108,13 +109,7 @@ export async function workspaceRead(scope: WorkspaceOperationScope, item: Worksp
         offset = Number(cursor.offset);
     }
     // Bound encoded output without cutting a Unicode code point; continuation keeps every byte retrievable.
-    let content = '';
-    let bytes = 0;
-    for (const character of loaded.content.slice(offset)) {
-        const size = new TextEncoder().encode(JSON.stringify(character).slice(1, -1)).byteLength;
-        if (bytes + size > READ_PAGE_BYTES) break;
-        content += character; bytes += size;
-    }
+    const content = jsonTextPage(loaded.content, offset, READ_PAGE_BYTES);
     const next = offset + content.length;
     scope.assertCurrent();
     return {
