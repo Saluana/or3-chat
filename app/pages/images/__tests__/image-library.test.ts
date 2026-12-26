@@ -75,9 +75,9 @@ describe('image library views', () => {
     it('orders summaries by locale-aware name with deterministic ties', () => {
         const summaries = [
             makeSummary('h1', { name: 'banana.png' }),
-            makeSummary('h2', { name: 'apple.png' }),
-            makeSummary('h3', { name: 'Apple.png' }),
             makeSummary('h4', { name: 'apple.png' }),
+            makeSummary('h3', { name: 'Apple.png' }),
+            makeSummary('h2', { name: 'apple.png' }),
         ];
 
         // Case-insensitive equality falls back to hash order.
@@ -94,4 +94,23 @@ describe('image library views', () => {
             'h4',
         ]);
     });
+
+    it.each(['name-asc', 'name-desc'] as const)(
+        'keeps Unicode ties in hash order across pages for %s',
+        (sort) => {
+            const names = ['résumé.png', 're\u0301sume\u0301.png'];
+            const hashes = Array.from({ length: 53 }, (_, i) => `h${100 + i}`);
+            const summaries = Object.freeze(
+                [...hashes].reverse().map((hash, i) =>
+                    makeSummary(hash, { name: names[i % 2]! })
+                )
+            );
+
+            expect(orderImageSummariesByName([], sort)).toEqual([]);
+            expect(orderImageSummariesByName([makeSummary('a')], sort)).toEqual(['a']);
+            const ordered = orderImageSummariesByName(summaries, sort);
+            expect(ordered.slice(0, 50)).toEqual(hashes.slice(0, 50));
+            expect(ordered.slice(50)).toEqual(hashes.slice(50));
+        }
+    );
 });

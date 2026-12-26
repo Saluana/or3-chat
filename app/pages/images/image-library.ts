@@ -78,16 +78,15 @@ export function orderImageSummariesByName(
     summaries: readonly ImageSummary[],
     sort: 'name-asc' | 'name-desc'
 ): string[] {
+    if (summaries.length < 2) return summaries.map((summary) => summary.hash);
+
+    const { compare } = new Intl.Collator(undefined, { sensitivity: 'base' });
     return [...summaries]
         .sort((a, b) => {
             const comparison =
                 sort === 'name-asc'
-                    ? a.name.localeCompare(b.name, undefined, {
-                          sensitivity: 'base',
-                      })
-                    : b.name.localeCompare(a.name, undefined, {
-                          sensitivity: 'base',
-                      });
+                    ? compare(a.name, b.name)
+                    : compare(b.name, a.name);
             if (comparison !== 0) return comparison;
             return a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0;
         })
