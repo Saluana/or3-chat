@@ -158,3 +158,41 @@ it.each(['root keys', 'parent keys', 'parent range', 'compound', 'compound and r
         else expect(activity).toHaveBeenCalledWith('[updated_at+created_at+id]');
     }
 );
+
+it('resolves mixed legacy memberships once per snapshot and follows parent links over stale roots', async () => {
+    const project = { id: 'p', name: 'Project', created_at: 1, updated_at: 1, clock: 1, deleted: false };
+    await db.threads.bulkAdd([
+        thread('local'), thread('shared'), thread('gone', { deleted: true }),
+        thread('foreign', { project_id: 'q', title: 'Private' }),
+        thread('explicit', { project_id: 'p' }),
+        thread('branch', { parent_thread_id: 'foreign', root_thread_id: 'local', updated_at: 2 }),
+    ]);
+    await db.projects.bulkAdd([
+        { ...project, data: JSON.stringify([
+            ' local ', { id: 'local', kind: ' CHAT ' }, 'branch', 'shared', 'missing', 'gone',
+            'foreign', 'explicit', null, 7, { id: 4 }, { kind: 'plugin', id: 'shared' },
+        ]) },
+        { ...project, id: 'q', data: ['shared', 'shared', 'explicit', { kind: 'doc', id: 'local' }] },
+        { ...project, id: 'deleted', deleted: true, data: ['local', 'branch'] },
+    ]);
+    const read = () => readFamilyPage(db, { type: 'thread', filter: { projectId: 'p' }, limit: 10 });
+    const { items } = await read();
+    expect(items.map(item => item.id)).toEqual(['branch', 'local', 'explicit']);
+    expect(items[0]).toMatchObject({ title: 'Match', family: { rootId: 'foreign', originalId: undefined } });
+
+    await db.projects.update('q', { data: ['local'] });
+    expect((await read()).items.map(item => item.id)).toEqual(['branch', 'shared', 'explicit']);
+});
+
+it('only parses malformed owner data during fallback when a live unassigned chat needs it', async () => {
+    const project = { id: 'p', name: 'Project', created_at: 1, updated_at: 1, clock: 1, deleted: false };
+    await db.projects.bulkAdd([{ ...project, data: ['chat'] }, { ...project, id: 'q', data: '{' }]);
+    await db.threads.add(thread('chat', { project_id: 'p' }));
+    const read = () => {
+        vi.spyOn(db.WhereClause.prototype, 'anyOf').mockImplementationOnce(rejectIndex);
+        return readFamilyPage(db, { type: 'thread', filter: { projectId: 'p' }, limit: 5 });
+    };
+    expect((await read()).items.map(item => item.id)).toEqual(['chat']);
+    await db.threads.update('chat', { project_id: null });
+    await expect(read()).rejects.toThrow(SyntaxError);
+});

@@ -1,11 +1,10 @@
 import Dexie, { cmp } from 'dexie';
 import { matchesSidebarTitle } from './title-match';
-import { chatOwnerIn } from '~/db/project-workspace';
 import type { Or3DB } from '~/db/client';
 import type { Thread, Post, Project, ExplorerItemKey } from '~/db/schema';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 import { getKvByName, tombstoneKvByName } from '~/db/kv';
-import { normalizeProjectData } from '~/utils/projects/normalizeProjectData';
+import { normalizeProjectData, preservedProjectEntries, projectEntryIdentity } from '~/utils/projects/normalizeProjectData';
 import { PROJECT_POST_TYPES, ProjectSourceSchema, readPersistedProjectRecord } from '~~/shared/projects/workspace';
 
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
@@ -117,13 +116,13 @@ async function* threadPages(db: Or3DB) {
     }
 }
 
-/** Count families, not member rows. No message table is read. */
+/** Match chatOwnerIn for unassigned chats within this read’s project snapshot. */
 async function legacyProjectMembers(db: Or3DB, projectId?: string) {
     const legacy = new Set<string>();
     if (projectId === undefined) return legacy;
     const project = await db.projects.get(projectId);
     if (!project || project.deleted) return legacy;
-    const ids = normalizeProjectData(project.data).flatMap(entry => entry.kind === 'chat' ? [entry.id] : []);
+    const ids = [...new Set(normalizeProjectData(project.data).filter(entry => entry.kind === 'chat').map(entry => entry.id))];
     if (!ids.length) return legacy;
     const threadRows = db.threads.bulkGet(ids);
     let threads: (Thread | undefined)[];
@@ -133,8 +132,24 @@ async function legacyProjectMembers(db: Or3DB, projectId?: string) {
     } catch {
         [threads, owners] = await Promise.all([threadRows, db.projects.toArray()]);
     }
+    const candidates = new Map<string, Project | null | undefined>();
     for (const thread of threads) {
-        if (thread && !thread.deleted && !thread.project_id && chatOwnerIn(thread, owners) === projectId) legacy.add(thread.id);
+        if (thread && !thread.deleted && !thread.project_id) candidates.set(`chat:${thread.id}`, undefined);
+    }
+    if (!candidates.size) return legacy;
+
+    // Repeated entries in one row count once. A second row makes the owner ambiguous.
+    for (const owner of owners) {
+        if (owner.deleted) continue;
+        for (const entry of preservedProjectEntries(owner.data)) {
+            const key = projectEntryIdentity(entry);
+            if (!key || !candidates.has(key)) continue;
+            const previous = candidates.get(key);
+            candidates.set(key, previous === undefined || previous === owner ? owner : null);
+        }
+    }
+    for (const thread of threads) {
+        if (thread && candidates.get(`chat:${thread.id}`)?.id === projectId) legacy.add(thread.id);
     }
     return legacy;
 }
