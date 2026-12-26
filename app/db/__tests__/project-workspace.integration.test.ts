@@ -1484,6 +1484,27 @@ describe('automatic project memory capture', () => {
             probabilities: { save, skip: (1 - save) / 2, uncertain: (1 - save) / 2 } } },
         usage: { cost: 0.00001 } }), { status: 200 });
     afterEach(() => vi.unstubAllGlobals());
+    it('ranks repeated substrings and keeps the first tied references at the top-20 cutoff', async () => {
+        await seed();
+        await db.messages.update('auto-user', { data: { content: 'SQLite and CAFÉTERIA' } });
+        const manual = await saveProjectMemory(scope(), 'a', { text: 'SQLite' }, 'manual');
+        const ties = Array.from({ length: 20 }, (_, i) => ({
+            ...manual.row, id: 'tie-' + (100 + i), content: JSON.stringify({ text: 'an an ' + i }),
+        }));
+        await db.posts.bulkPut(ties);
+        await saveProjectMemory(scope(), 'a', { text: 'CAFÉ café', origin: 'automatic' }, 'live');
+        await saveProjectMemory(scope(), 'a', { text: 'SQL sql SQL', origin: 'automatic' }, 'past');
+        await db.posts.update('past', { deleted: true });
+        const fetcher = vi.fn().mockResolvedValueOnce(gate(0.1));
+        vi.stubGlobal('fetch', fetcher);
+        await captureAutomaticMemories(scope(), 'a', 'auto-chat', 'auto-assistant');
+        expect(JSON.parse(fetcher.mock.calls[0]![1].body).state.existing).toEqual([
+            { id: 'past', text: 'SQL sql SQL', replaceable: false },
+            { id: 'live', text: 'CAFÉ café', replaceable: true },
+            { id: 'manual', text: 'SQLite', replaceable: false },
+            ...ties.slice(0, 17).map(({ id }, i) => ({ id, text: 'an an ' + i, replaceable: false })),
+        ]);
+    });
     // Deleted history must neither consume live capacity nor poison a commit
     // when another device syncs its tombstones while inference is running.
     it.each(['before', 'during'] as const)('keeps capturing with over 500 dismissed memories synced %s inference', async timing => {
