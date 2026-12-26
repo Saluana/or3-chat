@@ -16,9 +16,9 @@
                     <ModelCatalogSidebar
                         v-model:scope="scope"
                         :total-count="baseModels.length"
-                        :favorites-count="baseModels.filter(model => isFavorite(model)).length"
-                        :recent-count="baseModels.filter(model => recentModelIds.includes(model.id)).length"
-                        :pinned-count="baseModels.filter(model => workspaceModels.policy.value.pinned.includes(model.id)).length"
+                        :favorites-count="favoritesCount"
+                        :recent-count="recentCount"
+                        :pinned-count="pinnedCount"
                         :providers="providerCounts"
                         :selected-provider="selectedProvider"
                         :categories="categoryEntries"
@@ -325,9 +325,9 @@
         <ModelCatalogSidebar
             v-model:scope="scope"
             :total-count="baseModels.length"
-            :favorites-count="baseModels.filter(model => isFavorite(model)).length"
-            :recent-count="baseModels.filter(model => recentModelIds.includes(model.id)).length"
-            :pinned-count="baseModels.filter(model => workspaceModels.policy.value.pinned.includes(model.id)).length"
+            :favorites-count="favoritesCount"
+            :recent-count="recentCount"
+            :pinned-count="pinnedCount"
             :providers="providerCounts"
             :selected-provider="selectedProvider"
             :categories="categoryEntries"
@@ -615,12 +615,20 @@ const baseModels = computed<OpenRouterModel[]>(() =>
     (searchQuery.value.trim() ? searchResults.value : modelCatalog.value).filter(model => isChatModel(model) && !isModelHidden(workspaceModels.policy.value, model.id))
 );
 
+const favoriteIds = computed(() => new Set(favoriteModels.value.map((f) => f.id)));
+const favoritesCount = computed(() => baseModels.value.filter(isFavorite).length);
+const recentCount = computed(() =>
+    baseModels.value.filter((model) => recentModelIds.value.includes(model.id)).length
+);
+const pinnedCount = computed(() =>
+    baseModels.value.filter((model) => workspaceModels.policy.value.pinned.includes(model.id)).length
+);
+
 const scopedModels = computed<OpenRouterModel[]>(() => {
     if (scope.value === 'recent') return baseModels.value.filter(model => recentModelIds.value.includes(model.id));
     if (scope.value === 'pinned') return baseModels.value.filter(model => workspaceModels.policy.value.pinned.includes(model.id));
     if (scope.value !== 'favorites') return baseModels.value;
-    const favIds = new Set(favoriteModels.value.map((f) => f.id));
-    return baseModels.value.filter((m) => favIds.has(m.id));
+    return baseModels.value.filter(isFavorite);
 });
 
 const providerCounts = computed(() => countByPlatform(scopedModels.value));
@@ -713,7 +721,7 @@ function clearFilters() {
 // ---------------------------------------------------------------------------
 
 function isFavorite(m: OpenRouterModel) {
-    return favoriteModels.value.some((f) => f.id === m.id);
+    return favoriteIds.value.has(m.id);
 }
 
 function toggleFavorite(m: OpenRouterModel) {
