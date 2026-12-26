@@ -495,7 +495,9 @@ Failed deliveries are retried with a fixed schedule of increasing delays:
 | 5 | 30 minutes |
 | 6 | 1 hour |
 
-Each delay starts when the previous attempt fails. Retries stop when the next one would fall outside the configured `OR3_WEBHOOKS_MAX_RETRY_HOURS` window (default: 1 hour, measured from the event). The default window therefore ends after attempt 5. Set it to 2 or more to allow attempt 6.
+Each delay starts when the previous attempt fails. The deadline is measured from when OR3 queues the delivery. The shorter of `OR3_WEBHOOKS_MAX_RETRY_HOURS` (default 1 hour) and `OR3_WEBHOOKS_LOG_RETENTION_HOURS` (default 72 hours) sets that deadline. The default schedule stops after attempt 5. To allow attempt 6, both settings must be at least 2 hours. If retention is shorter than the retry window, OR3 warns once when the webhook runtime starts.
+
+If the next retry, receiver cooldown or rate-limit reset would fall after the deadline, OR3 marks the delivery failed immediately. It records the reason, updates webhook health and uses the usual failure notification for eligible user webhooks. The same applies when a worker claims overdue work after downtime. Waiting does not use an attempt.
 
 A delivery is considered **successful** on any HTTP 2xx status, even if the response body arrives slowly or breaks off. Any non-2xx, network error, or timeout triggers the next retry. The timeout covers the DNS lookup, the connection and every redirect.
 
@@ -573,14 +575,14 @@ Both the user dashboard and admin panel show the 100 most recent deliveries for 
 
 User webhook history includes personal notifications only when the notification owner and workspace match the registration. Delivery workers apply the same rule to pending retries, including entries written by earlier versions.
 
-Logs are retained for the configured `OR3_WEBHOOKS_LOG_RETENTION_HOURS` (default: 72 hours) and automatically purged after that.
+The log row also stores the queued payload. Hourly cleanup removes rows older than `OR3_WEBHOOKS_LOG_RETENTION_HOURS` regardless of status. Retries never extend retention. A row may still be present between sweeps or during downtime. The provider reports only a deletion count, so if cleanup removes work before the host can claim it, OR3 cannot recover it or issue a delivery-specific notification.
 
 ---
 
 ## Operational Notes
 
-- Rate-limited deliveries remain pending for the next admission window; dispatch rechecks the limit.
-- Pending deliveries **survive server restarts** — they are stored in the webhook store and reprocessed in the background after startup. New events are recorded meanwhile.
+- Rate-limited deliveries wait for the next admission window if it falls within the deadline. Dispatch rechecks the limit.
+- After a restart, the dispatcher resumes stored deliveries that are still within the deadline. New events are recorded meanwhile.
 - While the server drains for a restart or shutdown, running deliveries finish and the rest return to the queue without using an attempt.
 - Stale `in_flight` rows (from worker crashes) return to the queue after 2 minutes, or twice the delivery timeout if that is longer. The check runs at startup and every 60 seconds.
 - The dispatcher checks for work every 5 seconds. It takes batches of 25 until the queue is empty.

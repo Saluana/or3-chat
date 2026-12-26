@@ -88,6 +88,7 @@ export interface WebhookDispatcherConfig {
     requireHttps?: boolean;
     encryptionKey: string;
     maxRetryHours: number;
+    logRetentionHours?: number;
     batchSize?: number;
     pollIntervalMs?: number;
     reaperIntervalMs?: number;
@@ -204,6 +205,10 @@ export function createWebhookDispatcher(
         blockPrivateIps: config.blockPrivateIps,
     });
     const deliveryTimeoutMs = Math.max(1, Math.floor(config.deliveryTimeoutMs));
+    const retryHours = Math.max(1, config.maxRetryHours);
+    const retentionHours = Math.max(1, config.logRetentionHours ?? retryHours);
+    const retryWindowMs = Math.min(retryHours, retentionHours) * 60 * 60 * 1000;
+    const limit = retentionHours < retryHours ? 'log retention deadline' : 'retry deadline';
     // Another worker may take a claim after this long.
     const staleClaimMs = Math.max(STALE_IN_FLIGHT_MS, 2 * deliveryTimeoutMs);
     // When to try a webhook again after its receiver did not answer. Trying it for
@@ -349,7 +354,10 @@ export function createWebhookDispatcher(
         log: WebhookDeliveryLog,
         startBefore: number
     ): Promise<void> {
-        if (!canStartWork() || Date.now() >= startBefore) return defer(log, Date.now());
+        const retryDeadline = log.created_at + retryWindowMs;
+        if ((!canStartWork() || Date.now() >= startBefore) && Date.now() <= retryDeadline) {
+            return defer(log, Date.now());
+        }
 
         const webhook = await store.getWebhook(log.webhook_id);
         // Closure atomically removes both the registration and its logs.
@@ -367,14 +375,32 @@ export function createWebhookDispatcher(
             return;
         }
 
-        const retryDeadline = log.created_at + Math.max(1, config.maxRetryHours) * 60 * 60 * 1000;
+        const fail = async (error: string | null, result?: DeliveryAttemptResult) => {
+            await store.updateDeliveryLog(log.id, {
+                status: 'failed',
+                error_message: error,
+                next_retry_at: null,
+                ...(result && {
+                    http_status: result.statusCode,
+                    response_body: result.responseBody,
+                    duration_ms: result.durationMs,
+                }),
+            });
+            await recalculateWebhookHealth(store, webhook.id);
+            await emitWebhookFailureNotification(webhook, log.event_type, log.attempt, error);
+        };
+
+        if (Date.now() > retryDeadline) return fail(`Webhook ${limit} passed before delivery`);
+
         const tryAgainAt = unreachableUntil.get(webhook.id) ?? 0;
-        if (Date.now() < tryAgainAt && Date.now() < retryDeadline) {
+        if (Date.now() < tryAgainAt) {
+            if (tryAgainAt > retryDeadline) return fail(`Receiver unreachable; retry would exceed ${limit}`);
             return defer(log, tryAgainAt, 'Receiver unreachable; delivery deferred');
         }
 
         const admission = checkWebhookRateLimit(webhook.id, config.rateLimitPerMinute);
         if (!admission.allowed) {
+            if (admission.resetAt > retryDeadline) return fail(`Rate limit exceeded; retry would exceed ${limit}`);
             return defer(log, admission.resetAt, 'Rate limit exceeded; delivery deferred');
         }
 
@@ -385,20 +411,7 @@ export function createWebhookDispatcher(
                 config.encryptionKey
             );
         } catch (error) {
-            await store.updateDeliveryLog(log.id, {
-                status: 'failed',
-                error_message:
-                    error instanceof Error ? error.message : 'Webhook secret decrypt failed',
-                next_retry_at: null,
-            });
-            await recalculateWebhookHealth(store, webhook.id);
-            await emitWebhookFailureNotification(
-                webhook,
-                log.event_type,
-                log.attempt,
-                error instanceof Error ? error.message : 'Webhook secret decrypt failed'
-            );
-            return;
+            return fail(error instanceof Error ? error.message : 'Webhook secret decrypt failed');
         }
 
         const result = await deliver(
@@ -427,7 +440,10 @@ export function createWebhookDispatcher(
         if (result.statusCode === null) {
             // Stopping closes the agent, so a delivery it interrupted says
             // nothing about the receiver.
-            if (stopped) return defer(log, Date.now());
+            if (stopped) {
+                if (Date.now() > retryDeadline) return fail(`Webhook ${limit} passed during shutdown`);
+                return defer(log, Date.now());
+            }
             unreachableUntil.set(webhook.id, Date.now() + RETRY_DELAYS[1]);
         }
 
@@ -450,23 +466,10 @@ export function createWebhookDispatcher(
                 });
                 return;
             }
+            return fail(`${result.error}; next retry would exceed ${limit}`, result);
         }
 
-        await store.updateDeliveryLog(log.id, {
-            status: 'failed',
-            http_status: result.statusCode,
-            error_message: result.error,
-            response_body: result.responseBody,
-            duration_ms: result.durationMs,
-            next_retry_at: null,
-        });
-        await recalculateWebhookHealth(store, webhook.id);
-        await emitWebhookFailureNotification(
-            webhook,
-            log.event_type,
-            log.attempt,
-            result.error
-        );
+        return fail(result.error, result);
     }
 
     /** Claims one batch and settles every row in it. Returns the number claimed. */

@@ -68,6 +68,65 @@ afterEach(() => {
 });
 
 describe('webhook delivery reliability', () => {
+    it('fails before scheduling past retention and notifies once per delivery', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const store = createStore();
+        const webhook = await register(store);
+        const emitWebhookDeliveryFailed = vi.fn(async () => null);
+        registerNotificationEmitter('webhook-reliability', {
+            emitBackgroundJobComplete: async () => null, emitBackgroundJobError: async () => null, emitWebhookDeliveryFailed,
+        });
+        const dispatcher = dispatcherFor(store, {
+            maxRetryHours: 2, logRetentionHours: 1, fetchImpl: async () => new Response('busy', { status: 503 }),
+        });
+        for (let i = 0; i < 2; i++) {
+            await queue(store, webhook.id, i, { attempt: 5 });
+            await dispatcher.claimAndProcess();
+            expect(emitWebhookDeliveryFailed).toHaveBeenCalledTimes(i + 1);
+        }
+        for (const row of await store.getDeliveryLogs(webhook.id, 0)) {
+            expect(row).toMatchObject({ status: 'failed', attempt: 5, next_retry_at: null, http_status: 503,
+                response_body: 'busy', error_message: expect.stringMatching(/503.*retention/i) });
+            expect(emitWebhookDeliveryFailed).toHaveBeenCalledWith(expect.objectContaining({ error: row.error_message }));
+        }
+        expect((await store.getWebhook(webhook.id))?.health).toBe('failing');
+        expect(await store.purgeExpiredLogs(Date.now() + 1)).toBe(2);
+    });
+
+    it.each(['rate limit', 'unreachable'])('bounds %s deferrals without charging attempts', async reason => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const store = createStore();
+        const webhook = await register(store);
+        const fetchImpl = vi.fn(async () => {
+            if (reason === 'unreachable') throw new Error('offline');
+            return new Response('ok');
+        });
+        const dispatcher = dispatcherFor(store, { maxRetryHours: 2, logRetentionHours: 1, rateLimitPerMinute: 1, fetchImpl });
+        await queue(store, webhook.id, 0);
+        await dispatcher.claimAndProcess();
+        const late = await queue(store, webhook.id, 1, { created_at: Date.now() - 3_590_000 });
+        await dispatcher.claimAndProcess();
+        expect(fetchImpl).toHaveBeenCalledOnce();
+        expect((await store.getDeliveryLogs(webhook.id, 0)).find(row => row.id === late.id)).toMatchObject({
+            status: 'failed', attempt: 1, next_retry_at: null, error_message: expect.stringMatching(new RegExp(reason + '.*retention', 'i')),
+        });
+    });
+
+    it.each([[2, 1], [1, 72]])('expires pending and stale claims on startup with retry %i and retention %i', async (maxRetryHours, logRetentionHours) => {
+        const store = createStore();
+        const webhook = await register(store);
+        const created_at = Date.now() - 3_601_000;
+        await queue(store, webhook.id, 0, { created_at });
+        await queue(store, webhook.id, 1, { created_at, status: 'in_flight', claimed_by: 'old', claimed_at: created_at });
+        const fetchImpl = vi.fn(async () => new Response('ok'));
+        const dispatcher = dispatcherFor(store, { maxRetryHours, logRetentionHours, fetchImpl });
+        dispatcher.start();
+        try {
+            await vi.waitFor(async () => expect(await statuses(store, webhook.id)).toEqual(['failed', 'failed']));
+            expect(fetchImpl).not.toHaveBeenCalled();
+        } finally { dispatcher.stop(); }
+    });
+
     it('keeps delivering the rest of a batch after one delivery hits a store error', async () => {
         vi.spyOn(console, 'warn').mockImplementation(() => {});
         const store = createStore();
