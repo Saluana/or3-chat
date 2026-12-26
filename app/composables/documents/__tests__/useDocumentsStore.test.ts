@@ -551,3 +551,57 @@ it('releases only the discarded writer’s intake when two image drafts are reco
         release.mockRestore();
     }
 });
+
+it.each(['same tab', 'different tab', 'advanced peer', 'quota failure'])(
+    'recovers follow-up conflict edits after a second reload (%s)', async mode => {
+        const db = { name: 'follow-up' } as import('~/db/client').Or3DB;
+        const id = mode;
+        const { documentDraftKey, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+        const key = documentDraftKey(documentRecoveryScope(db.name), id, 'peer');
+        const content = (text: string) => ({ type: 'doc' as const, content: [
+            { type: 'paragraph', content: [{ type: 'text', text }] },
+        ] });
+        const original = {
+            title: 'Local', content: content('Recovered'), baselineTitle: 'Base', baselineContent: content('Base'),
+            provisionalRefs: { image: 1 },
+        };
+        const raw = JSON.stringify({ writer: 'peer', conflicts: [['tab', original]] });
+        localStorage.setItem(key, raw);
+        vi.resetModules();
+        const store = await import('../useDocumentsStore');
+        const state = store.useDocumentState(id, db);
+        expect(state.editorConflicts?.get('tab')).toEqual(original);
+        const owner = mode === 'different tab' ? 'new' : 'tab';
+        if (owner !== 'tab') {
+            store.setDocumentEditorConflict(id, owner, state.editorConflicts?.get('tab'), db);
+            store.setDocumentEditorConflict(id, 'tab', undefined, db);
+        }
+        const advanced = raw.replace('Recovered', 'Peer edit');
+        if (mode === 'advanced peer') localStorage.setItem(key, advanced);
+        const blocked = mode === 'quota failure' ? vi.spyOn(Storage.prototype, 'setItem')
+            .mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); }) : undefined;
+        const edit = { ...original, provisionalRefs: undefined, content: content('Newest') };
+        try {
+            store.setDocumentEditorConflict(id, owner, edit, db);
+            expect(state.editorConflicts?.get(owner)?.content).toEqual(edit.content);
+            if (blocked) {
+                expect(blocked).toHaveBeenCalled();
+                expect(localStorage.getItem(key)).toBe(raw);
+            }
+        } finally {
+            blocked?.mockRestore();
+        }
+        if (blocked) store.setDocumentEditorConflict(id, owner, { ...edit, content: content('Next edit') }, db);
+        if (mode === 'advanced peer') expect(localStorage.getItem(key)).toBe(advanced);
+
+        vi.resetModules();
+        const reopened = (await import('../useDocumentsStore')).useDocumentState(id, db);
+        const drafts = Array.from(reopened.editorConflicts?.values() ?? []);
+        expect(drafts).toHaveLength(mode === 'advanced peer' ? 2 : 1);
+        expect(drafts.filter(draft => draft.provisionalRefs)).toHaveLength(1);
+        expect(drafts).toContainEqual({
+            ...original, content: content(blocked ? 'Next edit' : 'Newest'),
+            provisionalRefs: mode === 'advanced peer' ? undefined : original.provisionalRefs,
+        });
+    },
+);
