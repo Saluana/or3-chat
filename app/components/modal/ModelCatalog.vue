@@ -368,6 +368,7 @@ import {
     isChatModel,
     matchesCapability,
     sortModels,
+    countByCapability,
     type CapabilityFilter,
     type CatalogCategoryEntry,
     type CatalogScope,
@@ -642,13 +643,10 @@ const categoryEntries = computed<CatalogCategoryEntry[]>(() => {
         { key: 'image-output', label: 'Image output' },
         { key: 'json', label: 'JSON mode' },
     ];
-    return defs.map((def) => ({
-        ...def,
-        icon: capabilityIcons[def.key],
-        count: providerFiltered.value.filter((m) =>
-            matchesCapability(m, def.key)
-        ).length,
-    }));
+    return countByCapability(
+        providerFiltered.value,
+        defs.map((def) => ({ ...def, icon: capabilityIcons[def.key] }))
+    );
 });
 
 const visibleModels = computed<OpenRouterModel[]>(() => {

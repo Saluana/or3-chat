@@ -512,7 +512,13 @@ export function matchesCapability(
     filter: CapabilityFilter
 ): boolean {
     if (filter === 'all') return true;
-    const caps = getCapabilities(m);
+    return matchesDerivedCapability(getCapabilities(m), filter);
+}
+
+function matchesDerivedCapability(
+    caps: ModelCapabilities,
+    filter: CapabilityFilter
+): boolean {
     switch (filter) {
         case 'text':
             return !caps.multimodal && !caps.embedding;
@@ -583,6 +589,21 @@ export interface CatalogCategoryEntry {
     label: string;
     icon: string;
     count: number;
+}
+
+/** Derive capabilities once per model for this set of category counts. */
+export function countByCapability(
+    models: readonly OpenRouterModel[],
+    categories: readonly Omit<CatalogCategoryEntry, 'count'>[]
+): CatalogCategoryEntry[] {
+    const entries = categories.map((category) => ({ ...category, count: 0 }));
+    for (const model of models) {
+        const caps = getCapabilities(model);
+        for (const entry of entries) {
+            if (matchesDerivedCapability(caps, entry.key)) entry.count++;
+        }
+    }
+    return entries;
 }
 
 /** Count models per provider, sorted descending by count then name. */
