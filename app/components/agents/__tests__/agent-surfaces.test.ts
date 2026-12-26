@@ -1,6 +1,7 @@
 /** The hosted app's agent surfaces: connection cards and the admin switch. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { harnessName } from '~~/shared/agents/names';
 import AgentConnectCard from '../AgentConnectCard.vue';
 import FeaturesPage from '../../../pages/admin/features.vue';
 import AgentConnectDialog from '../AgentConnectDialog.vue';
@@ -49,6 +50,32 @@ describe('agent connect card', () => {
         dataDestinationSummary: 'Your model provider',
         effectiveAccessSummary: 'Reads and writes files',
     };
+    it('recognizes only exact harness keys', () => {
+        expect(['hermes', 'codex', 'openclaw'].map(harnessName)).toEqual(['Hermes', 'Codex', 'OpenClaw']);
+        for (const key of ['Codex', ' hermes', 'simulated', 'constructor', '__proto__']) {
+            expect(harnessName(key)).toBeUndefined();
+        }
+    });
+
+    it('identifies renamed connections without repeating names or changing recovery messages', async () => {
+        const connected = { ...card, connectedBindingId: 'binding' };
+        const wrapper = mount(AgentConnectCard, { props: { card: connected, userEnabled: true, name: 'strawbz' } });
+        const status = () => wrapper.get('[role=status]').text();
+        expect(status()).toBe('OpenClaw · Connected');
+        for (const name of ['OpenClaw', '  OPENclaw ', 'OpenClaw · work', 'strawbz · OpenClaw']) {
+            await wrapper.setProps({ name });
+            expect(status()).toBe('Connected');
+        }
+        await wrapper.setProps({ name: 'strawbz', card: { ...connected, agentKey: 'unknown' } });
+        expect(status()).toBe('Connected');
+        await wrapper.setProps({ card: connected, presence: { online: false, label: 'Offline · Last seen yesterday' } });
+        expect(status()).toBe('Offline');
+        await wrapper.setProps({ compact: true, card: { ...card, status: 'missing_prerequisite' }, error: 'Try again.' });
+        expect(wrapper.getComponent({ name: 'AgentAvatar' }).props('hideHarness')).toBe(true);
+        expect(status()).toBe('One step left.');
+        expect(wrapper.get('[role=alert]').text()).toBe('Try again.');
+    });
+
     it('does not connect when opened after opting out', async () => {
         const connector = fakeConnector();
         setAgentSession(createAgentSession({ transport: connector.transport }));

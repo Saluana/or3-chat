@@ -51,7 +51,7 @@ async function start({ connect = true, preview = false, bindings = [hermes, code
     setAgentSession(session);
     if (connect) await session.connect();
     const wrapper = mount(AgentsHomeWidget, {
-        props: { placementId: 'one', width: 'regular', settings: {}, preview }, global: { stubs: { AgentAvatar: true, UIcon: true, UButton } },
+        props: { placementId: 'one', width: 'regular', settings: {}, preview }, global: { stubs: { UIcon: true, UButton } },
     });
     await flushPromises();
     const rows = () => wrapper.findAll<HTMLButtonElement>('button[data-agent]');
@@ -66,7 +66,8 @@ async function start({ connect = true, preview = false, bindings = [hermes, code
 
 describe('opening', () => {
     it('goes back to the latest chat, or starts one, as the sidebar does', async () => {
-        const { rows, lines, created } = await start();
+        const { rows, lines, created, wrapper } = await start();
+        expect(wrapper.find('.harness-badge').exists()).toBe(false);
         expect(lines()).toEqual([['Hermes', 'Saved flight.txt', false], ['Codex', 'Start a conversation', false]]);
         await rows()[0]!.trigger('click');
         await flushPromises();
@@ -135,6 +136,7 @@ describe('availability', () => {
     it('says calmly when nothing answers or nothing is there', async () => {
         const { view, wrapper } = await start({ bindings: [] });
         expect(view()).toBe('none');
+        expect(wrapper.find('.harness-badge').exists()).toBe(false);
         await wrapper.get('[data-action]').trigger('click');
         expect(page).toHaveBeenCalledWith('sidebar-agents');
         session.state.status = 'unavailable';
@@ -219,6 +221,7 @@ describe('privacy', () => {
     it('reads no messages while Home is out of sight', async () => {
         active.value = false;
         const { previews } = await start();
+        expect(wrapper.find('.harness-badge').exists()).toBe(false);
         expect(previews()).toBe(0);
         active.value = true;
         await flushPromises();

@@ -3,6 +3,10 @@ import type { AgentBinding, DetectedAgentCard } from './types';
 
 const PRODUCTS: Record<string, string> = { hermes: 'Hermes', codex: 'Codex', openclaw: 'OpenClaw' };
 
+export function harnessName(key: string): string | undefined {
+    return Object.hasOwn(PRODUCTS, key) ? PRODUCTS[key] : undefined;
+}
+
 interface NamedAgent { agentKey: string; profileId: string; displayName: string }
 
 /** `work` for a profile, `research` for one of OpenClaw's agents. Empty for the product's main agent. */

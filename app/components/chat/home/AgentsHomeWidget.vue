@@ -128,7 +128,7 @@ const samples = [['codex', 'Codex'], ['hermes', 'Hermes'], ['openclaw', 'OpenCla
         <template v-if="preview">
             <ul class="home-agents__list">
                 <li v-for="[key, name] in samples" :key="key" class="home-agents__row">
-                    <AgentIdentity :agent-key="key" preview="Start a conversation">{{ name }}</AgentIdentity>
+                    <AgentIdentity hide-harness :agent-key="key" preview="Start a conversation">{{ name }}</AgentIdentity>
                 </li>
             </ul>
             <p class="home-agents__hint">Everyone sees only their own agents.</p>
@@ -137,7 +137,7 @@ const samples = [['codex', 'Codex'], ['hermes', 'Hermes'], ['openclaw', 'OpenCla
             <li v-for="row in rows" :key="row.agent.id">
                 <button type="button" class="home-agents__row" :class="{ resting: row.resting }" :data-agent="row.agent.id" :title="row.name"
                     :disabled="!row.open" @pointerenter="row.open && row.recent && session.preload(row.recent.id)" @click="open(row)">
-                    <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :sleeping="!row.awake" :preview="row.line">{{ row.name }}</AgentIdentity>
+                    <AgentIdentity hide-harness :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :sleeping="!row.awake" :preview="row.line">{{ row.name }}</AgentIdentity>
                     <span v-if="row.unread" class="home-agents__new" role="img" aria-label="New activity" />
                 </button>
             </li>
@@ -150,7 +150,7 @@ const samples = [['codex', 'Codex'], ['hermes', 'Hermes'], ['openclaw', 'OpenCla
             <p v-if="view === 'loading'" class="sr-only" role="status">Loading your agents…</p>
             <div v-else class="home-agents__note" role="status">
                 <UIcon v-if="view === 'locked'" :name="lockIcon" class="size-5 shrink-0" aria-hidden="true" />
-                <AgentAvatar v-else agent-key="hermes" :sleeping="view === 'lost'" />
+                <AgentAvatar v-else hide-harness agent-key="hermes" :sleeping="view === 'lost'" />
                 <p>{{ note.text }}</p>
                 <UButton v-if="note.action" size="sm" variant="outline" color="neutral" class="home-agents__action"
                     :disabled="view === 'locked' && linked?.busy" @click="act">{{ note.action }}</UButton>

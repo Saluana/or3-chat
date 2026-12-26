@@ -224,7 +224,7 @@ function toggleHistory(id: string) {
             <CloudAgentRows :query="query" />
             <AgentListSkeleton v-if="!rows.length && !nothingToList && state.status === 'connecting'" compact label="Connecting…" />
             <div v-else-if="!rows.length && !nothingToList" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
-                <AgentAvatar agent-key="hermes" :sleeping="!ready || !state.host?.userEnabled || state.host.paused" />
+                <AgentAvatar hide-harness agent-key="hermes" :sleeping="!ready || !state.host?.userEnabled || state.host.paused" />
                 <template v-if="!ready && access.trustedClient && !access.userEnabled.value">
                     <p>Agents are turned off in this workspace.</p>
                     <NuxtLink replace class="underline" :to="{

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
+import { harnessName } from '~~/shared/agents/names';
 
 const props = withDefaults(defineProps<{
     agentKey: string;
@@ -7,7 +8,12 @@ const props = withDefaults(defineProps<{
     avatar?: string;
     size?: 'sm' | 'md' | 'tab';
     sleeping?: boolean;
+    hideHarness?: boolean;
 }>(), { size: 'md' });
+
+const harness = computed(() => props.size === 'md' && !props.hideHarness
+    ? harnessName(props.agentKey)
+    : undefined);
 
 const bird = computed(() => {
     switch (props.agentKey) {
@@ -50,6 +56,9 @@ const timing = {
             <path class="small-z" d="M25 10h4l-4 4h4" />
             <path class="big-z" d="M31 2h6l-6 6h6" />
         </svg>
+        <span v-if="harness" class="harness-badge" :title="harness">
+            <span class="harness-logo" :style="{ backgroundImage: `url(/agent-harnesses/${agentKey}.svg)` }" />
+        </span>
     </span>
 </template>
 
@@ -60,6 +69,26 @@ const timing = {
     flex: none;
     width: 40px;
     height: 40px;
+}
+.agent-avatar--md { container: agent-avatar / inline-size; }
+.harness-badge {
+    display: none;
+    position: absolute;
+    right: -3px;
+    bottom: -4px;
+    width: clamp(16px, 50cqi, 20px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 0 0 2px var(--md-surface, Canvas);
+}
+.harness-logo {
+    position: absolute;
+    inset: 1px;
+    background: center / contain no-repeat;
+}
+@container agent-avatar (min-width: 32px) {
+    .harness-badge { display: block; }
 }
 .agent-avatar--sm { width: 21px; height: 21px; }
 .agent-avatar--tab { width: 100%; height: 100%; }

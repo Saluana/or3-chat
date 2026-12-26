@@ -6,7 +6,7 @@ import AgentAvatar from './AgentAvatar.vue';
 import AgentCommand from './AgentCommand.vue';
 import './agent-rows.css';
 import './connect-row.css';
-import { agentName } from '~~/shared/agents/names';
+import { agentName, harnessName } from '~~/shared/agents/names';
 import { isInstalling } from '~/features/desktop/useInstalls';
 import type { DetectedAgentCard } from '~~/shared/agents/types';
 import type { InstallState } from '../../../packages/agent-link/src/contract';
@@ -85,7 +85,13 @@ const SETUP = { install: 'Not installed yet.', sign_in: 'Sign in to use it.', en
 /** Before connecting, this sentence is what the owner agrees to: whose account, and what it can reach. */
 const summary = computed(() => {
     if (installing.value || failed.value) return props.install!.sentence;
-    if (connected.value) return props.presence && !props.presence.online ? props.presence.label.split(' · ')[0] : 'Connected';
+    if (connected.value) {
+        if (props.presence && !props.presence.online) return props.presence.label.split(' · ')[0];
+        const harness = harnessName(props.card.agentKey);
+        // Profile and duplicate names can already include the product as a separate part.
+        const parts = fullName.value.split(' · ').map(part => part.trim().toLowerCase());
+        return harness && !parts.includes(harness.toLowerCase()) ? `${harness} · Connected` : 'Connected';
+    }
     if (props.signingIn) return 'Finish signing in on the page that opened.';
     if (needsSetup.value) {
         if (props.install?.phase === 'needs_sign_in' || props.install?.phase === 'ready') return props.install.sentence;
@@ -124,7 +130,7 @@ function connect() {
 <template>
     <article ref="row" class="connect-row" :class="{ 'connect-row--compact': compact }" :aria-labelledby="`${ids}-title`">
         <header class="connect-row__header agent-wide-row">
-            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar"
+            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar" :hide-harness="compact"
                 :sleeping="presence ? !presence.online : needsSetup && !installing" />
             <h3 :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
             <p class="connect-row__summary" role="status" :title="presence?.label">
