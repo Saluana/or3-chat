@@ -100,9 +100,11 @@ changes reject stale saves; completed work cannot update a replaced presentation
 row or a disposed editor.
 
 Reopen **Edit** after a reload to recover an unfinished message edit in the same
-account, workspace and conversation. If someone changed the message while you
-were editing it, review their version first. Choose **Save my version** only
-if you want to replace it with yours.
+account, workspace and conversation. If two panes started separate edits, you
+can recover them one at a time. **Save** or **Cancel** resolves only the draft
+you see. Open **Edit** again to review the next one. If the saved message has
+changed, review its latest version first. Choose **Save my version** only if
+you want to replace it with yours.
 
 User-message edits preserve plain text, including literal Markdown, angle brackets,
 ampersands, entity spellings and line breaks. They do not parse or serialize that

@@ -188,9 +188,11 @@ describe('clearWorkspaceDbsOnLogout', () => {
             `or3:document:v1:${JSON.stringify(['user-a', 'or3-db-shared'])}:doc-1`,
             `or3:document-ai:v1:${JSON.stringify(['user-a', 'or3-db-shared'])}:doc-1`,
             `or3:message-edit:v1:${JSON.stringify(['user-a', 'or3-db-shared', 'thread-1', 'msg-1'])}`,
+            `or3:message-edit:v1:${JSON.stringify(['user-a', 'or3-db-shared', 'thread-1', 'msg-1', 'edit-a'])}`,
             `or3:stream:${JSON.stringify(['user-a', 'or3-db-shared', 'msg-2', 'gen-1'])}`,
         ];
         const preservedKeys = [
+            `or3:message-edit:v1:${JSON.stringify(['user-b', 'or3-db-shared', 'thread-1', 'msg-1', 'edit-b'])}`,
             `or3:document:v1:${JSON.stringify(['user-b', 'or3-db-shared'])}:doc-1`,
             `or3:stream:${JSON.stringify(['user-b', 'or3-db-shared', 'msg-2', 'gen-1'])}`,
             `or3:document:v1:${JSON.stringify(['user-a', 'or3-db-keep'])}:doc-2`,
