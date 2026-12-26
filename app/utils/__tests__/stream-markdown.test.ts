@@ -38,6 +38,70 @@ afterEach(() => {
 });
 
 describe('streaming markdown', () => {
+    it('preserves static paragraphs and exact root whitespace across appends and rebases', async () => {
+        let body = Array.from({ length: 240 }, (_, i) => `**Step ${i}** check the result & repeat.  `).join('\n\n');
+        const stream = mount(StreamMarkdown, { props: { content: body + '\n\nNext', parseIncompleteMarkdown: true } });
+        const full = mount(StreamMarkdown, { props: { ...props, content: body } });
+        try {
+            const first = stream.get('p').element;
+            for (let i = 0; i < 66; i++) {
+                body += '\n\nNext *step*.';
+                await stream.setProps({ content: body + '\n\nNext' });
+                if (i < 10) expect(stream.get('p').element).toBe(first);
+                if (i === 0 || i === 65) {
+                    await full.setProps({ content: body });
+                    expect(stream.element.innerHTML).toBe(full.element.innerHTML + stream.element.lastElementChild!.outerHTML);
+                }
+            }
+        } finally {
+            stream.unmount();
+            full.unmount();
+        }
+    });
+
+    it('drops stale paragraphs on truncation, rewrites, policy and component changes', async () => {
+        const body = 'See https://example.org';
+        const stream = mount(StreamMarkdown, { props: { content: body + '\n\nNext', parseIncompleteMarkdown: true } });
+        try {
+            await stream.setProps({ content: body + '\n\nNext\n\nTail' });
+            expect(stream.find('a').exists()).toBe(true);
+            await stream.setProps({ allowedLinkPrefixes: [], content: body + '\n\nNext\n\nTail\n\nMore' });
+            expect(stream.find('a').exists()).toBe(false);
+            await stream.setProps({ components: { p: 'section' }, content: 'New\n\nTail' });
+            expect(stream.get('section').text()).toBe('New');
+            await stream.setProps({ components: {}, content: 'New\n\nNext\n\nTail' });
+            await stream.setProps({ content: 'New\n\nNext' });
+            expect(stream.findAll('p').map(p => p.text())).toEqual(['New', 'Next']);
+            await stream.setProps({ content: 'Edit\n\nTail' });
+            expect(stream.findAll('p').map(p => p.text())).toEqual(['Edit', 'Tail']);
+        } finally {
+            stream.unmount();
+        }
+    });
+
+    it.each([
+        'See [example][id]\n\n[id]: https://example.org',
+        '<div>raw</div>',
+        '- item\n- second',
+        'Code `x`',
+        'Price $5',
+        'Heading\n===',
+        'See [unsafe](javascript:alert)',
+    ])('matches a fresh stream when prose gives way to %s', async block => {
+        const content = `Start\n\nMore\n\n${block}\n\nTail`;
+        const stream = mount(StreamMarkdown, { props: { content: 'Start\n\nMore', parseIncompleteMarkdown: true } });
+        const fresh = mount(StreamMarkdown, { props: { content, parseIncompleteMarkdown: true } });
+        try {
+            await stream.setProps({ content: 'Start\n\nMore\n\nTail' });
+            await stream.setProps({ content });
+            expect(stream.element.innerHTML).toBe(fresh.element.innerHTML);
+            expect(stream.find('a[href^="javascript:"]').exists()).toBe(false);
+        } finally {
+            stream.unmount();
+            fresh.unmount();
+        }
+    });
+
     it('keeps an open code fence on the streaming path when it contains a reference definition', async () => {
         const opening = 'Settled paragraph.\n\n```yaml\n';
         const wrapper = mount(StreamMarkdown, {
