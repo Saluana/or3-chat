@@ -32,7 +32,17 @@ describe('AgentApprovalCard', () => {
         expect(wrapper.emitted('decide')).toEqual([['yes']]);
     });
 
-    it('shows the agent’s own wording under fixed verbs and the whole target', async () => {
+    it.each(["Don't allow", 'Don’t allow', 'Nope'])('omits a redundant %s decision label', label => {
+        const approval = approvalRequest({ options: [
+            { id: 'yes', label: 'Yes please', kind: 'allow_once' },
+            { id: 'no', label, kind: 'deny' },
+        ] });
+        const wrapper = mount(AgentApprovalCard, { props: { approval } });
+        expect(wrapper.get('[role="group"]').text()).toBe('Allow onceDeny');
+        expect(wrapper.find('[aria-describedby]').exists()).toBe(false);
+    });
+
+    it('distinguishes different scopes beside fixed verbs and shows the whole target', async () => {
         const target = `rm -rf ${'/very/long/folder'.repeat(20)}\n--- a/notes.txt\n+++ b/notes.txt`;
         const wrapper = mount(AgentApprovalCard, {
             props: {
@@ -68,9 +78,9 @@ describe('AgentApprovalCard', () => {
                 }),
             },
         });
-        expect(wrapper.findAll('.approval__hint').map((hint) => hint.text())).toEqual([
-            'Allow once (option 1)',
-            'Allow once (option 2)',
+        expect(wrapper.findAll('.approval__scope').map((hint) => hint.text())).toEqual([
+            'Option 1',
+            'Option 2',
         ]);
     });
 

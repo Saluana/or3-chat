@@ -157,18 +157,19 @@ export const APPROVAL_CHAT_NOTE = 'Or reply yes or no.';
 
 /**
  * Permission buttons keep fixed verbs so an agent can't relabel them into
- * standing access. Its own wording goes underneath, and two buttons never read
- * the same.
+ * standing access. Only show qualifiers to distinguish choices with the same verb.
  */
 export function decisionOptions(approval: Pick<ApprovalRequest, 'options'>) {
     const options = approval.options.filter((o) => o.kind === 'allow_once' || o.kind === 'deny');
     return options.map((option) => {
         const verb = option.kind === 'allow_once' ? 'Allow once' : 'Deny';
         const peers = options.filter((o) => o.kind === option.kind);
+        if (peers.length === 1) return { option, verb, description: '' };
         const label = option.label.trim();
-        const twins = peers.filter((o) => o.label.trim() === label);
-        const wording = label && (label.toLowerCase() !== verb.toLowerCase() || peers.length > 1) ? label : '';
-        const suffix = peers.length > 1 && twins.length > 1 ? ` (option ${peers.indexOf(option) + 1})` : '';
-        return { option, verb, description: `${wording}${suffix}`.trim() };
+        const duplicate = peers.some(peer => peer !== option && peer.label.trim() === label);
+        const number = `Option ${peers.indexOf(option) + 1}`;
+        const description = !label || label.toLowerCase() === verb.toLowerCase() ? number
+            : duplicate ? `${label} (${number})` : label;
+        return { option, verb, description };
     });
 }
