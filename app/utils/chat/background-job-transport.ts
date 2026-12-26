@@ -26,7 +26,7 @@ import { getOfflineWorkspace, useOfflineWorkspace, type OfflineWorkspace } from 
 import { getCachedSessionPayload } from '~/composables/auth/useSessionContext';
 import { SESSION_CHECK_TIMEOUT_MS } from '~/utils/boot-session';
 
-/** Keep an uncertain admission in progress while the browser is offline. */
+/** Wait for browser connectivity without starting a request deadline. */
 async function waitForOnline(signal?: AbortSignal): Promise<void> {
     if (typeof window === 'undefined' || navigator.onLine !== false) return;
     await new Promise<void>((resolve, reject) => {
@@ -627,6 +627,12 @@ export async function pollJobStatus(
     reasoningOffset?: number,
     tools?: PollToolState
 ): Promise<BackgroundJobStatus> {
+    // Only tracked polls have a cancellation signal. One-off checks (including
+    // Stop reconciliation) must not wait indefinitely for a browser event.
+    while (signal && typeof window !== 'undefined' && navigator.onLine === false) {
+        await waitForOnline(signal);
+        signal.throwIfAborted();
+    }
     const query = new URLSearchParams();
     if (typeof offset === 'number' && Number.isFinite(offset) && offset >= 0) {
         query.set('offset', String(Math.floor(offset)));
