@@ -8,7 +8,7 @@ import {
 
 const mentions = vi.hoisted(() => ({ search: vi.fn() }));
 vi.mock('~/plugins/ChatMentions/useChatMentions', () => ({
-    setMentionsConfig: vi.fn(), initMentionsIndex: vi.fn(), searchMentions: mentions.search,
+    setMentionsConfig: vi.fn(), initMentionsIndex: vi.fn(), searchMentionIndex: mentions.search,
 }));
 describe('Document AI reference context', () => {
     it('only suggests sources the document composer can resolve', async () => {
@@ -35,7 +35,9 @@ describe('Document AI reference context', () => {
     });
 
     it('excludes Trash and unsupported item state when indexed mention search is unavailable', async () => {
-        mentions.search.mockRejectedValueOnce(new Error('Index unavailable'));
+        mentions.search.mockRejectedValueOnce(new Error('Index unavailable'))
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce([{ source: 'file', id: 'file', label: 'Fallback evidence' }]);
         const db = getDb();
         const ids = ['mention-active', 'mention-trashed', 'mention-future'];
         try {
@@ -43,8 +45,10 @@ describe('Document AI reference context', () => {
                 created_at: 1, updated_at: 1, clock: 0, deleted: false,
                 meta: index === 0 ? undefined : JSON.stringify({ 'or3.workspace-item': { version: index === 1 ? 1 : 2, trashed_at: index === 1 ? 1 : null } }),
             })));
-            const items = await searchDocumentAiMentions('Fallback evidence', { currentDocumentId: 'self', documentsEnabled: true, conversationsEnabled: false });
-            expect(items.map(item => item.id)).toEqual(['mention-active']);
+            for (const reason of ['error', 'invalidated index', 'file-only results']) {
+                const items = await searchDocumentAiMentions('Fallback evidence', { currentDocumentId: 'self', documentsEnabled: true, conversationsEnabled: false });
+                expect(items.map(item => item.id), reason).toEqual(['mention-active']);
+            }
         } finally { await db.posts.bulkDelete(ids); }
     });
     it('deduplicates references by source and id while preserving order', () => {

@@ -7,7 +7,9 @@ import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import type { Message } from '~/db/schema';
-import { resetIndex, resolveMention } from '../useChatMentions';
+import * as orama from '~/core/search/orama';
+import { searchDocumentAiMentions } from '~/utils/documents/document-ai-context';
+import { initMentionsIndex, resetIndex, resolveMention, searchMentionIndex } from '../useChatMentions';
 
 vi.mock('#imports', async () => ({
     useAppConfig: () => ({}), useRuntimeConfig: () => ({ public: { ssrAuthEnabled: false } }),
@@ -70,6 +72,50 @@ describe('mention freshness', () => {
             } finally { release?.(); }
         }
     );
+
+    it('distinguishes an exhaustive miss from a search that needs fallback', async () => {
+        expect(await searchMentionIndex('absent')).toBeNull();
+        await initMentionsIndex();
+        expect(await searchMentionIndex('absent')).toEqual([]);
+        expect(await searchMentionIndex('absent', undefined, title => title === 'Fresh title')).toBeNull();
+        expect(await searchMentionIndex('fresh', {
+            currentDocumentId: 'doc', conversationsEnabled: false,
+        })).toEqual([]);
+
+        vi.spyOn(orama, 'searchWithIndex').mockImplementationOnce(async () => {
+            resetIndex();
+            return { hits: [] };
+        });
+        expect(await searchMentionIndex('absent')).toBeNull();
+    });
+
+    it('skips workspace scans only for current document editor misses', async () => {
+        await installPlugin();
+        const db = getDb();
+        const search = (query: string) => searchDocumentAiMentions(query, {
+            currentDocumentId: 'self', documentsEnabled: true, conversationsEnabled: true, maxPerGroup: 1,
+        });
+        expect((await search(' REsH ')).map(item => item.id)).toEqual(['doc', 'chat']);
+        const posts = vi.spyOn(db.posts, 'where');
+        const threads = vi.spyOn(db.threads, 'filter');
+        expect(await search('absent')).toEqual([]);
+        expect(posts).not.toHaveBeenCalled();
+        expect(threads).not.toHaveBeenCalled();
+
+        // Direct writes bypass the plugin. A same-count rename must still be found.
+        await db.posts.update('doc', { title: 'Previously absent' });
+        expect((await search('absent')).map(item => item.id)).toEqual(['doc']);
+        await db.threads.update('chat', { title: 'Alternate' });
+        expect((await search('ternate')).map(item => item.id)).toEqual(['chat']);
+
+        await useHooks().doAction('db.documents.update:action:after', {} as never);
+        expect((await search('absent')).map(item => item.id)).toEqual(['doc']);
+        posts.mockClear();
+        threads.mockClear();
+        expect(await search('missing')).toEqual([]);
+        expect(posts).not.toHaveBeenCalled();
+        expect(threads).not.toHaveBeenCalled();
+    });
 
     it('uses the editor snapshot belonging to this request instead of another pending composer', async () => {
         await installPlugin();

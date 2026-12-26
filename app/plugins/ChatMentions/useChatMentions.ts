@@ -1,4 +1,5 @@
 /** Workspace-owned mention title index and current AI context resolution. */
+import Dexie, { type ObservabilitySet } from 'dexie';
 import { createDb, buildIndex, searchWithIndex } from '~/core/search/orama';
 import { reportError } from '~/utils/errors';
 import { FILE_CATALOG_POST_TYPE, isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
@@ -148,19 +149,45 @@ export function initMentionsIndex(): Promise<void> {
     return pending;
 }
 
-/** Search titles only, with per-source limits and a substring fallback. */
-export async function searchMentions(query: string, options?: {
+// Direct and cross-tab writes can bypass the plugin's invalidation hooks.
+// Keep validating hits as usual, but don't trust misses from that revision.
+let dirtyRevision = -1;
+function observeTitleWrites(parts: ObservabilitySet) {
+    if ((!mentionsDb && !initPromise) || workspaceGeneration !== getWorkspaceGeneration()) return;
+    const db = getDb();
+    if ([db.posts, db.threads].some(table => `idb://${db.name}/${table.name}/` in parts)) {
+        dirtyRevision = revision;
+    }
+}
+if (typeof window !== 'undefined') {
+    Dexie.on('storagemutated', observeTitleWrites);
+    import.meta.hot?.dispose(() => Dexie.on.storagemutated.unsubscribe(observeTitleWrites));
+}
+
+interface MentionSearchOptions {
     maxPerGroup?: number;
     documentsEnabled?: boolean;
     conversationsEnabled?: boolean;
     currentDocumentId?: string;
-}): Promise<MentionItem[]> {
+}
+
+/** Search titles only, with per-source limits and a substring fallback. */
+export async function searchMentions(query: string, options?: MentionSearchOptions): Promise<MentionItem[]> {
+    return (await searchMentionIndex(query, options)) ?? [];
+}
+
+/** Null means the caller must consult its fallback. An empty array is a confirmed miss. */
+export async function searchMentionIndex(
+    query: string,
+    options?: MentionSearchOptions,
+    fallbackMatches?: (title: string) => boolean,
+): Promise<MentionItem[] | null> {
     const db = getDb();
     const generation = getWorkspaceGeneration();
     const version = revision;
     const index = mentionsDb;
     const current = () => generation === getWorkspaceGeneration() && version === revision;
-    if (!index || workspaceGeneration !== generation) return [];
+    if (!index || workspaceGeneration !== generation) return null;
     const limit = Math.max(1, options?.maxPerGroup ?? MAX_PER_GROUP);
     const enabled = records.filter(row => row.source === 'chat'
         ? (options?.conversationsEnabled ?? ENABLED_SOURCES.conversations)
@@ -170,7 +197,7 @@ export async function searchMentions(query: string, options?: {
     let matches: IndexRecord[];
     try {
         const response = await searchWithIndex(index, needle, 50, { properties: ['title'] });
-        if (!current()) return [];
+        if (!current()) return null;
         const byId = new Map(enabled.map(row => [row.id, row]));
         matches = response.hits.flatMap(hit => {
             const result = hit as { id?: string; document?: { id?: string } };
@@ -179,14 +206,19 @@ export async function searchMentions(query: string, options?: {
         });
         if (!matches.length) matches = enabled.filter(row => row.title.toLowerCase().includes(needle));
     } catch {
-        if (!current()) return [];
+        if (!current()) return null;
         matches = enabled.filter(row => row.title.toLowerCase().includes(needle));
+    }
+    if (!matches.length) {
+        // The editor's locale-aware fallback can differ from toLowerCase().
+        if (dirtyRevision === version || (fallbackMatches && enabled.some(row => fallbackMatches(row.title)))) return null;
+        return [];
     }
     const items: MentionItem[] = [];
     let docCount = 0;
     let chatCount = 0;
     for (const record of matches) {
-        if (!current()) return [];
+        if (!current()) return null;
         if (record.source === 'chat' ? chatCount >= limit : docCount >= limit) continue;
         const item: MentionItem = { id: record.recordId, source: record.source, label: record.title };
         if (record.source === 'chat') {
@@ -207,7 +239,7 @@ export async function searchMentions(query: string, options?: {
         }
         items.push(item);
     }
-    if (!current()) return [];
+    if (!current() || !items.length) return null;
     return [...items.filter(item => item.source !== 'chat'), ...items.filter(item => item.source === 'chat')];
 }
 
