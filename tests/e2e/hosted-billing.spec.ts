@@ -22,8 +22,9 @@ test('OR3 paired billing choices and checkout payload', async ({ page, baseURL }
     expect(login.ok()).toBe(true);
     const status = await (await page.request.get('/api/billing/status')).json();
     expect(status.offer).toMatchObject({ amountCents: 5000, monthlyAmountCents: 500 });
+    const checkoutHeaders = { ...headers, 'x-or3-account-id': status.userId };
     for (const body of [{ interval: 'week' }, { interval: 'month', priceId: 'price_forged' }]) {
-        expect((await page.request.post('/api/billing/checkout', { headers, data: body })).status()).toBe(400);
+        expect((await page.request.post('/api/billing/checkout', { headers: checkoutHeaders, data: body })).status()).toBe(400);
     }
     await page.route('**/api/billing/checkout', route => route.fulfill({ status: 409, json: {} }));
     await page.goto('/billing');
@@ -36,6 +37,7 @@ test('OR3 paired billing choices and checkout payload', async ({ page, baseURL }
     expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const sent = page.waitForRequest('**/api/billing/checkout');
     await page.getByRole('button', { name: 'Upgrade to Cloud' }).click();
+    expect((await sent).headers()['x-or3-account-id']).toBe(status.userId);
     expect((await sent).postDataJSON()).toEqual({ interval: 'month', offerId: status.offer.id });
     await annual.check();
     await expect(page.getByText(/renews annually/)).toBeVisible();
@@ -548,7 +550,9 @@ test('operational pauses refuse only new work and are recorded', async ({ page, 
             } finally { canonical.close(); }
         } finally { await newcomer.close(); }
         expect((await user.request.post('/api/basic-auth/sign-in', { headers, data: { email, password: 'DisposablePause!123' } })).ok()).toBe(true);
-        const checkout = await user.request.post('/api/billing/checkout', { headers, data: {} });
+        const checkout = await user.request.post('/api/billing/checkout', {
+            headers: { ...headers, 'x-or3-account-id': userId }, data: {},
+        });
         expect(checkout.status()).toBe(503);
         expect((await checkout.json()).data).toMatchObject({ code: 'service_paused' });
         expect((await user.request.get('/api/billing/status')).ok()).toBe(true);

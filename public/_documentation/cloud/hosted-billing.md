@@ -14,8 +14,10 @@ SDK requirement or payment checks.
   for direct links and Stripe return URLs. No administrator access is needed.
 - If another tab switches accounts, Billing clears the old plan and checks the
   session when it detects the mismatch. It never repeats Checkout or opens the
-  portal automatically. Confirm the account before trying again. Reload tabs
-  running an older client to enable this check.
+  portal automatically. Confirm the account before trying again.
+- Older tabs can still check and refresh the plan. Reload the tab before opening
+  Checkout or the customer portal. Both actions require the displayed account ID
+  in `x-or3-account-id` and return HTTP 401 if it is missing or mismatched.
 - Eligible accounts receive one trial (**7 days for the initial offer**), starting on their first
   authenticated session/billing check or hosted request. Trial eligibility is
   limited to one per normalized email and network. Existing billing accounts

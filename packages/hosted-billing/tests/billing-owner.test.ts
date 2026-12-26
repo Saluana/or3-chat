@@ -34,8 +34,23 @@ it.each(['portal', 'checkout', 'refresh', 'status'] as const)('rejects a stale %
     expect(service[name]).not.toHaveBeenCalled();
 });
 
-it.each(['bob', undefined])('uses the authenticated customer with expected account %s', async owner => {
-    service.portal.mockResolvedValueOnce('https://billing.stripe.com/test');
-    await expect(portal(request(owner))).resolves.toEqual({ url: 'https://billing.stripe.com/test' });
-    expect(service.portal).toHaveBeenCalledExactlyOnceWith('bob');
+it.each(['portal', 'checkout'] as const)('blocks headerless %s until the tab reloads with its account', async name => {
+    const handler = { portal, checkout }[name];
+    const url = name === 'checkout' ? 'https://checkout.stripe.com/test' : 'https://billing.stripe.com/test';
+    service[name].mockResolvedValueOnce(url);
+    await expect(handler(request())).rejects.toMatchObject({ statusCode: 401, statusMessage: 'Workspace session changed' });
+    expect(trial).not.toHaveBeenCalled();
+    expect(service[name]).not.toHaveBeenCalled();
+
+    await expect(handler(request('bob'))).resolves.toEqual({ url });
+    expect(trial).toHaveBeenCalledOnce();
+    if (name === 'portal') expect(service.portal).toHaveBeenCalledExactlyOnceWith('bob');
+    else expect(service.checkout).toHaveBeenCalledExactlyOnceWith('bob', 'year', undefined);
+});
+
+it.each(['status', 'refresh'] as const)('keeps headerless %s available for older tabs', async name => {
+    const handler = { status, refresh }[name];
+    service[name].mockResolvedValueOnce({ userId: 'bob' });
+    await expect(handler(request())).resolves.toEqual({ userId: 'bob' });
+    expect(service[name]).toHaveBeenCalledExactlyOnceWith('bob');
 });
