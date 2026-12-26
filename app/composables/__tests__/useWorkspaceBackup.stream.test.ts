@@ -108,7 +108,6 @@ vi.mock('~/utils/workspace-backup-stream', async () => {
     return {
         ...actual,
         streamWorkspaceExportToWritable,
-        streamWorkspaceExport: vi.fn(),
     };
 });
 
@@ -319,6 +318,56 @@ describe('useWorkspaceBackup stream export', () => {
         expect(streamWorkspaceExportToWritable).toHaveBeenCalledOnce();
     });
 
+    it.each(['picker', 'createWritable', 'write', 'close'] as const)(
+        'classifies AbortError during %s and allows a fresh export',
+        async phase => {
+            const { db } = await importFixture('stream');
+            const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+            const { reportError } = await import('~/utils/errors');
+            const backup = useWorkspaceBackup();
+            const failure = new DOMException('Operation aborted', 'AbortError');
+            const sink = {
+                write: vi.fn(async () => {}),
+                close: vi.fn(async () => {}),
+                abort: vi.fn(async () => { throw new Error('Cleanup failed'); }),
+            };
+            const createWritable = vi.fn(async () => sink);
+            const picker = vi.fn(async () => ({ createWritable }));
+            Object.defineProperty(window, 'showSaveFilePicker', {
+                configurable: true, value: picker,
+            });
+            const stages = { picker, createWritable, write: sink.write, close: sink.close };
+            stages[phase].mockRejectedValueOnce(failure);
+
+            await within(backup.exportWorkspace({ localOnly: true }));
+            expect(backup.state.isExporting.value).toBe(false);
+            const cancelled = phase === 'picker';
+            expect(backup.state.currentStep.value).toBe(cancelled ? 'idle' : 'error');
+            expect(backupContext.doAction.mock.calls.map(([name]) => name)).toEqual([
+                'workspace.backup.export:action:before',
+                cancelled ? 'workspace.backup.export:action:cancelled' : 'workspace.backup.export:action:error',
+            ]);
+            if (cancelled) {
+                expect(createWritable).not.toHaveBeenCalled();
+                expect(backup.state.progress.value).toBe(0);
+                expect(backup.state.error.value).toBeNull();
+                expect(reportError).not.toHaveBeenCalled();
+            } else {
+                expect(backup.state.error.value).toBe(failure);
+                expect(reportError).toHaveBeenCalledWith(failure, expect.objectContaining({ toast: false }));
+            }
+            if (phase === 'write' || phase === 'close') {
+                expect(sink.abort).toHaveBeenCalledWith(failure);
+            }
+
+            await within(backup.exportWorkspace({ localOnly: true }));
+            expect(backup.state.currentStep.value).toBe('done');
+            expect(backup.state.error.value).toBeNull();
+            expect(sink.close).toHaveBeenCalledTimes(phase === 'close' ? 2 : 1);
+            expect(await db.table('messages').count()).toBe(1);
+        }
+    );
+
     it('leaves the selected file untouched when Cloud local recovery returns to an obsolete workspace selection', async () => {
         backupContext.cloud = true;
         const entered = deferred();
@@ -330,7 +379,6 @@ describe('useWorkspaceBackup stream export', () => {
             return { createWritable };
         } });
         const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
-        const { streamWorkspaceExport } = await import('~/utils/workspace-backup-stream');
         const backup = useWorkspaceBackup();
 
         const exporting = backup.exportWorkspace({ localOnly: true });
@@ -342,7 +390,7 @@ describe('useWorkspaceBackup stream export', () => {
 
         expect(backup.state.currentStep.value).toBe('error');
         expect(backup.state.error.value?.message).toMatch(/account or workspace changed/i);
-        expect(streamWorkspaceExport).not.toHaveBeenCalled();
+        expect(createWritable).not.toHaveBeenCalled();
     });
 
     it('rolls back a streamed import if the account changes before the final read finishes', async () => {
