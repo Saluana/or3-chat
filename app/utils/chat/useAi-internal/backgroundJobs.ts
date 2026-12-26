@@ -52,6 +52,7 @@ import {
     submitBackgroundClientToolResult,
     BackgroundJobPollError,
     type BackgroundJobStatus,
+    type PollToolState,
 } from '~/utils/chat/openrouterStream';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import {
@@ -1423,6 +1424,7 @@ async function pollBackgroundJob(tracker: BackgroundJobTracker): Promise<void> {
     const runId = tracker.pollRunId + 1;
     tracker.pollAbortController?.abort();
     const pollAbortController = new AbortController();
+    const pollTools: PollToolState = {};
     tracker.pollAbortController = pollAbortController;
     tracker.pollRunId = runId;
     tracker.polling = true;
@@ -1444,7 +1446,8 @@ async function pollBackgroundJob(tracker: BackgroundJobTracker): Promise<void> {
                 tracker.lastContent.length,
                 pollAbortController.signal,
                 tracker.lastAttempt,
-                tracker.lastReasoning.length
+                tracker.lastReasoning.length,
+                pollTools
             );
             tracker.consecutivePollFailures = 0;
             tracker.notFoundPollFailures = 0;
