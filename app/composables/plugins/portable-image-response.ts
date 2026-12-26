@@ -7,7 +7,9 @@ export async function preparePortableImageResponse(response: RemoteCapabilityRes
     if (typeof jpeg === 'string') {
         if (jpeg.length <= 240_000) return { ok: true, result: { jpeg } };
         try {
-            const bytes = Uint8Array.from(atob(jpeg), character => character.charCodeAt(0));
+            const decoded = atob(jpeg);
+            const bytes = new Uint8Array(decoded.length);
+            for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
             const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
             const canvas = document.createElement('canvas');
             canvas.width = bitmap.width;
