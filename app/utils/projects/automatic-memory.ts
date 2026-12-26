@@ -265,15 +265,24 @@ export async function captureAutomaticMemories(
         .map(messageText)
         .join(' ')
         .toLowerCase();
-    const existing = memories
-        .sort((a, b) => {
-            const score = (text: string) =>
-                (text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(
-                    (term) => freshText.includes(term),
-                ).length;
-            return score(b.value.text) - score(a.value.text);
-        })
-        .slice(0, 20);
+    // Cache substring checks for this batch only. Repeated terms still count each time.
+    const matches = new Map<string, boolean>();
+    const matchesFreshText = (term: string) => {
+        const cached = matches.get(term);
+        if (cached !== undefined) return cached;
+        const hit = freshText.includes(term);
+        if (matches.size < 2048) matches.set(term, hit);
+        return hit;
+    };
+    const existing = memories.length < 2 ? memories : memories
+        .map((memory) => ({
+            memory,
+            score: (memory.value.text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+                .filter(matchesFreshText).length,
+        }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 20)
+        .map(({ memory }) => memory);
     // Build per message, never clipping: an oversized user message is skipped
     // whole and an oversized assistant reply (context only) becomes a marker.
     const candidates = rows.flatMap((row) => {
