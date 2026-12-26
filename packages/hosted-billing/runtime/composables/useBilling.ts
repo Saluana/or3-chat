@@ -3,6 +3,9 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 import type { BillingInterval, BillingStatus } from '../types';
 import { $fetch } from 'ofetch';
 
+// Bound the lifetime of a held billing result even if auth never commits.
+const BILLING_RESULT_WAIT_MS = 10_000;
+
 export function useBilling() {
     const session = useSessionContext();
     const userId = computed(() => session.data.value?.session?.user?.id);
@@ -27,9 +30,27 @@ export function useBilling() {
     const error = ref('');
     const busy = ref(false);
     let generation = 0;
-    let identityGeneration = 0;
     let controller: AbortController | undefined;
     let reconciling = false;
+    let identity = new AbortController();
+
+    // Observe the auth owner's commit without starting or superseding its request.
+    // A rejected or vetoed check can leave the previous account in the cache.
+    function waitForCommit(signal: AbortSignal) {
+        if (signal.aborted) return false;
+        const previous = session.data.value;
+        return new Promise<boolean>(resolve => {
+            const finish = () => {
+                stop();
+                clearTimeout(timer);
+                signal.removeEventListener('abort', finish);
+                resolve(!signal.aborted && !session.pending.value && session.data.value !== previous);
+            };
+            const stop = watch(session.pending, pending => { if (!pending) finish(); });
+            const timer = setTimeout(finish, BILLING_RESULT_WAIT_MS);
+            signal.addEventListener('abort', finish, { once: true });
+        });
+    }
 
     async function refresh(reconcile = false) {
         const owner = userId.value;
@@ -40,25 +61,31 @@ export function useBilling() {
         const request = ++generation;
         controller?.abort();
         controller = new AbortController();
+        const { signal } = controller;
         reconciling = reconcile;
         try {
             const next = await $fetch<BillingStatus>(`/api/billing/${reconcile ? 'refresh' : 'status'}`, {
                 method: reconcile ? 'POST' : 'GET',
                 ...(reconcile ? { headers: { 'x-or3-cloud-intent': 'mutation' }, body: {} } : {}),
-                signal: controller.signal, retry: 0,
+                signal, retry: 0,
             });
-            if (request !== generation || userId.value !== owner || next.userId !== owner) return;
+            if (next.userId !== owner) return;
+            const joining = session.pending.value;
+            const confirmed = !joining || await waitForCommit(signal);
+            if (request !== generation || userId.value !== owner) return;
+            if (!confirmed || session.pending.value || session.error.value) throw new Error('Session not confirmed');
             receivedStatus.value = next;
             error.value = '';
             const access = session.data.value?.cloudAccess;
             const expiresAt = next.accessExpiresAt ?? (next.state === 'active' ? next.paidUntil : next.trialEndsAt);
-            if (reconcile || access?.enabled !== next.allowed || access.expiresAt !== expiresAt) await session.refresh();
+            if (!joining && (reconcile || access?.enabled !== next.allowed || access.expiresAt !== expiresAt)) await session.refresh();
         } catch {
             if (request === generation && userId.value === owner) error.value = 'Could not check your subscription. Please try again.';
         } finally { if (request === generation) reconciling = false; }
     }
     watch(userId, () => {
-        identityGeneration++;
+        identity.abort();
+        identity = new AbortController();
         generation++;
         controller?.abort();
         reconciling = false;
@@ -75,7 +102,7 @@ export function useBilling() {
         window.addEventListener('focus', onFocus);
     });
     onScopeDispose(() => {
-        identityGeneration++;
+        identity.abort();
         generation++;
         controller?.abort();
         if (timer) clearInterval(timer);
@@ -85,20 +112,22 @@ export function useBilling() {
     async function redirect(action: 'checkout' | 'portal', interval: BillingInterval = 'year') {
         if (busy.value || !userId.value) return;
         const owner = userId.value;
-        const identity = identityGeneration;
+        const { signal } = identity;
         busy.value = true;
         error.value = '';
         try {
             const result = await $fetch<{ url: string }>(`/api/billing/${action}`, {
                 method: 'POST', headers: { 'x-or3-cloud-intent': 'mutation' }, body: action === 'checkout' ? { interval, offerId: status.value?.offer?.id } : {}, retry: 0,
             });
-            if (owner !== userId.value || identity !== identityGeneration) return;
+            const confirmed = !session.pending.value || await waitForCommit(signal);
+            if (owner !== userId.value || signal.aborted) return;
+            if (!confirmed || session.pending.value || session.error.value) throw new Error('Session not confirmed');
             const url = new URL(result.url);
             if (url.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(url.hostname)) throw new Error('Unexpected billing URL');
             window.location.assign(url.href);
         } catch {
-            if (owner === userId.value && identity === identityGeneration) error.value = 'Could not open billing. Please try again or contact support.';
-        } finally { if (owner === userId.value && identity === identityGeneration) busy.value = false; }
+            if (owner === userId.value && !signal.aborted) error.value = 'Could not open billing. Please try again or contact support.';
+        } finally { if (owner === userId.value && !signal.aborted) busy.value = false; }
     }
     return { status, userId, error, busy, refresh, redirect };
 }
