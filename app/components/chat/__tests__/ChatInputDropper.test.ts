@@ -579,6 +579,11 @@ describe('ChatInputDropper', () => {
     });
 
     it('restores a saved version into the composer and preserves its current draft', async () => {
+        // This fixture expects a reasoning model even when the offline catalog
+        // is empty. Leave the actual effort selection and draft capture intact.
+        const reasoning = await import('~~/shared/openrouter/reasoning');
+        const support = vi.spyOn(reasoning, 'modelSupportsReasoning').mockReturnValue(true);
+        onTestFinished(() => support.mockRestore());
         const previous = process.client; process.client = true;
         const workspace = `draft-restore-choice-${crypto.randomUUID()}`;
         const db = setActiveWorkspaceDb(workspace); await db.open();
