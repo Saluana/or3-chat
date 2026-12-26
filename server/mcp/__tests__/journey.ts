@@ -11,8 +11,10 @@ import { prepareSourceSecrets } from '../../../shared/dev/secrets';
 
 const args = process.argv.slice(2);
 const hermes = args.includes('--hermes');
-const api = hermes || args.includes('--api');
-const output = hermes ? 'test-results/or3-mcp-hermes' : api ? 'test-results/or3-mcp-api' : 'test-results/or3-mcp';
+const dotUI = args.includes('--dot-ui');
+const dot = dotUI || args.includes('--dot');
+const api = (dot && !dotUI) || hermes || args.includes('--api');
+const output = dotUI ? 'test-results/or3-mcp-dot-ui' : dot ? 'test-results/or3-mcp-dot' : hermes ? 'test-results/or3-mcp-hermes' : api ? 'test-results/or3-mcp-api' : 'test-results/or3-mcp';
 if (hermes && !process.env.OR3_HERMES_MODEL) throw Error('Choose a model with OR3_HERMES_MODEL. This makes real, paid calls.');
 const spec = 'or3-mcp.spec.ts';
 const command = 'bun server/mcp/__tests__/journey.ts';
@@ -38,7 +40,7 @@ try {
     probe.close();
     receiver.close();
     const child = spawn('node', ['node_modules/@playwright/test/cli.js', 'test', ...(api ? ['--config=server/mcp/__tests__/playwright.config.ts'] : ['tests/e2e/' + spec]),
-        '--workers=1', '--reporter=line,json', '--retries=0', '--trace=off', '--output=' + output + '/browser', ...args.filter(arg => arg !== '--api' && arg !== '--hermes')], {
+        '--workers=1', '--reporter=line,json', '--retries=0', '--trace=off', '--output=' + output + '/browser', ...args.filter(arg => arg !== '--dot-ui' && arg !== '--dot' && arg !== '--api' && arg !== '--hermes')], {
         stdio: 'inherit', env: {
             PATH: process.env.PATH, HOME: process.env.HOME, CI: 'true', TEST: 'true',
             TMPDIR: process.env.TMPDIR, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
@@ -64,6 +66,7 @@ try {
             OR3_ADMIN_DATA_DIR: join(dir, 'admin'),
 
             OR3_SQLITE_DRIVER: 'better-sqlite3',
+            OR3_MCP_DOT_ENABLED: String(dot),
             OR3_MCP_ENABLED: 'true', OR3_MCP_DISPATCH: 'true', OR3_MCP_CLIENT_ID: 'fixture',
             OR3_MCP_ORIGIN: 'http://127.0.0.1:' + port,
             OR3_MCP_REDIRECT_URI: agent + '/callback', OR3_MCP_FIXTURE_ROUTINE: agent + '/wake',

@@ -19,6 +19,7 @@ import AgentConnectDialog from '~/components/agents/AgentConnectDialog.vue';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentIdentity from '~/components/agents/AgentIdentity.vue';
 import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
+import '~/components/agents/agent-rows.css';
 import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
 import { dashboardOf } from '~/features/desktop/shell';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
@@ -43,6 +44,8 @@ const cloudOnly = computed(() => cloudOffered.value && !access.trustedClient && 
 const nothingToList = computed(() => cloud.state.agents.length > 0 || cloudOnly.value || (!!linked &&
     (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked)));
 const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
+/** Inside the Mac app and not linked: the one button for that is in the list itself. */
+const macUnlinked = computed(() => !!linked?.showAgents && linked.saved === null);
 const addOpen = ref(false);
 /** In a server's own page the Mac app shows its agents over the chats. */
 const addAgent = () => { if (linked?.showAgents && !cloudOffered.value) linked.showAgents(); else addOpen.value = true; };
@@ -151,20 +154,20 @@ function toggleHistory(id: string) {
         <div class="px-3 py-2 flex items-center justify-between shrink-0">
             <UButton variant="ghost" color="neutral" size="sm" :icon="back" class="theme-btn" @click="setActivePage('sidebar-home')">Home</UButton>
             <div class="flex items-center gap-1">
-                <UTooltip v-if="inApp || linked?.showAgents" text="Manage agents" :delay-duration="0">
+                <UTooltip v-if="inApp || (linked?.showAgents && !macUnlinked)" text="Manage agents" :delay-duration="0">
                     <UButton v-if="inApp" variant="ghost" color="neutral" size="sm" square :icon="manage" class="theme-btn" aria-label="Manage agents" data-manage-agents
                         :to="{ query: { ...route.query, ...dashboardOf('agents') }, hash: route.hash }" replace />
                     <UButton v-else variant="ghost" color="neutral" size="sm" square :icon="manage" class="theme-btn" aria-label="Manage agents" data-manage-agents
                         @click="linked?.showAgents?.()" />
                 </UTooltip>
                 <!-- A server's own page can't add an agent, so in the Mac app that happens on the agents page. -->
-                <UButton v-if="cloudOffered ? !viewOnly : linked ? linked.showAgents : ready && !viewOnly" variant="ghost" size="sm" :icon="plus" class="theme-btn whitespace-nowrap bg-[color:var(--md-primary)]/5"
+                <UButton v-if="cloudOffered ? !viewOnly : linked ? linked.showAgents && !macUnlinked : ready && !viewOnly" variant="ghost" size="sm" :icon="plus" class="theme-btn whitespace-nowrap bg-[color:var(--md-primary)]/5"
                     aria-label="Add agent" data-add-agent @click="addAgent">Agent</UButton>
             </div>
         </div>
         <AgentConnectDialog v-if="addOpen" v-model:open="addOpen" @open-thread="openAgentThread($event, true)" />
         <div class="overflow-y-auto min-h-0 px-2 py-1">
-            <LinkedSidebar v-if="linked && !cloudOnly" />
+            <LinkedSidebar v-if="linked && (!cloudOnly || macUnlinked)" />
             <p v-if="linked && ready && state.host?.paused" role="status" class="px-2 py-3 text-sm">
                 OR3 is paused on {{ linked.hostName }}. Resume it there.
             </p>
@@ -189,7 +192,7 @@ function toggleHistory(id: string) {
                     </button>
                     <span v-if="row.unread" class="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="New activity" />
                     <div class="agent-actions">
-                        <button v-if="row.online && !viewOnly" type="button" class="row-icon new-thread"
+                        <button v-if="row.online && !viewOnly" type="button" class="agent-row-icon new-thread"
                             :aria-label="'New chat with ' + row.name" title="New chat"
                             :disabled="creating || linked?.locked" @click="newAgentThread(row.agent.id)">
                             <UIcon :name="plus" class="size-4" />
@@ -198,7 +201,7 @@ function toggleHistory(id: string) {
                         <UButton v-else-if="row.canManage && row.signIn" size="xs" variant="soft"
                             :loading="state.signingIn === row.signIn.id" @click="session.signIn(row.signIn.card)">Sign in</UButton>
                         <UButton v-else-if="row.canManage && row.agent.status !== 'connecting'" size="xs" variant="soft" @click="session.reconnect(row.agent.id)">Reconnect</UButton>
-                        <button v-if="!query && row.history.length" type="button" class="row-icon"
+                        <button v-if="!query && row.history.length" type="button" class="agent-row-icon"
                             :aria-label="'Conversations with ' + row.name" :aria-expanded="expanded.has(row.agent.id)"
                             title="Conversations" @click="toggleHistory(row.agent.id)">
                             <UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': expanded.has(row.agent.id) }" />
@@ -275,7 +278,6 @@ function toggleHistory(id: string) {
 }
 .agent-row.selected, .history-row.selected { background: var(--md-surface-active); }
 .agent-row:hover, .history-row:hover { background: var(--md-surface-hover); }
-.row-icon:hover:enabled { background: var(--md-surface-active); color: var(--md-on-surface); }
 .agent-open {
     display: flex;
     flex: 1;
@@ -285,13 +287,19 @@ function toggleHistory(id: string) {
     padding-block: 9px;
 }
 .agent-preview { font-size: 13px; line-height: 18px; color: var(--md-on-surface-variant); }
-.agent-actions, .row-icon { display: flex; align-items: center; flex: none; }
-.row-icon { justify-content: center; width: 27px; height: 32px; border-radius: var(--md-border-radius-small); color: var(--md-on-surface-variant); }
-@media (pointer: coarse) { .row-icon { width: 40px; height: 40px; } }
+.agent-actions { display: flex; align-items: center; flex: none; }
 button:enabled { cursor: pointer; }
 button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); border-radius: var(--md-border-radius-small); }
-/* Under the agent's name, which is enough to say whose chats these are. */
-.agent-history { margin: 0 0 6px 50px; }
+/* Hung from a line under the middle of the agent's picture, which is 40px wide and 8px in. */
+.agent-history { position: relative; margin-block-end: 6px; padding-inline-start: 34px; }
+.agent-history::before {
+    content: '';
+    position: absolute;
+    inset-block: 4px;
+    inset-inline-start: 27.5px;
+    border-inline-start: 1px solid var(--md-outline-variant);
+    pointer-events: none;
+}
 .history-row { gap: 0; padding-inline: 0 2px; }
-.history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding: 7px 4px 7px 8px; font-size: 13px; text-align: start; }
+.history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding-block: 7px; padding-inline: 8px 4px; font-size: 13px; text-align: start; }
 </style>

@@ -2,11 +2,14 @@ import Provider, { errors, type AdapterFactory, type Configuration } from 'oidc-
 import { inboxScopes } from './tools';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+const chatGPTClient = 'https://chatgpt.com/oauth/client.json';
+export const chatGPTCallback = 'https://chatgpt.com/connector_platform_oauth_redirect';
 export const scope = inboxScopes.parse(['inbox.read', 'inbox.reply']).join(' ');
 
 export interface IssuerOptions {
     origin: string;
     clientId: string;
+    dot?: boolean;
     redirectUri: string;
     cookieKey: string;
     jwks: Configuration['jwks'];
@@ -15,10 +18,13 @@ export interface IssuerOptions {
 
 export function createIssuer(options: IssuerOptions) {
     const { origin, clientId, redirectUri, cookieKey, jwks, adapter } = options;
+    // Only real ChatGPT uses the public metadata document. Local test clients stay offline.
+    const cimd = !!options.dot && redirectUri === chatGPTCallback;
+    const allowed = (id: unknown): id is string => id === clientId || (cimd && id === chatGPTClient);
     const resource = origin + '/api/mcp';
     const issuer = origin + '/api/mcp-issuer';
     const provider = new Provider(issuer, {
-        adapter, jwks,
+        adapter, jwks, clientAuthMethods: ['none'],
         clients: [{
             application_type: redirectUri.startsWith('http://127.0.0.1:') ? 'native' : 'web',
             client_id: clientId, redirect_uris: [redirectUri],
@@ -39,6 +45,15 @@ export function createIssuer(options: IssuerOptions) {
         rotateRefreshToken: true,
         features: {
             devInteractions: { enabled: false },
+            ...(cimd && {
+                clientIdMetadataDocument: {
+                    enabled: true, ack: 'draft-03',
+                    allowFetch: (_ctx, id) => id === chatGPTClient,
+                    allowClient: (_ctx, client) => client.clientId === chatGPTClient &&
+                        client.tokenEndpointAuthMethod === 'none' &&
+                        client.redirectUris?.length === 1 && client.redirectUris[0] === chatGPTCallback,
+                },
+            }),
             userinfo: { enabled: false },
             resourceIndicators: {
                 enabled: true,
@@ -53,7 +68,7 @@ export function createIssuer(options: IssuerOptions) {
             const id = ctx.oidc.result?.consent?.grantId;
             return id ? ctx.oidc.provider.Grant.find(id) : undefined;
         },
-        interactions: { url: (_ctx, interaction) => '/agents/cloud/consent?uid=' + interaction.uid },
+        interactions: { url: (_ctx, interaction) => '/agents/cloud/consent?uid=' + interaction.uid + (options.dot ? '&provider=chatgpt' : '') },
         findAccount: (_ctx, accountId) => ({ accountId, claims: () => ({ sub: accountId }) }),
         renderError(ctx) { ctx.body = 'Authorization failed'; },
     });
@@ -78,30 +93,34 @@ export function createIssuer(options: IssuerOptions) {
         bind: (grantId: string) => Promise<void>) {
         const interaction = await provider.interactionDetails(req, res);
         const { params } = interaction;
-        if (interaction.uid !== uid || params.client_id !== clientId || params.resource !== resource ||
-            params.scope !== scope || params.code_challenge_method !== 'S256' || !params.code_challenge)
+        if (interaction.uid !== uid || interaction.result || !allowed(params.client_id) ||
+            params.redirect_uri !== redirectUri || params.resource !== resource ||
+            typeof params.scope !== 'string' || params.scope.split(' ').sort().join(' ') !== scope || params.code_challenge_method !== 'S256' || !params.code_challenge)
             throw new errors.AccessDenied();
-        const grant = new provider.Grant({ accountId: owner, clientId });
+        // One click creates a fresh inbox. Atomically claim the interaction before creating anything.
+        if (options.dot) await provider.Interaction.adapter.consume(uid);
+        const grant = new provider.Grant({ accountId: owner, clientId: params.client_id });
         grant.addResourceScope(resource, scope);
         const grantId = await grant.save();
-        try { await bind(grantId); }
-        catch (error) {
+        try {
+            await bind(grantId);
+            return await provider.interactionResult(req, res, {
+                login: { accountId: owner }, consent: { grantId },
+            }, { mergeWithLastSubmission: false });
+        } catch (error) {
             await grant.destroy();
             throw error;
         }
-        return provider.interactionResult(req, res, {
-            login: { accountId: owner }, consent: { grantId },
-        }, { mergeWithLastSubmission: false });
     }
 
     async function verify(value: string) {
         const token = await provider.AccessToken.find(value);
-        if (!token || token.isExpired || token.aud !== resource || token.clientId !== clientId ||
+        if (!token || token.isExpired || token.aud !== resource || !allowed(token.clientId) ||
             token.scope !== scope || !token.accountId || !token.grantId) return null;
         const grant = await provider.Grant.find(token.grantId);
-        if (!grant || grant.isExpired || grant.accountId !== token.accountId || grant.clientId !== clientId ||
+        if (!grant || grant.isExpired || grant.accountId !== token.accountId || grant.clientId !== token.clientId ||
             grant.getResourceScope(resource) !== scope) return null;
         return { owner: token.accountId, binding: token.grantId };
     }
-    return { serve, consent, verify, issuer, resource };
+    return { serve, consent, verify, issuer, resource, cimd };
 }

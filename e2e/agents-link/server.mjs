@@ -191,46 +191,93 @@ try {
         pass('the Mac app is signed in with its own session');
 
         await page('press Dismiss welcome', 3000).catch(() => {});
+        // The practice agent is never in the chooser, so its chat is made here and opened by the chooser's command.
+        const threadId = await step('thread', 60000);
+        const open = () => step('server ' + JSON.stringify({ action: 'open', threadId }), 90000);
+        const inPanel = async () => {
+            await until(async () => (await step('where')).startsWith('panel|OR3 · ' + new URL(origin).host), 'the panel');
+            await until(async () => (await step('screen')) === 'Agents', 'the agents');
+        };
+        const inWorkspace = () => until(async () => (await step('where')).startsWith('workspace'), 'the page again');
+        const devicesNow = async () => JSON.parse(await step('get /api/devices')).devices;
+        /** A reload or another page would take the mark with it. */
+        const samePage = async () => assert.equal(await page('mark later'), 'first', 'the workspace page was replaced');
+        assert.equal(await page('mark first'), 'first');
+
+        const documentBody = '[aria-label="Document body"][contenteditable=true]';
+        const note = 'Keep this note when opening practice chat';
+        const checkNote = () => until(async () => (await page('dom ' + documentBody)).trim() === note,
+            'the original document contents');
+        await page('press Documents');
+        await page('press New document');
+        await page('writeDocument ' + note, 60000);
+        await checkNote();
+        await page('press Home');
+
+        // First use: nothing is linked, so Agents is the app's own list, and looking at it allows nothing.
         await page('press Agents', 60000);
-        await picture('14-agents');
-        await page('tap [data-link]', 60000);
-        await page('dom .agent-open', 60000);
-        await picture('15-list');
-        // One press: macOS asks, and it is open.
-        await page('tap [data-unlock]', 30000);
-        await page('gone .linked-sidebar__lock', 30000);
-        await page('tap .agent-open:enabled', 60000);
+        await inPanel();
+        assert.equal((await devicesNow()).length, 0);
+        assert.ok(!existsSync(file('allow_site')), 'permission was asked before a chat was chosen');
+        await wholeWindow('14-chooser');
+        // Choosing a chat is what asks.
+        await open();
+        await inWorkspace();
+        assert.ok(existsSync(file('allow_site')), 'opening the first chat did not ask permission');
+        rmSync(file('allow_site'));
+        await samePage();
+        await page('tap .linked-lock__over .linked-unlock__button', 60000);
+        await page('gone .linked-lock__over', 30000);
+        assert.match(await take('unlock'), /^unlock your agents for localhost:/);
+        await page('gone ' + documentBody);
         await page('write Hello from the workspace');
         await page('press Send message');
         await page('count watch it arrive|1', 30000);
         await picture('16-chat');
-        assert.match(readFileSync(file('unlock'), 'utf8'), /^unlock your agents for localhost:/);
-        pass('allowed, unlocked by macOS, sent and answered inside the server’s page');
-
-        const { devices } = JSON.parse(await step('get /api/devices'));
+        const devices = await devicesNow();
         assert.equal(devices.length, 1);
         assert.equal(devices[0].thisMac, true);
-        await picture('17-chat');
+        pass('asked on opening a chat, unlocked by macOS, sent and answered inside the server’s page');
 
-        // The app's own agents, over the page. A chat chosen there opens in the page beneath.
-        const { threads } = JSON.parse(await step('get /api/state'));
+        // The app's own agents, over the page. Opening the same chat again keeps what was being written.
+        const composer = '.agent-composer .tiptap.ProseMirror';
+        const draft = 'A draft that stays';
+        await page('write ' + draft);
+        await page('press Agents');
         for (const button of ['Manage agents', 'Add agent']) {
             await page('press ' + button);
-            await until(async () => (await step('where')).startsWith('panel|OR3 · ' + new URL(origin).host), 'the panel');
-            await until(async () => (await step('screen')) === 'Agents', 'the agents');
+            await inPanel();
             await wholeWindow(button === 'Add agent' ? '18-panel' : '18-panel-first');
-            await step('press [data-workspace]');
-            await until(async () => (await step('where')).startsWith('workspace'), 'the page again');
+            await open();
+            await inWorkspace();
+            await samePage();
+            assert.equal((await page('dom ' + composer)).trim(), draft);
+            await page('count watch it arrive|1', 30000);
         }
-        await page('tap [aria-label="New chat"]');
+        assert.ok(!existsSync(file('allow_site')), 'reopening asked permission again');
+        assert.deepEqual((await devicesNow()).map((device) => device.deviceId), [devices[0].deviceId]);
+        await page('press Send message');
+        await page('count watch it arrive|2', 30000);
+        await page('tap button.workspace-tab-new[aria-label="New chat"]');
         await page('gone .agent-composer');
+
+        // Return through the sidebar so an old editor hidden behind the chat cannot satisfy the check.
+        await page('press Home');
+        await page('press Documents');
+        await page('tap .unified-sb-item button[aria-label="Open Untitled"]');
+        await checkNote();
+        await samePage();
+        pass('the workspace document reopens with its contents after using practice chat');
+
         assert.equal(await step('view Agents on this Mac'), 'ok');
-        await until(async () => (await step('where')).startsWith('panel'), 'the panel');
-        await step('server ' + JSON.stringify({ action: 'open', threadId: threads[0].id }));
-        await until(async () => (await step('where')).startsWith('workspace'), 'the page again');
-        await page('count watch it arrive|1', 30000);
+        await inPanel();
+        await open();
+        await inWorkspace();
+        await samePage();
+        await page('count watch it arrive|2', 30000);
+        assert.ok(!existsSync(file('allow_site')), 'reopening asked permission again');
         await wholeWindow('19-opened');
-        pass('the agents open over the page, and their chats in it');
+        pass('the agents open over the page, and their chats in it, without asking again');
 
         // Another device, through the relay the admin set up.
         const b = await signedIn(false);
@@ -263,7 +310,7 @@ try {
         await act('show');
         await page('write Still here');
         await page('press Send message');
-        await page('count watch it arrive|2', 30000);
+        await page('count watch it arrive|3', 30000);
         pass('signing out in the browser leaves the app signed in');
         const ended = mac.done;
         put('step', 'quit');

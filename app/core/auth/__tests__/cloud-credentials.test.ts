@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { effectScope, ref } from 'vue';
 const fixture = vi.hoisted(() => ({ config: { public: { ssrAuthEnabled: true } }, owner: 'account-a', status: { connected: false, persisted: false }, requests: [] as any[], rows: [] as any[], retained: [] as any[], fail: false, retainedUnavailable: false }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => fixture.config, useState: () => ({ value: { session: { authenticated: true, provider: 'basic-auth', user: { id: fixture.owner } } } }) }));
 vi.mock('~/db/client', () => ({ logicalStoreName: (name: string) => name.replace(/^current_/, ''), getWorkspaceGeneration: () => 0, getDb: () => {
@@ -29,6 +29,86 @@ beforeEach(async () => {
     }));
     auth = await import('../useUserApiKey');
 });
+vi.mock('~/composables/auth/useSessionContext', () => ({
+    useSessionContext: () => ({ data: { value: { session: { authenticated: true, user: { id: fixture.owner } } } } }),
+}));
+
+it('shares the callback status read when Nuxt mounts after the callback page', async () => {
+    fixture.status = { connected: true, persisted: true };
+    vi.stubGlobal('defineNuxtPlugin', (setup: unknown) => setup);
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: true, openRouter: {} } }));
+    vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+    const plugin = (await import('~/plugins/12.openrouter-connection.client')).default;
+    const hooks: Record<string, () => void> = {};
+    const scope = effectScope();
+    const online = vi.spyOn(window, 'addEventListener').mockImplementation(() => {});
+    const visible = vi.spyOn(document, 'addEventListener').mockImplementation(() => {});
+    try {
+        plugin({ hook: (name: string, callback: () => void) => { hooks[name] = callback; return () => {}; } } as never);
+        const callback = auth.refreshOpenRouterConnection();
+        scope.run(hooks['app:mounted']!);
+        await callback;
+        expect(auth.useUserApiKey().connected.value).toBe(true);
+        expect(fixture.requests).toEqual([{ operation: 'status' }]);
+    } finally {
+        scope.stop();
+        online.mockRestore();
+        visible.mockRestore();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('does not reuse a pending status read after clearing the same account', async () => {
+    fixture.status = { connected: true, persisted: true };
+    const stale = expect(auth.refreshOpenRouterConnection()).rejects.toThrow('account changed');
+    await auth.clearPersistedUserApiKey();
+    await auth.refreshOpenRouterConnection();
+    await stale;
+    expect(auth.useUserApiKey().connected.value).toBe(true);
+    expect(fixture.requests).toHaveLength(2);
+});
+
+it('rejects a callback status if the owner changes during legacy cleanup', async () => {
+    fixture.status = { connected: true, persisted: true };
+    const { default: Dexie } = await import('dexie');
+    const databases: { getDatabaseNames(): Promise<string[]> } = Dexie;
+    const names = vi.spyOn(databases, 'getDatabaseNames').mockImplementationOnce(async () => {
+        fixture.owner = 'account-b';
+        return [];
+    });
+    try {
+        await expect(auth.refreshOpenRouterConnection()).rejects.toThrow('account changed');
+        expect(auth.useUserApiKey().connected.value).toBe(false);
+    } finally {
+        names.mockRestore();
+    }
+});
+
+it('bounds only status fetches and publishes a fresh revision only after a successful read', async () => {
+    const abort = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(abort.signal);
+    const requests = vi.mocked(fetch);
+    requests.mockImplementationOnce((_url, init) => new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('status timeout')));
+    }));
+    const { statusRevision } = auth.useUserApiKey();
+    try {
+        const read = auth.refreshOpenRouterConnection();
+        expect(timeout).toHaveBeenCalledWith(15_000);
+        expect(requests.mock.calls[0]?.[1]?.signal).toBe(abort.signal);
+        abort.abort();
+        await expect(read).rejects.toThrow('status timeout');
+        expect(statusRevision.value).toBe(0);
+        await auth.refreshOpenRouterConnection();
+        expect(statusRevision.value).toBe(1);
+        await auth.persistUserApiKey('sk-or-v1-new-key-canary');
+        expect(requests.mock.calls.at(-1)?.[1]?.signal).toBeUndefined();
+        expect(statusRevision.value).toBe(1);
+    } finally {
+        timeout.mockRestore();
+    }
+});
+
 it.each(['before', 'during'])('does not restore connected state from a status read started %s disconnect', async timing => {
     fixture.status = { connected: true, persisted: true };
     await auth.refreshOpenRouterConnection();

@@ -326,24 +326,35 @@ void or3_saved(const char *url, bool whole) {
         [self show:nil];
         return;
     }
-    [self thread:threadId
-            then:^(BOOL opened) {
-                if (!opened)
-                    [self openHere:threadId];
-            }];
+    // A notification belongs in the same workspace as an Open chat click.
+    if (!self.inUse) {
+        [self openHere:threadId];
+        return;
+    }
+    [self thread:threadId then:^(BOOL handled) {
+        if (handled || !self.inUse)
+            return;
+#ifdef OR3_CHECK
+        NSLog(@"CHECK chat unavailable");
+#else
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Chat not opened";
+        alert.informativeText = self.workspace.loaded ? @"Agent chats aren’t enabled in this workspace."
+            : @"When your workspace is ready, choose the conversation in Agents.";
+        [alert beginSheetModalForWindow:self.view.window completionHandler:nil];
+#endif
+    }];
 }
 /// In the server's own page, when it uses the agents. It says whether it could.
 - (void)thread:(NSString *)threadId then:(void (^)(BOOL))then {
-    if (!self.inUse || !_workspace.loaded) {
+    if (!self.inUse || !self.workspaceAgents) {
         then(NO);
         return;
     }
-    [_workspace openThread:threadId
-                      then:^(BOOL opened) {
-                          if (opened)
-                              [self showWorkspace];
-                          then(opened);
-                      }];
+    // Bring the existing page forward before it asks for consent. The panel
+    // must not cover either the page's feedback or the document underneath.
+    [self showWorkspace];
+    [_workspace openThread:threadId then:then];
 }
 - (void)openHere:(NSString *)threadId {
     [_view callAsyncJavaScript:@"location.hash='or3-mac=thread&threadId='+encodeURIComponent(threadId)"
@@ -629,12 +640,15 @@ static const CGFloat dimmed = .4;
 - (BOOL)inUse {
     return [[preferences() stringForKey:@"workspace"] isEqual:_origin];
 }
+- (BOOL)workspaceAgents {
+    return _workspace ? _workspace.agents : [preferences() boolForKey:@"workspaceAgents"];
+}
 - (void)showWorkspace {
     if (!_workspace) {
         _workspace = [[Workspace alloc] initWithOrigin:_origin
                                                 script:_workspaceScript
                                              connector:_connector
-                                                agents:[preferences() boolForKey:@"workspaceAgents"]
+                                                agents:self.workspaceAgents
                                                 signIn:[[preferences() stringForKey:@"signsIn"] isEqual:_origin]];
         _workspace.ui = self;
         _workspace.view.frame = _view.superview.bounds;
@@ -717,6 +731,28 @@ static const CGFloat dimmed = .4;
 - (void)workspaceShowAgents {
     [self screen:@"agents"];
 }
+- (void)workspaceShow:(NSString *)part of:(NSString *)bindingID {
+    // The panel remains mounted when dismissed. Reopening the same picker must reset its preview.
+    [self screen:[NSString stringWithFormat:@"agents&%@=%@&request=%@", part, bindingID, NSUUID.UUID.UUIDString]];
+}
+/// How the server in use last looked. Kept, so the app's screens also match when it can't be reached.
+- (NSDictionary *)look {
+    NSDictionary *saved = [preferences() dictionaryForKey:@"look"];
+    return self.inUse && [saved[@"origin"] isEqual:_origin] ? saved[@"look"] : nil;
+}
+- (void)workspaceLook:(NSDictionary *)look {
+    if (!self.inUse || [look isEqual:self.look])
+        return;
+    [preferences() setObject:@{@"origin" : _origin, @"look" : look} forKey:@"look"];
+    [self showLook];
+}
+- (void)showLook {
+    [_view callAsyncJavaScript:@"window.__or3Look?.(look)"
+                     arguments:@{@"look" : self.look ?: NSNull.null}
+                       inFrame:nil
+                inContentWorld:WKContentWorld.pageWorld
+             completionHandler:nil];
+}
 - (void)workspaceFailed:(NSString *)problem {
     if (!_workspace)
         return;
@@ -734,6 +770,19 @@ static const CGFloat dimmed = .4;
                [self screen:@"offline"];
            }];
 }
+- (dispatch_block_t)workspaceOpenRouter:(NSDictionary *)query then:(void (^)(NSString *))then {
+    NSUInteger mine = ++_signIns;
+    return connectOpenRouter(query[@"code_challenge"], query[@"state"], query[@"client_id"], _origin, _view.window,
+                             ^(NSString *code, NSString *problem) {
+        if (mine != self.signIns) {
+            then(nil);
+            return;
+        }
+        if (![problem isEqual:@"cancelled"])
+            or3_open();
+        then(code);
+    });
+}
 
 // The server
 /// What the app's screens may know. Nothing here came from anywhere but the shell and the server's own answer.
@@ -741,6 +790,7 @@ static const CGFloat dimmed = .4;
     NSMutableDictionary *status = [@{
         @"origin" : info[@"origin"] ?: _origin,
         @"inUse" : @(self.inUse),
+        @"workspaceAgents" : @(self.workspaceAgents),
         @"old" : info[@"old"] ?: @NO
     } mutableCopy];
     for (NSString *key in @[ @"name", @"problem", @"movedTo" ])
@@ -772,6 +822,7 @@ static const CGFloat dimmed = .4;
     [preferences() setObject:_origin forKey:@"siteOrigin"];
     [preferences() setObject:_origin forKey:@"workspace"];
     [self keep:info];
+    [self showLook];
     [self showWorkspace];
 }
 /// Devices linked through the old server can't find this Mac through the new one.
@@ -866,9 +917,11 @@ static const CGFloat dimmed = .4;
              self.workspace = nil;
              [preferences() removeObjectForKey:@"workspace"];
              [preferences() removeObjectForKey:@"siteOrigin"];
+             [preferences() removeObjectForKey:@"look"];
              self.origin = usual;
              self.info = nil;
              self.problem = nil;
+             [self showLook];
              [self showAgents];
              [self.connector relay:nil of:usual];
              [self learn];
@@ -899,7 +952,7 @@ static const CGFloat dimmed = .4;
         cancelSignIn();
         reply([self about:_info], nil);
     } else if ([action isEqual:@"open"] && self.inUse) {
-        // A page that can't open this chat says so, and then the app does.
+        // If the workspace isn't available the panel stays open for a retry.
         if (matches(m[@"threadId"], @"^[A-Za-z0-9_-]{1,128}$")) {
             [self thread:m[@"threadId"]
                     then:^(BOOL opened) {
@@ -1011,6 +1064,8 @@ static const CGFloat dimmed = .4;
                                          inContentWorld:WKContentWorld.pageWorld
                                       completionHandler:nil];
                      }];
+    } else if ([cmd isEqual:@"look"]) {
+        reply(self.look, nil);
     } else if ([cmd isEqual:@"settings"]) {
         NSDictionary *result = [self settings:m[@"change"]];
         reply(result, result ? nil : error);
@@ -1039,7 +1094,7 @@ static const CGFloat dimmed = .4;
         }
         // One browser session at a time, so signing in to a server makes way.
         _signIns++;
-        connectOpenRouter(m[@"challenge"], m[@"state"], _view.window, ^(NSString *code, NSString *problem) {
+        connectOpenRouter(m[@"challenge"], m[@"state"], nil, nil, _view.window, ^(NSString *code, NSString *problem) {
             if (![problem isEqual:@"cancelled"])
                 or3_open();
             reply(code, code || [problem isEqual:@"cancelled"] ? nil : error);

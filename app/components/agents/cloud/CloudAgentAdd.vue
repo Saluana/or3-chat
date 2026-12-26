@@ -16,7 +16,7 @@ const viewOnly = useViewOnlyAccess();
 onMounted(() => void cloud.load());
 
 /** Only agents there are instructions for. */
-const READY: CloudProvider[] = ['grok'];
+const READY: CloudProvider[] = ['chatgpt', 'grok'];
 const choices = computed(() => viewOnly.value ? [] : cloud.state.providers.filter(({ provider }) => READY.includes(provider))
     .map(({ provider, trial }) => ({
         provider, trial, name: providerName(provider),
@@ -50,7 +50,7 @@ function openChat(id: string) {
             <AgentAvatar :agent-key="provider" />
             <span class="cloud-add__copy">
                 <span class="cloud-add__name">{{ name }} <span v-if="trial" class="cloud-add__trial">Trial</span></span>
-                <span class="cloud-add__summary">Works in the cloud, also while your computer sleeps.</span>
+                <span class="cloud-add__summary">{{ provider === 'chatgpt' ? 'Connect through a private ChatGPT plugin.' : 'Works in the cloud, also while your computer sleeps.' }}</span>
             </span>
             <span class="cloud-add__action">{{ unfinished ? 'Continue' : 'Set up' }}</span>
         </button>

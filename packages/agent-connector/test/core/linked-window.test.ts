@@ -55,6 +55,34 @@ test('someone who signed in to their server first never has to find another swit
     assert.equal(f.store.getHostState().userEnabled, true);
 });
 
+test('the shell only hands a chat to its authenticated, currently authorized window pipe', async (t) => {
+    const f = await windowSetup(t);
+    const page = f.page();
+    const allowed = () => f.remote.chatPipe(site, f.thread.id);
+    assert.equal(allowed(), undefined);
+    assert.equal((await page.link()).allowed, true);
+    assert.equal(allowed(), undefined, 'linking is not a reading session');
+    const pipe = next;
+    const tab = await connect(page.access);
+    assert.equal(allowed(), pipe);
+    assert.equal(f.remote.chatPipe('https://other.example.com', f.thread.id), undefined);
+    assert.equal(f.remote.chatPipe(site, 'missing'), undefined);
+    const [device] = (await f.owner('GET', '/api/devices')).devices;
+    await f.owner('PATCH', connectorApi.device(device.deviceId), { lockReading: true });
+    assert.equal(allowed(), undefined);
+    await until(() => tab.seen.end === 'stopping');
+    const replacement = next;
+    const locked = await connect(page.access);
+    assert.equal(allowed(), undefined);
+    assert.equal((await f.unlock(locked)).ok, true);
+    assert.equal(allowed(), replacement);
+    f.store.createBinding({ ...f.store.getBinding(owner, 'binding'), id: 'other', profileId: 'other', displayName: 'Other' });
+    assert.equal((await f.owner('PATCH', connectorApi.device(device.deviceId), { agentIds: ['other'] })).status, 200);
+    assert.equal(allowed(), undefined, 'revocation takes effect even before the old pipe closes');
+    await connect(page.access);
+    assert.equal(allowed(), undefined, 'other agents are private');
+});
+
 test('allow once, unlock with macOS, send, approve, and lock when the window goes', async (t) => {
     const f = await windowSetup(t);
     const { access, link } = f.page();

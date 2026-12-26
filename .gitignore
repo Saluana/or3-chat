@@ -6,6 +6,7 @@
 .data
 .nuxt
 .nuxt-e2e-journeys
+.nuxt-dot-trial
 .nuxt-e2e-scroll
 .nuxt-e2e-tool-cards
 .nitro
@@ -14,6 +15,8 @@ dist
 opencode.json
 playwright-report 
 test-results
+/packages/agent-connector/test/core/.test-*/
+/packages/agent-connector/test/runtime/.runtime-*/
 output/
 # Node dependencies
 node_modules

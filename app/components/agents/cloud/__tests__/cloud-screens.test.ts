@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { cloudAgentRow, fakeCloud } from '~/composables/agents/cloud/__tests__/fake-cloud';
+import { cloudAgentRow, fakeCloud, refuse } from '~/composables/agents/cloud/__tests__/fake-cloud';
 import { setCloudAgents, startWriting } from '~/composables/agents/cloud/useCloudAgents';
 import CloudAgentAdd from '../CloudAgentAdd.vue';
 import CloudAgentDetails from '../CloudAgentDetails.vue';
@@ -54,7 +54,7 @@ async function pane() {
 }
 const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await flushPromises(); };
 
-describe('setting up a Grok Bot', () => {
+describe('setting up a cloud agent', () => {
     const step = (w: ReturnType<typeof mount>) => w.get('.cloud-setup').attributes('data-step');
 
     it('goes one step at a time, with one main button at most, from the invitation to the answer', async () => {
@@ -97,6 +97,53 @@ describe('setting up a Grok Bot', () => {
         await wrapper.get('[data-primary]').trigger('click');
         expect(wrapper.emitted('open-chat')).toEqual([[id]]);
         expect(cloud.agent(id)?.status).toBe('active');
+    });
+
+    it('shows three Dot steps without starting a timer, then follows the approved chat', async () => {
+        const { cloud, server } = await start({ agents: [] });
+        server.providers = [{ provider: 'chatgpt', trial: true, setup: { endpoint: 'https://trial.example.org/api/mcp', clientId: 'trial-client' } }];
+        await cloud.load();
+        const wrapper = mount(CloudAgentSetup, { props: { provider: 'chatgpt' as const, 'onUpdate:agentId': (agentId?: string) => wrapper.setProps({ agentId }) }, global });
+        expect(wrapper.findAll('ol > li')).toHaveLength(3);
+        expect(wrapper.get('[aria-label="Copy Server URL"]').text()).toContain('https://trial.example.org/api/mcp');
+        expect(wrapper.get('details').attributes('open')).toBeUndefined();
+        expect(wrapper.get('details').text()).toContain('trial-client');
+        expect(wrapper.text()).not.toContain('Code from OR3');
+        await tick(601000);
+        expect(server.invites).toBe(0);
+        expect(step(wrapper)).toBe('start');
+        server.agents.push(cloudAgentRow({ provider: 'chatgpt', id: 'dot-1', status: 'testing', delivery: { kind: 'events', ready: false } }));
+        await tick(11000);
+        expect(step(wrapper)).toBe('subscribe');
+    });
+
+    it('stops offering confirmation when the invitation expires in the comparison step', async () => {
+        const agent = cloudAgentRow({ provider: 'grok', status: 'confirm', challenge: '012345', inviteExpiresAt: Date.now() + 1000 });
+        await start({ agents: [agent] });
+        const wrapper = mount(CloudAgentSetup, { props: { provider: 'grok', agentId: agent.id }, global });
+        expect(wrapper.text()).toContain('012 345');
+        await tick(1000);
+        expect(wrapper.text()).not.toContain('012 345');
+        expect(wrapper.get('[data-primary]').text()).toBe('Get a new code');
+    });
+
+    it('waits for a Dot event subscription, then the test reply, without asking for webhook keys', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ provider: 'chatgpt', name: 'Juniper',
+            id: 'dot-1', status: 'testing', delivery: { kind: 'events', ready: false } })] });
+        const wrapper = mount(CloudAgentSetup, { props: { provider: 'chatgpt', agentId: 'dot-1' }, global });
+        expect(step(wrapper)).toBe('subscribe');
+        expect(wrapper.text()).toContain('inbox.message');
+        expect(wrapper.text()).toContain('inbox_reply');
+        expect(wrapper.find('input').exists()).toBe(false);
+        server.setAgent('dot-1', { delivery: { kind: 'events', ready: true } });
+        await cloud.load();
+        expect(step(wrapper)).toBe('test');
+        await tick(61000);
+        expect(wrapper.text()).toContain('inbox_read');
+        expect(wrapper.text()).not.toContain('URL or key');
+        server.setAgent('dot-1', { status: 'active' });
+        await cloud.load();
+        expect(step(wrapper)).toBe('done');
     });
 
     it('offers a new code when there is none in this browser, and cancelling leaves nothing behind', async () => {
@@ -152,6 +199,27 @@ describe('setting up a Grok Bot', () => {
 });
 
 describe('a cloud chat', () => {
+    it('allows file-only sends, removes previews and restores rejected files without storing them in localStorage', async () => {
+        const { cloud, server, drafts } = await start();
+        const wrapper = await pane();
+        const file = { name: 'note.txt', mimeType: 'text/plain' as const, data: 'only in memory' };
+        const current = cloud.chat('grok-1');
+        current.files = [file];
+        await flushPromises();
+        expect(wrapper.get('[aria-label="Send message"]').attributes('disabled')).toBeUndefined();
+        await wrapper.get('[aria-label="Remove note.txt"]').trigger('click');
+        expect(current.files).toEqual([]);
+        expect(wrapper.get('[aria-label="Send message"]').attributes('disabled')).toBeDefined();
+        current.files = [file];
+        server.before = method => { if (method === 'POST') throw refuse(409, 'waiting'); };
+        expect(await cloud.send('grok-1')).toBe(false);
+        expect(current.files).toEqual([file]);
+        expect([...drafts.values.values()].join('')).not.toContain(file.data);
+        server.before = undefined;
+        expect(await cloud.send('grok-1')).toBe(true);
+        expect(current.files).toEqual([]);
+    });
+
     it('shows the message at once, waits calmly, and only then offers to check or stop', async () => {
         const { server } = await start();
         const wrapper = await pane();

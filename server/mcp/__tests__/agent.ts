@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import { createHmac, createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -30,8 +31,26 @@ export async function startAgent(baseURL: string) {
         code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     });
     const queue: string[] = [];
+    const key = randomBytes(32);
+    const watch = { name: 'inbox.message', arguments: {}, delivery: { mode: 'webhook', url: routineUrl } };
+    let subscription = '';
     const http = createServer(async (req, res) => {
         const url = new URL(req.url!, callbackUrl);
+        if (url.pathname === '/wake' && req.headers['webhook-id']) {
+            let body = '';
+            for await (const part of req) body += String(part);
+            const id = req.headers['webhook-id'];
+            const expected = createHmac('sha256', key).update([id, req.headers['webhook-timestamp'], body].join('.')).digest('base64');
+            if (req.headers['webhook-signature'] !== 'v1,' + expected) return res.writeHead(400).end();
+            const payload = JSON.parse(body) as { type?: string; challenge?: string };
+            if (payload.type === 'verification') return res.end(JSON.stringify({ challenge: payload.challenge }));
+            const event = z.strictObject({ name: z.literal(watch.name), eventId: z.uuid(), data: z.strictObject({ requestId: z.uuid() }),
+                timestamp: z.iso.datetime(), cursor: z.null() }).parse(payload);
+            if (!subscription || req.headers['x-mcp-subscription-id'] !== subscription || event.eventId !== id ||
+                event.data.requestId !== id) return res.writeHead(400).end();
+            queue.push(event.eventId);
+            return res.writeHead(202).end();
+        }
         if (url.pathname === '/wake' && req.method === 'POST' && req.headers.authorization === 'Bearer ' + routineKey) {
             let body = '';
             for await (const part of req) body += part;
@@ -58,6 +77,19 @@ export async function startAgent(baseURL: string) {
     await once(http, 'listening');
     return {
         authorizationUrl, callbackUrl, routineUrl, routineKey,
+        async subscribe() {
+            const { events } = await client.request({ method: 'events/list', params: {} },
+                z.object({ events: z.array(z.object({ name: z.string() })) }));
+            if (events[0]?.name !== watch.name) throw Error('Missing inbox event');
+            const result = await client.request({ method: 'events/subscribe', params: {
+                ...watch, delivery: { ...watch.delivery, secret: 'whsec_' + key.toString('base64') }, cursor: null,
+            } }, z.object({ id: z.string(), refreshBefore: z.iso.datetime() }));
+            if (subscription && subscription !== result.id) throw Error('Subscription changed');
+            subscription = result.id;
+        },
+        async unsubscribe() {
+            await client.request({ method: 'events/unsubscribe', params: watch }, z.object({}));
+        },
         async assertDenied(requestId: string) {
             const result = await client.callTool({ name: 'inbox_reply', arguments: { requestId, text: 'done' } });
             if (!result.isError) throw Error('Another grant accepted a reply');

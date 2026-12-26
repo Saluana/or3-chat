@@ -3,6 +3,7 @@
  * Everything belongs to the signed-in owner and the open workspace. Secrets only ever go in, never out.
  */
 import { z } from 'zod';
+import { attachmentInfo, attachments, MAX_FILES } from './attachments';
 
 export const CLOUD_TEXT_BYTES = 16 * 1024;
 export const CLOUD_PAGE_SIZE = 25;
@@ -54,10 +55,20 @@ export const cloudAgentsState = z.strictObject({
     /** Why nothing can be connected here, for the owner. Absent when it works. */
     unavailable: z.enum(['off', 'no_https', 'no_store', 'no_sign_in']).optional(),
     /** Providers that may be offered now. `trial`: not proven end to end yet, and labelled so. */
-    providers: z.array(z.strictObject({ provider: cloudProvider, trial: z.boolean() })),
+    providers: z.array(z.strictObject({
+        provider: cloudProvider, trial: z.boolean(),
+        /** Public connection details. Showing them starts no invitation or timer. */
+        setup: z.strictObject({ endpoint: z.url(), clientId: z.string() }).optional(),
+    })),
     agents: z.array(cloudAgent),
 });
 export type CloudAgentsState = z.infer<typeof cloudAgentsState>;
+
+export const connectDot = z.strictObject({
+    uid: z.string().min(1).max(256), provider: z.literal('chatgpt'),
+    owner: z.string().min(1), workspace: z.string().min(1), name: z.string().trim().min(1).max(80),
+});
+export type ConnectDot = z.infer<typeof connectDot>;
 
 /** `POST /api/agents/cloud` starts an invitation. The code works once, and only to pair. */
 export const createCloudAgent = z.strictObject({ provider: cloudProvider, name: z.string().trim().min(1).max(80) });
@@ -81,6 +92,7 @@ export const cloudTurn = z.strictObject({
     requestId: id,
     clientId: id,
     text: z.string(),
+    attachments: z.array(attachmentInfo).max(MAX_FILES).optional(),
     state: cloudTurnState,
     /** How the wake-up went. `uncertain` is never tried again by itself. */
     alert: z.enum(['none', 'waiting', 'accepted', 'failed', 'uncertain']),
@@ -108,12 +120,14 @@ export const cloudTurnsPage = z.strictObject({
 export type CloudTurnsPage = z.infer<typeof cloudTurnsPage>;
 
 /**
- * `POST /api/agents/cloud/:id/turns`. The same `clientId` with the same text answers with the first receipt.
+ * `POST /api/agents/cloud/:id/turns`. The same `clientId` with the same text and files answers with the first receipt.
  * `GET /api/agents/cloud/:id/turns/:clientId` finds out what happened to a send that got no answer.
  * `POST /api/agents/cloud/:id/turns/:requestId/stop` stops waiting.
  * `DELETE /api/agents/cloud/:id` disconnects and keeps the chat. `DELETE /api/agents/cloud/:id/history` deletes it.
  */
-export const sendCloudTurn = z.strictObject({ clientId: id, text });
+export const sendCloudTurn = z.strictObject({
+    clientId: id, text: z.union([text, z.literal('')]), attachments: attachments.optional(),
+}).refine(turn => turn.text !== '' || !!turn.attachments?.length);
 
 /** `data.code` of a refused request. */
 export const cloudError = z.enum([

@@ -9,6 +9,8 @@ import SidebarAgentsPage from '../SidebarAgentsPage.vue';
 vi.mock('#imports', () => ({ useRoute: () => ({}) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ useActiveSidebarPage: () => ({}) }));
+const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined }));
+vi.mock('~/composables/agents/linked/useLinkedDevice', () => ({ useLinkedDevice: () => linked.device }));
 vi.mock('~/composables/agents/useAgentAccess', () => ({ useAgentAccess: () => ({}) }));
 vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: () => ({}) }));
 vi.mock('~/composables/auth/useViewOnlyAccess', () => ({ useViewOnlyAccess: () => ref(false) }));
@@ -17,7 +19,7 @@ vi.mock('~/components/agents/AgentThreadMenu.vue', () => ({ default: {} }));
 vi.mock('~/components/agents/AgentAvatar.vue', () => ({ default: {} }));
 
 enableAutoUnmount(afterEach);
-afterEach(() => { setAgentSession(null); vi.useRealTimers(); });
+afterEach(() => { linked.device = undefined; setAgentSession(null); vi.useRealTimers(); });
 async function setup() {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const thread = agentThread({ title: 'Plans', updatedAt: 3 });
@@ -26,7 +28,7 @@ async function setup() {
     setAgentSession(session);
     await session.connect();
     const wrapper = mount(SidebarAgentsPage, {
-        global: { stubs: { UButton: true, UIcon: true, AgentAvatar: true, AgentThreadMenu: true, NuxtLink: true, UTooltip: { template: '<div><slot /></div>' } } },
+        global: { stubs: { UButton: { template: "<button><slot /></button>" }, UIcon: true, AgentAvatar: true, AgentThreadMenu: true, NuxtLink: true, UTooltip: { template: '<div><slot /></div>' } } },
     });
     async function search(sidebarQuery: string) {
         await wrapper.setProps({ sidebarQuery });
@@ -50,6 +52,19 @@ describe('Agents sidebar', () => {
         expect(wrapper.find('[data-add-agent]').exists()).toBe(true);
         expect(wrapper.find('[data-manage-agents]').attributes('aria-label')).toBe('Manage agents');
         vi.unstubAllGlobals();
+    });
+
+    it('offers one way to choose agents while the Mac app’s workspace is not linked', async () => {
+        const showAgents = vi.fn();
+        const lookForOffer = vi.fn();
+        linked.device = { saved: null, linking: { step: 'ready' }, offer: null, showAgents, lookForOffer };
+        const { wrapper } = await setup();
+        await wrapper.get('[data-choose-agents]').trigger('click');
+        expect(showAgents).toHaveBeenCalledOnce();
+        expect(wrapper.find('[data-add-agent]').exists()).toBe(false);
+        expect(wrapper.find('[data-manage-agents]').exists()).toBe(false);
+        expect(wrapper.find('[data-link]').exists()).toBe(false);
+        expect(lookForOffer).not.toHaveBeenCalled();
     });
 
     it('keeps agents in the order they were added, whatever is active', async () => {
@@ -82,6 +97,8 @@ describe('Agents sidebar', () => {
         await search('');
         expect(wrapper.find('.history-row').exists()).toBe(false);
         await wrapper.get('[aria-expanded]').trigger('click');
+        // An open row holds its chats and nothing else.
+        expect(wrapper.get('.agent-history').findAll('button')).toHaveLength(wrapper.findAll('.history-row').length);
         await search('Plans');
         expect(wrapper.get('mark').text()).toBe('Plans');
         await search('');

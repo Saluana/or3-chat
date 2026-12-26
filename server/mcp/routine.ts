@@ -1,4 +1,5 @@
 import { useRuntimeConfig } from '#imports';
+import { deliverDot } from './dot';
 import { request } from 'undici';
 import { accountScopes, forgetScope } from '../secrets/account-catalog';
 import { accountVaultInventory, getActiveSecretStore } from '../secrets/registry';
@@ -90,11 +91,13 @@ export async function deliver(url: URL, key: string, reference: string) {
 const dispatchEnabled = () => process.env.OR3_MCP_DISPATCH === 'true';
 
 export async function dispatch() {
-    const { store, generation } = await runtime();
+    const app = await runtime();
+    const { store, generation } = app;
     const days = Number(process.env.OR3_MCP_RETENTION_DAYS);
     const cutoff = Number.isSafeInteger(days) && days > 0 ? Date.now() - days * 86400000 : undefined;
     for (const grant of store.maintain(generation, cutoff)) {
         // One stuck vault entry must not hold up everyone else's alerts. The next pass tries again.
+        if (app.dot) { store.cleaned(grant.id); continue; }
         try { await removeRoutine(store, grant); }
         catch { audit('cleanup', 'unavailable', grant.id); }
     }
@@ -104,14 +107,23 @@ export async function dispatch() {
     let sent = false;
     try {
         const { grant } = await authorize(alert.id);
-        const { secrets, scope, name, context } = vault(grant);
-        const entry = await secrets.resolve({ scope, selector: { name } }, context);
-        const routine = setCloudRoutine.parse(JSON.parse(entry.value));
-        const url = await destination(routine.url);
-        await authorize(grant.id);
-        if (!store.pending(alert) || !dispatchEnabled()) throw Error('denied');
-        sent = true;
-        const outcome = await deliver(url, routine.key, alert.request);
+        const beforeSend = async () => {
+            await authorize(grant.id);
+            if (!store.pending(alert) || !dispatchEnabled()) throw Error('denied');
+        };
+        let outcome: 'accepted' | 'failed' | 'uncertain';
+        if (app.dot) {
+            outcome = await deliverDot(app, grant, alert.request, beforeSend);
+            sent = true;
+        } else {
+            const { secrets, scope, name, context } = vault(grant);
+            const entry = await secrets.resolve({ scope, selector: { name } }, context);
+            const routine = setCloudRoutine.parse(JSON.parse(entry.value));
+            const url = await destination(routine.url);
+            await beforeSend();
+            sent = true;
+            outcome = await deliver(url, routine.key, alert.request);
+        }
         await authorize(grant.id);
         store.finish(alert, outcome);
         audit('alert', outcome, alert.id);

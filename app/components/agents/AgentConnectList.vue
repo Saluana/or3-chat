@@ -50,6 +50,9 @@ const rows = computed(() => connectRows(session.state, new Set(list.value?.addin
 const cardProps = (card: ConnectCard) => ({
     card,
     name: card.name,
+    givenName: card.givenName,
+    rename: props.app && card.connectedBindingId
+        ? (name: string) => session.renameAgent(card.connectedBindingId!, name) : undefined,
     app: props.app,
     presence: card.presence,
     userEnabled: props.userEnabled,

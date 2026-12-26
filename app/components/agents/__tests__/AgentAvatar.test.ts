@@ -26,12 +26,14 @@ describe('agent birds', () => {
     });
 
     it.each([
-        ['hermes', 'Hermes'], ['codex', 'Codex'], ['openclaw', 'OpenClaw'],
-    ])('identifies %s on a full avatar only', async (agentKey, title) => {
+        ['hermes', 'Hermes', '50%'], ['codex', 'Codex', '0%'], ['openclaw', 'OpenClaw', '100%'],
+    ])('identifies %s on a full avatar only', async (agentKey, title, position) => {
         const wrapper = mount(AgentAvatar, { props: { agentKey } });
         const badge = wrapper.get<HTMLElement>('.harness-badge');
         expect(badge.attributes('title')).toBe(title);
-        expect(badge.get<HTMLElement>('.harness-logo').element.style.backgroundImage).toContain(`/agent-harnesses/${agentKey}.svg`);
+        const logo = badge.get<HTMLElement>('.harness-logo').element;
+        expect(logo.style.backgroundPositionX).toBe(position);
+        expect(logo.style.backgroundImage).toBe('');
         for (const size of ['sm', 'tab'] as const) {
             await wrapper.setProps({ size });
             expect(wrapper.find('.harness-badge').exists()).toBe(false);

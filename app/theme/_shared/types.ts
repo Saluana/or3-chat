@@ -791,6 +791,11 @@ export interface ThemePlugin {
     getUserIntentRevision?: () => number;
     prewarmTheme?: (themeName: string) => Promise<void>;
     setActiveTheme: (themeName: string, isValid?: () => boolean, persist?: boolean) => Promise<ThemeSwitchResult>;
+    /**
+     * Shows another page's mode and theme without saving either, until called with null. Names only: the
+     * theme is one this build already has, or this page keeps its own.
+     */
+    follow?: (look: { mode: string; theme?: string } | null) => Promise<void>;
     getResolver: (themeName: string) => RuntimeResolver | null;
     loadTheme: (themeName: string) => Promise<CompiledTheme | null>;
     getTheme: (themeName: string) => CompiledTheme | null;

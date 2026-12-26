@@ -16,12 +16,12 @@ A device that you allowed at your computer can read and send to the agents you g
 | The relay | See network addresses, when you talk and how much. Block the connection | Read, change or replay messages |
 | A linked device someone picks up | Read your chats, unless **Also lock reading** is on | Send without your passkey or PIN |
 | The OR3 website's own code, or a harmful plugin in it | Read chats open on a linked device, and send while it is unlocked. It could also mislead you | Link another device, install agents, change access, send while locked, approve without your passkey, or carry on after you remove the device |
-| The OR3 server your Mac app shows in its window | Everything in your workspace there, and what you type into its pages. It learns that you use the Mac app | Read your agent chats, reach your agents, open files, or change the app. Its pages run apart from the app's own screens |
+| The OR3 server your Mac app shows in its window | Everything in your workspace there, and what you type into its pages. It learns that you use the Mac app | Read your agent chats or reach your agents unless you allowed that server, open files, or change the app. Its pages run apart from the app's own screens |
 | Your computer, or the agent itself | Everything the agent can do | OR3 cannot protect you from this |
 
 Whoever runs or breaks into the server that serves the website controls the website's code. That line is the price of using the normal web app. **Only link devices on an OR3 site you trust.** The Mac app carries its own screens for agents, installing, approving and linking. Your server's pages run in a separate view that has none of those rights, so a hacked website does not reach your Mac that way.
 
-The app can also let those pages use your agents, like a linked device does. That is off, and no setting turns it on, until somebody outside the project has reviewed it.
+The app can also let those pages use your agents, like a linked device does. That is off by default until somebody outside the project has reviewed it. Only a development setting turns it on. The app then asks before it lets a server in. Saying yes gives that server's pages all connected agents: they can read your chats with them and send while unlocked. Approvals are still asked by the Mac app. See [chat in your workspace](/documentation/guides/experimental-mac-app#chat-in-your-workspace).
 
 ## What it does not protect against
 

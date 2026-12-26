@@ -8,7 +8,9 @@ The host advertises `birdPresetIds` and `birdIds` on `GET /api/state`. The host-
 
 When the host advertises `canHatch`, the picker runs Bird Studio locally. Keep sends a `hatched` choice with a `custom-<uuid>` ID and `art` containing a versioned JSON recipe string and a two-frame portrait. A second PATCH sends `birdAnimation` with the same ID and a 41-frame `poses` strip. Both images are WebP or PNG data URLs with 96 × 96 frames. The connector rejects animation updates for replaced hatches. Omit `art` to restore the last saved custom bird. Bundled IDs remain valid for older hatches.
 
-The connector encrypts the selection, recipe and artwork on the host. GET `/api/bindings/:id/birds/:birdId/:part` returns the requested portrait or poses. Linked devices can read only the active artwork of a shared agent. After an interruption the host can fetch the saved recipe at `GET /api/bindings/:id/pending-hatch/:birdId` and finish the animation when the bird is visible. Completed hatches return only `{ "animated": true }`. Linked devices cannot request recipes. Hatching never invokes the agent.
+The connector encrypts the selection, recipe and artwork on the host. GET `/api/bindings/:id/birds/:birdId/:part` returns the requested portrait or poses. Linked devices can read only the active artwork of a shared agent. For the active custom hatch, a portrait response can also contain `birdAppearance`. This optional object contains only approved colors, shapes, proportions and other visual settings for local 3D rendering. The connector derives it at read time from existing encrypted hatches and excludes names, free text, URLs and recipe metadata. Clients can always fall back to `birdImage`.
+
+After an interruption the host can fetch the saved recipe at `GET /api/bindings/:id/pending-hatch/:birdId` and finish the animation when the bird is visible. Completed hatches return only `{ "animated": true }`. Linked devices cannot request recipes. Hatching never invokes the agent.
 
 ## Run locally
 

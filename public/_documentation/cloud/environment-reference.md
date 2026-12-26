@@ -444,23 +444,26 @@ The relay holds the same secret as `OR3_AGENT_RELAY_TOKEN` in its own `.env`. Li
 
 ## Cloud agents (trial)
 
-These settings are for development. Cloud agents stay off on every real server, even with `OR3_MCP_ENABLED=true`, because Grok can’t yet keep one Bot’s access apart from the others on the same account. Only the local test journey turns them on.
+For an isolated ChatGPT Dot trial, enable MCP, Dot and dispatch together. Use a dedicated HTTPS origin and the exact OAuth redirect below. Keep the plugin private. Any conversation that can use the installed plugin may act on the connected inbox. Grok is restricted to the loopback test harness. Muse is unavailable.
 
 They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
 
-**Local inbox tests** require the SQLite provider’s inbox store. The lockfile still installs `0.0.39`, which lacks it. For a development checkout, build `or3-provider-sqlite` at `38a31a5` with this host beside it as `../or3-chat` so the provider can resolve the host types. Run `bun run build` in the provider and use its `dist` and `package.json` in the host’s local `node_modules/or3-provider-sqlite`. A fresh dependency install can replace this local build.
+**Dot and local inbox tests** require the SQLite provider’s inbox store. The lockfile still installs `0.0.39`, which lacks it. For a development checkout, build `or3-provider-sqlite` at `38a31a5` with this host beside it as `../or3-chat` so the provider can resolve the host types. Run `bun run build` in the provider and use its `dist` and `package.json` in the host’s local `node_modules/or3-provider-sqlite`. A fresh dependency install can replace this local build. Check for `dist/runtime/server/mcp/store.js` and use `OR3_SQLITE_DRIVER=better-sqlite3`. The published package version alone does not guarantee the inbox is included.
 
 | Variable | Default | Purpose |
 |---|---:|---|
 | `OR3_MCP_ENABLED` | off | `true` turns on the connection address and its sign-in. |
-| `OR3_MCP_DISPATCH` | off | `true` lets OR3 call an agent’s routine when there is a new message. Turn it off to stop all calls. Messages are kept. |
+| `OR3_MCP_DOT_ENABLED` | off | `true` enables ChatGPT OAuth and MCP Events. |
+| `OR3_MCP_DISPATCH` | off | `true` lets OR3 notify the subscribed Dot or test routine when a message arrives. Turn it off to stop all calls. Messages are kept. |
 | `OR3_MCP_ORIGIN` | unset | Public `https://` address of this server, without a path. |
-| `OR3_MCP_CLIENT_ID` | unset | Name the agent’s service signs in with. People copy it into the agent’s app. |
-| `OR3_MCP_REDIRECT_URI` | unset | Where the agent’s service finishes its sign-in. Must match exactly. |
-| `OR3_MCP_KEY` | unset | Secret. 32 random bytes in base64url. Encrypts the sign-in records. |
+| `OR3_MCP_CLIENT_ID` | unset | Required public client ID for manual setup if ChatGPT cannot use automatic client discovery. |
+| `OR3_MCP_REDIRECT_URI` | unset | For Dot use `https://chatgpt.com/connector_platform_oauth_redirect` exactly. |
+| `OR3_MCP_KEY` | unset | Secret. 32 random bytes in base64url. Encrypts sign-in records and event subscriptions. |
 | `OR3_MCP_JWKS` | unset | Secret. JSON set with the private signing key. |
 | `OR3_MCP_ROUTINE_HOST` | unset | The only host whose routines OR3 may call. Without it, no routine can be saved. |
 | `OR3_MCP_RETENTION_DAYS` | keep | Whole days to keep old messages. Unset keeps them until the owner deletes them. |
+
+Use a stable public client ID such as `or3-dot` and a private RSA signing key in JWKS format. The trial uses OAuth authorization code with S256 PKCE. Serve `/api/mcp`, `/api/mcp-issuer/*` and both OAuth discovery paths under `/.well-known/`. Preserve the public host. Allow outbound HTTPS to ChatGPT’s [client metadata document](https://chatgpt.com/oauth/client.json) for automatic setup (CIMD), and for callback verification and delivery. OR3 accepts only that document URL and the configured callback. The signed-in owner approves one new chat in the selected workspace. Callback data contains a request ID only. Subscription refresh is hourly or sooner, within a 24-hour grant. Disabling dispatch pauses deliveries. Disconnect in OR3 to revoke the grant.
 
 Keep both secrets in the server’s environment, never in the browser or a log. What a person sees is in the [agent guide](/documentation/guides/experimental-agent-chat#cloud-agents).
 

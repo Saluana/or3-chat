@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { createSSRApp, h, nextTick, ref } from 'vue';
+import { computed, createSSRApp, h, nextTick, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { expect, it, vi } from 'vitest';
 import { provideToolCardFrameBudget, useToolCardFrameBudget } from '~/composables/chat/tool-card-frame-budget';
@@ -25,11 +25,25 @@ const session = ref({
 });
 const theme = ref('light');
 const shownBefore = ref<unknown>(null);
+const singleAvailable = ref(true);
+const showList = ref(false);
 vi.mock('#imports', () => ({ useNuxtApp: () => ({ $theme: { current: theme } }), useCookie: () => shownBefore }));
 vi.mock('~/composables/auth/useSessionContext', () => ({ useSessionContext: () => ({ data: session }) }));
 vi.mock('~/composables/core/useCachedViewActivity', () => ({ useCachedViewActivity: () => active }));
 vi.mock('~/composables/plugins/useChatHomeWidgets', () => ({
-    useChatHomeWidgets: () => ref([{ pluginId: 'example.clock', id: 'clock', component: () => h('span', 'Clock running') }]),
+    useChatHomeWidgets: () => computed(() => [
+        { pluginId: 'example.clock', id: 'clock', component: () => h('span', 'Clock running') },
+        ...showList.value ? [{
+            pluginId: 'or3-agents', id: 'agents', available: singleAvailable.value,
+            component: (props: { preview: boolean; editing?: boolean }) =>
+                h('span', props.preview ? 'Sample' : props.editing ? 'Names only' : 'Messages'),
+        }] : [],
+        {
+            pluginId: 'or3-agents', id: 'single-agent', available: singleAvailable.value,
+            component: (props: { preview: boolean; editing?: boolean }) =>
+                h('span', props.preview ? 'Sample' : props.editing ? 'Picker' : 'Chat'),
+        },
+    ]),
     useChatHomeWidgetSourcesReady: () => ref(true),
     chatHomeWidgetSettings: () => ({}),
 }));
@@ -426,4 +440,48 @@ it('keeps a place for agents only where they were shown last time', () => {
         return found;
     };
     expect([places(null), places(1)]).toEqual([0, 1]);
+});
+
+it('shows personal identities only on an active owner edit canvas and only allows Single agent controls', async () => {
+    showList.value = true;
+    const layout: WorkspaceHomeLayout = { version: 1, rows: [{ id: 'row', columns: 1, cells: [
+        { id: 'cell', span: 1, blocks: [
+            { id: 'one', kind: 'widget', pluginId: 'or3-agents', widgetId: 'single-agent' },
+            { id: 'two', kind: 'widget', pluginId: 'example.clock', widgetId: 'clock' },
+            { id: 'list', kind: 'widget', pluginId: 'or3-agents', widgetId: 'agents' },
+        ] },
+    ] }] };
+    const wrapper = mount(WorkspaceChatHome, {
+        props: { layout, owner: true, editing: true },
+        global: { stubs: { UIcon: true, NuxtErrorBoundary: { template: '<slot />' } } },
+    });
+    try {
+        const tile = () => wrapper.get('[data-block="one"]');
+        const list = () => wrapper.get('[data-block="list"]');
+        expect(list().get('[inert]').text()).toBe('Names only');
+        expect(list().find('.with-control').exists()).toBe(false);
+        expect(tile().get('.with-control').text()).toBe('Picker');
+        expect(tile().find('[inert]').exists()).toBe(false);
+        expect(tile().find('.tile-hit').exists()).toBe(true);
+        expect(wrapper.get('[data-block="two"] [inert]').text()).toBe('Clock running');
+        await wrapper.setProps({ owner: false });
+        expect(tile().get('[inert]').text()).toBe('Sample');
+        expect(list().get('[inert]').text()).toBe('Sample');
+        await wrapper.setProps({ owner: true, preview: true });
+        expect(tile().get('[inert]').text()).toBe('Sample');
+        expect(list().get('[inert]').text()).toBe('Sample');
+        singleAvailable.value = false;
+        await wrapper.setProps({ preview: false });
+        expect(tile().get('[inert]').text()).toBe('Sample');
+        expect(list().get('[inert]').text()).toBe('Sample');
+        singleAvailable.value = true;
+        await wrapper.setProps({ editing: false });
+        expect(tile().text()).toBe('Chat');
+        expect(list().text()).toBe('Messages');
+        expect(tile().find('.with-control').exists()).toBe(false);
+    } finally {
+        showList.value = false;
+        singleAvailable.value = true;
+        wrapper.unmount();
+    }
 });

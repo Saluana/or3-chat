@@ -30,6 +30,11 @@ window.checkMac = async (step) => {
             if (!state.bindings.length) await api('POST', '/api/bindings', { agentKey: 'simulated' });
             return 'ok';
         }
+        case 'thread': {
+            // The practice agent isn't listed for people, so its chat is made here.
+            const { bindings, threads } = await api('GET', '/api/state');
+            return (threads[0] ?? (await api('POST', '/api/threads', { bindingId: bindings[0].id })).thread).id;
+        }
         case 'link':
             if (visible('[data-link-device]:enabled')) return 'ok';
             break;
@@ -103,6 +108,11 @@ window.checkMac = async (step) => {
                 (visible('[data-without-account]') ? 'Sign in' : visible('[data-continue]') ? 'Use your own server' : undefined);
         case 'signed-in':
             return window.checkSignIn;
+        case 'look': {
+            const root = document.documentElement;
+            const mode = [...root.classList].find((name) => /^(light|dark)(-(medium|high)-contrast)?$/.test(name));
+            return [mode, root.dataset.theme, localStorage.getItem('theme')].join('|');
+        }
         default: {
             // The server screens' own command, with what a person would have typed.
             if (step.startsWith('server ')) return JSON.stringify(await bridge.server(JSON.parse(step.slice(7))));

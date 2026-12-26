@@ -5,13 +5,14 @@ import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { linkErrorText } from '../../../../packages/agent-link/src/contract';
 
 const device = useLinkedDevice()!;
-const site = window.location.host;
 /** Often enough to feel immediate. The server allows 60 looks a minute for one person, across their open pages. */
 let timer: ReturnType<typeof setInterval> | undefined;
 const look = () => {
-    if ((!document.hidden || device.showAgents) && (device.linking.step === 'ready' || device.linking.step === 'failed')) void device.lookForOffer();
+    if (!document.hidden && (device.linking.step === 'ready' || device.linking.step === 'failed')) void device.lookForOffer();
 };
 onMounted(() => {
+    // Inside the Mac app, looking around links nothing. Permission is asked when a chat is opened.
+    if (device.showAgents) return;
     look();
     timer = setInterval(look, 2500);
     document.addEventListener('visibilitychange', look);
@@ -23,22 +24,17 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <!-- Inside the Mac app there is no other device and no code. macOS asks. -->
+    <!-- Inside the Mac app there is no other device and no code. The app's own list is where agents are chosen. -->
     <section v-if="device.showAgents" class="linked-linking" :data-step="device.linking.step">
         <h3 class="linked-linking__title">Agents on this Mac</h3>
         <p role="status" aria-live="polite" class="linked-linking__text">{{
             device.linking.step === 'connecting' || device.linking.step === 'code' ? 'Answer the question from OR3 on your screen.'
             : device.linking.step === 'failed' ? device.linking.message
-            : 'Chat with them here, next to your other chats.'
+            : 'Choose an agent and start chatting.'
         }}</p>
         <UButton v-if="device.linking.step === 'code' || device.linking.step === 'connecting'" variant="ghost"
             color="neutral" class="linked-linking__button" @click="device.cancelLinking()">Cancel</UButton>
-        <template v-else>
-            <UButton class="linked-linking__button" data-link :disabled="!device.offer" @click="device.startLinking()">
-                {{ device.linking.step === 'failed' ? 'Ask again' : 'Use them here' }}
-            </UButton>
-            <p class="linked-linking__trust">{{ site }} could then read your agent chats.</p>
-        </template>
+        <UButton v-else class="linked-linking__button" data-choose-agents @click="device.showAgents()">Choose agents</UButton>
     </section>
     <section v-else class="linked-linking" :data-step="device.linking.step">
         <h3 class="linked-linking__title">Link your device</h3>

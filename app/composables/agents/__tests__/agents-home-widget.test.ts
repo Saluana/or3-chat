@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, nextTick, ref } from 'vue';
 import { registerAgentsHomeWidget, savedRoom, saveRoom } from '../agentsHomeWidget';
+import { WorkspaceHomeLayoutSchema } from '~~/shared/workspace-chat-home/schema';
 import { useChatHomeWidgets } from '~/composables/plugins/useChatHomeWidgets';
 
 const visible = ref(false);
@@ -22,6 +23,32 @@ beforeEach(() => {
     Object.assign(way, { trustedClient: false, clientKind: 'linked' });
 });
 afterEach(() => remove());
+
+describe('Single agent', () => {
+    it('shares the Agents access gate and is disposed with it', () => {
+        const single = () => useChatHomeWidgets().value.find(item => item.pluginId === 'or3-agents' && item.id === 'single-agent');
+        start();
+        expect(single()).toMatchObject({ label: 'Single agent', preferredColumns: 1, available: false });
+        expect(single()?.settings).toBeUndefined();
+        visible.value = true;
+        expect(single()?.available).toBe(true);
+        visible.value = false;
+        expect(single()?.available).toBe(false);
+        remove();
+        expect(single()).toBeUndefined();
+    });
+
+    it('accepts only placement information without changing other plugins’ settings', () => {
+        const single = { id: 'one', kind: 'widget', pluginId: 'or3-agents', widgetId: 'single-agent' };
+        const valid = (patch: object) => WorkspaceHomeLayoutSchema.safeParse({
+            version: 1, rows: [{ id: 'row', columns: 1, cells: [{ id: 'cell', span: 1, blocks: [{ ...single, ...patch }] }] }],
+        }).success;
+        expect(valid({})).toBe(true);
+        expect(valid({ settings: { agent: 'binding-personal' } })).toBe(false);
+        expect(valid({ agentName: 'Private' })).toBe(false);
+        expect(valid({ pluginId: 'example', settings: { color: 'green' } })).toBe(true);
+    });
+});
 
 describe('who has it', () => {
     it('is on offer only while Agents is on, and leaves when it is turned off', async () => {

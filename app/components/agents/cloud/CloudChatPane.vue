@@ -2,6 +2,9 @@
 /** One private chat with a cloud agent, in the same view as the other agent chats. */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance, type Ref } from 'vue';
 import { useNuxtApp } from '#imports';
+import AgentMessageMedia from '~/components/agents/AgentMessageMedia.vue';
+import { attachmentBlob } from '~/composables/agents/cloud/attachments';
+import { fileSize, type AttachmentInfo } from '~~/shared/mcp/attachments';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentChatSkeleton from '~/components/agents/AgentChatSkeleton.vue';
 import ChatMessage from '~/components/chat/ChatMessage.vue';
@@ -36,13 +39,13 @@ const ended = computed(() => agent.value?.status === 'revoked');
 const waiting = computed(() => agent.value ? cloud.waitingTurn(id.value) : undefined);
 
 // ---- The transcript
-interface Line { id: string; role: 'user' | 'assistant'; text: string }
+interface Line { id: string; role: 'user' | 'assistant'; text: string; attachments?: AttachmentInfo[] }
 interface Row { id: string; line?: Line; note?: string; waiting?: boolean; older?: boolean }
 const LATE = 'This answer came after you stopped waiting.';
 function turnRows(turn: CloudTurn): Row[] {
     const { requestId, clientId, text, state, reply } = turn;
     // Keyed by the ID it was sent under, so confirming a message doesn't draw it again.
-    const rows: Row[] = [{ id: clientId, line: { id: clientId, role: 'user', text } }];
+    const rows: Row[] = [{ id: clientId, line: { id: clientId, role: 'user', text, attachments: turn.attachments } }];
     const answer = `answer:${requestId}`;
     if (reply) rows.push({ id: answer, line: { id: answer, role: 'assistant', text: reply.text } });
     else if (isWaiting(turn)) rows.push({ id: answer, note: `Waiting for ${name.value}`, waiting: true });
@@ -57,7 +60,10 @@ const rows = computed<Row[]>(() => {
     return [
         ...(older ? [{ id: 'older', older: true }] : []),
         ...spokenTurns(chat.value).flatMap(turnRows),
-        ...(outgoing ? [{ id: outgoing.clientId, line: { id: outgoing.clientId, role: 'user' as const, text: outgoing.text } }] : []),
+        ...(outgoing ? [{ id: outgoing.clientId, line: { id: outgoing.clientId, role: 'user' as const, text: outgoing.text,
+            attachments: outgoing.files?.map((file, index) => ({
+                id: String(index), name: file.name, mimeType: file.mimeType, sizeBytes: fileSize(file),
+            })) } }] : []),
     ];
 });
 // The same words keep the same object, so only what changed is drawn again.
@@ -125,7 +131,8 @@ const { width: composerWidth } = useObservedElementSize(composer as Ref<Componen
 const draft = computed({ get: () => chat.value?.draft ?? '', set: text => cloud.setDraft(id.value, text) });
 const tooLong = computed(() => excessBytes(draft.value));
 const sending = computed(() => !!chat.value?.outgoing && !chat.value.outgoing.unsure);
-const ready = computed(() => active.value && !waiting.value && !chat.value?.outgoing && !tooLong.value);
+const paused = computed(() => agent.value?.delivery.kind === 'events' && !agent.value.delivery.ready);
+const ready = computed(() => active.value && !paused.value && !waiting.value && !chat.value?.outgoing && !tooLong.value);
 /** Tried to send while the last message is on its way or unanswered. */
 const impatient = ref(false);
 watch(() => waiting.value?.requestId, (_, before) => { if (before) impatient.value = false; });
@@ -162,6 +169,10 @@ const notice = computed<Notice | undefined>(() => {
     const stop = { id: 'stop', label: 'Stop waiting', busy: current.stopping };
     if (ended.value) return { text: `${name.value} is disconnected. You can still read this chat.`, actions: [{ id: 'reconnect', label: 'Connect again' }] };
     if (!active.value) return { text: `Finish setting up ${name.value} to write here.`, actions: [{ id: 'about', label: 'Continue' }] };
+    if (paused.value) return {
+        text: 'Your Dot isn’t monitoring this chat. Resume in ChatGPT, then check again.',
+        actions: [{ id: 'about', label: 'How to resume' }, check, ...(waiting.value ? [stop] : [])],
+    };
     if (actionError.value) return { text: actionError.value, tone: 'warning', actions: waiting.value ? [check, stop] : undefined };
     if (tooLong.value) return { text: `This message is about ${tooLong.value.toLocaleString()} characters too long. Shorten it to send it.`, tone: 'warning' };
     if (current.sendError) return { text: current.sendError, tone: 'warning' };
@@ -179,7 +190,10 @@ const notice = computed<Notice | undefined>(() => {
 async function act(what: string) {
     actionError.value = '';
     if (what === 'about' || what === 'reconnect') about.value = what === 'about' || what;
-    else if (what === 'check') await cloud.check(id.value);
+    else if (what === 'check') {
+        if (agent.value?.provider === 'chatgpt') await cloud.load();
+        await cloud.check(id.value);
+    }
     else {
         const result = await cloud.stopWaiting(id.value);
         if (!result.ok) actionError.value = result.error;
@@ -210,7 +224,14 @@ const announcement = computed(() => waiting.value ? `Waiting for ${name.value}` 
                             @click="cloud.loadOlder(id)">Show earlier messages</UButton>
                     </div>
                     <p v-else-if="note" class="cloud-line" :data-waiting="unanswered || undefined">{{ note }}</p>
-                    <ChatMessage v-else-if="line" agent :message="toUi(line)" @reuse-text="draft = draft.trim() ? `${draft}\n\n${$event}` : $event" />
+                    <ChatMessage v-else-if="line" agent :message="toUi(line)" @reuse-text="draft = draft.trim() ? `${draft}\n\n${$event}` : $event">
+                        <template #agent-media>
+                            <div v-if="line.attachments?.length" class="not-prose flex flex-wrap items-start gap-2" :class="{ 'mt-3': line.text }">
+                                <AgentMessageMedia v-for="file in line.attachments" :key="file.id" :thread-id="line.id"
+                                    :file="file" compact :load="async () => attachmentBlob(await cloud.loadFile(id, line.id, file.id))" />
+                            </div>
+                        </template>
+                    </ChatMessage>
                 </template>
             </ChatTranscript>
             <div v-else class="flex min-h-0 flex-1 flex-col" :class="chat.loading ? 'justify-end overflow-hidden' : 'items-center justify-center px-4'"
@@ -225,8 +246,8 @@ const announcement = computed(() => waiting.value ? `Waiting for ${name.value}` 
                     <div ref="dock" class="flex w-full min-w-0 max-w-[780px] flex-col">
                         <CloudNotice v-if="notice" v-bind="notice" class="pointer-events-auto mx-auto mb-2 max-w-[calc(100%-1rem)] md:max-w-full"
                             :style="{ width: composerWidth ? `${composerWidth}px` : '100%' }" @act="act" />
-                        <div v-if="!ended || draft" :class="composerShell?.shellClass ?? 'contents'">
-                            <CloudComposer ref="composer" :key="id" v-model="draft" :name="name" :ready="ready" :sending="sending"
+                        <div v-if="!ended || draft || chat.files.length" :class="composerShell?.shellClass ?? 'contents'">
+                            <CloudComposer ref="composer" :key="id" v-model="draft" v-model:files="chat.files" :name="name" :ready="ready" :sending="sending"
                                 :box-class="['chat-input agent-composer pointer-events-auto w-full mx-auto mb-1 sm:mb-2', composerShell?.dropperClass]"
                                 @send="send" />
                         </div>

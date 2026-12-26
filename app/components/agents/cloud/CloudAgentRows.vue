@@ -9,6 +9,7 @@ import { previewText } from '~/utils/sidebar/agent-history';
 import { useIcon } from '~/composables/useIcon';
 import type { CloudAgent } from '~~/shared/mcp/cloud-agents';
 import CloudAgentDialog from './CloudAgentDialog.vue';
+import '../agent-rows.css';
 
 const props = defineProps<{ query?: string }>();
 const cloud = useCloudAgents();
@@ -51,7 +52,7 @@ async function open(agent: CloudAgent) {
                 </AgentIdentity>
                 <span v-if="unread" class="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="New activity" />
             </button>
-            <button type="button" class="cloud-row__more" :aria-label="`About ${agent.name}`" title="About" @click="dialog = agent.id">
+            <button type="button" class="agent-row-icon" :aria-label="`About ${agent.name}`" title="About" @click="dialog = agent.id">
                 <UIcon :name="more" class="size-4" />
             </button>
         </div>
@@ -63,9 +64,6 @@ async function open(agent: CloudAgent) {
 .cloud-row { display: flex; align-items: center; gap: 6px; padding-inline: 8px 4px; border-radius: var(--md-border-radius); color: var(--md-on-surface); }
 .cloud-row:hover { background: var(--md-surface-hover); }
 .cloud-row__open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 6px; padding-block: 9px; text-align: start; }
-.cloud-row__more { display: flex; flex: none; align-items: center; justify-content: center; width: 27px; height: 32px; border-radius: var(--md-border-radius-small); color: var(--md-on-surface-variant); }
-.cloud-row__more:hover { background: var(--md-surface-active); color: var(--md-on-surface); }
-@media (pointer: coarse) { .cloud-row__more { width: 40px; height: 40px; } }
 button { cursor: pointer; }
 button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); border-radius: var(--md-border-radius-small); }
 </style>

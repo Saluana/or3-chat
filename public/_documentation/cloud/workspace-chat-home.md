@@ -64,10 +64,18 @@ Reads run while the widget is visible, every 15 minutes by default (1–1,440 mi
 
 ## Add your agents
 
-With [Agents](/documentation/guides/experimental-agent-chat) turned on, choose **Customize → Add widget → Agents** to put them on Home. Select an agent to go back to its latest chat, or to start one if there is none.
+With [Agents](/documentation/guides/experimental-agent-chat) turned on, open **Customize → Add widget** and choose what to put on Home.
 
-- **Everyone sees only their own agents.** The published layout says that the widget is there and nothing else. Agent names, chats, last messages and computer names are never published or sent to OR3’s server for it. While you edit or preview, the widget shows sample agents.
-- **Agents stay in the order you added them.** One that is asleep, offline, paused or reconnecting keeps its place with closed eyes and its status, and can’t be selected until it is back.
+- **Agents** shows your list. Three agents fit side by side in a short, full-width tile. Make it taller to give each agent a line of its own. Choose **Fit height to content** to let the tile grow with your list.
+- **Single agent** shows one agent’s bird or photo and its name. In **Customize**, select **Choose agent** on the tile, then pick your agent. Use **Change agent** on the same tile to switch. If you have just one agent, it appears automatically.
+
+Your choice saves immediately for that tile, account and workspace on this device. If you only changed the agent on an existing tile, select **Done** to return to Home. If you added a tile, moved it, resized it or made another layout change, select **Publish** and confirm to share the layout. Your agent choice stays private.
+
+On Home, click the bird in either widget to open its latest chat or start one if there is none. Only Customize has the picker. Without a saved choice, including for viewers without Customize access, Home shows the first agent in the viewer’s own list. If a saved agent goes away, the tile says **Agent unavailable** until it returns or you choose another agent.
+
+- **Customize shows your agents.** Both widgets show your own names and pictures while you edit. Message previews and activity indicators stay hidden. **Preview** and the widget gallery use samples. Publishing shares the layout. Your agent choices, names, pictures, chats and computer names stay out of the shared layout and are never sent to OR3’s server for these widgets.
+- **Agents stay in the order you added them.** One that is asleep, offline, paused or reconnecting keeps its place and can’t open a chat until it is back.
+- **Full birds mostly stand still.** They blink, glance around and occasionally peck once, about every 30–60 seconds. Motion runs locally on your device. Birds rest when offline and stay still with reduced motion. Single agent shows your chosen photo or bird, including birds you’ve already hatched. While a hatch loads, you’ll see its saved portrait in a small circle. The portrait stays there if 3D is unavailable or your computer runs an older connector. After you update the connector, the full bird appears when it reconnects.
 - **On a linked device,** the widget offers **Link your device** or **Unlock** when that comes first. Names and messages stay hidden while your agents are locked.
 - **People without Agents see no gap.** The widget takes no room for them and the tiles around it close up. For an owner too: turn Agents on to see it on Home again.
 - **View-only members** can open their existing agent chats but not start new ones.

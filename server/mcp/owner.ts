@@ -1,20 +1,24 @@
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { createError, defineEventHandler, getQuery, getRouterParam, setResponseHeader, type H3Event } from 'h3';
 import { z } from 'zod';
 import { requireCloudMutation } from '../utils/security/cloud-mutation';
 import { requireWorkspaceSession } from '../api/workspaces/_helpers';
 import { requireSameOriginMutation } from '../utils/security/mutation-guard';
 import { readLimitedJsonBody } from '../utils/security/limited-json-body';
-import { CLOUD_TEXT_BYTES, cloudError, createCloudAgent, confirmCloudAgent, sendCloudTurn,
+import { CLOUD_TEXT_BYTES, cloudError, connectDot, createCloudAgent, confirmCloudAgent, sendCloudTurn,
     setCloudRoutine, type CloudAgent, type CloudError } from '../../shared/mcp/cloud-agents';
 import { audit, availability, limit, owns, authorize } from './runtime';
 import { removeRoutine, removeStrayRoutines, saveRoutine } from './routine';
+import { subscription } from './dot';
+import { packQuestion, presentTurn, unpackQuestion } from './attachments';
 import type { Grant } from './store';
 
-function view(g: Grant): CloudAgent {
+function present(g: Grant, app: Exclude<Awaited<ReturnType<typeof availability>>, string>): CloudAgent {
     return {
-        id: g.id, name: g.name, createdAt: g.created, provider: 'grok', status: g.status,
-        capabilities: ['inbox.read', 'inbox.reply'], delivery: { kind: 'routine', ready: g.ready === 1 },
+        id: g.id, name: g.name, createdAt: g.created, provider: app.dot ? 'chatgpt' : 'grok', status: g.status,
+        capabilities: ['inbox.read', 'inbox.reply'], delivery: app.dot
+            ? { kind: 'events', ready: g.ready === 1 && !!subscription(app, g) }
+            : { kind: 'routine', ready: g.ready === 1 },
         ...(['testing', 'active'].includes(g.status) ? { accessExpiresAt: g.expires } : {}),
         ...(g.status === 'confirm' && g.challenge ? { challenge: g.challenge } : {}),
         ...(['pending', 'confirm'].includes(g.status) ? { inviteExpiresAt: g.expires } : {}),
@@ -48,18 +52,45 @@ async function handle(event: H3Event, action: Action) {
     await limit(event, action + ':' + owner, action === 'consent' || action === 'invite' ? 10 : 120);
     const actor = { owner, workspace };
     const { store, generation } = app;
-    const body = event.method === 'GET' ? undefined : await readLimitedJsonBody(event, 65536);
-    await removeStrayRoutines(store, owner);
+    const body = event.method === 'GET' ? undefined : await readLimitedJsonBody(event, action === 'send' ? 1024 * 1024 : 65536);
+    const view = (g: Grant) => present(g, app);
+    const provider = app.dot ? 'chatgpt' : 'grok';
+    if (!app.dot) await removeStrayRoutines(store, owner);
     if (action === 'list') return {
-        providers: [{ provider: 'grok', trial: true }],
+        providers: app.dot && process.env.OR3_MCP_DISPATCH !== 'true' ? [] : [{
+            provider, trial: true, ...(app.dot && { setup: { endpoint: app.resource, clientId: app.clientId } }),
+        }],
         agents: store.list(actor).map(g => view(g.generation === generation && (g.status === 'pending' || g.expires > Date.now()) ? g : store.revoke(g.id))),
     };
     if (action === 'invite') {
         const input = createCloudAgent.parse(body);
-        if (input.provider !== 'grok') fail('denied');
+        if (app.dot || input.provider !== provider) fail('denied');
         const code = Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
         const grant = store.invite(actor, input.name, digest(code), generation);
         return { agent: view(grant), code, clientId: app.clientId, endpoint: app.resource, expiresAt: grant.expires };
+    }
+    if (action === 'consent' && app.dot) {
+        const input = connectDot.parse(body);
+        if (input.owner !== owner || input.workspace !== workspace || process.env.OR3_MCP_DISPATCH !== 'true') fail('denied');
+        let created: string | undefined;
+        try {
+            const redirect = await app.consent(event.node.req, event.node.res, input.uid, owner, async binding => {
+                // The explicit OAuth approval is for a new, empty chat only. Reuse the store's
+                // one-shot pairing and test queue without sending either code to the browser.
+                const key = digest(randomUUID());
+                created = store.invite(actor, input.name, key, generation).id;
+                const test = String(randomInt(1000000)).padStart(6, '0');
+                store.pair(actor, key, binding, test, generation);
+                store.confirm(created, test);
+            });
+            return { redirect };
+        } catch (error) {
+            if (created) {
+                store.revoke(created);
+                store.erase(created);
+            }
+            throw error;
+        }
     }
     if (action === 'consent') {
         const { uid, code } = codeInput.parse(body);
@@ -77,12 +108,20 @@ async function handle(event: H3Event, action: Action) {
     switch (action) {
         case 'page': {
             const query = paging.parse(getQuery(event));
-            return store.page(id, query.after, query.before);
+            const page = store.page(id, query.after, query.before);
+            return { ...page, turns: page.turns.map(presentTurn) };
         }
-        case 'status': return store.status(id, getRouterParam(event, 'client') ?? '') ?? fail('missing');
+        case 'status': {
+            const turn = store.status(id, getRouterParam(event, 'client') ?? '') ?? fail('missing');
+            const { attachment } = getQuery(event);
+            if (attachment === undefined) return presentTurn(turn);
+            if (typeof attachment !== 'string' || !/^\d+$/.test(attachment)) fail('invalid');
+            return unpackQuestion(turn.text).files?.[Number(attachment)] ?? fail('missing');
+        }
         case 'disconnect': {
             const revoked = store.revoke(id);
-            await removeRoutine(store, revoked);
+            if (app.dot) store.cleaned(id);
+            else await removeRoutine(store, revoked);
             return view(store.get(id)!);
         }
         case 'erase':
@@ -91,17 +130,20 @@ async function handle(event: H3Event, action: Action) {
         case 'confirm':
             if (g.generation !== generation) fail('denied');
             return view(store.confirm(id, confirmCloudAgent.parse(body).challenge));
-        case 'routine': return view(await saveRoutine(g, setCloudRoutine.parse(body)));
+        case 'routine':
+            if (app.dot) fail('denied');
+            return view(await saveRoutine(g, setCloudRoutine.parse(body)));
         case 'send': {
             if (body && typeof body === 'object' && 'text' in body && typeof body.text === 'string' &&
                 Buffer.byteLength(body.text) > CLOUD_TEXT_BYTES) fail('too_long');
             const input = sendCloudTurn.parse(body);
             await authorize(id);
-            return store.send(id, input.clientId, input.text);
+            if (app.dot && (!subscription(app, g) || process.env.OR3_MCP_DISPATCH !== 'true')) fail('denied');
+            return presentTurn(store.send(id, input.clientId, packQuestion(input.text, input.attachments)));
         }
         case 'stop':
             await authorize(id);
-            return store.stop(id, getRouterParam(event, 'request') ?? '');
+            return presentTurn(store.stop(id, getRouterParam(event, 'request') ?? ''));
     }
 }
 

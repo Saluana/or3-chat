@@ -325,7 +325,9 @@ test('generated art is local until kept, shared only while active, and replaced 
     const host = f.api.connect({ kind: 'local' });
     const patch = (body: object) => host.request({ method: 'PATCH', path: connectorApi.binding('binding'), body });
     const id = 'custom-12345678-1234-4123-8123-123456789abc';
-    const recipe = JSON.stringify({ version: 1, pose: 'portrait', config: { bodyColor: '#ccff00' } });
+    const birdAppearance = { bodyColor: '#ccff00', hat: 'wingedCap', irises: true, irisColor: '#7f4abe', eyeSize: 1 };
+    const recipe = JSON.stringify({ version: 1, pose: 'portrait', preset: 'private', seed: 829,
+        config: { ...birdAppearance, name: 'Private', photo: 'https://example.invalid', speed: 1, prop: 'none' } });
     function image(frames: number) {
         const header = Buffer.alloc(30);
         header.write('RIFF');
@@ -346,24 +348,58 @@ test('generated art is local until kept, shared only while active, and replaced 
     const pending = connectorApi.pendingHatch('binding', id);
     assert.equal((await f.ask('GET', pending)).code, 'host_only');
     assert.deepEqual((await host.request({ method: 'GET', path: pending })).body, { recipe });
-    assert.deepEqual(await f.ask('GET', get), { status: 200, birdImage: portrait });
+    const visible = { birdImage: portrait, birdAppearance };
+    assert.deepEqual(await f.ask('GET', get), { status: 200, ...visible });
+    assert.deepEqual((await host.request({ method: 'GET', path: get })).body, visible);
+    Object.assign(f.access, { unlocked: false, lockReading: true });
+    assert.equal((await f.ask('GET', get)).code, 'locked');
+    f.access.unlocked = true;
     assert.equal((await f.ask('GET', connectorApi.birdImage('binding', id, 'poses'))).status, 404);
     f.access.agentIds = [];
     assert.equal((await f.ask('GET', get)).code, 'agent_not_shared');
     f.access.agentIds = ['binding'];
     await patch({ bird: { kind: 'base' } });
     assert.equal((await f.ask('GET', get)).status, 404);
-    assert.equal((await host.request({ method: 'GET', path: get })).status, 200);
+    assert.deepEqual((await host.request({ method: 'GET', path: get })).body, { birdImage: portrait });
     assert.equal((await patch(animate)).status, 200);
     assert.deepEqual((await host.request({ method: 'GET', path: pending })).body, { animated: true });
     assert.equal(f.store.getBinding(owner, 'binding').bird?.mode, 'base');
     await patch({ bird: { kind: 'hatched', id } });
     assert.deepEqual((await f.ask('GET', '/api/state')).bindings[0].bird, { mode: 'hatched', lastHatch: id, animated: true });
-    assert.equal((await f.ask('GET', connectorApi.birdImage('binding', id, 'poses'))).birdImage, poses);
+    assert.deepEqual(await f.ask('GET', connectorApi.birdImage('binding', id, 'poses')), { status: 200, birdImage: poses });
+    assert.deepEqual(await f.ask('GET', get), { status: 200, ...visible });
     const next = id.replace('1234', '5678');
-    assert.equal((await patch({ bird: { ...bird, id: next } })).status, 200);
+    const unsupported = recipe.replace('wingedCap', 'https://example.invalid');
+    assert.equal((await patch({ bird: { ...bird, id: next, art: { recipe: unsupported, portrait } } })).status, 200);
+    assert.equal((await f.ask('GET', get)).status, 404);
+    assert.deepEqual(await f.ask('GET', connectorApi.birdImage('binding', next, 'portrait')), { status: 200, birdImage: portrait });
     assert.notEqual((await patch(animate)).status, 200);
     assert.equal((await host.request({ method: 'GET', path: pending })).status, 404);
     assert.equal(f.store.readBird(owner, 'binding', id, 'portrait'), undefined);
     assert.equal(f.store.readBird(owner, 'binding', next, 'poses'), undefined);
+});
+
+test('a completed hatch saved before restart renders locally and on a linked device without re-export', async t => {
+    const f = fixture(t);
+    const id = 'custom-aa345678-1234-4123-8123-123456789abc';
+    const portrait = 'data:image/webp;base64,QUJD';
+    const birdAppearance = { bodyColor: '#7758bc', hat: 'wingedCap', irises: true, irisColor: '#8451c4' };
+    const recipe = JSON.stringify({ version: 1, pose: 'portrait', preset: 'barry',
+        config: { ...birdAppearance, name: 'Local', prop: 'none', speed: 1, accessory: 'none' } });
+    f.store.chooseBird(owner, 'binding', { kind: 'hatched', id, art: { recipe, portrait } });
+    f.store.saveBirdPoses(owner, 'binding', id, 'saved strip');
+
+    const store = f.reopen();
+    const api = new AgentApi({ store, runtime });
+    await api.start();
+    t.after(() => api.close());
+    const host = api.connect({ kind: 'local' });
+    const device = api.connect({ kind: 'device', deviceId: 'tablet',
+        access: () => ({ agentIds: ['binding'], unlocked: true, approvals: false, lockReading: false }) });
+    for (const client of [host, device]) {
+        const path = connectorApi.birdImage('binding', id, 'portrait');
+        assert.deepEqual(await client.request({ method: 'GET', path }), { status: 200, body: { birdImage: portrait, birdAppearance } });
+    }
+    assert.equal(store.readBird(owner, 'binding', id, 'recipe'), recipe);
+    assert.equal(store.readBird(owner, 'binding', id, 'poses'), 'saved strip');
 });

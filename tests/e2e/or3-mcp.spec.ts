@@ -5,7 +5,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { registerConnectorOwner } from './fixtures/connectors-cloud-owner';
 import { startAgent } from '../../server/mcp/__tests__/agent';
 
-const pictures = resolve('test-results/or3-mcp/pictures');
+const dot = process.env.OR3_MCP_DOT_ENABLED === 'true';
+const pictures = resolve(dot ? 'test-results/or3-mcp-dot-ui/pictures' : 'test-results/or3-mcp/pictures');
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true });
 const box = (page: Page) => page.getByRole('textbox', { name: 'Message input' });
 const said = (page: Page, text: string) => page.locator('[data-msg-id]').getByText(text, { exact: true });
@@ -17,6 +18,10 @@ const LOOKS = [['blank', 'light'], ['blank', 'dark'], ['retro', 'light'], ['cybe
 const WIDTHS = [1280, 390] as const;
 /** The same screen in every look, and proof that nothing sticks out at the side. */
 async function picture(page: Page, name: string) {
+    if (dot) {
+        await page.screenshot({ path: `${pictures}/${name}.png`, animations: 'disabled' });
+        return;
+    }
     const original = page.viewportSize()!;
     for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
@@ -70,37 +75,55 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await openAgents(page);
         await picture(page, '01-no-agents');
         await button(page, 'Add agent').first().click();
-        await expect(page.locator('[data-provider=grok]')).toBeVisible();
+        const choice = page.locator(dot ? '[data-provider=chatgpt]' : '[data-provider=grok]');
+        await expect(choice).toBeVisible();
         await picture(page, '02-add-agent');
-        await page.locator('[data-provider=grok]').click();
-        await expect(step(page)).toContainText('go to Grok’s service');
-        await picture(page, '03-before-connecting');
-        await step(page).getByRole('button', { name: 'Continue' }).click();
-        await expect(step(page)).toHaveAttribute('data-step', 'code');
-        const code = await step(page).getByText(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/).innerText();
-        await picture(page, '04-code');
-
-        // Sign in, from the agent's side
+        await choice.click();
         const consent = await context.newPage();
-        await consent.goto(agent.authorizationUrl);
-        const field = consent.getByLabel('Code from OR3');
-        await field.fill('AAAA-AAAA');
-        await button(consent, 'Continue').click();
-        await expect(consent.getByRole('alert')).toContainText('isn’t right');
-        await picture(consent, '05-sign-in');
-        await field.fill(code.toLowerCase());
-        await button(consent, 'Continue').click();
-        const number = await consent.locator('.consent__challenge').innerText();
-        expect(number).toMatch(/^\d{3} \d{3}$/);
-        await picture(consent, '06-number');
-        await button(consent, 'Continue').click();
-        await expect(consent.getByText('Authorized')).toBeVisible();
-        await consent.close();
+        if (dot) {
+            await expect(step(page).locator('ol > li')).toHaveCount(3);
+            await expect(step(page).getByRole('button', { name: 'Copy Server URL' })).toBeVisible();
+            await picture(page, '03-before-connecting');
+            await consent.goto(agent.authorizationUrl);
+            await expect(consent.getByLabel('Code from OR3')).toHaveCount(0);
+            await expect(button(consent, 'Connect')).toBeEnabled();
+            await picture(consent, '05-sign-in');
+            await button(consent, 'Connect').click();
+            await expect(consent.getByText('Authorized')).toBeVisible();
+            await consent.close();
+            await expect(step(page)).toHaveAttribute('data-step', 'subscribe', { timeout: 15000 });
+        } else {
+            await expect(step(page)).toContainText('go to Grok’s service');
+            await picture(page, '03-before-connecting');
+            await step(page).getByRole('button', { name: 'Continue' }).click();
+            await expect(step(page)).toHaveAttribute('data-step', 'code');
+            const code = await step(page).getByText(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/).innerText();
+            await picture(page, '04-code');
 
-        // Confirm: the same number, after a reload in the middle
-        await expect(step(page)).toHaveAttribute('data-step', 'compare');
-        await expect(step(page).getByText(number, { exact: true })).toBeVisible();
-        await picture(page, '07-compare');
+            // Sign in, from the agent's side
+            await consent.goto(agent.authorizationUrl);
+            const field = consent.getByLabel('Code from OR3');
+            await field.fill('012 345');
+            await button(consent, 'Continue').click();
+            await expect(consent.getByRole('alert')).toContainText('for comparison only');
+            await field.fill('AAAA-AAAA');
+            await button(consent, 'Continue').click();
+            await expect(consent.getByRole('alert')).toContainText('unused invitation');
+            await picture(consent, '05-sign-in');
+            await field.fill(code.toLowerCase());
+            await button(consent, 'Continue').click();
+            const number = await consent.locator('.consent__challenge').innerText();
+            expect(number).toMatch(/^\d{3} \d{3}$/);
+            await picture(consent, '06-number');
+            await button(consent, 'Continue').click();
+            await expect(consent.getByText('Authorized')).toBeVisible();
+            await consent.close();
+
+            // Confirm: the same number, after a reload in the middle
+            await expect(step(page)).toHaveAttribute('data-step', 'compare');
+            await expect(step(page).getByText(number, { exact: true })).toBeVisible();
+            await picture(page, '07-compare');
+        }
         await page.reload();
         await openAgents(page);
         await expect(row(page)).toContainText('Finish setting up');
@@ -111,21 +134,28 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await page.screenshot({ path: `${pictures}/08-unfinished-phone-list.png` });
         await page.setViewportSize({ width: 1280, height: 860 });
         await row(page).click();
-        await step(page).getByRole('button', { name: 'Yes, it’s the same' }).click();
+        if (!dot) await step(page).getByRole('button', { name: 'Yes, it’s the same' }).click();
 
-        // The routine, and the test answer
-        await expect(step(page)).toHaveAttribute('data-step', 'routine');
-        await picture(page, '09-routine');
-        await step(page).getByLabel('URL').fill(agent.routineUrl);
-        await step(page).getByLabel('Key').fill(agent.routineKey);
-        await button(page, 'Save and test').click();
-        await expect(step(page)).toHaveAttribute('data-step', 'test');
+        if (dot) {
+            await expect(step(page)).toHaveAttribute('data-step', 'subscribe');
+            await expect(step(page)).toContainText('inbox.message');
+            await picture(page, '09-subscribe');
+            await agent.subscribe();
+        } else {
+            await expect(step(page)).toHaveAttribute('data-step', 'routine');
+            await picture(page, '09-routine');
+            await step(page).getByLabel('URL').fill(agent.routineUrl);
+            await step(page).getByLabel('Key').fill(agent.routineKey);
+            await button(page, 'Save and test').click();
+        }
+        await expect(step(page)).toHaveAttribute('data-step', 'test', { timeout: 20000 });
         await picture(page, '10-testing');
         await agent.answer();
         await expect(step(page)).toHaveAttribute('data-step', 'done', { timeout: 20_000 });
         await picture(page, '11-connected');
         await button(page, 'Open chat').click();
-        await expect(page.getByText('Message Grok', { exact: true })).toBeVisible();
+        const agentName = dot ? 'ChatGPT Dot' : 'Grok';
+        await expect(page.getByText('Message ' + agentName, { exact: true })).toBeVisible();
         await expect(box(page)).toBeFocused();
         const id = await page.locator('[data-cloud-agent]').getAttribute('data-cloud-agent');
         const read = async () => (await (await page.request.get(`/api/agents/cloud/${id}/turns`)).json() as Turns).turns;
@@ -137,7 +167,7 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await expect(box(page)).toHaveValue('');
         await box(page).fill('A second thought');
         await box(page).press('Enter');
-        await expect(page.locator('.cloud-notice')).toContainText('Still waiting for Grok');
+        await expect(page.locator('.cloud-notice')).toContainText('Still waiting for ' + agentName);
         await expect(box(page)).toHaveValue('A second thought');
         await picture(page, '12-waiting');
         await page.reload();
@@ -187,7 +217,7 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await box(page).fill('From my phone');
         await button(page, 'Send message').click();
         await expect(said(page, 'From my phone')).toBeVisible();
-        await expect(page.getByText('Waiting for Grok', { exact: true }).last()).toBeVisible();
+        await expect(page.getByText('Waiting for ' + agentName, { exact: true }).last()).toBeVisible();
         await page.unroute('**/turns');
         expect((await read()).filter(turn => turn.text === 'From my phone')).toHaveLength(1);
         await agent.answer('Hello, phone.');
@@ -250,7 +280,7 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await page.locator('[data-end]').click();
         await expect(page.locator('.cloud-details')).toContainText('Disconnected');
         await page.keyboard.press('Escape');
-        await expect(page.locator('.cloud-notice')).toContainText('Grok is disconnected');
+        await expect(page.locator('.cloud-notice')).toContainText(agentName + ' is disconnected');
         await expect(box(page)).toHaveCount(0);
         await picture(page, '17-disconnected');
         await page.reload();

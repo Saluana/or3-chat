@@ -16,6 +16,20 @@
 .agent-menu__row:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: calc(-1 * var(--app-focus-ring-width)); }
 .agent-menu__note { font-size: 0.75rem; line-height: 1.35; color: var(--md-on-surface-variant); }
 
+/* An action at the end of a sidebar row: square, with a highlight the size of what can be pressed. */
+.agent-row-icon {
+    display: flex;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--md-border-radius-small);
+    color: var(--md-on-surface-variant);
+}
+.agent-row-icon:hover:enabled { background: var(--md-surface-active); color: var(--md-on-surface); }
+@media (pointer: coarse) { .agent-row-icon { width: 40px; height: 40px; } }
+
 /* A row in a column of plain text. Its highlight reaches a little past the words on both sides. */
 .agent-wide-row { border-radius: var(--md-border-radius-small); }
 @media (hover: hover) {

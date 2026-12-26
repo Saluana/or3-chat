@@ -21,6 +21,7 @@ const props = defineProps<{
     visible: (block: WorkspaceHomeBlock) => boolean;
     /** Not for this person. Unlike other hidden blocks, it leaves no gap. */
     closed?: (block: WorkspaceHomeBlock) => boolean;
+    hasControl?: (block: WorkspaceHomeBlock) => boolean;
     typing?: (block: WorkspaceHomeBlock) => boolean;
     label?: (block: WorkspaceHomeBlock) => string;
 }>();
@@ -391,7 +392,7 @@ function vacant(event: MouseEvent) {
             :data-align="tile.style?.align" :data-kind="block.kind" :data-span="tile.w" :data-tall="tile.h > 1 || undefined"
             :class="{ selected: editing && selected === tile.id, explicit: tile.fixed, lifted: preview && gesture?.from.id === tile.id }"
             :style="style">
-            <div class="tile-scroll" @pointerdown="dragSelectedShortcut($event, tile)">
+            <div class="tile-scroll" :class="{ 'with-control': editing && hasControl?.(block) }" @pointerdown="dragSelectedShortcut($event, tile)">
                 <div v-measure class="tile-content" :data-measure="tile.id">
                     <slot :block="block" :width="tile.w" />
                 </div>
@@ -485,6 +486,11 @@ function vacant(event: MouseEvent) {
     container: home-tile / inline-size;
 }
 .tile-scroll { max-height: 100%; overflow: auto; border-radius: inherit; scrollbar-width: thin; }
+/* Let the picker receive a tap. Everywhere else still hits the drag overlay,
+   with move and resize handles above both, including on a phone. */
+.tile-scroll.with-control { position: relative; z-index: 1; pointer-events: none; }
+.with-control :deep([data-home-control]) { pointer-events: auto; }
+.with-control ~ :is(.tile-grip, .tile-edge, .tile-hint) { z-index: 2; }
 .tile-content { display: flow-root; min-width: 0; }
 /* Auto-sized shortcuts already grow to fit. A nested scroll clip can
    round off their last border pixel at fractional interface scales. */

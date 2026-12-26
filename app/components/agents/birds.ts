@@ -26,6 +26,10 @@ export function agentPhoto(avatar?: string) {
         /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar) ? avatar : undefined;
 }
 
+export function preferredPhoto(avatar?: string, bird?: BirdPreference) {
+    return !bird || bird.mode === 'auto' ? agentPhoto(avatar) : undefined;
+}
+
 export function displayedBird(id?: string) {
     if (id?.startsWith('custom-')) {
         const names = ['Sage', 'Poppy', 'Kiwi', 'Ollie', 'Clover', 'Miso', 'Fig', 'Pipkin',

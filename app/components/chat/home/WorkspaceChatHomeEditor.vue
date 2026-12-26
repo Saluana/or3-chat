@@ -85,6 +85,8 @@ function offerUndo(label: string) {
     hideRecovery();
 }
 const widgetEditNotice = ref('');
+// Only an explicit pick on a published tile can finish without a layout change.
+const agentChoice = shallowRef<{ placementId: string; persisted: boolean }>();
 /** Text typed on the canvas, committed when the field loses focus. */
 const pendingCopy = shallowRef<{ id: string; field: CopyField; text: string }>();
 const baseRevision = ref(0);
@@ -418,6 +420,7 @@ async function load() {
     uploading.value = false;
     error.value = '';
     draftWarning.value = '';
+    agentChoice.value = undefined;
     widgetEditNotice.value = '';
     pendingCopy.value = undefined;
     selected.value = '';
@@ -1241,11 +1244,20 @@ function kindName(block: WorkspaceHomeBlock) {
         case 'widget': return blockLabel(block);
     }
 }
+const publishBlocked = computed(() => !state.value?.canEdit || state.value.readFailed || conflict.value ||
+    missingArtwork.value.size > 0 || loading.value || uploading.value || saving.value);
+const canFinishChoice = computed(() => !!agentChoice.value && !dirty.value && !pendingCopy.value &&
+    !publishBlocked.value && !draftWarning.value && !writing.value &&
+    !!state.value?.layout && !!locate(state.value.layout, agentChoice.value.placementId));
 const status = computed(() => {
     if (conflict.value) return { tone: 'warning', label: 'Draft out of date' };
     if (draftWarning.value) return { tone: 'warning', label: 'Check draft storage' };
     if (writing.value) return { tone: 'draft', label: 'Saving draft…' };
     if (dirty.value) return { tone: 'draft', label: 'Draft saved on this device' };
+    if (canFinishChoice.value) return {
+        tone: 'choice',
+        label: agentChoice.value?.persisted ? 'Agent saved on this device' : 'Agent selected for this visit only',
+    };
     return null;
 });
 const historyItems = computed(() => [
@@ -1683,8 +1695,12 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                         </UDropdownMenu>
                     </div>
                     <UButton
-                        class="home-publish" color="primary" variant="solid" aria-label="Publish" icon="i-lucide-send"
-                        :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || missingArtwork.size > 0 || loading || uploading || saving"
+                        v-if="canFinishChoice" class="home-publish" color="primary" variant="solid"
+                        aria-label="Done" icon="i-lucide-check" @click="closeEditor()"
+                    >Done</UButton>
+                    <UButton
+                        v-else class="home-publish" color="primary" variant="solid" aria-label="Publish" icon="i-lucide-send"
+                        :disabled="publishBlocked || !dirty"
                         @click="finishCopy(); confirm = true"
                     ><span class="home-publish-label">Publish</span></UButton>
                 </div>
@@ -1754,6 +1770,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             :override-block="inlineText" :editing-action="editingAction"
             :selected="selected" :typing="typingOnCanvas" :block-label="blockLabel"
             @arrange="arrange" @projection="project" @moving="moving = $event"
+            @agent-chosen="(placementId, persisted) => agentChoice = { placementId, persisted }"
             @select="(block, controls) => controls ? selectBlock(block.id, true) : tapBlock(block)"
             @pick="selectBlock($event, false)"
             @add="showPicker" @dismiss="clearSelection"
@@ -2008,6 +2025,18 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     font-size: 12px;
     color: var(--md-on-surface-variant);
     margin-bottom: 16px;
+}
+/* The docked phone toolbar sits outside the scrollable canvas. Keep feedback in view on long layouts. */
+.home-edit > .home-edit-status[data-tone='choice'] {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    width: fit-content;
+    margin-inline: auto;
+    padding: 4px 10px;
+    border-radius: var(--home-round);
+    background: var(--md-surface);
+    pointer-events: none;
 }
 .home-gallery, .home-gallery-results { display: grid; gap: 18px; }
 .home-gallery--phone {

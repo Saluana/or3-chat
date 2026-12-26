@@ -7,8 +7,8 @@ import { assertUserOpen } from '../utils/account-deletion/registry';
 import { isSsrAuthEnabled } from '../utils/auth/is-ssr-auth-enabled';
 import { getActiveSecretStore } from '../secrets/registry';
 import { inboxStore, type Grant, type InboxStore } from './store';
-import { createIssuer, type IssuerOptions } from './issuer';
-import { issuerAdapter } from './adapter';
+import { chatGPTCallback, createIssuer, type IssuerOptions } from './issuer';
+import { issuerAdapter, recordCipher } from './adapter';
 import { getRateLimitProvider } from '../utils/rate-limit/store';
 import { enforceRateLimit } from '../utils/rate-limit/enforce';
 import { getClientIp, getProxyRequestHost, normalizeProxyTrustConfig } from '../utils/net/request-identity';
@@ -45,12 +45,16 @@ function init(store: InboxStore, origin: string) {
     const redirectUri = env.OR3_MCP_REDIRECT_URI!;
     const key = Buffer.from(env.OR3_MCP_KEY!, 'base64url');
     if (!clientId || key.length !== 32 || !redirectUri || !env.OR3_MCP_JWKS) throw Error('unavailable');
+    const dot = env.OR3_MCP_DOT_ENABLED === 'true';
+    if (dot && origin !== fixtureOrigin() && redirectUri !== chatGPTCallback)
+        throw Error('invalid');
     const provider = createIssuer({
-        origin, clientId, redirectUri,
+        origin, clientId, redirectUri, dot,
         cookieKey: createHmac('sha256', key).update('cookies').digest('hex'),
         jwks: JSON.parse(env.OR3_MCP_JWKS) as IssuerOptions['jwks'], adapter: issuerAdapter(store, key, origin),
     });
-    return { ...provider, store, clientId, origin };
+    return { ...provider, store, clientId, origin, dot,
+        fixtureCallback: origin === fixtureOrigin() ? env.OR3_MCP_FIXTURE_ROUTINE : undefined, cipher: recordCipher(key, origin) };
 }
 let current: ReturnType<typeof init> | undefined;
 
@@ -65,8 +69,8 @@ export async function availability() {
     } catch { return 'no_store'; }
     const origin = process.env.OR3_MCP_ORIGIN;
     if (!origin || (origin !== fixtureOrigin() && !/^https:\/\/[a-z0-9.-]+$/.test(origin))) return 'no_https';
-    // Grok connectors currently authorize an entire account. Do not enable a real Bot yet.
-    if (origin !== fixtureOrigin()) return 'off';
+    // Only the isolated journey can use the Grok routine adapter.
+    if (origin !== fixtureOrigin() && process.env.OR3_MCP_DOT_ENABLED !== 'true') return 'off';
     try {
         if (current?.store !== store || current.origin !== origin) current = init(store, origin);
         return { ...current, generation: policy.generation };

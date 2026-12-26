@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -24,6 +24,22 @@ let mac;
 /** What the server's page tries. It runs with everything a hacked OR3 website would have. */
 const PAGE = `<!doctype html><title>OR3</title><a id=out href="https://example.org/">out</a><script>
 const mac = window.__OR3_THIS_MAC__, results = {};
+const handoff = { prepared: 0, opened: [], input: [] };
+let mode, release, denials = 0;
+addEventListener('or3-prepare-agent-chat', event => {
+    handoff.prepared++;
+    handoff.input.push(Object.keys(event.detail).sort().join());
+    if (mode === 'deny') {
+        denials++;
+        event.detail.respond(Promise.resolve(false));
+    }
+    if (mode === 'hold') event.detail.respond(new Promise(resolve => { release = resolve; }));
+    if (mode === 'claim') {
+        window.testPipe = mac.openPipe({ message() {}, ended() {} });
+        event.detail.respond(Promise.resolve(true));
+    }
+});
+addEventListener('or3-open-agent-chat', event => { handoff.opened.push(event.detail); event.preventDefault(); });
 addEventListener('message', (event) => (results[event.data.from] = event.data.got));
 const frame = (from, src) => { const el = document.createElement('iframe'); el.src = src; document.body.append(el); };
 window.checkMac = async (step) => {
@@ -41,11 +57,21 @@ window.checkMac = async (step) => {
     if (name === 'go') { setTimeout(() => location.assign(value)); return 'ok'; }
     if (name === 'click') { document.querySelector('#out').click(); return 'ok'; }
     if (name === 'agents') { mac.showAgents(); return 'ok'; }
+    if (name === 'mode') { mode = value; return 'ok'; }
+    if (name === 'look') {
+        const root = document.documentElement;
+        [root.className, root.dataset.theme] = value.split('|');
+        return 'ok';
+    }
+    if (name === 'release') { release(true); return 'ok'; }
+    if (name === 'denials') return String(denials);
+    if (name === 'handoff') return JSON.stringify(handoff);
     if (name === 'sign') { mac.signIn(); return 'ok'; }
     if (name === 'refuse') {
         const send = (message) => webkit.messageHandlers.or3mac.postMessage(message).then(() => 'taken', () => 'refused');
         return (await Promise.all([{ cmd: 'request', id: 1, method: 'GET', path: '/api/state' }, { cmd: 'settings', change: {} }, { cmd: 'server', action: 'forget' },
-            { cmd: 'data', id: 99, data: 'AA==' }, { cmd: 'execute' }, 'open', null].map(send))).join();
+            { cmd: 'data', id: 99, data: 'AA==' }, { cmd: 'execute' }, 'open', null, { cmd: 'look', mode: 'dark url(x)' },
+            { cmd: 'look', mode: 'dark', theme: 'blank;}' }, { cmd: 'showRename', bindingId: 'agent&server' }].map(send))).join();
     }
     if (name === 'pipe') return new Promise((done) => {
         // Nonsense in, and the connector ends the pipe instead of falling over.
@@ -155,8 +181,16 @@ const old = { '/api/health': (_, response) => response.setHeader('content-type',
 try {
     const other = pretend(null, { '/pay': (request, response) => response.writeHead(302, { location: new URL(request.url, 'http://x').searchParams.get('back') + '?paid=1' }).end() });
     const otherOrigin = 'http://localhost:' + (await listen(other.server));
+    const openRouterReturns = [];
     const main = pretend({ or3: true, name: 'Team OR3', version: '1', accounts: true, appSignIn: true, agentLink: [1], agents: true, relayUrl: 'http://127.0.0.1:9/' }, {
         '/bounce': (_, response) => response.writeHead(302, { location: `${otherOrigin}/pay?back=${origin}/back` }).end(),
+        // Stands in for the real OAuth POST and GET: an HttpOnly transaction cookie, then the way back.
+        '/dark': (_, response) => response.setHeader('content-type', 'text/html').end(PAGE.replace('<!doctype html>', '<!doctype html><html class="dark" data-theme="blank">')),
+        '/arm-openrouter': (_, response) => response.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'or3-openrouter-local=transaction; Path=/; HttpOnly; SameSite=Lax; Max-Age=600' }).end(PAGE),
+        '/api/openrouter/oauth': (request, response) => {
+            openRouterReturns.push({ method: request.method, url: new URL(request.url, origin), cookie: request.headers.cookie ?? '' });
+            response.writeHead(302, { location: '/openrouter-callback?connection=connected' }).end();
+        },
     });
     const port = await listen(main.server);
     const origin = 'http://127.0.0.1:' + port;
@@ -259,8 +293,8 @@ try {
 
     await test('the server’s page has the pipe and nothing else', async () => {
         assert.deepEqual(JSON.parse(await page('bridge')),
-            { desktop: 'undefined', owner: 'undefined', tauri: 'undefined', mac: 'openPipe,showAgents,signIn,takeSignIn,version', agent: true });
-        assert.equal(await page('refuse'), Array(7).fill('refused').join());
+            { desktop: 'undefined', owner: 'undefined', tauri: 'undefined', mac: 'openPipe,showAgents,showBird,showRename,signIn,takeSignIn,version', agent: true });
+        assert.equal(await page('refuse'), Array(10).fill('refused').join());
         assert.match(await page('pipe'), /^ended /);
         const frames = JSON.parse(await page('frames ' + otherOrigin));
         for (const from of ['own', 'other']) {
@@ -268,6 +302,83 @@ try {
             assert.equal(frames[from].desktop, 'undefined', from);
             assert.notEqual(frames[from].sent, 'taken', from);
         }
+    });
+
+    await test('our screens look like the server’s page, and go back to their own look without it', async () => {
+        const [mode, theme, saved] = (await step('look')).split('|');
+        for (const wanted of ['dark', 'light', 'dark-high-contrast', 'dark']) {
+            await page(`look ${wanted}|blank`);
+            await see('look', `${wanted}|blank|${saved}`);
+        }
+        // A theme this app doesn't have changes only the mode.
+        await page('look light|someone-elses');
+        await see('look', `light|${theme}|${saved}`);
+        // Written by the server, with no script of the page's own to change it.
+        await page('go /dark');
+        await see('page path', '/dark');
+        await see('look', `dark|blank|${saved}`);
+        await page('go /desktop/finish');
+        await see('page path', '/desktop/finish');
+        assert.ok(mode, 'it had a look of its own');
+    });
+
+    await test('Open chat and notifications preserve the workspace on denial and ignore unverified readiness', async () => {
+        const chosen = { action: 'open', threadId: 'private-chat' };
+        const handoff = async () => JSON.parse(await page('handoff'));
+        const panel = async () => {
+            await page('agents');
+            await where('panel');
+        };
+        const before = await page('path');
+        const previous = await page('kept');
+        await page('mode deny');
+        await panel();
+        assert.equal((await ask(chosen)).inUse, true);
+        await where('workspace');
+        assert.deepEqual(await handoff(), { prepared: 1, opened: [], input: ['respond'] });
+        assert.ok(!mac.log.includes('CHECK say Chat not opened'), 'no duplicate notice after a handled denial');
+
+        await page('mode hold');
+        await act('notice-chat');
+        await until(async () => (await handoff()).prepared === 2, 'the first notification');
+        await page('mode deny');
+        await act('notice-chat');
+        await until(async () => (await handoff()).prepared === 3, 'the newer notification');
+        await page('release');
+        await where('workspace');
+        assert.ok(!mac.log.includes('CHECK say Chat not opened'), 'no stale error for the superseded attempt');
+
+        await page('mode claim');
+        await panel();
+        assert.equal((await ask(chosen)).inUse, true);
+        await where('workspace');
+        await until(() => mac.log.includes('CHECK say Chat not opened'), 'an actionable error');
+        assert.deepEqual(await handoff(), { prepared: 4, opened: [], input: Array(4).fill('respond') });
+        assert.equal(await page('path'), before);
+        assert.equal(await page('kept'), previous);
+    });
+
+    await test('losing foreground or navigating during consent leaves retry feedback', async () => {
+        const notices = () => mac.log.match(/CHECK say Chat not opened/g)?.length ?? 0;
+        const before = notices();
+        const pending = async () => {
+            const prepared = async () => JSON.parse(await page('handoff')).prepared;
+            const count = await prepared();
+            await page('mode hold');
+            await act('notice-chat');
+            await until(async () => (await prepared()) === count + 1, 'pending consent');
+        };
+        await pending();
+        await act('hide-workspace');
+        await page('release');
+        await until(() => notices() === before + 1, 'retry after focus loss');
+        await act('show');
+        await pending();
+        await page('go /replacement');
+        await see('page path', '/replacement');
+        await until(() => notices() === before + 2, 'retry after navigation');
+        assert.deepEqual(JSON.parse(await page('handoff')), { prepared: 0, opened: [], input: [] });
+        await where('workspace');
     });
 
     await test('links leave, and trips come back to the same page', async () => {
@@ -308,6 +419,95 @@ try {
         assert.deepEqual([main.posted[0].intent, main.posted[0].cookie], ['link', 'kept=first']);
     });
 
+    await test('a signed-in workspace connects OpenRouter in the browser and finishes where it started', async () => {
+        await act('show');
+        await where('workspace');
+        const prepare = async () => {
+            await page('go /arm-openrouter');
+            await see('page path', '/arm-openrouter');
+        };
+        await prepare();
+        const kept = await page('kept');
+        // What server/api/openrouter/oauth.ts hands the page to navigate to.
+        const authorization = () => {
+            const state = randomBytes(32).toString('base64url'), challenge = randomBytes(32).toString('base64url');
+            const asked = new URL('https://openrouter.ai/auth');
+            asked.search = new URLSearchParams({ callback_url: origin + '/api/openrouter/oauth', state, code_challenge: challenge, code_challenge_method: 'S256' }).toString();
+            return { asked, state, challenge };
+        };
+        const retry = () => see('page path', '/openrouter-callback?connection=incomplete');
+        for (const change of [
+            (p) => p.set('callback_url', otherOrigin + '/api/openrouter/oauth'),
+            (p) => p.set('callback_url', origin + '/desktop/sign-in'),
+            (p) => p.set('callback_url', origin + '/openrouter-callback'),
+            (p) => p.set('client_id', 'not-used-with-accounts'),
+            (p) => p.append('state', p.get('state')),
+            (p) => p.set('code_challenge_method', 'plain'),
+        ]) {
+            const { asked } = authorization();
+            change(asked.searchParams);
+            await page('go ' + asked);
+            await retry();
+            assert.ok(!existsSync(file('sign-in')), 'invalid request did not open a browser');
+            await prepare();
+        }
+        const connectFromPage = async () => {
+            const { asked, state, challenge } = authorization();
+            await page('go ' + asked);
+            const url = new URL(await take('sign-in'));
+            assert.equal(url.origin + url.pathname, 'https://openrouter.ai/auth', 'not the app’s own sign-in');
+            assert.ok(url.searchParams.get('key_label')?.includes(new URL(origin).host), 'the key names its destination');
+            assert.deepEqual([url.searchParams.get('state'), url.searchParams.get('code_challenge'), url.searchParams.get('code_challenge_method')], [state, challenge, 'S256']);
+            const back = new URL(url.searchParams.get('callback_url'));
+            assert.deepEqual([back.protocol, back.hostname, back.pathname], ['http:', 'localhost', '/openrouter']);
+            return { state, back };
+        };
+        const closed = (back) => until(() => fetch(back, { redirect: 'manual' }).then(() => false, () => true), 'the port to close');
+
+        // The user cancels in the app while the browser still has the redirect. Even the deferred
+        // loopback completion (used for external tabs) must not later finish this attempt.
+        const abandoned = await connectFromPage();
+        const late = new URL(`?code=abandoned&state=${abandoned.state}`, abandoned.back);
+        assert.equal((await fetch(late, { redirect: 'manual' })).status, 302);
+        assert.equal(await step('cancel-openrouter'), 'cancelled');
+        await closed(abandoned.back);
+        await retry();
+        assert.equal(await step('cancel-openrouter'), 'missing');
+        await assert.rejects(fetch(late, { redirect: 'manual' }), 'cancelled listener is closed');
+        await prepare();
+
+        // Given up in the browser, then an answer meant for another attempt. Neither reaches the server.
+        const given = await connectFromPage();
+        put('signed-in', 'or3-mac://openrouter?error=access_denied');
+        await closed(given.back);
+        await retry();
+        await prepare();
+        const forged = await connectFromPage();
+        put('signed-in', `or3-mac://openrouter?code=stolen-code&state=${given.state}`);
+        await closed(forged.back);
+        await retry();
+        assert.equal(openRouterReturns.length, 0, 'nothing refused reaches the server');
+        await where('workspace');
+
+        await prepare();
+        const { state, back } = await connectFromPage();
+        const answered = await fetch(new URL(`?code=good-code%2Bage%26x%3D1&state=${state}`, back), { redirect: 'manual' });
+        assert.equal(answered.status, 302);
+        put('signed-in', answered.headers.get('location'));
+        await closed(back);
+        await see('page path', '/openrouter-callback?connection=connected');
+        assert.equal(openRouterReturns.length, 1, 'once');
+        const [returned] = openRouterReturns;
+        assert.equal(returned.method, 'GET');
+        assert.deepEqual([...returned.url.searchParams].sort(), [['code', 'good-code+age&x=1'], ['state', state]]);
+        for (const cookie of ['kept=first', 'or3-openrouter-local=transaction']) assert.ok(returned.cookie.includes(cookie), cookie);
+        assert.equal(await page('kept'), kept, 'the same workspace view');
+        await where('workspace');
+        // Neither the app's own sign-in nor the small window was started.
+        assert.ok(!existsSync(file('sign-in')), 'no other browser session');
+        assert.ok(!/CHECK (trip|outside) openrouter\.ai/.test(mac.log));
+    });
+
     await test('a server that stops answering shows our screen, never an empty workspace', async () => {
         await act('show');
         await where('workspace');
@@ -331,9 +531,32 @@ try {
         await page('keep second');
         await until(async () => { await page('agents'); return !JSON.parse(await step('get /api/link')).available; }, 'no relay');
         await until(async () => !(await step('where')).endsWith('link'), 'Link your device to go from the menu');
-        await step('sign-in ' + origin);
+    });
+
+    await test('a server without accounts finishes OpenRouter in its original page with its own client ID', async () => {
+        await act('show');
+        await where('workspace');
+        const kept = await page('kept');
+        const state = randomBytes(16).toString('hex'), challenge = randomBytes(32).toString('base64url');
+        const asked = new URL('https://openrouter.ai/auth');
+        asked.search = new URLSearchParams({ callback_url: secondOrigin + '/openrouter-callback', state,
+            code_challenge: challenge, code_challenge_method: 'S256', client_id: 'test-client' }).toString();
+        await page('go ' + asked);
         const url = new URL(await take('sign-in'));
-        put('signed-in', `or3-mac://signed-in?code=${'d'.repeat(43)}&state=${url.searchParams.get('state')}`);
+        assert.equal(url.origin + url.pathname, 'https://openrouter.ai/auth');
+        assert.deepEqual(['state', 'code_challenge', 'client_id'].map((key) => url.searchParams.get(key)), [state, challenge, 'test-client']);
+        const back = new URL(url.searchParams.get('callback_url'));
+        assert.deepEqual([back.protocol, back.hostname, back.pathname], ['http:', 'localhost', '/openrouter']);
+        const answered = await fetch(new URL(`?code=local&state=${state}`, back), { redirect: 'manual' });
+        assert.equal(answered.status, 302);
+        put('signed-in', answered.headers.get('location'));
+        await see('page path', `/openrouter-callback?code=local&state=${state}`);
+        assert.equal(await page('kept'), kept, 'session storage holding the verifier survives');
+        assert.equal(openRouterReturns.length, 1, 'no other return to the server with accounts');
+        await page('agents');
+        await step('sign-in ' + origin);
+        const signIn = new URL(await take('sign-in'));
+        put('signed-in', `or3-mac://signed-in?code=${'d'.repeat(43)}&state=${signIn.searchParams.get('state')}`);
         await where(`workspace|OR3 · 127.0.0.1:${port}|`);
         assert.equal(JSON.parse(await page('kept'))[0], 'first');
     });
@@ -371,11 +594,42 @@ try {
     await quit();
     assert.ok(!mac.log.includes('CHECK forced stop'));
 
+    await test('startup notifications wait for first commit and the page listener, latest only', async () => {
+        let commit;
+        const slow = pretend(null, { '/': (_, response) => {
+            commit = () => response.setHeader('content-type', 'text/html').end(PAGE);
+        } });
+        const site = 'http://127.0.0.1:' + (await listen(slow.server));
+        await start(['-siteOrigin', site, '-workspace', site, '-workspaceAgents', 'YES']);
+        await until(() => commit, 'first page request');
+        await act('notice-chat');
+        await act('notice-chat');
+        commit();
+        const handoff = async () => JSON.parse(await page('handoff'));
+        // Until mode is set the page observes the event but has no responder.
+        await until(async () => (await handoff()).prepared > 0, 'listener probe');
+        await page('mode deny');
+        await see('page denials', '1');
+        const result = await handoff();
+        assert.ok(result.prepared >= 2);
+        assert.equal(await page('denials'), '1');
+        assert.deepEqual(result.opened, []);
+        assert.deepEqual(result.input, Array(result.prepared).fill('respond'));
+        assert.equal((await ask({ action: 'status' })).workspaceAgents, true);
+        assert.doesNotMatch(mac.log, /CHECK (chat unavailable|say Chat not opened)/);
+        await quit();
+    });
+
     await test('without the experiment the page can’t reach the agents, and a second start remembers the server', async () => {
         await start(['-siteOrigin', origin, '-workspace', origin]);
         await where('workspace');
+        assert.equal((await ask({ action: 'status' })).workspaceAgents, false);
         assert.match(JSON.parse(await page('bridge')).mac, /^showAgents,(signIn,)?takeSignIn,version$/);
-        assert.equal(await page('refuse'), Array(7).fill('refused').join());
+        assert.equal(await page('refuse'), Array(10).fill('refused').join());
+        await act('notice-chat');
+        await until(() => mac.log.includes('CHECK chat unavailable'), 'the disabled notification');
+        await where('workspace');
+        assert.deepEqual(JSON.parse(await page('handoff')), { prepared: 0, opened: [], input: [] });
     });
 
     // macOS puts real dialogs in the middle of the screen.

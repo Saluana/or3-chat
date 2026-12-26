@@ -4,7 +4,7 @@
  */
 import type { ApiEvent } from '../../../agent-link/src/contract/index.ts';
 import type { AgentBinding, AgentEvent, AgentThread, ApprovalRequest, WorkingDirectoryPolicy } from '../contracts/index.ts';
-import { isRecord } from '../contracts/index.ts';
+import { isBirdAppearance, isRecord } from '../contracts/index.ts';
 import { profileDisplayName } from '../catalog/reviewed-catalog.ts';
 import type { HostState } from '../storage/index.ts';
 
@@ -72,8 +72,10 @@ const shown: Record<string, (value: never, viewer: Viewer) => unknown> = {
 
 export function answerForDevice(value: unknown, viewer: Viewer): unknown {
     if (!isRecord(value)) return null;
-    return Object.fromEntries(Object.entries(value).flatMap(([name, part]) =>
-        Object.hasOwn(shown, name) ? [[name, part === undefined ? undefined : shown[name]!(part as never, viewer)]] : []));
+    return Object.fromEntries(Object.entries(value).flatMap(([name, part]) => {
+        if (name === 'birdAppearance') return typeof value.birdImage === 'string' && isBirdAppearance(part) ? [[name, part]] : [];
+        return Object.hasOwn(shown, name) ? [[name, part === undefined ? undefined : shown[name]!(part as never, viewer)]] : [];
+    }));
 }
 
 export function eventForDevice(item: ApiEvent, { deviceId }: Viewer): ApiEvent {

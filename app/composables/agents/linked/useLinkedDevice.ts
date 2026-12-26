@@ -101,14 +101,17 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         // OR3 leaves out the ones that ended. This device's clock may be wrong.
         offer.value = found.sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
     }
-    function startLinking() {
+    let finishing: Promise<boolean> | undefined;
+    /** Resolves to whether this device is now linked. A second call shares the question already asked. */
+    function startLinking(): Promise<boolean> {
+        if (attempt) return finishing!;
         const chosen = offer.value;
-        if (!chosen || attempt) return;
+        if (!chosen) return Promise.resolve(false);
         linking.value = { step: 'connecting' };
         const mine = attempt = connection.link(chosen, nameThisDevice());
         void mine.code.then(code => { if (attempt === mine) linking.value = { step: 'code', code }; }, () => {});
-        void mine.outcome.then(async outcome => {
-            if (attempt !== mine) return;
+        return finishing = mine.outcome.then(async outcome => {
+            if (attempt !== mine) return false;
             attempt = undefined;
             // Each offer is good for one try.
             offer.value = null;
@@ -116,12 +119,20 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
                 removed.value = false;
                 linking.value = { step: 'ready' };
                 await session.connect();
-            } else linking.value = outcome.reason === 'cancelled' ? { step: 'ready' } : {
+                return true;
+            }
+            linking.value = outcome.reason === 'cancelled' ? { step: 'ready' } : {
                 step: 'failed',
                 message: !thisMac || outcome.reason === 'remote_off' ? linkErrorText(outcome.reason, hostName.value)
                     : outcome.reason === 'link_refused' ? 'Not allowed. Your agents stay in the OR3 app.' : 'That didn’t work. Try again.',
             };
+            return false;
         });
+    }
+    /** Looks for the computer and asks it in one go, unless it stopped being wanted meanwhile. */
+    async function link(wanted: () => boolean = () => true): Promise<boolean> {
+        if (!attempt) await lookForOffer();
+        return wanted() ? startLinking() : false;
     }
     function cancelLinking() {
         attempt?.cancel();
@@ -237,12 +248,15 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         retryLabel: computed(() => mustReload.value ? 'Reload' : 'Try again'),
         /** Opens the app's own agent screens. Only inside the Mac app. */
         showAgents: thisMac && (() => thisMac.showAgents()),
+        showBird: thisMac?.showBird,
+        /** Opens an agent's name for editing there. A linked device can't rename. */
+        showRename: thisMac?.showRename,
         /** Forgets the computer on this device only. Not inside the Mac app, which is the computer. */
         unlink: thisMac ? undefined : async () => {
             await connection.forget();
             session.disconnect();
         },
-        lookForOffer, startLinking, cancelLinking, answerElsewhere,
+        lookForOffer, link, startLinking, cancelLinking, answerElsewhere,
         unlock: (pin?: string, done?: () => void) => prove(() => connection.unlock(pin), done),
         setUp: (pin?: string, done?: () => void) => prove(() => connection.setUp(pin), done),
     });

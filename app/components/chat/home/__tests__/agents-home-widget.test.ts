@@ -10,6 +10,7 @@ import { agentBinding, agentThread, fakeConnector, THREAD } from '~/composables/
 const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined, state: undefined as { asleep?: boolean } | undefined }));
 const viewOnly = ref(false);
 const active = ref(true);
+const size = { width: ref(0), height: ref(0) };
 const pane = vi.hoisted(() => vi.fn());
 const page = vi.hoisted(() => vi.fn());
 const expand = vi.hoisted(() => vi.fn());
@@ -19,6 +20,7 @@ vi.mock('~/composables/agents/linkedTransport', async original => ({
     useLinkedConnection: () => linked.state && { state: linked.state },
 }));
 vi.mock('~/composables/auth/useViewOnlyAccess', () => ({ useViewOnlyAccess: () => computed(() => viewOnly.value) }));
+vi.mock('~/composables/ui/useObservedElementSize', () => ({ useObservedElementSize: () => size }));
 vi.mock('~/composables/core/useCachedViewActivity', () => ({ useCachedViewActivity: () => active }));
 vi.mock('~/composables/search/useCommandPalette', () => ({ ensurePaletteHostContext: async () => ({ openPaneApp: pane }) }));
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ setActiveSidebarPage: page }));
@@ -35,6 +37,7 @@ beforeEach(() => {
     localStorage.clear();
     viewOnly.value = false;
     active.value = true;
+    size.width.value = size.height.value = 0;
     linked.device = linked.state = undefined;
     pane.mockReset().mockResolvedValue({ ok: true });
     page.mockReset();
@@ -43,7 +46,7 @@ beforeEach(() => {
 afterEach(() => setAgentSession(null));
 
 let session: AgentSession;
-async function start({ connect = true, preview = false, bindings = [hermes, codex] } = {}) {
+async function start({ connect = true, preview = false, editing = false, bindings = [hermes, codex] } = {}) {
     const connector = fakeConnector({ threads: [agentThread({ title: 'Trip', updatedAt: 3 })] });
     connector.snapshot.bindings = bindings;
     connector.on(PREVIEW, () => ({ preview: '**Saved** flight.txt' }));
@@ -51,7 +54,7 @@ async function start({ connect = true, preview = false, bindings = [hermes, code
     setAgentSession(session);
     if (connect) await session.connect();
     const wrapper = mount(AgentsHomeWidget, {
-        props: { placementId: 'one', width: 'regular', settings: {}, preview }, global: { stubs: { UIcon: true, UButton } },
+        props: { placementId: 'one', width: 'regular', settings: {}, preview, editing }, global: { stubs: { UIcon: true, UButton } },
     });
     await flushPromises();
     const rows = () => wrapper.findAll<HTMLButtonElement>('button[data-agent]');
@@ -64,11 +67,47 @@ async function start({ connect = true, preview = false, bindings = [hermes, code
     };
 }
 
+it.each([true, false])('lays out three agents using the available space (preview %s)', async preview => {
+    const third = agentBinding({ id: 'binding-3', agentKey: 'openclaw', displayName: 'OpenClaw', createdAt: 3 });
+    const { wrapper } = await start({ preview, bindings: [hermes, codex, third] });
+    const fit = async (width: number, height: number) => {
+        size.width.value = width;
+        size.height.value = height;
+        await flushPromises();
+        return wrapper.get<HTMLElement>('section').element.style.getPropertyValue('--agent-columns');
+    };
+    expect(await fit(778, 98)).toBe('3');
+    expect(await fit(382, 98)).toBe('2');
+    expect(await fit(778, 144)).toBe('1');
+    expect(await fit(778, 154)).toBe('1');
+    expect(await fit(778, 322)).toBe('1');
+    expect(await fit(118, 120)).toBe('1');
+    expect(await fit(778, 42)).toBe('3');
+});
+
+it('shows personal names and pictures only in owner editing, with no actions or chat reads and no data behind a lock', async () => {
+    const photo = 'data:image/png;base64,AAAA';
+    const { wrapper, previews } = await start({ editing: true, bindings: [{ ...hermes, displayName: 'Office', avatar: photo }] });
+    expect(wrapper.text()).toBe('Office');
+    expect(wrapper.get('img.picture').attributes('src')).toBe(photo);
+    expect(wrapper.find('button, [data-agent], .agent-identity__preview, .home-agents__new').exists()).toBe(false);
+    expect(previews()).toBe(0);
+    await wrapper.setProps({ preview: true });
+    expect(wrapper.html()).not.toMatch(/Office|data:image/);
+    expect(wrapper.text()).toContain('OpenClaw');
+    session.state.readingLocked = true;
+    await wrapper.setProps({ preview: false });
+    expect(wrapper.html()).not.toMatch(/Office|data:image/);
+    expect(wrapper.text()).toContain('locked');
+    expect(previews()).toBe(0);
+});
+
 describe('opening', () => {
     it('goes back to the latest chat, or starts one, as the sidebar does', async () => {
         const { rows, lines, created, wrapper } = await start();
         expect(wrapper.find('.harness-badge').exists()).toBe(false);
         expect(lines()).toEqual([['Hermes', 'Saved flight.txt', false], ['Codex', 'Start a conversation', false]]);
+        expect(wrapper.find('button[data-agent][title]').exists()).toBe(false);
         await rows()[0]!.trigger('click');
         await flushPromises();
         expect(pane).toHaveBeenLastCalledWith('or3-agents', THREAD, 'active');
@@ -161,6 +200,16 @@ describe('on a linked device', () => {
         expect(wrapper.get('[data-action]').text()).toBe('Link your device');
     });
 
+    it('goes straight to the Mac app’s own list when it is not linked there', async () => {
+        const showAgents = vi.fn();
+        device({ saved: null, showAgents });
+        const { wrapper } = await start({ connect: false });
+        expect(wrapper.get('[data-action]').text()).toBe('Choose agents');
+        await wrapper.get('[data-action]').trigger('click');
+        expect(showAgents).toHaveBeenCalledOnce();
+        expect(page).not.toHaveBeenCalled();
+    });
+
     it('hides names and last words, and reads none, while locked', async () => {
         device({ lock: { state: 'locked', method: 'pin' }, locked: true });
         const { view, wrapper, previews } = await start();
@@ -214,7 +263,8 @@ describe('privacy', () => {
         expect(wrapper.find('.harness-badge').exists()).toBe(false);
         expect(wrapper.html()).not.toMatch(/Private helper|flight|binding-/);
         expect(wrapper.find('button').exists()).toBe(false);
-        expect(wrapper.text()).toContain('Everyone sees only their own agents.');
+        expect(wrapper.findAll('.agent-identity__name').map(name => name.text())).toEqual(['Codex', 'Hermes', 'OpenClaw']);
+        expect(wrapper.text()).not.toContain('Everyone sees only their own agents.');
         expect(previews()).toBe(0);
         expect(savedRoom()).toBe(0);
     });

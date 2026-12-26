@@ -16,7 +16,7 @@ import DesktopScreen from '../DesktopScreen.vue';
 import DesktopSettings from '../DesktopSettings.vue';
 import { registerDesktopApp } from '../register';
 import { listDashboardPluginPages } from '~/composables/dashboard/useDashboardPlugins';
-import { linkAsked, SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash } from '../shell';
+import { linkAsked, SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash, unopenedThread } from '../shell';
 import { finishSignIn, needsSignIn } from '../start';
 
 vi.mock('~/composables/useIcon', async () => {
@@ -48,6 +48,7 @@ afterEach(async () => {
     vi.unstubAllGlobals();
     localStorage.clear();
     linkAsked.value = false;
+    unopenedThread.value = '';
     terminal.host = false;
     Reflect.deleteProperty(window, DESKTOP_BRIDGE_KEY);
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -91,6 +92,91 @@ const openclaw = (ends: 'ready' | 'failed' = 'ready', stepMs = 5) => pretendInst
 const row = (wrapper: ReturnType<typeof mount>, name: string) => wrapper.findAll('article').find(item => item.get('h3').text() === name)!;
 
 describe('agents on this Mac', () => {
+    it('targets the requested bird from a workspace and opens the same picker from an expanded row', async () => {
+        const { session } = await mac();
+        session.state.birdIds = ['pip'];
+        session.state.canHatch = true;
+        const codex = session.state.bindings.find(binding => binding.agentKey === 'codex')!;
+        const wrapper = mountIn(DesktopAgentsPage, `#or3-mac=agents&bird=${codex.id}&request=first&server`);
+        await see(() => expect(wrapper.get('.desktop-bird h2').text()).toBe('Change bird for Codex'));
+        expect(wrapper.find('.desktop-bird [data-hatch]').exists()).toBe(true);
+        await wrapper.vm.$router.replace({ hash: '#or3-mac=agents&server' });
+        await see(() => expect(row(wrapper, 'Hermes')).toBeTruthy());
+        await row(wrapper, 'Hermes').get('[data-details]').trigger('click');
+        await row(wrapper, 'Hermes').get('[data-change-bird]').trigger('click');
+        expect(wrapper.get('.desktop-bird h2').text()).toBe('Change bird for Hermes');
+        await wrapper.get('.desktop-bird [aria-label="Back"]').trigger('click');
+        expect(wrapper.find('.desktop-bird').exists()).toBe(false);
+    });
+
+    it('shows the product under a renamed agent on the Mac agents page', async () => {
+        const { session } = await mac();
+        const wrapper = mountIn(DesktopAgentsPage);
+        await see(() => expect(row(wrapper, 'Codex')?.get('[role=status]').text()).toBe('Connected'));
+        const codex = session.state.bindings.find(binding => binding.agentKey === 'codex')!;
+        await session.renameAgent(codex.id, 'strawbz');
+        await see(() => expect(row(wrapper, 'strawbz')?.get('[role=status]').text()).toBe('Codex · Connected'));
+    });
+
+    it('renames an agent in its row, keeps the name after a failure, and leaves its chats alone', async () => {
+        const { host, session } = await mac();
+        const wrapper = mountIn(DesktopAgentsPage);
+        await see(() => expect(row(wrapper, 'Codex')).toBeTruthy());
+        const titles = session.state.threads.map(thread => thread.title);
+        const codex = session.state.bindings.find(binding => binding.agentKey === 'codex')!;
+        // Nothing beside the name. It is with the row's other actions.
+        expect(row(wrapper, 'Codex').find('[data-rename-agent]').exists()).toBe(false);
+        await row(wrapper, 'Codex').get('[data-details]').trigger('click');
+        const action = row(wrapper, 'Codex').get('[data-rename-agent]');
+        expect([action.text(), action.attributes('aria-label')]).toEqual(['Rename agent', 'Rename agent Codex']);
+        await action.trigger('click');
+        const input = wrapper.get<HTMLInputElement>('[data-agent-name]');
+        await see(() => expect(document.activeElement).toBe(input.element));
+        expect(input.element.value).toBe('Codex');
+
+        // Escape closes the field and not the panel around it.
+        const outside = vi.fn();
+        document.addEventListener('keydown', outside);
+        await input.trigger('keydown', { key: 'Escape' });
+        document.removeEventListener('keydown', outside);
+        expect(outside).not.toHaveBeenCalled();
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-rename-agent]').element));
+
+        await row(wrapper, 'Codex').get('[data-rename-agent]').trigger('click');
+        const rename = session.renameAgent;
+        session.renameAgent = async () => ({ ok: false, error: 'Couldn’t rename the agent. Try again.' });
+        await wrapper.get('[data-agent-name]').setValue('Reviewer');
+        await wrapper.get('[data-rename-form]').trigger('submit');
+        await see(() => expect(wrapper.get('article [role=alert]').text()).toBe('Couldn’t rename the agent. Try again.'));
+        expect(wrapper.get<HTMLInputElement>('[data-agent-name]').element.value).toBe('Reviewer');
+        session.renameAgent = rename;
+        await wrapper.get('[data-rename-form]').trigger('submit');
+        await see(() => expect(row(wrapper, 'Reviewer')).toBeTruthy());
+        expect(wrapper.find('[data-rename-form]').exists()).toBe(false);
+        expect(host.agents.bindings.find(binding => binding.id === codex.id)!.displayName).toBe('Reviewer');
+        expect(session.state.threads.map(thread => thread.title)).toEqual(titles);
+    });
+
+    it('opens the name a workspace asked for, again when asked again, and goes back there afterwards', async () => {
+        const { bridge, session } = await mac();
+        await bridge.server({ action: 'signIn' });
+        const asked = vi.spyOn(bridge, 'server');
+        const codex = session.state.bindings.find(binding => binding.agentKey === 'codex')!;
+        const hash = (request: string) => `#or3-mac=agents&rename=${codex.id}&request=${request}&server`;
+        const wrapper = mountIn(DesktopAgentsPage, hash('first'));
+        await see(() => expect(row(wrapper, 'Codex').find('[data-agent-name]').exists()).toBe(true));
+        await wrapper.get('[data-cancel-rename]').trigger('click');
+        await see(() => expect(asked).toHaveBeenCalledWith({ action: 'open' }));
+        expect(wrapper.find('[data-agent-name]').exists()).toBe(false);
+        asked.mockClear();
+        await wrapper.vm.$router.replace({ hash: hash('second') });
+        await see(() => expect(wrapper.find('[data-agent-name]').exists()).toBe(true));
+        await wrapper.get('[data-agent-name]').setValue('Reviewer');
+        await wrapper.get('[data-rename-form]').trigger('submit');
+        await see(() => expect(asked).toHaveBeenCalledWith({ action: 'open' }));
+        expect(session.state.bindings.find(binding => binding.id === codex.id)!.displayName).toBe('Reviewer');
+    });
+
     it('gives each agent one button, installs and connects in place, then opens a chat', async () => {
         const { host } = await mac({ installers: [openclaw()] });
         const wrapper = mount(DesktopAgentList, { global: { stubs } });
@@ -548,12 +634,151 @@ describe('the first screen and the server', () => {
         expect(bridge.asked.some(item => item.action === 'open')).toBe(false);
     });
 
+    it.each([
+        ['the same server is still failing', {}, true],
+        ['the server answers again', { problem: undefined }, false],
+        ['another server is in use', { origin: 'https://other.example' }, false],
+        ['the app does not answer', undefined, false],
+    ] as const)('opens a chat here after choosing to do without, only while %s', async (_, change, local) => {
+        openAgentThread.mockClear();
+        let chosen = false;
+        const { wrapper } = await open('#or3-mac=offline', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.setProblem('unreachable');
+            const real = bridge.server.bind(bridge);
+            bridge.server = async request => {
+                if (chosen && request?.action === 'open') throw new Error('unavailable');
+                if (chosen && !change) throw new Error('no answer');
+                const answer = await real(request);
+                return { ...answer, workspaceAgents: false, ...(chosen && change) };
+            };
+        });
+        await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
+        await wrapper.get('[data-open-agents]').trigger('click');
+        await see(() => expect(row(wrapper, 'Codex')?.text()).toContain('Open chat'));
+        expect(wrapper.text()).not.toContain('Workspace agent chats are turned off');
+        chosen = true;
+        await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        if (local) await see(() => expect(openAgentThread).toHaveBeenCalledTimes(1));
+        else {
+            await see(() => expect(wrapper.find('[data-retry-chat]').exists()).toBe(true));
+            expect(openAgentThread).not.toHaveBeenCalled();
+        }
+    });
+
     it('says when a server is too old for agents', async () => {
         const { wrapper } = await open('#or3-mac=agents', async bridge => {
             bridge.servers.set('https://or3.example', { name: 'OR3', old: true });
             await bridge.server({ action: 'signIn' });
         });
         await see(() => expect(wrapper.text()).toContain('Update your OR3 server to use agents at or3.example.'));
+    });
+});
+
+describe('opening a chat while signed in', () => {
+    /** `answer` stands in for the app being asked to open a chat in the workspace. */
+    async function panel(answer: () => Promise<boolean>, statusKnown = true, workspaceAgents?: boolean) {
+        openAgentThread.mockClear();
+        const tries: string[] = [];
+        await mac({}, async bridge => {
+            await bridge.server({ action: 'signIn' });
+            const real = bridge.server.bind(bridge);
+            bridge.server = async request => {
+                if (!statusKnown && request?.action === 'status') throw new Error('no answer');
+                if (request?.action !== 'open' || !request.threadId) return { ...await real(request), workspaceAgents };
+                tries.push(request.threadId);
+                if (!await answer()) throw new Error('unavailable');
+                return real({ action: 'status' });
+            };
+        });
+        const wrapper = mountIn(DesktopAgentsPage, '#or3-mac=agents&server');
+        await wrapper.vm.$router.isReady();
+        await see(() => expect(row(wrapper, 'Codex')?.text()).toContain('Open chat'));
+        const open = () => row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        return { wrapper, tries, open };
+    }
+
+    it('explains disabled workspace chats before opening and waits for an explicit local choice', async () => {
+        const { wrapper, tries, open } = await panel(async () => false, true, false);
+        expect(wrapper.text()).toContain('Workspace agent chats are turned off');
+        expect(wrapper.find('[data-local-chat]').exists()).toBe(false);
+        await open();
+        await see(() => expect(wrapper.find('[data-local-chat]').exists()).toBe(true));
+        expect(tries).toEqual([]);
+        expect(wrapper.find('[data-retry-chat]').exists()).toBe(false);
+        expect(wrapper.vm.$route.path).toBe(SCREEN_PATH);
+        expect(openAgentThread).not.toHaveBeenCalled();
+        const threadId = unopenedThread.value;
+        await wrapper.get('[data-local-chat]').trigger('click');
+        await see(() => expect(openAgentThread).toHaveBeenCalledWith(threadId, true));
+        expect(wrapper.vm.$route.path).toBe('/');
+    });
+
+    it('leaves it to the workspace once the app has dealt with it', async () => {
+        const { wrapper, tries, open } = await panel(async () => true, true, true);
+        expect(wrapper.text()).not.toContain('Workspace agent chats are turned off');
+        await open();
+        await see(() => expect(tries).toHaveLength(1));
+        await flushPromises();
+        expect(wrapper.find('[data-retry-chat]').exists()).toBe(false);
+        expect(wrapper.vm.$route.path).toBe(SCREEN_PATH);
+        expect(openAgentThread).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('stays on the panel with another try, status known: %s', async statusKnown => {
+        let works = false;
+        const { wrapper, tries, open } = await panel(async () => works, statusKnown);
+        await open();
+        await see(() => expect(wrapper.find('[data-retry-chat]').exists()).toBe(true));
+        expect(wrapper.vm.$route.path).toBe(SCREEN_PATH);
+        works = true;
+        await wrapper.get('[data-retry-chat]').trigger('click');
+        await see(() => expect(wrapper.find('[data-retry-chat]').exists()).toBe(false));
+        expect(tries).toHaveLength(2);
+        expect(tries[0]).toBe(tries[1]);
+        expect(openAgentThread).not.toHaveBeenCalled();
+    });
+
+    it('never opens a notified chat among the local ones', async () => {
+        const { bridge } = await mac();
+        await bridge.server({ action: 'signIn' });
+        openAgentThread.mockClear();
+        const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:any(.*)*', component: { render: () => null } }] });
+        cleanups.push(registerDesktopApp(router));
+        await router.push('/chat#or3-mac=thread&threadId=abc');
+        expect(router.currentRoute.value.fullPath).toBe(SCREEN_PATH + '#or3-mac=agents&server');
+        expect(unopenedThread.value).toBe('abc');
+        expect(openAgentThread).not.toHaveBeenCalled();
+    });
+});
+
+describe('looking like the workspace', () => {
+    it('follows its look on the app’s own screens, and not in chats opened here', async () => {
+        finishSignIn();
+        const { bridge } = await mac();
+        const follow = vi.fn(async () => {});
+        const page = { component: { render: () => null } };
+        const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', ...page }, { path: '/chat', ...page }] });
+        const dispose = registerDesktopApp(router, undefined, { follow });
+        const last = () => (follow.mock.calls.at(-1) as unknown[] | undefined)?.[0];
+        await router.push('/');
+        bridge.setLook({ mode: 'dark', theme: 'blank' });
+        expect(last()).toEqual({ mode: 'dark', theme: 'blank' });
+        await router.push('/#or3-mac=agents&server');
+        bridge.setLook({ mode: 'light' });
+        expect(last()).toEqual({ mode: 'light' });
+        // The bridge is checked as well as the page behind it.
+        bridge.setLook({ mode: 'light', theme: 'x;}' } as never);
+        expect(last()).toBeNull();
+        bridge.setLook({ mode: 'dark' });
+        await router.push('/chat');
+        expect(last()).toBeNull();
+        await router.push(SCREEN_PATH);
+        expect(last()).toEqual({ mode: 'dark' });
+        dispose();
+        follow.mockClear();
+        bridge.setLook({ mode: 'light' });
+        expect(follow).not.toHaveBeenCalled();
     });
 });
 

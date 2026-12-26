@@ -33,7 +33,7 @@ export interface LinkedSupport {
     /** Other computers are found through the site's relay, so without one there is nothing to show. */
     needsRelay?: boolean;
     /** The page is inside the Mac app, on the computer itself. macOS asks for everything there. */
-    thisMac?: Pick<ThisMac, 'showAgents'>;
+    thisMac?: Pick<ThisMac, 'showAgents' | 'showBird' | 'showRename'>;
 }
 
 export interface LinkedState {

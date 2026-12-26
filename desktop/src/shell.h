@@ -32,6 +32,8 @@ typedef void (^PipeEvent)(NSString *data, NSString *ended);
 - (void)relay:(NSString *)url of:(NSString *)server;
 /// nil when the connector can't answer.
 - (void)devices:(void (^)(NSArray *))then;
+/// A live, authenticated pipe allowed to read this chat, or nil.
+- (void)chatPipe:(NSString *)threadId origin:(NSString *)origin then:(void (^)(NSNumber *))then;
 /// nil when the connector isn't there. `origin` is what the shell saw, never what a page said.
 - (NSNumber *)openPipe:(NSString *)origin event:(PipeEvent)event;
 - (BOOL)pipe:(NSNumber *)pipe send:(NSString *)data;
@@ -55,13 +57,20 @@ NSString *problemOf(NSError *error);
 void signInWithBrowser(NSString *origin, NSWindow *window, void (^then)(NSDictionary *, NSString *));
 void cancelSignIn(void);
 BOOL matches(id text, NSString *pattern);
-/// Connects OpenRouter through the normal browser. The page keeps the secret behind `challenge`, and `then` gets the
-/// code that goes with it, or nil and why not.
-void connectOpenRouter(NSString *challenge, NSString *state, NSWindow *window, void (^then)(NSString *, NSString *));
+/// Reject ambiguous authorization requests and replies.
+NSDictionary *queryOf(NSURL *url);
+/// The requesting site (nil for local chats) keeps the verifier. The returned block cancels only this visit.
+dispatch_block_t connectOpenRouter(NSString *challenge, NSString *state, NSString *clientID, NSString *site, NSWindow *window,
+                                   void (^then)(NSString *, NSString *));
 
 @protocol WorkspaceUI
 - (void)workspaceShowAgents;
+/// Opens one agent's `bird` picker or its name, to `rename` it.
+- (void)workspaceShow:(NSString *)part of:(NSString *)bindingID;
+/// {mode, theme}: names the page may choose from, already checked.
+- (void)workspaceLook:(NSDictionary *)look;
 - (void)workspaceSignIn;
+- (dispatch_block_t)workspaceOpenRouter:(NSDictionary *)query then:(void (^)(NSString *))then;
 - (void)workspaceFailed:(NSString *)problem;
 - (void)workspacePainted;
 @end
@@ -89,7 +98,9 @@ void connectOpenRouter(NSString *challenge, NSString *state, NSWindow *window, v
 - (void)reload;
 /// Posts a link offer as the signed-in person. NO means use the browser.
 - (void)offer:(NSString *)offer then:(void (^)(BOOL))then;
-/// Asks the page to open an agent chat. NO when it doesn't use the agents, or can't.
+@property(readonly) BOOL agents;
+/// YES means the workspace owns feedback, including refusal or interruption.
+/// Actively superseded requests also finish without a second notice.
 - (void)openThread:(NSString *)threadId then:(void (^)(BOOL))then;
 - (void)close;
 /// Deletes what this server kept in the app.

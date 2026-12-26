@@ -58,7 +58,15 @@ const local = computed(() => props.isResponsibleDevice ?? isHostClient());
 /** A linked device leaves the computer's own settings to the computer. */
 const linked = agentClientKind() === 'linked';
 /** Inside the Mac app the computer's own screens are one click away. */
-const showAgents = linked ? useLinkedDevice()?.showAgents : undefined;
+const mac = linked ? useLinkedDevice() : undefined;
+const showAgents = mac?.showAgents;
+function changeBird() {
+    if (!linked) return go('bird');
+    if (mac?.showBird && binding.value) {
+        mac.showBird(binding.value.id);
+        emit('close');
+    }
+}
 const onComputer = computed(() => `Do this on ${binding.value?.hostName.replace(/\.local$/, '')}`);
 const dashboardUrl = computed(() => local.value
     ? safeLocalDashboardUrl(binding.value?.capabilities.localDashboardUrl) : null);
@@ -81,6 +89,11 @@ const about = computed(() => binding.value
     : '');
 
 async function startRename() {
+    if (linked) {
+        if (binding.value) mac?.showRename?.(binding.value.id);
+        emit('close');
+        return;
+    }
     nextName.value = name.value;
     editingName.value = true;
     error.value = '';
@@ -191,7 +204,7 @@ async function disconnect() {
                 <div v-else class="agent-settings__identity">
                     <div class="agent-settings__line">
                         <h2 class="agent-settings__name">{{ name }}</h2>
-                        <UButton v-if="!linked" color="neutral" variant="ghost" size="xs" square aria-label="Rename agent" data-rename
+                        <UButton v-if="!linked || mac?.showRename" color="neutral" variant="ghost" size="xs" square aria-label="Rename agent" title="Rename agent" data-rename
                             :disabled="busy" @click="startRename">
                             <UIcon :name="iconRename" class="size-3.5" />
                         </UButton>
@@ -284,8 +297,8 @@ async function disconnect() {
                     <UIcon :name="iconRename" class="agent-settings__icon" aria-hidden="true" />
                     <span class="agent-settings__row-title">Rename chat</span>
                 </button>
-                <button v-if="!linked && session.state.birdIds?.length" ref="birdButton" type="button"
-                    class="agent-settings__row" data-change-bird @click="go('bird')">
+                <button v-if="linked ? mac?.showBird : session.state.birdIds?.length" ref="birdButton" type="button"
+                    class="agent-settings__row" data-change-bird @click="changeBird">
                     <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :bird="binding.bird" size="sm" />
                     <span class="agent-settings__row-title">Change bird</span>
                     <UIcon :name="iconNext" class="agent-settings__icon" aria-hidden="true" />

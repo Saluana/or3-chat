@@ -55,6 +55,8 @@ export interface RemoteHost {
     link: NonNullable<AgentApiOptions['link']>;
     /** Where the Mac app's shell connects its workspace window. */
     readonly window: ThisMacHost;
+    /** The shell may identify a chat only to a window that can already read it. */
+    chatPipe(origin: string, threadId: string): number | undefined;
     /** The OR3 server this Mac uses, which names its relay. A relay given at the start wins. */
     relay(url: string | undefined, server?: string): void;
     start(): Promise<void>;
@@ -69,6 +71,7 @@ export function createRemoteHost(options: RemoteHostOptions = {}): RemoteHost {
     const fixed = relayUrl !== undefined;
     return {
         window,
+        chatPipe: (origin, threadId) => remote?.chatPipe(origin, threadId),
         link: (context) => (remote = new Remote(options, context, window, relayUrl)),
         relay(url, server) {
             if (!fixed) relayUrl = readRelaySetting(url);
@@ -85,7 +88,10 @@ const isRefused = ({ status, body }: { status: number; body: unknown }, code: Li
 /** The time left moves by itself. Only a new state, or a new end, is news. */
 const news = (lock: LockState) => JSON.stringify(
     lock.state === 'unlocked' ? { ...lock, remainingMs: 0, until: Math.round(lock.until / 10_000) } : lock);
-interface Live { session: HostSession; pipe: MessagePipe; deviceId: string; readingKey: string; told: string }
+interface Live {
+    session: HostSession; pipe: MessagePipe; deviceId: string; readingKey: string; told: string;
+    chatPipe?(origin: string, bindingId: string): number | undefined;
+}
 
 class Remote implements LinkControl {
     #options: RemoteHostOptions;
@@ -260,7 +266,7 @@ class Remote implements LinkControl {
         }
         if (!this.#ready) return visitor.pipe.close();
         // Both end by themselves, so strangers in here still count as handshakes.
-        if (visitor.purpose === 'connect') return this.serve(visitor, provider, pipe.origin);
+        if (visitor.purpose === 'connect') return this.serve(visitor, provider, pipe);
         if (provider !== 'this-mac') return this.#linking.receive(visitor);
         await linkSite(visitor, pipe.origin, {
             store: this.#store, ownerId: this.#api.ownerId, mac: this.#mac, linked: () => {
@@ -271,7 +277,8 @@ class Remote implements LinkControl {
     }
 
     // One connection
-    private async serve({ pipe, peerKey, hash, signature }: Extract<Visitor, { purpose: 'connect' }>, provider: Route['provider'], site?: string) {
+    private async serve({ pipe, peerKey, hash, signature }: Extract<Visitor, { purpose: 'connect' }>, provider: Route['provider'], incoming: MessagePipe) {
+        const site = incoming.origin;
         const store = this.#store;
         const away = async (reason: ByeReason) => {
             await inTime(pipe.send(encodeFrame({ type: 'bye', reason }))).catch(() => {});
@@ -359,10 +366,27 @@ class Remote implements LinkControl {
         });
         clearTimeout(this.#gone.get(deviceId));
         const live: Live = { session, pipe, deviceId, readingKey, told: news(lock) };
+        if (provider === 'this-mac') live.chatPipe = (origin, bindingId) => {
+            if (origin !== site) return;
+            const access = caller.access();
+            if (!access?.agentIds.includes(bindingId) || (access.lockReading && !access.unlocked)) return;
+            return this.#window.idOf(incoming);
+        };
         const untrack = this.#authority.trackSession({ deviceId, generation, hostGeneration, close: (reason) => session.bye(reason) });
         this.#live.add(live);
         store.touchLinkedDevice(deviceId);
         this.changed('devices');
+    }
+    chatPipe(origin: string, threadId: string) {
+        if (!this.#ready) return;
+        try {
+            const thread = this.#store.getThread(this.#api.ownerId, threadId);
+            if (thread.workspaceId !== this.#api.workspaceId) return;
+            for (const live of this.#live) {
+                const id = live.chatPipe?.(origin, thread.bindingId);
+                if (id !== undefined) return id;
+            }
+        } catch { /* A deleted chat or unavailable store can't be shared. */ }
     }
     /** Signing out or closing the window locks it. */
     private windowLeft(deviceId: string) {

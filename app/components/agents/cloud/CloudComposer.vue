@@ -1,6 +1,9 @@
 <script setup lang="ts">
-/** The message box of a cloud chat. It only ever holds the draft: plain text, one message at a time. */
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+/** The message box of a cloud chat. It only ever holds the draft: text and files for one message at a time. */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { clipboardDraft } from '~/components/chat/chat-input/attachment-preview';
+import { accept, prepareFile } from '~/composables/agents/cloud/attachments';
+import { attachments, MAX_FILES, type CloudAttachment } from '~~/shared/mcp/attachments';
 import ChatComposerLayout from '~/components/chat/ChatComposerLayout.vue';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import { useChatInputTheme } from '~/composables/chat/useChatInputTheme';
@@ -20,10 +23,59 @@ const text = defineModel<string>({ required: true });
 /** `send` also when it isn't ready, so the pane can say why. */
 const emit = defineEmits<{ send: [] }>();
 
-const { sendButtonProps, mainContainerProps, editorProps } = useChatInputTheme(useIcon('ui.close'));
-const icons = { send: useIcon('chat.send'), busy: useIcon('ui.loading') };
+const { attachButtonProps, attachmentRemoveBtnProps, sendButtonProps, mainContainerProps, editorProps } = useChatInputTheme(useIcon('ui.close'));
+const icons = { attach: useIcon('chat.attach'), file: useIcon('external-agent.file.text'), send: useIcon('chat.send'), busy: useIcon('ui.loading') };
 const field = ref<HTMLTextAreaElement>();
-const canSend = computed(() => props.ready && !props.sending && !!text.value.trim());
+const files = defineModel<CloudAttachment[]>('files', { default: () => [] });
+const picker = ref<HTMLInputElement>();
+const preparing = ref(false);
+const drag = ref(false);
+const error = ref('');
+const controller = new AbortController();
+onBeforeUnmount(() => controller.abort());
+const hasMessage = computed(() => !preparing.value && (!!text.value.trim() || !!files.value.length));
+const canSend = computed(() => props.ready && !props.sending && hasMessage.value);
+
+async function add(selected: File[]) {
+    if (!selected.length || preparing.value || props.sending) return;
+    error.value = '';
+    if (selected.length + files.value.length > MAX_FILES) {
+        error.value = `Choose up to ${MAX_FILES} files per message.`;
+        return;
+    }
+    preparing.value = true;
+    try {
+        const batch = [...files.value];
+        for (const file of selected) batch.push(await prepareFile(file, controller.signal));
+        if (controller.signal.aborted) return;
+        if (!attachments.safeParse(batch).success) {
+            error.value = 'Send fewer files at once. Each message can include 512 KB of images and 32 KB of text.';
+            return;
+        }
+        files.value = batch;
+    } catch (cause) {
+        error.value = cause instanceof Error && cause.name === 'Error' ? cause.message : 'Couldn’t read this file. Try another one.';
+    } finally {
+        preparing.value = false;
+    }
+}
+function choose() {
+    if (!picker.value) return;
+    void add(Array.from(picker.value.files ?? []));
+    picker.value.value = '';
+}
+function paste(event: ClipboardEvent) {
+    const selected = clipboardDraft(event, Infinity).items.flatMap(item => item.file ? [item.file] : []);
+    if (!selected.length) return;
+    event.preventDefault();
+    void add(selected);
+}
+function drop(event: DragEvent) {
+    drag.value = false;
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    void add(Array.from(event.dataTransfer.files));
+}
 
 /** As tall as its text. Its container scrolls. */
 async function fit() {
@@ -41,20 +93,35 @@ function onKeydown(event: KeyboardEvent) {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 || isMobile.value ||
         policyString('workspaceDefaults.composer.desktopEnterBehavior', 'send') === 'newline') return;
     event.preventDefault();
-    if (text.value.trim()) emit('send');
+    if (hasMessage.value) emit('send');
 }
 defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
 </script>
 
 <template>
-    <ChatComposerShell size="sm" :class="['cloud-composer chat-input-main--agent chat-input-main--multiline', boxClass, mainContainerProps?.class]"
+    <ChatComposerShell size="sm" :class="['cloud-composer chat-input-main--agent chat-input-main--multiline', boxClass, mainContainerProps?.class,
+        { 'chat-input-main--has-attachments': files.length, 'ring-2 ring-primary': drag }]"
         :data-theme-target="mainContainerProps?.['data-theme-target']" :data-theme-matches="mainContainerProps?.['data-theme-matches']"
-        @click="field?.focus({ preventScroll: true })">
+        @dragover.prevent="drag = !!$event.dataTransfer?.types.includes('Files')" @dragleave="drag = false" @drop.stop="drop"
+        @paste="paste" @click="field?.focus({ preventScroll: true })">
         <ChatComposerLayout>
+            <template #notices>
+                <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
+                <p v-if="preparing" role="status" class="text-sm text-muted">Preparing attachments…</p>
+            </template>
             <template #editor>
                 <div class="chat-input-editor-container w-full overflow-y-auto" :class="editorProps?.class">
                     <textarea ref="field" v-model="text" rows="1" class="cloud-composer__text chat-input-editor" aria-label="Message input"
                         :placeholder="`Message ${name}`" @keydown="onKeydown" @click.stop />
+                </div>
+            </template>
+            <template #tools>
+                <div class="chat-input-attachment-btn relative shrink-0">
+                    <input ref="picker" type="file" hidden multiple :accept="accept" @click.stop @change="choose" />
+                    <UButton v-bind="attachButtonProps" type="button" aria-label="Add attachments" :disabled="preparing || sending"
+                        @click.stop="picker?.click()">
+                        <UIcon :name="icons.attach.value" class="size-4" />
+                    </UButton>
                 </div>
             </template>
             <template #send>
@@ -64,6 +131,19 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
                 </UButton>
             </template>
         </ChatComposerLayout>
+        <div v-if="files.length" class="chat-input-attachments relative mx-3.5 mb-3.5 grid gap-3">
+            <div v-for="(file, index) in files" :key="index" :title="file.name"
+                class="chat-input-attachment-image-container relative group aspect-square rounded-lg bg-elevated">
+                <img v-if="file.mimeType.startsWith('image/')" :src="'data:' + file.mimeType + ';base64,' + file.data"
+                    :alt="file.name" class="chat-input-attachment-image size-full rounded-lg object-cover" />
+                <div v-else class="flex h-full flex-col items-center justify-end gap-1 p-2">
+                    <UIcon :name="icons.file.value" class="size-5" />
+                    <span class="w-full truncate text-xs">{{ file.name }}</span>
+                </div>
+                <UButton v-bind="attachmentRemoveBtnProps" :aria-label="'Remove ' + file.name" :disabled="preparing"
+                    @click.stop="files = files.filter((_, i) => i !== index); error = ''" />
+            </div>
+        </div>
     </ChatComposerShell>
 </template>
 

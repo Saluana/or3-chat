@@ -1,18 +1,26 @@
 import { createHash } from 'node:crypto';
-import { onBeforeUnmount } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const revision = ref(0);
 const mocks = vi.hoisted(() => ({
+    owner: 'account-a', provider: 'basic-auth', sessionRefresh: vi.fn(),
+    cloud: false, connected: { value: false }, refresh: vi.fn(), replace: vi.fn(),
     toast: vi.fn(), exchange: vi.fn(), persist: vi.fn(), query: {} as Record<string, string>,
 }));
 vi.mock('#imports', () => ({
-    useRuntimeConfig: () => ({ public: { ssrAuthEnabled: false } }),
+    useRuntimeConfig: () => ({ public: { ssrAuthEnabled: mocks.cloud } }),
     useToast: () => ({ add: mocks.toast }),
 }));
-vi.mock('~/composables/auth/useSessionContext', () => ({ useSessionContext: vi.fn() }));
+vi.mock('~/composables/auth/useSessionContext', () => ({
+    useSessionContext: vi.fn(),
+    getCachedSessionContext: () => mocks.owner ? { authenticated: true, provider: mocks.provider, user: { id: mocks.owner } } : null,
+    refreshCachedSessionContext: mocks.sessionRefresh,
+}));
 vi.mock('~/core/auth/useUserApiKey', () => ({
-    persistUserApiKey: mocks.persist, refreshOpenRouterConnection: vi.fn(), disconnectOpenRouterConnection: vi.fn(),
+    useUserApiKey: () => ({ connected: mocks.connected, statusRevision: revision }),
+    persistUserApiKey: mocks.persist, refreshOpenRouterConnection: mocks.refresh, disconnectOpenRouterConnection: vi.fn(),
 }));
 vi.mock('~/core/auth/openrouter-auth', () => ({ exchangeOpenRouterCode: mocks.exchange }));
 
@@ -46,20 +54,138 @@ beforeEach(async () => {
     sessionStorage.clear(); localStorage.clear();
     vi.useFakeTimers();
     mocks.query = {};
+    mocks.owner = 'account-a';
+    mocks.provider = 'basic-auth';
+    mocks.sessionRefresh.mockReset().mockResolvedValue(undefined);
+    mocks.cloud = false;
+    mocks.connected.value = false;
+    mocks.refresh.mockReset().mockResolvedValue(undefined);
+    mocks.replace.mockReset().mockResolvedValue(undefined);
     mocks.persist.mockReset().mockResolvedValue(undefined);
     mocks.exchange.mockReset().mockResolvedValue({ ok: true, status: 200, userKey: 'sk-or-fixture-key-only' });
     mocks.toast.mockClear();
     vi.stubGlobal('defineNuxtPlugin', (plugin: unknown) => plugin);
     vi.stubGlobal('onBeforeUnmount', onBeforeUnmount);
     vi.stubGlobal('useIcon', (name: string) => name);
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: false } }));
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: mocks.cloud } }));
     vi.stubGlobal('useRoute', () => ({ query: mocks.query }));
-    vi.stubGlobal('useRouter', () => ({ replace: vi.fn().mockResolvedValue(undefined) }));
+    vi.stubGlobal('useRouter', () => ({ replace: mocks.replace }));
     capture = (await import('~/plugins/openrouter-capture.client')).default;
 });
 afterEach(() => {
     wrappers.splice(0).forEach(wrapper => wrapper.unmount());
     vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();
+});
+
+describe('signed-in OpenRouter callback', () => {
+    beforeEach(() => {
+        mocks.cloud = true;
+        mocks.connected.value = true;
+        mocks.query = { connection: 'connected' };
+    });
+
+    it('returns directly to chat after checking the account connection', async () => {
+        const wrapper = await showCallback();
+        expect(mocks.refresh).toHaveBeenCalledOnce();
+        expect(mocks.replace).toHaveBeenCalledWith('/');
+        expect(wrapper.text()).toContain('Login complete');
+        expect(mocks.exchange).not.toHaveBeenCalled();
+    });
+
+    it('refreshes an uninitialized OR3 session before checking status', async () => {
+        mocks.owner = '';
+        mocks.sessionRefresh.mockImplementationOnce(async () => { mocks.owner = 'account-a'; });
+        await showCallback();
+        expect(mocks.sessionRefresh).toHaveBeenCalledOnce();
+        expect(mocks.refresh).toHaveBeenCalledOnce();
+        expect(mocks.replace).toHaveBeenCalledWith('/');
+    });
+
+    it('explains how to recover a signed-out session and revalidates on a manual check', async () => {
+        mocks.owner = '';
+        const wrapper = await showCallback();
+        expect(wrapper.text()).toContain('sign in with the same OR3 account');
+        expect(mocks.refresh).not.toHaveBeenCalled();
+        expect(mocks.replace).not.toHaveBeenCalled();
+        mocks.sessionRefresh.mockImplementationOnce(async () => { mocks.owner = 'account-a'; });
+        await wrapper.findAll('button').find(button => button.text() === 'Check again')!.trigger('click');
+        await flushPromises();
+        expect(mocks.sessionRefresh).toHaveBeenCalledTimes(2);
+        expect(mocks.replace).toHaveBeenCalledWith('/');
+    });
+
+    it('waits for a fresh successful status after a failed check even if already connected', async () => {
+        mocks.refresh.mockRejectedValueOnce(new Error('offline'));
+        const wrapper = await showCallback();
+        expect(mocks.replace).not.toHaveBeenCalled();
+        revision.value++;
+        await flushPromises();
+        expect(mocks.replace).toHaveBeenCalledWith('/');
+        expect(wrapper.text()).toContain('Login complete');
+    });
+
+    it.each(['owner', 'provider'] as const)('rejects a later status or retry from a different %s', async field => {
+        mocks.refresh.mockRejectedValueOnce(new Error('offline'));
+        const wrapper = await showCallback();
+        mocks[field] = 'different';
+        revision.value++;
+        await flushPromises();
+        await wrapper.findAll('button').find(button => button.text() === 'Check again')!.trigger('click');
+        await flushPromises();
+        expect(mocks.sessionRefresh).toHaveBeenCalledOnce();
+        expect(mocks.refresh).toHaveBeenCalledOnce();
+        expect(mocks.replace).not.toHaveBeenCalled();
+        expect(wrapper.text()).toContain('sign in with the same OR3 account');
+    });
+
+    it.each(['failed', 'incomplete', 'unknown', 'missing'])('does not use an existing key to confirm a %s outcome', async outcome => {
+        mocks.query = outcome === 'missing' ? {} : { connection: outcome };
+        const wrapper = await showCallback();
+        revision.value++;
+        await flushPromises();
+        expect(mocks.refresh).not.toHaveBeenCalled();
+        expect(mocks.replace).not.toHaveBeenCalled();
+        if (outcome === 'failed') expect(wrapper.text()).toContain('could not be saved');
+        else if (outcome === 'incomplete') expect(wrapper.text()).toContain('No key was saved');
+        else {
+            expect(wrapper.text()).toContain('could not be verified');
+            expect(wrapper.text()).not.toContain('Try again');
+        }
+    });
+
+    it.each(['offline', 'disconnected'])('rechecks status without another login when %s', async reason => {
+        if (reason === 'offline') mocks.refresh.mockRejectedValueOnce(new Error('offline'));
+        else mocks.connected.value = false;
+        const wrapper = await showCallback();
+        expect(mocks.replace).not.toHaveBeenCalled();
+        expect(wrapper.text()).not.toContain('could not be saved');
+        expect(wrapper.text()).not.toContain('Try again');
+        mocks.connected.value = true;
+        await wrapper.findAll('button').find(button => button.text() === 'Check again')!.trigger('click');
+        await flushPromises();
+        expect(mocks.refresh).toHaveBeenCalledTimes(2);
+        expect(mocks.replace).toHaveBeenCalledWith('/');
+        expect(mocks.exchange).not.toHaveBeenCalled();
+    });
+
+    it('falls back to document navigation if the router throws after confirmation', async () => {
+        mocks.replace.mockRejectedValueOnce(new Error('router unavailable'));
+        const replace = vi.fn();
+        vi.stubGlobal('window', { location: { replace } });
+        const wrapper = await showCallback();
+        expect(replace).toHaveBeenCalledWith('/');
+        expect(wrapper.text()).toContain('Login complete');
+        expect(wrapper.text()).not.toContain('could not be saved');
+    });
+
+    it('keeps Continue available if navigation is stopped after confirmation', async () => {
+        mocks.replace.mockResolvedValueOnce(new Error('navigation aborted'));
+        const wrapper = await showCallback();
+        expect(wrapper.text()).toContain('Login complete');
+        await wrapper.findAll('button').find(button => button.text() === 'Continue')!.trigger('click');
+        expect(mocks.replace).toHaveBeenCalledTimes(2);
+        expect(mocks.refresh).toHaveBeenCalledOnce();
+    });
 });
 
 describe('OpenRouter callback attempt ownership', () => {

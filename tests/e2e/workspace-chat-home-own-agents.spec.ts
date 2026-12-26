@@ -10,7 +10,7 @@ test.skip(process.env.OR3_WORKSPACE_CHAT_HOME_E2E !== 'true', 'Use the disposabl
 test.describe.configure({ timeout: 150_000 });
 test.use({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
 
-type StandIns = { or3StandIns: { host: { agents: { bindings: { status: string }[]; reset(): void } } } };
+type StandIns = { or3StandIns: { host: { agents: { bindings: { status: string }[]; connect(key: string): void; reset(): void } } } };
 const agentsBlock = { kind: 'widget', pluginId: 'or3-agents', widgetId: 'agents' };
 /** Everything about the pretend agents and their computer that belongs to one person. */
 const personal = /codex|hermes|office mac|binding-|spinach|plan the garden/i;
@@ -60,11 +60,11 @@ async function saved(page: Page) {
     const { session } = await (await page.request.get('/api/auth/session')).json();
     return (await page.request.get('/api/workspaces/home?workspaceId=' + session.workspace.id)).json();
 }
-async function publish(page: Page, origin: string) {
+async function publish(page: Page, origin: string, startScreen = layout) {
     const { session } = await (await page.request.get('/api/auth/session')).json();
     const response = await page.request.post('/api/workspaces/home', {
         headers: { origin, 'x-or3-cloud-intent': 'mutation' },
-        data: { workspaceId: session.workspace.id, revision: (await saved(page)).revision, layout },
+        data: { workspaceId: session.workspace.id, revision: (await saved(page)).revision, layout: startScreen },
     });
     expect(response.ok(), await response.text()).toBe(true);
     return session.workspace.id as string;
@@ -110,9 +110,17 @@ test('an owner adds Agents to Home, sharing only that it is there', async ({ pag
     // Turning Agents on is enough. Nothing has to be opened again.
     await press(page, 'Turn on Agents');
     await choice.click();
-    await expect(widget(page)).toContainText('Everyone sees only their own agents.');
-    await expect(widget(page).getByRole('button')).toHaveCount(0);
+    const list = editor.locator('.home-agents[data-view="agents"]');
+    await expect(list.locator('.agent-identity__name')).toHaveText(['Codex', 'Hermes']);
+    await expect(list.locator('button, .harness-badge, .agent-identity__preview, [data-agent]')).toHaveCount(0);
+    await expect(list).not.toContainText('Peas, spinach');
     await shot(page, info, '01-editor');
+    await editor.getByRole('button', { name: 'Preview', exact: true }).click();
+    const sample = editor.locator('.home-agents[data-view="sample"]');
+    await expect(sample.locator('.agent-identity__name')).toHaveText(['Codex', 'Hermes', 'OpenClaw']);
+    await expect(sample.locator('button, .harness-badge')).toHaveCount(0);
+    await editor.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(list.locator('.agent-identity__name')).toHaveText(['Codex', 'Hermes']);
     await editor.getByRole('button', { name: 'Publish', exact: true }).click();
     await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish', exact: true }).click();
     await expect(editor).toHaveCount(0);
@@ -131,6 +139,72 @@ test('an owner adds Agents to Home, sharing only that it is there', async ({ pag
     await expect(page.locator('.agent-chat, [data-agent-chat]').or(page.getByText('Wait until May for tomatoes', { exact: false })).first()).toBeVisible();
     await expect(page.getByRole('tab', { name: /Plan the garden/ }).or(page.getByText('Plan the garden')).first()).toBeVisible();
     await shot(page, info, '03-latest-chat');
+});
+
+test('three agents fit a short row or a compact inset list in Customize and on Home', async ({ page }, info) => {
+    const origin = originOf(info);
+    await registerAccount(page.request, origin);
+    await publish(page, origin, {
+        ...layout,
+        grid: layout.grid.map(tile => tile.id === 'agents' ? { ...tile, fixed: true, h: 2 } : tile),
+    });
+    await openWithoutAgents(page);
+    await page.evaluate(() => { (window as unknown as StandIns).or3StandIns.host.agents.connect('openclaw'); });
+    await press(page, 'Turn on Agents');
+
+    // The editor's personal list is inert. Scope it separately from the Home behind it.
+    const editor = page.getByRole('region', { name: 'Customize start screen', exact: true });
+    const check = async (editing: boolean, lines: number) => {
+        const list = editing ? editor.locator('.home-agents[data-view="agents"]') : widget(page);
+        await expect(list.locator('.agent-avatar')).toHaveCount(3);
+        await expect(list.locator('.harness-badge')).toHaveCount(0);
+        await expect.poll(() => list.evaluate(section => {
+            const tile = section.closest('.home-grid-tile')!;
+            const card = section.closest('.workspace-chat-home-widget')!;
+            const scroll = tile.querySelector('.tile-scroll')!;
+            const birds = Array.from(section.querySelectorAll('.agent-avatar'), bird => bird.getBoundingClientRect());
+            const rows = Array.from(section.querySelectorAll<HTMLElement>('.home-agents__row'));
+            const first = rows[0]!.getBoundingClientRect();
+            const last = rows.at(-1)!.getBoundingClientRect();
+            const box = tile.getBoundingClientRect();
+            return {
+                inset: first.left - box.left >= 9 && box.right - last.right >= 9
+                    && (section.clientHeight < 48 || (first.top - box.top >= 5 && box.bottom - last.bottom >= 5)),
+                compact: rows.every(row => row.offsetHeight >= 40 && row.offsetHeight <= 60),
+                lines: new Set(birds.map(bird => Math.round(bird.top))).size,
+                columns: new Set(birds.map(bird => Math.round(bird.left))).size,
+                centered: Math.abs(birds[0]!.top + birds.at(-1)!.bottom - box.top - box.bottom) < 3,
+                fills: Math.abs(card.getBoundingClientRect().height - box.height) < 1,
+                fits: [scroll, card, section].every(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth),
+            };
+        })).toEqual({ inset: true, compact: true, lines, columns: lines === 1 ? 3 : 1, centered: true, fills: true, fits: true });
+    };
+    await check(false, 1);
+    const firstAgent = widget(page).locator('button[data-agent]').first();
+    await expect(firstAgent).not.toHaveAttribute('title');
+    await firstAgent.hover();
+    await shot(page, info, '01-short');
+    await page.getByRole('button', { name: 'Customize start screen', exact: true }).click();
+    const tile = editor.locator('.home-grid-tile[data-block="agents"]');
+    await check(true, 1);
+    await tile.locator('.tile-hit').click();
+    const bottom = tile.locator('[data-edge="bottom"]');
+    await bottom.press('ArrowUp');
+    await check(true, 1);
+    await bottom.press('ArrowDown');
+    await bottom.press('ArrowDown');
+    await check(true, 3);
+    // More space should never stretch a button into a full third of the card.
+    await bottom.press('ArrowDown');
+    await bottom.press('ArrowDown');
+    await check(true, 3);
+    await shot(page, info, '02-tall-editor');
+    await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await check(false, 3);
+    await firstAgent.hover();
+    await shot(page, info, '03-tall');
 });
 
 test('turning Agents off closes its place on an open Home', async ({ page }, info) => {

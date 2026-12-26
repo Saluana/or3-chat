@@ -29,13 +29,18 @@ Once you are signed in, the window shows your workspace, straight from the serve
 
 **View** in the menu bar switches between your server and **Agents on this Mac**, and **Reload** loads the page again.
 
-If your server can't be reached, the app says so. Choose **Open agents on this Mac** there to keep using your agents and their chats on this Mac.
+If your server can't be reached, the app says so. Choose **Open agents on this Mac** there to keep using your agents and their chats on this Mac. That is your choice to make. While you are signed in, the app doesn't move you to its own chats by itself.
 
 ## Chat without an account
 
-Your chats stay in the app on this Mac and are not synced. Signing in doesn't move them to your account. To see them again while you are signed in, press **⌘,** and choose **Chats without an account**.
+**Use without an account** is separate from your signed-in workspace. Your chats there stay in the app on this Mac and are not synced. Signing in doesn't move them to your account. To see them again while you are signed in, press **⌘,** and choose **Chats without an account**.
 
-To use OpenRouter's models, choose **Connect with OpenRouter**. If macOS asks whether OR3 may use `openrouter.ai` to sign in, choose **Continue**. Your normal browser opens. Agree there, and the app comes back to the front with the key saved. If you closed the browser page, choose **Open the browser again** or **Cancel**. You can also choose **Use an existing API key**.
+## Connect OpenRouter
+
+This works the same way to start with, whether you are signed in or not. Choose **Connect with OpenRouter**. If macOS asks whether OR3 may use `openrouter.ai` to sign in, choose **Continue**. Your normal browser opens. Agree there, and the app comes back to the front and finishes connecting. You don't need to sign in to OR3 again.
+
+- **Signed in:** the app returns to the workspace where you started. Your OR3 server finishes the connection and stores the key for your account, as it does on the web. If you left the browser open or got stuck, choose **Cancel OpenRouter sign-in** in the Mac app, then **Try again**.
+- **Without an account:** the key is saved in the app on this Mac. If you closed the browser page, choose **Open the browser again** or **Cancel**. You can also choose **Use an existing API key**.
 
 ## Use your own server
 
@@ -57,17 +62,35 @@ Agents live behind **Agents** in the sidebar. Beside **Home** at the top are two
 - **+ Agent** adds an agent.
 - The settings icon opens the agents page, with the agents on this Mac. **Your devices**, where you [link another device](/documentation/guides/experimental-linked-devices), is below them when your server has a relay.
 
-Without an account, that page is in the dashboard, over your chats. Signed in, it opens over your chats too. Close it, press Esc or click beside it to go back. **Agents on this Mac** in the **View** menu (**⌘2**) and in the menu bar item open it too. While using agents inside your server's pages is off, **Agents** in the sidebar opens it. See [What stays on the Mac](#what-stays-on-the-mac).
+Without an account, that page is in the dashboard, over your chats. Signed in, it opens over your chats too. It uses the same dark or light mode and theme as the workspace behind it. Close it, press Esc or click beside it to go back. **Agents on this Mac** in the **View** menu (**⌘2**) and in the menu bar item open it too. While using agents inside your server's pages is off, which is the default, **Agents** in the sidebar opens it. With it on, see [Chat in your workspace](#chat-in-your-workspace).
 
-The page has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row.
+The page has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row. A badge at the bottom right of the larger picture identifies the program. If you rename OpenClaw to **strawbz**, the line below says **OpenClaw · Connected** while it’s online. With the default name it just says **Connected**.
 
-- **Connect** links the agent and opens a chat with it. Later, **Open chat** goes back to it.
+- **Connect** links the agent and opens a chat with it. Later, **Open chat** goes back to it. Signed in, see [where the chat opens](#chat-in-your-workspace).
 - **Sign in** opens the agent's own sign-in, or shows a command to run. OR3 never sees your password.
 - **Set up** shows steps to do yourself.
 
 If a row says **3 agents**, **Connect** opens a list. Untick any you don’t want, then choose **Add 3 agents**. Agents you make later are not added for you. A line such as **2 more in OpenClaw** offers them, with **Add** beside it.
 
-An agent keeps its own account and the same access to files, commands and the network that it already has. Select the arrow on a row to see them before you connect. For a connected agent, **Disconnect** is there too.
+An agent keeps its own account and the same access to files, commands and the network that it already has. Select the arrow on a row to see them before you connect. For a connected agent, the row also offers **Rename agent**, **Change bird** and **Disconnect**.
+
+To rename an agent, select the arrow on its row, choose **Rename agent**, type a name and choose **Save**. The new name is used in all of its chats and on your linked devices. The chats keep their own titles. In your workspace, you can also select the pencil at the top of the agent’s chat settings. When you’re signed in, it opens the name here, and the app brings you back when you’re done.
+
+You can also choose **Change bird** in chat settings while signed in. Pick a preset, choose **Hatch** to preview a new bird, or select **Default** to restore the original. [How hatching works](/documentation/guides/experimental-agent-chat#change-an-agents-bird).
+
+## Chat in your workspace
+
+This part is still in development. It is off unless the development setting `workspaceAgents` is turned on, as in a test build set up for it. The file `desktop/README.md` in the source folder says how.
+
+With it on and signed in:
+
+1. Choose **Agents** in the sidebar. Before anything is linked, the Mac app shows the agents it found on this Mac, on its own screen that your server can't read. If your server also offers hosted agents, you can choose the Mac's agents there.
+2. Connect an agent, then choose **Open chat**. The first time, macOS asks whether your server may use the agents on this Mac. It names the server's address.
+3. The chat opens in the workspace you were in. With workspace tabs on, your document and other tabs stay open. Opening the same chat again goes back to its tab.
+
+Saying yes covers **all connected agents** on this Mac, not only the one you opened. The pages from that server, including their plugins, can then read your chats with those agents and send to them while unlocked. Approvals are still asked by the Mac app, never by the web page. Only say yes to a server you trust.
+
+When the setting is off, the Agents panel tells you before you choose a chat. After **Open chat**, choose **Open chat without an account** to use the Mac app outside your workspace. If you decline workspace access or a connection fails, OR3 never switches to local chats automatically.
 
 ## Install an agent
 
@@ -102,7 +125,7 @@ At the top is the server you use, with **Switch server** and **Remove**. Without
 ## What stays on the Mac
 
 - Agent chats are kept in `~/.or3/agent-connector`. They are not synced to an OR3 account or server, also when you are signed in.
-- The window that shows your server's pages can't read your agent chats. Using agents inside those pages is built, but stays off until somebody outside the project has reviewed it.
+- By default, the window that shows your server's pages can't read your agent chats. Using agents inside those pages stays off until somebody outside the project has reviewed it. A test build or development setting can turn it on, and then it still asks you first. See [Chat in your workspace](#chat-in-your-workspace).
 - The chats are encrypted on disk. Anyone who can use your Mac account can still read them.
 - What you send goes to the agent, and from there to the model provider the agent uses. Their terms and costs apply.
 - Devices you link can read your agent chats over an encrypted connection. See [what linked devices protect](/documentation/guides/experimental-linked-devices-privacy).

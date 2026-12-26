@@ -178,8 +178,8 @@ const linked = computed(() => {
                     <div v-if="confirmingRemove === device.deviceId" class="devices__confirm">
                         <p>Remove {{ device.name }}? It stops right away. What it already saw can’t be taken back.</p>
                         <div class="devices__actions">
-                            <UButton color="error" variant="soft" data-confirm-remove @click="removeDevice(device)">Remove</UButton>
-                            <UButton color="neutral" variant="ghost" data-keep-device
+                            <UButton size="sm" color="error" variant="soft" data-confirm-remove @click="removeDevice(device)">Remove</UButton>
+                            <UButton size="sm" color="neutral" variant="ghost" data-keep-device
                                     @click="keepDevice(device.deviceId)">Keep</UButton>
                         </div>
                     </div>
@@ -192,7 +192,7 @@ const linked = computed(() => {
                                     {{ lastUsed(device) }}{{ device.approvals ? ' · Can approve' : '' }}
                                 </p>
                             </div>
-                            <UButton color="neutral" variant="ghost" size="sm" square data-access
+                            <UButton color="neutral" variant="ghost" size="sm" square class="max-md:px-0!" data-access
                                 :aria-label="`Access for ${device.name}`" title="Access"
                                 :aria-expanded="openDevice === device.deviceId"
                                 :aria-controls="openDevice === device.deviceId ? `${ids}-${device.deviceId}` : undefined"
@@ -202,7 +202,7 @@ const linked = computed(() => {
                             </UButton>
                         </div>
                         <div v-if="device.blocked" class="devices__actions">
-                            <UButton color="primary" variant="soft" data-allow-again :loading="busy === device.deviceId"
+                            <UButton size="sm" color="primary" variant="soft" data-allow-again :loading="busy === device.deviceId"
                                 @click="run(device.deviceId, () => allowAgain(device.deviceId))">Allow again</UButton>
                         </div>
                         <div v-if="openDevice === device.deviceId" :id="`${ids}-${device.deviceId}`" class="devices__access">
@@ -233,7 +233,7 @@ const linked = computed(() => {
                                     {{ agent.name }}
                                 </label>
                             </fieldset>
-                            <UButton color="error" variant="ghost" class="-ms-2.5 self-start" :data-remove="device.deviceId" :disabled="busy === device.deviceId"
+                            <UButton size="sm" color="error" variant="ghost" class="-ms-3 self-start" :data-remove="device.deviceId" :disabled="busy === device.deviceId"
                                 :aria-label="`Remove ${device.name}`" @click="askRemove(device.deviceId)">Remove</UButton>
                         </div>
                     </template>
@@ -251,9 +251,9 @@ const linked = computed(() => {
                         <li>Come back here to compare the code.</li>
                     </ol>
                     <div class="devices__actions">
-                        <UButton v-if="inBrowser" color="neutral" variant="soft" data-open-page
+                        <UButton v-if="inBrowser" size="sm" color="neutral" variant="soft" data-open-page
                             @click="openLinkPage(link.offer)">{{ bridge ? 'Open it again' : 'Open linking page' }}</UButton>
-                        <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
+                        <UButton size="sm" color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
                             @click="cancelLinking">Cancel</UButton>
                     </div>
                 </template>
@@ -265,7 +265,7 @@ const linked = computed(() => {
                         If your other device shows the same code, choose Allow in the box on {{ here }}.
                     </p>
                     <div class="devices__actions">
-                        <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
+                        <UButton size="sm" color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
                             @click="cancelLinking">Cancel</UButton>
                     </div>
                 </div>
@@ -274,7 +274,7 @@ const linked = computed(() => {
                     <p v-if="linked" class="devices__success">{{ linked }} is linked.</p>
                     <p v-else-if="ended" class="devices__muted">{{ ended }}</p>
                     <div class="devices__actions">
-                        <UButton color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
+                        <UButton size="sm" color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
                             :loading="busy === 'start'" :disabled="busy !== '' || session.state.status !== 'ready'"
                             @click="startLinking">{{ retryLabel }}</UButton>
                     </div>
@@ -297,11 +297,11 @@ const linked = computed(() => {
                 <div v-if="confirmingStop" class="devices__confirm">
                     <p>Stop all access? Every linked device stops right away. To use one again, you have to link it again.</p>
                     <div class="devices__actions">
-                        <UButton color="error" variant="soft" data-confirm-stop @click="stopEverything">Stop all access</UButton>
-                        <UButton color="neutral" variant="ghost" data-keep-all @click="askStop(false)">Keep</UButton>
+                        <UButton size="sm" color="error" variant="soft" data-confirm-stop @click="stopEverything">Stop all access</UButton>
+                        <UButton size="sm" color="neutral" variant="ghost" data-keep-all @click="askStop(false)">Keep</UButton>
                     </div>
                 </div>
-                <UButton v-else color="error" variant="ghost" class="-ms-2.5" data-stop-all :disabled="busy !== ''"
+                <UButton v-else size="sm" color="error" variant="ghost" class="-ms-3" data-stop-all :disabled="busy !== ''"
                     @click="askStop(true)">Stop all access</UButton>
             </div>
         </template>

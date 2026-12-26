@@ -141,7 +141,10 @@ test(
             () => {
                 stopped = true;
             },
-            { power: (state) => power.push(state) },
+            {
+                power: (state) => power.push(state),
+                chatPipe: (origin, thread) => origin === 'https://chat.example.com' && thread === 'chat' ? 15 : undefined,
+            },
         );
         try {
             assert.equal(lstatSync('desktop.sock').mode & 0o777, 0o600);
@@ -182,6 +185,10 @@ test(
             }
             assert.equal((await request('window', 'GET', '/api/prompts')).status, 403);
             assert.equal((await request('window', 'GET', '/api/desktop/status')).status, 404);
+            const chat = { origin: 'https://chat.example.com', threadId: 'chat' };
+            assert.equal((await request('window', 'GET', '/api/desktop/chat-pipe', chat)).status, 404);
+            assert.deepEqual((await request('shell', 'GET', '/api/desktop/chat-pipe', chat)).body, { pipe: 15 });
+            assert.deepEqual((await request('shell', 'GET', '/api/desktop/chat-pipe', { ...chat, threadId: 'other' })).body, { pipe: null });
             const threads = t.mock.method(store, 'listThreads', () => [{ id: 'chat' }]);
             const turn = t.mock.method(store, 'runningTurn', () => ({ requestId: 'turn', createdAt: 12 }));
             const needs = t.mock.method(store, 'getNeedsYouItems', () => [

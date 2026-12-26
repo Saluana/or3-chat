@@ -45,6 +45,15 @@ static BOOL visitable(NSURL *url) {
     return secure(url);
 }
 static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"accounts.google.com"]; }
+static NSString *frameOrigin(WKFrameInfo *frame) {
+    WKSecurityOrigin *from = frame.securityOrigin;
+    NSURLComponents *address = [NSURLComponents new];
+    address.scheme = from.protocol;
+    address.host = from.host;
+    if (from.port)
+        address.port = @(from.port);
+    return originOf(address.URL);
+}
 
 NSArray<NSURL *> *placesFor(NSURL *chosen) {
     if (![chosen checkResourceIsReachableAndReturnError:nil])
@@ -74,13 +83,19 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
 @property(weak) Connector *connector;
 @property WKWebView *web;
 @property NSProgressIndicator *spinner;
-@property BOOL agents, signIn;
+@property BOOL signIn;
+@property WKNavigation *initialNavigation;
+@property NSString *chatAttempt;
+@property(copy) dispatch_block_t chatDone;
 @property NSDictionary *handed;
 /// The page's number for a pipe, and the connector's.
 @property NSMutableDictionary<NSNumber *, NSNumber *> *pipes;
 /// Where each download is written, and where the person wants it.
 @property NSMapTable<WKDownload *, NSArray<NSURL *> *> *saving;
 @property Trip *trip;
+@property(copy) dispatch_block_t stopOpenRouter;
+@property NSButton *cancelOpenRouterButton;
+@property NSUInteger openRouterAttempt;
 - (void)returned:(NSURLRequest *)request;
 - (void)google:(NSURL *)url;
 - (void)tripFailed:(NSString *)host;
@@ -161,8 +176,13 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
         _window.releasedWhenClosed = NO;
         _window.contentView = _web;
         _window.delegate = self;
-        [_window center];
-        [_window makeKeyAndOrderFront:nil];
+#ifdef OR3_CHECK
+        if (![NSProcessInfo.processInfo.environment[@"OR3_CHECK_OFF_SCREEN"] isEqual:@"1"])
+#endif
+        {
+            [_window center];
+            [_window makeKeyAndOrderFront:nil];
+        }
     }
     _window.title = hostOf(originOf(view.URL) ?: @"");
 #ifdef OR3_CHECK
@@ -241,7 +261,9 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
 }
 - (void)load:(NSString *)path {
     [_spinner startAnimation:nil];
-    [_web loadRequest:[self request:path]];
+    WKNavigation *navigation = [_web loadRequest:[self request:path]];
+    if (!_loaded)
+        _initialNavigation = navigation;
 }
 - (void)reload {
     if (_loaded)
@@ -276,7 +298,9 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
     [_pipes removeAllObjects];
 }
 - (void)close {
+    [self chatUnavailable];
     [self dropPipes];
+    [self endOpenRouter];
     [_trip close];
     _handed = nil;
     _loaded = NO;
@@ -316,18 +340,119 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
             }];
 }
 
+// Once the panel has closed the workspace owns the result, including a
+// refusal, an error or a newer request. Never navigate to a local copy.
+- (void)endChatHandoff {
+    dispatch_block_t done = _chatDone;
+    _chatDone = nil;
+    _chatAttempt = nil;
+    if (done)
+        done();
+}
+- (void)chatUnavailable {
+    if (!_chatAttempt)
+        return;
+    [self endChatHandoff];
+    // A sheet stays with this window even if consent or a switch to another app took focus.
+    if (_view.window)
+        [self say:@"Chat not opened"
+             text:@"Return to your workspace, check agent access, then choose Open chat again."
+           button:@"OK" then:nil];
+}
 - (void)openThread:(NSString *)threadId then:(void (^)(BOOL))then {
-    if (!_agents || !_loaded || !_pipes.count) {
+    [self endChatHandoff];
+    if (!_agents || (!_loaded && !_initialNavigation)) {
         then(NO);
         return;
     }
-    [_web callAsyncJavaScript:@"return !dispatchEvent(new CustomEvent('or3-open-agent-chat', { detail: threadId, cancelable: true }))"
-                    arguments:@{@"threadId" : threadId}
+    NSString *attempt = _chatAttempt = NSUUID.UUID.UUIDString;
+    _chatDone = ^{ then(YES); };
+    __weak Workspace *weak = self;
+    // Covers the macOS permission dialog, the connection, and a page that never answers.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (weak.chatAttempt == attempt)
+            [weak chatUnavailable];
+    });
+    [self prepareChat:threadId attempt:attempt until:NSProcessInfo.processInfo.systemUptime + 5];
+}
+- (void)retryChat:(NSString *)threadId attempt:(NSString *)attempt until:(NSTimeInterval)deadline {
+    __weak Workspace *weak = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (weak.chatAttempt == attempt)
+            [weak prepareChat:threadId attempt:attempt until:deadline];
+    });
+}
+- (void)prepareChat:(NSString *)threadId attempt:(NSString *)attempt until:(NSTimeInterval)deadline {
+    // Activation, first commit and Nuxt's listener can all follow a notification.
+    if (!self.inFront) {
+        if (NSProcessInfo.processInfo.systemUptime < deadline)
+            [self retryChat:threadId attempt:attempt until:deadline];
+        else
+            [self chatUnavailable];
+        return;
+    }
+    __weak Workspace *weak = self;
+    // No identifier or agent data is passed to the site while it asks for permission.
+    [_web callAsyncJavaScript:
+              @"if (location.origin !== origin || !window.__OR3_THIS_MAC__?.openPipe) return 'unavailable';"
+               "document.__or3ChatAttempt = attempt;"
+               "let answer, asked = false;"
+               "const respond = value => { if (!asked) { asked = true; answer = value; } };"
+               "dispatchEvent(new CustomEvent('or3-prepare-agent-chat', { detail: { respond } }));"
+               "if (!asked) return 'legacy';"
+               "const ready = await answer;"
+               "return ready === true ? 'ready' : ready === false ? 'handled' : 'unavailable';"
+                    arguments:@{@"origin" : _origin, @"attempt" : attempt}
                       inFrame:nil
                inContentWorld:WKContentWorld.pageWorld
             completionHandler:^(id value, NSError *error) {
-                then(!error && [value isEqual:@YES]);
+                Workspace *self = weak;
+                if (self.chatAttempt != attempt)
+                    return;
+                if (!error && [value isEqual:@"legacy"] && NSProcessInfo.processInfo.systemUptime < deadline) {
+                    [self retryChat:threadId attempt:attempt until:deadline];
+                    return;
+                }
+                if (!error && [value isEqual:@"handled"] && self.inFront) {
+                    [self endChatHandoff];
+                    return;
+                }
+                if (error || !([value isEqual:@"ready"] || [value isEqual:@"legacy"]) ||
+                    !self.inFront || !self.pipes.count) {
+                    [self chatUnavailable];
+                    return;
+                }
+                [self deliverChat:threadId attempt:attempt];
             }];
+}
+- (void)deliverChat:(NSString *)threadId attempt:(NSString *)attempt {
+    // A page can open a raw pipe and claim readiness. Only the connector
+    // knows which pipe authenticated and can currently read this conversation.
+    __weak Workspace *weak = self;
+    [_connector chatPipe:threadId origin:_origin then:^(NSNumber *pipe) {
+        Workspace *self = weak;
+        if (self.chatAttempt != attempt)
+            return;
+        if (!pipe || ![self.pipes.allValues containsObject:pipe] || !self.inFront) {
+            [self chatUnavailable];
+            return;
+        }
+        [self.web callAsyncJavaScript:
+                      @"if (location.origin !== origin || document.__or3ChatAttempt !== attempt) return false;"
+                       "delete document.__or3ChatAttempt;"
+                       "return !dispatchEvent(new CustomEvent('or3-open-agent-chat', { detail: threadId, cancelable: true }));"
+                            arguments:@{@"origin" : self.origin, @"attempt" : attempt, @"threadId" : threadId}
+                              inFrame:nil
+                       inContentWorld:WKContentWorld.pageWorld
+                    completionHandler:^(id value, NSError *error) {
+                        if (weak.chatAttempt != attempt)
+                            return;
+                        if (error || ![value isEqual:@YES])
+                            [weak chatUnavailable];
+                        else
+                            [weak endChatHandoff];
+                    }];
+    }];
 }
 
 // What the page may ask for
@@ -335,16 +460,10 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
       didReceiveScriptMessage:(WKScriptMessage *)message
                  replyHandler:(Answer)reply {
     WKFrameInfo *frame = message.frameInfo;
-    WKSecurityOrigin *from = frame.securityOrigin;
-    NSURLComponents *address = [NSURLComponents new];
-    address.scheme = from.protocol;
-    address.host = from.host;
-    if (from.port)
-        address.port = @(from.port);
     NSDictionary *m = message.body;
     NSString *no = @"OR3 couldn't do that.";
     // Every frame can find this handler. Only the server's own top page is answered.
-    if (message.webView != _web || !frame.mainFrame || ![originOf(address.URL) isEqual:_origin] ||
+    if (message.webView != _web || !frame.mainFrame || ![frameOrigin(frame) isEqual:_origin] ||
         ![m isKindOfClass:NSDictionary.class]) {
         reply(nil, no);
         return;
@@ -352,6 +471,26 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
     NSString *cmd = m[@"cmd"];
     if ([cmd isEqual:@"showAgents"]) {
         [_ui workspaceShowAgents];
+        reply(nil, nil);
+    } else if ([cmd isEqual:@"look"]) {
+        // Two names. The app's screens bring their own colours, so a page can't style them.
+        NSString *mode = m[@"mode"], *theme = m[@"theme"];
+        if (!matches(mode, @"^(light|dark)(-(medium|high)-contrast)?$") || (theme && !matches(theme, @"^[a-z][a-z0-9-]{0,63}$"))) {
+            reply(nil, no);
+            return;
+        }
+        [_ui workspaceLook:theme ? @{@"mode" : mode, @"theme" : theme} : @{@"mode" : mode}];
+        reply(nil, nil);
+    } else if (_agents && ([cmd isEqual:@"showBird"] || [cmd isEqual:@"showRename"])) {
+        // The page may open a picker or a name. It cannot choose either, or read the result.
+        NSString *bindingID = m[@"bindingId"];
+        if (![bindingID isKindOfClass:NSString.class] || !bindingID.length || bindingID.length > 128 ||
+            [bindingID rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:
+                @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"] invertedSet]].location != NSNotFound) {
+            reply(nil, no);
+            return;
+        }
+        [_ui workspaceShow:[cmd isEqual:@"showBird"] ? @"bird" : @"rename" of:bindingID];
         reply(nil, nil);
     } else if ([cmd isEqual:@"signIn"] && _signIn) {
         [_ui workspaceSignIn];
@@ -405,6 +544,65 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
            data.length <= maxFrame && [_connector pipe:pipe send:data];
 }
 
+// The verifier stays in this view, in an HttpOnly cookie for accounts or session storage for local chats.
+// The browser only visits OpenRouter and its sign-in providers.
+- (void)endOpenRouter {
+    _openRouterAttempt++;
+    [_cancelOpenRouterButton removeFromSuperview];
+    _cancelOpenRouterButton = nil;
+    if (_stopOpenRouter)
+        _stopOpenRouter();
+    _stopOpenRouter = nil;
+}
+- (void)cancelOpenRouter:(id)sender {
+    [self endOpenRouter];
+    [self load:@"/openrouter-callback?connection=incomplete"];
+}
+- (void)openRouter:(WKNavigationAction *)action {
+    if (!action.sourceFrame.mainFrame || ![frameOrigin(action.sourceFrame) isEqual:_origin])
+        return;
+    [self endOpenRouter];
+    NSURL *url = action.request.URL;
+    NSDictionary *query = queryOf(url);
+    NSString *challenge = query[@"code_challenge"], *state = query[@"state"];
+    BOOL localKey = [query[@"callback_url"] isEqual:[_origin stringByAppendingString:@"/openrouter-callback"]];
+    NSString *callback = localKey ? @"/openrouter-callback" : @"/api/openrouter/oauth";
+    NSString *client = query[@"client_id"];
+    // While the server was preparing the request the person may have switched apps. Leave them a way
+    // to retry without bringing up a browser in the background or leaving Connect stuck.
+    if (!self.inFront || ![action.request.HTTPMethod isEqual:@"GET"] || url.fragment || query.count != (client ? 5 : 4) ||
+        (client && (!localKey || !matches(client, @"^[A-Za-z0-9._~-]{1,256}$"))) ||
+        ![query[@"callback_url"] isEqual:[_origin stringByAppendingString:callback]] ||
+        ![query[@"code_challenge_method"] isEqual:@"S256"] || !matches(challenge, @"^[A-Za-z0-9_-]{43}$") ||
+        !matches(state, localKey ? @"^[a-f0-9]{32}$" : @"^[A-Za-z0-9_-]{43}$")) {
+        [self cancelOpenRouter:nil];
+        return;
+    }
+    // If the browser was left open, the person can still abandon this attempt from the app.
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel OpenRouter sign-in" target:self action:@selector(cancelOpenRouter:)];
+    [cancel sizeToFit];
+    [cancel setFrameOrigin:NSMakePoint(round(NSMidX(_view.bounds) - NSWidth(cancel.frame) / 2),
+                                       NSMaxY(_view.bounds) - NSHeight(cancel.frame) - 12)];
+    cancel.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin;
+    [_view addSubview:cancel];
+    _cancelOpenRouterButton = cancel;
+    NSUInteger mine = _openRouterAttempt;
+    __weak Workspace *weak = self;
+    _stopOpenRouter = [_ui workspaceOpenRouter:query then:^(NSString *code) {
+        Workspace *home = weak;
+        if (!home || mine != home.openRouterAttempt || !home.loaded || ![originOf(home.web.URL) isEqual:home.origin])
+            return;
+        if (!code) {
+            [home cancelOpenRouter:nil];
+            return;
+        }
+        [home endOpenRouter];
+        // Include '+' in what gets escaped. The server would otherwise read it as a space.
+        NSString *encoded = [code stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
+        [home load:[NSString stringWithFormat:@"%@?code=%@&state=%@", callback, encoded, state]];
+    }];
+}
+
 // Where the page may go
 - (void)webView:(WKWebView *)view
     decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -421,7 +619,10 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
         return;
     }
     decide(WKNavigationActionPolicyCancel);
-    if (action.navigationType == WKNavigationTypeLinkActivated)
+    if (action.navigationType == WKNavigationTypeOther && [originOf(url) isEqual:@"https://openrouter.ai"] &&
+        [url.path isEqual:@"/auth"])
+        [self openRouter:action];
+    else if (action.navigationType == WKNavigationTypeLinkActivated)
         [self outside:url];
     else if (isGoogle(url))
         [self google:url];
@@ -505,7 +706,15 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
     } else
         decide(WKNavigationResponsePolicyAllow);
 }
+- (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
+    if (navigation != _initialNavigation)
+        [self chatUnavailable];
+    [self endOpenRouter];
+}
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    if (navigation != _initialNavigation)
+        [self chatUnavailable];
+    _initialNavigation = nil;
     [self dropPipes];
     [_spinner stopAnimation:nil];
     _web.hidden = NO;
@@ -527,6 +736,7 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
         [self failed:problemOf(error)];
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
+    [self chatUnavailable];
     [self dropPipes];
     [view reload];
 }

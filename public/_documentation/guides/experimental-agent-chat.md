@@ -50,9 +50,9 @@ To start a chat, select the **+** beside an agent. You can also open the main **
 
 The first message gives a new conversation its initial title. When Hermes or Codex supplies a title it appears in the workspace tab and in the agent’s conversation list. This leaves the agent’s name unchanged.
 
-To name a conversation yourself, open the **⋯** menu beside it in the sidebar and choose **Rename**, or use the chat’s settings. Later titles from the agent won’t replace yours. Codex also receives the new title. Hermes keeps its own.
+To name a conversation yourself, open the **⋯** menu beside it in the sidebar and choose **Rename chat**, or use the chat’s settings. Later titles from the agent won’t replace yours. Codex also receives the new title. Hermes keeps its own.
 
-**Delete** in the same places removes the conversation from OR3, including its messages, files and approvals, and closes its open tabs. It can’t be undone. A running reply is stopped first. If OR3 can’t confirm that it stopped, nothing is deleted. The agent keeps its own copy of the conversation. With Codex connected, you can tick a box to delete that copy too.
+**Delete chat** in the same places removes the conversation from OR3, including its messages, files and approvals, and closes its open tabs. It can’t be undone. A running reply is stopped first. If OR3 can’t confirm that it stopped, nothing is deleted. The agent keeps its own copy of the conversation. With Codex connected, you can tick a box to delete that copy too.
 
 Select the model name near **Send** to switch models or change **Reasoning effort**. Search longer lists by model or provider. Select a model first to see which effort levels it offers. These choices apply to this agent conversation and are available between replies. Your regular OR3 model stays the same.
 
@@ -86,7 +86,7 @@ When an agent reports tool calls, **Tool activity** shows each action below your
 
 When Codex reports subagents, expand the subagent count to see their names and progress. Expand a name to inspect its reported tool calls. Hermes reports delegation requests. **Delegated** confirms the handoff. Check the reply for the result.
 
-To rename an agent, open its chat, choose the settings button beside the paperclip, then select the pencil next to its name and **Save**. The name applies to all of that agent’s conversations on this computer. Its profile and sign-in stay the same.
+To rename the agent itself, open its chat, choose the settings button beside the paperclip and select the pencil next to its name. In OR3 for Mac, **Rename agent** is also under the arrow on the agent’s row on the **Agents** page. The new name appears in all of that agent’s conversations and on linked devices. The conversations keep their titles, and the agent’s profile and sign-in stay the same. A linked browser can’t rename an agent, so do it on the computer running it.
 
 Use the **paperclip** to choose files, drop them on the composer, or paste a screenshot. Review or remove attachments before sending. Agents that accept images can receive up to 5 MB in total per message in the formats shown by the picker. The connector stores new uploads and supported files returned by the agent encrypted on this computer. Select an image in chat to enlarge it, or use the download link below a file. Earlier uploads show only their filenames. The agent and its provider may keep their own copies. Small TXT, Markdown, CSV, JSON and log files are included as ordinary message text and count toward the 64,000-character message limit. OpenClaw receives them as files instead.
 
@@ -138,7 +138,9 @@ If a row says **Set up**, select it for the steps, do them yourself, then choose
 
 ## Change an agent’s bird
 
-Open **Change bird** in chat settings on the computer running the agent. Pick any portrait to use it across this agent’s chats. **Default** restores the provider’s bird. **Photo** uses the agent’s own picture when available.
+Open **Change bird** in chat settings on the computer running the agent. In a signed-in OR3 for Mac workspace, this opens the picker on your Mac. You can also expand the agent’s row in the Mac’s **Agents** panel. Pick any portrait to use it across this agent’s chats. **Default** restores the provider’s bird. **Photo** uses the agent’s own picture when available.
+
+Your choice also updates the **Agents** and **Single agent** widgets on [Home](/documentation/cloud/workspace-chat-home) and in **Customize**. When a hatched bird can’t appear in 3D, Single agent uses its saved portrait. **Preview** and the widget gallery use sample birds.
 
 Choose **Hatch** to generate a new bird on this computer with Bird Studio. It uses no agent credits. You can **Skip** the animation, **Keep** the bird, **Hatch again**, or go back to the grid without saving. Your last hatch stays in the grid when you switch portraits. Only keeping another hatch replaces it.
 
@@ -163,9 +165,49 @@ Not every agent action asks first. Each agent decides what needs permission.
 
 ## Cloud agents
 
-> Cloud agents are a trial. They are off, and an OR3 server can’t offer Grok yet. The parts below work in our tests with a scripted agent. No real Grok Bot has been connected.
+> Cloud agents are an opt-in trial. [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Grok remains a local fixture and Muse is unavailable.
 
 A cloud agent runs in its provider’s service, so it can answer while your computer sleeps. It gets one private chat with you. It can’t see your other chats, your documents or anything else in OR3. It never sees your computer’s agents, and it stays when they disconnect.
+
+### ChatGPT Dot
+
+Use a private plugin. Any ChatGPT conversation with permission to use that connection can read and answer the pending message in this inbox. OR3 cannot verify which Dot replied. Messages are readable by your OR3 server and go to ChatGPT under your account.
+
+#### Connect your Dot
+
+In **Agents → + Agent → ChatGPT Dot**, copy the **Server URL**. Keep OR3 open and use the same browser profile for ChatGPT.
+
+1. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **+ → Add custom MCP server**.
+2. Name it **OR3 Chat**. Paste the full HTTPS address ending in `/api/mcp` under **Server URL**. Keep **OAuth**. Even if the site uses a temporary tunnel, use **Server URL**.
+3. Review the warning and choose **Create as a plugin** if you trust the server. On **Connect ChatGPT to OR3?**, check the account and workspace, optionally change the chat name and choose **Connect**. This grants access to a new private chat only.
+
+If sign-in expires, start sign-in again from ChatGPT. You can leave the setup instructions open while you fill in the form. There are no codes to enter or compare.
+
+**Asked for a client ID?** Under **Advanced OAuth settings**, choose **Client Identifier Metadata Document (CIMD)** if available. Otherwise select **User-Defined OAuth Client** and copy the ID under **Need a client ID?** in OR3. Leave the secret and base scopes blank, keep token authentication at **none** and leave both default scopes (`inbox.read` and `inbox.reply`) checked.
+
+#### Test automatic replies
+
+Finish installing the private plugin in ChatGPT. Check for the tools `inbox_read` and `inbox_reply` and the event `inbox.message`. Enable the plugin in your Dot, send the monitoring request from OR3 and review any approval prompts. Automatic replies require event subscriptions on your account.
+
+OR3 waits for a subscription, then sends a separate six-digit test message. Once your Dot answers, choose **Open chat**. Send a short, unique message from OR3. You should get one answer without prompting your Dot again. For a Mac trial, keep Terminal open and the Mac awake.
+
+Only one message can wait at a time. If monitoring stops, open the name above the chat, copy the request again, send it in the same Dot and choose **Check again**. For a missed message, ask the Dot to check the OR3 inbox. Stopping a wait does not cancel work in ChatGPT.
+
+#### Send files to your Dot
+
+Use the paperclip, drop files on the message box, or paste a screenshot. Review the attachments and remove any you don’t want to send. You can send up to four files together, with or without a message.
+
+- **Images** — OR3 scales PNG, JPEG and WebP images to fit, then sends JPEG copies. The combined limit is 512 KB after compression.
+- **Documents** — OR3 extracts readable text from PDFs and Word (.docx) files on this device. Only the text is sent. Attach screenshots for diagrams, scanned pages or layouts.
+- **Text and code** — Attach UTF-8 text such as CSV, Markdown, JSON or source code. The total limit for text, including extracted text, is 32 KB. Split larger files before sending.
+
+Files you haven’t sent stay in memory. Reloading clears them. Sent copies are saved with the conversation on your OR3 server. Select an image to enlarge it or a file to download the sent copy. Anyone who can use the connected plugin may see what you send. The provider may keep a copy.
+
+The bird on a cloud chat tab matches the Agents sidebar. It sleeps when the agent is disconnected.
+
+Choose **Disconnect** under the chat name to end access and keep the OR3 history. Also remove the plugin in ChatGPT. Trial access ends 24 hours after approval. A new connection starts a new chat.
+
+### Grok Bot (local fixture only)
 
 **Before you connect.** What you write in that chat goes to Grok’s service, under your Grok account and its terms. Grok shares a connection with [every Bot on your account](https://docs.grok.com/grok-bot/computer-and-apps#connect-an-app), so each of them could read and answer this chat.
 

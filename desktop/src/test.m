@@ -199,6 +199,19 @@ static void linkTick(NSTimer *timer, int ticks) {
         [shell.backdrop mouseDown:NSApp.currentEvent];
     } else if ([step isEqual:@"show"]) {
         [shell show:nil];
+    } else if ([step isEqual:@"notice-chat"]) {
+        [shell openThread:@"notification-chat"];
+    } else if ([step isEqual:@"hide-workspace"]) {
+        shell.workspace.view.hidden = YES;
+    } else if ([step isEqual:@"cancel-openrouter"]) {
+        for (NSView *view in shell.workspace.view.subviews) {
+            if ([view isKindOfClass:NSButton.class] && [((NSButton *)view).title isEqual:@"Cancel OpenRouter sign-in"]) {
+                [(NSButton *)view performClick:nil];
+                answer(@"cancelled");
+                return;
+            }
+        }
+        answer(@"missing");
     } else if ([step isEqual:@"where"]) {
         // Which of the two views is on screen, or both, the title above it, and the menu entries that depend on it.
         NSString *where = [NSString stringWithFormat:@"%@|%@|%@", shell.view.hidden ? @"workspace" : shell.panel ? @"panel" : @"agents",

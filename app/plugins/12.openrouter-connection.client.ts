@@ -7,6 +7,9 @@ export default defineNuxtPlugin((nuxtApp) => {
     if (useRuntimeConfig().public.ssrAuthEnabled !== true) return;
     const session = useSessionContext();
     const toast = useToast();
+    // Reset before page mount. The callback starts its status request in
+    // onMounted, before app:mounted, and the initial refresh must share it.
+    void clearPersistedUserApiKey();
     const { connected } = useUserApiKey();
     const offered = new Set<string>();
     const refresh = async () => {
@@ -36,10 +39,14 @@ export default defineNuxtPlugin((nuxtApp) => {
     const visible = () => { if (document.visibilityState === 'visible') void refresh(); };
     // Metadata and migration UI must not change the SSR tree during hydration.
     const removeMountedHook = nuxtApp.hook('app:mounted', () => {
-        stop = watch(() => session.data.value?.session?.user?.id, () => {
+        stop = watch([
+            () => session.data.value?.session?.provider,
+            () => session.data.value?.session?.authenticated ? session.data.value.session.user?.id : undefined,
+        ], () => {
             void clearPersistedUserApiKey();
             void refresh();
-        }, { immediate: true });
+        });
+        void refresh();
         window.addEventListener('online', refresh);
         document.addEventListener('visibilitychange', visible);
     });

@@ -37,6 +37,15 @@ async function ask(request: ServerRequest) {
         return undefined;
     }
 }
+/** True only when the app says so just now. No answer counts as signed in, so local chats never stand in for a workspace. */
+export async function noServerInUse() {
+    return (await ask({ action: 'status' }))?.inUse === false;
+}
+/** True only when the app says just now that the server chosen to do without is still in use and still failing. */
+export async function stillOffline(origin: string) {
+    const status = await ask({ action: 'status' });
+    return status?.inUse === true && !!status.problem && status.origin === origin;
+}
 export async function readServer() {
     const status = knownStatus();
     status.value = await ask({ action: 'status' }) ?? status.value ?? { origin: USUAL_ORIGIN, inUse: false, old: false };
@@ -94,9 +103,12 @@ export function useServer() {
         await readServer();
         return true;
     }
-    /** Opens an agent's chat beside the person's other chats. False when the workspace can't. */
+    /**
+     * Opens an agent's chat beside the person's other chats. True once the app has dealt with it, also when
+     * the person said no. False when there is no workspace that can.
+     */
     async function openChat(threadId: string) {
-        return status.value?.inUse === true && !!await ask({ action: 'open', threadId });
+        return !!await ask({ action: 'open', threadId });
     }
     async function forget() {
         doing.value = 'busy';

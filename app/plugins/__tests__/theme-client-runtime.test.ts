@@ -140,6 +140,45 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
+describe('following how another page looks', () => {
+    it('shows its mode and theme without saving either, then goes back to its own', async () => {
+        localStorage.setItem('theme', 'light');
+        const api = await boot();
+        await api.setActiveTheme('retro');
+        state.save.mockClear();
+        await api.follow!({ mode: 'dark', theme: 'carbon' });
+        expect(root.classList.contains('dark')).toBe(true);
+        expect(root.classList.contains('light')).toBe(false);
+        expect(api.activeTheme.value).toBe('carbon');
+        // One it doesn't have changes only the mode.
+        await api.follow!({ mode: 'dark-high-contrast', theme: 'someone-elses' });
+        expect(root.classList.contains('dark-high-contrast')).toBe(true);
+        expect(api.activeTheme.value).toBe('retro');
+        await api.follow!(null);
+        expect(root.classList.contains('light')).toBe(true);
+        expect(api.activeTheme.value).toBe('retro');
+        expect(localStorage.getItem('theme')).toBe('light');
+        expect(state.save).not.toHaveBeenCalled();
+    });
+
+    it('keeps following when its own saved theme arrives late, and returns to that one', async () => {
+        const api = await boot();
+        await api.follow!({ mode: 'dark', theme: 'carbon' });
+        state.selectedTheme.value = 'retro';
+        await state.ready();
+        expect(api.activeTheme.value).toBe('carbon');
+        await api.follow!(null);
+        expect(api.activeTheme.value).toBe('retro');
+    });
+
+    it('ignores a mode it doesn’t know', async () => {
+        const api = await boot();
+        const before = root.className;
+        await api.follow!({ mode: 'dark url(x)' });
+        expect(root.className).toBe(before);
+    });
+});
+
 describe('client theme activation', () => {
     it('supersedes A during CSS loading, reconciles B, and scopes subsequent saves to B', async () => {
         const api = await boot();

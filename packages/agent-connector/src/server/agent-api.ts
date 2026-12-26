@@ -14,6 +14,7 @@ import { EventStreams, type EventSink } from './event-stream.ts';
 import { HostPrompts } from './host-prompts.ts';
 import { AgentInstalls } from './installs.ts';
 import {
+    birdAppearanceFromRecipe,
     isSafeErrorCode,
     safeErrors,
     isRecord,
@@ -488,6 +489,13 @@ export class AgentApi {
             requireApi(binding.status !== 'disconnected' && binding.bird?.lastHatch === bird[2], 404, 'not_found');
             const birdImage = store.readBird(ownerId, binding.id, bird[2], bird[3] === 'poses' ? 'poses' : 'portrait');
             requireApi(birdImage, 404, 'not_found');
+            if (bird[3] === 'portrait' && binding.bird.mode === 'hatched') {
+                // The portrait and recipe are independently encrypted. A bad recipe mustn't hide the portrait.
+                try {
+                    const birdAppearance = birdAppearanceFromRecipe(store.readBird(ownerId, binding.id, bird[2], 'recipe'));
+                    if (birdAppearance) return { birdImage, birdAppearance };
+                } catch { /* Use the saved artwork alone. */ }
+            }
             return { birdImage };
         }
         const media = /^\/api\/threads\/([^/]+)\/media\/([a-f0-9-]+)$/.exec(url.pathname);

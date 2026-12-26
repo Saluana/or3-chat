@@ -14,7 +14,7 @@ import {
     type ResolvedChatEmptyState,
 } from '~/theme/_shared/chat-empty-state';
 import { chatHomeWidgetSettings, useChatHomeWidgets, useChatHomeWidgetSourcesReady } from '~/composables/plugins/useChatHomeWidgets';
-import { AGENTS_WIDGET, SHOWN_COOKIE } from '~~/shared/agents/home-widget';
+import { AGENTS_WIDGET, SHOWN_COOKIE, SINGLE_AGENT_WIDGET } from '~~/shared/agents/home-widget';
 import HomeGrid from './HomeGrid.vue';
 import { blocksOf, desktopCanvasWidth, gridGap } from '~~/shared/workspace-chat-home/grid';
 import { workspaceHomeAssetPath, type HomeTile, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
@@ -54,6 +54,7 @@ const props = defineProps<{
 const emit = defineEmits<{
     prompt: [text: string];
     customize: [id?: string];
+    agentChosen: [placementId: string, persisted: boolean];
     arrange: [tiles: HomeTile[], compact: boolean, id: string];
     projection: [tiles: HomeTile[], compact: boolean];
     select: [block: WorkspaceHomeBlock, controls: boolean];
@@ -124,6 +125,17 @@ function widgetAvailable(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>)
 }
 /** Part of OR3, so until it has registered it is on its way, never gone. */
 const isAgents = (block: WorkspaceHomeBlock) => block.kind === 'widget' && block.pluginId === AGENTS_WIDGET.pluginId;
+/** Only built-in agent widgets can show personal artwork in the owner's editor. */
+function personalAgents(block: WorkspaceHomeBlock) {
+    if (!props.editing || props.preview || !props.owner || !active.value ||
+        block.kind !== 'widget' || !isAgents(block) ||
+        (block.widgetId !== SINGLE_AGENT_WIDGET.id && block.widgetId !== AGENTS_WIDGET.id)) return false;
+    const entry = widgetEntry(block);
+    return !!entry?.component && entry.available === true;
+}
+function canPickAgent(block: WorkspaceHomeBlock) {
+    return block.kind === 'widget' && block.widgetId === SINGLE_AGENT_WIDGET.id && personalAgents(block);
+}
 const agentsWereHere = useCookie<unknown>(SHOWN_COOKIE);
 /** Shared with everybody, but this person has no use for it. Until that is known, last time decides. */
 function isClosed(block: WorkspaceHomeBlock) {
@@ -196,7 +208,7 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
 <template>
     <DefineBlock v-slot="{ block, compact, square }">
         <slot v-if="editing && overrideBlock?.(block)" name="block" :block="block" />
-        <div v-else class="workspace-chat-home-block-body" :inert="editing && block.id !== editingAction || (preview && block.kind === 'action') || undefined">
+        <div v-else class="workspace-chat-home-block-body" :inert="editing && block.id !== editingAction && !canPickAgent(block) || (preview && block.kind === 'action') || undefined">
             <h1 v-if="block.kind === 'heading'" class="chat-empty-heading workspace-chat-home-heading" :data-home-custom="block.text !== undefined || undefined" :style="{ color: block.color }">
                 {{ block.text ?? appearance?.heading }}
             </h1>
@@ -262,15 +274,19 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
             <GeneratedHomeWidget v-else-if="block.kind === 'generated'" in-grid :block="block" :html="draftWidgetHtml(draftImages?.[block.assetId])"
                 :preview="editing || preview" :preview-workspace-id="previewWorkspaceId" :can-edit="canEdit" @prompt="emit('prompt', $event)" />
             <!-- Reserve the tile during a swipe without running an inactive plugin. -->
-            <div v-else-if="block.kind === 'widget' && !active" class="workspace-chat-home-widget" aria-hidden="true" />
-            <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget">
+            <div v-else-if="block.kind === 'widget' && !active" class="workspace-chat-home-widget" :class="{ 'home-agent-card': isAgents(block) }" aria-hidden="true" />
+            <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget" :class="{ 'home-agent-card': isAgents(block) }">
                 <NuxtErrorBoundary v-if="widgetAvailable(block)">
                     <!-- Trusted plugins draw their own Vue widget; portable ones send UI data. -->
                     <component
                         :is="widgetEntry(block)!.component" v-if="widgetEntry(block)?.component"
                         :placement-id="block.id" :settings="chatHomeWidgetSettings(widgetEntry(block)!.settings, block.settings)"
                         :width="compact ? 'compact' : 'regular'"
-                        :preview="preview || editing"
+                        :preview="preview || (editing && !personalAgents(block))"
+                        v-bind="canPickAgent(block) ? {
+                            editing: true,
+                            onAgentChosen: (persisted: boolean) => emit('agentChosen', block.id, persisted),
+                        } : personalAgents(block) ? { editing: true } : {}"
                     />
                     <PortableChatHomeWidget
                         v-else
@@ -310,7 +326,7 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
         :data-layout="!phone && appearance?.layout !== 'compact' ? 'desktop' : appearance?.layout ?? 'cards'" aria-label="Workspace start screen"
     >
         <HomeGrid :class="{ 'simulated-phone': phone && canvasWidth }" :layout="layout" :pane-width="width" :compact="!!phone" :editing="editing" :selected="selected"
-            :initial-layout="initialLayout" :visible="isVisible" :closed="isClosed" :typing="typing" :label="blockLabel"
+            :initial-layout="initialLayout" :visible="isVisible" :closed="isClosed" :typing="typing" :label="blockLabel" :has-control="canPickAgent"
             @arrange="(tiles, compact, id) => emit('arrange', tiles, compact, id)"
             @projection="(tiles, compact) => emit('projection', tiles, compact)"
             @select="(block, controls) => emit('select', block, controls)" @pick="emit('pick', $event)"
@@ -646,6 +662,21 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
     background: var(--md-surface);
     box-shadow: var(--app-elevation-low, none);
     text-align: start;
+}
+/* Both built-in agent widgets supply their own spacing. Only a resized tile
+   has a definite height. Auto must still measure the widget's natural rows. */
+.home-agent-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 90px;
+    padding: 0;
+}
+.home-grid-tile.explicit .home-agent-card {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    overflow: auto;
+    scrollbar-width: thin;
 }
 .workspace-chat-home-placeholder {
     min-height: 120px;

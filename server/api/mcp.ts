@@ -1,6 +1,7 @@
 import { createError, getHeader, setResponseHeader } from 'h3';
 import { readLimitedJsonBody } from '../utils/security/limited-json-body';
 import { audit, availability, authorize, limit, visitor } from '../mcp/runtime';
+import { registerDot } from '../mcp/dot';
 import { registerInbox } from '../mcp/tools';
 import { mcpHandler } from '../mcp/transport';
 import { scope } from '../mcp/issuer';
@@ -34,5 +35,9 @@ export default mcpHandler(async event => {
     if (getHeader(event, 'content-type')?.split(';')[0] !== 'application/json') throw createError({ statusCode: 415 });
     const body = await readLimitedJsonBody(event, 65536);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 });
-    return { body, register: server => { if (grant.status !== 'confirm') registerInbox(server, access, audit); } };
+    return { body, register: server => {
+        // ChatGPT scans tools at install time. Their calls still require owner confirmation.
+        if (app.dot || grant.status !== 'confirm') registerInbox(server, access, audit);
+        if (app.dot) registerDot(server, app, access);
+    } };
 });

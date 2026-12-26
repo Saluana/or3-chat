@@ -4,6 +4,8 @@
     const send = window.webkit.messageHandlers.or3.postMessage.bind(window.webkit.messageHandlers.or3);
     const streams = new Map();
     let serial = 0;
+    let looked;
+    Object.defineProperty(window, '__or3Look', { value: (look) => looked?.(look) });
     Object.defineProperty(window, '__or3Event', {
         value(id, item) {
             const stream = streams.get(id);
@@ -56,6 +58,13 @@
             },
             openRouter({ challenge, state }) {
                 return send({ cmd: 'openRouter', challenge, state });
+            },
+            look(listener) {
+                looked = listener;
+                send({ cmd: 'look' }).then((look) => looked === listener && listener(look ?? null), () => {});
+                return () => {
+                    if (looked === listener) looked = undefined;
+                };
             },
             settings(change = {}) {
                 return send({ cmd: 'settings', change });

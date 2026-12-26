@@ -8,6 +8,9 @@
  */
 import { computed, nextTick, reactive, shallowReactive, shallowRef, type ComputedRef } from 'vue';
 import {
+    birdAppearanceFromRecipe,
+    isBirdAppearance,
+    type BirdAppearance,
     isAgentEvent,
     isSafeErrorCode,
     safeErrors,
@@ -745,6 +748,11 @@ export function createAgentSession(options: AgentSessionOptions) {
         try {
             const snapshot = await transport.request<ConnectorState>('GET', connectorApi.state());
             if (!current(epoch)) return false;
+            // A restarted connector can now include the 3D appearance with
+            // an unchanged portrait. Keep sharing the read on ordinary refreshes.
+            if (state.status !== 'ready') {
+                for (const key of artwork.keys()) if (key.endsWith('/portrait')) artwork.delete(key);
+            }
             applySnapshot(snapshot);
             // Restored panes register their thread when its metadata first appears.
             if (state.status !== 'ready') await nextTick();
@@ -1744,14 +1752,25 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     // Session-scoped and shared across tabs, sidebar rows and the current chat.
-    const artwork = new Map<string, Promise<string>>();
+    type BirdArt = { birdImage: string; birdAppearance?: BirdAppearance };
+    const artwork = new Map<string, Promise<BirdArt>>();
+    function birdKey(agent: AgentBinding) {
+        return [agent.id, agent.bindingGeneration, agent.bird?.lastHatch, agent.bird?.mode].join('/');
+    }
     const exportingBirds = new Set<string>();
     function pruneBirds() {
-        const kept = new Set(state.bindings.map(b => b.bird?.lastHatch));
-        for (const key of artwork.keys()) if (!kept.has(key.split('/')[0])) artwork.delete(key);
+        const kept = new Set(state.bindings.map(birdKey));
+        for (const key of artwork.keys()) if (!kept.has(key.slice(0, key.lastIndexOf('/')))) artwork.delete(key);
     }
     async function loadBird(id: string, part: 'portrait' | 'poses') {
-        const agent = state.bindings.find(b => b.bird?.lastHatch === id);
+        return (await readBirdArt(id, part))?.birdImage;
+    }
+    async function loadBirdAppearance(id: string) {
+        if (!id.startsWith('custom-')) return;
+        return (await readBirdArt(id, 'portrait', true))?.birdAppearance;
+    }
+    async function readBirdArt(id: string, part: 'portrait' | 'poses', activeOnly = false) {
+        const agent = state.bindings.find(b => b.bird?.lastHatch === id && (!activeOnly || b.bird.mode === 'hatched'));
         if (!agent || !transport) return;
         if (part === 'poses' && !agent.bird?.animated) {
             // Only a visible, motion-enabled host avatar needs to resume an interrupted export.
@@ -1760,13 +1779,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             }
             return;
         }
-        const key = id + '/' + part;
+        const key = birdKey(agent) + '/' + part;
         let pending = artwork.get(key);
         if (!pending) {
-            pending = transport.request<{ birdImage: string }>('GET', connectorApi.birdImage(agent.id, id, part))
-                .then(({ birdImage }) => {
+            pending = transport.request<BirdArt>('GET', connectorApi.birdImage(agent.id, id, part))
+                .then(({ birdImage, birdAppearance }) => {
                     if (!/^data:image\/(webp|png);base64,[a-zA-Z0-9+/]+={0,2}$/.test(birdImage)) throw Error('Invalid portrait');
-                    return birdImage;
+                    return part === 'portrait' && isBirdAppearance(birdAppearance) ? { birdImage, birdAppearance } : { birdImage };
                 });
             artwork.set(key, pending);
         }
@@ -1802,7 +1821,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 'Couldn’t save the animation.');
             const live = binding();
             if (saved.ok && live && live.bird) {
-                artwork.set(id + '/poses', Promise.resolve(poses));
+                artwork.set(birdKey(live) + '/poses', Promise.resolve({ birdImage: poses }));
                 live.bird = { ...live.bird, animated: true };
             }
         } catch {
@@ -1823,7 +1842,12 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (live && saved?.bird && saved.id === bindingId && saved.bindingGeneration === live.bindingGeneration) {
                 live.bird = saved.bird;
                 pruneBirds();
-                if (bird.kind === 'hatched' && bird.art) artwork.set(bird.id + '/portrait', Promise.resolve(bird.art.portrait));
+                if (bird.kind === 'hatched' && bird.art && saved.bird.mode === 'hatched' && saved.bird.lastHatch === bird.id) {
+                    artwork.set(birdKey(live) + '/portrait', Promise.resolve({
+                        birdImage: bird.art.portrait,
+                        birdAppearance: birdAppearanceFromRecipe(bird.art.recipe),
+                    }));
+                }
                 return { ok: true };
             }
             return { ok: false, error: 'The agent changed. Reopen settings and try again.' };
@@ -1955,6 +1979,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         chooseBird,
         finishBird,
         loadBird,
+        loadBirdAppearance,
         renameAgent: (bindingId: string, displayName: string) =>
             change(connectorApi.binding(bindingId), { displayName }, 'Couldn’t rename the agent. Try again.', 'PATCH'),
         disconnectAgent: (bindingId: string) =>

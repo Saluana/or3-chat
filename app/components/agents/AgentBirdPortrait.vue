@@ -31,7 +31,7 @@ watch([visible, () => props.bird, motion, () => props.animated, () => props.bird
     } catch {
         if (active) {
             still.value = false;
-            image.value = props.fallback;
+            image.value = bird.portrait ? props.fallback : '';
         }
         return;
     }

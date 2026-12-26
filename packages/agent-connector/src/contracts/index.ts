@@ -1,4 +1,5 @@
 /** Wire contracts contain data only. No Node imports or host authority in clients. */
+export { birdAppearanceFromRecipe, isBirdAppearance, type BirdAppearance } from './bird-appearance.ts';
 export type { DetectedAgentCard } from '../catalog/detector.ts';
 
 export const safeErrors = {

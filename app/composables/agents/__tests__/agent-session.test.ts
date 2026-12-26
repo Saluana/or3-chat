@@ -19,6 +19,81 @@ async function connected(connector = fakeConnector()) {
     return { session, connector };
 }
 
+describe('saved bird appearances', () => {
+    const id = 'custom-12345678-1234-4123-8123-123456789abc';
+    const bird = { mode: 'hatched', lastHatch: id, animated: true } as const;
+    const birdImage = 'data:image/webp;base64,QUJD';
+    const birdAppearance = { bodyColor: '#7d50ac', hat: 'wingedCap', irisColor: '#854dff', irises: true };
+    const path = connectorApi.birdImage('binding-1', id, 'portrait');
+
+    it('shares one portrait request and drops the appearance while using a different bird', async () => {
+        const { session, connector } = await connected(fakeConnector({ binding: agentBinding({ bird }) }));
+        connector.on('GET ' + path, () => ({ birdImage, birdAppearance }));
+        expect(await Promise.all([session.loadBirdAppearance(id), session.loadBird(id, 'portrait')]))
+            .toEqual([birdAppearance, birdImage]);
+        expect(connector.calls.filter(c => c.path === path)).toHaveLength(1);
+        connector.snapshot.bindings = [agentBinding({ bird: { ...bird, mode: 'base' } })];
+        await session.refresh();
+        expect(await session.loadBirdAppearance(id)).toBeUndefined();
+        connector.on('GET ' + path, () => ({ birdImage }));
+        expect(await session.loadBird(id, 'portrait')).toBe(birdImage);
+        connector.snapshot.bindings = [agentBinding({ bird })];
+        await session.refresh();
+        connector.on('GET ' + path, () => ({ birdImage, birdAppearance }));
+        expect(await session.loadBirdAppearance(id)).toEqual(birdAppearance);
+        session.disconnect('logout');
+        expect(await session.loadBirdAppearance(id)).toBeUndefined();
+    });
+
+    it('rechecks a legacy portrait on connector reconnect, even with the same binding and hatch', async () => {
+        const connector = fakeConnector({ binding: agentBinding({ bird }) });
+        const subscribe = vi.spyOn(connector.transport, 'subscribe');
+        const { session } = await connected(connector);
+        connector.on('GET ' + path, () => ({ birdImage }));
+        expect(await session.loadBird(id, 'portrait')).toBe(birdImage);
+        connector.on('GET ' + path, () => ({ birdImage, birdAppearance }));
+        await session.refresh();
+        expect(await session.loadBirdAppearance(id)).toBeUndefined();
+        expect(connector.calls.filter(c => c.path === path)).toHaveLength(1);
+        subscribe.mock.calls[0]![0].lost();
+        expect(session.state.status).toBe('reconnecting');
+        expect(await session.connect()).toBe(true);
+        expect(await Promise.all([session.loadBird(id, 'portrait'), session.loadBirdAppearance(id)]))
+            .toEqual([birdImage, birdAppearance]);
+        expect(connector.calls.filter(c => c.path === path)).toHaveLength(2);
+        session.disconnect();
+    });
+
+    it('drops an in-flight appearance after the agent stops being shared', async () => {
+        const { session, connector } = await connected(fakeConnector({ binding: agentBinding({ bird }) }));
+        const pending = Promise.withResolvers<unknown>();
+        connector.on('GET ' + path, () => pending.promise);
+        const result = session.loadBirdAppearance(id);
+        connector.snapshot.bindings = [];
+        await session.refresh();
+        pending.resolve({ birdImage, birdAppearance });
+        expect(await result).toBeUndefined();
+    });
+
+    it.each([undefined, { ...birdAppearance, hat: 'https://example.invalid' }, { ...birdAppearance, name: 'private' }])(
+        'uses the original portrait when the optional appearance is missing or invalid (%#)', async value => {
+            const { session, connector } = await connected(fakeConnector({ binding: agentBinding({ bird }) }));
+            connector.on('GET ' + path, () => ({ birdImage, birdAppearance: value }));
+            expect(await session.loadBirdAppearance(id)).toBeUndefined();
+            expect(await session.loadBird(id, 'portrait')).toBe(birdImage);
+        });
+
+    it('shows a newly kept local bird immediately without caching its private recipe', async () => {
+        const { session, connector } = await connected();
+        const recipe = JSON.stringify({ version: 1, pose: 'portrait', config: { ...birdAppearance, name: 'Private' } });
+        connector.on('PATCH ' + connectorApi.binding('binding-1'), () => ({ binding: agentBinding({ bird }) }));
+        expect((await session.chooseBird('binding-1', { kind: 'hatched', id, art: { recipe, portrait: birdImage } })).ok).toBe(true);
+        expect(await session.loadBirdAppearance(id)).toEqual(birdAppearance);
+        expect(await session.loadBird(id, 'portrait')).toBe(birdImage);
+        expect(connector.calls.some(c => c.path === path)).toBe(false);
+    });
+});
+
 describe('experimental access', () => {
     const combos = Array.from({ length: 16 }, (_, bits): AgentAccessInputs => ({
         instanceEnabled: !!(bits & 1),

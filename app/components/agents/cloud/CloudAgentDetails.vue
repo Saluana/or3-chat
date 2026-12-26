@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** A connected or ended cloud agent: what it may do, and how to end it. */
 import { computed, nextTick, ref, useId } from 'vue';
-import { endsAt, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
+import CloudCopyField from './CloudCopyField.vue';
+import { DOT_REQUEST, endsAt, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
 import { useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 
 const props = defineProps<{ agentId: string; inChat?: boolean }>();
@@ -56,6 +57,7 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
             </template>
             <dt>Privacy</dt>
             <dd>{{ ended ? `Messages already sent stay with ${service} under its own rules.`
+                : agent.provider === 'chatgpt' ? 'Any ChatGPT conversation with access to this plugin can read and answer this chat.'
                 : `Messages here go to ${service}’s service, under your account there. Every Bot on that account can use the connection.` }}</dd>
             <template v-if="agent.lastContactAt">
                 <dt>Last seen</dt>
@@ -63,6 +65,10 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
             </template>
         </dl>
 
+        <template v-if="!ended && !asking && agent.delivery.kind === 'events'">
+            <p>To resume monitoring, send this to your Dot in ChatGPT.</p>
+            <CloudCopyField label="Message to your Dot" prose :value="DOT_REQUEST" />
+        </template>
         <form v-if="changing" :id="formId" class="cloud-details__form" @submit.prevent="save">
             <p>In {{ service }}, open the routine <b>OR3</b>. Copy these two from its <b>Webhook</b> section.</p>
             <label><span>URL</span><UInput v-model="url" type="url" required maxlength="2048" autocomplete="off" placeholder="https://" size="lg" class="w-full" /></label>

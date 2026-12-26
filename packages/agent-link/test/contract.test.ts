@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
     BodyAssembler, encodeFrame, encodeWithBody, findDesktopBridge, isApiEvent, isDesktopSettingsChange, isLinkOffer, isRequestPath, isRoute,
-    isSocketFromShell, matchAction, MAX_FRAME_BYTES, parseFrameFromDevice, parseLinkFromDevice, ProtocolError, refusal,
+    isSocketFromShell, isWorkspaceLook, matchAction, MAX_FRAME_BYTES, parseFrameFromDevice, parseLinkFromDevice, ProtocolError, refusal,
     type Caller, type DeviceAccess, type FrameFromDevice, type MatchedAction,
 } from '../src/contract/index.ts';
 
@@ -66,6 +66,9 @@ test('offers, routes, linking messages, events and settings accept their own sha
     assert.ok(isSocketFromShell({ type: 'relay' }) && isSocketFromShell({ type: 'relay', url: 'https://relay.example.com', server: 'https://or3.example' }));
     assert.equal(isSocketFromShell({ type: 'relay', server: 'https://or3.example/path' }), false);
     assert.equal(isSocketFromShell({ type: 'request', id: 1, from: 'device', method: 'GET', path: '/api/state' }), false);
+    assert.ok(isWorkspaceLook({ mode: 'dark' }) && isWorkspaceLook({ mode: 'light-high-contrast', theme: 'liquid-glass' }));
+    for (const wrong of [null, 'dark', {}, { mode: 'dark url(x)' }, { mode: 'dark', theme: 'x;}' }, { mode: 'dark', theme: '../x' }, { mode: 'dark', css: 'x' }])
+        assert.equal(isWorkspaceLook(wrong), false);
     assert.equal(findDesktopBridge({ __OR3_DESKTOP__: { version: 1, request() {} } }), undefined);
 });
 

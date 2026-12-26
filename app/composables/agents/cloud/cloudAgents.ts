@@ -5,6 +5,7 @@
  * Every answer checks `epoch`, so work begun before a sign-out or a switch never lands in the next account.
  */
 import { reactive } from 'vue';
+import { attachment, attachments, type CloudAttachment } from '~~/shared/mcp/attachments';
 import {
     CLOUD_TEXT_BYTES, cloudAgent, cloudAgentsState, cloudError, cloudInvitation, cloudTurn, cloudTurnsPage, isCloudText,
     type CloudAgent, type CloudAgentsState, type CloudError, type CloudInvitation, type CloudProvider, type CloudTurn,
@@ -23,7 +24,7 @@ export interface CloudAgentsOptions {
 }
 
 /** A message that left the box and that the server hasn't confirmed. */
-export interface CloudOutgoing { clientId: string; text: string; at: number; unsure?: boolean }
+export interface CloudOutgoing { clientId: string; text: string; at: number; unsure?: boolean; files?: CloudAttachment[]; hadFiles?: boolean }
 export interface CloudChat {
     turns: CloudTurn[];
     cursor?: string;
@@ -34,6 +35,7 @@ export interface CloudChat {
     /** Why the chat couldn't be read. What was read stays. */
     error: string;
     draft: string;
+    files: CloudAttachment[];
     outgoing?: CloudOutgoing;
     /** Why the last message came back. */
     sendError: string;
@@ -50,9 +52,12 @@ export type CloudResult = { ok: true } | { ok: false; error: string };
 
 const PROVIDERS: Record<CloudProvider, { name: string; service: string }> = {
     grok: { name: 'Grok', service: 'Grok' },
-    chatgpt: { name: 'ChatGPT', service: 'ChatGPT' },
+    chatgpt: { name: 'ChatGPT Dot', service: 'ChatGPT' },
     muse: { name: 'Muse', service: 'Meta' },
 };
+export const DOT_REQUEST = 'Subscribe to inbox.message in the OR3 plugin. Whenever it arrives, call inbox_read. ' +
+    'If the requestId matches the event, answer the message using inbox_reply with that requestId. ' +
+    'For a six-digit test message, reply with just those digits. If the inbox is empty, do nothing.';
 export const providerName = (provider: CloudProvider) => PROVIDERS[provider].name;
 /** Whose service the messages go to. */
 export const providerService = (provider: CloudProvider) => PROVIDERS[provider].service;
@@ -146,7 +151,11 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     }
     function remember(id: string) {
         const { draft, outgoing, seen } = chat(id);
-        writeStored(options.drafts, draftKey(id), { draft, outgoing, seen, returned: returned[id] } satisfies Saved);
+        // Keep file contents out of localStorage. A receipt can still be recovered after reload.
+        const receipt = (item?: CloudOutgoing) => item && { ...item, files: undefined };
+        writeStored(options.drafts, draftKey(id), {
+            draft, outgoing: receipt(outgoing), seen, returned: receipt(returned[id]),
+        } satisfies Saved);
     }
 
     function chat(id: string): CloudChat {
@@ -155,7 +164,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
             returned[id] = saved.returned;
             state.chats[id] = {
                 turns: [], loaded: false, loading: false, loadingOlder: false, error: '', sendError: '',
-                checking: false, stopping: false, seen: saved.seen ?? 0, draft: saved.draft ?? '',
+                checking: false, stopping: false, seen: saved.seen ?? 0, draft: saved.draft ?? '', files: [],
                 // The tab closed while it was on its way, so nobody knows yet.
                 outgoing: saved.outgoing && { ...saved.outgoing, unsure: true },
             };
@@ -362,6 +371,16 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         remember(id);
     }
 
+    async function loadFile(id: string, client: string, index: string) {
+        const started = epoch;
+        const pending = state.chats[id]?.outgoing;
+        const file = pending?.clientId === client ? pending.files?.[Number(index)] : undefined;
+        if (file) return file;
+        const result = await call('GET', at(id, `/turns/${encodeURIComponent(client)}?attachment=${encodeURIComponent(index)}`));
+        if (started !== epoch) throw Error('Workspace changed');
+        return attachment.parse(result);
+    }
+
     function setDraft(id: string, text: string) {
         const current = chat(id);
         if (text !== current.draft) current.sendError = '';
@@ -377,27 +396,38 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         returned[id] = sent;
         current.outgoing = undefined;
         current.draft = current.draft.trim() ? `${sent.text}\n\n${current.draft}` : sent.text;
-        current.sendError = error;
+        if (sent.files) current.files = [...sent.files, ...current.files];
+        current.sendError = sent.hadFiles && !sent.files ? 'Your message wasn’t sent. Attach the files again.' : error;
         remember(id);
     }
 
     async function send(id: string): Promise<boolean> {
         const current = chat(id);
-        const text = current.draft;
-        if (current.outgoing || waitingTurn(id) || !isCloudText(text)) return false;
+        const files = current.files.length ? current.files.map(file => ({ ...file })) : undefined;
+        const text = current.draft.trim() ? current.draft : '';
+        if (current.outgoing || waitingTurn(id) || (!isCloudText(text) && !(files && !text))) return false;
+        if (files && !attachments.safeParse(files).success) {
+            current.sendError = 'Remove a file or send the attachments separately.';
+            return false;
+        }
         if (navigator.onLine === false) {
             current.sendError = 'You’re offline. Your message is still here.';
             return false;
         }
         const before = returned[id];
-        const outgoing: CloudOutgoing = { clientId: before?.text === text ? before.clientId : options.newId(), text, at: Date.now() };
+        const same = before && before.text === text && !!before.hadFiles === !!files &&
+            JSON.stringify(before.files) === JSON.stringify(files);
+        const outgoing: CloudOutgoing = {
+            clientId: same ? before.clientId : options.newId(), text, at: Date.now(),
+            ...(files && { files, hadFiles: true }),
+        };
         returned[id] = undefined;
-        Object.assign(current, { outgoing, draft: '', sendError: '' });
+        Object.assign(current, { outgoing, draft: '', files: [], sendError: '' });
         // Saved before it leaves, so a closed tab can still find out what became of it.
         remember(id);
         const started = epoch;
         try {
-            const turn = cloudTurn.parse(await call('POST', at(id, '/turns'), { clientId: outgoing.clientId, text }));
+            const turn = cloudTurn.parse(await call('POST', at(id, '/turns'), { clientId: outgoing.clientId, text, ...(files && { attachments: files }) }));
             if (started !== epoch) return false;
             merge(current, [turn]);
             remember(id);
@@ -503,14 +533,14 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         },
         () => waitingTurn(id)?.createdAt ?? 0,
     );
-    function followSetup(id: () => string | undefined) {
+    function followSetup(id: () => string | undefined, awaitingDot = () => false) {
         const opened = Date.now();
-        return follow(() => ['pending', 'testing'].includes(agent(id() ?? '')?.status ?? ''), load, () => opened);
+        return follow(() => awaitingDot() || ['pending', 'testing'].includes(agent(id() ?? '')?.status ?? ''), load, () => opened);
     }
 
     return {
         state, agent, chat, reset, load, invite, inviteAgain, forget, confirm, setRoutine, disconnect, deleteHistory,
-        refresh, loadOlder, waitingTurn, unread, markSeen, setDraft, send, check, stopWaiting, followChat, followSetup,
+        refresh, loadOlder, waitingTurn, unread, markSeen, loadFile, setDraft, send, check, stopWaiting, followChat, followSetup,
         get epoch() { return epoch; },
     };
 }

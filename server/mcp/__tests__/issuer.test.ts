@@ -72,6 +72,7 @@ it.each([undefined, 'https://or3.example'])('isolates two grants for one owner a
             expect(res.status).toBeLessThan(400);
             url = res.headers.get('location')!;
         }
+        expect(new URL(url).searchParams.get('iss')).toBe(issuer);
         const code = new URL(url).searchParams.get('code');
         expect(Boolean(code)).toBe(true);
         return request(issuer + '/token', new URLSearchParams({

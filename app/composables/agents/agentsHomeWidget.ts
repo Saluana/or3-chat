@@ -4,7 +4,7 @@
  */
 import { computed, defineAsyncComponent, watch } from 'vue';
 import { registerTrustedChatHomeWidget } from '~/composables/plugins/useChatHomeWidgets';
-import { AGENTS_WIDGET, SHOWN_COOKIE } from '~~/shared/agents/home-widget';
+import { AGENTS_WIDGET, SHOWN_COOKIE, SINGLE_AGENT_WIDGET } from '~~/shared/agents/home-widget';
 import { useAgentAccess } from './useAgentAccess';
 import { agentScope } from './useAgentSession';
 
@@ -31,6 +31,8 @@ export function registerAgentsHomeWidget(): () => void {
     const { visible, undecided, trustedClient, clientKind } = useAgentAccess();
     const on = computed(() => visible.value && (trustedClient || clientKind === 'linked'));
     const stop = watch([on, undecided], ([shown, waiting]) => { if (!shown && !waiting) saveRoom(0); }, { immediate: true });
+    // Keep the space during startup only for someone who had it here last time.
+    const available = () => on.value || (undecided.value && savedRoom() > 0);
     const remove = registerTrustedChatHomeWidget({
         pluginId: AGENTS_WIDGET.pluginId,
         pluginName: 'OR3',
@@ -39,11 +41,20 @@ export function registerAgentsHomeWidget(): () => void {
             // Home is already on the screen, so nothing else waits for this.
             component: defineAsyncComponent({ loader: () => import('~/components/chat/home/AgentsHomeWidget.vue'), suspensible: false }),
         },
-        // Someone who had it here last time keeps its place until their settings have been read.
-        available: () => on.value || (undecided.value && savedRoom() > 0),
+        available,
+    });
+    const removeSingle = registerTrustedChatHomeWidget({
+        pluginId: SINGLE_AGENT_WIDGET.pluginId,
+        pluginName: 'OR3',
+        definition: {
+            id: SINGLE_AGENT_WIDGET.id, label: 'Single agent', icon: 'lucide:bird', preferredColumns: 1,
+            component: defineAsyncComponent({ loader: () => import('~/components/chat/home/SingleAgentHomeWidget.vue'), suspensible: false }),
+        },
+        available,
     });
     return () => {
         stop();
         remove();
+        removeSingle();
     };
 }

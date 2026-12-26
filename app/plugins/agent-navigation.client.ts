@@ -1,9 +1,13 @@
 import { nextTick, watch } from 'vue';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { findThisMac } from '../../packages/agent-link/src/providers/this-mac/device';
 import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
 import { setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { usePaneApps } from '~/composables/core/usePaneApps';
-import { useAgentAccess } from '~/composables/agents/useAgentAccess';
+import { refreshAgentPolicy, useAgentAccess } from '~/composables/agents/useAgentAccess';
+import { createMacChatPreparer } from '~/composables/agents/linked/prepareMacChat';
+import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
+import { useLinkedConnection } from '~/composables/agents/linkedTransport';
 import { AGENT_PANE, useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useCloudOffered } from '~/composables/agents/cloud/useCloudAgents';
@@ -20,17 +24,41 @@ const launch = takeLaunch();
 const page = { id: 'sidebar-agents', label: 'Agents', icon: 'i-lucide-bot', order: 31 };
 
 export default defineNuxtPlugin(() => {
-    const { visible, trustedClient, clientKind, instanceEnabled, userEnabled, setUserEnabled } = useAgentAccess();
+    const {
+        visible, trustedClient, clientKind, isStaticBuild, instanceEnabled, instanceOff, undecided, userEnabled, setUserEnabled,
+    } = useAgentAccess();
     // The Mac app always has its own agents, also where this server doesn't offer them.
     const mac = findThisMac(window);
     const cloud = useCloudOffered();
+    // The Mac app's window, where this same computer's agents can be used in the page.
+    const macWindow = !!mac?.openPipe && clientKind === 'linked';
+    const isLinked = async () => !!await useLinkedConnection()?.saved();
+    const toast = macWindow ? useToast() : undefined;
+    const chatError = (description: string) => {
+        toast?.add({ title: 'Chat not opened', description, color: 'error' });
+    };
+    let onPrepare: ((event: Event) => void) | undefined;
+    if (macWindow) {
+        const prepare = createMacChatPreparer({
+            auth: isStaticBuild ? undefined : useSessionContext({ autoLoad: false }),
+            session: useAgentSession(), visible, undecided, instanceOff, userEnabled, setUserEnabled,
+            refreshPolicy: refreshAgentPolicy, connection: useLinkedConnection, device: useLinkedDevice,
+            say: chatError,
+        });
+        // Heard even while Agents is off, because this is how the app asks for it.
+        onPrepare = event => {
+            if (!(event instanceof CustomEvent)) return;
+            if (typeof event.detail?.respond === 'function') event.detail.respond(prepare());
+        };
+        window.addEventListener('or3-prepare-agent-chat', onPrepare);
+    }
     const stop = watch(() => trustedClient || visible.value || (cloud.value && 'cloud'), (enabled, _, cleanup) => {
         if (!enabled || (mac && clientKind === 'none')) {
             if (mac) cleanup(registerSidebarPage({
                 ...page, component: { render: () => null },
                 async canActivate(): Promise<'handled'> {
-                    // This page may use them too, so asking for Agents is all it takes.
-                    if (mac.openPipe && clientKind === 'linked' && instanceEnabled.value && !userEnabled.value) {
+                    // This page may already use them, so asking for Agents is all it takes.
+                    if (macWindow && instanceEnabled.value && !userEnabled.value && await isLinked()) {
                         await setUserEnabled(true);
                         await nextTick();
                         if (visible.value) {
@@ -48,6 +76,14 @@ export default defineNuxtPlugin(() => {
         cleanup(registerSidebarPage({
             ...page, component: () => import('~/components/sidebar/SidebarAgentsPage.vue'),
             usesDefaultHeader: true,
+            // With nothing linked yet, the app's own list of found agents is the place to start.
+            ...(macWindow && {
+                async canActivate(): Promise<true | 'handled'> {
+                    if (cloud.value || await isLinked()) return true;
+                    mac!.showAgents();
+                    return 'handled';
+                },
+            }),
         }));
         if (enabled === 'cloud' || (!trustedClient && clientKind !== 'linked')) return;
         const pane = usePaneApps().registerPaneApp({
@@ -77,14 +113,27 @@ export default defineNuxtPlugin(() => {
             if (location.hash.startsWith('#or3-agent=')) location.reload();
         };
         window.addEventListener('hashchange', onLaunch);
-        // The Mac app asks for a chat: from a notification, or its own list of agents. Unanswered, it opens it itself.
-        const onChat = (event: Event) => {
-            const threadId = event instanceof CustomEvent && event.detail;
-            if (typeof threadId !== 'string' || !visible.value || session.state.status !== 'ready') return;
+        const ready = () => visible.value && session.state.status === 'ready';
+        // Canceling the event tells the Mac app this page accepted the chat.
+        const onChat = async (event: Event) => {
+            const threadId: unknown = event instanceof CustomEvent && event.detail;
+            if (typeof threadId !== 'string' || !threadId.trim() || !ready()) return;
             event.preventDefault();
-            void useAgentNavigation().openAgentThread(threadId, true);
+            const epoch = session.scopeEpoch;
+            const known = () => session.state.threads.some(t => t.id === threadId)
+                || session.state.pastThreads.some(t => t.id === threadId);
+            // A chat just created on this Mac may not have reached this page yet.
+            if (!known()) {
+                const refreshed = await session.refresh().catch(() => false);
+                if (epoch !== session.scopeEpoch) return;
+                if (!refreshed || !ready() || !known()) {
+                    chatError('Couldn’t load this chat. Choose Open chat to try again.');
+                    return;
+                }
+            }
+            await useAgentNavigation().openAgentThread(threadId, true);
         };
-        if (mac?.openPipe) window.addEventListener('or3-open-agent-chat', onChat);
+        if (macWindow) window.addEventListener('or3-open-agent-chat', onChat);
         cleanup(() => {
             window.removeEventListener('hashchange', onLaunch);
             window.removeEventListener('or3-open-agent-chat', onChat);
@@ -95,5 +144,8 @@ export default defineNuxtPlugin(() => {
             session.disconnect();
         });
     }, { immediate: true });
-    if (import.meta.hot) import.meta.hot.dispose(stop);
+    if (import.meta.hot) import.meta.hot.dispose(() => {
+        stop();
+        if (onPrepare) window.removeEventListener('or3-prepare-agent-chat', onPrepare);
+    });
 });

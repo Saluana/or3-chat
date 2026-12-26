@@ -2,9 +2,10 @@ Agent harness icons from LobeHub, @lobehub/icons-static-svg 1.107.0
 https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.107.0
 https://github.com/lobehub/lobe-icons/blob/master/LICENSE
 
-hermes.svg    icons/hermesagent.svg     Nous Research Hermes Agent, solid charcoal
-codex.svg     icons/codex.svg           OpenAI Codex, solid blue from codex-color.svg
-openclaw.svg  icons/openclaw-color.svg  OpenClaw, shortened gradient IDs
+badges.svg, from left to right
+icons/codex.svg           OpenAI Codex, solid blue from codex-color.svg
+icons/hermesagent.svg     Nous Research Hermes Agent, solid charcoal
+icons/openclaw-color.svg  OpenClaw, shortened gradient IDs
 
 Original paths retained. Removed inline sizing and layout styles.
 Product names and marks belong to their respective owners.

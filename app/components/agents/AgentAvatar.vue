@@ -3,7 +3,7 @@ import { computed, ref, useId } from 'vue';
 import { harnessName } from '~~/shared/agents/names';
 import type { BirdPreference } from '~~/shared/agents/types';
 import AgentBirdPortrait from './AgentBirdPortrait.vue';
-import { activeBird, agentPhoto, baseBird, displayedBird } from './birds';
+import { activeBird, baseBird, displayedBird, preferredPhoto } from './birds';
 
 const props = withDefaults(defineProps<{
     agentKey: string;
@@ -19,13 +19,13 @@ const harness = computed(() => props.size === 'md' && !props.hideHarness
     ? harnessName(props.agentKey)
     : undefined);
 
+// One request for the entire strip, independent of which agents are connected.
+const logoPosition = computed(() => props.agentKey === 'codex' ? '0%' : props.agentKey === 'hermes' ? '50%' : '100%');
+
 const base = computed(() => '/agent-birds/' + baseBird(props.agentKey) + '-poses.webp');
 const custom = computed(() => displayedBird(activeBird(props.bird)));
 const broken = ref<string>();
-const picture = computed(() => {
-    if (props.bird && props.bird.mode !== 'auto') return;
-    return props.avatar === broken.value ? undefined : agentPhoto(props.avatar);
-});
+const picture = computed(() => props.avatar === broken.value ? undefined : preferredPhoto(props.avatar, props.bird));
 
 // Each occurrence needs its own clock, even across several rows for one agent.
 // Vue IDs stay stable through hydration and re-renders. Spread adjacent IDs
@@ -41,10 +41,10 @@ const timing = {
 </script>
 
 <template>
-    <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2, pictured: picture }]"
+    <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2, pictured: picture, still: bird?.animated === false }]"
         :style="timing" aria-hidden="true">
         <img v-if="picture" class="picture" :src="picture" alt="" draggable="false" decoding="async" @error="broken = picture" />
-        <AgentBirdPortrait v-else-if="custom" class="bird" :bird="custom" :fallback="base" :animated="bird?.animated" />
+        <AgentBirdPortrait v-else-if="custom" :key="custom.id" class="bird" :bird="custom" :fallback="base" :animated="bird?.animated" />
         <span v-else class="bird" :style="{ backgroundImage: `url(${base})` }" />
         <svg v-if="sleeping" class="dream" viewBox="0 0 40 40" fill="none" stroke="currentColor"
             stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
@@ -52,7 +52,7 @@ const timing = {
             <path class="big-z" d="M31 2h6l-6 6h6" />
         </svg>
         <span v-if="harness" class="harness-badge" :title="harness">
-            <span class="harness-logo" :style="{ backgroundImage: `url(/agent-harnesses/${agentKey}.svg)` }" />
+            <span class="harness-logo" :style="{ backgroundPositionX: logoPosition }" />
         </span>
     </span>
 </template>
@@ -80,7 +80,7 @@ const timing = {
 .harness-logo {
     position: absolute;
     inset: 1px;
-    background: center / contain no-repeat;
+    background: url(/agent-harnesses/badges.svg) 0 center / 300% 100% no-repeat;
 }
 @container agent-avatar (min-width: 32px) {
     .harness-badge { display: block; }
@@ -134,6 +134,7 @@ const timing = {
     .sleeping .bird { animation: sleep var(--breath) step-end var(--offset) infinite; }
     .dream { animation: drift var(--breath) ease-in-out var(--offset) infinite; }
 }
+.still .bird, .still .dream { animation: none; }
 .bird.waiting { background-color: color-mix(in srgb, currentColor 6%, transparent); }
 .bird.portrait { background-size: 200% 100%; animation: none; }
 .sleeping .bird.portrait { background-position-x: 100%; animation: none; }

@@ -5,8 +5,8 @@ import type { AgentMedia } from '~~/packages/agent-connector/src/contracts';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useIcon } from '~/composables/useIcon';
 
-const props = defineProps<{ threadId: string; file: AgentMedia; compact: boolean }>();
-const session = useAgentSession();
+const props = defineProps<{ threadId: string; file: AgentMedia; compact: boolean; load?: () => Promise<Blob> }>();
+const session = props.load ? undefined : useAgentSession();
 const container = ref<HTMLElement>();
 const ImagePreviewDialog = defineAsyncComponent(() => import('~/components/chat/ImagePreviewDialog.vue'));
 const viewerOpen = ref(false);
@@ -40,7 +40,7 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
         url.value = '';
     });
     try {
-        const blob = await session.loadMedia(props.threadId, props.file);
+        const blob = props.load ? await props.load() : await session?.loadMedia(props.threadId, props.file);
         if (stale) return;
         if (blob) url.value = URL.createObjectURL(blob);
         else failed.value = true;

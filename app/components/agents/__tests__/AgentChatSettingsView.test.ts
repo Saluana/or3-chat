@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentPublicInstance } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import * as transport from '~/composables/agents/agentTransport';
+import * as linkedDevice from '~/composables/agents/linked/useLinkedDevice';
 import AgentChatSettingsView from '../AgentChatSettingsView.vue';
 import { createAgentSession, setAgentSession } from '../../../composables/agents/useAgentSession';
 import { THREAD, agentBinding, agentThread, fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
@@ -126,8 +128,41 @@ describe('AgentChatSettingsView', () => {
     });
 });
 
+describe('Rename agent', () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('is asked of the Mac app from a workspace, and hidden where nobody can', async () => {
+        vi.spyOn(transport, 'agentClientKind').mockReturnValue('linked');
+        const showRename = vi.fn();
+        const mock = vi.mocked(vi.spyOn(linkedDevice, 'useLinkedDevice'), { partial: true });
+        mock.mockReturnValue({ showRename });
+        const { wrapper } = await open();
+        await wrapper.get('[data-rename]').trigger('click');
+        expect(showRename.mock.calls).toEqual([['binding-1']]);
+        expect(wrapper.emitted('close')).toHaveLength(1);
+        expect(wrapper.find('[aria-label="Agent name"]').exists()).toBe(false);
+        mock.mockReturnValue(undefined);
+        expect((await open()).wrapper.find('[data-rename]').exists()).toBe(false);
+    });
+});
+
 describe('Change bird', () => {
     afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+    it('opens the Mac picker for this binding only in a supported workspace', async () => {
+        vi.spyOn(transport, 'agentClientKind').mockReturnValue('linked');
+        const showBird = vi.fn();
+        const mock = vi.mocked(vi.spyOn(linkedDevice, 'useLinkedDevice'), { partial: true });
+        mock.mockReturnValue({ showBird });
+        const { wrapper, connector } = await open();
+        await wrapper.get('[data-change-bird]').trigger('click');
+        expect(showBird.mock.calls).toEqual([['binding-1']]);
+        expect(wrapper.emitted('close')).toHaveLength(1);
+        expect(connector.calls.some(call => call.method === 'PATCH')).toBe(false);
+        mock.mockReturnValue(undefined);
+        const browser = await open();
+        expect(browser.wrapper.find('[data-change-bird]').exists()).toBe(false);
+    });
 
     it('resumes a saved hatch once when multiple avatars appear after reload', async () => {
         const id = 'custom-12345678-1234-4123-8123-123456789abc';
