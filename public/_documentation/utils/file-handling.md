@@ -132,7 +132,9 @@ of leaving an invisible image attachment in the draft. Document AI size checks
 count decoded base64 bytes, excluding padding, against the attachment limit.
 
 New regular chat uploads also create a catalog entry. Supported UTF-8 `.txt`,
-`.md`, and `.csv` uploads insert a removable chat reference. Images and PDFs use
+`.md`, and `.csv` uploads insert a removable chat reference. While these files import,
+Send stays disabled and pressing Enter keeps the draft in place. Check the
+references when the imports finish, then send the message. Images and PDFs use
 the existing attachment/model compatibility flow. **Ask in chat** checks for the
 original of a saved image or PDF before opening the chat. If the original is
 missing, Files stays open. It asks you to reconnect when offline or to retry or upload the file again when online. The composer
