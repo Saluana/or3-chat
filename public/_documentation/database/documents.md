@@ -33,7 +33,9 @@ as a separate document in Files, then reloads the original with the other tab
 or pane’s saved edits. Use **Open recovered copy** to review your local edits.
 If the original cannot reload, the link stays available and your draft stays open.
 Retrying in the same session reuses the saved copy if both the draft and the copy
-are unchanged. New edits and other panes’ pending drafts stay separate. If saving
+are unchanged. If the copy changed or was deleted, the editor removes the link
+and keeps the draft. Choose **Save local copy and reload** again to save a new copy.
+New edits and other panes’ pending drafts stay separate. If saving
 the copy fails, your draft remains available to retry.
 
 Native documents remain local-first. A saved row exceeding the shared 256 KiB

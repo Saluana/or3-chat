@@ -683,11 +683,13 @@ async function recoverLocalCopy() {
     const owner = paneConflict.value ? conflictKey() : undefined;
     const isCurrent = () => origin.isCurrent() && current.state.doc === document && titleDraft.value === title;
     restoring.value = true;
-    let committed: { id: string; title: string } | undefined;
+    // A retry can invalidate a previously committed copy. An uncommitted
+    // write failure leaves this undefined.
+    let committed: { id: string; title: string } | null | undefined;
     try {
         const copy = await saveDocumentRecoveryCopy(origin.id, { title, content: document.toJSON() }, {
             conflictOwner: owner, isCurrent,
-            onCommitted(saved) { committed = saved; },
+            onRecoveryCopy(saved) { committed = saved; },
         }, origin.db);
         if (!origin.isCurrent()) return;
         captureSave.cancel();
@@ -712,7 +714,9 @@ async function recoverLocalCopy() {
             recoveryMessage.value = `Your local edits were saved as “${committed.title}” in Files. The original could not be reloaded. Your draft is still retained.`;
         } else {
             recoveredId.value = undefined;
-            recoveryMessage.value = presentError(caught, { fallbackMessage: 'The copy could not be saved. Your draft is still retained.' }).message;
+            recoveryMessage.value = committed === null
+                ? 'The recovered copy changed or is unavailable. Your draft is still retained. Save a local copy again to keep your edits.'
+                : presentError(caught, { fallbackMessage: 'The copy could not be saved. Your draft is still retained.' }).message;
         }
     } finally {
         restoring.value = false;

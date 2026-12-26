@@ -490,7 +490,7 @@ const recoveryCopies = new WeakMap<DocState, Map<string | undefined, {
 export async function saveDocumentRecoveryCopy(
     id: string,
     draft: { title: string; content: TipTapDocument },
-    options: { conflictOwner?: string; isCurrent: () => boolean; onCommitted?: (copy: Document) => void },
+    options: { conflictOwner?: string; isCurrent: () => boolean; onRecoveryCopy?: (copy: Document | null) => void },
     db = getDb(),
 ): Promise<Document> {
     const st = ensure(id, db);
@@ -539,7 +539,7 @@ export async function saveDocumentRecoveryCopy(
         if (copies.get(owner)?.write === write) copies.delete(owner);
         throw error;
     }
-    options.onCommitted?.(copy);
+    options.onRecoveryCopy?.(copy);
     if (!options.isCurrent()) throw new Error('The document changed. Your draft is still retained.');
     const latest = await getDocumentInDb(db, id);
     if (latest && reuse && options.isCurrent()) {
@@ -547,7 +547,8 @@ export async function saveDocumentRecoveryCopy(
         const saved = await getDocumentInDb(db, copy.id);
         if (!saved || saved.title !== copy.title || JSON.stringify(saved.content) !== JSON.stringify(copy.content)) {
             if (copies.get(owner)?.write === write) copies.delete(owner);
-            throw new Error('The recovered copy changed. Your draft is still retained.');
+            options.onRecoveryCopy?.(null);
+            throw new Error('The recovered copy changed or is unavailable. Your draft is still retained.');
         }
     }
     if (!options.isCurrent() || st.nextGeneration !== generation || st.record !== record || st.flushPromise

@@ -145,7 +145,7 @@ it('shows failed automatic history separately from body durability and retries w
     expect((await db.posts.get(id))?.content).toContain('Newer draft after failed checkpoint');
 });
 
-it.each(['shared', 'pane'])('keeps one linked copy through repeated reload failures for a %s draft', async kind => {
+async function failRecoveryReload(kind: string) {
     await mountEditor();
     const session = getActiveDocumentEditorSession(id, 'audit-tab')!;
     editor.commands.setContent(content('Local draft'), { emitUpdate: true });
@@ -163,10 +163,19 @@ it.each(['shared', 'pane'])('keeps one linked copy through repeated reload failu
     get.mockRejectedValue(new Error('Read failed'));
     await recover();
     await vi.waitFor(() => expect(wrapper.text()).toContain('The original could not be reloaded'));
-    const link = () => wrapper.get('a[target="_blank"]').attributes('href');
+    const link = () => {
+        const href = wrapper.get('a[target="_blank"]').attributes('href');
+        if (!href?.startsWith('/docs/')) throw new Error('Expected a recovered document link');
+        return href;
+    };
     const saved = link();
     const state = useDocumentState(id, db);
     expect(editor.getText()).toBe('Local draft');
+    return { get, recover, button, saved, link, state };
+}
+
+it.each(['shared', 'pane'])('keeps one linked copy through repeated reload failures for a %s draft', async kind => {
+    const { get, recover, button, saved, link, state } = await failRecoveryReload(kind);
     get.mockResolvedValue(undefined);
     await recover();
     get.mockRestore();
@@ -179,6 +188,32 @@ it.each(['shared', 'pane'])('keeps one linked copy through repeated reload failu
     expect(editor.getText()).toBe(kind === 'pane' ? 'Other pane' : 'Remote winner');
     expect(await db.posts.count()).toBe(2);
     expect((await db.posts.get(id))?.content).toContain('Remote winner');
+});
+
+it.each([
+    ['shared', 'deleted'], ['pane', 'deleted'],
+    ['shared', 'edited'], ['pane', 'edited'],
+] as const)('retains the %s draft when the recovered copy was %s before retry', async (kind, change) => {
+    const { get, recover, button, saved, link } = await failRecoveryReload(kind);
+    get.mockRestore();
+    const copyId = decodeURIComponent(saved.slice('/docs/'.length));
+    if (change === 'deleted') await documents.softDeleteDocumentInDb(db, copyId);
+    else await documents.updateDocumentInDb(db, copyId, { content: content('Independent edit') });
+
+    await recover();
+    expect(editor.getText()).toBe('Local draft');
+    expect(wrapper.find('a[target="_blank"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('in Files');
+    expect(wrapper.text()).toContain('The recovered copy changed or is unavailable');
+    expect(await db.posts.count()).toBe(2);
+
+    await button().trigger('click');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('The original has been reloaded'));
+    expect(link()).not.toBe(saved);
+    expect((await db.posts.get(decodeURIComponent(link().slice('/docs/'.length))))?.content).toContain('Local draft');
+    const previous = await db.posts.get(copyId);
+    if (change === 'deleted') expect(previous?.deleted).toBe(true);
+    else expect(previous?.content).toContain('Independent edit');
 });
 
 it('recovers a stale buffer into a separate copy, preserves the remote save and resumes editing', async () => {
