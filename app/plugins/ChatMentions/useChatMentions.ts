@@ -5,6 +5,7 @@ import { reportError } from '~/utils/errors';
 import { FILE_CATALOG_POST_TYPE, isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
+import type { ExplorerItemKey } from '~/db/schema';
 import { parseFileHashes } from '~/db/files-util';
 
 export interface MentionItem {
@@ -87,6 +88,21 @@ if (typeof window !== 'undefined') {
     import.meta.hot?.dispose(() => window.removeEventListener('or3:invalidate-mention-index', resetIndex));
 }
 
+async function readDocumentTitles(db: ReturnType<typeof getDb>) {
+    try {
+        // The next key component is numeric. An array sorts above every timestamp.
+        const keys = await db.posts.where('explorer_item_key')
+            .between(['active', 'document'], ['active', 'document', []])
+            .keys() as unknown as ExplorerItemKey[];
+        // Preserve the postType index's primary-key order for tied results.
+        return keys.map(([, , , title, id]) => ({ id, title }))
+            .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    } catch {
+        const posts = await db.posts.where('postType').equals('doc').toArray();
+        return posts.filter(isVisibleWorkspaceItem);
+    }
+}
+
 /** Share initial work; reset cancels publication by any superseded build. */
 export function initMentionsIndex(): Promise<void> {
     if (workspaceGeneration !== getWorkspaceGeneration()) {
@@ -102,7 +118,7 @@ export function initMentionsIndex(): Promise<void> {
         try {
             const nextRecords = await db.transaction('r', db.posts, db.threads, db.file_meta, async () => {
                 const [documents, files, threads] = await Promise.all([
-                    db.posts.where('postType').equals('doc').toArray(),
+                    readDocumentTitles(db),
                     db.posts.where('postType').equals(FILE_CATALOG_POST_TYPE).toArray(),
                     db.threads.toArray(),
                 ]);
@@ -115,7 +131,7 @@ export function initMentionsIndex(): Promise<void> {
                 const liveFiles = new Set(metadata.flatMap(meta => meta && !meta.deleted ? [meta.hash] : []));
                 const rows: IndexRecord[] = [];
                 for (const post of documents) {
-                    if (isVisibleWorkspaceItem(post)) rows.push({ id: `document:${post.id}`, recordId: post.id,
+                    rows.push({ id: `document:${post.id}`, recordId: post.id,
                         title: post.title || 'Untitled', source: 'document' });
                 }
                 for (const { post, hash } of candidates) {
