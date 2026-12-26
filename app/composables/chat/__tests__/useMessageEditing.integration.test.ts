@@ -345,6 +345,57 @@ describe('independent message edits', () => {
         expect(localStorage.getItem(key)).toBeNull();
     });
 
+    it.each(['save', 'cancel', 'peer changed', 'legacy'])('resolves a shared baseline refresh on %s', async mode => {
+        const { id, db } = await fixture('A');
+        setActiveWorkspaceDb(id);
+        const legacy = 'or3:message-edit:v1:' + JSON.stringify([null, db.name, 'thread', 'message']);
+        if (mode === 'legacy') {
+            localStorage.setItem(legacy, JSON.stringify({ text: 'first attempt', original: 'A' }));
+        } else {
+            const seed = open();
+            seed.editor.draft.value = 'first attempt';
+            seed.scope.stop(); // Leave before the initial revision read completes.
+        }
+        await db.messages.get('message');
+        const peer = open();
+        const writer = open();
+        await db.messages.get('message');
+        expect(peer.editor.draft.value).toBe('first attempt');
+        expect(writer.editor.draft.value).toBe('first attempt');
+        if (mode === 'peer changed') peer.editor.draft.value = 'still pending';
+        peer.scope.stop();
+
+        if (mode === 'cancel') writer.editor.cancelEdit();
+        else {
+            writer.editor.draft.value = 'revised';
+            expect(await writer.editor.saveEdit()).toBe('saved');
+        }
+        writer.scope.stop();
+        const stored = mode === 'cancel' ? 'A' : 'revised';
+        expect((await db.messages.get('message'))?.data).toMatchObject({ content: stored });
+        const fresh = open(stored);
+        expect(fresh.editor.draft.value).toBe(mode === 'peer changed' ? 'still pending' : stored);
+        expect(localStorage.getItem(legacy)).toBeNull();
+        fresh.editor.cancelEdit();
+        fresh.scope.stop();
+    });
+
+    it('preserves a peer refresh with identical text but a different revision', async () => {
+        const { id, db } = await fixture('A');
+        setActiveWorkspaceDb(id);
+        const key = 'or3:message-edit:v1:' + JSON.stringify([null, db.name, 'thread', 'message']);
+        const draft = { text: 'same correction', original: 'A' };
+        localStorage.setItem(key, JSON.stringify(draft));
+        const reader = open();
+        const newer = JSON.stringify({ ...draft, baseline: { clock: 2, updated_at: 1, thread_id: 'thread', content: 'A' } });
+        localStorage.setItem(key, newer);
+        await db.messages.get('message');
+        reader.editor.cancelEdit();
+        reader.scope.stop();
+        expect(localStorage.getItem(key)).toBe(newer);
+        localStorage.removeItem(key);
+    });
+
     it('keeps a peer draft when its thread is discovered after typing', async () => {
         const { id, db } = await fixture('A');
         setActiveWorkspaceDb(id);

@@ -170,8 +170,17 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
         try {
             // A delayed baseline read must not replace another tab's newer draft
             // or recreate one that was explicitly cleared while the read waited.
-            if (refreshBaseline && (storageFailed || localStorage.getItem(key) !== journal)) return;
             const next = JSON.stringify({ text: draft.value, original: original.value, baseline });
+            if (refreshBaseline) {
+                if (storageFailed) return;
+                const current = localStorage.getItem(key);
+                if (current !== journal) {
+                    // Another reader may have filled in exactly the same revision.
+                    // Only adopt that snapshot so Save or Cancel can retire it.
+                    if (journal && current === next) journal = current;
+                    return;
+                }
+            }
             if (next === journal) return;
             // Two editors can resume the same snapshot. Write privately before
             // retiring the exact snapshot shown to this editor.
