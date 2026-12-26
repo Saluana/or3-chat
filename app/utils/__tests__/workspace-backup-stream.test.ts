@@ -113,7 +113,11 @@ describe('workspace backup export stream', () => {
             name: 'test-db',
             verno: 1,
             tables,
-            transaction: async (_mode: string, _tables: unknown, operation: () => Promise<void>) => operation(),
+            transaction: async (
+                _mode: string,
+                _tables: unknown,
+                operation: (tx: { idbtrans: EventTarget }) => Promise<void>
+            ) => operation({ idbtrans: new EventTarget() }),
             table(name: string) {
                 const found = tables.find((table) => table.name === name);
                 if (!found) {
