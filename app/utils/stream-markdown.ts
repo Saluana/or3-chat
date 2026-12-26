@@ -104,6 +104,15 @@ function createStreamingSplitter() {
     };
 }
 
+// Only single-line paragraphs with an unambiguous prose start. Exclude
+// containers, definitions, HTML, math and fences even in earlier paragraphs.
+function ordinaryParagraphs(source: string) {
+    if (!source.endsWith('\n\n')) return false;
+    return source.slice(0, -2).split('\n\n').every(line =>
+        /^(?:\*\*)?[a-z]/i.test(line) && !/[\n<>[\]$`~\\|]/.test(line),
+    );
+}
+
 const ChatMermaidBlock = defineComponent({
     props: {
         code: { type: String, required: true },
@@ -294,7 +303,37 @@ export const StreamMarkdown = defineComponent({
             return { nodes, fenceCount };
         }
 
-        const prefix = computed(() => renderCompleted(stablePrefix.value ? getCompletedMarkdown(stablePrefix.value, props).segments : []));
+        // Match the completed renderer's inputs. Only fully static output can
+        // be reused, so component identity matters only for dynamic segments.
+        const prefixOptions = computed(() => JSON.stringify([
+            props.allowedImagePrefixes, props.allowedLinkPrefixes, props.defaultOrigin,
+            Object.entries(props.components).filter(([, value]) => value).map(([tag]) => tag),
+        ]));
+        type Prefix = ReturnType<typeof renderCompleted> & { source: string; options: string };
+        const prefix = computed<Prefix>(previous => {
+            const source = stablePrefix.value;
+            const options = prefixOptions.value;
+            // Rebase periodically to bound the number of static ranges Vue patches.
+            if (previous?.source && previous.options === options
+                && previous.nodes.length < 64 && source.startsWith(previous.source)) {
+                const appended = source.slice(previous.source.length);
+                if (ordinaryParagraphs(appended)) {
+                    const { segments } = getCompletedMarkdown(appended, props);
+                    const segment = segments[0];
+                    if (segments.length === 1 && segment?.kind === 'static') {
+                        // remark-rehype inserts one text node between root blocks.
+                        // Identical paragraphs may share a cache entry but need unique keys.
+                        const node = renderSegment({
+                            ...segment, html: '\n' + segment.html, count: segment.count + 1, key: Symbol(),
+                        });
+                        return { source, options, nodes: [...previous.nodes, node], fenceCount: 0 };
+                    }
+                }
+            }
+            const segments = source ? getCompletedMarkdown(source, props).segments : [];
+            const reusable = segments.length === 1 && segments[0]?.kind === 'static' && ordinaryParagraphs(source);
+            return { ...renderCompleted(segments), source: reusable ? source : '', options };
+        });
 
         return (): VNode => {
             // Keep the tail mounted through finalization. A fresh mount uses the full cache.
