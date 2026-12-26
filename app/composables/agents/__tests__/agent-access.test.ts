@@ -79,3 +79,23 @@ it('keeps agents in view on a linked device while the server can’t be reached'
     await refreshAgentPolicy();
     expect(access.visible.value).toBe(false);
 });
+
+it('keeps a linked device visible when the relay is turned off so held messages and drafts stay intact', async () => {
+    const policy = { instanceEnabled: true, policyGeneration: 1, connectorInstallHint: '', relayUrl: 'https://relay.example.com/' };
+    vi.stubGlobal('$fetch', vi.fn()
+        .mockResolvedValueOnce(policy)
+        .mockResolvedValueOnce({ ...policy, relayUrl: undefined })
+        .mockResolvedValueOnce({ ...policy, instanceEnabled: false, relayUrl: undefined, policyGeneration: 2 }));
+    setLinkedSupport({ access: {} as LinkedSupport['access'], offers: async () => [], passkey: async () => ({}), needsRelay: true });
+    useLinkedConnection()!.state.saved = {} as NonNullable<LinkedState['saved']>;
+    setAgentSession(createAgentSession({ transport: null }));
+    const access = useAgentAccess();
+    await refreshAgentPolicy();
+    expect(access.visible.value).toBe(true);
+    // Turning the relay off never unlinks or hides a linked device.
+    await refreshAgentPolicy();
+    expect(access.visible.value).toBe(true);
+    // Disabling Agents still turns it off.
+    await refreshAgentPolicy();
+    expect(access.visible.value).toBe(false);
+});

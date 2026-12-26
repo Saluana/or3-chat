@@ -77,8 +77,8 @@ export function useAgentAccess() {
     /** A linked device talks to the computer itself, so it carries on while the OR3 server can't be reached. */
     const lastAnswerCounts = () => agentClientKind() === 'linked' && !!useLinkedConnection()?.state.saved;
 
-    /** Nothing about other computers is shown on a site that has no relay to meet them on. */
-    const reachable = computed(() => agentClientKind() !== 'linked' || !linkedNeedsRelay() || !!policy.value?.relayUrl);
+    /** Nothing about other computers is shown on a site that has no relay to meet them on, unless this browser is already linked. */
+    const reachable = computed(() => agentClientKind() !== 'linked' || !linkedNeedsRelay() || !!policy.value?.relayUrl || lastAnswerCounts());
 
     if (!watching && typeof window !== 'undefined') {
         watching = true;
