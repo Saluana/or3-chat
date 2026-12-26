@@ -48,6 +48,80 @@ describe('PaletteSourceIndex', () => {
         vi.resetModules();
     });
 
+    it('retains unchanged chat chunks while replacing resources and invalidating stale scores', async () => {
+        vi.doUnmock('~/core/search/orama');
+        const orama = await import('~/core/search/orama');
+        const { PaletteSourceIndex } = await import('../source-index');
+        const index = new PaletteSourceIndex('chat');
+        const rows = Array.from({ length: 32 }, (_, i) => ({
+            ...resources[0]!, key: `chat:${i}`, recordId: String(i),
+            content: 'commonword '.repeat(400) + 'oldtoken', revision: '1',
+            updatedAt: i === 24 ? 3 : 2,
+        }));
+        await index.replaceAll(rows);
+        const insert = vi.spyOn(orama, 'insertDocumentsBatched');
+        const remove = vi.spyOn(orama, 'removeDoc');
+        try {
+            const query = { term: 'commonword', limit: 8 };
+            const before = await index.search(query);
+            expect(before.usingFallback).toBe(false);
+            // The newer 25th resource must stay outside Orama's first page.
+            expect(before.results.map(hit => hit.key)).not.toContain('chat:24');
+            const pending = index.search(query);
+            const replacement = { ...rows[0]! };
+            await index.upsertResource(replacement);
+            await expect(pending).rejects.toThrow('changed while scoring');
+            expect(index.getResource(replacement.key)).toBe(replacement);
+            expect((await index.search({ term: '', limit: 2 })).results[1]?.key).toBe('chat:1');
+            expect(await index.search(query)).toEqual(before);
+            for (const row of rows.slice(1)) await index.upsertResource({ ...row });
+            expect(insert).not.toHaveBeenCalled();
+            expect(remove).not.toHaveBeenCalled();
+
+            const annotated = { ...replacement, metadata: { messageCount: 1 } };
+            await index.upsertResource(annotated);
+            expect((await index.search(query)).snapshots.get(annotated.key)?.metadata).toEqual(annotated.metadata);
+            expect(insert).not.toHaveBeenCalled();
+
+            annotated.content = annotated.content.replace('oldtoken', 'newtoken');
+            await index.upsertResource({ ...annotated, metadata: { messageCount: 2 } });
+            expect(insert).toHaveBeenCalledTimes(1);
+            expect(remove).toHaveBeenCalledTimes(2);
+            const scoped = { accepts: (row: PaletteResource) => row.key === replacement.key };
+            expect((await index.search({ term: 'oldtoken', ...scoped })).results).toEqual([]);
+            expect((await index.search({ term: 'newtoken', ...scoped })).results[0]?.metadata).toEqual({ messageCount: 2 });
+        } finally {
+            insert.mockRestore();
+            remove.mockRestore();
+            index.dispose();
+        }
+    });
+
+    it('does not reuse unbuilt, removed or plugin chunks', async () => {
+        vi.doUnmock('~/core/search/orama');
+        const orama = await import('~/core/search/orama');
+        const { PaletteSourceIndex } = await import('../source-index');
+        const index = new PaletteSourceIndex('chat');
+        const insert = vi.spyOn(orama, 'insertDocumentsBatched');
+        const row = resources[0]!;
+        try {
+            const signal = AbortSignal.abort();
+            await index.replaceAll([row], { signal });
+            await index.upsertResource(row);
+            await expect(index.upsertResource(row, { signal })).rejects.toMatchObject({ name: 'AbortError' });
+            expect((await index.search({ term: 'unique' })).results[0]?.key).toBe(row.key);
+            await index.removeResource(row.key);
+            await index.upsertResource(row);
+            const plugin = { ...row, pluginGeneration: 1 };
+            await index.upsertResource(plugin);
+            await index.upsertResource(plugin);
+            expect(insert).toHaveBeenCalledTimes(4);
+        } finally {
+            insert.mockRestore();
+            index.dispose();
+        }
+    });
+
     it.each(['abort', 'failure'])('rebuilds all chunks after %s between real Orama batches', async mode => {
         vi.doUnmock('~/core/search/orama');
         const orama = await import('~/core/search/orama');
