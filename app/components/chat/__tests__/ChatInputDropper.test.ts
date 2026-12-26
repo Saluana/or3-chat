@@ -589,9 +589,12 @@ describe('ChatInputDropper', () => {
         const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'here' },
             global: { mocks: { $theme: createThemeMock() } } });
         try {
-            await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; captureDraft: () => void;
-                $: { setupState: { restoreSavedVersion: (version: typeof row) => Promise<void> } } };
+                $: { setupState: { draftRestoration: Promise<void>; restoreSavedVersion: (version: typeof row) => Promise<void> } } };
+            // Start with a hydrated composer so the fallback editor cannot change
+            // the document representation during a timestamp-only recapture.
+            await vm.$.setupState.draftRestoration;
+            await vi.waitFor(() => expect(wrapper.getComponent(EditorContent).props('editor')!.isInitialized).toBe(true));
             vm.setText('live draft');
             await waitForSendEnabled(wrapper);
             const recovery = await import('~/db/workspace-draft-recovery');
@@ -607,7 +610,9 @@ describe('ChatInputDropper', () => {
                 const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 1000);
                 try { vm.captureDraft(); } finally { clock.mockRestore(); }
                 await drafts.flush();
-                expect((await drafts.listVersions()).find(version => version.tab_id === 'here')?.draft?.text).toBe('live draft');
+                const saved = (await drafts.listVersions()).find(version => version.tab_id === 'here')?.draft;
+                expect(saved?.text).toBe('live draft');
+                expect(saved?.editorJson).toEqual(wrapper.getComponent(EditorContent).props('editor')!.getJSON());
             }
             const restore = () => vm.$.setupState.restoreSavedVersion(selected);
             const spy = vi.spyOn(recovery, 'commitDraftVersion').mockImplementation(async (database, input) => {
