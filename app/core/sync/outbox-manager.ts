@@ -72,6 +72,10 @@ const COMMITTED_OUTBOX_WAKE_MS = 40;
 /** Default max batch size */
 const DEFAULT_MAX_BATCH_SIZE = 50;
 
+// Four short write groups per default push. Bound writer contention and
+// rollback without changing provider batching or the atomic claim.
+const MAX_PUTS_PER_TRANSACTION = 13;
+
 /** Max pending ops before emitting capacity warning */
 
 // A request ends before its durable claim expires. If a tab is suspended, the
@@ -867,6 +871,23 @@ export class OutboxManager {
         return true;
     }
 
+    private async writeClaimedGroups(
+        ops: PendingOp[],
+        generation: number,
+        write: (op: PendingOp, tx: Transaction) => Promise<void>
+    ): Promise<void> {
+        for (let start = 0; start < ops.length; start += MAX_PUTS_PER_TRANSACTION) {
+            if (generation !== this.lifecycleGeneration) return;
+            const group = ops.slice(start, start + MAX_PUTS_PER_TRANSACTION);
+            await this.db.transaction('rw', ['pending_ops', 'sync_state'], async tx => {
+                for (const op of group) {
+                    if (generation !== this.lifecycleGeneration) return;
+                    await write(op, tx);
+                }
+            });
+        }
+    }
+
     private async pushBatchWithSplit(
         batch: PendingOp[],
         generation: number,
@@ -896,17 +917,11 @@ export class OutboxManager {
             op.tableName === 'messages' && op.operation === 'put' &&
             !(op.payload as { file_hashes?: unknown } | undefined)?.file_hashes);
         const prepared: PendingOp[] = [];
-        const freeze = async (ops: PendingOp[]) => {
-            // Commit wire intent before provider entry, including on split retries.
-            await this.db.transaction('rw', ['pending_ops', 'sync_state'], async tx => {
-                const pending = tx.table<PendingOp, string>('pending_ops');
-                for (const op of ops) {
-                    if (generation !== this.lifecycleGeneration) return;
-                    if (!await this.ownsClaim(op, tx)) continue;
-                    await pending.put({ ...op, status: 'in_flight' });
-                    valid.push(op);
-                }
-            });
+        // All groups commit before provider entry, including on split retries.
+        const freeze = async (op: PendingOp, tx: Transaction) => {
+            if (!await this.ownsClaim(op, tx)) return;
+            await tx.table<PendingOp, string>('pending_ops').put({ ...op, status: 'in_flight' });
+            valid.push(op);
         };
         let localFailCount = 0;
         const versioned = usesVersionedUploads();
@@ -942,9 +957,9 @@ export class OutboxManager {
                 continue;
             }
             if (simplePuts) prepared.push(normalized);
-            else await freeze([normalized]);
+            else await this.writeClaimedGroups([normalized], generation, freeze);
         }
-        if (prepared.length) await freeze(prepared);
+        if (prepared.length) await this.writeClaimedGroups(prepared, generation, freeze);
         const sanitizedBatch = valid.map(stripReadyAt);
         batch = valid;
         if (!batch.length) return { successCount: 0, failCount: localFailCount, deferred: false, serviceFailure: false };
@@ -994,16 +1009,12 @@ export class OutboxManager {
             // partial results and failure handling on their per-op paths.
             const plainAcks = simplePuts && batch.every(op => {
                 const res = resultsById.get(op.stamp.opId);
-                return res?.success && res.applied !== false;
+                // Superseded rows would add unbounded work to a group.
+                return res?.success && res.applied !== false && !this.superseded.get(op.id)?.length;
             });
             if (plainAcks) {
-                successCount = await this.db.transaction('rw', ['pending_ops', 'sync_state'], async tx => {
-                    let count = 0;
-                    for (const op of batch) {
-                        if (generation !== this.lifecycleGeneration) break;
-                        if (await this.acknowledgeOp(op, undefined, undefined, tx)) count++;
-                    }
-                    return count;
+                await this.writeClaimedGroups(batch, generation, async (op, tx) => {
+                    if (await this.acknowledgeOp(op, undefined, undefined, tx)) successCount++;
                 });
             } else for (const op of batch) {
                 if (generation !== this.lifecycleGeneration) {
