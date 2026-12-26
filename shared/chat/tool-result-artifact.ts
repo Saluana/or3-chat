@@ -1,4 +1,5 @@
 /** Immutable workspace KV chunks keep tool output out of assistant messages. */
+import { jsonPointBytes } from './json-point-bytes';
 import { sha256 } from '@noble/hashes/sha2.js';
 
 const PART_JSON_BYTES = 64 * 1024;
@@ -30,15 +31,6 @@ function splitResult(result: string): string[] {
     }
     parts.push(result.slice(start));
     return parts;
-}
-/** UTF-8 length inside a JSON string, including escapes for lone surrogates. */
-function jsonPointBytes(point: number): number {
-    if (point === 0x22 || point === 0x5c) return 2;
-    if (point < 0x20) return [8, 9, 10, 12, 13].includes(point) ? 2 : 6;
-    if (point < 0x80) return 1;
-    if (point < 0x800) return 2;
-    if (point >= 0xd800 && point <= 0xdfff) return 6;
-    return point <= 0xffff ? 3 : 4;
 }
 export function toolResultArtifactPrefix(threadId: string): string {
     return `chat.tool-result:${encodeURIComponent(threadId)}:`;
