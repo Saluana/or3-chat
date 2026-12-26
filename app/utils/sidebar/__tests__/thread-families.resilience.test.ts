@@ -188,11 +188,37 @@ it('only parses malformed owner data during fallback when a live unassigned chat
     const project = { id: 'p', name: 'Project', created_at: 1, updated_at: 1, clock: 1, deleted: false };
     await db.projects.bulkAdd([{ ...project, data: ['chat'] }, { ...project, id: 'q', data: '{' }]);
     await db.threads.add(thread('chat', { project_id: 'p' }));
-    const read = () => {
-        vi.spyOn(db.WhereClause.prototype, 'anyOf').mockImplementationOnce(rejectIndex);
-        return readFamilyPage(db, { type: 'thread', filter: { projectId: 'p' }, limit: 5 });
-    };
+    const read = () => readFamilyPage(db, { type: 'thread', filter: { projectId: 'p' }, limit: 5 });
+    const index = vi.spyOn(db.projects, 'where').mockImplementation(rejectIndex);
     expect((await read()).items.map(item => item.id)).toEqual(['chat']);
+    expect(index).not.toHaveBeenCalled();
     await db.threads.update('chat', { project_id: null });
     await expect(read()).rejects.toThrow(SyntaxError);
+    expect(index).toHaveBeenCalledExactlyOnceWith('chat_ids');
+});
+
+it('queries owners only for live unassigned chats and skips the lookup for explicit membership', async () => {
+    await db.threads.bulkAdd([
+        thread('explicit', { project_id: 'p' }), thread('foreign', { project_id: 'q' }),
+        thread('gone', { deleted: true }), thread('candidate', { project_id: 'p' }),
+    ]);
+    await db.projects.add({
+        id: 'p', name: 'Project', created_at: 1, updated_at: 1, clock: 1, deleted: false,
+        data: ['explicit', 'foreign', 'missing', 'gone', 'candidate', ' candidate '],
+    });
+    const index = vi.spyOn(db.projects, 'where');
+    const scan = vi.spyOn(db.projects, 'toArray');
+    const ranges = vi.spyOn(db.WhereClause.prototype, 'anyOf');
+    const read = () => readFamilyPage(db, { type: 'thread', filter: { projectId: 'p' }, limit: 5 });
+    const explicit = await read();
+    expect(explicit.items.map(item => item.id)).toEqual(['explicit', 'candidate']);
+    expect(index).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
+
+    await db.threads.update('candidate', { project_id: null });
+    ranges.mockClear();
+    expect((await read()).items.map(item => item.id)).toEqual(['explicit', 'candidate']);
+    expect(index).toHaveBeenCalledExactlyOnceWith('chat_ids');
+    expect(ranges).toHaveBeenNthCalledWith(1, ['candidate']);
+    expect(scan).not.toHaveBeenCalled();
 });

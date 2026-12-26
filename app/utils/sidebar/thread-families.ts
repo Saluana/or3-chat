@@ -124,19 +124,20 @@ async function legacyProjectMembers(db: Or3DB, projectId?: string) {
     if (!project || project.deleted) return legacy;
     const ids = [...new Set(normalizeProjectData(project.data).filter(entry => entry.kind === 'chat').map(entry => entry.id))];
     if (!ids.length) return legacy;
-    const threadRows = db.threads.bulkGet(ids);
-    let threads: (Thread | undefined)[];
+    const candidateIds: string[] = [];
+    for (const thread of await db.threads.bulkGet(ids)) {
+        if (thread && !thread.deleted && !thread.project_id) candidateIds.push(thread.id);
+    }
+    if (!candidateIds.length) return legacy;
+
     let owners: Project[];
     try {
-        [threads, owners] = await Promise.all([threadRows, db.projects.where('chat_ids').anyOf(ids).distinct().toArray()]);
+        owners = await db.projects.where('chat_ids').anyOf(candidateIds).distinct().toArray();
     } catch {
-        [threads, owners] = await Promise.all([threadRows, db.projects.toArray()]);
+        owners = await db.projects.toArray();
     }
     const candidates = new Map<string, Project | null | undefined>();
-    for (const thread of threads) {
-        if (thread && !thread.deleted && !thread.project_id) candidates.set(`chat:${thread.id}`, undefined);
-    }
-    if (!candidates.size) return legacy;
+    for (const id of candidateIds) candidates.set(`chat:${id}`, undefined);
 
     // Repeated entries in one row count once. A second row makes the owner ambiguous.
     for (const owner of owners) {
@@ -148,8 +149,8 @@ async function legacyProjectMembers(db: Or3DB, projectId?: string) {
             candidates.set(key, previous === undefined || previous === owner ? owner : null);
         }
     }
-    for (const thread of threads) {
-        if (thread && candidates.get(`chat:${thread.id}`)?.id === projectId) legacy.add(thread.id);
+    for (const id of candidateIds) {
+        if (candidates.get(`chat:${id}`)?.id === projectId) legacy.add(id);
     }
     return legacy;
 }
