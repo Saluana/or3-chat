@@ -598,6 +598,19 @@ export async function recoverBackgroundJob(
         threadId: result.threadId, messageId: result.messageId, historyVersion: 1 };
 }
 
+const TOOL_VALIDATOR = /^[a-f0-9]{64}$/;
+
+// Owned by one sequential poll loop. Keep the wire snapshot isolated from
+// subscriber edits and local pending-tool projections.
+export interface PollToolState {
+    snapshot?: {
+        jobId: string;
+        attempt: number;
+        validator: string;
+        calls: NonNullable<BackgroundJobStatus['tool_calls']>;
+    };
+}
+
 /**
  * `pollJobStatus`
  *
@@ -609,7 +622,8 @@ export async function pollJobStatus(
     offset?: number,
     signal?: AbortSignal,
     attempt?: number,
-    reasoningOffset?: number
+    reasoningOffset?: number,
+    tools?: PollToolState
 ): Promise<BackgroundJobStatus> {
     const query = new URLSearchParams();
     if (typeof offset === 'number' && Number.isFinite(offset) && offset >= 0) {
@@ -625,6 +639,11 @@ export async function pollJobStatus(
     ) {
         query.set('attempt', String(Math.floor(attempt)));
     }
+    const previous = tools?.snapshot;
+    const retained = previous && previous.jobId === jobId && previous.attempt === attempt &&
+        TOOL_VALIDATOR.test(previous.validator) && previous.calls.length
+        ? previous : undefined;
+    if (tools) query.set('tool_validator', retained?.validator ?? '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     const url = `/api/jobs/${jobId}/status${suffix}`;
     let resp: Response;
@@ -706,7 +725,28 @@ export async function pollJobStatus(
             false
         );
     }
-    return normalizeBackgroundJobUsage(decoded as BackgroundJobStatus);
+    const status = decoded as BackgroundJobStatus & { tool_validator?: unknown; tools_unchanged?: unknown };
+    if (!tools || (!previous && !('tool_validator' in status) && !('tools_unchanged' in status))) {
+        return normalizeBackgroundJobUsage(status);
+    }
+
+    const { tool_validator, tools_unchanged, ...snapshot } = status;
+    delete tools.snapshot;
+    const eligible = snapshot.id === jobId && snapshot.status === 'streaming' &&
+        !snapshot.content_reset && !snapshot.reasoning_reset && snapshot.attempt === attempt;
+    if (tools_unchanged !== undefined) {
+        if (!eligible || !retained || tools_unchanged !== retained.validator ||
+            'tool_calls' in snapshot || tool_validator !== undefined) {
+            // Retry from the same offsets without a validator.
+            throw new BackgroundJobPollError('Invalid tool delta', 'protocol', true);
+        }
+        snapshot.tool_calls = structuredClone(retained.calls);
+        tools.snapshot = retained;
+    } else if (eligible && attempt !== undefined && typeof tool_validator === 'string' &&
+        TOOL_VALIDATOR.test(tool_validator) && Array.isArray(snapshot.tool_calls) && snapshot.tool_calls.length) {
+        tools.snapshot = { jobId, attempt, validator: tool_validator, calls: structuredClone(snapshot.tool_calls) };
+    }
+    return normalizeBackgroundJobUsage(snapshot);
 }
 
 /**

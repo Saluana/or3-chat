@@ -18,6 +18,38 @@ describe('background job transport', () => {
         expect(mismatch).toHaveBeenCalledTimes(calls);
     });
 
+    it('restores isolated tool snapshots, retries invalid deltas and accepts legacy responses', async () => {
+        const token = 'a'.repeat(64);
+        const status = { id: 'job', status: 'streaming', attempt: 1 };
+        const calls = [{ name: 'lookup', status: 'complete', result: 'private' }];
+        const full = { ...status, tool_calls: calls, tool_validator: token };
+        const delta = { ...status, tools_unchanged: token };
+        const request = vi.fn()
+            .mockResolvedValueOnce(Response.json(full))
+            .mockRejectedValueOnce(new TypeError('dropped'))
+            .mockResolvedValueOnce(Response.json(delta))
+            .mockResolvedValueOnce(Response.json({ ...delta, attempt: 2 }))
+            .mockResolvedValueOnce(Response.json({ ...status, tool_calls: calls }))
+            .mockResolvedValueOnce(Response.json(full))
+            .mockResolvedValueOnce(Response.json({ ...status, tool_calls: [] }))
+            .mockResolvedValueOnce(Response.json(delta));
+        vi.stubGlobal('fetch', request);
+        const state = {};
+        const poll = () => pollJobStatus('job', 0, undefined, 1, 0, state);
+        const first = await poll();
+        first.tool_calls?.splice(0);
+        await expect(poll()).rejects.toMatchObject({ retryable: true });
+        expect(await poll()).toEqual({ ...status, tool_calls: calls });
+        await expect(poll()).rejects.toMatchObject({ retryable: true });
+        expect((await poll()).tool_calls).toEqual(calls);
+        await poll();
+        expect((await poll()).tool_calls).toEqual([]);
+        await expect(poll()).rejects.toMatchObject({ retryable: true });
+        expect(request.mock.calls.map(([url]) => new URL(String(url), 'http://test').searchParams.get('tool_validator')))
+            .toEqual(['1', token, token, token, '1', '1', token, '1']);
+        expect(JSON.stringify(request.mock.calls)).not.toContain('private');
+    });
+
     it('includes session credentials on status and abort', async () => {
         const request = vi.fn()
             .mockResolvedValueOnce(Response.json({ status: 'streaming' }))

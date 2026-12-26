@@ -4,6 +4,7 @@
  * Purpose:
  * Polls the current state and content of a background job.
  */
+import { createHash } from 'node:crypto';
 import { getJobLiveState, readViewerSnapshot } from '../../../utils/background-jobs/viewers';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getJobProvider } from '../../../utils/background-jobs/store';
@@ -116,8 +117,25 @@ export default defineEventHandler(async (event) => {
                 reasoningOffset >= 0
               ? effectiveReasoning.slice(safeReasoningOffset)
               : effectiveReasoning;
+        // Hash only material results, after all viewer projection and access checks.
+        // The digest covers the entire visible array, including transient child labels.
+        const requested = query.tool_validator;
+        let toolValidator: string | undefined;
+        if (view.status === 'streaming' && query.attempt === String(currentAttempt) &&
+            Number.isSafeInteger(offset) && offset <= contentLength &&
+            reasoningOffset !== null && Number.isSafeInteger(reasoningOffset) &&
+            reasoningOffset >= 0 && reasoningOffset <= reasoningLength &&
+            typeof requested === 'string' && (requested === '1' || /^[a-f0-9]{64}$/.test(requested)) &&
+            view.tool_calls?.some(call => (call.result?.length ?? 0) >= 4096)) {
+            toolValidator = createHash('sha256')
+                .update(JSON.stringify([jobId, currentAttempt, view.tool_calls]))
+                .digest('hex');
+        }
+        const unchanged = toolValidator !== undefined && requested === toolValidator;
         return {
             ...view,
+            ...(unchanged ? { tool_calls: undefined, tools_unchanged: toolValidator }
+                : toolValidator ? { tool_validator: toolValidator } : {}),
             content_delta: contentDelta,
             content_length: contentLength,
             content_reset: attemptChanged || undefined,
