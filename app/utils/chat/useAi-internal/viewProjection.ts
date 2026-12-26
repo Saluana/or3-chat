@@ -1,4 +1,4 @@
-import { ref, shallowRef, triggerRef } from 'vue';
+import { ref, shallowRef, toRaw, triggerRef } from 'vue';
 import type { StreamAccumulatorApi } from '~/composables/chat/useStreamAccumulator';
 import type { ChatMessage } from '~/utils/chat/types';
 import { ensureUiMessage, type UiChatMessage } from '~/utils/chat/uiMessages';
@@ -22,11 +22,21 @@ function sameValue(a: unknown, b: unknown): boolean {
 }
 
 function sameUiMessage(previous: UiChatMessage, next: UiChatMessage): boolean {
+    const raw = toRaw(previous);
     const keys = Reflect.ownKeys(next).filter(key => key !== '_expanded');
-    return keys.length === Reflect.ownKeys(previous).filter(key => key !== '_expanded').length &&
-        keys.every(key => Object.hasOwn(previous, key) &&
-            (key === 'text' ? Object.is(Reflect.get(previous, key), Reflect.get(next, key))
-                : sameValue(Reflect.get(previous, key), Reflect.get(next, key))));
+    const previousKeys = Reflect.ownKeys(raw).filter(key => key !== '_expanded');
+    if (keys.length !== previousKeys.length) return false;
+    for (const key of keys) {
+        const field = Object.getOwnPropertyDescriptor(raw, key);
+        if (!field) return false;
+        // Scalar data properties read identically without Vue's proxy traps.
+        // Keep proxy reads for accessors, ref unwrapping and nested identity.
+        const value: unknown = 'value' in field && (field.value === null || typeof field.value !== 'object')
+            ? field.value : Reflect.get(previous, key);
+        const incoming: unknown = Reflect.get(next, key);
+        if (key === 'text' ? !Object.is(value, incoming) : !sameValue(value, incoming)) return false;
+    }
+    return true;
 }
 
 /** Owns the in-memory presentation of a thread, not its durable outcome. */
