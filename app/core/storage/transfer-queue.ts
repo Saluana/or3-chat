@@ -1695,8 +1695,11 @@ export class FileTransferQueue {
             return { blob: new Blob(chunks, { type: mime }), bytesTotal: total };
         } catch (error) {
             await reader.cancel().catch(() => {});
-            if ((error as Error | undefined)?.name !== 'LeaseLostError' &&
-                (!signal.aborted || this.requeueOnAbort.has(transfer.id))) retainPrefix();
+            // Deadlines already captured their prefix synchronously. A later claim
+            // can pause under the same transfer ID while this reader cleans up.
+            const paused = signal.reason === OFFLINE_ABORT && this.requeueOnAbort.has(transfer.id) &&
+                this.claims.get(transfer.id)?.token === transfer.lease_token;
+            if ((error as Error | undefined)?.name !== 'LeaseLostError' && (!signal.aborted || paused)) retainPrefix();
             throw error;
         } finally {
             signal.removeEventListener('abort', abort);
