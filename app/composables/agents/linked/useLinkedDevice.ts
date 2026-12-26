@@ -216,7 +216,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     // "Send when it's back" goes as soon as the agent can take it, and only from an unlocked device.
     watch(() => {
         const { held, status, host, modelBusy } = session.state;
-        if (!held || held.sending || status !== 'ready' || lock.value?.state !== 'unlocked') return '';
+        if (!held || held.sending || status !== 'ready' || lock.value?.state !== 'unlocked' || state.asleep || state.connection !== 'open') return '';
         const binding = session.bindingFor(held.threadId);
         return [held.id, binding?.status, binding?.pausedAt, host?.paused, !!modelBusy[held.threadId]].join('|');
     }, key => { if (key) void session.sendHeld(); });

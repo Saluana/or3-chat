@@ -222,6 +222,19 @@ describe('Send when it’s back', () => {
         await vi.waitFor(() => expect(session.state.status).toBe('ready'), 3000);
         expect(host.agents.received).toEqual([]);
     });
+
+    it('waits until wake instead of sending immediately into a sleeping Mac', async () => {
+        const { host, connection, session, thread } = await setUp();
+        connection.state.asleep = true;
+        await nextTick();
+        const { controller } = composer(thread, 'Wait for wake');
+        controller.sendWhenBack();
+        await nextTick();
+        expect(session.state.held?.sending).toBe(false);
+        expect(host.agents.received).toEqual([]);
+        connection.state.asleep = false;
+        await vi.waitFor(() => expect(host.agents.received).toHaveLength(1), 3000);
+    });
 });
 
 it('drops everything read from a computer that removes it', async () => {
