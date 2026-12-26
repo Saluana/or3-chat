@@ -24,10 +24,15 @@ vi.mock('@vueuse/core', async (importOriginal) => {
     };
 });
 
+vi.mock('~/composables/sidebar/usePinnedItems', () => ({
+    usePinnedItems: () => ({ items: ref([]), readFailed: ref(false), retry: vi.fn(), loaded: ref(true) }),
+}));
+
+const historyItems = ref<Array<{ type: 'thread'; id: string; title: string; updatedAt: number }>>([]);
 const historyPending = ref(false);
 vi.mock('~/composables/sidebar/usePaginatedSidebarItems', () => ({
     usePaginatedSidebarItems: () => ({
-        items: ref([]),
+        items: historyItems,
         loading: historyPending,
         loaded: ref(true),
         readFailed: ref(false),
@@ -172,6 +177,21 @@ describe('workspace profile mobile expanded sidebar', () => {
             )
         );
         vi.unstubAllGlobals();
+    });
+
+    it.each([true, false])('keeps the first-project shortcut next to loaded chats, mobile=%s', async mobile => {
+        isMobile.value = mobile;
+        historyItems.value = [{ type: 'thread', id: 'existing', title: 'Existing chat', updatedAt: Math.floor(Date.now() / 1000) }];
+        const wrapper = mountRealExpandedSidebar();
+        try {
+            await flushPromises();
+            expect(wrapper.text()).toContain('Existing chat');
+            expect(wrapper.text()).toContain('Recent projects');
+            expect(wrapper.find('.sidebar-home-page [aria-label="New project"]').exists()).toBe(true);
+        } finally {
+            wrapper.unmount();
+            historyItems.value = [];
+        }
     });
 
     it('only dismisses on a deliberate left swipe from the mobile right edge', async () => {
