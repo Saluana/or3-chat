@@ -239,6 +239,14 @@ diagram content from loading network resources during layout. The host checks
 the resulting SVG and its styles before displaying it inline. Users can still
 select diagram text and follow links.
 
+When testing a new Streamdown build, check that open and completed fences use
+`components.mermaid` and receive the message's `allowedImagePrefixes`. The
+assistant component passes its trusted `renderDiagram` callback to
+`MermaidBlock`. A diagram rendered for documentation must never satisfy a
+private chat request for the same source. Run
+`tests/e2e/mermaid-resource-policy.spec.ts` against the candidate build to
+verify image requests, streaming and theme changes before switching versions.
+
 Each block owns a worker lease and a tokenizer state released with that lease.
 Its queued snapshot is replaced by newer input; there is one in-flight job and
 at most 64 queued jobs. The last unmount starts a 30-second worker idle window;

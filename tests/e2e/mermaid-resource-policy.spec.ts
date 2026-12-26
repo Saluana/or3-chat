@@ -13,12 +13,23 @@ const assets = new Map<string, Buffer>();
 let fixtureDocument = '';
 
 test.beforeAll(async () => {
+    // This fixture mounts Vue without a Nuxt runtime. Only the code toolbar
+    // needs Nuxt icons. Keep the real Markdown, diagram and image policy paths.
+    const icons = resolve('tests/e2e/fixtures/mermaid-icon-stubs.ts');
     // A normal Vite production bundle exercises lazy diagram chunks and their
     // asset preloads. Playwright fulfills every request from these local bytes.
     const output = await build({
         configFile: false, publicDir: false, logLevel: 'silent',
         plugins: [mermaidFramePlugin()],
-        resolve: { alias: { '~': resolve('app') } },
+        resolve: {
+            alias: {
+                '#app': icons,
+                '#imports': icons,
+                '@nuxt/ui/components/Icon.vue': icons,
+                '~/composables/useIcon': icons,
+                '~': resolve('app'),
+            },
+        },
         worker: { format: 'es' },
         build: {
             write: false, target: 'es2022',
