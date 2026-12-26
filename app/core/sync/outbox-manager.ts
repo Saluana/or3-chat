@@ -33,7 +33,7 @@ import { errorDiagnostics, presentError, type ErrorMetadata } from '~~/shared/er
  * @see shared/sync/circuit-breaker for circuit breaker implementation
  * @see shared/sync/sanitize for payload sanitization
  */
-import Dexie, { type Transaction } from 'dexie';
+import Dexie, { type Table, type Transaction } from 'dexie';
 import type { Or3DB, SyncQuarantineRow } from '~/db/client';
 import type { SyncProvider, SyncScope, SyncState, PendingOp, PushWinner } from '~~/shared/sync/types';
 import { observeSyncAction } from './sync-observers';
@@ -707,7 +707,10 @@ export class OutboxManager {
     private async ownsClaim(op: PendingOp, tx?: Transaction, release = false): Promise<boolean> {
         if (!await this.historyMatches(tx, release)) return false;
         const pending = tx ? tx.table<PendingOp, string>('pending_ops') : this.db.pending_ops;
-        const current = await pending.get(op.id);
+        return this.hasLiveClaim(op, await pending.get(op.id));
+    }
+
+    private hasLiveClaim(op: PendingOp, current: PendingOp | undefined): boolean {
         return !!current && this.ownsAccount(op) && this.ownsAccount(current) && !current.supersededBy && current.status === 'in_flight' && !!op.claimId
             && current.claimId === op.claimId && (current.claimExpiresAt ?? 0) > Date.now();
     }
@@ -874,15 +877,21 @@ export class OutboxManager {
     private async writeClaimedGroups(
         ops: PendingOp[],
         generation: number,
-        write: (op: PendingOp, tx: Transaction) => Promise<void>
+        write: (op: PendingOp, pending: Table<PendingOp, string>) => Promise<void>
     ): Promise<void> {
         for (let start = 0; start < ops.length; start += MAX_PUTS_PER_TRANSACTION) {
             if (generation !== this.lifecycleGeneration) return;
             const group = ops.slice(start, start + MAX_PUTS_PER_TRANSACTION);
             await this.db.transaction('rw', ['pending_ops', 'sync_state'], async tx => {
+                // This transaction excludes other sync_state writers, and these
+                // callbacks only mutate pending_ops. Recheck at each group boundary.
+                if (!await this.historyMatches(tx)) return;
+                const pending = tx.table<PendingOp, string>('pending_ops');
                 for (const op of group) {
                     if (generation !== this.lifecycleGeneration) return;
-                    await write(op, tx);
+                    const current = await pending.get(op.id);
+                    if (generation !== this.lifecycleGeneration) return;
+                    if (this.hasLiveClaim(op, current)) await write(op, pending);
                 }
             });
         }
@@ -918,9 +927,8 @@ export class OutboxManager {
             !(op.payload as { file_hashes?: unknown } | undefined)?.file_hashes);
         const prepared: PendingOp[] = [];
         // All groups commit before provider entry, including on split retries.
-        const freeze = async (op: PendingOp, tx: Transaction) => {
-            if (!await this.ownsClaim(op, tx)) return;
-            await tx.table<PendingOp, string>('pending_ops').put({ ...op, status: 'in_flight' });
+        const freeze = async (op: PendingOp, pending: Table<PendingOp, string>) => {
+            await pending.put({ ...op, status: 'in_flight' });
             valid.push(op);
         };
         let localFailCount = 0;
@@ -1013,8 +1021,9 @@ export class OutboxManager {
                 return res?.success && res.applied !== false && !this.superseded.get(op.id)?.length;
             });
             if (plainAcks) {
-                await this.writeClaimedGroups(batch, generation, async (op, tx) => {
-                    if (await this.acknowledgeOp(op, undefined, undefined, tx)) successCount++;
+                await this.writeClaimedGroups(batch, generation, async (op, pending) => {
+                    await pending.delete(op.id);
+                    successCount++;
                 });
             } else for (const op of batch) {
                 if (generation !== this.lifecycleGeneration) {
@@ -1234,8 +1243,8 @@ export class OutboxManager {
         return status === 400 || status === 413 || status === 422;
     }
 
-    private async acknowledgeOp(op: PendingOp, winner?: PushWinner, serverVersion?: number, batchTx?: Transaction): Promise<boolean> {
-        const settle = async (tx: Transaction) => {
+    private async acknowledgeOp(op: PendingOp, winner?: PushWinner, serverVersion?: number): Promise<boolean> {
+        return this.db.transaction('rw', Array.from(new Set(['pending_ops', 'sync_state', 'tombstones', op.tableName])), async (tx) => {
             // Keep the ownership read and removal on this transaction even if
             // concurrent database work changes Dexie's ambient transaction.
             if (!await Dexie.waitFor(this.ownsClaim(op, tx))) return false;
@@ -1265,9 +1274,7 @@ export class OutboxManager {
             await this.settleSuperseded(op, tx);
             await pending.delete(op.id);
             return true;
-        };
-        return batchTx ? settle(batchTx) : this.db.transaction('rw',
-            Array.from(new Set(['pending_ops', 'sync_state', 'tombstones', op.tableName])), settle);
+        });
     }
 
     private async applyRemoteWinner(op: PendingOp, winner: PushWinner): Promise<void> {

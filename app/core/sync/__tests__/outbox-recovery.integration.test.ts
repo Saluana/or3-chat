@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Or3DB } from '~/db/client';
 import { getWriteTxTableNames } from '~/db/util';
 import * as generations from '~/core/storage/generation';
+import { pauseHistoryProtocol } from '../history-incarnation';
 import { OutboxManager } from '../outbox-manager';
 import { getHookBridge, _resetHookBridge } from '../hook-bridge';
 import { FULL_HISTORY_PULL_RETENTION, type PendingOp, type PushBatch, type PushResult, type SyncProvider } from '~~/shared/sync/types';
@@ -371,6 +372,37 @@ describe('outbox durable recovery integration', () => {
                 expect.objectContaining({ id: rows[15]!.id, claimId: 'replacement' }),
             ]);
         } finally { other.close(); }
+    });
+
+    it.each(['pause', 'history'])('honors a competing %s write before the next ACK group', async boundary => {
+        await db.sync_state.put({ id: 'sync_history', historyIncarnation: 'I', phase: 'ready',
+            resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
+        await db.pending_ops.bulkPut(Array.from({ length: 28 }, (_, i) => op('race-' + i, i + 1)));
+        const other = new Or3DB(db.name);
+        await other.open();
+        try {
+            const p = provider(async ({ ops }) => ({ ...accepted(ops), historyIncarnation: 'I' }));
+            let competing: Promise<unknown> | undefined;
+            db.pending_ops.hook('deleting', () => {
+                // Queue another connection while the first group owns sync_state.
+                competing ??= Dexie.ignoreTransaction(() => boundary === 'pause'
+                    ? pauseHistoryProtocol(other, p.id, { workspaceId: db.name }, null)
+                    : other.sync_state.update('sync_history', { historyIncarnation: 'J' }));
+            });
+            await manager({ ...p, capabilities: { historyIncarnation: 'v1' } }).flush();
+            await competing;
+            const retained = await db.pending_ops.toArray();
+            expect(retained).toHaveLength(15);
+            expect(retained.every(row => row.status === 'in_flight' && row.wireNormalized && !row.attempts)).toBe(true);
+        } finally { other.close(); }
+    });
+
+    it('checks lease expiry again for each row within one ACK group', async () => {
+        await db.pending_ops.bulkPut([op('first', 1), op('second', 2), op('third', 3)]);
+        const clock = vi.spyOn(Date, 'now');
+        db.pending_ops.hook('deleting', () => { clock.mockReturnValue(Date.now() + 120_000); });
+        await manager(provider(async ({ ops }) => accepted(ops))).flush();
+        expect((await db.pending_ops.toArray()).map(row => row.pk).sort()).toEqual(['second', 'third']);
     });
 
     it('rolls back only the failed freeze group and recovers the full batch before sending', async () => {
