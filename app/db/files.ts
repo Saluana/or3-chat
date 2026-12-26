@@ -28,6 +28,8 @@
  *
  * @see docs/core-hook-map.md for hook conventions
  */
+import { hasHeldHistoryResetForHashes } from '~/core/sync/sync-quarantine';
+import { listDocumentDraftFileHashes } from '~/utils/documents/document-recovery';
 import Dexie from 'dexie';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from './client';
 import { useHooks } from '../core/hooks/useHooks';
@@ -52,15 +54,22 @@ import {
 import { parseDocumentFileHashes } from '~/utils/documents/document-content';
 import { DEFAULT_FILE_POLICY, STATIC_FILE_CEILING } from '~~/shared/storage/file-policy';
 import { getVerifiedFilePolicy, isCloudFileStorageConfigured, isCloudFileStorageEnabled, loadFilePolicy } from '~/core/storage/file-policy';
+import { isGenerationStorageId, PendingCloudDeleteError } from '~/core/storage/generation';
 import { usableFileBlob } from '~/core/storage/file-cache';
+import { warmSelectedImage } from '~/utils/files/image-previews';
+import { reclaimImagePreviewBytes } from './image-previews';
+import { captureImageOwner } from '~/utils/files/image-originals';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 
 /** Capture the owner before extension callbacks can yield or switch workspaces. */
 function captureFileWrite() {
     const db = getDb();
     const generation = getWorkspaceGeneration();
+    const accountId = getLocalWorkspaceSession()?.user?.id;
     return { db, assertCurrent() {
-        if (getDb() !== db || getWorkspaceGeneration() !== generation) {
+        if (getDb() !== db || getWorkspaceGeneration() !== generation ||
+            getLocalWorkspaceSession()?.user?.id !== accountId) {
             throw new Error('The workspace changed while updating files.');
         }
     } };
@@ -74,11 +83,13 @@ function assertFileUnchanged(current: FileMeta | undefined, expected: FileMeta |
 
 /** Derived counts cannot authorize deletion; live ownership rows are authoritative. */
 async function assertFilesUnreferenced(db: ReturnType<typeof getDb>, hashes: string[]): Promise<void> {
-    if (await db.sync_quarantine.filter(entry => entry.variant === 'history_reset' && entry.status === 'quarantined').first()) throw new Error('Review saved changes from before server recovery before deleting attachment bytes.');
+    if (await hasHeldHistoryResetForHashes(db, hashes)) throw new Error('Review saved changes from before server recovery before deleting attachment bytes.');
+    const drafts = listDocumentDraftFileHashes(db.name);
+    if (hashes.some(hash => drafts.has(hash))) throw new Error('This file is referenced by an unsaved document draft.');
     const targets = new Set(hashes);
     // Ownership includes every persisted hash, even beyond today's message limit.
     const retained = (row: { deleted?: boolean; file_hashes?: string | null }) =>
-        !row.deleted && parseDocumentFileHashes(row.file_hashes).some(hash => targets.has(hash));
+        !row.deleted && !!row.file_hashes && parseDocumentFileHashes(row.file_hashes).some(hash => targets.has(hash));
     if (await db.messages.filter(retained).first() || await db.posts.filter(retained).first()) {
         throw new Error('This file is still referenced by retained workspace content.');
     }
@@ -87,9 +98,9 @@ async function assertFilesUnreferenced(db: ReturnType<typeof getDb>, hashes: str
         .filter((row: { draft?: { attachments?: Array<{ hash: string }> } | null }) => row.draft?.attachments?.some(attachment => targets.has(attachment.hash)) ?? false).first()) {
         throw new Error('This file is attached to an unsent draft. Send or discard the draft first.');
     }
-    if ((db as Partial<typeof db>).workspace_draft_versions && await db.workspace_draft_versions
+    if ((db as Partial<typeof db>).workspace_draft_versions && await db.workspace_draft_versions.where('kind').equals('version')
         .filter((row: { kind: string; draft?: { attachments?: Array<{ hash: string }> } | null }) => row.kind === 'version' && (row.draft?.attachments?.some(attachment => targets.has(attachment.hash)) ?? false)).first()) {
-        throw new Error('This file is attached to a saved draft version. Review and discard that version first.');
+        throw new Error('This file is attached to a saved draft version. Review it in chat Settings → Saved drafts and discard it there first.');
     }
 
 }
@@ -115,7 +126,10 @@ function resolveConfiguredMaxFileSize(): number {
 
 function localStorageWarning() {
     try {
-        const limit = Number(useRuntimeConfig().public.or3.limits.localStorageQuotaMB);
+        const { or3 } = useRuntimeConfig().public as {
+            or3?: { limits?: { localStorageQuotaMB?: number | string } };
+        };
+        const limit = Number(or3?.limits?.localStorageQuotaMB);
         if (limit > 0) return limit;
     } catch { /* Local DB calls can also run without a Nuxt context. */ }
 }
@@ -193,19 +207,28 @@ function createFileDeletePayload(
 }
 
 /** Hook-free reference update for callers owning an atomic write transaction. */
-export async function changeFileRefRows(hash: string, delta: number, db = getDb()) {
+export async function changeFileRefRows(hash: string, delta: number, db = getDb(), restore = false,
+    uploaded?: Pick<FileMeta, 'storage_id' | 'storage_provider_id'>) {
     // Dexie's declaration omits the absent outside-transaction case.
     const transaction = Dexie.currentTransaction as typeof Dexie.currentTransaction | undefined;
     if (!transaction || transaction.db !== db || transaction.mode !== 'readwrite')
         throw new Error('File references require their captured write transaction.');
     const meta = await db.file_meta.get(hash);
     if (!meta) return undefined;
+    const reviving = restore && meta.deleted;
+    if ((isGenerationStorageId(meta.storage_id) && (reviving || uploaded) && uploaded?.storage_id !== meta.storage_id) ||
+        (isGenerationStorageId(uploaded?.storage_id) && meta.storage_id && uploaded.storage_id !== meta.storage_id)) {
+        throw new Error('The Cloud file changed. Refresh before restoring it.');
+    }
+    const tombstone = reviving ? await db.tombstones.get(`file_meta:${hash}`) : undefined;
     const next = {
         ...meta,
+        ...(uploaded && { storage_id: uploaded.storage_id, storage_provider_id: uploaded.storage_provider_id }),
+        ...(reviving ? { deleted: false, deleted_at: undefined } : {}),
         kind: resolveStoredFileKind(meta),
-        ref_count: Math.max(0, meta.ref_count + delta),
+        ref_count: Math.max(reviving ? 1 : 0, meta.ref_count + delta),
         updated_at: nowSec(),
-        clock: nextClock(meta.clock),
+        clock: nextClock(Math.max((meta as Partial<FileMeta>).clock ?? 0, tombstone?.clock ?? 0)),
     };
     await db.file_meta.put(next);
     const notification: CoreHookPayloadMap['db.files.refchange:action:after'][0] = {
@@ -215,6 +238,22 @@ export async function changeFileRefRows(hash: string, delta: number, db = getDb(
 }
 
 export type FileRefNotification = CoreHookPayloadMap['db.files.refchange:action:after'][0];
+
+/** Each live message owns its attachments independently, once per hash. */
+export async function changeMessageFileRefs(db: ReturnType<typeof getDb>, messages: { file_hashes?: string | null }[], delta: 1 | -1) {
+    const counts = new Map<string, number>();
+    for (const message of messages) {
+        for (const hash of new Set(parseDocumentFileHashes(message.file_hashes).filter(Boolean))) {
+            counts.set(hash, (counts.get(hash) ?? 0) + delta);
+        }
+    }
+    const changes: FileRefNotification[] = [];
+    for (const [hash, count] of counts) {
+        const changed = await changeFileRefRows(hash, count, db);
+        if (changed) changes.push(changed.notification);
+    }
+    return changes;
+}
 
 /** Deliver committed reference changes; notification failures cannot undo writes. */
 export async function notifyFileRefChanges(changes: FileRefNotification[]): Promise<void> {
@@ -258,7 +297,12 @@ async function changeRefCount(
 export async function createOrRefFile(
     file: Blob,
     name: string,
-    owner?: { assertCurrent(): void; onDirectUpload?(): void }
+    owner?: {
+        assertCurrent(): void;
+        onDirectUpload?(): void;
+        generatedMedia?: boolean;
+        onVerifiedFile?(hash: string, file: Blob): void;
+    }
 ): Promise<FileMeta> {
     return (await createOrRefFileWithStatus(file, name, owner)).meta;
 }
@@ -270,6 +314,7 @@ export async function createOrRefFileWithStatus(
 ): Promise<{ meta: FileMeta; created: boolean }> {
     const warning = localStorageWarning();
     const { db, assertCurrent } = captureFileWrite();
+    const imageOwner = (file as Partial<Blob>).type?.startsWith('image/') ? captureImageOwner(db) : undefined;
     const assertCurrentDb = () => {
         owner?.assertCurrent();
         assertCurrent();
@@ -299,13 +344,19 @@ export async function createOrRefFileWithStatus(
     const policy = offlineWorkspaceId ? getVerifiedFilePolicy(offlineWorkspaceId)
         : cloud && workspaceId ? await loadFilePolicy(workspaceId) : undefined;
     assertCurrentDb();
-    const maxUploadBytes = offline ? Math.min(policy?.maxUploadBytes ?? Infinity, getMaxFileSizeBytes())
-        : policy?.maxUploadBytes ?? getMaxFileSizeBytes();
+    const localLimit = owner?.generatedMedia ? STATIC_FILE_CEILING : getMaxFileSizeBytes();
+    const maxUploadBytes = offline ? Math.min(policy?.maxUploadBytes ?? Infinity, localLimit)
+        : policy?.maxUploadBytes ?? localLimit;
     if (file.size > maxUploadBytes) throw err('ERR_FILE_TOO_LARGE', 'File exceeds the upload size limit.', { source: 'storage' });
     const direct = Boolean(!offline && policy && file.size > policy.maxCachedFileBytes);
     const queueContext = workspaceId && (cloud || offlineWorkspaceId)
-        ? { db, workspaceId, assertLocalUpload: offlineWorkspaceId ? assertCurrentDb : undefined } : null;
-    if (direct && !(typeof File !== 'undefined' && file instanceof File)) {
+        ? { db, workspaceId, accountId: offlineWorkspaceId ? offline?.userId : getLocalWorkspaceSession()?.user?.id,
+            assertLocalUpload: offlineWorkspaceId ? assertCurrentDb : undefined } : null;
+    // Only direct Cloud uploads require a File. Keep the original Blob for
+    // local storage, hashing and the verified preview handoff.
+    const upload = direct && owner?.generatedMedia && typeof File !== 'undefined' && !(file instanceof File)
+        ? new File([file], name, { type: file.type }) : file;
+    if (direct && !(typeof File !== 'undefined' && upload instanceof File)) {
         throw new Error('Save this large generated file to disk, then select it for Cloud upload.');
     }
     const browserStorage = typeof navigator === 'undefined'
@@ -313,7 +364,11 @@ export async function createOrRefFileWithStatus(
     if (!direct && typeof browserStorage?.estimate === 'function') {
         const storage = await browserStorage.estimate();
         assertCurrentDb();
-        const projected = (storage.usage ?? 0) + file.size;
+        let projected = (storage.usage ?? 0) + file.size;
+        if (storage.quota && projected > storage.quota) {
+            projected -= await reclaimImagePreviewBytes(db, projected - storage.quota, assertCurrentDb).catch(() => 0);
+            assertCurrentDb();
+        }
         if (storage.quota && projected > storage.quota) {
             throw new Error('Browser storage is full. Save your local originals before freeing space, or use Cloud upload.');
         }
@@ -363,27 +418,41 @@ export async function createOrRefFileWithStatus(
     const existing = await db.file_meta.get(hash);
     assertCurrentDb();
     if (existing) {
+        let uploaded: FileMeta | undefined;
         if (direct) {
             owner?.onDirectUpload?.();
-            await queue!.uploadDirect(existing, file, { db, workspaceId: workspaceId! }, assertCurrentDb);
+            if (existing.deleted && isGenerationStorageId(existing.storage_id)) {
+                await requireDeleteSynced(existing.hash, db);
+                assertCurrentDb();
+            }
+            uploaded = await queue!.uploadDirect(existing, upload, { db, workspaceId: workspaceId!, accountId: queueContext?.accountId }, assertCurrentDb);
             assertCurrentDb();
+        } else if (existing.deleted && isGenerationStorageId(existing.storage_id)) {
+            await reserveFileRestore(existing, db, assertCurrentDb);
+            uploaded = existing;
         }
         // The supplied bytes have already been hashed. Metadata may have arrived
         // through sync before its original; preserve the original atomically with intake.
         const changed = await db.transaction('rw',
-            getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'] }), async () => {
+            getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'], includeTombstones: true }), async () => {
                 assertCurrentDb();
                 await retainLocalBlob(hash);
-                const incremented = await changeFileRefRows(hash, 1, db);
+                const incremented = await changeFileRefRows(hash, 1, db, true, uploaded);
                 if (incremented && !incremented.row.storage_id && !direct && queue && queueContext)
                     await queue.enqueue(hash, 'upload', queueContext);
                 assertCurrentDb();
                 return incremented;
             });
-        if (changed) await notifyFileRefChanges([changed.notification]);
+        if (changed) {
+            if (imageOwner && kind === 'image' && changed.row.hash === hash)
+                warmSelectedImage(db, changed.row, file, direct, imageOwner);
+            await notifyFileRefChanges([changed.notification]);
+        }
         const incremented = changed?.row;
         if (incremented) {
             await releaseIfOwnerChanged(incremented);
+            if (incremented.hash === hash && incremented.size_bytes === file.size)
+                owner?.onVerifiedFile?.(hash, file);
             if (import.meta.dev) {
                 console.debug('[files] ref existing', {
                     hash: hash.slice(0, 8),
@@ -452,12 +521,12 @@ export async function createOrRefFileWithStatus(
     let mergedMeta = parseOrThrow(FileMetaSchema, applyFileEntityToMeta(seededMeta, actionPayload.entity));
     if (direct) {
         owner?.onDirectUpload?.();
-        mergedMeta = await queue!.uploadDirect(mergedMeta, file, { db, workspaceId: workspaceId! }, assertCurrentDb);
+        mergedMeta = await queue!.uploadDirect(mergedMeta, upload, { db, workspaceId: workspaceId!, accountId: queueContext?.accountId }, assertCurrentDb);
     }
     assertCurrentDb();
     await db.transaction(
         'rw',
-        getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'] }),
+        getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'], includeTombstones: true }),
         async () => {
         // The initial lookup happens before image metadata/filter work. Recheck
         // under the write transaction so concurrent identical files increment
@@ -465,9 +534,8 @@ export async function createOrRefFileWithStatus(
         const concurrentExisting = await db.file_meta.get(hash);
         if (concurrentExisting) {
             assertCurrentDb();
-            if (direct) await db.file_meta.update(hash, { storage_id: mergedMeta.storage_id, storage_provider_id: mergedMeta.storage_provider_id });
             await retainLocalBlob(hash);
-            const changed = (await changeFileRefRows(hash, 1, db))!;
+            const changed = (await changeFileRefRows(hash, 1, db, true, direct ? mergedMeta : undefined))!;
             referenceChanges.push(changed.notification);
             storedMeta = changed.row;
             if (!storedMeta.storage_id && !direct && queue && queueContext)
@@ -490,15 +558,18 @@ export async function createOrRefFileWithStatus(
             tableName: FILE_TABLE,
         };
     });
+    // Both transaction branches set storedMeta before the write can commit.
+    const finalMeta = storedMeta!;
+    if (imageOwner && kind === 'image' && finalMeta.hash === hash)
+        warmSelectedImage(db, finalMeta, file, direct, imageOwner);
     await notifyFileRefChanges(referenceChanges);
     if (wasCreated()) {
         try { await hooks.doAction('db.files.create:action:after', actionPayload); }
         catch (error) { console.warn('[files] File committed; notification failed', error); }
     }
     await releaseIfOwnerChanged(storedMeta!);
-    // storedMeta is always set within the transaction, but TypeScript doesn't track this
-    // Use non-null assertion since the transaction guarantees the value is set
-    const finalMeta = storedMeta!;
+    if (finalMeta.hash === hash && finalMeta.size_bytes === file.size)
+        owner?.onVerifiedFile?.(hash, file);
     if (import.meta.dev) {
         console.debug(wasCreated() ? '[files] created' : '[files] ref existing', {
             hash: finalMeta.hash.slice(0, 8),
@@ -551,10 +622,10 @@ export async function getFileMeta(hash: string, db = getDb()): Promise<FileMeta 
  * Non-Goals:
  * - Does not guarantee a remote download.
  */
-export async function getFileBlob(hash: string, db = getDb(), options?: { localOnly?: boolean }): Promise<Blob | undefined> {
+export async function getFileBlob(hash: string, db = getDb(), options?: { localOnly?: boolean; returnBeforeCache?: boolean }): Promise<Blob | undefined> {
     return options?.localOnly
-        ? usableFileBlob(await db.file_blobs.get(hash))
-        : ensureFileBlob(hash, db);
+        ? usableFileBlob(await db.file_blobs.get(hash), db)
+        : ensureFileBlob(hash, db, options);
 }
 
 /**
@@ -562,10 +633,11 @@ export async function getFileBlob(hash: string, db = getDb(), options?: { localO
  */
 export async function ensureFileBlob(
     hash: string,
-    db = getDb()
+    db = getDb(),
+    options?: { returnBeforeCache?: boolean }
 ): Promise<Blob | undefined> {
     const row = await db.file_blobs.get(hash);
-    const local = await usableFileBlob(row);
+    const local = await usableFileBlob(row, db);
     if (local) return local;
     if (!import.meta.client) return undefined;
     try {
@@ -577,7 +649,7 @@ export async function ensureFileBlob(
         if (!queue) return undefined;
         const workspaceId = queue.getWorkspaceId();
         if (!workspaceId || getDb() !== db) return undefined;
-        return await queue.ensureDownloadedBlob(hash, { db, workspaceId });
+        return await queue.ensureDownloadedBlob(hash, { db, workspaceId }, options);
     } catch (error) {
         const { isRecoverableTransferError } = await import(
             '~/core/storage/transfer-queue-support'
@@ -614,6 +686,26 @@ export function softDeleteMany(hashes: string[]): Promise<string[]> {
     return deleteFileRows(hashes, 'soft');
 }
 
+// A server that still sees live metadata will authorize a deduplication hit
+// instead of reserving quota for the restore. Do not race a queued delete.
+async function requireDeleteSynced(hash: string, db: ReturnType<typeof getDb>) {
+    const pendingDelete = await db.pending_ops.where('[tableName+pk]').equals(['file_meta', hash])
+        .filter(op => op.operation === 'delete' && op.status !== 'applied' && op.status !== 'discarded').first();
+    if (pendingDelete) throw new PendingCloudDeleteError();
+}
+
+async function reserveFileRestore(meta: FileMeta, db: ReturnType<typeof getDb>, assertCurrent: () => void) {
+    if (!isGenerationStorageId(meta.storage_id)) return;
+    await requireDeleteSynced(meta.hash, db);
+    const queue = (await import('~/core/storage/transfer-queue')).getStorageTransferQueue();
+    assertCurrent();
+    const workspaceId = queue?.getWorkspaceId();
+    if (!isCloudFileStorageEnabled() || !queue || !workspaceId || workspaceId !== getActiveWorkspaceId()) {
+        throw new Error('Connect to your Cloud workspace before restoring this file.');
+    }
+    await queue.reserveRestore(meta, { db, workspaceId, accountId: getLocalWorkspaceSession()?.user?.id }, assertCurrent);
+}
+
 /**
  * Purpose:
  * Restore soft deleted file metadata rows.
@@ -638,19 +730,29 @@ export async function restoreMany(hashes: string[]): Promise<string[]> {
     for (const meta of metas) {
         assertCurrent();
         await hooks.doAction('db.files.restore:action:before', toFileEntity(meta));
+        await reserveFileRestore(meta, db, assertCurrent);
     }
+    const repairQueue = metas.some(meta => !meta.storage_id) && isCloudFileStorageEnabled()
+        ? (await import('~/core/storage/transfer-queue')).getStorageTransferQueue() : null;
+    const workspaceId = repairQueue?.getWorkspaceId();
+    const accountId = getLocalWorkspaceSession()?.user?.id;
     assertCurrent();
-    const updates = await db.transaction('rw', getWriteTxTableNames(db, 'file_meta'), async () => {
+    const updates = await db.transaction('rw', getWriteTxTableNames(db, 'file_meta', {
+        include: ['file_blobs', 'file_transfers'],
+    }), async () => {
         const updates: FileMeta[] = [];
         for (const meta of metas) {
             const current = await db.file_meta.get(meta.hash);
             assertCurrent();
             assertFileUnchanged(current, meta);
+            if (!meta.storage_id && repairQueue && workspaceId && accountId && workspaceId === getActiveWorkspaceId()) {
+                // Check existing provenance before writing the new restore op.
+                await repairQueue.repairRetainedUpload(meta.hash, { db, workspaceId, accountId }, true);
+            }
             const tombstone = await db.tombstones.get(`file_meta:${meta.hash}`);
-            updates.push({ ...meta, deleted: false, updated_at: nowSec(),
+            updates.push({ ...meta, deleted: false, deleted_at: undefined, updated_at: nowSec(),
                 // Older stored rows can lack a clock.
-                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-                clock: nextClock(Math.max(meta.clock ?? 0, tombstone?.clock ?? 0)),
+                clock: nextClock(Math.max((meta as Partial<FileMeta>).clock ?? 0, tombstone?.clock ?? 0)),
             });
         }
         await db.file_meta.bulkPut(updates);

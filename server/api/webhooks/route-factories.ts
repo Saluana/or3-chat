@@ -7,13 +7,15 @@ import {
     recalculateWebhookHealth,
 } from '../../utils/webhooks/dispatcher';
 import type {
+    WebhookDeliveryLog,
     WebhookRegistration,
     WebhookStore,
 } from '../../utils/webhooks/store/types';
 
-import { resetWebhookRateLimits } from '../../utils/webhooks/rate-limit';
+import { checkWebhookRateLimit, resetWebhookRateLimits } from '../../utils/webhooks/rate-limit';
+import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import {
-    createWebhookRouteDispatcher, requireWebhookId, requireWebhookSigningSecret,
+    createWebhookRouteDispatcher, getWebhookRuntimeSettings, requireWebhookId, requireWebhookSigningSecret,
     resolveWebhookLogSince, serializeWebhook,
 } from './_helpers';
 
@@ -28,6 +30,8 @@ interface WebhookScope<T extends RouteContext> {
     resolveWebhook: (context: T, webhookId: string) => Promise<WebhookRegistration>;
     afterMutation?: () => Promise<void>;
 }
+
+const MAX_LISTED_DELIVERIES = 100;
 
 const ToggleBodySchema = z.object({
     enabled: z.boolean().optional(),
@@ -80,6 +84,23 @@ export function createWebhookDeleteHandler<TContext extends RouteContext>(
     });
 }
 
+/**
+ * Newest first. Stores cannot limit this query, so look back in growing steps
+ * instead of loading every payload a busy webhook sent during retention.
+ */
+async function listRecentDeliveryLogs(
+    store: WebhookStore,
+    webhook: WebhookRegistration,
+    since: number
+): Promise<WebhookDeliveryLog[]> {
+    for (let lookBackMs = 5 * 60 * 1000; ; lookBackMs *= 6) {
+        const from = Math.max(since, Date.now() - lookBackMs);
+        const logs = (await store.getDeliveryLogs(webhook.id, from))
+            .filter(log => canReceiveWebhookPayload(webhook, log.event_type, log.request_payload));
+        if (logs.length >= MAX_LISTED_DELIVERIES || from === since) return logs.slice(0, MAX_LISTED_DELIVERIES);
+    }
+}
+
 export function createWebhookLogsHandler<TContext extends RouteContext>(
     scope: WebhookScope<TContext>
 ) {
@@ -88,11 +109,12 @@ export function createWebhookLogsHandler<TContext extends RouteContext>(
         const webhookId = requireWebhookId(event);
         const webhook = await scope.resolveWebhook(context, webhookId);
 
-        const since = resolveWebhookLogSince(getQuery(event).since);
-        const logs = await context.store.getDeliveryLogs(webhookId, since);
-
         return {
-            logs: logs.filter(log => canReceiveWebhookPayload(webhook, log.event_type, log.request_payload)),
+            logs: await listRecentDeliveryLogs(
+                context.store,
+                webhook,
+                resolveWebhookLogSince(getQuery(event).since)
+            ),
         };
     });
 }
@@ -105,6 +127,8 @@ export function createWebhookTestHandler<TContext extends RouteContext>(
         const webhookId = requireWebhookId(event);
         const webhook = await scope.resolveWebhook(context, webhookId);
         const signingSecret = requireWebhookSigningSecret(webhook);
+        const admission = checkWebhookRateLimit(webhook.id, getWebhookRuntimeSettings().rateLimitPerMinute);
+        enforceRateLimit(event, { ...admission, retryAfterMs: admission.resetAt - Date.now() });
         const payload = buildWebhookTestPingPayload(webhook);
         const requestPayload = JSON.stringify(payload);
 

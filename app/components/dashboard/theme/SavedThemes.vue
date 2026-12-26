@@ -119,7 +119,8 @@ import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/
 import {
     deleteSavedTheme,
     listSavedThemes,
-    matchesSavedTheme,
+    appearanceFingerprint,
+    presetFingerprint,
     saveThemePreset,
     SAVED_THEME_NAME_LIMIT,
     type SavedTheme,
@@ -163,7 +164,10 @@ const current = () => ({
     light: light.value,
     dark: dark.value,
 });
-const activeId = computed(() => presets.value.find(preset => matchesSavedTheme(preset, current()))?.id);
+const currentFingerprint = computed(() => appearanceFingerprint(current()));
+const activeId = computed(() => presets.value.find(preset =>
+    preset.baseTheme === theme?.activeTheme.value && currentFingerprint.value !== undefined
+    && presetFingerprint(preset) === currentFingerprint.value)?.id);
 
 const trimmedName = computed(() => name.value.trim());
 const nameMatch = computed(() => presets.value.find(preset =>
@@ -328,9 +332,9 @@ function submitForm() {
 function apply(preset: SavedTheme) {
     if (preset.id === activeId.value) return;
     return run(preset.id, async ({ isCurrent }) => {
-        await theme!.setActiveTheme(preset.baseTheme, isCurrent);
+        const result = await theme!.setActiveTheme(preset.baseTheme, isCurrent);
         if (!isCurrent()) return;
-        if (theme!.activeTheme.value !== preset.baseTheme) throw new Error('Base theme did not load');
+        if (!result.ok || theme!.activeTheme.value !== preset.baseTheme) throw new Error('Base theme did not load');
         applyPreset(preset.light, preset.dark);
         return `Applied “${preset.name}”.`;
     }, `Could not apply “${preset.name}”.`);

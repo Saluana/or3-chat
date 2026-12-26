@@ -28,7 +28,16 @@
             ]"
         >
             <div
-                v-if="!selectedRecordId"
+                v-if="listEmpty === null && !selectedRecordId"
+                class="or3-loading-delay flex flex-1 flex-col items-center justify-center gap-3 px-8 py-12"
+                aria-hidden="true"
+            >
+                <USkeleton class="size-14 rounded-full" />
+                <USkeleton class="h-5 w-40" />
+                <USkeleton class="h-4 w-full max-w-xs" />
+            </div>
+            <div
+                v-else-if="!selectedRecordId"
                 class="flex flex-1 flex-col items-center justify-center gap-3 px-8 py-12 text-center"
             >
                 <span
@@ -86,6 +95,7 @@ const iconBack = useIcon('ui.arrow.left');
 const selectedRecordId = ref<string | null>(null);
 // With nothing listed the run list's own empty state spans the page; the
 // detail pane only appears once there is something to select.
-const listEmpty = ref(false);
+// null reserves the detail column until the first source response.
+const listEmpty = ref<boolean | null>(null);
 const showDetailPane = computed(() => !listEmpty.value || selectedRecordId.value !== null);
 </script>

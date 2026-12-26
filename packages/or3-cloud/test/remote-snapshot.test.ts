@@ -8,6 +8,19 @@ import { PassThrough, Readable } from 'node:stream';
 import { createServer } from 'node:http';
 import { S3Client } from '@aws-sdk/client-s3';
 import * as inspector from '../../../scripts/docker/backup-inspect.mjs';
+import { assertLegacyBackupStorage } from '../src/backup/generation-safety';
+import { assertBackupMatchesDeployment } from '../src/backup/manifests';
+import { restoreBackupData, restorePreMutationSnapshot } from '../src/backup/restore';
+import { isSupportedS3BackupVersion, preflightRemoteRestore, remoteSource } from '../src/backup/remote';
+
+test('S3 backup summaries accept known writer versions only', () => {
+  for (const version of ['0.0.15', '0.0.16', '0.0.17', '0.0.18', '0.0.19', '0.0.20', '0.0.21']) {
+    expect(isSupportedS3BackupVersion(version)).toBe(true);
+  }
+  for (const version of ['0.0.14', '0.0.22', 'latest', undefined]) {
+    expect(isSupportedS3BackupVersion(version)).toBe(false);
+  }
+});
 
 // Real SQLite snapshots: a missing, wrongly scoped or unbounded object must
 // never become a certified recovery reference. Pending and deleted rows are
@@ -31,6 +44,69 @@ function fixture() {
   const read = (keyPrefix = 'prefix/') => [...inspector.iterateS3References(OfflineDatabase, path, { keyPrefix })];
   return { db, path, put, read };
 }
+
+test('S3 generations prevent managed restore and reconciliation before I/O', async () => {
+  const state = {} as Parameters<typeof restoreBackupData>[1];
+  const manifest = {} as Parameters<typeof preflightRemoteRestore>[1];
+  for (const env of [
+    { OR3_STORAGE_S3_GENERATION_NAMESPACE_ID: 'test' },
+    { OR3_STORAGE_S3_GENERATION_JOURNAL_PATH: '/fixture' },
+    { OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED: 'true' },
+  ] as Record<string, string>[]) {
+    expect(() => remoteSource(env)).toThrow(/S3 generations/);
+    expect(() => assertBackupMatchesDeployment(manifest, env, state, {})).toThrow(/S3 generations/);
+    expect(() => assertBackupMatchesDeployment(manifest, {}, state, env)).toThrow(/S3 generations/);
+    await expect(preflightRemoteRestore('', manifest, env, '')).rejects.toThrow(/S3 generations/);
+    await expect(restoreBackupData('', state, env, '')).rejects.toThrow(/S3 generations/);
+    await expect(restorePreMutationSnapshot('', state, env)).rejects.toThrow(/S3 generations/);
+  }
+});
+
+test('account deletion blocks managed backup and restore before I/O even without generation flags', async () => {
+  const state = {} as Parameters<typeof restoreBackupData>[1];
+  const manifest = {} as Parameters<typeof preflightRemoteRestore>[1];
+  for (const env of [
+    ...['true', '', '1', 'FALSE', ' false '].map(value => ({ OR3_ACCOUNT_DELETION_ENABLED: value })),
+    { OR3_ACCOUNT_DELETION_ENABLED: 'false', OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH: '/fixture' },
+  ] as Record<string, string>[]) {
+    expect(() => remoteSource(env)).toThrow(/account deletion/);
+    expect(() => assertBackupMatchesDeployment(manifest, env, state, {})).toThrow(/account deletion/);
+    expect(() => assertBackupMatchesDeployment(manifest, {}, state, env)).toThrow(/account deletion/);
+    await expect(preflightRemoteRestore('', manifest, env, '')).rejects.toThrow(/account deletion/);
+    await expect(restoreBackupData('', state, env, '')).rejects.toThrow(/account deletion/);
+    await expect(restorePreMutationSnapshot('', state, env)).rejects.toThrow(/account deletion/);
+  }
+  expect(() => assertLegacyBackupStorage({ OR3_ACCOUNT_DELETION_ENABLED: 'false' })).not.toThrow();
+  expect(() => assertLegacyBackupStorage({})).not.toThrow();
+});
+
+test('account deletion enrollment or history blocks archive certification without uploads or generation flags', () => {
+  for (const table of ['account_deletions', 'account_deletion_targets', 'account_deletion_challenges',
+    'closed_users', 'closed_workspaces', 'closed_template_media', 'CLOSED_USERS']) {
+    const { db, path, read } = fixture();
+    try {
+      expect(read()).toEqual([]);
+      db.exec(`CREATE TABLE ${table}(request_id TEXT)`);
+      expect(() => read()).toThrow(/account deletion history/);
+      db.exec(`INSERT INTO ${table} VALUES('request')`);
+      expect(() => inspector.summarizeS3References(OfflineDatabase, path, { keyPrefix: '' })).toThrow(/account deletion history/);
+      expect(() => inspector.inspectCanonicalReferences(OfflineDatabase, path, { entries: new Map() }, '/data')).toThrow(/account deletion history/);
+      expect(() => inspector.inspectLegacyHistory(OfflineDatabase, path)).toThrow(/account deletion history/);
+    } finally { db.close(); }
+  }
+});
+
+test('S3 generations prevent empty legacy inventory certification even with only tombstones or reservations', () => {
+  for (const table of ['storage_object_generations', 'storage_generation_uploads']) {
+    const { db, read } = fixture();
+    try {
+      db.exec(`CREATE TABLE ${table}(storage_provider_id TEXT); INSERT INTO ${table} VALUES('fs')`);
+      expect(read()).toEqual([]);
+      db.exec(`INSERT INTO ${table} VALUES('s3')`);
+      expect(() => read()).toThrow(/S3 generations/);
+    } finally { db.close(); }
+  }
+});
 
 // Space preflight must count only committed canonical objects and their exact
 // payload sizes; invalid rows must refuse the backup instead of undercounting.
@@ -60,17 +136,22 @@ test('S3 reference summary counts recoverable bytes and refuses malformed rows',
 });
 
 test('S3 inspection refuses unsupported profile and provider versions', () => {
-  expect(() => inspector.assertS3InspectionProfile({ contract: 2, sqlite: '0.0.34', s3: '0.0.17' })).not.toThrow();
-  for (const profile of [{ contract: 0, sqlite: '0.0.34', s3: '0.0.17' }, { contract: 2, sqlite: '0.0.27', s3: '0.0.17' }, { contract: 2, sqlite: '0.0.34', s3: '0.0.14' }]) {
+  // A backup writer can remain readable after its image is no longer the pinned helper.
+  const current = { contract: 2, sqlite: '0.0.39', s3: '0.0.21' };
+  expect(() => inspector.assertS3InspectionProfile(current)).not.toThrow();
+  for (const profile of [
+    { ...current, contract: 0 }, { ...current, sqlite: '0.0.27' },
+    { ...current, s3: '0.0.14' }, { ...current, s3: '0.0.20' }, { ...current, s3: '0.0.22' },
+  ]) {
     expect(() => inspector.assertS3InspectionProfile(profile)).toThrow('Unsupported');
   }
 });
 
 test('archive inventory accepts only a qualified filesystem or S3 inspection profile', () => {
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 1, sqlite: '0.0.34', filesystem: '0.0.19' })).not.toThrow();
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.34', s3: '0.0.17' })).not.toThrow();
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 0, sqlite: '0.0.34', s3: '0.0.17' })).toThrow('Unsupported');
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.34', s3: '0.0.14' })).toThrow('Unsupported');
+  expect(() => inspector.assertArchiveInspectionProfile({ contract: 1, sqlite: '0.0.39', filesystem: '0.0.20' })).not.toThrow();
+  expect(() => inspector.assertArchiveInspectionProfile(inspector.S3_INSPECTION_PROFILE)).not.toThrow();
+  expect(() => inspector.assertArchiveInspectionProfile({ ...inspector.S3_INSPECTION_PROFILE, contract: 0 })).toThrow('Unsupported');
+  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.39', s3: '0.0.14' })).toThrow('Unsupported');
 });
 
 test('S3 references are bound to canonical live rows and normalized object keys', () => {
@@ -436,11 +517,16 @@ test('S3 capture command reads qualified references and fails closed on configur
   const builder = Bun.spawn(['node', join(import.meta.dir, '../../../scripts/docker/prepare-remote-helper.mjs'), dir], { env: { ...process.env, OR3_DOCKER_PROFILE: 'clerk-sqlite-s3' }, stdout: 'pipe', stderr: 'pipe' });
   const [buildExit, buildError] = await Promise.all([builder.exited, new Response(builder.stderr).text()]);
   expect(buildExit, buildError).toBe(0);
-  writeFileSync(join(dir, 'backup-inspection-profile.json'), JSON.stringify({ contract: 2, sqlite: '0.0.34', s3: '0.0.17' }));
+  writeFileSync(join(dir, 'backup-inspection-profile.json'), JSON.stringify(inspector.S3_INSPECTION_PROFILE));
   const payload = Buffer.from('capture command fixture');
   const hash = `sha256:${createHash('sha256').update(payload).digest('hex')}`;
   const ref = { workspaceId: 'workspace', hash, storageId: `prefix/workspace/${hash}`, sizeBytes: payload.length };
-  const marker = Buffer.from(JSON.stringify({ workspace_id: ref.workspaceId, hash, storage_id: ref.storageId, size_bytes: ref.sizeBytes, mime_type: 'text/plain' }));
+  // Reconciliation must preserve the provider's full commit marker byte for byte.
+  const marker = Buffer.from(JSON.stringify({
+    workspace_id: ref.workspaceId, hash, storage_id: ref.storageId,
+    committed_at: '2026-12-13T00:00:00.000Z', mime_type: 'text/plain',
+    size_bytes: ref.sizeBytes, etag: '"fixture-etag"', intent_id: 'fixture-intent',
+  }));
   put(ref.workspaceId, hash, { size_bytes: ref.sizeBytes, storage_id: ref.storageId }); db.close();
   let objectMissing = false;
   let targetObjects: Map<string, Buffer> | undefined;
@@ -548,7 +634,7 @@ test('S3 capture command reads qualified references and fails closed on configur
     expect(refused.exitCode).not.toBe(0);
     expect(refused.bytes.length).toBe(0);
     expect(refused.stderr).not.toContain('fixture-secret');
-    writeFileSync(join(dir, 'backup-inspection-profile.json'), JSON.stringify({ contract: 0, sqlite: '0.0.34', s3: '0.0.17' }));
+    writeFileSync(join(dir, 'backup-inspection-profile.json'), JSON.stringify({ ...inspector.S3_INSPECTION_PROFILE, contract: 0 }));
     expect((await run(environment)).exitCode).not.toBe(0);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });

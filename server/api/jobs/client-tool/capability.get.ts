@@ -24,7 +24,9 @@ export default defineEventHandler(async (event) => {
     const durableDelegation = supportsDelegationCoordination(provider) && supportsClientToolHandoff(provider) && !!syncId &&
         supportsDelegationHistory(getSyncGatewayAdapter(syncId));
     const modelSearch = getServerTool('search_models');
+    const media = await (await import('../../../utils/or-media/admission')).supportsBackgroundMedia();
     return {
+        ...(media && { durableMediaVersion: 1 }),
         available: supportsDurableBackgroundJobs(provider) && supportsClientToolHandoff(provider),
         // This only signals private metadata support, not durable delegation.
         delegationDefaultsCaptureVersion: 1,

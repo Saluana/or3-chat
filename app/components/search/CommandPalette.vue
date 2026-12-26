@@ -55,12 +55,17 @@
                             :aria-expanded="actionTrayOpen"
                             @click="toggleResultActions"
                         >{{ actionTrayOpen ? 'Results' : 'Actions' }}</UButton>
-                        <UIcon
+                        <!-- The delay sits on a wrapper: its animation would replace the spin. -->
+                        <span
                             v-if="loading && !groups.length"
-                            :name="loadingIcon"
-                            class="h-3.5 w-3.5 shrink-0 animate-spin text-[color:var(--md-on-surface-variant)]"
+                            class="or3-loading-delay inline-flex shrink-0"
                             aria-hidden="true"
-                        />
+                        >
+                            <UIcon
+                                :name="loadingIcon"
+                                class="h-3.5 w-3.5 shrink-0 animate-spin text-[color:var(--md-on-surface-variant)]"
+                            />
+                        </span>
                         <button
                             v-if="query"
                             type="button"
@@ -122,9 +127,10 @@
                     >
                         <CommandPalettePreview
                             class="min-h-0 flex-1"
-                            :result="activeResult"
+                            :result="previewResult ?? activeResult"
                             :preview="preview"
                             :preview-loading="previewLoading"
+                            :stale="previewStale"
                             :categories="categories"
                         />
                         <CommandPaletteActionTray
@@ -196,9 +202,10 @@
                         </div>
                         <CommandPalettePreview
                             class="min-h-0 flex-1"
-                            :result="activeResult"
+                            :result="previewResult ?? activeResult"
                             :preview="preview"
                             :preview-loading="previewLoading"
+                            :stale="previewStale"
                             :categories="categories"
                         />
                         <p v-if="errorMessage" role="alert" class="shrink-0 px-4 py-2 text-sm text-[color:var(--md-error)]">{{ presentError(errorMessage, { fallbackMessage: 'Could not complete this action. Please try again.' }).message }}</p>
@@ -255,6 +262,8 @@ const {
     categories,
     preview,
     previewLoading,
+    previewResult,
+    previewStale,
     actionTrayOpen,
     secondaryActions,
     announcement,
@@ -506,7 +515,7 @@ const modalProps = computed(() =>
     buildThemeOverrideProps(modalOverrides.value, {
         baseClass: [
             'or3-command-palette-modal p-0 overflow-hidden divide-y-0',
-            'w-[calc(100dvw/var(--app-ui-zoom,1))] h-[calc(100dvh/var(--app-ui-zoom,1))] max-w-none max-h-none top-0 left-0 translate-x-0 translate-y-0 rounded-none',
+            'w-[calc(100dvw/var(--app-ui-zoom,1))] h-auto bottom-0 sm:bottom-auto max-w-none max-h-none top-0 left-0 translate-x-0 translate-y-0 rounded-none',
             'sm:w-[min(980px,94dvw)] sm:h-[min(680px,86dvh)] sm:max-h-[86dvh]',
             'sm:top-[max(4dvh,1.5rem)] sm:left-1/2 sm:-translate-x-1/2 sm:rounded-[var(--md-border-radius)]',
         ].join(' '),
@@ -779,6 +788,8 @@ watch(activeKey, async (key, previous) => {
 .or3-palette-very-short .or3-palette-aside[data-expanded] { max-height: 100%; }
 .or3-palette-very-short .or3-palette-listbox > [role='presentation'] { padding-top: 4px; }
 @media (max-width: 639px) {
+    /* The full-screen dialog covers the shell, including any billing banner. */
+    .or3-palette { padding-top: var(--or3-safe-top); }
     .or3-palette-query { padding: 10px 16px; gap: 8px; }
     .or3-palette-query-field {
         display: flex;

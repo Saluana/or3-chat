@@ -7,6 +7,8 @@ import { requireArg, runPackageCommand } from './package-commands';
 import { createV2Package } from './create';
 import { resolveDevHost, runDevHost } from './dev';
 import { inspectV2Package } from './inspect';
+import { checkMarketplace } from './marketplace-check';
+import { vendorSdk } from './vendor-sdk';
 import { printJson } from './shared';
 import { validateV2Package } from './validate';
 
@@ -16,13 +18,15 @@ function usage(): string {
 Commands:
   create --id <plugin-id> --dir <path> --sdk-source <local-tarball-or-directory> [--name <display-name>] [--template <name>]
   dev [package-root] [--host <or3-checkout>] [--port <port>]
-  validate <package-root>
+  validate <package-root> [--development]
+  marketplace-check [package-root]
+  vendor-sdk <package-root> --sdk-source <local-tarball>
   test <package-root> [-- <test-args...>]
-  build <package-root>
+  build <package-root> [--development]
   pack <package-root> [--out <pack-dir>] [--archive <archive-path>] (consumes <package-root>/dist; build first)
   inspect <package-root-or-archive>
-  candidate <package-root> --out <candidate-dir>
-  candidate --verify <candidate-dir>
+  candidate <package-root> --out <candidate-dir> [--development]
+  candidate --verify <candidate-dir> [--inventory]
   candidate --qualify <package-root> --candidate <candidate-dir>
 
 Candidate outputs (package.zip, source.zip, receipt.json) are immutable once
@@ -63,6 +67,17 @@ export async function runPluginCli(argv: readonly string[]): Promise<number> {
             printJson({ status: 'created', ...created });
             return 0;
         }
+        case 'marketplace-check': {
+            const report = await checkMarketplace(rest[0] ?? '.');
+            printJson(report);
+            return report.status === 'ready' ? 0 : 1;
+        }
+        case 'vendor-sdk': {
+            const root = rest[0];
+            if (!root || root.startsWith('--')) throw new Error('vendor-sdk requires <package-root> --sdk-source <local-tarball>');
+            printJson({ status: 'vendored', ...vendorSdk(root, requireArg(rest, '--sdk-source')) });
+            return 0;
+        }
         case 'candidate': {
             if (rest.includes('--verify')) {
                 const directory = requireArg(rest, '--verify');
@@ -73,6 +88,10 @@ export async function runPluginCli(argv: readonly string[]): Promise<number> {
                     receiptSha256: verified.receiptSha256,
                     pluginId: verified.receipt.pluginId,
                     version: verified.receipt.version,
+                    ...(rest.includes('--inventory') ? {
+                        packageFiles: verified.packageFiles,
+                        sourceFiles: verified.sourceFiles,
+                    } : {}),
                 });
                 return 0;
             }
@@ -96,7 +115,9 @@ export async function runPluginCli(argv: readonly string[]): Promise<number> {
             const out = requireArg(rest, '--out');
             const created = await createV2Candidate(root, {
                 outputDirectory: out,
-                command: `or3-plugin candidate ${rest.join(' ')}`.slice(0, 512),
+                development: rest.includes('--development'),
+                // Receipts leave the machine. Keep private checkout paths out.
+                command: 'or3-plugin candidate . --out <candidate>' + (rest.includes('--development') ? ' --development' : ''),
             });
             printJson({
                 status: 'candidate-created',
@@ -106,6 +127,7 @@ export async function runPluginCli(argv: readonly string[]): Promise<number> {
                 receiptPath: created.receiptPath,
                 receipt: created.receipt,
                 excludedSecrets: created.excludedSecrets,
+                excludedFiles: created.excludedFiles,
             });
             return 0;
         }

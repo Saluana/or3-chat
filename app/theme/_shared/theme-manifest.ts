@@ -1,3 +1,4 @@
+import type { ThemeSwatches } from '../../core/theme/theme-swatch';
 /**
  * @module app/theme/_shared/theme-manifest
  *
@@ -15,6 +16,7 @@
  * - Validating theme definitions beyond basic presence checks
  */
 
+import { createStylesheetLoader, setStylesheetActive } from './css-selector-runtime';
 import type { ThemeDefinition } from './types';
 import { GENERATED_THEME_METADATA } from './theme-manifest.generated';
 
@@ -79,6 +81,7 @@ export interface ThemeManifestEntry {
     /** Human-readable metadata generated without importing theme code */
     displayName?: string;
     description?: string;
+    swatches?: ThemeSwatches;
     /** Loader for hot-module replacement */
     loader: ThemeModuleLoader;
     /** Cached stylesheet list */
@@ -184,26 +187,15 @@ export async function loadThemeManifest(): Promise<ThemeManifestResult> {
     };
 }
 
-const stylesheetInFlight = new Map<string, Promise<void>>();
-/** Hrefs that have fully loaded at least once; link existence alone is not proof. */
-const stylesheetLoaded = new Set<string>();
+const styles = createStylesheetLoader();
+export const __resetThemeStylesheetCachesForTests = styles.reset;
 
-/** Test-only reset for the module-level stylesheet caches. */
-export function __resetThemeStylesheetCachesForTests(): void {
-    stylesheetInFlight.clear();
-    stylesheetLoaded.clear();
+export async function loadThemeStylesheets(entry: ThemeManifestEntry, overrideList?: string[]) {
+    await prewarmThemeStylesheets(entry, overrideList);
+    activateThemeStylesheets(entry.name);
 }
 
-/**
- * `loadThemeStylesheets`
- *
- * Purpose:
- * Loads theme stylesheets via link tags when a theme is activated.
- */
-export async function loadThemeStylesheets(
-    entry: ThemeManifestEntry,
-    overrideList?: string[]
-): Promise<void> {
+export async function prewarmThemeStylesheets(entry: ThemeManifestEntry, overrideList?: string[]) {
     const stylesheets = overrideList ?? entry.stylesheets;
 
     if (stylesheets.length === 0) {
@@ -226,57 +218,16 @@ export async function loadThemeStylesheets(
         const absoluteHref = new URL(href, doc.baseURI).href;
         const dedupeKey = `${entry.name}|${absoluteHref}`;
 
-        const existingInFlight = stylesheetInFlight.get(dedupeKey);
-        if (existingInFlight) {
-            return existingInFlight;
-        }
-
         const existingLink = Array.from(doc.querySelectorAll<HTMLLinkElement>(
             `link[data-theme-stylesheet="${entry.name}"]`
         )).find(link => link.href === absoluteHref);
 
-        if (existingLink && (stylesheetLoaded.has(dedupeKey) || existingLink.sheet)) {
-            // A parsed SSR stylesheet is already usable. Keep its cascade order
-            // and accept either relative SSR or absolute client asset URLs.
-            stylesheetLoaded.add(dedupeKey);
-            existingLink.disabled = false;
-            return;
-        }
-        if (existingLink && !stylesheetLoaded.has(dedupeKey)) {
-            // A previous attempt left a failed (or unverified) tag behind.
-            // Existence is not proof of loading; drop it and retry fresh.
-            existingLink.remove();
-        }
-
-        const inFlight = new Promise<void>((resolve, reject) => {
+        return styles.stage(dedupeKey, existingLink, () => {
             const link = doc.createElement('link');
-            link.rel = 'stylesheet';
             link.href = href;
             link.setAttribute('data-theme-stylesheet', entry.name);
-
-            link.onload = () => {
-                stylesheetLoaded.add(dedupeKey);
-                resolve();
-            };
-            link.onerror = () => {
-                link.remove();
-                stylesheetLoaded.delete(dedupeKey);
-                const error = new Error(
-                    `[theme] Failed to load stylesheet "${stylesheet}" (resolved to "${href}") for theme "${entry.name}".`
-                );
-                if (import.meta.dev) {
-                    console.warn(error.message);
-                }
-                reject(error);
-            };
-
-            doc.head.appendChild(link);
-        }).finally(() => {
-            stylesheetInFlight.delete(dedupeKey);
+            return link;
         });
-
-        stylesheetInFlight.set(dedupeKey, inFlight);
-        return inFlight;
     });
 
     await Promise.all(promises);
@@ -284,13 +235,21 @@ export async function loadThemeStylesheets(
 
 /** Keep emitted theme stylesheets parsed but disable their rules while inactive. */
 export function deactivateThemeStylesheets(themeName: string): void {
+    toggleStylesheets(themeName, false);
+}
+
+export function activateThemeStylesheets(themeName: string): void {
+    toggleStylesheets(themeName, true);
+}
+
+function toggleStylesheets(themeName: string, active: boolean) {
     if (typeof document === 'undefined') return;
     document
         .querySelectorAll<HTMLLinkElement>(
             `link[data-theme-stylesheet="${themeName}"]`
         )
         .forEach((link) => {
-            link.disabled = true;
+            setStylesheetActive(link, active);
         });
 }
 

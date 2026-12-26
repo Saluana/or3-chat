@@ -78,7 +78,7 @@ Filtering metadata does not guarantee that a particular account can use a model,
 
 | Function | Contract |
 | --- | --- |
-| `fetchModels({ force?, ttlMs? })` | Returns `OpenRouterModel[]`; defaults to a one-hour cache TTL. |
+| `fetchModels({ force?, ttlMs? })` | Returns `OpenRouterModel[]`; uses a 48-hour freshness window by default. |
 | `fetchModelCatalog({ force?, ttlMs? })` | Returns `{ data, source, fetchedAt, openAiPending?, openRouterPending?, stale? }`. The first usable platform is returned immediately. `openAiPending` or `openRouterPending` resolves to the remaining platform models. `fetchModels` waits for both lists. The optional `onPlatformStatus(platform, status, provenance?)` callback reports loading, ready, stale, unavailable or disconnected independently for each platform. Successful status notifications include the platform's source and original fetch time. The shared model store resolves a selected model as soon as its own metadata is ready, without waiting for unrelated platforms. If OpenRouter is unavailable, OpenAI models are returned alone. |
 | `filterByText(models, query)` | Case-insensitive substring match over ID, name, and description. Empty query returns the input list. |
 | `filterByModalities(models, { input?, output? })` | Requires every requested input/output modality in the advertised arrays. |
@@ -89,15 +89,23 @@ Filtering metadata does not guarantee that a particular account can use a model,
 
 The `modelsService` namespace/default export groups fetch and filter functions. Import `resolveDefaultModel` separately. Model typing is defined in `shared/openrouter/types.ts` and re-exported by this module.
 
+## How chat chooses a model
+
+Chat controls and request preparation look for an exact model ID in the catalog
+and favorites before matching a canonical slug. Routing variants use the base
+model for capability checks. An explicit chat or project choice takes precedence.
+When there is no explicit choice, the picker and send action use the same default
+rules, including the workspace's model restrictions.
+
 ## Cache and errors
 
 The chat composer loads saved preferences and cached models immediately. An empty disconnected chat waits until a connection is available or chat settings/model selection opens before fetching a live catalog. Returning conversations keep their catalog preparation, and sending still resolves the model metadata required for admission.
 
 `useModelStore().loadCachedModels()` hydrates the existing fresh workspace KV cache without a network request. `useChatModelSelection` callers can supply `shouldFetchCatalog` to defer live loading; omitting it preserves eager loading. `useContextPreview` accepts an optional reactive `enabled` flag: `false` cancels pending advisory work, while the default preserves existing preview behavior.
 
-The service stores `{ data, fetchedAt }` under `openrouter_model_catalog_v1` in localStorage. A fresh nonempty validated cache is returned without a request. `force: true` bypasses that initial cache check, but a failed network request can still return a stale nonempty cache. With no usable cache, fetching rejects with a normalized error. Cache writes are best effort when browser storage is unavailable. A missing legacy fetch timestamp is returned as `null`; loading or rewriting cached data does not make it a live response. The existing `fetchModels` list API and `ModelCatalogCache` type remain compatible.
+The model store saves one validated catalog in the workspace’s `MODELS_CATALOG` key. It records the connection owner and the original fetch time for each platform. The default freshness window is 48 hours. When a provider cannot refresh, its previous valid models can remain available for up to seven days from the last successful fetch. Reading the cache does not renew those timestamps.
 
-The existing model store retains the fetch timestamp when saving its `MODELS_CATALOG` KV cache as `{ version: 1, data, fetchedAt }`. It also reads legacy lists, whose actual fetch time is unknown. These are the same existing caches, not another catalog. Forced store refreshes wait for an ordinary in-flight network load and then coalesce a genuinely forced request. A delayed KV hydration cannot publish over a newer network request; it returns the currently owned catalog/request instead.
+**Refresh** waits for an ordinary load already in progress and then requests current data. Concurrent refreshes share that work. A late storage read cannot overwrite a newer response. Connection changes and workspace switches invalidate earlier requests. The legacy `openrouter_model_catalog_v1` browser entry is eligible only for a compatible local default connection. Cloud sessions ignore unowned legacy lists. No API key is used as a cache identifier.
 
 Catalog, favorites, and recent-model memory are scoped to the active workspace.
 Switching workspaces clears them immediately; old reads and pending refreshes

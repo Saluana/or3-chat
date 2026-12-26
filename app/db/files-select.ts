@@ -140,42 +140,58 @@ export async function listAllImageMetas(deleted = false): Promise<FileMeta[]> {
 }
 
 /**
- * Read the compact image corpus from the covering index. Only index keys are
- * visited; no `FileMeta` values are fetched.
+ * Read the compact image corpus without fetching metadata values unless the
+ * browser rejects the covering index.
  */
 export async function listImageSummaries(): Promise<ImageSummary[]> {
     const summaries: ImageSummary[] = [];
-    await getDb()
-        .file_meta.orderBy(SUMMARY_INDEX)
-        .eachKey((key) => {
-            if (!Array.isArray(key) || key.length < 6) return;
-            const [state, name, mime, createdAt, sizeBytes, hash] = key as [
-                unknown,
-                unknown,
-                unknown,
-                unknown,
-                unknown,
-                unknown,
-            ];
-            if (
-                (state !== 'active' && state !== 'trash') ||
-                typeof name !== 'string' ||
-                typeof mime !== 'string' ||
-                typeof createdAt !== 'number' ||
-                typeof sizeBytes !== 'number' ||
-                typeof hash !== 'string'
-            ) {
-                return;
-            }
-            summaries.push({
-                hash,
-                name,
-                mime_type: mime,
-                created_at: createdAt,
-                size_bytes: sizeBytes,
-                state,
+    const fileMeta = getDb().file_meta;
+    try {
+        await fileMeta.orderBy(SUMMARY_INDEX)
+            .eachKey((key) => {
+                if (!Array.isArray(key) || key.length < 6) return;
+                const [state, name, mime, createdAt, sizeBytes, hash] = key as [
+                    unknown,
+                    unknown,
+                    unknown,
+                    unknown,
+                    unknown,
+                    unknown,
+                ];
+                if (
+                    (state !== 'active' && state !== 'trash') ||
+                    typeof name !== 'string' ||
+                    typeof mime !== 'string' ||
+                    typeof createdAt !== 'number' ||
+                    typeof sizeBytes !== 'number' ||
+                    typeof hash !== 'string'
+                ) {
+                    return;
+                }
+                summaries.push({
+                    hash,
+                    name,
+                    mime_type: mime,
+                    created_at: createdAt,
+                    size_bytes: sizeBytes,
+                    state,
+                });
             });
+    } catch {
+        summaries.length = 0;
+        await fileMeta.each(row => {
+            const { hash, name, mime_type, created_at, size_bytes } = row;
+            if (typeof hash !== 'string' || typeof name !== 'string' ||
+                typeof mime_type !== 'string' || !isTrustedRasterMeta(row) ||
+                typeof created_at !== 'number' || Number.isNaN(created_at) ||
+                typeof size_bytes !== 'number' || Number.isNaN(size_bytes)) return;
+            summaries.push({ hash, name, mime_type, created_at, size_bytes,
+                state: row.deleted === true ? 'trash' : 'active' });
         });
+        summaries.sort((a, b) => cmp(a.state, b.state) || cmp(a.name, b.name)
+            || cmp(a.mime_type, b.mime_type) || cmp(a.created_at, b.created_at)
+            || cmp(a.size_bytes, b.size_bytes) || cmp(a.hash, b.hash));
+    }
     return summaries;
 }
 
@@ -191,7 +207,7 @@ export async function listImagePage(input: {
     cursor?: ImageIndexedCursor | null;
     /** Optional membership restriction (view/search/used-in-docs). */
     hashes?: ReadonlySet<string> | null;
-}): Promise<ImagePage> {
+}, db = getDb()): Promise<ImagePage> {
     if (!Number.isFinite(input.limit) || input.limit <= 0) {
         throw new Error('Image page limit must be a positive finite number.');
     }
@@ -205,7 +221,6 @@ export async function listImagePage(input: {
     }
 
     const { field, direction } = PAGE_SORT_INDEX[input.sort];
-    const db = getDb();
     // A filter that fits on one page already supplies every candidate primary
     // key. Searching for them in gallery order could walk the entire library.
     if (!cursor && input.hashes && input.hashes.size <= limit) {
@@ -218,51 +233,72 @@ export async function listImagePage(input: {
         items.sort((a, b) => direction * (a[field] - b[field] || cmp(a.hash, b.hash)));
         return { items, hasMore: false, nextCursor: null, missing: selected.length - items.length };
     }
-    const collection = db.file_meta.where(`[gallery_state+${field}+hash]`);
-    // Bound both ends to the requested partition so an empty active/trash
-    // view never walks the opposite state's keys.
-    const lower = [input.state, Dexie.minKey];
-    const upper = [input.state, Dexie.maxKey];
-    let ordered;
-    if (direction === 1) {
-        ordered = cursor
-            ? collection.between(
-                  [input.state, cursor.last[0], cursor.last[1]],
-                  upper,
-                  false,
-                  true
-              )
-            : collection.between(lower, upper, true, true);
-    } else {
-        const partition = cursor
-            ? collection.between(
-                  lower,
-                  [input.state, cursor.last[0], cursor.last[1]],
-                  true,
-                  false
-              )
-            : collection.between(lower, upper, true, true);
-        ordered = partition.reverse();
-    }
-
     const scanned: Array<[number, string]> = [];
     const wanted = limit + 1;
-    await ordered.eachKey((key, cursorHandle) => {
-        if (!Array.isArray(key) || key.length < 3) return;
-        const [state, sortValue, hash] = key as [unknown, unknown, unknown];
-        if (
-            state !== input.state ||
-            typeof sortValue !== 'number' ||
-            typeof hash !== 'string'
-        ) {
-            return;
+    try {
+        const collection = db.file_meta.where(`[gallery_state+${field}+hash]`);
+        // Bound both ends to the requested partition so an empty active/trash
+        // view never walks the opposite state's keys.
+        const lower = [input.state, Dexie.minKey];
+        const upper = [input.state, Dexie.maxKey];
+        let ordered;
+        if (direction === 1) {
+            ordered = cursor
+                ? collection.between(
+                      [input.state, cursor.last[0], cursor.last[1]],
+                      upper,
+                      false,
+                      true
+                  )
+                : collection.between(lower, upper, true, true);
+        } else {
+            const partition = cursor
+                ? collection.between(
+                      lower,
+                      [input.state, cursor.last[0], cursor.last[1]],
+                      true,
+                      false
+                  )
+                : collection.between(lower, upper, true, true);
+            ordered = partition.reverse();
         }
-        if (input.hashes && !input.hashes.has(hash)) return;
-        scanned.push([sortValue, hash]);
-        if (scanned.length >= wanted) {
-            (cursorHandle as unknown as { stop: () => void }).stop();
-        }
-    });
+
+        await ordered.eachKey((key, cursorHandle) => {
+            if (!Array.isArray(key) || key.length < 3) return;
+            const [state, sortValue, hash] = key as [unknown, unknown, unknown];
+            if (
+                state !== input.state ||
+                typeof sortValue !== 'number' ||
+                typeof hash !== 'string'
+            ) {
+                return;
+            }
+            if (input.hashes && !input.hashes.has(hash)) return;
+            scanned.push([sortValue, hash]);
+            if (scanned.length >= wanted) {
+                (cursorHandle as unknown as { stop: () => void }).stop();
+            }
+        });
+    } catch {
+        // Rebuild only the selection. Hydrate below so a concurrent deletion
+        // still advances the cursor and contributes to the missing count.
+        scanned.length = 0;
+        const order = ([a, aHash]: [number, string], [b, bHash]: [number, string]) =>
+            direction * (a - b || cmp(aHash, bHash));
+        await db.file_meta.each(row => {
+            const value = row[field];
+            if (!isTrustedRasterMeta(row) || (row.deleted === true) !== (input.state === 'trash')
+                || typeof value !== 'number' || Number.isNaN(value) || typeof row.hash !== 'string'
+                || (input.hashes && !input.hashes.has(row.hash))) return;
+            if (cursor && direction * (value - cursor.last[0] || cmp(row.hash, cursor.last[1])) <= 0) return;
+            scanned.push([value, row.hash]);
+            if (scanned.length >= 2 * wanted) {
+                scanned.sort(order);
+                scanned.length = wanted;
+            }
+        });
+        scanned.sort(order);
+    }
 
     const hasMore = scanned.length > limit;
     const selected = hasMore ? scanned.slice(0, limit) : scanned;

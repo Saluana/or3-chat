@@ -4,7 +4,7 @@ Use this path to change OR3 itself or work on a trusted source extension. To run
 
 ## Install and start
 
-The repository requires Git, Node.js 24.22.1 or newer on the 24.x line, and Bun. The package manager version is pinned in `package.json` (currently Bun 1.3.14). Use Bun for repository commands. Development and CI pin Node.js 24.22.1 in `.node-version`; the application, provider packages, Cloud installer, and container images share this patched Node 24 baseline.
+The repository requires Git, Node.js 24.24.0 or newer on the 24.x line, and Bun. The package manager version is pinned in `package.json` (currently Bun 1.5.0). Use Bun for repository commands. Use Node.js 24.24.0 from `.node-version` to match CI and the container images.
 
 ```bash
 git clone https://github.com/Saluana/or3-chat.git
@@ -159,6 +159,16 @@ unprotected server that accepts forwarding headers directly from clients.
 For provider configuration, use the [source setup wizard](/documentation/cloud/or3-cloud-wizard). Restart after configuration changes. An environment file is an advanced integration tool, not a prerequisite for the ordinary local-first app.
 
 `bun run type-check` is safe while `bun run dev` runs in the same checkout: it finds the dev server through `.nuxt/nuxt.lock` and checks the types that server keeps current instead of regenerating `.nuxt`, which would force the server to rebuild and can exhaust its heap. Without a running dev server it runs `nuxt typecheck` as usual.
+
+The native TypeScript 7.1.2 compiler is installed as `tsc7` in the root manifest. The
+server and Node project checks run it after Nuxt finishes. The plugin SDK and
+contract checks also use TypeScript 7. To check the native compiler version,
+run `node node_modules/tsc7/bin/tsc --version`.
+
+Keep the separate `typescript` dependency at 6.0.3 for the JavaScript compiler
+API used by Vue single-file components, ESLint and contract generators. Run
+`bun run type-check` to include Vue components. A standalone native check of
+the root solution cannot infer their props or exposed methods.
 
 ## Build and launch source output
 
@@ -317,7 +327,7 @@ It starts an isolated local server on port 3131, blocks AI generation, and saves
 repeatable model-selection, touch-control, prompt-editor, and draft-restoration screenshots across
 Blank, Retro, and Cyberpunk in `test-results/ui-audit`.
 
-Run `bun run test:e2e:connectors` with Node 24.22.1 and installed Playwright
+Run `bun run test:e2e:connectors` with Node 24.24.0 and installed Playwright
 Chromium (`bunx playwright install chromium`) to qualify
 [chat connectors](/documentation/plugins/chat-connectors). It generates the static
 site, serves only the generated files, and uses disposable local MCP services

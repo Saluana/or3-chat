@@ -89,6 +89,7 @@ export type NormalizedStreamingToolCall = {
     name: string;
     status: 'loading' | 'complete' | 'error' | 'pending';
     outcome?: import('./uiMessages').ToolCallInfo['outcome'];
+    startedAt?: number;
     executionReceipt?: import('./uiMessages').ToolCallInfo['executionReceipt'];
     args?: string;
     result?: string;
@@ -172,6 +173,8 @@ export function normalizeStreamingMessage(input: {
             status,
             outcome: call.outcome === 'completed' || call.outcome === 'failed' || call.outcome === 'timed_out'
                 || call.outcome === 'canceled' || call.outcome === 'unresolved' ? call.outcome : undefined,
+            startedAt: typeof call.startedAt === 'number' && Number.isSafeInteger(call.startedAt) && call.startedAt > 0
+                ? call.startedAt : undefined,
             executionReceipt: receipt && (receipt.state === 'running' || receipt.state === 'settled' || receipt.state === 'unresolved')
                 && typeof receipt.argumentFingerprint === 'string' && typeof receipt.startedAt === 'number'
                 && Number.isFinite(receipt.startedAt) && receipt.startedAt >= 0
@@ -214,21 +217,6 @@ export {
     createContinuationDeltaNormalizer,
     type ContinuationDeltaNormalizer,
 } from '~~/shared/chat/continuation';
-
-/**
- * `mergeFileHashes`
- *
- * Purpose:
- * Merges and deduplicates file hash arrays.
- */
-export function mergeFileHashes(
-    existing?: string[] | null,
-    fromAssistant?: string[]
-) {
-    const a = Array.isArray(existing) ? existing : [];
-    const b = Array.isArray(fromAssistant) ? fromAssistant : [];
-    return Array.from(new Set([...a, ...b]));
-}
 
 /**
  * `shouldKeepAssistantMessage`
@@ -376,42 +364,4 @@ export async function trimOrMessagesByTokenBudget<T extends {
     }
 
     return messages.filter((_m, i) => !removed.has(i));
-}
-
-/**
- * `trimOrMessagesImages`
- *
- * Purpose:
- * Drops oldest image parts across OpenRouter messages to keep within a limit.
- */
-type ORMessagePart = { type: string };
-type ORMessage = { content: ORMessagePart[] };
-
-export function trimOrMessagesImages(orMessages: ORMessage[], max: number) {
-    try {
-        const totalImagesPre = orMessages.reduce(
-            (a: number, m: ORMessage) =>
-                a +
-                m.content.filter((p: ORMessagePart) => p.type === 'image_url')
-                    .length,
-            0
-        );
-        if (totalImagesPre <= max) return;
-
-        let toDrop = totalImagesPre - max;
-        for (const m of orMessages) {
-            if (toDrop <= 0) break;
-            const next: ORMessagePart[] = [];
-            for (const part of m.content) {
-                if (part.type === 'image_url' && toDrop > 0) {
-                    toDrop--;
-                    continue;
-                }
-                next.push(part);
-            }
-            m.content = next;
-        }
-    } catch {
-        // ignore trimming errors
-    }
 }

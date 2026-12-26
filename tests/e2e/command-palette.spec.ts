@@ -75,6 +75,20 @@ test('requires two clicks and locks the first-click preview selection', async ({
     await expect(palette(page)).toBeHidden();
 });
 
+test('keeps mobile search and Cancel below the status bar', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+        document.documentElement.style.setProperty('--or3-device-safe-top', '59px');
+    });
+    await openPalette(page);
+    const cancel = palette(page).getByRole('button', { name: 'Close search' });
+    for (const control of [query(page), cancel]) {
+        await expect.poll(async () => (await control.boundingBox())?.y).toBeGreaterThanOrEqual(59);
+    }
+    await cancel.click();
+    await expect(palette(page)).toBeHidden();
+});
+
 test('fits the mobile viewport without horizontal overflow', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 740 });
     await openPalette(page);
@@ -203,6 +217,9 @@ test('mobile previews preserve search, reopen safely, and open the selected docu
     await page.getByRole('button', { name: 'More options', exact: true }).click();
     const moreSheet = page.locator('#mobile-nav-more-sheet');
     await expect(moreSheet).toBeVisible();
+    // This sheet disables pointer events during entry. Wait for its handle
+    // to be stationary and interactive before dispatching a real drag.
+    await moreSheet.locator('.more-sheet-handle-hit').hover({ trial: true });
     const moreHandle = (await moreSheet.locator('.more-sheet-handle-hit').boundingBox())!;
     await page.mouse.move(moreHandle.x + moreHandle.width / 2, moreHandle.y + moreHandle.height / 2);
     await page.mouse.down();

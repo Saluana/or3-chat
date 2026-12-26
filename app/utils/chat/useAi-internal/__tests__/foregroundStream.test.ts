@@ -1,3 +1,6 @@
+import { isShallow, watch } from 'vue';
+import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
+import { createChatViewProjection } from '../viewProjection';
 import { describe, expect, it, vi } from 'vitest';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
@@ -51,6 +54,22 @@ vi.mock('~/utils/chat/uiMessages', () => ({
 }));
 
 describe('runForegroundStreamLoop', () => {
+    it('keeps token writes silent and publishes local edits through the shallow tail', () => {
+        const accumulator = createStreamAccumulator();
+        const view = createChatViewProjection([], () => accumulator);
+        expect(isShallow(view.tailAssistant)).toBe(true);
+        view.tailAssistant.value = { id: 'a', role: 'assistant', text: '' };
+        const changed = vi.fn();
+        const stop = watch(() => view.tailAssistant.value?.text, changed, { flush: 'sync' });
+        view.tailAssistant.value.text += 'a';
+        view.tailAssistant.value.text += 'b';
+        expect(changed).not.toHaveBeenCalled();
+        view.applyLocalEdit('a', 'edited');
+        expect(changed).toHaveBeenCalledOnce();
+        expect(accumulator.getText()).toBe('edited');
+        stop();
+    });
+
     it('publishes a completed tool only after its durable result is available', async () => {
         const { prepareToolResultStorage } = await import('~~/shared/chat/tool-result-artifact');
         const output = JSON.stringify({ version: 1, workspaceId: 'local', results: [] });
@@ -131,12 +150,14 @@ describe('runForegroundStreamLoop', () => {
             expect(accumulator.state.finalized).toBe(false);
             yield { type: 'image', url: 'data:image/png;base64,Ag==' };
             yield { type: 'text', text: '\n\nAfter images.' };
+            yield { type: 'image', url: 'data:image/png;base64,Aw==' };
         });
         const persistAssistant = vi.fn(async (_patch: Record<string, unknown>) => null);
         const ctx = {
             apiKey: 'key', modelId: 'model',
             orMessages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
             modalities: ['text', 'image'], abortSignal: new AbortController().signal,
+            chatLimits: { generatedImages: 2, toolIterations: null },
             assistantId: 'assistant-images', streamId: 'stream-images', threadId: 'thread-1',
             streamAcc: accumulator, hooks: { doAction: vi.fn(async () => {}) },
             toolRegistry: { executeTool: vi.fn() }, persistAssistant,
@@ -153,7 +174,8 @@ describe('runForegroundStreamLoop', () => {
                 return;
             }
             await run;
-            const expected = first + '\n\nBetween images.\n\n' + second + '\n\nAfter images.';
+            const expected = first + '\n\nBetween images.\n\n' + second + '\n\nAfter images.\n\n1 generated image was not saved. This workspace allows 2 per reply.';
+            expect(createOrRefFile).toHaveBeenCalledTimes(2);
             await vi.waitFor(() => expect(accumulator.state.text).toBe(expected));
             expect(ctx.tailAssistant.value.text).toBe(expected);
             expect(persistAssistant).toHaveBeenLastCalledWith(expect.objectContaining({ content: expected }));
@@ -224,6 +246,63 @@ describe('runForegroundStreamLoop', () => {
         }
         expect(executeTool).toHaveBeenCalledTimes(acknowledged ? 1 : 0);
     });
+    it('checks the routed handler per call and waits for dependencies', async () => {
+        const { runForegroundStreamLoop } = await import('../foregroundStream');
+        const { prepareToolRouting } = await import('~/utils/chat/tool-routing');
+        const { getDb, getWorkspaceGeneration } = await import('~/db/client');
+        const db = getDb();
+        const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }];
+        const definition = { type: 'function' as const, function: { name: 'draw', description: 'draw',
+            parameters: { type: 'object' as const, properties: { source: { type: 'string' } } } } };
+        let round = 0;
+        openRouterStreamMock.mockImplementation(async function* () {
+            if (++round === 1) {
+                for (const source of ['first', 'second', 'latest']) {
+                    const args = JSON.stringify({ action: 'call', name: 'draw', arguments: { source } });
+                    yield { type: 'tool_call', tool_call: { id: source, type: 'function',
+                        function: { name: TOOL_ROUTING_TOOL, arguments: args } } };
+                }
+            } else yield { type: 'text', text: 'Finished' };
+        });
+        const signal = new AbortController().signal;
+        const started = deferred<void>();
+        const trace: string[] = [];
+        const registry = { ...useToolRegistry(), getEnabledDefinitions: () => [definition],
+            executeTool: async (name: string, json: string) => {
+                const { source } = JSON.parse(json);
+                trace.push('start ' + source);
+                if (source === 'first') await started.promise;
+                if (source === 'second') started.resolve();
+                trace.push('end ' + source);
+                return { result: source, toolName: name, timedOut: false };
+            } };
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const registration = registry.registerTool(definition, () => '', {
+            supportsParallel: args => args.source !== 'latest',
+        });
+        try {
+            const toolRouting = await prepareToolRouting({
+                db, threadId: 'thread-1', user: { id: 'u1', index: 1, data: {
+                    tool_routing: { hint: '', known: ['draw'], noTool: false },
+                } } as Parameters<typeof prepareToolRouting>[0]['user'],
+                admit: async () => undefined, messages, tools: [definition], apiKey: null, signal, background: false,
+                preference: { db, workspaceGeneration: getWorkspaceGeneration(), maxContextTokens: null, maxToolRounds: null,
+                    experimentalToolRouting: true, experimentalPromptSelection: false, decisionModel: 'model', fastModel: 'model' },
+                registry,
+            });
+            await runForegroundStreamLoop({ apiKey: 'key', modelId: 'model', orMessages: messages,
+                tools: [toolRoutingDefinition], toolRouting, modalities: ['text'], abortSignal: signal,
+                assistantId: 'assistant-routed', streamId: 'stream-routed', threadId: 'thread-1',
+                streamAcc: { append: vi.fn() }, hooks: { doAction: vi.fn(async () => {}) },
+                toolRegistry: registry, persistAssistant: async () => null, assistantFileHashes: [], activeToolCalls: new Map(),
+                tailAssistant: { value: null }, rawMessages: { value: [] } });
+            expect(trace).toEqual(['start first', 'start second', 'end second', 'end first', 'start latest', 'end latest']);
+        } finally {
+            registration.dispose();
+            setHookEngine(null);
+        }
+    });
+
     it('rejects buffered late text when Stop occurs during progress persistence', async () => {
         const entered = deferred<void>(); const release = deferred<void>();
         const controller = new AbortController();
@@ -447,6 +526,9 @@ describe('runForegroundStreamLoop', () => {
         });
         const { runForegroundStreamLoop } = await import('~/utils/chat/useAi-internal/foregroundStream');
         const persistAssistant = vi.fn(async (_patch: Record<string, unknown>) => null);
+        const { tailAssistant } = createChatViewProjection([], createStreamAccumulator);
+        const changes = vi.fn();
+        const stop = watch(tailAssistant, changes, { flush: 'sync' });
         const ctx = {
             apiKey: 'key', modelId: 'model',
             orMessages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
@@ -455,10 +537,14 @@ describe('runForegroundStreamLoop', () => {
             streamAcc: { append: vi.fn() }, hooks: { doAction: vi.fn(async () => {}) },
             toolRegistry: { executeTool: vi.fn() }, persistAssistant,
             assistantFileHashes: [], activeToolCalls: new Map(),
-            tailAssistant: { value: null as any }, rawMessages: { value: [] as any[] },
+            tailAssistant, rawMessages: { value: [] as any[] },
         };
 
         await runForegroundStreamLoop(ctx);
+        stop();
+        // Initial assignment and the first pending -> false transition.
+        expect(changes).toHaveBeenCalledTimes(2);
+        expect(tailAssistant.value?.text).toBe('x'.repeat(500));
 
         expect(persistAssistant.mock.calls.length).toBeLessThanOrEqual(10);
         expect(persistAssistant.mock.lastCall?.[0]).toMatchObject({ content: 'x'.repeat(500) });
@@ -757,7 +843,7 @@ describe('runForegroundStreamLoop', () => {
         expect(persisted?.map(({ id, text_offset }) => [id, text_offset])).toEqual([['call-1', 5], ['call-2', 11]]);
     });
 
-    it('routes tool-result persistence to the captured origin database', async () => {
+    it.each(['ok', 'oversized'])('routes %s tool results to the captured origin database', async size => {
         appendToolResultMock.mockClear();
         let originIteration = 0;
         openRouterStreamMock.mockImplementation(async function* () {
@@ -791,15 +877,17 @@ describe('runForegroundStreamLoop', () => {
             threadId: 'thread-a', originDb,
             streamAcc: { append: vi.fn() }, hooks: { doAction: vi.fn(async () => {}) },
             toolRegistry: { executeTool: vi.fn(async () => ({
-                result: 'ok', toolName: 'echo', timedOut: false,
+                result: size === 'ok' ? 'ok' : 'x'.repeat(256 * 1024 + 1), toolName: 'echo', timedOut: false,
             })) },
             persistAssistant: vi.fn(async () => null), assistantFileHashes: [],
             activeToolCalls: new Map(), tailAssistant: { value: null as any },
             rawMessages: { value: [] as any[] },
         });
 
+        expect(originIteration).toBe(2);
         expect(appendToolResultMock).toHaveBeenCalledWith(
-            expect.objectContaining({ db: originDb, threadId: 'thread-a' })
+            expect.objectContaining({ db: originDb, threadId: 'thread-a',
+                durableResult: size === 'ok' ? 'ok' : expect.stringContaining('tool result omitted') })
         );
     });
 

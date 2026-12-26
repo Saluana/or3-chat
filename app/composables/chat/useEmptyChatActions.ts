@@ -16,7 +16,15 @@ import {
 } from '~/db/client';
 import { captureProjectOperation } from '~/utils/projects/operation';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
-import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { EMPTY_CHAT_COMMAND_IDS, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
+import { getPaletteCommand } from '~/core/search/command-palette/registry';
+import type { PaletteActionResult } from '~/core/search/command-palette/types';
+
+// Older shortcuts may complete without returning a result.
+function commandFailure(result?: PaletteActionResult | null) {
+    return result && !result.ok ? result.error : null;
+}
 
 export interface EmptyChatOrigin {
     paneId: string;
@@ -60,10 +68,34 @@ export function useEmptyChatActions(options: {
     function close() {
         if (!form.pending) request.value = null;
     }
+    let disposed = false;
     let opening = false;
     provide(key, {
         available: options.available,
         async request(id, origin) {
+            if ((EMPTY_CHAT_COMMAND_IDS as readonly string[]).includes(id)) {
+                if (!options.available.value.includes(id)) return;
+                let command = getPaletteCommand(id);
+                if (!command) {
+                    if (opening) return;
+                    opening = true;
+                    const generation = getWorkspaceGeneration();
+                    try {
+                        await ensureDeferredBootGroup('palette');
+                        if (disposed || generation !== getWorkspaceGeneration() || !options.isCurrent(origin)
+                            || !options.available.value.includes(id)) return;
+                        command = getPaletteCommand(id);
+                    } finally { opening = false; }
+                }
+                if (!command) {
+                    toast.add({ title: 'That shortcut is unavailable', color: 'error' });
+                    return;
+                }
+                const failure = commandFailure(await command.handler());
+                if (failure)
+                    toast.add({ title: 'That shortcut didn’t work', description: failure.message, color: 'error' });
+                return;
+            }
             if (
                 opening ||
                 request.value ||
@@ -135,6 +167,7 @@ export function useEmptyChatActions(options: {
           })
         : undefined;
     onScopeDispose(() => {
+        disposed = true;
         unsubscribe?.();
         request.value = null;
     });

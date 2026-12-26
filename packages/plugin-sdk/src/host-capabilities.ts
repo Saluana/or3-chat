@@ -10,7 +10,7 @@
  * runtime code and can be used from a sandboxed worker.
  */
 
-import { pluginOk, type PluginErrorCode, type PluginResult } from './results';
+import { pluginOk, pluginRpcError, type PluginResult } from './results';
 
 /** Host capability method names. Identity is always stamped by the host. */
 export const HOST_CAPABILITY_METHODS = {
@@ -24,7 +24,7 @@ export type HostCall = <T = unknown>(
     method: string,
     params?: Readonly<Record<string, unknown>>,
     options?: { readonly deadlineMs?: number }
-) => Promise<{ readonly ok: true; readonly result: T } | { readonly ok: false; readonly code: string; readonly message: string }>;
+) => Promise<{ readonly ok: true; readonly result: T } | { readonly ok: false; readonly code: string; readonly message: string; readonly details?: Readonly<Record<string, unknown>> }>;
 
 export interface HostModelInfo {
     readonly id: string;
@@ -53,57 +53,6 @@ export interface HostCompletion {
         readonly promptTokens: number;
         readonly completionTokens: number;
         readonly spendUsd: number;
-    };
-}
-
-/**
- * Complete mapping from host RPC refusal codes to the SDK's error codes. An
- * unknown code becomes `internal`, never `permission-denied`: collapsing a
- * provider or budget failure into a permission problem destroys the actionable
- * copy a plugin UI is expected to show.
- */
-const HOST_RPC_ERROR_CODES: Readonly<Record<string, PluginErrorCode>> = Object.freeze({
-    'permission-denied': 'permission-denied',
-    'policy-denied': 'permission-denied',
-    'grant-denied': 'permission-denied',
-    'not-found': 'not-found',
-    'invalid-input': 'invalid-input',
-    'invalid-envelope': 'invalid-input',
-    oversized: 'invalid-input',
-    conflict: 'conflict',
-    replay: 'conflict',
-    'budget-exceeded': 'quota-exceeded',
-    'quota-exceeded': 'quota-exceeded',
-    'deadline-exceeded': 'timeout',
-    timeout: 'timeout',
-    cancelled: 'aborted',
-    aborted: 'aborted',
-    'network-failure': 'network-error',
-    'network-error': 'network-error',
-    unavailable: 'host-unavailable',
-    'host-unavailable': 'host-unavailable',
-    backpressure: 'host-unavailable',
-    internal: 'internal',
-});
-
-const RETRYABLE_RPC_CODES: ReadonlySet<string> = new Set([
-    'network-failure',
-    'network-error',
-    'unavailable',
-    'host-unavailable',
-    'backpressure',
-    'deadline-exceeded',
-    'timeout',
-]);
-
-function toResultError(code: string, message: string): PluginResult<never> {
-    return {
-        ok: false,
-        error: {
-            code: HOST_RPC_ERROR_CODES[code] ?? 'internal',
-            message,
-            retryable: RETRYABLE_RPC_CODES.has(code),
-        },
     };
 }
 
@@ -143,7 +92,7 @@ function readLimits(value: unknown): HostModelCatalog['limits'] {
  */
 export async function listHostModels(call: HostCall): Promise<PluginResult<HostModelCatalog>> {
     const result = await call<unknown>(HOST_CAPABILITY_METHODS.models);
-    if (!result.ok) return toResultError(result.code, result.message);
+    if (!result.ok) return { ok: false, error: pluginRpcError(result) };
     const catalog = asRecord(result.result);
     if (!catalog) {
         return {
@@ -173,7 +122,7 @@ export async function completeWithHostModel(
         prompt: input.prompt,
         ...(input.maxOutputTokens === undefined ? {} : { maxOutputTokens: input.maxOutputTokens }),
     });
-    if (!result.ok) return toResultError(result.code, result.message);
+    if (!result.ok) return { ok: false, error: pluginRpcError(result) };
     const completion = asRecord(result.result);
     const usage = asRecord(completion?.usage);
     if (

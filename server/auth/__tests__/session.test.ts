@@ -6,11 +6,15 @@ import type { AuthWorkspaceStore } from '../store/types';
 import { registerAuthProvider } from '../registry';
 import type { ProviderSession } from '../types';
 import {
+    backgroundWorkspaceEvent,
     resolveSessionContext,
     _resetSharedSessionCache,
     invalidateSharedSessionCacheForIdentity,
 } from '../session';
 import { testRuntimeConfig } from '../../../tests/setup';
+
+const emitWebhookSystemHook = vi.hoisted(() => vi.fn());
+vi.mock('../../utils/webhooks/runtime', () => ({ emitWebhookSystemHook }));
 
 const adminCheckerMock = vi.hoisted(() => ({
     checkDeploymentAdmin: vi.fn().mockResolvedValue(false),
@@ -35,6 +39,7 @@ const authWorkspaceStoreMock = vi.hoisted(() => ({
     getOrCreateUser: vi.fn().mockResolvedValue({ userId: 'user-1' }),
     getOrCreateDefaultWorkspace: vi.fn().mockResolvedValue({ workspaceId: 'ws-1', workspaceName: 'Default' }),
     getWorkspaceRole: vi.fn().mockResolvedValue('owner'),
+    listUserWorkspaces: vi.fn().mockResolvedValue([{ id: 'ws-1', name: 'Default', role: 'owner' }]),
     listInvites: vi.fn().mockResolvedValue([]),
     validateInvite: vi.fn().mockResolvedValue({ ok: true, role: 'viewer' }),
     acceptInviteAndProvisionUser: vi.fn().mockResolvedValue({
@@ -156,6 +161,64 @@ describe('resolveSessionContext provisioning and caching', () => {
                 sync: { provider: 'convex' },
             },
         };
+    });
+
+    it('initializes Nitro and the authorized session for direct worker calls', async () => {
+        const job = {
+            id: 'job-1', userId: 'user-1', syncProviderId: 'convex',
+            execution: {
+                workspaceId: 'ws-1',
+                media: { provider: PROVIDER_ID, providerUserId: 'user-1' },
+            },
+        } as import('../../utils/background-jobs/types').BackgroundJob;
+        const { event, session } = await backgroundWorkspaceEvent(job);
+
+        expect(event.context.nitro).toMatchObject({ errors: [] });
+        expect(await resolveSessionContext(event)).toBe(session);
+        const start = vi.fn((_: H3Event, current: typeof session) => current.workspace?.name);
+        const next = await backgroundWorkspaceEvent(job, undefined, { previous: session, start });
+        expect(start).toHaveBeenCalledOnce();
+        expect(await resolveSessionContext(next.event)).toBe(next.session);
+        authWorkspaceStoreMock.listUserWorkspaces.mockResolvedValueOnce([{ id: 'ws-1', name: 'Renamed', role: 'owner' }]);
+        const renamed = await backgroundWorkspaceEvent(job, undefined, { previous: session, start });
+        expect(renamed.reads).toBe('Renamed');
+        expect(start).toHaveBeenCalledTimes(3);
+        authWorkspaceStoreMock.listUserWorkspaces.mockResolvedValueOnce([]);
+        await expect(backgroundWorkspaceEvent(job, undefined, { previous: session, start })).rejects.toMatchObject({ statusCode: 403 });
+        expect(providerGetSessionMock).not.toHaveBeenCalled();
+    });
+
+    it('emits user creation only for the winner when two lookups miss the identity', async () => {
+        emitWebhookSystemHook.mockClear();
+        authWorkspaceStoreMock.getOrCreateUser
+            .mockResolvedValueOnce({ userId: 'user-1', createdUser: true })
+            .mockResolvedValueOnce({ userId: 'user-1', createdUser: false });
+        const results = await Promise.all([resolveSessionContext(makeEvent()), resolveSessionContext(makeEvent())]);
+        expect(results.map(session => session.user?.id)).toEqual(['user-1', 'user-1']);
+        expect(authWorkspaceStoreMock.getOrCreateUser).toHaveBeenCalledTimes(2);
+        expect(emitWebhookSystemHook).toHaveBeenCalledOnce();
+        expect(emitWebhookSystemHook).toHaveBeenCalledWith('auth.user:action:created', expect.objectContaining({ userId: 'user-1' }));
+    });
+
+    it('checks durable closure on request and cross-request caches, including requests already in flight', async () => {
+        const { registerDeletionService } = await import('../../utils/account-deletion/registry');
+        let closed = false;
+        const release = registerDeletionService({
+            accepting: false, isClosed: () => closed, identityClosed: () => closed,
+            preview: vi.fn(), confirm: vi.fn(),
+        });
+        try {
+            const first = makeEvent();
+            expect((await resolveSessionContext(first)).authenticated).toBe(true);
+            closed = true;
+            await expect(resolveSessionContext(first)).rejects.toMatchObject({ statusCode: 401 });
+            await expect(resolveSessionContext(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
+            _resetSharedSessionCache();
+            closed = false;
+            authWorkspaceStoreMock.getUser.mockImplementationOnce(async () => { closed = true; return null; });
+            await expect(resolveSessionContext(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
+            expect(authWorkspaceStoreMock.getOrCreateUser).toHaveBeenCalledTimes(1);
+        } finally { release(); }
     });
 
     it('returns unauthenticated when sessionProvisioningFailure=unauthenticated', async () => {

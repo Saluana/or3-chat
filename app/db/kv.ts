@@ -13,13 +13,15 @@
  * - Schema migrations or indexing
  */
 import Dexie from 'dexie';
-import { getDb, logicalStoreName, type Or3DB } from './client';
-import { dbTry, dbRequired } from './dbTry';
+import { getDb, getWorkspaceGeneration, logicalStoreName, type Or3DB } from './client';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { parseOrThrow, nowSec, nextClock, getWriteTxTableNames } from './util';
 import { KvCreateSchema, KvSchema, type Kv, type KvCreate } from './schema';
 
 async function ensureDbOpen(targetDb: Or3DB): Promise<void> {
+    if (targetDb.upgradeFailed) throw new Error('Database upgrade requires explicit retry');
     if (!targetDb.isOpen()) {
         await targetDb.open();
     }
@@ -48,6 +50,8 @@ export interface StorageMutationGuard {
  * Policy (scope prefix, limits) belongs to the caller, mechanism lives here.
  */
 export interface StorageQuota {
+    /** Further restrict overlapping legacy namespaces, including snapshot tombstones. */
+    readonly ownsName?: (name: string) => boolean;
     readonly prefix: string;
     readonly maxBytes: number;
     readonly maxKeys: number;
@@ -136,10 +140,12 @@ async function readQuotaUsage(
     quota: StorageQuota,
     pending: { name: string; value: string | null | undefined }
 ): Promise<{ bytes: number; keys: number }> {
-    const rows = await dbRequired(
+    const matches = await dbRequired(
         () => targetDb.kv.where('name').startsWith(quota.prefix).toArray(),
         { op: 'read', entity: 'kv', action: 'getQuotaUsage' }
     );
+    const ownsName = quota.ownsName;
+    const rows = ownsName ? matches.filter(row => ownsName(row.name)) : matches;
     let bytes = 0;
     let keys = 0;
     if (quota.maxRetainedKeys !== undefined) {
@@ -149,7 +155,10 @@ async function readQuotaUsage(
             // deduplicating local soft deletes also captured by sync.
             const tombstones = await targetDb.tombstones.where('id')
                 .startsWith(`kv:kv:${quota.prefix}`).toArray();
-            for (const row of tombstones) retained.add(row.pk.slice(3));
+            for (const row of tombstones) {
+                const name = row.pk.slice(3);
+                if (!ownsName || ownsName(name)) retained.add(name);
+            }
         }
         if (!retained.has(pending.name) && retained.size >= quota.maxRetainedKeys) {
             throw quotaExceededError();
@@ -240,7 +249,7 @@ export async function upsertKv(value: Kv): Promise<void> {
         entity: filtered,
         tableName: 'kv',
     });
-    await db.transaction('rw', getWriteTxTableNames(db, 'kv'), async () => {
+    const saved = await db.transaction('rw', getWriteTxTableNames(db, 'kv'), async () => {
         const validated = parseOrThrow(KvSchema, filtered);
         const existing = await dbRequired(() => db.kv.get(validated.id), {
             op: 'read',
@@ -255,11 +264,9 @@ export async function upsertKv(value: Kv): Promise<void> {
             () => db.kv.put(next),
             { op: 'write', entity: 'kv', action: 'upsert' }
         );
-        await hooks.doAction('db.kv.upsert:action:after', {
-            entity: next,
-            tableName: 'kv',
-        });
+        return next;
     });
+    await hooks.doAction('db.kv.upsert:action:after', { entity: saved, tableName: 'kv' });
 }
 
 /**
@@ -279,28 +286,16 @@ export async function hardDeleteKv(id: string): Promise<void> {
     const db = getDb();
     await ensureDbOpen(db);
     const hooks = useHooks();
-    await db.transaction(
-        'rw',
-        getWriteTxTableNames(db, 'kv', { includeTombstones: true }),
-        async () => {
-        const existing = await dbRequired(() => db.kv.get(id), {
-            op: 'read',
-            entity: 'kv',
-            action: 'get',
-        });
-        if (!existing) return;
-        await hooks.doAction('db.kv.delete:action:hard:before', {
-            entity: existing,
-            id,
-            tableName: 'kv',
-        });
+    const existing = await dbRequired(() => db.kv.get(id), { op: 'read', entity: 'kv', action: 'get' });
+    if (!existing) return;
+    const payload = { entity: { ...existing }, id, tableName: 'kv' };
+    await hooks.doAction('db.kv.delete:action:hard:before', payload);
+    await db.transaction('rw', getWriteTxTableNames(db, 'kv', { includeTombstones: true }), async () => {
+        const current = await db.kv.get(id);
+        if (JSON.stringify(current) !== JSON.stringify(existing)) throw staleRevisionError(current?.clock ?? 0);
         await db.kv.delete(id);
-        await hooks.doAction('db.kv.delete:action:hard:after', {
-            entity: existing,
-            id,
-            tableName: 'kv',
-        });
     });
+    await hooks.doAction('db.kv.delete:action:hard:after', payload);
 }
 
 /**
@@ -320,7 +315,7 @@ export async function getKv(id: string) {
     const db = getDb();
     await ensureDbOpen(db);
     const hooks = useHooks();
-    const res = await dbTry(() => db.kv.get(id), {
+    const res = await dbRead(db, target => target.kv.get(id), {
         op: 'read',
         entity: 'kv',
         action: 'get',
@@ -342,10 +337,13 @@ export async function getKv(id: string) {
  * Non-Goals:
  * - Does not create the record if missing.
  */
-export async function getKvByName(name: string, targetDb: Or3DB = getDb()) {
+export async function getKvByName(name: string, targetDb: Or3DB = getDb(), options?: { required: true }) {
     await ensureDbOpen(targetDb);
+    // Deletion policy needs the stored answer, including a real miss. Never
+    // convert an I/O failure or a plugin fallback into permission to delete.
+    if (options?.required) return targetDb.kv.where('name').equals(name).first();
     const hooks = useHooks();
-    const res = await dbTry(() => targetDb.kv.where('name').equals(name).first(), {
+    const res = await dbRead(targetDb, db => db.kv.where('name').equals(name).first(), {
         op: 'read',
         entity: 'kv',
         action: 'getByName',
@@ -391,6 +389,11 @@ export async function prepareKvByName(
         readonly quota?: StorageQuota;
     } = {}
 ) {
+    if (targetDb.requiresCapture && targetDb === getDb()) {
+        const generation = getWorkspaceGeneration();
+        const previous = options.isValid;
+        options = { ...options, isValid: () => targetDb === getDb() && generation === getWorkspaceGeneration() && (previous?.() ?? true) };
+    }
     throwIfRevoked(options);
     throwIfBadClock(options.ifClock);
     await ensureDbOpen(targetDb);
@@ -491,6 +494,7 @@ export async function prepareKvByName(
             () => targetDb.kv.put(transactionEntity),
             { op: 'write', entity: 'kv', action: 'upsertByName' }
         );
+        throwIfRevoked(options);
     }).then(() => committedEntity);
     return {
         commit,
@@ -498,7 +502,7 @@ export async function prepareKvByName(
     };
 }
 
-/** Preserve generic KV notification/revocation semantics in its owning transaction. */
+/** Notify only once the guarded write has committed. */
 export async function setKvByName(
     name: string,
     value: string | null,
@@ -506,12 +510,8 @@ export async function setKvByName(
     options: Parameters<typeof prepareKvByName>[3] = {},
 ): Promise<Kv> {
     const prepared = await prepareKvByName(name, value, targetDb, options);
-    let entity!: Kv;
-    await targetDb.transaction('rw', getWriteTxTableNames(targetDb, 'kv', { includeTombstones: true }), async () => {
-        entity = await prepared.commit();
-        await Dexie.waitFor(prepared.afterCommit());
-        throwIfRevoked(options);
-    });
+    const entity = await prepared.commit();
+    await prepared.afterCommit();
     return entity;
 }
 
@@ -543,30 +543,24 @@ export async function hardDeleteKvByName(
     );
     throwIfRevoked(guard);
     if (!existing) return;
+    const payload = { entity: { ...existing }, id: existing.id, tableName: 'kv' };
+    await hooks.doAction('db.kv.deleteByName:action:hard:before', payload);
     await targetDb.transaction(
         'rw',
         getWriteTxTableNames(targetDb, 'kv', { includeTombstones: true }),
         async () => {
-            // Same revocation boundary as writes: no delete after authority died.
             throwIfRevoked(guard);
-            await hooks.doAction('db.kv.deleteByName:action:hard:before', {
-                entity: existing,
-                id: existing.id,
-                tableName: 'kv',
-            });
+            const current = await targetDb.kv.where('name').equals(name).first();
             throwIfRevoked(guard);
+            if (JSON.stringify(current) !== JSON.stringify(existing)) throw staleRevisionError(current?.clock ?? 0);
             await dbRequired(
                 () => targetDb.kv.delete(existing.id),
                 { op: 'write', entity: 'kv', action: 'deleteByName' }
             );
-            await hooks.doAction('db.kv.deleteByName:action:hard:after', {
-                entity: existing,
-                id: existing.id,
-                tableName: 'kv',
-            });
             throwIfRevoked(guard);
         }
     );
+    await hooks.doAction('db.kv.deleteByName:action:hard:after', payload);
 }
 
 /**
@@ -606,6 +600,10 @@ export async function tombstoneKvByName(
         throw staleRevisionError(outerClock);
     }
     if (!outer || outer.deleted) return;
+    await hooks.doAction('db.kv.deleteByName:action:hard:before', {
+        entity: { ...outer }, id: outer.id, tableName: 'kv',
+    });
+    let removed: Kv | undefined;
     const now = nowSec();
     await targetDb.transaction(
         'rw',
@@ -627,12 +625,6 @@ export async function tombstoneKvByName(
             }
             if (!current || current.deleted) return;
             throwIfRevoked(guard);
-            await hooks.doAction('db.kv.deleteByName:action:hard:before', {
-                entity: current,
-                id: current.id,
-                tableName: 'kv',
-            });
-            throwIfRevoked(guard);
             const tombstone: Kv = {
                 ...current,
                 value: null,
@@ -649,12 +641,11 @@ export async function tombstoneKvByName(
                 () => targetDb.kv.put(tombstone),
                 { op: 'write', entity: 'kv', action: 'deleteByName' }
             );
-            await hooks.doAction('db.kv.deleteByName:action:hard:after', {
-                entity: current,
-                id: current.id,
-                tableName: 'kv',
-            });
             throwIfRevoked(guard);
+            removed = current;
         }
     );
+    if (removed) await hooks.doAction('db.kv.deleteByName:action:hard:after', {
+        entity: removed, id: removed.id, tableName: 'kv',
+    });
 }

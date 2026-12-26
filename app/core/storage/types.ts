@@ -24,6 +24,8 @@ import type { FileKind } from '~~/shared/files/file-kind';
 
 /** Result of generating a presigned URL for upload or download. */
 export interface PresignedUrlResult {
+    /** A verified generation was reserved. Do not upload or commit again. */
+    reused?: true;
     url: string;
     headers?: Record<string, string>;
     expiresAt: number;
@@ -57,10 +59,14 @@ export interface ObjectStorageProvider {
         presignedUpload: boolean;
         presignedDownload: boolean;
         multipart?: boolean;
+        /** An exact retry of a commit for the same upload intent is idempotent. */
+        replayUploadCommit?: boolean;
     };
 
     getPresignedUploadUrl(input: {
+        expectedStorageId?: string;
         workspaceId: string;
+        expectedUserId?: string;
         hash: string;
         mimeType: string;
         sizeBytes: number;
@@ -72,6 +78,7 @@ export interface ObjectStorageProvider {
     getPresignedDownloadUrl(input: {
         verifyContent?: boolean;
         workspaceId: string;
+        expectedUserId?: string;
         hash: string;
         storageId?: string;
         /** Optional; FS gateway uses this to set download Content-Type. */
@@ -83,6 +90,7 @@ export interface ObjectStorageProvider {
 
     commitUpload?(input: {
         workspaceId: string;
+        expectedUserId?: string;
         hash: string;
         storageId: string;
         intentId?: string;
@@ -101,6 +109,7 @@ export interface ObjectStorageProvider {
 
     deleteObject?(input: {
         workspaceId: string;
+        expectedUserId?: string;
         hash: string;
         storageId?: string;
         signal?: AbortSignal;

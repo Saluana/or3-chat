@@ -677,8 +677,9 @@ These are instance-level usage limits (mostly for SSR / hosted deployments).
 - Type: `number`
 - Default: `0`
 - Env: `OR3_MAX_MESSAGES_PER_DAY`
-- Purpose: Daily message cap.
-- Notes: `0` means unlimited.
+- Purpose: Server request cap over a rolling 24 hours. Set `0` for unlimited requests.
+- The server counts requests by authenticated user or, for anonymous traffic, by IP. It checks attachments and context before charging. Each foreground tool round makes a separate request. Background rounds run within one request. A dispatch that fails after charging, including a capacity rejection, can still count.
+- A daily rejection returns HTTP 429 with `ERR_DAILY_LIMIT`, `Retry-After` and `X-DailyLimit-Remaining`. The browser uses the server response rather than counting local conversation rows.
 
 #### `limits.storageProvider`
 
@@ -700,6 +701,8 @@ These are instance-level usage limits (mostly for SSR / hosted deployments).
 - Default: `{}`
 - Env: `OR3_RATE_LIMIT_OVERRIDES_JSON`
 - Purpose: Override per-operation thresholds for sync/storage/auth/workflow rate limits.
+- The default `workspace:create` limit is 10 attempts per account per minute across direct creation, restores and template copies. The default `workspace:template:view` limit is 30 counter writes per client IP per minute across public templates. Both limits apply per server process.
+
 - Example:
 
 ```json
@@ -937,3 +940,7 @@ OR3_STRICT_CONFIG=true
 - [Sync Layer](/documentation/cloud/sync-layer)
 - [Storage Layer](/documentation/cloud/storage-layer)
 - [Troubleshooting](/documentation/cloud/troubleshooting)
+
+## Shop storefront
+
+`OR3_SHOP_ENABLED` defaults to `false`. On supported signed-in server sites, **Admin → Features → Shop** persists the storefront setting and applies it on subsequent requests. See [OR3 Shop](/documentation/plugins/shop).

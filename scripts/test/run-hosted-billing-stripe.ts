@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Explicit, test-mode-only Stripe API qualification. Never reads or writes host customer databases. */
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
@@ -15,6 +16,54 @@ const env = parseEnv(await readFile(resolve(envPath), 'utf8'));
 const key = env.OR3_BILLING_STRIPE_SECRET_KEY ?? '';
 if (!/^(sk|rk)_test_/.test(key)) throw new Error('This harness refuses live or missing Stripe keys.');
 const stripe = new Stripe(key, { timeout: 15_000, maxNetworkRetries: 1 });
+// Separate from the legacy annual fixture. Never touch a configured product or a real payment.
+async function qualifyManagedCheckout() {
+    const dir = await mkdtemp(join(tmpdir(), 'or3-managed-'));
+    const local = new BillingStore(join(dir, 'billing.sqlite'));
+    // Customer creation uses a user-derived Stripe idempotency key, even after cleanup.
+    const fixtureId = randomUUID();
+    const prices: string[] = [];
+    let product: string | undefined;
+    try {
+        const created = await stripe.products.create({ name: 'OR3 Cloud disposable checkout test', tax_code: 'txcd_10103000' });
+        assert.equal(created.livemode, false);
+        product = created.id;
+        for (const interval of ['year', 'month'] as const) {
+            const price = await stripe.prices.create({ product, currency: 'usd', unit_amount: interval === 'year' ? 5000 : 500, recurring: { interval } });
+            prices.push(price.id);
+        }
+        const billing = new BillingService(local, stripe, { secretKey: key, webhookSecret: 'whsec_test',
+            priceId: prices[0]!, monthlyPriceId: prices[1]!, managedPayments: true,
+            baseUrl: 'http://127.0.0.1:3000', databasePath: join(dir, 'billing.sqlite'), syncDatabasePath: '' });
+        local.claimTrial(fixtureId, 'fixture@example.test', '192.0.2.1');
+        for (const interval of ['year', 'month'] as const) {
+            await billing.checkout(fixtureId, interval);
+            const checkoutId = local.account(fixtureId).checkout_session_id!;
+            const session = await stripe.checkout.sessions.retrieve(checkoutId, { expand: ['line_items'] });
+            assert.equal(session.livemode, false);
+            assert.equal(session.managed_payments?.enabled, true);
+            assert.equal(session.line_items?.data[0]?.price?.id, prices[interval === 'year' ? 0 : 1]);
+            assert.equal(local.status(fixtureId).state, 'trial');
+            console.log('PASS managed Checkout', interval);
+        }
+    } finally {
+        const account = local.findAccount(fixtureId);
+        local.close();
+        await rm(dir, { recursive: true, force: true });
+        if (account?.checkout_session_id) await stripe.checkout.sessions.expire(account.checkout_session_id);
+        if (account?.customer_id) await stripe.customers.del(account.customer_id);
+        for (const priceId of prices) await stripe.prices.update(priceId, { active: false });
+        if (product) await stripe.products.update(product, { active: false });
+    }
+}
+
+if (process.argv.includes('--managed-only')) {
+    await qualifyManagedCheckout().catch(error => {
+        console.error('Managed Checkout test failed:', error.type ?? error.name, error.code, error.param, error.message?.replace(/(?:sk|rk)_\w+/g, '[redacted]'));
+        process.exitCode = 1;
+    });
+    process.exit(process.exitCode ?? 0);
+}
 const price = await stripe.prices.retrieve(env.OR3_BILLING_STRIPE_PRICE_ID ?? '');
 assert.equal(price.livemode, false);
 const root = await mkdtemp(join(tmpdir(), 'or3-stripe-qualification-'));

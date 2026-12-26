@@ -1,3 +1,4 @@
+import { vaultRuntime } from '../../../shared/dev/vault-runtime';
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -240,18 +241,23 @@ test('offline inspection accepts the installed provider migration history and re
   const db = new Database(path);
   try {
     const installed = JSON.parse(await readFile(new URL('../../../node_modules/or3-provider-sqlite/package.json', import.meta.url), 'utf8')) as { version: string };
-    const migrationCount = installed.version === '0.0.24' ? 28 : installed.version === '0.0.25' ? 29 : ['0.0.26', '0.0.27'].includes(installed.version) ? 31 : installed.version === '0.0.29' ? 32 : installed.version === '0.0.30' ? 33 : installed.version === '0.0.31' ? 36 : ['0.0.32', '0.0.33'].includes(installed.version) ? 37 : installed.version === '0.0.34' ? 38 : 0;
+    const publishedHistories: Record<string, number> = {
+      '0.0.24': 28, '0.0.25': 29, '0.0.26': 31, '0.0.27': 31,
+      '0.0.29': 32, '0.0.30': 33, '0.0.31': 36, '0.0.32': 37,
+      '0.0.33': 37, '0.0.34': 38, '0.0.35': 39, '0.0.36': 39, '0.0.37': 39, '0.0.38': 39, '0.0.39': 39,
+    };
+    const migrationCount = publishedHistories[installed.version] ?? 0;
     expect(migrationCount).toBeGreaterThan(0);
     expect(db.query('SELECT name FROM kysely_migration ORDER BY name').all())
       .toEqual(HISTORY_MIGRATIONS.slice(0, migrationCount).map(name => ({ name })));
     if (migrationCount >= 36) {
-      if (migrationCount === 38) {
-        db.query('DELETE FROM kysely_migration WHERE name=?').run(HISTORY_MIGRATIONS[37]!);
-        expect(inspectCanonicalReferences(OfflineDatabase, path, inventory, '/data/storage')).toMatchObject({ complete: true });
+      if (migrationCount === 39) {
+        expect(db.query("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'background_job_control_%' ORDER BY name").all())
+          .toEqual([{ name: 'background_job_control_insert' }, { name: 'background_job_control_update' }]);
       }
-      if (migrationCount >= 37) {
-        // The complete previously published 036 ledger remains readable.
-        db.query('DELETE FROM kysely_migration WHERE name=?').run(HISTORY_MIGRATIONS[36]!);
+      // The complete 036, 037 and 038 ledgers remain readable for older backups.
+      for (const name of HISTORY_MIGRATIONS.slice(36, migrationCount).reverse()) {
+        db.query('DELETE FROM kysely_migration WHERE name=?').run(name);
         expect(inspectCanonicalReferences(OfflineDatabase, path, inventory, '/data/storage')).toMatchObject({ complete: true });
       }
       for (const name of HISTORY_MIGRATIONS.slice(33, 36).reverse()) {
@@ -346,8 +352,8 @@ test('offline inspection validates immutable generation bindings and their archi
 });
 
 test('offline inspection refuses unsupported versions, ambiguous archives and scratch exhaustion', () => {
-  expect(() => assertInspectionProfile({ contract: 1, sqlite: '0.0.34', filesystem: '0.0.19' })).not.toThrow();
-  for (const profile of [{ contract: 2, sqlite: '0.0.34', filesystem: '0.0.19' }, { contract: 1, sqlite: '0.0.27', filesystem: '0.0.19' }, { contract: 1, sqlite: '0.0.34', filesystem: '0.0.16' }]) expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
+  expect(() => assertInspectionProfile({ contract: 1, sqlite: '0.0.39', filesystem: '0.0.20' })).not.toThrow();
+  for (const profile of [{ contract: 2, sqlite: '0.0.39', filesystem: '0.0.20' }, { contract: 1, sqlite: '0.0.27', filesystem: '0.0.20' }, { contract: 1, sqlite: '0.0.39', filesystem: '0.0.16' }]) expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
   const entry = '-rw------- nonroot/nonroot 4096 2026-10-11 10:16:23 ./sync.sqlite\n';
   expect(() => readBackupInventory(entry + entry)).toThrow('Duplicate');
   expect(() => readBackupInventory(entry.replace('./sync.sqlite', '../sync.sqlite'))).toThrow('Unsafe');
@@ -917,10 +923,10 @@ test('vault preflight verifies a live exclusive-lock vault without changing its 
   const root = join(fixture.root, 'vault-fixture'); await mkdir(root, { mode: 0o700 });
   const vault = join(root, 'live'), key = join(root, 'master.key'), token = join(root, 'operator.token'), scratch = join(root, 'scratch');
   const cli = new URL('../../../node_modules/@or3/secrets/dist/cli.js', import.meta.url).pathname;
-  const init = Bun.spawn([process.execPath, '--no-env-file', cli, 'init', '--vault-dir', vault, '--key-file', key, '--operator-file', token], { stdout: 'ignore', stderr: 'pipe' });
+  const init = Bun.spawn([vaultRuntime(), '--no-env-file', cli, 'init', '--vault-dir', vault, '--key-file', key, '--operator-file', token], { stdout: 'ignore', stderr: 'pipe' });
   expect(await init.exited, await new Response(init.stderr).text()).toBe(0);
   const database = join(vault, 'vault.sqlite');
-  const locker = Bun.spawn([process.execPath, '-e', `import { Database } from 'bun:sqlite'; const db = new Database(process.argv[1]); db.exec('PRAGMA journal_mode=DELETE; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; PRAGMA user_version=1; COMMIT'); console.log('ready'); setInterval(() => {}, 1000);`, database], { stdout: 'pipe', stderr: 'pipe' });
+  const locker = Bun.spawn([vaultRuntime(), '-e', `import { Database } from 'bun:sqlite'; const db = new Database(process.argv[1]); db.exec('PRAGMA journal_mode=DELETE; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; PRAGMA user_version=1; COMMIT'); console.log('ready'); setInterval(() => db.query('SELECT 1').get(), 1000);`, database], { stdout: 'pipe', stderr: 'pipe' });
   try {
     const ready = await locker.stdout.getReader().read();
     expect(new TextDecoder().decode(ready.value)).toContain('ready');
@@ -931,7 +937,7 @@ test('vault preflight verifies a live exclusive-lock vault without changing its 
     const script = source.split('const script = `')[1]!.split('`;')[0]!
       .replaceAll('/scratch', scratch).replaceAll('/vault-data/live', vault).replaceAll('/vault-key/master.key', key)
       .replaceAll('/vault-key/operator.token', token)
-      .replaceAll('/app/vault/cli.js', cli).replaceAll('/usr/local/bin/bun', process.execPath)
+      .replaceAll('/app/vault/cli.js', cli).replaceAll('/usr/local/bin/bun', vaultRuntime())
       .replaceAll('1000n', `${process.getuid!()}n`).replaceAll('1000', String(process.getuid!()));
     const vaultId = (await readFile(join(vault, 'complete'), 'utf8')).trim();
     const verify = async (expectedId = vaultId) => {
@@ -973,12 +979,12 @@ test('vault restore-empty recovers only into empty custody with the matching key
   const root = await mkdtemp(join(await realpath('/tmp'), 'or3-vault-test-')); temporaryRoots.push(root);
   const cli = new URL('../../../node_modules/@or3/secrets/dist/cli.js', import.meta.url).pathname;
   const original = join(root, 'original'), oldKey = join(root, 'old.key'), operator = join(root, 'old.token'), backup = join(root, 'source.backup');
-  const invoke = async (args: string[], input?: string) => { const child = Bun.spawn([process.execPath, '--no-env-file', cli, ...args], { stdin: input === undefined ? 'ignore' : 'pipe', stdout: 'pipe', stderr: 'pipe' }); if (input !== undefined && child.stdin !== null && typeof child.stdin !== 'number') { child.stdin.write(input); child.stdin.end(); } const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, out, err }; };
+  const invoke = async (args: string[], input?: string) => { const child = Bun.spawn([vaultRuntime(), '--no-env-file', cli, ...args], { stdin: input === undefined ? 'ignore' : 'pipe', stdout: 'pipe', stderr: 'pipe' }); if (input !== undefined && child.stdin !== null && typeof child.stdin !== 'number') { child.stdin.write(input); child.stdin.end(); } const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]); return { code, out, err }; };
   const call = async (args: string[], input?: string) => { const result = await invoke(args, input); expect(result.code, result.err).toBe(0); return JSON.parse(result.out); };
   const initial = await call(['init', '--vault-dir', original, '--key-file', oldKey, '--operator-file', operator]);
   const socketDir = join(root, 'run'); await mkdir(socketDir, { mode: 0o700 }); const socket = join(socketDir, 'api.sock');
   const startVault = async (vault: string, key: string) => {
-    const child = Bun.spawn([process.execPath, '--no-env-file', cli, 'serve', '--vault-dir', vault, '--key-file', key, '--socket', socket], { stdout: 'pipe', stderr: 'pipe' });
+    const child = Bun.spawn([vaultRuntime(), '--no-env-file', cli, 'serve', '--vault-dir', vault, '--key-file', key, '--socket', socket], { stdout: 'pipe', stderr: 'pipe' });
     const ready = await child.stdout.getReader().read(); expect(JSON.parse(new TextDecoder().decode(ready.value)).vaultId).toBe(initial.vaultId); return child;
   };
   const token = join(root, 'service.token');
@@ -1002,7 +1008,7 @@ test('vault restore-empty recovers only into empty custody with the matching key
   const originalScript = await readFile(new URL('../../../scripts/docker/vault-entrypoint.mjs', import.meta.url), 'utf8');
   const script = originalScript.replace('const uid = 1000, appUid = 65532, gid = 65532;', `const uid = ${process.getuid!()}, appUid = ${process.getuid!()}, gid = ${process.getgid!()};`)
     .replaceAll('/tmp/', `${tmp}/`).replaceAll('/vault-data', data).replaceAll('/vault-key', custody)
-    .replaceAll('/app/vault/cli.js', cli).replaceAll('/usr/local/bin/bun', process.execPath)
+    .replaceAll('/app/vault/cli.js', cli).replaceAll('/usr/local/bin/bun', vaultRuntime())
     .replaceAll('process.getuid() !== 0', 'false').replaceAll('process.setgroups([]);', '');
   const restore = async (key: Buffer, race = false, expectedId = initial.vaultId) => {
     const actualScript = race ? script.replace("const fd = openSync(incoming, 'wx', 0o600);", "writeFileSync(incoming, 'foreign', { mode: 0o600 }); const fd = openSync(incoming, 'wx', 0o600);") : script;

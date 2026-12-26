@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { fixtures, images, videos } from "~~/shared/or-media/__tests__/fixtures";
 import ToolCardHelpers from "./ToolCardHelpers.vue";
 import trustedPackage from "../../plugin-runtime/fixtures/trusted-card/client.mjs";
 import { createTrustedRuntimeServices } from "~/composables/plugins/trusted-runtime-services";
@@ -42,6 +43,10 @@ import { importWorkspaceFile } from "~/db/workspace-files";
 import { portableResultCardModule } from "~/utils/chat/portable-result-card";
 import { captureWorkspaceOperation } from "~/utils/chat/workspace-access";
 import { prepareToolResultStorage } from "~~/shared/chat/tool-result-artifact";
+import { useFilesExplorerReveal } from "~/composables/explorer/useExplorerReveal";
+import { setPaletteHostContext } from "~/composables/search/useCommandPalette";
+import type { PaletteHostContext } from "~/core/search/command-palette/types";
+const requestedFile = useFilesExplorerReveal();
 const nuxtApp = useNuxtApp();
 const { set: setAiSettings } = useAiSettings();
 const trustedCleanups = ref(0);
@@ -51,6 +56,8 @@ const threadId = ref("");
 const history = ref<ChatMessage[]>([]);
 const receipt = ref("");
 const fixtureRoute = useRoute();
+import { defineAsyncComponent } from "vue";
+const TestAiPage = defineAsyncComponent(() => import("~/components/dashboard/AiPage.vue"));
 const scenario = String(fixtureRoute.query.scenario ?? "quiz");
 const savedState = ref("");
 const saveBarrier = ref("");
@@ -152,6 +159,48 @@ async function completeCall() {
 onMounted(async () => {
   window.addEventListener("or3:trusted-card-cleanup", recordTrustedCleanup);
   const registry = useToolRegistry();
+  if (scenario === "media-actions") {
+    handles.push({ dispose: setPaletteHostContext({
+      async openPaneApp(app: string) { return { ok: app === "or3-files" }; },
+    } as PaletteHostContext) });
+  }
+  // The isolated harness has no installed packages. Exercise the host's real
+  // media runners and cards with the network intercepted by the media specs.
+  if (scenario === "media" || scenario.startsWith("media-")) {
+    const [{ trustedToolRegistrar }, { mediaFeatures, mediaGrants }] = await Promise.all([
+      import("~/utils/or-media/trusted"),
+      import("~~/shared/or-media/contribution"),
+    ]);
+    for (const { kind, tool, label, icon, defaultModel, actions } of fixtures) {
+      if (registry.getTool(tool.name)) continue;
+      const features = ["or3-trusted-host-v2", mediaFeatures[kind]];
+      const host = nuxtApp.runWithContext(() =>
+        createTrustedHostContext({
+          pluginId: "fixture." + kind,
+          version: "1.0.0",
+          grants: mediaGrants,
+          features,
+          requestedFeatures: features,
+          registerOperation: trustedToolRegistrar(features, mediaGrants),
+        }),
+      );
+      handles.push({ dispose: () => host.dispose() });
+      const contribution = { kind: "chat.tool.client" as const, id: tool.name };
+      const definition = {
+        function: tool, label, icon, defaultModel, actions: actions ?? [],
+        execute: (args: Record<string, unknown>) => args,
+      };
+      if (kind === "image") {
+        host.context.openrouter.images.registerTool({
+          ...contribution, definition: { ...definition, operation: "openrouter.image" },
+        });
+      } else {
+        host.context.openrouter.videos.registerTool({
+          ...contribution, definition: { ...definition, operation: "openrouter.video" },
+        });
+      }
+    }
+  }
   if (!registry.getTool("quiz_ask")) handles.push(registerQuizExample());
   if (!registry.getTool("weather_show")) handles.push(registerWeatherExample());
   if (!registry.getTool("map_show")) handles.push(registerMapExample());
@@ -426,7 +475,7 @@ onMounted(async () => {
     top_provider: { max_completion_tokens: 65536 },
     supported_parameters: ["tools"],
     architecture: {
-      input_modalities: ["text"],
+      input_modalities: scenario === "media-followup" ? ["text", "image"] : ["text"],
       output_modalities: ["text"],
     },
     pricing: { prompt: "0", completion: "0" },
@@ -466,6 +515,11 @@ onMounted(async () => {
       result: JSON.stringify(result),
     });
     let calls: unknown[] = [];
+    if (scenario === "media-closed") {
+      calls = [call(videos.tool.name, "ended", {
+        kind: "video", workspaceId: "local", recovery: "sealed-job", expires: Date.now() + 600000,
+      })];
+    }
     if (scenario.startsWith("state-")) calls = [call("fixture_state", "state")];
     if (scenario === "examples")
       calls = [
@@ -498,7 +552,7 @@ onMounted(async () => {
       ];
     if (scenario === "always")
       calls = [{ ...call("fixture_always", "always-call"), status: "loading" }];
-    if (scenario === "portable-results") {
+    if (scenario === "portable-results" || scenario === "media-actions") {
       const scope = nuxtApp.runWithContext(() =>
         captureWorkspaceOperation({
           workspaceId: "local",
@@ -542,6 +596,9 @@ onMounted(async () => {
         await savedCall("image", "image", { workspaceId: scope.workspaceId, output }),
         await savedCall("image", "other-image", { workspaceId: "other-workspace", output }),
       ];
+      if (scenario === "media-actions") {
+        calls = [call(images.tool.name, "photo", { workspaceId: scope.workspaceId, kind: "image", fileId: post.id })];
+      }
     }
     if (scenario === "trusted")
       calls = [call("fixture_trusted", "trusted", forecast)];
@@ -637,6 +694,7 @@ onBeforeUnmount(() => {
       <button @click="updateTrustedPlugin">Update fixture plugin</button>
       <button @click="resetSavedQuiz">Reset saved quiz</button>
       <button @click="releaseFirst = true">Release first frame</button>
+      <output v-if="scenario === 'media-actions'" data-reveal>{{ requestedFile?.itemId }}</output>
       <output data-trusted-cleanups>{{ trustedCleanups }}</output>
       <template v-if="scenario.startsWith('state-')">
         <button @click="releaseStateSave">Release state save</button>
@@ -645,8 +703,9 @@ onBeforeUnmount(() => {
         <output data-save-barrier>{{ saveBarrier }}</output>
       </template>
     </nav>
+    <TestAiPage v-if="ready && scenario === 'media-settings'" />
     <ChatContainer
-      v-if="ready && scenario !== 'frame-budget'"
+      v-else-if="ready && scenario !== 'frame-budget'"
       :thread-id="threadId"
       :message-history="history"
       pane-id="tool-cards-journey"
@@ -678,3 +737,8 @@ onBeforeUnmount(() => {
     <pre class="sr-only" data-frame-module>{{ frameModule }}</pre>
   </main>
 </template>
+
+<style>
+/* Nuxt's development warning badge covers controls at phone width. */
+nuxt-error-overlay-badge { display: none; }
+</style>

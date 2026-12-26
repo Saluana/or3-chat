@@ -13,7 +13,7 @@
         </div>
 
         <div class="settings-page-body">
-            <p v-if="loading && !prompts.length" class="settings-page-empty">Loading prompts…</p>
+            <p v-if="loading && !prompts.length" class="settings-page-empty or3-loading-delay">Loading prompts…</p>
             <section
                 v-for="section in sections"
                 :key="section.key"
@@ -210,7 +210,7 @@ const savedRows = computed<PromptRow[]>(() =>
             label: prompt.title || 'Untitled prompt',
             description,
             favorite: prompt.favorite,
-            searchText: `${prompt.title} ${description}`.toLowerCase(),
+            searchText: `${prompt.title} ${promptJsonToString(prompt.content)}`.toLowerCase(),
         };
     })
 );

@@ -9,6 +9,19 @@ const baseURL = restartHttps ? `https://127.0.0.1:${restartHttps}` : `http://127
 const isProductionJourneyHarness =
   process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true';
 const isDelegationLiveHarness = process.env.OR3_DELEGATION_LIVE_E2E === 'true';
+const shopFreeOnly = process.env.OR3_WORKSPACE_CLOUD_E2E === 'true' && Boolean(process.env.OR3_MARKETPLACE_RELEASE_KEYS)
+    && process.env.OR3_HOSTED_BILLING_ENABLED === 'false';
+
+// CI, production journeys and timing budgets need one worker. Locally every
+// extra worker is another Chromium instance on the same machine.
+const serialRun = Boolean(process.env.CI) || isProductionJourneyHarness || process.env.OR3_E2E_PERFORMANCE === 'true';
+const requestedWorkers = Number(process.env.PW_WORKERS);
+const workers = serialRun ? 1 : Number.isInteger(requestedWorkers) && requestedWorkers > 0 ? requestedWorkers : 2;
+// Stop a broken local run early. PW_MAX_FAILURES=0 removes the limit.
+const requestedMaxFailures = process.env.PW_MAX_FAILURES?.trim() ? Number(process.env.PW_MAX_FAILURES) : NaN;
+const maxFailures = Number.isInteger(requestedMaxFailures) && requestedMaxFailures >= 0
+  ? requestedMaxFailures
+  : process.env.CI ? undefined : 10;
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -16,12 +29,15 @@ export default defineConfig({
   testIgnore: [
     ...process.env.CONNECTORS_E2E_FIXTURES ? [] : ['**/connectors-static.spec.ts'],
     ...isDelegationLiveHarness ? [] : ['**/chat-delegation-live.spec.ts'],
+    // Needs the signed test marketplace from bun run test:e2e:shop.
+    ...process.env.OR3_MARKETPLACE_RELEASE_KEYS && process.env.OR3_WORKSPACE_CLOUD_E2E === 'true' ? [] : ['**/shop.spec.ts', '**/shop-admin.spec.ts'],
     ...process.env.OR3_HOSTED_BILLING_ENABLED === 'true' ? [] : ['**/hosted-billing.spec.ts'],
   ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI || isProductionJourneyHarness ? 1 : undefined,
+  workers,
+  maxFailures,
   reporter: 'html',
   use: {
     baseURL,
@@ -36,8 +52,8 @@ export default defineConfig({
 
   projects: [
     {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'], ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), headless: process.env.PW_HEADED !== 'true' },
+      name: shopFreeOnly ? 'webkit' : 'chromium',
+      use: { ...devices[shopFreeOnly ? 'Desktop Safari' : 'Desktop Chrome'], ...(!shopFreeOnly && process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), headless: process.env.PW_HEADED !== 'true' },
     },
   ],
 
@@ -56,13 +72,16 @@ export default defineConfig({
         // Let the dev supervisor stop its detached Nuxt child before exiting.
         // Killing only the supervisor leaves inherited output pipes open.
         gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 30_000 },
-        ...(process.env.OR3_FILE_BACKUP_E2E_DIR ? {
-          env: { CI: '', TEST: '' },
-        } : {}),
-        ...(process.env.OR3_RESTART_E2E === 'true' ? {
+        env: {
+          // Names this runner as the dev server's owner.
+          OR3_DEV_OWNER_PID: String(process.pid),
           // Qualify a normal development server, independently of runner hints.
           // The installed Nitro dev worker skips awaited cleanup in CI/test mode.
-          env: { CI: '', TEST: '' },
+          ...(process.env.OR3_FILE_BACKUP_E2E_DIR || process.env.OR3_RESTART_E2E === 'true'
+            ? { CI: '', TEST: '' }
+            : {}),
+        },
+        ...(process.env.OR3_RESTART_E2E === 'true' ? {
           ignoreHTTPSErrors: Boolean(restartHttps),
           stdout: 'pipe' as const,
         } : {}),

@@ -40,6 +40,22 @@ const global = {
 };
 
 describe('ToolCallIndicator', () => {
+    it.each(['pending', 'loading'] as const)('explains a %s browser tool waiting on another device', async status => {
+        const call = { name: 'browser_tool', runtime: 'client' as const, status, waitingOtherDevice: true };
+        const wrapper = mount(ToolCallIndicator, { props: { toolCalls: [call] }, global });
+        expect(wrapper.get('summary').text()).toContain('Waiting for originating device · Browser tool');
+        expect(wrapper.text()).toContain('only run on the device that started this chat');
+        expect(wrapper.find('.animate-spin').exists()).toBe(false);
+
+        await wrapper.setProps({ toolCalls: [{ ...call, waitingOtherDevice: false, status: 'pending' }] });
+        expect(wrapper.text()).toContain('Waiting for this browser');
+        expect(wrapper.find('.animate-spin').exists()).toBe(true);
+        await wrapper.setProps({ toolCalls: [{ ...call, status: 'complete' }] });
+        expect(wrapper.text()).not.toContain('Waiting');
+        expect(wrapper.find('.animate-spin').exists()).toBe(false);
+    });
+
+
     it.each([
         ['workspace_create_document', 'Workspace create document'],
         ['workspace_update_project', 'Workspace update project'],

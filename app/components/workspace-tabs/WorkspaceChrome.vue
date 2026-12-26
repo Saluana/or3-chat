@@ -11,6 +11,7 @@
         data-workspace-tabs
     >
         <template v-if="mobile">
+            <slot name="mobile-toolbar" />
             <div class="workspace-chrome-mobile-row">
                 <div class="workspace-chrome-mobile-leading">
                     <slot name="sidebar" />
@@ -20,6 +21,8 @@
                         class="workspace-chrome-active-title"
                         :title="activeTitle"
                         :aria-label="`Open tabs, current: ${activeTitle}`"
+                        @pointerenter="prefetchTabSwitcher"
+                        @focus="prefetchTabSwitcher"
                         @click="switcherOpen = true"
                     >
                         <AppIcon
@@ -92,7 +95,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import { workspaceTabTitle } from '~/core/workspace-tabs/display';
 import { useIcon } from '~/composables/useIcon';
@@ -102,11 +105,25 @@ import WorkspaceNewTabControl, {
     type WorkspaceNewTabCreateKind,
     type WorkspaceNewTabItem,
 } from './WorkspaceNewTabControl.vue';
+import WorkspaceTabBar from './WorkspaceTabBar.vue';
 import AppIcon from '~/components/ui/AppIcon.vue';
 
-// Mobile first paint needs neither the desktop tab strip nor a closed dialog.
-const WorkspaceTabBar = defineAsyncComponent(() => import('./WorkspaceTabBar.vue'));
-const WorkspaceTabSwitcher = defineAsyncComponent(() => import('./WorkspaceTabSwitcher.vue'));
+// Fetch the switcher before the first tap so opening it never waits on its
+// chunk (prefetched on idle on phones, and on hover/focus of the trigger).
+let tabSwitcherModule: Promise<typeof import('./WorkspaceTabSwitcher.vue')> | undefined;
+function loadTabSwitcher() {
+    tabSwitcherModule ??= import('./WorkspaceTabSwitcher.vue').catch((error: unknown) => {
+        tabSwitcherModule = undefined;
+        throw error;
+    });
+    return tabSwitcherModule;
+}
+const WorkspaceTabSwitcher = defineAsyncComponent(loadTabSwitcher);
+function prefetchTabSwitcher(): void {
+    loadTabSwitcher().catch(() => {
+        // The switcher retries its own load when it is opened.
+    });
+}
 
 const props = withDefaults(
     defineProps<{
@@ -160,6 +177,32 @@ watch(switcherOpen, (open) => {
 });
 watch(() => props.mobile, (mobile) => {
     if (!mobile) switcherOpen.value = false;
+});
+let cancelIdlePrefetch: (() => void) | undefined;
+function scheduleIdlePrefetch(): void {
+    if (cancelIdlePrefetch || tabSwitcherModule || typeof window === 'undefined') return;
+    if (typeof window.requestIdleCallback === 'function') {
+        const handle = window.requestIdleCallback(() => {
+            cancelIdlePrefetch = undefined;
+            prefetchTabSwitcher();
+        }, { timeout: 4000 });
+        cancelIdlePrefetch = () => window.cancelIdleCallback(handle);
+    } else {
+        const handle = window.setTimeout(() => {
+            cancelIdlePrefetch = undefined;
+            prefetchTabSwitcher();
+        }, 2000);
+        cancelIdlePrefetch = () => window.clearTimeout(handle);
+    }
+}
+onMounted(() => {
+    watch(() => props.mobile, (mobile) => {
+        if (mobile) scheduleIdlePrefetch();
+    }, { immediate: true });
+});
+onBeforeUnmount(() => {
+    cancelIdlePrefetch?.();
+    cancelIdlePrefetch = undefined;
 });
 
 const chromeProps = useThemeOverrides({
@@ -261,12 +304,15 @@ defineExpose({ openTabSwitcher });
 }
 .workspace-chrome--mobile {
     --or3-workspace-chrome-height: calc(
-        var(--or3-workspace-chrome-mobile-size, 52px) + env(safe-area-inset-top)
+        var(--or3-workspace-chrome-mobile-size, 52px) + var(--or3-shell-safe-top, env(safe-area-inset-top, 0px))
     );
     display: block;
     align-items: stretch;
-    padding-top: env(safe-area-inset-top);
+    padding-top: var(--or3-shell-safe-top, env(safe-area-inset-top, 0px));
     padding-bottom: var(--or3-chrome-pad-block);
+}
+.workspace-chrome--mobile:has(.mobile-toolbar-host > *) .workspace-chrome-mobile-row {
+    display: none;
 }
 .workspace-chrome-mobile-row {
     touch-action: pan-x pinch-zoom;

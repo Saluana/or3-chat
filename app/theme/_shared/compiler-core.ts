@@ -102,6 +102,9 @@ export function parseSelector(selector: string): ParsedSelector {
                 throw new Error(`Invalid attribute selector in "${selector}"`);
             }
             const attribute = match[1]!;
+            if ((attribute === 'data-context' || attribute === 'data-id') && match[2] !== '=') {
+                throw new Error(`Only exact equality (=) is supported for ${attribute} in "${selector}"`);
+            }
             if (attribute === 'data-context') {
                 if (context || !match[3]) throw new Error(`Invalid context in "${selector}"`);
                 if (!(KNOWN_THEME_CONTEXTS as readonly string[]).includes(match[3])) {

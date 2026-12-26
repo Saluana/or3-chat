@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
     approvedSiteRelease: vi.fn(),
 }));
 
+const siteAdmin = vi.hoisted(() => vi.fn());
+vi.mock('../../../../admin/api', () => ({ requireAdminApiContext: siteAdmin }));
 vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     setResponseHeader: vi.fn(),

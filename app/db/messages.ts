@@ -14,6 +14,7 @@
  * - Server-side synchronization
  */
 import Dexie from 'dexie';
+import { isRetryFinalization, type MessageRevision } from './retry-revision';
 import { parseToolResultArtifact, prepareToolResultStorage, readToolResultStorage, type ToolResultArtifactRow } from '~~/shared/chat/tool-result-artifact';
 import {
     jsonCardValue,
@@ -21,6 +22,7 @@ import {
 } from '~~/shared/chat/tool-card-data';
 import { getDb, type Or3DB } from './client';
 import { dbTry, dbRequired, dbBestEffort } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { DEFAULT_PROMPT_SELECTION } from '~/utils/chat/prompt-utils';
 import {
@@ -39,7 +41,9 @@ import {
     type Thread,
 } from './schema';
 import type { MessageEntity } from '../core/hooks/hook-types';
+import { changeMessageFileRefs, notifyFileRefChanges, type FileRefNotification } from './files';
 import { serializeFileHashes } from './files-util';
+import { isSupersededMessage } from '~/utils/chat/transcript';
 import { answerRevisionData, answerRevisionOf, nextAnswerSelection, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
 
 export function compareMessageOrder(
@@ -54,6 +58,19 @@ export function compareMessageOrder(
 
 // Read durable chat order directly, including writes the current pane has not observed.
 export async function latestRetryUser(db: Or3DB, threadId: string): Promise<Message | undefined> {
+    // An ordinary latest prompt cannot be displaced by an earlier revision.
+    // Dexie breaks index ties by primary key, so only trust complete buckets.
+    const limit = 8;
+    const tail = await db.messages.where('[thread_id+index]')
+        .between([threadId, Dexie.minKey], [threadId, Dexie.maxKey])
+        .reverse().limit(limit).toArray();
+    const boundary = tail.length === limit ? tail.at(-1)!.index : -Infinity;
+    const latest = tail.sort(compareMessageOrder).findLast(row => !row.deleted && row.role === 'user');
+    // Legacy rows missing an index sort at zero. A revision selection may
+    // live anywhere in the thread, including outside the tail.
+    if (latest && latest.index > Math.max(0, boundary) && !answerRevisionOf(latest) && !isSupersededMessage(latest))
+        return latest;
+
     const rows = await db.messages.where('thread_id').equals(threadId).toArray();
     return selectedAnswerVersionRows(rows.sort(compareMessageOrder)).findLast(row => row.role === 'user');
 }
@@ -241,6 +258,24 @@ function jsonEqual(left: unknown, right: unknown): boolean {
     }
 }
 
+export type MessageEditBaseline = Pick<Message, 'clock' | 'updated_at' | 'thread_id'> & {
+    content: unknown;
+    editId: unknown;
+};
+
+export function messageEditBaseline(row: Message): MessageEditBaseline {
+    const { content, text, edit_id } = dataRecord(row.data);
+    return { clock: row.clock, updated_at: row.updated_at, thread_id: row.thread_id,
+        content: content ?? text, editId: edit_id };
+}
+
+export class StaleMessageEditError extends Error {
+    readonly code = 'ERR_STALE_MESSAGE_EDIT';
+    constructor(readonly latest: MessageEditBaseline) {
+        super('This message changed elsewhere. Review the latest version before saving.');
+    }
+}
+
 /**
  * Purpose:
  * Atomically merge a partial patch against the current row inside a single
@@ -271,8 +306,18 @@ export async function patchMessageInDb(
     fallback?: Message | null,
     ifCurrent?: (message: Message | undefined) => boolean,
     entryPatch?: { field: string; key: string; value: unknown | null },
-    commitGuard?: { tables: string[]; assertCurrent: () => void | Promise<void> },
+    commitGuard?: { tables: string[]; assertCurrent: () => void | Promise<void>; edit?: MessageEditBaseline },
 ): Promise<Message | undefined> {
+    const prepared = await prepareMessagePatchInDb(db, id, patch, fallback, ifCurrent, entryPatch, commitGuard);
+    if (!prepared) return;
+    const next = await prepared.commit();
+    if (next) await prepared.afterCommit(next);
+    return next;
+}
+
+/** Prepare before opening an outer write transaction. Dispatch afterCommit only once it resolves. */
+export async function prepareMessagePatchInDb(...args: Parameters<typeof patchMessageInDb>) {
+    const [db, id, patch, fallback, ifCurrent, entryPatch, commitGuard] = args;
     const hooks = useHooks();
     // Preparation hooks run outside the write transaction (see upsertMessageInDb:
     // awaiting arbitrary plugin code between Dexie operations can idle-commit it).
@@ -372,7 +417,7 @@ export async function patchMessageInDb(
         }
     }
 
-    const next = await db.transaction(
+    const commit = () => db.transaction(
         'rw',
         getWriteTxTableNames(db, 'messages', { include: commitGuard?.tables }),
         async () => {
@@ -382,6 +427,17 @@ export async function patchMessageInDb(
                 entity: 'messages',
                 action: 'get',
             });
+            const expected = commitGuard?.edit;
+            if (expected && stored && !stored.deleted) {
+                const latest = messageEditBaseline(stored);
+                // Plugin metadata may advance the clock during preparation without editing the text.
+                const metadataOnly = expected.clock === baseOutside.clock &&
+                    !jsonEqual(baseOutside.data, stored.data);
+                if (expected.thread_id !== latest.thread_id || expected.updated_at !== latest.updated_at ||
+                    (expected.clock !== latest.clock && !metadataOnly) ||
+                    !jsonEqual(expected.content, latest.content) || expected.editId !== latest.editId)
+                    throw new StaleMessageEditError(latest);
+            }
             if (ifCurrent && !ifCurrent(stored)) {
                 if (entryPatch) throw new Error('stale-context');
                 return undefined;
@@ -429,12 +485,11 @@ export async function patchMessageInDb(
             return fresh;
         },
     );
-    if (!next) return;
-    await hooks.doAction('db.messages.upsert:action:after', {
+    const afterCommit = (next: Message) => hooks.doAction('db.messages.upsert:action:after', {
         entity: toMessageEntity(next),
         tableName: 'messages',
     });
-    return next;
+    return { commit, afterCommit };
 }
 
 /**
@@ -452,10 +507,10 @@ export async function patchMessageInDb(
  */
 export function messagesByThread(threadId: string, db?: Or3DB) {
     const hooks = useHooks();
-    return dbTry(
-        () =>
-            (db ?? getDb())
-                .messages.where('[thread_id+index]')
+    return dbRead(
+        db ?? getDb(),
+        target =>
+            target.messages.where('[thread_id+index]')
                 .between([threadId, Dexie.minKey], [threadId, Dexie.maxKey])
                 .toArray(),
         { op: 'read', entity: 'messages', action: 'byThread' }
@@ -484,7 +539,7 @@ export function messagesByThread(threadId: string, db?: Or3DB) {
  */
 export function getMessage(id: string) {
     const hooks = useHooks();
-    return dbTry(() => getDb().messages.get(id), {
+    return dbRead(getDb(), db => db.messages.get(id), {
         op: 'read',
         entity: 'messages',
         action: 'get',
@@ -510,8 +565,9 @@ export function getMessage(id: string) {
  */
 export function messageByStream(streamId: string) {
     const hooks = useHooks();
-    return dbTry(
-        () => getDb().messages.where('stream_id').equals(streamId).first(),
+    return dbRead(
+        getDb(),
+        db => db.messages.where('stream_id').equals(streamId).first(),
         { op: 'read', entity: 'messages', action: 'byStream' }
     ).then((res) =>
         hooks.applyFilters('db.messages.byStream:filter:output', res)
@@ -531,12 +587,15 @@ async function deleteMessage(id: string, kind: 'soft' | 'hard'): Promise<void> {
     const db = getDb();
     const source = await db.messages.get(id);
     if (!source || (kind === 'soft' && source.deleted)) return;
+    const snapshot = JSON.stringify(source);
     await hooks.doAction(`db.messages.delete:action:${kind}:before`, {
         entity: toMessageEntity(source), id, tableName: 'messages',
     });
     const deleted = await db.transaction('rw', getWriteTxTableNames(db, 'messages', { includeTombstones: true }), async () => {
         const current = await db.messages.get(id);
-        if (!current || (kind === 'soft' && current.deleted)) return;
+        if (!current) return;
+        if (JSON.stringify(current) !== snapshot)
+            throw new Error('Message changed. Review the latest version before deleting.');
         if (kind === 'soft') {
             await db.messages.put({
                 ...current, deleted: true, updated_at: nowSec(), clock: nextClock(current.clock), hlc: generateHLC(),
@@ -572,7 +631,7 @@ export async function appendMessage(input: MessageCreate): Promise<Message> {
 /**
  * Append a message in an explicitly captured workspace database.
  */
-export type MessageRevision = Pick<Message, 'id' | 'clock' | 'hlc'>;
+export type { MessageRevision } from './retry-revision';
 
 export async function appendMessageToDb(
     db: Or3DB,
@@ -635,8 +694,10 @@ async function appendMessageGroupToDb(
     const replacements: { expected: MessageRevision; row: Message }[] = [];
     for (const [index, expected] of (options.replace ?? []).entries()) {
         const old = originals[index];
-        if (!old || old.deleted || old.thread_id !== prepared.value.thread_id
-            || old.clock !== expected.clock || old.hlc !== expected.hlc)
+        if (!old || old.deleted || old.thread_id !== prepared.value.thread_id)
+            throw new Error('Retry target changed; reload the conversation.');
+        const changed = old.clock !== expected.clock || old.hlc !== expected.hlc;
+        if (changed && !isRetryFinalization(expected, old))
             throw new Error('Retry target changed; reload the conversation.');
         const archive = { superseded_by: prepared.value.id, ...(groupId && retryUser
             ? answerRevisionData(groupId, retryUser.id) : { generation_state: 'superseded' }) };
@@ -645,7 +706,9 @@ async function appendMessageGroupToDb(
             data: { ...dataRecord(filtered.data), ...archive },
             updated_at: nowSec(), clock: nextClock(old.clock), hlc: generateHLC() });
         await hooks.doAction('db.messages.upsert:action:before', { entity: toMessageEntity(row), tableName: 'messages' });
-        replacements.push({ expected, row });
+        // A finalization already incorporated into the archive must now
+        // match exactly, even if the row changes again while hooks run.
+        replacements.push({ expected: changed ? old : expected, row });
     }
     let promptThread: Thread | undefined;
     const [message, assistant] = await db.transaction(
@@ -661,11 +724,22 @@ async function appendMessageGroupToDb(
                     throw new Error('Only the latest turn can be retried.');
                 if (groupId && versionId) selection = nextAnswerSelection(rows, groupId, versionId);
             }
-            for (const { expected } of replacements) {
+            for (const { expected, row } of replacements) {
                 const current = await db.messages.get(expected.id);
-                if (!current || current.deleted || current.thread_id !== prepared.value.thread_id
-                    || current.clock !== expected.clock || current.hlc !== expected.hlc)
+                if (!current || current.deleted || current.thread_id !== prepared.value.thread_id)
                     throw new Error('Retry target changed; reload the conversation.');
+                if (current.clock === expected.clock && current.hlc === expected.hlc) continue;
+                if (!isRetryFinalization(expected, current))
+                    throw new Error('Retry target changed; reload the conversation.');
+                // Sync can finish during the before-hooks as well. Retain the
+                // server ordering and advance from the actual committed clock.
+                const data = dataRecord(row.data);
+                delete data.background_job_id;
+                delete data.background_job_attempt;
+                row.order_key = current.order_key;
+                row.op_id = current.op_id;
+                row.clock = nextClock(current.clock);
+                row.hlc = generateHLC();
             }
             for (const { row } of replacements) {
                 if (row.id === retryUser?.id && selection) row.data = { ...dataRecord(row.data), ...selection };
@@ -826,9 +900,10 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
     const preparedSource = await db.messages.get(messageId);
     if (!preparedSource || preparedSource.deleted) return;
     const transfer = await prepareTransferredToolResults(db, preparedSource, toThreadId);
+    let refs: FileRefNotification[] = [];
     const changed = await db.transaction(
         'rw',
-        getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv'] }),
+        getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv', 'file_meta'] }),
         async () => {
             const current = await db.messages.get(messageId);
             if (!current || current.deleted) return;
@@ -848,6 +923,7 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
                 clock: kind === 'copy' ? nextClock() : nextClock(current.clock),
             });
 
+            if (kind === 'copy' && current.file_hashes) refs = await changeMessageFileRefs(db, [current], 1);
             const now = nowSec();
             const thread = await db.threads.get(toThreadId);
             if (thread) {
@@ -859,6 +935,7 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
         }
     );
     if (!changed) return;
+    if (refs.length) await notifyFileRefChanges(refs);
     if (kind === 'copy') await hooks.doAction('db.messages.copy:action:after', { from: messageId, toThreadId });
     else await hooks.doAction('db.messages.move:action:after', { messageId, toThreadId });
 }

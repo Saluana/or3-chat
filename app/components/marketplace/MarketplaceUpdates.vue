@@ -1,6 +1,10 @@
 <script setup lang="ts">
+import { isSha256 } from '~~/shared/plugins/acquisition/release-metadata';
+import SiteUpdateReview from './SiteUpdateReview.vue';
+import MarketplaceState from './MarketplaceState.vue';
+import { pluginName } from './pluginPresentation';
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
-import { describePluginGrant } from '~~/shared/plugins/grant-description';
+import { describeDestinationScopes, describePluginGrant } from '~~/shared/plugins/grant-description';
 /**
  * Dashboard > Marketplace > Updates.
  *
@@ -9,7 +13,8 @@ import { describePluginGrant } from '~~/shared/plugins/grant-description';
  * contained client packages) and only then promoted by exact digest. A newer
  * expanded authority needs one deployment-wide approval before the check can pass.
  */
-import { computed, onMounted, ref, watch } from 'vue';
+import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter, useToast } from '#imports';
 import MarketplaceFailure from './MarketplaceFailure.vue';
 import { acquisitionDiagnosticReport, acquisitionFailureHelp } from '~~/shared/plugins/acquisition/failure-presentation';
@@ -41,6 +46,24 @@ const installed = useMarketplaceInstalled();
 const install = useMarketplaceInstall();
 const consent = useMarketplaceConsent();
 const updateCheck = useMarketplaceUpdateCheck();
+const resolved = ref(false);
+let checkRevision = 0;
+let loadRevision = 0;
+onBeforeUnmount(() => { loadRevision++; checkRevision++; installed.invalidate?.(); });
+watch(() => {
+    const session = getCachedSessionContext();
+    return JSON.stringify([session?.user?.id, session?.workspace?.id, session?.role,
+        session?.deploymentAdmin, session?.authorizationRevision]);
+}, () => {
+    checkRevision++;
+    updateCheck.result.value = null;
+    updateCheck.error.value = null;
+    updateCheck.loading.value = false;
+    resolved.value = false;
+    installed.invalidate();
+    install.reset();
+    void loadInstalled();
+}, { flush: 'sync' });
 const busyPluginId = ref<string | null>(null);
 const canaryNote = ref<Record<string, string>>({});
 /** Per-plugin outcome after a resume attempt, so a stuck update offers the next step. */
@@ -139,12 +162,29 @@ function accessChangeLabel(kind: string): string {
 
 async function refreshUpdates(): Promise<void> {
     approvedUpdates.value = {};
-    await updateCheck.check();
+    const request = ++checkRevision;
+    updateCheck.loading.value = true;
+    updateCheck.error.value = null;
+    const next = useMarketplaceUpdateCheck();
+    await next.check();
+    if (request !== checkRevision) return;
+    updateCheck.result.value = next.error.value ? null : next.result.value;
+    updateCheck.error.value = next.error.value;
+    updateCheck.loading.value = false;
 }
 
+async function loadInstalled() {
+    const request = ++loadRevision;
+    const loaded = await installed.load();
+    if (request !== loadRevision || loaded === false) return;
+    resolved.value = true;
+    if (installed.canManageSitePlugins.value && installed.packages.value.length && !installed.error.value) {
+        void refreshUpdates();
+    }
+}
 onMounted(() => {
     browserEngine.value = detectBrowserEngine();
-    installed.load();
+    void loadInstalled();
 });
 
 const candidates = computed(() =>
@@ -162,6 +202,9 @@ const postSelectionResults = computed(() => [...new Set([
 }));
 watch(() => installed.workspaceId.value, (next, previous) => {
     if (previous === null || next === previous) return;
+    checkRevision++;
+    updateCheck.result.value = null;
+    updateCheck.loading.value = false;
     approvedUpdates.value = {};
     updateNote.value = {};
     workspaceBlocks.value = {};
@@ -178,6 +221,10 @@ const availableUpdates = computed(() =>
         (entry) => entry.status === 'update-available' && entry.latestVersion !== null
     )
 );
+
+const siteReviews = computed(() => (updateCheck.result.value?.plugins ?? []).filter(
+    entry => entry.status === 'site-review' && entry.reviewVersion
+));
 
 /** Releases the registry itself refuses (quarantine, revocation, no metadata). */
 const problemChecks = computed(() =>
@@ -267,7 +314,7 @@ async function reviewUpdate(entry: MarketplaceUpdateCheckPlugin): Promise<void> 
     const currentEntry = updateCheck.result.value?.plugins.find(
         (candidate) => candidate.pluginId === entry.pluginId
     );
-    if (!currentEntry || !sameMarketplaceTarget(updateTarget(currentEntry), target)) {
+    if (!isSha256(target.packageTreeSha256) || !currentEntry || !sameMarketplaceTarget(updateTarget(currentEntry), target)) {
         delete approvedUpdates.value[entry.pluginId];
         toast.add({
             title: 'The reviewed release changed',
@@ -287,12 +334,14 @@ async function reviewUpdate(entry: MarketplaceUpdateCheckPlugin): Promise<void> 
         const finished = await install.start({
             pluginId: entry.pluginId,
             version: target.version,
+            installOnly: true,
+            expectedRelease: { releaseId: target.releaseId, packageTreeSha256: target.packageTreeSha256 },
             workspaceId: reviewedWorkspaceId,
             expectedWorkspaceId: reviewedWorkspaceId,
         });
         if (installed.workspaceId.value !== reviewedWorkspaceId) return;
         reportOutcome(entry.pluginId, finished);
-            await Promise.all([installed.load(), refreshUpdates()]);
+        await Promise.all([installed.load(), refreshUpdates()]);
     } finally {
         busyPluginId.value = null;
     }
@@ -597,11 +646,28 @@ async function activate(entry: {
 </script>
 
 <template>
-    <div class="dashboard-page-frame" data-testid="marketplace-updates">
+    <div class="dashboard-page-frame" data-testid="marketplace-updates"
+        :aria-busy="installed.loading.value || updateCheck.loading.value"
+        :inert="installed.loading.value || updateCheck.loading.value">
         <MarketplaceFailure v-if="install.status.value?.failure" :operation="install.status.value" />
-        <div class="flex flex-wrap items-center justify-between gap-3">
-            <p class="text-xs text-(--ui-text-muted)">
-                Checking reads the catalog. Nothing is staged until you review a release.
+        <MarketplaceState v-if="installed.error.value" icon="i-lucide-circle-alert" role="alert"
+            title="Couldn’t check installed plugins" :description="installed.error.value">
+            <UButton :loading="installed.loading.value" @click="loadInstalled()">Try again</UButton>
+        </MarketplaceState>
+        <p v-else-if="!resolved" class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading…</p>
+        <MarketplaceState v-else-if="!installed.canManageSitePlugins.value" icon="i-lucide-shield-check"
+            title="Managed by your administrator" description="Ask your administrator about plugin updates." />
+        <MarketplaceState v-else-if="!installed.packages.value.length" icon="i-lucide-puzzle"
+            title="No plugins yet" description="Updates will appear here after you install a plugin." />
+        <div v-else class="update-actions" :class="{ 'update-actions--empty': !updateCheck.result.value && !candidates.length && !postSelectionResults.length && !updateCheck.error.value }">
+            <UIcon name="i-lucide-cloud-download" class="updates-art" aria-hidden="true" />
+            <p v-if="!updateCheck.error.value" class="text-sm text-(--ui-text-muted)" role="status">
+                <template v-if="updateCheck.loading.value">Checking for updates…</template>
+                <template v-else-if="updateCheck.result.value?.configured === false">Connect Marketplace to check for updates.</template>
+                <template v-else-if="availableUpdates.length || siteReviews.length">Available updates</template>
+                <template v-else-if="problemChecks.length">Some plugins couldn’t be checked.</template>
+                <template v-else-if="updateCheck.result.value?.ok && !candidates.length">No updates found.</template>
+                <template v-else>You choose which updates to install.</template>
             </p>
             <UButton
                 size="sm"
@@ -622,6 +688,10 @@ async function activate(entry: {
         >
             {{ updateCheck.error.value }}
         </p>
+        <SiteUpdateReview v-for="entry in siteReviews"
+            :key="entry.pluginId + entry.reviewVersion + installed.workspaceId.value"
+            :entry="entry" :name="installed.packages.value.find(pkg => pkg.pluginId === entry.pluginId)?.display?.name || pluginName(entry.pluginId)"
+            @approved="refreshUpdates" />
         <ul
             v-if="availableUpdates.length > 0"
             class="flex flex-col gap-4"
@@ -633,7 +703,7 @@ async function activate(entry: {
                 class="flex flex-col gap-3 rounded-lg border border-(--ui-border) p-4"
             >
                 <div class="flex flex-wrap items-center gap-2">
-                    <span class="font-medium">{{ entry.pluginId }}</span>
+                    <span class="font-medium">{{ pluginName(entry.pluginId) }}</span>
                     <span
                         class="font-medium inline-flex items-center text-xs px-2 py-1 gap-1 rounded-md ring ring-inset bg-info text-[var(--md-on-info)] ring-[var(--md-info)]/25"
                     >Proposed {{ entry.latestVersion }}</span>
@@ -650,27 +720,28 @@ async function activate(entry: {
                     <p class="mt-2 whitespace-pre-wrap break-words">{{ entry.release.releaseNotes }}</p>
                 </details>
                 <p class="text-xs text-(--ui-text-muted)">
-                    This shared update affects {{ entry.release?.affectedWorkspaces?.toLocaleString() ?? 'an unknown number of' }} enabled workspace(s).
-                    After a successful update, the current {{ entry.installedVersion }} version is the restore target, subject to the rollback safety check.
+                    This update affects {{ entry.release?.affectedWorkspaces?.toLocaleString() ?? 'an unknown number of' }} enabled workspace(s).
                     Disabled workspaces stay disabled.
                 </p>
-                <p class="text-xs text-(--ui-text-muted)">If this plugin was the default for new workspaces, review and enable that default again after the update.</p>
-                <p class="text-xs text-(--ui-text-muted)">
-                    Requested authority:
-                    {{ entry.release?.requestedGrants.map(describePluginGrant).join('; ') || 'none' }}
+                <details class="text-sm text-(--ui-text-muted)">
+                    <summary class="cursor-pointer">After updating</summary>
+                    <p>You can restore {{ entry.installedVersion }} if safety checks pass. If this plugin was a default for new workspaces, set it as a default again.</p>
+                </details>
+                <p v-if="entry.release?.requestedGrants.length" class="text-sm">
+                    <strong>Permissions</strong> · {{ entry.release.requestedGrants.map(describePluginGrant).join(', ') }}
                 </p>
                 <div v-if="entry.release?.approvalRequired" class="text-xs">
-                    <p class="font-medium">Access requiring deployment approval</p>
+                    <p class="font-medium">New access for all enabled workspaces</p>
                     <ul v-if="entry.release.addedAccess.length" class="list-disc pl-5">
                         <li v-for="change in entry.release.addedAccess" :key="`${change.kind}:${change.detail}`">
                             {{ accessChangeLabel(change.kind) }}: {{ change.detail }}
                         </li>
                     </ul>
-                    <p v-else>At least one enabled workspace or this admin workspace has not approved this verified permissions.</p>
+                    <p v-else>Some workspaces still need to approve these permissions.</p>
                 </div>
                 <p v-else class="text-xs text-(--ui-text-muted)">No new access approval is needed for enabled workspaces.</p>
                 <details v-if="entry.release?.authority" class="rounded-lg border border-(--ui-border) p-3 text-xs">
-                    <summary class="cursor-pointer font-medium">Review complete authority</summary>
+                    <summary class="cursor-pointer font-medium">See all permissions</summary>
                     <div class="mt-2 flex flex-col gap-2">
                         <p><strong>Trust:</strong> {{ entry.release.authority.trust }}</p>
                         <p><strong>Features:</strong> {{ entry.release.authority.features.join(', ') || 'none' }}</p>
@@ -680,7 +751,7 @@ async function activate(entry: {
                             <ul class="list-disc pl-5">
                                 <li v-for="destination in entry.release.authority.destinations" :key="`${destination.host}:${destination.connection ?? ''}`">
                                     {{ destination.host }} — {{ destination.methods.join(', ') || 'no methods' }}
-                                    ({{ destination.pathPrefixes.join(', ') || 'all paths' }})
+                                    ({{ describeDestinationScopes(destination.pathPrefixes) }})
                                     <span v-if="destination.connection">via {{ destination.connection }}</span>
                                 </li>
                             </ul>
@@ -694,7 +765,7 @@ async function activate(entry: {
                     </div>
                 </details>
                 <p v-else-if="entry.release?.requestedGrants.length" class="text-xs text-(--ui-text-error)">
-                    The complete verified permissions descriptor is unavailable; this update cannot be approved safely.
+                    We couldn’t verify all permissions. This update is blocked for your safety.
                 </p>
                 <label
                     v-if="entry.release?.approvalRequired"
@@ -725,28 +796,20 @@ async function activate(entry: {
             </li>
         </ul>
         <div v-if="problemChecks.length > 0" class="flex flex-col gap-2">
-            <p
-                v-for="entry in problemChecks"
-                :key="entry.pluginId"
-                class="text-xs text-(--ui-text-muted)"
-            >
-                {{ entry.pluginId }}: {{ entry.reason ?? 'no update information available' }}
-            </p>
+            <details v-for="entry in problemChecks" :key="entry.pluginId" class="text-sm text-(--ui-text-muted)">
+                <summary class="cursor-pointer">{{ pluginName(entry.pluginId) }} · {{ entry.status === 'blocked' ? 'Update blocked' : 'Couldn’t check' }}</summary>
+                <p>{{ entry.reason ?? 'No update information available.' }}</p>
+            </details>
         </div>
-        <h3 class="text-sm font-medium">Updates awaiting approval</h3>
-        <div v-if="installed.loading.value" class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading…</div>
-        <div v-else-if="candidates.length === 0" class="text-sm text-(--ui-text-muted)">
-            No reviewed release is staged right now. Use “Check for updates” to look for a newer
-            version.
-        </div>
-        <ul v-else class="flex flex-col gap-4">
+        <h3 v-if="candidates.length" class="text-base font-semibold">Ready for review</h3>
+        <ul v-if="candidates.length" class="flex flex-col gap-4">
             <li
                 v-for="entry in candidates"
                 :key="entry.pluginId"
                 class="flex flex-col gap-3 rounded-lg border border-(--ui-border) p-4"
             >
                 <div class="flex flex-wrap items-center gap-2">
-                    <span class="font-medium">{{ entry.pluginId }}</span>
+                    <span class="font-medium">{{ pluginName(entry.pluginId) }}</span>
                     <span
                         class="font-medium inline-flex items-center text-xs px-2 py-1 gap-1 rounded-md ring ring-inset bg-info text-[var(--md-on-info)] ring-[var(--md-info)]/25"
                     >
@@ -814,7 +877,7 @@ async function activate(entry: {
             class="flex flex-col gap-3 rounded-lg border border-(--ui-border) p-4 text-xs"
             role="status" aria-live="polite" aria-atomic="true"
             data-testid="marketplace-update-confirmation">
-            <p class="font-medium">{{ pluginId }} · selected update</p>
+            <p class="font-medium">{{ pluginName(pluginId) }} · Update</p>
             <p v-if="updateNote[pluginId]" data-testid="marketplace-update-note">{{ updateNote[pluginId]?.message }}</p>
             <p v-if="confirmationBusy[pluginId]">Confirming the installed update runs in this workspace…</p>
             <template v-else-if="confirmationTargets[pluginId]">
@@ -832,3 +895,32 @@ async function activate(entry: {
         </section>
     </div>
 </template>
+
+<style scoped>
+.update-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+.update-actions :deep(button) { border-radius: 999px; padding-inline: 20px; min-height: 44px; }
+.updates-art { display: none; }
+.update-actions--empty {
+    flex-direction: column;
+    text-align: center;
+    padding: clamp(40px, 9cqi, 76px) 16px;
+    background: radial-gradient(ellipse at center top, light-dark(#c4e7f950, #1576bb20), transparent 72%);
+    border-radius: 24px;
+}
+.update-actions--empty .updates-art {
+    display: block;
+    width: 54px;
+    height: 54px;
+    color: light-dark(#086db8, #82ccff);
+}
+.update-actions--empty :deep(button) {
+    background: var(--ui-text-highlighted);
+    color: var(--ui-bg);
+}
+</style>

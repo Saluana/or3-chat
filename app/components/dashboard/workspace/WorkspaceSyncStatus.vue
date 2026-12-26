@@ -193,7 +193,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
-import { discardQuarantined, recoverHistoryPut, inspectLegacyEvidence, exportLegacyAttachment, LEGACY_EVIDENCE_STORES } from '~/core/sync/sync-quarantine';
+import { captureHistoryReview, visibleQuarantineEntry, discardQuarantined, recoverHistoryPut, inspectLegacyEvidence, exportLegacyAttachment, LEGACY_EVIDENCE_STORES } from '~/core/sync/sync-quarantine';
 import { protocolPauseId } from '~/core/sync/history-incarnation';
 import { getActiveSyncProvider } from '~/core/sync/sync-provider-registry';
 import type { SyncQuarantineRow } from '~/db/client';
@@ -254,41 +254,69 @@ const root = ref<HTMLElement | null>(null);
 const liveRegion = ref<HTMLElement | null>(null);
 const statusHeading = ref<HTMLElement | null>(null);
 
-const scope = shallowRef<{ db: Or3DB; generation: number } | null>(null);
+const scope = shallowRef<{ db: Or3DB; generation: number; account?: string } | null>(null);
 const snapshot = shallowRef<{ ops: PendingOp[]; total: number; waiting: number } | null>(null);
 const held = shallowRef<SyncQuarantineRow[]>([]);
 const heldCount = ref(0);
 const heldReview = ref('');
 const heldError = ref('');
-const reviewed = new Map<string, string>();
+const reviewed = new Map<string, 'discard' | Awaited<ReturnType<typeof captureHistoryReview>>>();
 function inspectHeld(entry: SyncQuarantineRow) {
+    const current = scope.value;
+    if (!current || !isCurrent(revision, current.db) || !held.value.includes(entry) ||
+        !visibleQuarantineEntry(entry, current.account, getActiveWorkspaceId() ?? undefined)) return;
     const url = URL.createObjectURL(new Blob([JSON.stringify(entry, null, 2)], { type: 'application/json' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'or3-saved-history.json'; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function reviewHeld(entry: SyncQuarantineRow) {
-    if (protocolPause.value) return;
-    const current = scope.value; if (!current) return;
-    heldError.value = '';
-    const history = (await current.db.sync_state.get('sync_history'))?.historyIncarnation;
-    if (!history) return;
-    if (reviewed.get(entry.id) !== history) {
-        reviewed.set(entry.id, history);
-        heldReview.value = `Review the exported content and current ${entry.tableName} record. Select Recover again to create a new put; deletes and unsupported items stay saved.`;
-        return;
-    }
+    const current = scope.value;
+    const token = revision;
+    if (!current || protocolPause.value || !isCurrent(token, current.db)) return;
+    heldError.value = heldReview.value = '';
     try {
+        const history = (await current.db.sync_state.get('sync_history'))?.historyIncarnation;
+        if (!isCurrent(token, current.db)) return;
+        if (!history) throw new Error('Sync history is unavailable. Reconnect and try again.');
+        const review = reviewed.get(entry.id);
+        if (!review || review === 'discard' || review.history !== history) {
+            const decision = await captureHistoryReview(current.db, { workspaceId: getActiveWorkspaceId()!, principalId: current.account }, entry, history);
+            if (!isCurrent(token, current.db)) return;
+            reviewed.set(entry.id, decision);
+            heldReview.value = `Review the exported content and current ${entry.tableName} record. Select Recover again to create a new put; deletes and unsupported items stay saved.`;
+            return;
+        }
         const provider = getActiveSyncProvider();
         const sessionContext = session.data.value?.session;
         if (!provider || !sessionContext?.role || !['owner', 'admin', 'editor'].includes(sessionContext.role)) throw new Error('Current workspace write permission is required.');
-        await recoverHistoryPut(current.db, provider, { workspaceId: getActiveWorkspaceId()!, principalId: sessionContext.user?.id }, entry.id, history);
-        heldReview.value = 'Created a new current-history change. The original evidence remains saved.';
-    } catch (error) { heldError.value = error instanceof Error ? error.message : String(error); }
+        reviewed.delete(entry.id);
+        const recovered = await recoverHistoryPut(current.db, provider, { workspaceId: getActiveWorkspaceId()!, principalId: sessionContext.user?.id }, entry.id, history, review);
+        if (!isCurrent(token, current.db)) return;
+        heldReview.value = recovered
+            ? 'Created a new current-history change. The original evidence remains saved.'
+            : 'This item is no longer recoverable or was already resolved.';
+    } catch (error) {
+        if (isCurrent(token, current.db)) heldError.value = error instanceof Error ? error.message : String(error);
+    }
 }
 async function discardHeld(entry: SyncQuarantineRow) {
-    const current = scope.value; if (!current) return;
-    if (reviewed.get(entry.id) !== 'discard') { reviewed.set(entry.id, 'discard'); heldReview.value = 'Select Discard again to resolve this saved item deliberately.'; return; }
-    await discardQuarantined(current.db, entry.id, session.data.value?.session?.user?.id);
+    const current = scope.value;
+    const token = revision;
+    if (!current || !isCurrent(token, current.db)) return;
+    heldError.value = heldReview.value = '';
+    if (reviewed.get(entry.id) !== 'discard') {
+        reviewed.set(entry.id, 'discard');
+        heldReview.value = 'Select Discard again to resolve this saved item deliberately.';
+        return;
+    }
+    try {
+        const discarded = await discardQuarantined(current.db, entry.id, session.data.value?.session?.user?.id);
+        if (!isCurrent(token, current.db)) return;
+        reviewed.delete(entry.id);
+        heldReview.value = discarded ? 'Saved item discarded.' : 'This item was already resolved or is no longer available.';
+    } catch {
+        if (isCurrent(token, current.db)) heldError.value = 'Could not discard this item. Try again or reload to check its status.';
+    }
 }
 const reconnecting = ref(false);
 async function reconnect() {
@@ -467,12 +495,12 @@ function announce(message: string) {
 function isCurrent(token: number, db: Or3DB): boolean {
     const current = scope.value;
     return token === revision && !!current && current.db === db && db === getDb()
-        && current.generation === getWorkspaceGeneration();
+        && current.generation === getWorkspaceGeneration() && current.account === session.data.value?.session?.user?.id;
 }
 
-async function countWaiting(db: Or3DB): Promise<number> {
+async function countWaiting(db: Or3DB, account?: string): Promise<number> {
     const counts = await Promise.all(
-        WAITING_STATUSES.map((status) => db.pending_ops.where('status').equals(status).count())
+        WAITING_STATUSES.map((status) => db.pending_ops.where('status').equals(status).filter(op => op.accountId === account).count())
     );
     return counts.reduce((sum, count) => sum + count, 0);
 }
@@ -496,15 +524,18 @@ function bind() {
     }
     const db = getDb();
     const token = revision;
-    scope.value = { db, generation: getWorkspaceGeneration() };
+    const account = session.data.value?.session?.user?.id;
+    scope.value = { db, account, generation: getWorkspaceGeneration() };
     subscription = liveQuery(async () => {
-        const [failed, waiting] = await Promise.all([listFailedOps(db, LIST_LIMIT), countWaiting(db)]);
-        const account = session.data.value?.session?.user?.id;
-        const query = db.sync_quarantine.filter(entry => (entry.variant === 'history_reset' || entry.variant === 'stored_record') && entry.status === 'quarantined' && (!entry.accountId || entry.accountId === account));
-        const savedCount = await query.clone().count();
-        const saved = await query.limit(LIST_LIMIT).toArray();
+        const query = db.sync_quarantine.filter(entry => (entry.variant === 'history_reset' || entry.variant === 'stored_record') && entry.status === 'quarantined' && visibleQuarantineEntry(entry, account, getActiveWorkspaceId() ?? undefined));
         const providerId = getActiveSyncProvider()?.id ?? 'gateway';
-        const pause = await db.sync_state.get(protocolPauseId(providerId, { workspaceId: getActiveWorkspaceId()!, principalId: account }));
+        const [failed, waiting, savedCount, saved, pause] = await Promise.all([
+            listFailedOps(db, LIST_LIMIT, account),
+            countWaiting(db, account),
+            query.clone().count(),
+            query.limit(LIST_LIMIT).toArray(),
+            db.sync_state.get(protocolPauseId(providerId, { workspaceId: getActiveWorkspaceId()!, principalId: account })),
+        ]);
         return { ...failed, waiting, held: saved, heldCount: savedCount, pause: pause?.protocolPause ?? null };
     }).subscribe({
         next: (value) => {
@@ -522,14 +553,14 @@ function bind() {
 }
 
 /** Run one recovery action against the workspace the list belongs to. */
-async function run(key: string, action: (db: Or3DB) => Promise<boolean | number>, done: string) {
+async function run(key: string, action: (db: Or3DB, account?: string) => Promise<boolean | number>, done: string) {
     const current = scope.value;
     const token = revision;
     if (!current || busyId.value || !isCurrent(token, current.db)) return;
     busyId.value = key;
     actionError.value = '';
     try {
-        const changed = Boolean(await action(current.db));
+        const changed = Boolean(await action(current.db, current.account));
         if (!isCurrent(token, current.db)) return;
         announce(changed ? done : 'This change was already handled, possibly in another tab.');
     } catch {
@@ -544,7 +575,7 @@ function retry(item?: FailedItem) {
     confirming.value = null;
     return run(
         item?.id ?? 'all',
-        (db) => retryFailedOps(db, item ? { id: item.id, opId: item.opId } : undefined),
+        (db, account) => retryFailedOps(db, item ? { id: item.id, opId: item.opId } : undefined, account),
         item ? 'Retrying this change.' : 'Retrying every change that didn’t sync.'
     );
 }
@@ -559,7 +590,7 @@ async function askDiscard(item: FailedItem) {
 async function discard(item: FailedItem) {
     await run(
         item.id,
-        (db) => discardFailedOp(db, { id: item.id, opId: item.opId }, 'user_discarded'),
+        (db, account) => discardFailedOp(db, { id: item.id, opId: item.opId }, 'user_discarded', account),
         'Change discarded. It is still saved in this browser.'
     );
     if (confirming.value === item.id) confirming.value = null;

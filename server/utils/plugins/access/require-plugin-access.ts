@@ -16,6 +16,7 @@ import {
     readPluginAccessPolicy,
 } from '../../../admin/plugins/workspace-plugin-store';
 import { getWorkspaceSettingsStore } from '../../../admin/stores/registry';
+import { resolveShopAccess } from '../../../shop/access';
 
 export interface PluginAccessContext {
     pluginId: string;
@@ -33,6 +34,8 @@ export interface PluginAccessContext {
 export interface PluginAccessCheckResult {
     session: SessionContext;
     decision: PluginGateDecision;
+    /** When access depends on the person's plan, the time it ends. */
+    planEndsAt?: number;
 }
 
 interface PluginManifestAccess {
@@ -61,9 +64,14 @@ async function getPluginManifestAccess(
 
 export async function checkPluginAccess(
     event: H3Event,
-    context: PluginAccessContext
+    context: PluginAccessContext,
+    overrides?: {
+        session?: SessionContext;
+        readEntitlements?: () => Promise<readonly string[]>;
+        enabledPluginIds?: readonly string[];
+    },
 ): Promise<PluginAccessCheckResult> {
-    const session = await resolveSessionContext(event);
+    const session = overrides?.session ?? await resolveSessionContext(event);
     const workspaceId = session.workspace?.id;
     const manifestAccess = context.extension
         ? {
@@ -79,9 +87,9 @@ export async function checkPluginAccess(
         const settingsStore = getWorkspaceSettingsStore(event);
         if (manifestAccess.exists) {
             const enabledCacheKey = `__or3_plugin_access_enabled_${workspaceId}`;
-            const enabledPlugins = event.context[enabledCacheKey] as Promise<string[]> | undefined;
-            const enabledRequest = enabledPlugins ?? getEnabledPlugins(settingsStore, workspaceId);
-            event.context[enabledCacheKey] = enabledRequest;
+            const enabledRequest = overrides?.enabledPluginIds ?? (
+                event.context[enabledCacheKey] ??= getEnabledPlugins(settingsStore, workspaceId)
+            ) as Promise<string[]>;
             const [enabled, settings] = await Promise.all([
                 enabledRequest,
                 getPluginSettings(settingsStore, workspaceId, context.pluginId),
@@ -104,7 +112,9 @@ export async function checkPluginAccess(
         manifestAccess.defaults,
         adminPolicy
     );
-    const entitlements = await resolveEntitlements(event, session);
+    const entitlements = overrides?.readEntitlements
+        ? effectivePolicy.requiredEntitlements.length ? await overrides.readEntitlements() : []
+        : await resolveEntitlements(event, session);
 
     const decision = evaluatePluginGate({
         policy: effectivePolicy,
@@ -112,11 +122,18 @@ export async function checkPluginAccess(
             authenticated: session.authenticated,
             role: session.role,
         },
-        entitlements,
+        entitlements: [...entitlements],
         pluginEnabled,
     });
+    if (!decision.allowed) return { session, decision };
 
-    return { session, decision };
+    // After entitlements, which is where a hosted site starts a new person's trial.
+    const shop = await resolveShopAccess(event, context.pluginId, session.user?.id ?? null);
+    if (shop.access === 'allowed') {
+        return { session, decision, ...(shop.planEndsAt === null ? {} : { planEndsAt: shop.planEndsAt }) };
+    }
+    const reason = shop.access === 'plan-required' ? 'plan-required' : 'shop-unavailable';
+    return { session, decision: { ...decision, allowed: false, reasons: [reason] } };
 }
 
 export async function requirePluginAccess(

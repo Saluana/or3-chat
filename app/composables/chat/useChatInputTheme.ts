@@ -57,7 +57,6 @@ export function useChatInputTheme(closeIcon: Ref<string>) {
             isNuxtUI: false,
         });
     const mainContainerProps = themedDiv('chat.input-main-container');
-    const containerProps = themedDiv('chat.input-container');
     const editorProps = themedDiv('chat.editor');
     const attachmentPdfContainerProps = themedDiv(
         'chat.attachment-pdf-container'
@@ -100,7 +99,6 @@ export function useChatInputTheme(closeIcon: Ref<string>) {
         settingsButtonProps,
         composerActionButtonProps,
         mainContainerProps,
-        containerProps,
         editorProps,
         attachmentPdfContainerProps,
         attachmentTextContainerProps,

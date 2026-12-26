@@ -96,29 +96,39 @@ export function getTimeGroupLabel(group: TimeGroup): string {
     }
 }
 
-/**
- * `formatTimeDisplay`
- *
- * Purpose:
- * Formats a timestamp for display based on its group.
- */
-export function formatTimeDisplay(timestamp: number, group: TimeGroup): string {
-    const date = new Date(timestamp * 1000);
+/** Reuse within one row build only. The next build picks up local zone and locale changes. */
+export function createTimeDisplayFormatter() {
+    let time: Intl.DateTimeFormat | undefined;
+    let weekday: Intl.DateTimeFormat | undefined;
+    let monthDay: Intl.DateTimeFormat | undefined;
 
-    switch (group) {
-        case 'today':
-        case 'yesterday':
-            return date.toLocaleTimeString([], {
-                hour: 'numeric',
-                minute: '2-digit',
-            });
-        case 'earlierThisWeek':
-            return date.toLocaleDateString([], { weekday: 'long' });
-        case 'thisMonth':
-        case 'older':
-            return date.toLocaleDateString([], {
-                month: 'short',
-                day: 'numeric',
-            });
-    }
+    return (timestamp: number, group: TimeGroup): string => {
+        const date = new Date(timestamp * 1000);
+        // Intl.format throws for invalid dates, unlike Date's locale methods.
+        if (Number.isNaN(date.getTime())) return date.toString();
+
+        switch (group) {
+            case 'today':
+            case 'yesterday':
+                time ??= new Intl.DateTimeFormat([], {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                });
+                return time.format(date);
+            case 'earlierThisWeek':
+                weekday ??= new Intl.DateTimeFormat([], { weekday: 'long' });
+                return weekday.format(date);
+            case 'thisMonth':
+            case 'older':
+                monthDay ??= new Intl.DateTimeFormat([], {
+                    month: 'short',
+                    day: 'numeric',
+                });
+                return monthDay.format(date);
+        }
+    };
+}
+
+export function formatTimeDisplay(timestamp: number, group: TimeGroup): string {
+    return createTimeDisplayFormatter()(timestamp, group);
 }

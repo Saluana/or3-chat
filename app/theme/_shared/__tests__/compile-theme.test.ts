@@ -84,3 +84,15 @@ describe('empty chat theme contract', () => {
         }
     });
 });
+
+it('reuses production artifacts by definition and asset content', () => {
+    const definition = { name: 'cache', colors: { primary: '#123456', secondary: '#654321', surface: '#fff' } };
+    const assets = { stylesheets: ['a.css'], icons: { send: 'a:send' } };
+    const initial = compileThemeDefinition(definition, assets);
+    expect(compileThemeDefinition(definition, { stylesheets: ['a.css'], icons: { ...assets.icons } })).toBe(initial);
+    expect(compileThemeDefinition({ ...definition }, assets)).not.toBe(initial);
+    for (const change of [{ isDefault: true }, { stylesheets: ['b.css'] }, { icons: { send: 'b:send' } }, { hasStyleSelectors: true }]) {
+        expect(compileThemeDefinition(definition, { ...assets, ...change })).not.toBe(initial);
+    }
+    expect(compileThemeDefinition(definition, assets)).toBe(initial);
+});

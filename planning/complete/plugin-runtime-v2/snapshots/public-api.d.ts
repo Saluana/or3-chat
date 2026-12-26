@@ -332,6 +332,7 @@ export type RegisteredPaneApp = PaneAppDef;
  * ```
  */
 export declare function usePaneApps(): {
+    prefetchPaneApp: (id: string) => Promise<void>;
     registerPaneApp: (def: PaneAppDef) => RegistrationHandle;
     unregisterPaneApp: (id: string) => void;
     getPaneApp: (id: string) => RegisteredPaneApp | undefined;
@@ -816,11 +817,10 @@ export interface LoadedExtensions {
  * any descriptor that throws during resolution.
  *
  * Constraints:
- * - Resolution is sequential per list
+ * - Factories run concurrently. Promise.all retains registration order.
  * - Errors are logged and not rethrown
  *
  * Non-Goals:
- * - Parallel resolution or batching
  * - Ordering or filtering beyond input ordering
  */
 export declare function loadEditorExtensions(nodeDescriptors: Array<EditorNode | EditorNodeDescriptor>, markDescriptors: Array<EditorMark | EditorMarkDescriptor>, extensionDescriptors: Array<EditorExtension | EditorExtensionDescriptor>): Promise<LoadedExtensions>;
@@ -1350,11 +1350,12 @@ export interface HistoryActionRegistryItem<TDocument> {
         document: TDocument;
     }) => void | Promise<void>;
 }
+/** @deprecated Use the document or thread history action API for access-aware registration. */
 export declare function createHistoryActionRegistry<TDocument, TAction extends HistoryActionRegistryItem<TDocument>>(globalKey: string): {
-    register(item: TAction): import("../_registry").RegistrationHandle;
-    unregister(id: string): void;
-    useItems(): import("vue").ComputedRef<readonly TAction[]>;
-    listIds(): string[];
+    register: (item: TAction) => import("../_registry").RegistrationHandle;
+    unregister: (id: string) => void;
+    useItems: () => import("vue").ComputedRef<readonly TAction[]>;
+    listIds: () => string[];
 };
 
 // ---- app/composables/index.ts ----
@@ -1402,7 +1403,7 @@ export * from './notifications/useNotifications';
 
 // ---- app/composables/plugins/trusted-host-context.ts ----
 import { type PluginGrant, type PluginJsonValue, type PluginRegistrationHandle, type PluginWorkspaceChange } from '@or3/plugin-sdk';
-import type { PluginContext } from '@or3/plugin-sdk';
+import type { PluginContext, PluginContribution } from '@or3/plugin-sdk';
 import { getDb } from '~/db/client';
 import type { createTrustedRuntimeServices } from './trusted-runtime-services';
 import type { ExtendedToolDefinition, ToolHandler } from '~/utils/chat/tool-registry';
@@ -1429,6 +1430,9 @@ export interface TrustedPluginEditorClient {
 }
 export interface CreateTrustedHostContextInput {
     readonly pluginId: string;
+    readonly installedPluginIds?: ReadonlySet<string>;
+    /** Display name, used to group the plugin's start screen widgets. */
+    readonly name?: string;
     readonly signal?: AbortSignal;
     readonly version: string;
     readonly workspaceId?: string;
@@ -1441,6 +1445,7 @@ export interface CreateTrustedHostContextInput {
         readonly signal?: AbortSignal;
     }) => () => void;
     readonly settingDefaults?: Readonly<Record<string, PluginJsonValue>>;
+    readonly registerOperation?: (contribution: PluginContribution, assertActive: () => void) => () => void;
     readonly requestedFeatures?: readonly string[];
     readonly activationId?: string;
     readonly runtimeServices?: (authority: {
@@ -1480,8 +1485,7 @@ export interface TrustedHostContext {
  * and `tools` delegate to the V1 workspace registries. Chat message actions
  * register through `context.ui.registerAction({ surface: 'message' })` and
  * contribution kind `chat.action`, because the SDK chat client is
- * create/open/append rather than a registry. Vue component transfer stays a
- * host placeholder until the trusted-host ABI proofs land.
+ * create/open/append rather than a registry. Trusted surfaces can supply Vue components.
  */
 export declare function createTrustedHostContext(input: CreateTrustedHostContextInput): TrustedHostContext;
 
@@ -2561,6 +2565,7 @@ export type RegisteredSidebarPage = SidebarPageDef;
  * - Does not manage the active page selection
  */
 export declare function useSidebarPages(): {
+    prefetchSidebarPage: (id: string) => Promise<void>;
     /** Register a new sidebar page */
     registerSidebarPage: (def: SidebarPageDef) => () => void;
     /** Unregister a sidebar page by ID */
@@ -2681,7 +2686,7 @@ import type { HookPayloadMap, FilesAttachInputPayload } from './hook-types';
  * Constraints:
  * - Keep this list stable; add only after a hook name is widely adopted
  */
-export type KnownHookKey = 'workspace.files:action:before' | 'workspace.files:action:after' | 'workspace.files:filter:policy' | 'ai.chat.job:action:finished' | 'ai.document.edit:action:reviewed' | 'project.source:action:processed' | 'ai.tool.catalog:action:changed' | 'ai.tool.approval:action:changed' | 'ai.chat.answer:action:selected' | 'ai.chat.delegation:action:changed' | 'project.memory:action:changed' | 'ai.chat.recovery:action:resumed' | 'ai.tool.catalog:filter:turn' | 'ai.tool.call:action:started' | 'ai.tool.call:action:finished' | 'ai.tool.call:action:settled' | 'ai.tool.task:action:completed' | 'ui.chat.tool-card:action:mounted' | 'ui.chat.tool-card:action:failed' | 'ui.chat.message:filter:outgoing' | 'ui.chat.message:filter:incoming' | 'ai.chat.model:filter:select' | 'ai.chat.messages:filter:input' | 'ai.chat.send:action:before' | 'ai.chat.send:filter:prepare' | 'ai.chat.send:filter:commit' | 'ai.chat.send:action:after' | 'ai.chat.stream:action:delta' | 'ai.chat.stream:action:reasoning' | 'ai.chat.stream:action:complete' | 'ai.chat.stream:action:error' | 'ai.chat.retry:action:before' | 'ai.chat.retry:action:after' | 'ai.document.edit:filter:request' | 'ai.document.edit:action:before' | 'ai.document.edit:action:after' | 'ai.document.edit:action:error' | 'ui.pane.active:action' | 'ui.pane.blur:action' | 'ui.pane.switch:action' | 'ui.pane.thread:filter:select' | 'ui.pane.thread:action:changed' | 'ui.pane.doc:filter:select' | 'ui.pane.doc:action:changed' | 'ui.pane.doc:action:saved' | 'ui.pane.msg:action:sent' | 'ui.pane.msg:action:received' | 'files.attach:filter:input' | 'sync.bootstrap:action:start' | 'sync.bootstrap:action:progress' | 'sync.bootstrap:action:complete' | 'sync.pull:action:received' | 'sync.pull:action:applied' | 'sync.pull:action:error' | 'sync.pull:action:after' | 'sync.subscription:action:statusChange' | 'sync.conflict:action:detected' | 'sync.op:action:captured' | 'sync.push:action:before' | 'sync.push:action:after' | 'sync.error:action' | 'sync.retry:action' | 'sync.queue:action:full' | 'sync.rescan:action:starting' | 'sync.rescan:action:progress' | 'sync.rescan:action:completed' | 'sync.stats:action' | 'notify:action:push' | 'notify:action:read' | 'notify:action:clicked' | 'notify:action:cleared' | 'notify:filter:before_store';
+export type KnownHookKey = 'workspace.files:action:before' | 'workspace.files:action:after' | 'workspace.files:filter:policy' | 'ai.chat.job:action:finished' | 'ai.document.edit:action:reviewed' | 'project.source:action:processed' | 'ai.tool.catalog:action:changed' | 'ai.tool.approval:action:changed' | 'ai.chat.answer:action:selected' | 'ai.chat.delegation:action:changed' | 'project.memory:action:changed' | 'ai.chat.recovery:action:resumed' | 'ai.tool.catalog:filter:turn' | 'ai.tool.call:action:started' | 'ai.tool.call:action:finished' | 'ai.tool.call:action:settled' | 'ai.tool.task:action:completed' | 'ui.chat.tool-card:action:mounted' | 'ui.chat.tool-card:action:failed' | 'ui.chat.message:filter:outgoing' | 'ui.chat.message:filter:incoming' | 'ai.chat.model:filter:select' | 'ai.chat.messages:filter:input' | 'ai.chat.send:action:before' | 'ai.chat.send:filter:prepare' | 'ai.chat.send:filter:commit' | 'ai.chat.send:action:after' | 'ai.chat.stream:action:delta' | 'ai.chat.stream:action:reasoning' | 'ai.chat.stream:action:complete' | 'ai.chat.stream:action:error' | 'ai.chat.retry:action:before' | 'ai.chat.retry:action:after' | 'ai.document.edit:filter:request' | 'ai.document.edit:action:before' | 'ai.document.edit:action:after' | 'ai.document.edit:action:error' | 'ui.pane.active:action' | 'ui.pane.blur:action' | 'ui.pane.switch:action' | 'ui.pane.thread:filter:select' | 'ui.pane.thread:action:changed' | 'ui.pane.doc:filter:select' | 'ui.pane.doc:action:changed' | 'ui.pane.doc:action:saved' | 'ui.pane.msg:action:sent' | 'ui.pane.msg:action:received' | 'files.attach:filter:input' | 'sync.bootstrap:action:start' | 'sync.bootstrap:action:progress' | 'sync.bootstrap:action:complete' | 'sync.bootstrap:action:end' | 'sync.pull:action:received' | 'sync.pull:action:applied' | 'sync.pull:action:error' | 'sync.pull:action:after' | 'sync.subscription:action:statusChange' | 'sync.conflict:action:detected' | 'sync.op:action:captured' | 'sync.push:action:before' | 'sync.push:action:after' | 'sync.error:action' | 'sync.retry:action' | 'sync.queue:action:full' | 'sync.rescan:action:starting' | 'sync.rescan:action:progress' | 'sync.rescan:action:completed' | 'sync.rescan:action:end' | 'sync.stats:action' | 'notify:action:push' | 'notify:action:read' | 'notify:action:clicked' | 'notify:action:cleared' | 'notify:filter:before_store';
 /**
  * Purpose:
  * Enumerates Dexie tables that may emit DB-related hooks.
@@ -3227,6 +3232,9 @@ export type CoreHookPayloadMap = {
     'sync.bootstrap:action:start': [{
         scope: SyncScopePayload;
     }];
+    'sync.bootstrap:action:end': [{
+        scope: SyncScopePayload;
+    }];
     'sync.bootstrap:action:progress': [
         {
             scope: SyncScopePayload;
@@ -3298,6 +3306,9 @@ export type CoreHookPayloadMap = {
         maxSize: number;
     }];
     'sync.rescan:action:starting': [{
+        scope: SyncScopePayload;
+    }];
+    'sync.rescan:action:end': [{
         scope: SyncScopePayload;
     }];
     'sync.rescan:action:progress': [
@@ -3528,79 +3539,15 @@ export declare function tryGetHooks(): TypedHookEngine | null;
 export declare function useHooks(): TypedHookEngine;
 
 // ---- app/utils/chat/tool-registry.ts ----
-/**
- * @module app/utils/chat/tool-registry
- *
- * Purpose:
- * Provides a global registry for AI tools with enablement persistence and
- * execution helpers.
- *
- * Behavior:
- * - Tools are registered with metadata and a handler
- * - Enablement state is stored in localStorage (debounced)
- * - Execution validates arguments and enforces a timeout
- *
- * Constraints:
- * - Persistence is client-only
- * - Handlers must return a string
- */
-import { type Ref } from 'vue';
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
+import { isChatToolSelected, type LegacyToolHandler, type ContextualToolHandler, type ToolHandler, type ExtendedToolDefinition, type TypedToolDefinition, type RegisteredTool, type ToolAvailabilityContext, type ToolRegistryState } from './tool-registry-store';
+export { isChatToolSelected, type LegacyToolHandler, type ContextualToolHandler, type ToolHandler, type ExtendedToolDefinition, type TypedToolDefinition, type RegisteredTool, type ToolAvailabilityContext, type ToolRegistryState, };
 import type { ChatToolPreferences } from './tool-preferences';
 import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-tool-policy';
-/**
- * `ToolHandler`
- *
- * Purpose:
- * Tool handler signature. Handlers run in the app context.
- */
-export type LegacyToolHandler<TArgs = Record<string, unknown>> = (args: TArgs) => Promise<string> | string;
-export type ContextualToolHandler<TArgs = Record<string, unknown>> = (args: TArgs, context: ToolExecutionContext) => Promise<string> | string;
-export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;
-/**
- * `ExtendedToolDefinition`
- *
- * Purpose:
- * Tool definition with optional UI metadata.
- */
-export interface ExtendedToolDefinition extends ToolDefinition {
-    description?: string;
-    icon?: string;
-    category?: string;
-    defaultEnabled?: boolean;
-}
-export type TypedToolDefinition<TArgs extends Record<string, unknown>> = ExtendedToolDefinition & {
-    readonly __toolArgs?: TArgs;
-};
-/**
- * `RegisteredTool`
- *
- * Purpose:
- * Registered tool record with handler and reactive state.
- */
-export interface RegisteredTool {
-    definition: ExtendedToolDefinition;
-    handler: ContextualToolHandler;
-    enabled: Ref<boolean>;
-    lastError: Ref<string | null>;
-    runtime: ToolRuntime;
-    available?: (context: ToolAvailabilityContext) => boolean;
-    ownerPluginId?: string;
-    chatOptInKey?: string;
-    /** Requires this tool to be enabled explicitly in each chat. */
-    requiresChatOptIn?: boolean;
-    workflowPolicy?: WorkflowToolRegistrationPolicy;
-    timeoutMs?: number;
-    /** Removes this exact registration; returns false after replacement/disposal. */
-    dispose: () => boolean;
-    _owner: symbol;
-    _stopWatcher: () => void;
-}
-export interface ToolAvailabilityContext {
-    workspaceId: string | null;
-    threadId: string | null;
-}
 export interface RegisterOptions {
+    widgetRevision?: string;
+    /** Portable tools require a separate user gesture for every invocation. */
+    manualWidget?: boolean;
     ownerPluginId?: string;
     override?: boolean;
     enabled?: boolean;
@@ -3609,24 +3556,16 @@ export interface RegisterOptions {
     available?: (context: ToolAvailabilityContext) => boolean;
     /** Host-owned tools that require a positive chat grant independent of the master switch. */
     chatOptInKey?: string;
-    /** Requires this tool to be enabled explicitly in each chat. */
+    /** Seed a chat selection for a host-provided plugin, such as Media. */
+    defaultForNewChats?: boolean;
+    /** Requires a positive selection in the chat's preferences. */
     requiresChatOptIn?: boolean;
+    enabledWith?: readonly string[];
     workflowPolicy?: WorkflowToolRegistrationPolicy;
+    /** Foreground opt-in for trusted host tools only. */
+    supportsParallel?: (args: Record<string, unknown>) => boolean;
     /** Host-owned long-running tools may opt into a longer bounded timeout. */
     timeoutMs?: number;
-}
-export declare function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean;
-/**
- * `ToolRegistryState`
- *
- * Purpose:
- * Internal singleton state for the tool registry.
- */
-export interface ToolRegistryState {
-    tools: Map<string, RegisteredTool>;
-    storageHydrated: boolean;
-    pendingEnabledStates?: Record<string, boolean>;
-    persistDebounceTimer: NodeJS.Timeout | null;
 }
 /**
  * `useToolRegistry`
@@ -3678,7 +3617,7 @@ import type { TypedToolDefinition } from './tool-registry';
  * });
  * ```
  */
-export declare function defineTool<T extends Record<string, unknown>>(def: ToolDefinition): TypedToolDefinition<T>;
+export declare function defineTool<T extends Record<string, unknown>>(def: ToolDefinition & Pick<TypedToolDefinition<T>, 'widget'>): TypedToolDefinition<T>;
 
 // ---- server/hooks/admin-hook-types.ts ----
 /**

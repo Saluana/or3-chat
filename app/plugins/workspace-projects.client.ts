@@ -4,19 +4,27 @@ import { subscribeActiveWorkspaceDb } from '~/db/client';
 import { watch } from 'vue';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useHooks } from '~/core/hooks/useHooks';
-import { createAutomaticMemoryCapture } from '~/utils/projects/automatic-memory';
 
 export default defineNuxtPlugin(() => {
-    const memoryCapture = createAutomaticMemoryCapture();
-    const stopMemory = useHooks().on('ai.chat.stream:action:complete', event => {
-        memoryCapture.notify(event);
+    let memoryCapture: ReturnType<typeof import('~/utils/projects/automatic-memory').createAutomaticMemoryCapture> | null = null;
+    let memoryCaptureDisposed = false;
+    const stopMemory = useHooks().on('ai.chat.stream:action:complete', (event) => {
+        if (memoryCapture) {
+            memoryCapture.notify(event);
+            return;
+        }
+        void import('~/utils/projects/automatic-memory').then(({ createAutomaticMemoryCapture }) => {
+            if (memoryCaptureDisposed) return;
+            memoryCapture ??= createAutomaticMemoryCapture();
+            memoryCapture.notify(event);
+        });
     });
     const cloud = useRuntimeConfig().public.ssrAuthEnabled;
     const data = useLocalWorkspaceSession();
     const { projectId } = useProjectSidebar();
     const stopWorkspace = subscribeActiveWorkspaceDb(() => {
         projectId.value = '';
-        memoryCapture.dispose();
+        memoryCapture?.dispose();
     });
     let dispose: (() => void) | undefined;
     const stop = watch(
@@ -43,9 +51,10 @@ export default defineNuxtPlugin(() => {
     );
     if (import.meta.hot)
         import.meta.hot.dispose(() => {
+            memoryCaptureDisposed = true;
             stop();
             stopMemory();
-            memoryCapture.dispose();
+            memoryCapture?.dispose();
             stopWorkspace();
             dispose?.();
         });

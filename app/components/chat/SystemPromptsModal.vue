@@ -51,6 +51,7 @@
                     data-test="system-prompts-editor"
                 >
                     <LazyPromptsPromptEditor
+                        ref="promptEditor"
                         :prompt-id="editingPromptId"
                         :select-title="editingPromptId === createdPromptId"
                         @back="stopEditing"
@@ -138,7 +139,7 @@
                                     variant="modal"
                                     class="min-w-0 flex-1"
                                     data-test="system-prompts-search"
-                                    autofocus
+                                    :autofocus="!isMobile"
                                 />
                             </div>
 
@@ -303,7 +304,7 @@
                                     :data-test="`system-prompt-row-${prompt.id}`"
                                     tabindex="0"
                                     @click="selectPromptForDetail(prompt.id)"
-                                    @keydown.enter="
+                                    @keydown.enter.self="
                                         selectPromptForDetail(prompt.id)
                                     "
                                 >
@@ -360,7 +361,7 @@
                                                 class="rounded p-1.5 transition"
                                                 :class="
                                                     prompt.favorite
-                                                        ? 'text-amber-400 hover:text-amber-500'
+                                                        ? 'text-warning hover:text-warning/90'
                                                         : 'text-[var(--md-on-surface-variant)] opacity-50 hover:opacity-100'
                                                 "
                                                 :aria-label="
@@ -636,8 +637,8 @@
                                         class="min-w-0 flex-1"
                                         placeholder="Add a tag"
                                         aria-label="Add prompt tag"
-                                        @keydown.enter.prevent="
-                                            addTag(selectedPrompt)
+                                        @keydown.enter="
+                                            acceptEnter($event) && addTag(selectedPrompt)
                                         "
                                     />
                                     <UButton
@@ -737,9 +738,12 @@
 </template>
 
 <script setup lang="ts">
+import { acceptEnter, isComposingKey } from '~/utils/keyboard-composition';
+import { isMobile } from '~/state/global';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { reportError } from '~/utils/errors';
+import { promptJsonToString } from '~/utils/chat/prompt-utils';
 import {
     createPrompt,
     listPrompts,
@@ -781,10 +785,21 @@ const emit = defineEmits<{
     (event: 'closed'): void;
 }>();
 
+const promptEditor = ref<{ flush(): Promise<boolean> } | null>(null);
 const open = computed({
     get: () => props.showModal,
-    set: (value: boolean) => emit('update:showModal', value),
+    set: (value: boolean) => {
+        if (!value && promptEditor.value) void closeEditorModal(promptEditor.value);
+        else emit('update:showModal', value);
+    },
 });
+
+async function closeEditorModal(editor: { flush(): Promise<boolean> }) {
+    const opened = openGeneration;
+    if (await editor.flush() && opened === openGeneration && promptEditor.value === editor) {
+        emit('update:showModal', false);
+    }
+}
 
 type LibraryScope = 'all' | 'favorites';
 type ModalView = 'library' | 'detail' | 'edit';
@@ -984,34 +999,8 @@ function filterButtonClass(active: boolean) {
     ];
 }
 
-function extractText(node: unknown): string {
-    if (!node) return '';
-    if (typeof node === 'string') return node;
-    if (Array.isArray(node)) return node.map(extractText).join('');
-    if (typeof node !== 'object') return '';
-    const record = node as {
-        type?: unknown;
-        text?: unknown;
-        content?: unknown;
-    };
-    let text =
-        record.type === 'text' && typeof record.text === 'string'
-            ? record.text
-            : '';
-    if (Array.isArray(record.content)) {
-        text += record.content.map(extractText).join('');
-    }
-    if (
-        typeof record.type === 'string' &&
-        ['paragraph', 'heading', 'listItem'].includes(record.type)
-    ) {
-        text += '\n';
-    }
-    return text;
-}
-
 function promptText(prompt: PromptRecord): string {
-    return extractText(prompt.content).replace(/\n{2,}/g, '\n').trim();
+    return promptJsonToString(prompt.content);
 }
 
 function promptExcerpt(prompt: PromptRecord): string {
@@ -1025,7 +1014,7 @@ function formatDate(timestamp: number): string {
         date.getFullYear() === new Date().getFullYear()
             ? { month: 'short', day: 'numeric' }
             : { month: 'short', day: 'numeric', year: 'numeric' };
-    return date.toLocaleDateString('en-US', options);
+    return date.toLocaleDateString(undefined, options);
 }
 
 async function loadPrompts(): Promise<void> {
@@ -1111,7 +1100,7 @@ async function initializeForOpen(): Promise<void> {
         prompts.value[0]?.id ??
         null;
     await nextTick();
-    searchInputRef.value?.inputRef?.focus();
+    if (!isMobile.value) searchInputRef.value?.inputRef?.focus();
 }
 
 async function ensurePromptEditorLoaded(): Promise<void> {
@@ -1155,11 +1144,12 @@ async function stopEditing(): Promise<void> {
     const db = getDb();
     const workspaceGeneration = getWorkspaceGeneration();
     const opened = openGeneration;
-    await loadPrompts();
+    if (promptEditor.value && !await promptEditor.value.flush()) return;
     if (!props.showModal || opened !== openGeneration || db !== getDb() ||
         workspaceGeneration !== getWorkspaceGeneration()) return;
     editingPromptId.value = null;
     view.value = 'detail';
+    await loadPrompts();
 }
 
 function handleEditorSaved(prompt: PromptRecord): void {
@@ -1189,39 +1179,58 @@ function replacePrompt(prompt: PromptRecord): void {
     else prompts.value.splice(index, 1, prompt);
 }
 
+async function savePromptChange(save: () => Promise<void>) {
+    errorMessage.value = '';
+    try { await save(); }
+    catch (error) {
+        errorMessage.value = reportError(error, { message: 'Failed to save prompt changes.', toast: false }).message;
+    }
+}
+
 async function toggleFavorite(prompt: PromptRecord): Promise<void> {
-    const updated = await updatePrompt(prompt.id, {
-        favorite: !prompt.favorite,
+    return savePromptChange(async () => {
+        const updated = await updatePrompt(prompt.id, {
+            favorite: !prompt.favorite,
+        });
+        if (!updated) throw new Error('Prompt unavailable');
+        replacePrompt(updated);
     });
-    if (updated) replacePrompt(updated);
 }
 
 async function addTag(prompt: PromptRecord): Promise<void> {
-    const tag = tagDraft.value.trim();
-    if (!tag) return;
-    const updated = await updatePrompt(prompt.id, {
-        tags: [...prompt.tags, tag],
+    return savePromptChange(async () => {
+        const tag = tagDraft.value.trim();
+        if (!tag) return;
+        const updated = await updatePrompt(prompt.id, {
+            tags: [...prompt.tags, tag],
+        });
+        if (!updated) throw new Error('Prompt unavailable');
+        replacePrompt(updated);
+        if (tagDraft.value.trim() === tag && selectedPromptId.value === prompt.id) tagDraft.value = '';
     });
-    if (updated) replacePrompt(updated);
-    tagDraft.value = '';
 }
 
 async function removeTag(
     prompt: PromptRecord,
     tagToRemove: string
 ): Promise<void> {
-    const key = tagToRemove.toLocaleLowerCase();
-    const updated = await updatePrompt(prompt.id, {
-        tags: prompt.tags.filter(
-            (tag) => tag.toLocaleLowerCase() !== key
-        ),
+    return savePromptChange(async () => {
+        const key = tagToRemove.toLocaleLowerCase();
+        const updated = await updatePrompt(prompt.id, {
+            tags: prompt.tags.filter(
+                (tag) => tag.toLocaleLowerCase() !== key
+            ),
+        });
+        if (!updated) throw new Error('Prompt unavailable');
+        replacePrompt(updated);
     });
-    if (updated) replacePrompt(updated);
 }
 
 async function toggleDefault(id: string): Promise<void> {
-    if (defaultPromptId.value === id) await clearDefaultPrompt();
-    else await setDefaultPrompt(id);
+    return savePromptChange(async () => {
+        if (defaultPromptId.value === id) await clearDefaultPrompt();
+        else await setDefaultPrompt(id);
+    });
 }
 
 async function useSelectedPrompt(): Promise<void> {
@@ -1273,6 +1282,7 @@ async function confirmDeletePrompt(): Promise<void> {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+    if (isComposingKey(event)) return;
     if (event.key === '/' && view.value === 'library') {
         const target = event.target as HTMLElement | null;
         if (

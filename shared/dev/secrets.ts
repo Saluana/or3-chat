@@ -1,3 +1,4 @@
+import { vaultRuntime } from './vault-runtime';
 import { spawn, execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
@@ -217,7 +218,7 @@ async function prepareSourceSecretsLocked(
         }
         if (!state) {
             // Check the provider's qualified runtime before creating the custody lock directory.
-            await execute('bun', ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'init', '--help'],
+            await execute(vaultRuntime(), ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'init', '--help'],
                 { env: { PATH: env.PATH, HOME: env.HOME }, timeout: 10_000, maxBuffer: 64 * 1024 });
             await mkdir(join(vaultRoot, '.or3'), { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
             // Exclusive creation is the initialization lock. An incomplete directory is never reset.
@@ -228,7 +229,7 @@ async function prepareSourceSecretsLocked(
             }
             const socketDir = join(await realpath(tmpdir()), `or3-vault-${process.getuid!()}-${createHash('sha256').update(vaultRoot).digest('hex').slice(0, 16)}`);
             await privateDirectory(socketDir);
-            const result = await execute('bun', ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'init',
+            const result = await execute(vaultRuntime(), ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'init',
                 '--vault-dir', join(directory, 'vault'), '--key-file', join(directory, 'master.key'), '--operator-file', join(directory, 'operator.token')],
             { env: { PATH: env.PATH, HOME: env.HOME }, timeout: 30_000, maxBuffer: 64 * 1024 });
             state = { PROVIDER: 'or3-secrets', SOCKET_PATH: join(socketDir, 'api.sock'), TOKEN_FILE: join(directory, 'service.token'),
@@ -255,7 +256,7 @@ async function prepareSourceSecretsLocked(
         return { env: { ...env, ...environmentSettings(config) }, close: noop };
     } catch { /* A token/identity failure alone never authorizes removing a socket. */ }
     await recoverStaleSocket(config.SOCKET_PATH);
-    const child = spawn('bun', ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'serve', '--vault-dir', join(directory, 'vault'),
+    const child = spawn(vaultRuntime(), ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'serve', '--vault-dir', join(directory, 'vault'),
         '--key-file', join(directory, 'master.key'), '--socket', config.SOCKET_PATH],
     { env: { PATH: env.PATH, HOME: env.HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';

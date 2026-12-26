@@ -364,7 +364,7 @@ describe('SubscriptionManager', () => {
         expect(provider.updateCursor).not.toHaveBeenCalled();
     });
 
-    it('suppresses echoed changes by opId', async () => {
+    it('restores an acknowledged echo when a snapshot removed the local revision', async () => {
         (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 1;
 
         const provider: SyncProvider = makeSubscriptionProvider({
@@ -398,7 +398,7 @@ describe('SubscriptionManager', () => {
 
         const echoed = await messages.get('m-echo');
         const live = await messages.get('m-live');
-        expect(echoed).toBeUndefined();
+        expect(echoed?.id).toBe('m-echo');
         expect(live?.id).toBe('m-live');
     });
 
@@ -524,6 +524,20 @@ describe('SubscriptionManager', () => {
                 (call) => (call as unknown[])[0] === 'sync.bootstrap:action:error'
             )
         ).toBe(false);
+    });
+
+    it.each(['bootstrap', 'rescan'] as const)('ends a failed %s without reporting success', async phase => {
+        const provider = makeSubscriptionProvider({ id: 'failed-' + phase,
+            pull: vi.fn(async () => { throw new Error('offline'); }) });
+        const scope = { workspaceId: 'ws-1', principalId: 'account' };
+        const manager = new SubscriptionManager(createMockDb({}) as unknown as Or3DB, provider, scope);
+        const internal = manager as unknown as { status: string; bootstrap(n: number): Promise<void>; rescan(n: number): Promise<void> };
+        internal.status = 'connecting';
+        await expect(internal[phase](0)).rejects.toThrow('offline');
+        expect(hookState.doAction).toHaveBeenCalledWith('sync.' + phase + ':action:end', { scope });
+        expect(manager.isCurrentlyBootstrapping()).toBe(false);
+        expect(hookState.doAction.mock.calls.some(call => String((call as unknown[])[0]).includes(':complete'))).toBe(false);
+        await manager.stop();
     });
 
     it('does not mark an incomplete bootstrap as synchronized', async () => {
@@ -798,6 +812,7 @@ describe('SubscriptionManager', () => {
         const starting = manager.start();
         for (let i = 0; i < 20 && !vi.mocked(provider.pull).mock.calls.length; i++) await Promise.resolve();
         await manager.stop();
+        expect(hookState.doAction).toHaveBeenCalledWith('sync.bootstrap:action:end', { scope: { workspaceId: 'ws-1' } });
         releasePull?.({
             changes: [buildChange(1)],
             nextCursor: 1,
@@ -806,6 +821,7 @@ describe('SubscriptionManager', () => {
         });
         await starting;
 
+        expect(hookState.doAction.mock.calls.filter(call => (call as unknown[])[0] === 'sync.bootstrap:action:end')).toHaveLength(1);
         expect(await messages.get('m-1')).toBeUndefined();
         expect(provider.subscribe).not.toHaveBeenCalled();
         expect(manager.getStatus()).toBe('disconnected');
@@ -1187,6 +1203,43 @@ describe('SubscriptionManager', () => {
             expect(manager.getStatus()).toBe('connected');
             expect(await db.sync_state.get(protocolPauseId(provider.id, scope))).toBeUndefined();
         } finally { await manager.stop(); await db.delete(); }
+    });
+
+    it('reconnects when the live history read aborts during protocol release', async () => {
+        vi.useRealTimers();
+        vi.spyOn(cursorManagerModule, 'getCursorManager').mockImplementation((db, scope) => new cursorManagerModule.CursorManager(db, scope));
+        const history = await import('../history-incarnation');
+        const db = new Or3DB(`watch-fault-${crypto.randomUUID()}`); await db.open();
+        const scope = { workspaceId: 'ws-1', principalId: 'owner' };
+        const guard = { historyIncarnation: 'I', phase: 'ready' as const, resetTarget: null };
+        await db.sync_state.put({ id: 'sync_history', ...guard, cursor: 0, deviceId: '', lastSyncAt: 0 });
+        await db.sync_state.put({ id: cursorManagerModule.getSyncStateId(scope), historyIncarnation: 'I', cursor: 80, deviceId: 'd', lastSyncAt: Date.now() });
+        const unsubscribe = vi.fn();
+        const provider: SyncProvider = { id: db.name, mode: 'gateway', capabilities: { historyIncarnation: 'v1', subscriptionPages: 'v1' },
+            pull: vi.fn(async () => ({ historyIncarnation: 'I', ...FULL_HISTORY_PULL_RETENTION, changes: [], nextCursor: 80, hasMore: false })),
+            subscribe: vi.fn(async () => unsubscribe), push: vi.fn(), updateCursor: vi.fn(), dispose: vi.fn() };
+        const manager = new SubscriptionManager(db, provider, scope, { reconnectDelays: [150] });
+        let duringRelease = '';
+        const read = vi.spyOn(history, 'readHistory');
+        const release = vi.spyOn(history, 'releaseHistoryProtocol').mockImplementationOnce(async () => {
+            read.mockRejectedValueOnce(new DOMException('interrupted', 'AbortError'));
+            await db.sync_state.update('sync_history', { lastSyncAt: 2 });
+            await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+            duringRelease = manager.getStatus();
+        });
+        try {
+            await manager.start();
+            expect(duringRelease).toBe('reconnecting');
+            expect(manager.getStatus()).toBe('reconnecting');
+            await vi.waitFor(() => expect(manager.getStatus()).toBe('connected'));
+            expect(provider.subscribe).toHaveBeenCalledTimes(2);
+            expect(unsubscribe).toHaveBeenCalledTimes(1);
+        } finally {
+            release.mockRestore();
+            read.mockRestore();
+            await manager.stop();
+            await db.delete();
+        }
     });
 
     it('fences a newer follower protocol refusal while checked discovery is connecting', async () => {

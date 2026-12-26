@@ -15,6 +15,10 @@
         <div class="or3-view-stack min-w-0">
         <Transition name="or3-reveal" @before-leave="makeLeavingInert">
         <div :key="view" class="flex min-w-0 flex-col gap-5">
+        <div v-if="loadState === 'failed'" role="alert" class="dashboard-list-footnote flex items-center gap-2">
+            Could not load AI preferences.
+            <UButton size="xs" variant="link" @click="prepareSettings()">Retry</UButton>
+        </div>
         <template v-if="view === 'root'">
             <section class="dashboard-list-group" aria-labelledby="ai-group-chat">
                 <h3 id="ai-group-chat" class="dashboard-list-heading">Chat</h3>
@@ -33,8 +37,13 @@
                         label="Master system prompt"
                         description="Instructions for new chats"
                         :value="local.masterPrompt.trim() ? 'Custom' : undefined"
+                        :disabled="loadState !== 'ready'"
                         @click="openView('prompt')"
-                    />
+                    >
+                        <template v-if="loadState === 'pending'" #trailing>
+                            <span class="or3-loading-delay"><USkeleton class="w-16 h-4" /></span>
+                        </template>
+                    </DashboardListRow>
                 </div>
             </section>
 
@@ -64,6 +73,13 @@
                             />
                         </template>
                     </DashboardListRow>
+                    <DashboardListRow
+                        id="dashboard-ai-tools-row"
+                        icon-token="chat.model.settings"
+                        label="Default tools"
+                        description="Choose tools for new chats"
+                        @click="openView('tools')"
+                    />
                     <ConnectorDefaultSetting />
                 </div>
                 <AiSaveStatus id="ai-tools-status" class="dashboard-list-footnote" :status="toolsStatus" />
@@ -237,6 +253,7 @@
             >
             <UTextarea
                 id="dashboard-ai-master-textarea"
+                :disabled="loadState !== 'ready'"
                 v-bind="masterPromptTextareaProps"
                 :value="local.masterPrompt"
                 @input="onPromptInput"
@@ -279,6 +296,7 @@
             <AiSaveStatus id="ai-model-status" class="dashboard-list-footnote" :status="modelStatus" />
         </section>
 
+        <DefaultToolsSetting v-else-if="view === 'tools'" />
         <FastModelSetting v-else-if="view === 'fast'" />
         <DecisionModelSetting v-else-if="view === 'decision'" />
 
@@ -350,6 +368,7 @@ const hoistedUiChevronLeftIcon = useIcon('ui.chevron.left');
 import { makeLeavingInert } from '~/utils/motion';
 import { ref, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue';
 import { useIcon } from '#imports';
+import DefaultToolsSetting from './DefaultToolsSetting.vue';
 import ConnectorDefaultSetting from './ConnectorDefaultSetting.vue';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { MODEL_VARIANT_OPTIONS, sanitizeModelVariant } from '~~/shared/openrouter/model-variants';
@@ -367,7 +386,7 @@ import { ToolRoundLimitSchema, MAX_CONFIGURED_TOOL_ROUNDS } from '~~/shared/chat
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 
 const liveStatus = ref<HTMLElement | null>(null);
-const { settings: settingsRef, set, reset, ensureLoaded } = useAiSettings();
+const { settings: settingsRef, set, reset, ensureLoaded, loadState } = useAiSettings();
 const settings = computed(() => settingsRef.value!);
 const announce = (message: string) => {
     if (liveStatus.value) liveStatus.value.textContent = message;
@@ -375,8 +394,9 @@ const announce = (message: string) => {
 
 // Each setting opens in its own view; the dashboard header shows its title and
 // a back link. Edits live in this component, so leaving a view keeps them.
-type AiView = 'root' | 'model' | 'prompt' | 'variant' | 'fast' | 'decision' | 'openai' | 'context' | 'tool-rounds';
+type AiView = 'root' | 'tools' | 'model' | 'prompt' | 'variant' | 'fast' | 'decision' | 'openai' | 'context' | 'tool-rounds';
 const VIEW_TITLES: Record<Exclude<AiView, 'root'>, string> = {
+    tools: 'Default tools',
     model: 'Starting model',
     prompt: 'Master system prompt',
     variant: 'Model variant',
@@ -533,8 +553,17 @@ async function commitContextMaximum() {
 // Master prompt: saves after a pause. The text box keeps what was typed; the
 // stored value is trimmed, and the box adopts it on blur.
 const local = ref({ masterPrompt: settings.value.masterSystemPrompt });
+let promptEdited = false;
+async function prepareSettings() {
+    const generation = getWorkspaceGeneration();
+    await ensureLoaded();
+    if (generation !== getWorkspaceGeneration() || loadState.value !== 'ready') return;
+    if (!promptEdited) local.value.masterPrompt = settings.value.masterSystemPrompt;
+}
+onMounted(() => { void prepareSettings(); });
 const promptAutosave = useAutosave(commitMasterPrompt, PROMPT_SAVE_DELAY_MS);
 function onPromptInput(e: Event) {
+    promptEdited = true;
     local.value.masterPrompt = (e.target as HTMLTextAreaElement).value || '';
     promptAutosave.touch();
 }
@@ -561,9 +590,11 @@ const stopWorkspace = subscribeActiveWorkspaceDb(() => {
     contextInput.value = '';
     contextError.value = '';
     resetting.value = false;
-    void ensureLoaded().then(() => {
-        local.value.masterPrompt = settings.value.masterSystemPrompt;
-        resetToolRoundForm();
+    promptEdited = false;
+    local.value.masterPrompt = '';
+    const generation = getWorkspaceGeneration();
+    void prepareSettings().then(() => {
+        if (generation === getWorkspaceGeneration()) resetToolRoundForm();
     });
 });
 // Closing the dashboard (or leaving this page) saves any edit still waiting.
@@ -669,6 +700,7 @@ async function onReset() {
         if (generation !== getWorkspaceGeneration()) return;
         contextInput.value = '';
         resetToolRoundForm();
+        promptEdited = false;
         local.value.masterPrompt = '';
         announce('AI settings reset to defaults');
     } catch {

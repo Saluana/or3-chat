@@ -32,6 +32,7 @@ vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({
 
 import SideBar from '../SideBar.vue';
 import SidebarEntityModals from '../SidebarEntityModals.vue';
+import SidebarUnifiedItem from '../SidebarUnifiedItem.vue';
 import SidebarFamilyItem from '../SidebarFamilyItem.vue';
 import SidebarTimeGroupedList from '../SidebarTimeGroupedList.vue';
 import SidebarProjectsSection from '../SidebarProjectsSection.vue';
@@ -39,7 +40,12 @@ import { createFamilyFallback, latestFamilyCompaction, readFamilyMembers, readFa
 
 const Content = defineComponent({
     name: 'SidebarContentFixture',
-    props: ['docs', 'items', 'projects', 'displayDocuments', 'sidebarQuery'],
+    props: ['docs', 'items', 'projects', 'displayDocuments', 'sidebarQuery', 'observeSearchRows'],
+    setup(props) {
+        // Represent an extension using both sidebar environment getters.
+        props.observeSearchRows('threads');
+        props.observeSearchRows('documents');
+    },
     emits: ['update:sidebar-query'],
     template: '<div />',
 });
@@ -165,6 +171,75 @@ describe('mounted sidebar workspace isolation', () => {
         expect((await readFamilyPage(db, { type: 'document', limit: 50, filter: { projectId: 'trash-project' } })).items.map(item => item.id)).toEqual([doc.id]);
     });
 
+    it('mounts row actions on keyboard activation and forwards the selected item', async () => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const item = { id: 'doc', type: 'document' as const, title: 'Manual', updatedAt: 1, createdAt: 1 };
+        // The shared test shim returns a plain { value }. Menu dismissal
+        // needs the reactive state Nuxt provides in the app.
+        const state = vi.spyOn(nuxtImports, 'useState').mockReturnValue(ref(null));
+        wrapper = mount(SidebarUnifiedItem, {
+            props: { item, active: false, timeDisplay: '' },
+            global: { stubs: {
+                UIcon: true,
+                UButton: { template: '<button><slot /></button>' },
+                UPopover: { props: ['open'], template: '<div><slot /><slot v-if="open" name="content" /></div>' },
+            } },
+        });
+        state.mockRestore();
+        expect(wrapper.find('.or3-action-menu').exists()).toBe(false);
+        await wrapper.get('.sb-item-action-anchor button').trigger('keydown', { key: 'Enter' });
+        const rename = wrapper.get('.or3-action-menu').findAll('button').find(button => button.text() === 'Rename');
+        await rename!.trigger('click');
+        expect(wrapper.emitted('rename')).toEqual([[item]]);
+        expect(wrapper.find('.or3-action-menu').exists()).toBe(false);
+    });
+
+    it('applies registered family preference filters even for an absent preference', async () => {
+        const hooks = createTypedHookEngine(createHookEngine());
+        setHookEngine(hooks);
+        vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const root = await createThreadInDb(db, { title: 'Original' });
+        await createThreadInDb(db, { title: 'Branch', parent_thread_id: root.id });
+        const filter = vi.fn(async () => ({
+            id: 'preference', name: 'expanded', value: 'true', deleted: false, created_at: 1, updated_at: 1, clock: 1,
+        }));
+        hooks.addFilter('db.kv.getByName:filter:output', filter);
+        wrapper = mount(SidebarTimeGroupedList, {
+            props: { type: 'thread', query: '', activeIds: [] },
+            global: { stubs: { SidebarUnifiedItem: true, UButton: true } },
+        });
+        await vi.waitFor(() => expect(wrapper!.findAllComponents(SidebarFamilyItem)).toHaveLength(3));
+        expect(filter).toHaveBeenCalledWith(undefined);
+    });
+
+    it('highlights an active branch without replacing the paginated rows', async () => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const root = await createThreadInDb(db, { title: 'Original' });
+        const branch = await createThreadInDb(db, { title: 'Branch', parent_thread_id: root.id });
+        wrapper = mount(SidebarTimeGroupedList, {
+            props: { type: 'thread', query: '', activeIds: [] },
+            global: { stubs: { SidebarUnifiedItem: true, UButton: true } },
+        });
+        const family = () => wrapper!.getComponent(SidebarFamilyItem);
+        await vi.waitFor(() => expect(family().props('active')).toBe(false));
+        const item = family().props('item');
+        await wrapper.setProps({ activeIds: [branch.id] });
+        await vi.waitFor(() => expect(family().props('active')).toBe(true));
+        expect(family().props('item')).toBe(item);
+        await wrapper.setProps({ activeIds: [] });
+        expect(family().props('active')).toBe(false);
+    });
+
     it('pauses kept-alive activity reads and refreshes when shown again', async () => {
         setHookEngine(createTypedHookEngine(createHookEngine()));
         vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
@@ -207,6 +282,120 @@ describe('mounted sidebar workspace isolation', () => {
         await vi.waitFor(() => expect(view.props('projects')).toHaveLength(100));
         view.vm.$emit('update:sidebar-query', '');
         await vi.waitFor(() => expect(view.props('projects')).toHaveLength(6));
+    });
+
+    it('searches linked titles beyond 500 hits without loading plugin collections on Home', async () => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const id = `sidebar-members-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const base = { status: 'ready', deleted: false, pinned: false, forked: false, created_at: 1, updated_at: 1, clock: 1 };
+        await db.threads.bulkPut(Array.from({ length: 550 }, (_, i) => ({
+            ...base, id: 'chat-' + i, title: 'Wildflowers ' + i, updated_at: i + 1,
+        })));
+        await db.projects.put({ id: 'garden', name: 'Garden', data: [{ kind: 'chat', id: 'chat-0' }],
+            clock: 1, deleted: false, created_at: 1, updated_at: 1 });
+        const Home = defineComponent({ props: ['displayProjects', 'docs', 'items'], emits: ['update:sidebar-query'], template: '<div />' });
+        const reads = vi.fn((row: unknown) => row);
+        db.threads.hook('reading', reads);
+        try {
+            wrapper = shallowMount(SideBar, { global: { stubs: { SidebarSideNavContent: Home,
+                SidebarSideNavContentCollapsed: true, SidebarSideMobileBottomNav: true, SidebarEntityModals: true, UModal: true } } });
+            const view = wrapper.getComponent(Home);
+            view.vm.$emit('update:sidebar-query', 'FLOWER');
+            await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+            expect(view.props('displayProjects')[0].data).toEqual([{ kind: 'chat', id: 'chat-0' }]);
+            expect(view.props('items')).toEqual([]);
+            expect(view.props('docs')).toEqual([]);
+            expect(reads.mock.calls.length).toBeLessThan(10);
+            await db.threads.update('chat-0', { title: 'Cedar' });
+            await vi.waitFor(() => expect(view.props('displayProjects')).toEqual([]));
+            await db.threads.update('chat-0', { title: 'Sunflower' });
+            await vi.waitFor(() => expect(view.props('displayProjects')).toHaveLength(1));
+        } finally { db.threads.hook('reading').unsubscribe(reads); }
+    });
+
+    it.each([false, true])('recovers history without a false first-run state (persistent failure: %s)', async persistent => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+        const id = `sidebar-retry-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        await db.open();
+        await createThreadInDb(db, { title: 'Existing chat' });
+        const read = vi.spyOn(db.threads, 'count');
+        const failure = new DOMException('Temporary read failure', persistent ? 'DatabaseClosedError' : 'AbortError');
+        if (persistent) read.mockRejectedValue(failure);
+        else read.mockRejectedValueOnce(failure);
+        try {
+            wrapper = mount(SidebarTimeGroupedList, { props: { type: 'thread', query: '', activeIds: [] },
+                global: { stubs: {
+                    SidebarUnifiedItem: { template: '<div data-history-row />' },
+                    UButton: { template: '<button><slot /></button>' },
+                } } });
+            if (persistent) {
+                await vi.waitFor(() => expect(wrapper!.text()).toContain('Try again'), { timeout: 4000 });
+                expect(wrapper.text()).not.toContain('Nothing here yet');
+                expect(read).toHaveBeenCalledTimes(4);
+                read.mockRestore();
+                await wrapper.get('button').trigger('click');
+            }
+            await vi.waitFor(() => expect(wrapper!.find('[data-history-row]').exists()).toBe(true));
+            expect(wrapper.text()).not.toContain('Try again');
+            await createThreadInDb(db, { title: 'Created after recovery' });
+            await vi.waitFor(() => expect(wrapper!.findAll('[data-history-row]')).toHaveLength(2));
+        } finally { read.mockRestore(); }
+    });
+
+    it('keeps mixed and chat history visible without a parent key cursor', async () => {
+        const id = `sidebar-phone-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        await db.open();
+        const base = { status: 'ready', deleted: false, pinned: false, forked: false, created_at: 1, updated_at: 1, clock: 1 };
+        await db.threads.bulkPut(Array.from({ length: 6 }, (_, i) => ({ ...base, id: 'chat-' + i })));
+        await db.posts.bulkPut(Array.from({ length: 6 }, (_, i) => ({ ...base, id: 'doc-' + i, title: 'Document ' + i, postType: 'doc', content: '{}' })));
+        const cursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor').mockImplementation(() => { throw new Error('cursor unavailable'); });
+        try {
+            for (const type of ['thread', 'all', 'document'] as const) {
+                const page = await readFamilyPage(db, { type, limit: 50, filter: {} });
+                expect(page.items).toHaveLength(type === 'all' ? 12 : 6);
+            }
+            expect(cursor).not.toHaveBeenCalled();
+            await db.threads.bulkPut(Array.from({ length: 55 }, (_, i) => ({ ...base, id: 'other-' + i })));
+            const page = await readFamilyPage(db, { type: 'thread', limit: 50, filter: {} });
+            expect(page.items).toHaveLength(50);
+            expect(page.hasMore).toBe(true);
+            expect(cursor).toHaveBeenCalled();
+        } finally { cursor.mockRestore(); }
+    });
+
+    it('batches child checks and reads only matching recent document bodies across index pages', async () => {
+        const id = `sidebar-index-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id); await db.open();
+        workspaces.push({ id, name: db.name });
+        const base = { deleted: false, created_at: 1, updated_at: 1, clock: 1 };
+        await db.threads.bulkPut(Array.from({ length: 60 }, (_, i) => ({
+            ...base, id: 'thread-' + i, title: 'Match', status: 'ready', pinned: false, forked: false,
+        })));
+        await db.posts.bulkPut(Array.from({ length: 130 }, (_, i) => ({
+            ...base, id: 'doc-' + i, title: i < 98 ? 'Other' : 'Match',
+            postType: 'doc', content: '{}', updated_at: i < 103 ? 10 : 2, created_at: i,
+        })));
+        const where = vi.spyOn(db.threads, 'where');
+        const reads: string[] = [];
+        const track = (row: { id: string }) => { reads.push(row.id); return row; };
+        db.posts.hook('reading', track);
+        try {
+            const page = await readFamilyPage(db, { type: 'all', limit: 3, filter: { query: 'Match' } });
+            expect(page.items.map(item => item.id)).toEqual(['doc-102', 'doc-101', 'doc-100']);
+            expect(page.hasMore).toBe(true);
+            expect(where.mock.calls.filter(([index]) => String(index) === 'parent_thread_id')).toHaveLength(1);
+            expect(reads).toHaveLength(5);
+        } finally {
+            where.mockRestore();
+            db.posts.hook('reading').unsubscribe(track);
+        }
     });
 
     it('reads project activity without hydrating unrelated workspace chats and documents', async () => {
@@ -352,7 +541,8 @@ describe('mounted sidebar workspace isolation', () => {
             SidebarCreateProjectModal: true, SidebarAddToProjectModal: true,
         } } });
         const child = () => wrapper!.find(view === 'explorer' ? '[role=treeitem] .tree-label' : '[data-shortcut]');
-        await vi.waitFor(() => expect(child().text()).toBe('Saved project file'));
+        // The first mount loads the real tree and takes over a second on a busy runner.
+        await vi.waitFor(() => expect(child().text()).toBe('Saved project file'), { timeout: 5000 });
         await db.projects.update('file-project', { data: [{ kind: 'file', id: 'project-file', name: 'Project alias' }] });
         const expectedName = view === 'explorer' ? 'Saved project file' : 'Project alias';
         await vi.waitFor(() => expect(child().text()).toBe(expectedName));
@@ -382,6 +572,7 @@ describe('mounted sidebar workspace isolation', () => {
             view.vm.$emit('update:sidebar-query', 'Recoverable');
             await vi.waitFor(() => expect(view.props('docs')).toHaveLength(1));
             view.vm.$emit('delete-document', { id: document.id, title: document.title });
+            await nextTick();
             wrapper.getComponent({ name: 'SidebarEntityModals' }).vm.$emit('confirmDelete');
             await vi.waitFor(async () => {
                 const saved = await db.posts.get(document.id);
@@ -505,8 +696,10 @@ describe('mounted sidebar workspace isolation', () => {
             const view = wrapper.getComponent(Content);
             view.vm.$emit('update:sidebar-query', 'Original');
             await vi.waitFor(() => expect(view.props('docs')).toHaveLength(1));
-            const modals = wrapper.getComponent(Modals);
+            expect(wrapper.findComponent(Modals).exists()).toBe(false);
             view.vm.$emit('rename-document', { id: document.id, title: document.title, postType: 'doc' });
+            await vi.waitFor(() => expect(wrapper?.findComponent(Modals).exists()).toBe(true));
+            const modals = wrapper.getComponent(Modals);
             await vi.waitFor(() => expect(modals.props('showRenameModal')).toBe(true));
             modals.vm.$emit('update:renameTitle', 'Renamed in sidebar');
 
@@ -538,4 +731,27 @@ describe('mounted sidebar workspace isolation', () => {
             toastSpy.mockRestore();
         }
     });
+});
+
+it('defers hidden sidebar queries until the drawer opens during hydration', async () => {
+    setHookEngine(createTypedHookEngine(createHookEngine()));
+    const id = `sidebar-hidden-${crypto.randomUUID()}`;
+    const db = setActiveWorkspaceDb(id);
+    await db.open();
+    workspaces.push({ id, name: db.name });
+    await db.projects.put({ id: 'design', name: 'Design', data: [], clock: 1, created_at: 1, updated_at: 1, deleted: false });
+    const visible = ref(false);
+    const read = vi.fn(row => row);
+    db.projects.hook('reading', read);
+    try {
+        wrapper = shallowMount(SideBar, { global: { provide: { 'or3:sidebar-visible': visible },
+            stubs: { SidebarSideNavContent: Content, SidebarSideNavContentCollapsed: true,
+                SidebarSideMobileBottomNav: true, SidebarEntityModals: true, UModal: true } } });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(read).not.toHaveBeenCalled();
+        visible.value = true;
+        await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: 500 });
+    } finally {
+        db.projects.hook('reading').unsubscribe(read);
+    }
 });

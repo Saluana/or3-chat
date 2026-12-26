@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     PORTABLE_BOOTSTRAP_FAILED_EVENT,
     PORTABLE_BOOTSTRAP_READY_EVENT,
     createPortablePlugin,
 } from '@or3/plugin-sdk/portable-runtime';
-import type { PortableClient, PortableHostResult } from '@or3/plugin-sdk/portable';
+import { queuePortableCalls, PORTABLE_CONCURRENCY, type PortableClient, type PortableHostResult } from '@or3/plugin-sdk/portable';
 import type { PortableUiView } from '@or3/plugin-sdk/ui';
 
 /**
@@ -202,14 +202,17 @@ describe('createPortablePlugin', () => {
         const fake = fakeClient();
         createPortablePlugin(
             {
-                manifest,
+                manifest: { ...manifest, trust: 'trusted-host', version: '0.0.1' },
                 setup(context) {
                     expect(context.pluginId).toBe('or3.sample-utility');
+                    expect(context.version).toBe('4.5.6');
+                    expect(() => context.workspace.onChange(() => undefined)).toThrow();
+                    expect(() => context.events.on('settings.changed', () => undefined)).toThrow();
                     expect(context.generation).toBe(3);
                     expect(context.trust).toBe('isolated-client');
                 },
             },
-            { client: fake.client, bootstrap: bootstrap() }
+            { client: fake.client, bootstrap: { ...bootstrap(['workspace.read', 'events.register']), version: '4.5.6' } }
         );
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(fake.events.map((event) => event.name)).toContain(PORTABLE_BOOTSTRAP_READY_EVENT);
@@ -234,4 +237,28 @@ describe('createPortablePlugin', () => {
         expect(fake.events.map((event) => event.name)).toContain(PORTABLE_BOOTSTRAP_FAILED_EVENT);
         expect(fake.events.map((event) => event.name)).not.toContain(PORTABLE_BOOTSTRAP_READY_EVENT);
     });
+});
+
+it('fills a released slot even if the next queued call expired before its timer ran', async () => {
+    vi.useFakeTimers();
+    try {
+        const releases: Array<() => void> = [];
+        const client = queuePortableCalls({
+            ...fakeClient().client,
+            call: <T>() => new Promise<PortableHostResult<T>>(resolve => {
+                releases.push(() => resolve({ ok: true, result: undefined as T }));
+            }),
+        });
+        const running = Array.from({ length: PORTABLE_CONCURRENCY }, () => client.call('busy'));
+        const expired = client.call('late', {}, { deadlineMs: 10 });
+        const next = client.call('next');
+        vi.setSystemTime(Date.now() + 20);
+        releases.shift()!();
+        await expect(expired).resolves.toMatchObject({ code: 'deadline-exceeded' });
+        expect(releases).toHaveLength(PORTABLE_CONCURRENCY);
+        releases.forEach(release => release());
+        await Promise.all([...running, next]);
+    } finally {
+        vi.useRealTimers();
+    }
 });

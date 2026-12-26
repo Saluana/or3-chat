@@ -1,6 +1,8 @@
+import { PORTABLE_FILE_GRANTS } from './portable-files';
 import { parsePortableKeypad, parsePortablePane } from './ui';
 import { parsePortableCaptureQuery } from './portable-media';
-import { notifyPluginListener } from './context-utils';
+import { notifyPluginListener, readonlySet } from './context-utils';
+import { PORTABLE_CONCURRENCY } from './portable';
 import { getStoreMethodGrant } from './portable-store-grants';
 import type {
     PluginJsonValue,
@@ -32,12 +34,13 @@ import {
     type PluginProgressHandle,
     type PluginPaneRef,
     type PluginUiSurface,
+    type PluginChatHomeWidgetDefinition,
     type PluginSecretRef,
     type PluginSecretState,
     type PluginChatRef,
     type PluginChatMessage,
 } from './capabilities';
-import { createHostPluginContext, type HostPluginScope } from './host';
+import { createHostPluginContext, trustedContributionGrant, approvedActionHooks, approvedFilterHooks, type HostPluginScope } from './host';
 
 function isScopeAborted(scope: HostPluginScope): boolean {
     return scope.signal.aborted;
@@ -57,6 +60,56 @@ import {
 } from './secret-schema';
 import { validatePluginChatMessage } from './chat-schema';
 import { validatePluginFileRef } from './file-schema';
+import { validTrustedChatHomeWidget } from './chat-home-widget-manifest';
+
+// The standalone package cannot depend on server modules. trusted-grants.test.ts
+// compares both sets to the complete qualified host registry on every run.
+const commonGrants = [
+    'tools.register.client', 'ui.dashboard.register', 'ui.command-palette.register',
+    'settings.read', 'settings.write', 'storage.read', 'storage.write',
+    'ai.images.generate', 'network.http', 'documents.read', 'documents.write', 'ui.pane.register',
+];
+export const portableGrants: ReadonlySet<string> = readonlySet<string>([
+    ...commonGrants, ...Object.values(PORTABLE_FILE_GRANTS),
+    'media.microphone.record', 'media.captures.metadata.read', 'media.captures.play',
+    'recordings.metadata.read',
+]);
+export const trustedGrants: ReadonlySet<string> = readonlySet<string>([
+    ...commonGrants,
+    'ui.sidebar.register',
+    'ui.toast',
+    'ui.workspace-profile.register',
+    'ai.provider',
+    'ai.models',
+    'tools.use',
+    'jobs.background',
+    'hooks.emit',
+    'chat.read',
+    'chat.message.write',
+    'workspace.connections.read',
+    'workspace.connections.manage',
+    'panes.open',
+    'workspace.read',
+    'hooks.register',
+    'commands.register',
+    'activity.register',
+    'chat.tool.card',
+    'chat.message.renderer',
+    'chat.editor.extension',
+    'tools.model.register',
+    'network.stream',
+    'secrets.read',
+    'secrets.write',
+    'secrets.use',
+    'files.pick',
+    'files.read',
+    'files.write',
+    'files.catalog.read',
+    'files.catalog.write',
+    'files.actions.register',
+    'posts.read',
+    'posts.write',
+]);
 
 export type PluginTestCapability = 'settings' | 'storage' | 'workspace';
 
@@ -65,6 +118,8 @@ export interface PluginTestFile extends PluginFileRef {
 }
 
 export interface PluginTestHostOptions {
+    /** Explicitly exercise synthetic adapters outside the qualified production profile. */
+    readonly simulateUnqualified?: boolean;
     /** Optional owner for the initial fixture state; otherwise first install owns it. */
     readonly pluginId?: string;
     readonly approvedGrants?: readonly PluginGrant[];
@@ -262,7 +317,10 @@ export class PluginTestHost {
             this.#activeContext?.storage.set(key, value) ?? Promise.resolve(pluginError('host-unavailable', 'No plugin is installed')),
     });
 
+    readonly #simulate: boolean;
+
     constructor(options: PluginTestHostOptions = {}) {
+        this.#simulate = options.simulateUnqualified === true;
         this.#approvedGrants = new Set(options.approvedGrants ?? []);
         this.#supportedFeatures = new Set(options.supportedFeatures ?? []);
         this.#workspaceId = options.workspaceId ?? 'local';
@@ -438,6 +496,13 @@ export class PluginTestHost {
                     : 'Plugin activation could not stop the previous generation'
             );
         }
+        if (!this.#simulate) {
+            if (definition.manifest.trust !== 'trusted-host') {
+                return pluginError('unsupported', 'Use createPortableTestHost for portable packages');
+            }
+            const unavailable = definition.manifest.requestedGrants.find(grant => !trustedGrants.has(grant));
+            if (unavailable) return pluginError('unsupported', `Unqualified trusted grant: ${unavailable}`);
+        }
         this.#activeDefinition = definition;
         const generation = ++this.#generation;
         const controller = new AbortController();
@@ -468,17 +533,17 @@ export class PluginTestHost {
         let stagedPaletteCommands: PluginContribution[] = [];
         let committed = false;
         const contributions: PluginContributions = {
-            register: <TDefinition>(contribution: PluginContribution<TDefinition>) => {
+            register: (contribution) => {
                 if (controller.signal.aborted) throw new Error('Plugin activation was aborted');
                 const kind = contribution.kind;
-                const needsPalette =
-                    kind === 'ui.command-palette.post-source' ||
-                    kind === 'ui.command-palette.command';
-                const requiredGrant = kind === 'chat.message.renderer' ? 'chat.message.renderer'
-                    : kind === 'editor.extension' ? 'chat.editor.extension'
-                    : needsPalette ? 'ui.command-palette.register' : 'ui.dashboard.register';
-                if (!approved.has(requiredGrant)) {
-                    throw new Error(`Grant ${requiredGrant} was not approved`);
+                const simulatedCommand = this.#simulate && kind === 'ui.command-palette.command';
+                const grant = simulatedCommand ? 'ui.command-palette.register' : trustedContributionGrant(contribution, (id) => this.#commands.has(id));
+                if (!approved.has(grant)) throw new Error(`Grant ${grant} was not approved`);
+                if (!simulatedCommand && contribution.kind === 'ui.command-palette.command') {
+                    const { id, handler = this.#commands.get(id)!.handler } = contribution.definition;
+                    this.#commandHandlers.set(contribution.id, {
+                        generation, handler: () => handler({ commandId: id, signal: controller.signal }),
+                    });
                 }
                 stagedContributions += 1;
                 if (committed && this.#activeGeneration === generation) {
@@ -512,7 +577,11 @@ export class PluginTestHost {
         };
         const hooks: PluginHooks = {
             emitAction: async () => pluginError('unsupported', 'Hook emission is unavailable'),
-            onAction: () => {
+            onAction: (name: string) => {
+                if (name.startsWith('workspace.files:') && !approved.has('files.catalog.read')) {
+                    throw new Error('Workspace file hook grant was not approved');
+                }
+                if (!approvedActionHooks.has(name)) throw new Error(`Unsupported hook ${name}`);
                 if (!approved.has('hooks.register')) {
                     throw new Error('Grant hooks.register was not approved');
                 }
@@ -521,7 +590,11 @@ export class PluginTestHost {
                     stagedHooks = Math.max(0, stagedHooks - 1);
                 });
             },
-            onFilter: () => {
+            onFilter: (name: string) => {
+                if (name.startsWith('workspace.files:') && !approved.has('files.catalog.write')) {
+                    throw new Error('Workspace file hook grant was not approved');
+                }
+                if (!approvedFilterHooks.has(name)) throw new Error(`Unsupported hook ${name}`);
                 if (!approved.has('hooks.register')) {
                     throw new Error('Grant hooks.register was not approved');
                 }
@@ -917,6 +990,11 @@ export class PluginTestHost {
                 if (!validated.ok) throw new Error(validated.message);
                 return this.#registerUiDefinition(scope, 'pane', validated.value, handle);
             },
+            registerChatHomeWidget: (definition: PluginChatHomeWidgetDefinition) => {
+                guard('ui.pane.register');
+                if (!validTrustedChatHomeWidget(definition)) throw new Error('Invalid chat home widget definition');
+                return this.#registerUiDefinition(scope, 'chat-home-widget', definition, handle);
+            },
             registerCard: (definition: { id: string; title: string; order?: number }) => {
                 guard('ui.card.register');
                 return this.#registerUiDefinition(scope, 'card', definition, handle);
@@ -1087,6 +1165,7 @@ export class PluginTestHost {
                 const denied = this.#resultGuard<readonly PluginFileRef[]>(scope, 'files.pick');
                 if (denied) return denied;
                 if (options.signal?.aborted) return pluginError('aborted', 'File selection was cancelled');
+                if (!this.#simulate) return pluginError('unsupported', 'File selection is unavailable');
                 const selected = [...filesStore.values()].filter((file) =>
                     !options.accept?.length || options.accept.some((accept) => file.mimeType === accept || accept === '*/*')
                 );
@@ -1491,6 +1570,8 @@ export interface PortableTestCall {
 export type PortableTestResponse = unknown | ((params: Readonly<Record<string, unknown>>) => unknown);
 
 export interface PortableTestHostOptions {
+    /** Version supplied by the simulated host, independent of the worker definition. */
+    readonly version?: string;
     /** Workspace-visible capture metadata to return from the mediated media API. */
     readonly captures?: readonly import('./portable-media').PortableAudioCaptureMetadata[];
     readonly approvedGrants?: readonly PluginGrant[];
@@ -1513,6 +1594,8 @@ export interface PortableTestHostOptions {
 export interface PortableTestHost {
     readonly client: PortableClient;
     readonly bootstrap: {
+        readonly version: string;
+        readonly trust: 'isolated-client';
         readonly pluginId: string;
         readonly workspaceId: string;
         readonly abiVersion: number;
@@ -1967,6 +2050,7 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
  * with canned capability answers and captured renders — no browser, no worker.
  */
 export function createPortableTestHost(options: PortableTestHostOptions = {}): PortableTestHost {
+    const grants = (options.approvedGrants ?? []).filter(grant => portableGrants.has(grant));
     const calls: PortableTestCall[] = [];
     const renders: PortableUiView[] = [];
     const contributions: { slot: string; id: string; view: PortableUiView }[] = [];
@@ -2012,6 +2096,9 @@ export function createPortableTestHost(options: PortableTestHostOptions = {}): P
             renders.push(view);
         },
         contribute(slot, id, view) {
+            if (!grants.includes('ui.dashboard.register') || (slot as string) !== 'dashboard') {
+                throw new Error('Dashboard contributions require ui.dashboard.register');
+            }
             assertValidPortableTestView(view, 'contribute');
             contributions.push({ slot, id, view });
         },
@@ -2051,8 +2138,10 @@ export function createPortableTestHost(options: PortableTestHostOptions = {}): P
             // Grant enforcement mirrors production dispatch (see
             // `SDK_LOGIC_RPC_METHODS` in the host broker): an unapproved
             // settings/storage call is refused before any handler runs.
-            const requiredGrant = getStoreMethodGrant(method);
-            if (requiredGrant && !(options.approvedGrants ?? []).includes(requiredGrant)) {
+            const requiredGrant = getStoreMethodGrant(method)
+                ?? (method === 'ai.images.generate' ? 'ai.images.generate'
+                    : ['ai.models', 'ai.complete', 'connections.dispatch'].includes(method) ? 'network.http' : undefined);
+            if (requiredGrant && !grants.includes(requiredGrant)) {
                 return {
                     ok: false,
                     code: 'grant-denied',
@@ -2269,7 +2358,7 @@ export function createPortableTestHost(options: PortableTestHostOptions = {}): P
                 }
             }
             if (method === 'media.listCaptures') {
-                if (!options.approvedGrants?.includes('media.captures.metadata.read')) {
+                if (!grants.includes('media.captures.metadata.read')) {
                     return { ok: false, code: 'grant-denied', message: 'Capture metadata access was not approved.' };
                 }
                 try {
@@ -2310,14 +2399,29 @@ export function createPortableTestHost(options: PortableTestHostOptions = {}): P
         },
     };
 
+    let inFlight = 0;
+    const dispatch = client.call;
+    client.call = async <T>(method: string, params?: Readonly<Record<string, unknown>>, callOptions?: import('./portable').PortableCallOptions) => {
+        if (inFlight >= PORTABLE_CONCURRENCY) {
+            return { ok: false as const, code: 'backpressure', message: 'Too many concurrent calls' };
+        }
+        inFlight++;
+        try {
+            return await dispatch<T>(method, params, callOptions);
+        } finally {
+            inFlight--;
+        }
+    };
     return {
         client,
         bootstrap: {
             pluginId,
+            version: options.version ?? '1.0.0',
+            trust: 'isolated-client',
             workspaceId: 'test-workspace',
             abiVersion: 1,
             features: options.supportedFeatures ?? ['or3-portable-client-v1'],
-            grants: options.approvedGrants ?? [],
+            grants,
             session: { sessionId: 'test-session', sourceId: 'test-source', generation },
         },
         calls,
@@ -2325,6 +2429,7 @@ export function createPortableTestHost(options: PortableTestHostOptions = {}): P
         contributions,
         events,
         emitHostEvent(name, payload = {}) {
+            if (name !== 'settings.changed') throw new Error('Unsupported portable host event');
             for (const listener of eventListeners) listener(cloneTestValue({ name, payload }));
         },
         settings,

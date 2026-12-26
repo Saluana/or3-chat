@@ -1,9 +1,12 @@
 import Stripe from 'stripe';
+import { closeBillingLocked } from './account-closure';
+import { isAccountClosed } from '../../../../server/utils/account-deletion/registry';
 import { createHash, randomUUID } from 'node:crypto';
 import { BillingAccountMissingError, BillingBusyError, BillingCommandError, BillingStore, type BillingAccount, type BillingOffer, type OfferCommand, type SupportCommand } from './store';
-import type { BillingSettings } from '../types';
+import type { BillingInterval, BillingSettings } from '../types';
 import { automaticTrialsEnabled, type BillingConfig } from './config';
 import { evaluateAccess } from './entitlement';
+import { supportExpiryError } from '../../../../shared/admin/support-expiry';
 import { isPaused } from '../../../../server/admin/pauses';
 
 export { BillingCommandError };
@@ -16,24 +19,26 @@ function requireReason(reason: unknown): string {
 }
 
 const MAX_BYTES = 1_000_000_000_000_000;
-const YEAR_MS = 366 * 86_400_000;
 function validateSupportCommand(command: SupportCommand, now: number) {
     const invalid = (message: string) => new BillingCommandError(400, 'invalid_command', message);
-    const future = (value: unknown, max = YEAR_MS) => Number.isSafeInteger(value) && (value as number) > now && (value as number) <= now + max;
+    const requireFuture = (time: number) => {
+        const error = supportExpiryError(command.kind, time, now);
+        if (error) throw invalid(error);
+    };
     switch (command.kind) {
         case 'grant':
-            if (!future(command.expiresAt)) throw invalid('Choose an expiry within the next year.');
+            requireFuture(command.expiresAt);
             if (!Number.isSafeInteger(command.storageBytes) || command.storageBytes < 1 || command.storageBytes > MAX_BYTES) throw invalid('Choose an explicit storage allowance.');
             return;
         case 'extend_trial':
-            if (!future(command.expiresAt, 90 * 86_400_000)) throw invalid('Choose a trial end within the next 90 days.');
+            requireFuture(command.expiresAt);
             return;
         case 'storage_bonus':
             if (!Number.isSafeInteger(command.bytes) || command.bytes < 0 || command.bytes > MAX_BYTES) throw invalid('Enter a non-negative number of bytes.');
-            if (command.expiresAt !== null && !future(command.expiresAt)) throw invalid('Choose a future expiry or no expiry.');
+            if (command.expiresAt !== null) requireFuture(command.expiresAt);
             return;
         case 'pause_account': case 'pause_uploads': case 'pause_jobs':
-            if (command.expiresAt !== null && !future(command.expiresAt)) throw invalid('Choose a future expiry or no expiry.');
+            if (command.expiresAt !== null) requireFuture(command.expiresAt);
             return;
         case 'revoke_grant': case 'resume_account': case 'resume_uploads': case 'resume_jobs':
             return;
@@ -45,7 +50,7 @@ function validateSupportCommand(command: SupportCommand, now: number) {
 /** Support-safe account fields. No lease tokens, checkout attempts or payment payloads. */
 function accountView(account: BillingAccount) {
     return {
-        customerId: account.customer_id, subscriptionId: account.subscription_id, subscriptionStatus: account.subscription_status,
+        customerId: account.customer_id, subscriptionId: account.subscription_id, subscriptionStatus: account.subscription_status, subscriptionInterval: account.matched_interval,
         paidUntil: account.paid_until, renewalGraceUntil: account.renewal_grace_until, cancelAtPeriodEnd: Boolean(account.cancel_at_period_end),
         trialEndsAt: account.trial_ends_at, reviewRequired: Boolean(account.review_required),
         lastReconciledAt: account.last_reconciled_at || null, lastReconcileOutcome: account.last_reconcile_outcome,
@@ -56,10 +61,21 @@ function id(value: string | { id: string } | null | undefined): string | null {
     return typeof value === 'string' ? value : value?.id ?? null;
 }
 
+type PriceTerms = { priceId: string; amountCents: number; interval: BillingInterval; currency: 'usd' };
+
+function selectPrice(offer: BillingOffer, interval: unknown): PriceTerms {
+    if (interval === 'year') return offer;
+    if (interval !== 'month' || !offer.monthlyPriceId || !offer.monthlyAmountCents) {
+        throw new BillingCommandError(400, 'invalid_interval', 'Monthly billing is unavailable for this offer.');
+    }
+    return { priceId: offer.monthlyPriceId, amountCents: offer.monthlyAmountCents, interval, currency: 'usd' };
+}
+
 export class BillingService {
     constructor(readonly store: BillingStore, readonly stripe: Stripe, readonly config: BillingConfig, private usedBytes?: (userId: string) => number) {
-        this.store.ensureOffer(config.priceId);
-        if (this.store.currentOffer()?.priceId !== config.priceId) {
+        this.store.ensureOffer(config.priceId, config.monthlyPriceId);
+        const current = this.store.currentOffer()!;
+        if (current.priceId !== config.priceId || (current.monthlyPriceId ?? undefined) !== config.monthlyPriceId) {
             console.warn('[hosted-billing] OR3_BILLING_STRIPE_PRICE_ID is a bootstrap value and differs from the saved current offer. Manage offers in the admin panel.');
         }
     }
@@ -90,14 +106,30 @@ export class BillingService {
         };
     }
 
-    async validatePrice(offer: Pick<BillingOffer, 'priceId' | 'amountCents' | 'currency' | 'interval'> = this.store.currentOffer()!) {
+    async validatePrice(offer: PriceTerms & { monthlyPriceId?: string | null; monthlyAmountCents?: number | null } = this.store.currentOffer()!) {
+        const annual = await this.validateSinglePrice(offer);
+        if (offer.monthlyPriceId != null || offer.monthlyAmountCents != null) {
+            const { monthlyPriceId, monthlyAmountCents } = offer;
+            if (!monthlyPriceId || !/^price_[A-Za-z0-9_]{1,190}$/.test(monthlyPriceId) || monthlyPriceId === offer.priceId ||
+                !monthlyAmountCents || !Number.isSafeInteger(monthlyAmountCents) || monthlyAmountCents < 1 || monthlyAmountCents > 100_000_000) {
+                throw new BillingCommandError(400, 'invalid_price', 'Enter a distinct monthly price ID and amount.');
+            }
+            const monthly = await this.validateSinglePrice({ priceId: monthlyPriceId, amountCents: monthlyAmountCents, currency: 'usd', interval: 'month' });
+            if (!id(annual.product) || id(annual.product) !== id(monthly.product)) {
+                throw new BillingCommandError(400, 'invalid_price', 'Use two prices from the same Stripe product.');
+            }
+        }
+    }
+
+    private async validateSinglePrice(offer: PriceTerms) {
         const price = await this.stripe.prices.retrieve(offer.priceId);
         if (!price.active || price.currency !== offer.currency || price.unit_amount !== offer.amountCents ||
             price.type !== 'recurring' || price.recurring?.interval !== offer.interval ||
             price.recurring.interval_count !== 1 || price.recurring.usage_type !== 'licensed' || price.billing_scheme !== 'per_unit' ||
             price.transform_quantity != null) {
-            throw new BillingCommandError(400, 'invalid_price', `The Stripe price must match the active fixed USD $${offer.amountCents / 100}/year offer.`);
+            throw new BillingCommandError(400, 'invalid_price', `The Stripe price must match the active fixed USD $${offer.amountCents / 100}/${offer.interval} offer.`);
         }
+        return price;
     }
 
     /** Explicitly accept a new checkout offer; existing subscribers and trials stay in their cohorts. */
@@ -172,7 +204,7 @@ export class BillingService {
         }
         if (subscription.items.has_more || subscription.items.data.length !== 1) return review('ambiguous_offer');
         const item = subscription.items.data[0]!;
-        const offer = offers.find(offer => offer.priceId === item.price.id);
+        const offer = offers.find(offer => offer.priceId === item.price.id || offer.monthlyPriceId === item.price.id);
         if (!offer) return review('unknown_offer');
         let invoice = subscription.latest_invoice;
         if (typeof invoice === 'string') invoice = await this.stripe.invoices.retrieve(invoice);
@@ -188,7 +220,7 @@ export class BillingService {
                 const parent = line.parent?.subscription_item_details;
                 return parent?.subscription === subscription.id && parent.subscription_item === item.id &&
                     parent.proration === false && line.quantity === 1 && line.currency === offer.currency &&
-                    line.pricing?.price_details?.price === offer.priceId &&
+                    line.pricing?.price_details?.price === item.price.id &&
                     Number.isSafeInteger(line.period.start) && Number.isSafeInteger(line.period.end) &&
                     line.period.end > line.period.start &&
                     line.period.start === item.current_period_start && line.period.end === item.current_period_end;
@@ -206,6 +238,7 @@ export class BillingService {
             renewal_grace_until: renewing ? Math.min(currentEnd, previousEnd + 24 * 3600_000) : 0,
             subscription_id: subscription.id,
             matched_offer_id: offer.id,
+            matched_interval: item.price.id === offer.monthlyPriceId ? 'month' : 'year',
             subscription_status: subscription.status,
             paid_until: paid ? currentEnd : Math.min(previousEnd, currentEnd),
             cancel_at_period_end: subscription.cancel_at_period_end || subscription.cancel_at !== null ? 1 : 0,
@@ -218,18 +251,47 @@ export class BillingService {
         return this.status(userId);
     }
 
-    async checkout(userId: string): Promise<string> {
-        return this.store.exclusive(userId, async token => {
+    private requireOpen(userId: string) {
+        if (isAccountClosed(userId)) throw new BillingCommandError(409, 'account_closed', 'Account closure is in progress.');
+    }
+
+    private async closeLocked(userId: string, token: string) {
+        const check = () => {
+            if (!isAccountClosed(userId)) throw new BillingBusyError();
+        };
+        try {
+            await closeBillingLocked(this.store, this.stripe, /^(?:sk|rk)_live_/.test(this.config.secretKey), userId, token, check);
+        } catch {
+            this.store.recordReconcile(userId, token, 'failed');
+            throw new Error('Account billing closure requires verification.');
+        }
+    }
+
+    async closeAccount(userId: string) {
+        if (!isAccountClosed(userId)) throw new BillingBusyError();
+        if (!this.store.findAccount(userId)) return;
+        await this.store.exclusive(userId, token => this.closeLocked(userId, token), { existingOnly: true });
+    }
+
+    async checkout(userId: string, interval: BillingInterval = 'year', expectedOfferId?: string): Promise<string> {
+        this.requireOpen(userId);
+        const url = await this.store.exclusive(userId, async token => {
+            this.requireOpen(userId);
             // An operator purchase pause stops creating or handing out Checkout sessions.
             // Sessions already opened can still complete at Stripe; their webhooks are processed normally.
             if (await isPaused('purchases')) throw new BillingCommandError(503, 'service_paused', 'New purchases are paused. Existing subscriptions and billing management are unaffected.');
             if (this.store.account(userId).review_required) throw new Error('Billing requires operator review.');
+            const managed = Boolean(this.config.managedPayments);
+            const current = this.store.currentOffer()!;
+            if (expectedOfferId && expectedOfferId !== current.id) throw new BillingCommandError(409, 'offer_changed', 'Refresh the offer before subscribing.');
+            selectPrice(current, interval);
             let account = this.store.account(userId);
             let offer = account.checkout_attempt && account.checkout_offer_id
                 ? this.store.offers().items.find(offer => offer.id === account.checkout_offer_id)!
                 : this.store.currentOffer()!;
             if (!account.customer_id) {
                 await this.validatePrice(offer);
+                this.requireOpen(userId);
                 const customer = await this.stripe.customers.create({}, {
                     idempotencyKey: `or3-customer-${createHash('sha256').update(userId).digest('hex')}`,
                 });
@@ -245,8 +307,10 @@ export class BillingService {
                 // The create response was lost, so Stripe may already hold a session under this
                 // key. Recover its ID, then retrieve current state rather than redirecting to
                 // the cached creation response, which may now describe an expired session.
-                try { await this.createCheckoutSession(userId, token, account.customer_id!, offer, account.checkout_attempt); }
-                catch (error) {
+                try {
+                    await this.createCheckoutSession(userId, token, account.customer_id!, selectPrice(offer, account.checkout_interval),
+                        account.checkout_attempt, Boolean(account.checkout_managed));
+                } catch (error) {
                     // A refused request (for example an archived price) created no session under this key.
                     // Transient and idempotency failures keep the attempt for the next retry.
                     if (!(error instanceof Stripe.errors.StripeInvalidRequestError)) throw error;
@@ -258,10 +322,14 @@ export class BillingService {
             if (account.checkout_session_id) {
                 const previous = await this.stripe.checkout.sessions.retrieve(account.checkout_session_id);
                 if (previous.status === 'open') {
-                    if (!previous.url) throw new Error('Stripe did not return a Checkout URL.');
-                    return previous.url;
-                }
-                if (previous.status === 'complete') {
+                    const sameChoice = account.checkout_interval === interval && Boolean(account.checkout_managed) === managed &&
+                        (!expectedOfferId || account.checkout_offer_id === expectedOfferId);
+                    if (sameChoice) return this.checkoutUrl(previous, managed, expectedOfferId);
+                    // Never leave two payable sessions open. If payment races expiration,
+                    // Stripe rejects the expiration and the next request reconciles first.
+                    const expired = await this.stripe.checkout.sessions.expire(previous.id);
+                    if (expired.status !== 'expired') throw new BillingBusyError();
+                } else if (previous.status === 'complete') {
                     // Stripe can complete Checkout after the earlier subscription snapshot.
                     // Only a terminal subscription belonging to THIS session permits a retry.
                     const subscriptionId = id(previous.subscription);
@@ -275,25 +343,41 @@ export class BillingService {
                 account = this.store.account(userId);
                 offer = this.store.currentOffer()!;
             }
+            const price = selectPrice(offer, interval);
             await this.validatePrice(offer);
             // No await between choosing the current revision and persisting the attempt.
-            if (offer.id !== this.store.currentOffer()!.id) throw new BillingCommandError(409, 'offer_changed', 'The offer changed. Try again.');
+            if ((expectedOfferId && expectedOfferId !== offer.id) || offer.id !== this.store.currentOffer()!.id) throw new BillingCommandError(409, 'offer_changed', 'The offer changed. Try again.');
             const attempt = randomUUID();
-            this.store.update(userId, token, { checkout_attempt: attempt, checkout_offer_id: offer.id });
-            const session = await this.createCheckoutSession(userId, token, account.customer_id!, offer, attempt);
-            if (!session.url) throw new Error('Stripe did not return a Checkout URL.');
-            return session.url;
+            this.store.update(userId, token, { checkout_attempt: attempt, checkout_offer_id: offer.id,
+                checkout_interval: interval, checkout_managed: Number(managed) });
+            const session = await this.createCheckoutSession(userId, token, account.customer_id!, price, attempt, managed);
+            return this.checkoutUrl(session, managed, expectedOfferId);
         });
+        this.requireOpen(userId);
+        return url;
+    }
+
+    private checkoutUrl(session: Stripe.Checkout.Session, managed: boolean, expectedOfferId?: string) {
+        // The operator can replace the offer while Stripe retrieves or creates the session.
+        if (expectedOfferId && expectedOfferId !== this.store.currentOffer()!.id) {
+            throw new BillingCommandError(409, 'offer_changed', 'Refresh the offer before subscribing.');
+        }
+        if (managed && !session.managed_payments?.enabled) throw new Error('Stripe did not confirm Managed Payments.');
+        if (!session.url) throw new Error('Stripe did not return a Checkout URL.');
+        return session.url;
     }
 
     /** Creates, or with a reused attempt key replays, one Checkout session and records it. */
-    private async createCheckoutSession(userId: string, token: string, customer: string, offer: BillingOffer, attempt: string): Promise<Stripe.Checkout.Session> {
+    private async createCheckoutSession(userId: string, token: string, customer: string, offer: PriceTerms, attempt: string, managed: boolean): Promise<Stripe.Checkout.Session> {
+        this.requireOpen(userId);
+        this.store.assertLease(userId, token);
         const session = await this.stripe.checkout.sessions.create({
             mode: 'subscription', customer,
+            ...(managed ? { managed_payments: { enabled: true } } : {}),
             line_items: [{ price: offer.priceId, quantity: 1 }],
             success_url: `${this.config.baseUrl}/billing?checkout=success`,
             cancel_url: `${this.config.baseUrl}/billing`,
-            // The free trial lives in OR3. Choosing Subscribe charges the annual price now.
+            // The free trial lives in OR3. Choosing Subscribe charges the selected price now.
             integration_identifier: `or3_hosted_${createHash('sha256').update(attempt).digest('hex').slice(0, 8).replace(/[0-9]/g, c => String.fromCharCode(97 + Number(c)))}`,
         }, { idempotencyKey: `or3-checkout-${attempt}` });
         this.store.update(userId, token, { checkout_session_id: session.id });
@@ -301,9 +385,11 @@ export class BillingService {
     }
 
     async portal(userId: string): Promise<string> {
+        this.requireOpen(userId);
         const customer = this.store.account(userId).customer_id;
         if (!customer) throw new Error('No billing customer exists yet.');
         const session = await this.stripe.billingPortal.sessions.create({ customer, return_url: `${this.config.baseUrl}/billing` });
+        this.requireOpen(userId);
         return session.url;
     }
 
@@ -457,7 +543,10 @@ export class BillingService {
             await this.store.exclusive(account.user_id, async token => {
                 if (this.store.processed(event.id)) return;
                 if (review) this.store.openReview(account.user_id, token, review.kind, review.source);
-                await this.reconcileLocked(account.user_id, token);
+                // A portal opened before the fence can still change renewal.
+                // Enforce closure from current Stripe facts even after account cleanup.
+                if (isAccountClosed(account.user_id)) await this.closeLocked(account.user_id, token);
+                else await this.reconcileLocked(account.user_id, token);
                 this.store.markProcessed(event.id);
                 this.store.recordOutcome({ id: event.id, kind: event.type, userId: account.user_id, result: 'succeeded', code: null });
             });

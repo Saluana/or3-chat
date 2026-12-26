@@ -1,5 +1,5 @@
 {
-  "sha256": "a689fd8d2ffc2c6c282e9449d21c1d35f1d83f42127cedab6953cdcd3fabc5cb",
+  "sha256": "80db4c38ad9789de66f5828ef517b734696966fa360286131c4977fed7622276",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -11,55 +11,58 @@
       "hasInstallScript": true,
       "license": "GPL-3.0",
       "dependencies": {
-        "@cfworker/json-schema": "4.1.6",
-        "@noble/hashes": "^2.4.0",
-        "@nuxt/ui": "4.13.0",
-        "@openrouter/sdk": "^1.5.126",
+        "@aws-sdk/client-s3": "^3.1194.0",
+        "@cfworker/json-schema": "4.1.9",
+        "@noble/hashes": "^2.5.1",
+        "@nuxt/ui": "4.13.3",
+        "@openrouter/sdk": "^1.5.266",
         "@or3/plugin-sdk": "file:./packages/plugin-sdk",
         "@or3/secrets": "0.1.3",
         "@orama/orama": "^3.1.16",
-        "@shikijs/langs": "4.6.0",
-        "@tanstack/vue-virtual": "3.13.52",
-        "@tiptap/core": "3.35.0",
-        "@tiptap/extension-image": "3.35.0",
-        "@tiptap/extension-list": "3.35.0",
-        "@tiptap/extension-mention": "3.35.0",
-        "@tiptap/extension-table": "3.35.0",
-        "@tiptap/extensions": "3.35.0",
-        "@tiptap/pm": "3.35.0",
-        "@tiptap/starter-kit": "3.35.0",
-        "@tiptap/suggestion": "3.35.0",
-        "@tiptap/vue-3": "3.35.0",
-        "@vueuse/core": "14.4.0",
+        "@shikijs/langs": "4.7.0",
+        "@tanstack/vue-virtual": "3.14.4",
+        "@tiptap/core": "3.35.3",
+        "@tiptap/extension-image": "3.35.3",
+        "@tiptap/extension-list": "3.35.3",
+        "@tiptap/extension-mention": "3.35.3",
+        "@tiptap/extension-table": "3.35.3",
+        "@tiptap/extensions": "3.35.3",
+        "@tiptap/pm": "3.35.3",
+        "@tiptap/starter-kit": "3.35.3",
+        "@tiptap/suggestion": "3.35.3",
+        "@tiptap/vue-3": "3.35.3",
+        "@vueuse/core": "15.1.0",
         "ajv": "^8.20.0",
         "bcryptjs": "^3.0.3",
-        "cross-spawn": "^7.0.6",
+        "cross-spawn": "^8.0.0",
         "dexie": "~4.4.7",
         "dexie-export-import": "^4.4.2",
-        "es-module-lexer": "3.0.5",
-        "exsolve": "^1.2.0",
-        "fflate": "^0.8.3",
+        "es-module-lexer": "3.0.6",
+        "exsolve": "^1.3.1",
+        "fflate": "^0.8.4",
         "h3": "1.15.11",
+        "image-meta": "^0.3.1",
         "jsonwebtoken": "^9.0.3",
         "katex": "^0.19.1",
-        "lru-cache": "^11.5.2",
-        "mammoth": "^1.13.0",
-        "nuxt": "4.6.4",
-        "or3-provider-clerk": "0.0.12",
-        "or3-provider-s3": "0.0.17",
-        "or3-provider-sqlite": "0.0.34",
-        "or3-scroll": "0.1.6",
+        "lru-cache": "^11.6.4",
+        "mammoth": "^1.13.1",
+        "nuxt": "4.7.1",
+        "or3-provider-clerk": "0.0.16",
+        "or3-provider-s3": "0.0.21",
+        "or3-provider-sqlite": "0.0.39",
+        "or3-scroll": "0.1.9",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
-        "reka-ui": "2.11.0",
+        "reka-ui": "2.12.0",
+        "saxes": "6.0.0",
         "semver": "^7.8.6",
         "spark-md5": "^3.0.2",
         "streamdown-vue": "2.0.0",
         "streamsaver": "^2.0.6",
-        "tailwind-merge": "^3.7.0",
+        "tailwind-merge": "^3.7.3",
         "tiptap-markdown": "^0.9.0",
-        "vue": "3.5.46",
-        "vue-router": "^5.5.1",
+        "vue": "3.5.48",
+        "vue-router": "^5.7.6",
         "zod": "^4.6.7"
       },
       "bin": {
@@ -69,53 +72,57 @@
       "devDependencies": {
         "@iconify-json/carbon": "^1.2.30",
         "@iconify-json/heroicons": "^1.2.3",
-        "@iconify-json/lucide": "^1.2.157",
-        "@iconify-json/material-symbols": "^1.2.101",
+        "@iconify-json/hugeicons": "^1.2.37",
+        "@iconify-json/lucide": "^1.2.168",
+        "@iconify-json/material-symbols": "^1.2.103",
         "@iconify-json/pixel": "^1.2.2",
         "@iconify-json/pixelarticons": "^1.2.10",
-        "@iconify-json/simple-icons": "^1.2.103",
-        "@iconify-json/solar": "^1.2.16",
-        "@iconify-json/tabler": "^1.2.46",
-        "@nuxt/kit": "4.6.4",
-        "@playwright/test": "^1.65.1",
+        "@iconify-json/simple-icons": "^1.2.107",
+        "@iconify-json/solar": "^1.2.18",
+        "@iconify-json/tabler": "^1.2.53",
+        "@nuxt/kit": "4.7.1",
+        "@playwright/test": "^1.66.1",
         "@tailwindcss/typography": "^0.5.20",
         "@types/better-sqlite3": "^9.6.0",
-        "@types/cross-spawn": "^6.0.6",
         "@types/jsonwebtoken": "^9.0.10",
-        "@types/node": "^24.19.2",
-        "@types/react": "^19.3.0",
+        "@types/node": "^24.19.5",
+        "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
         "@types/semver": "^7.8.0",
         "@types/spark-md5": "^3.0.5",
         "@types/streamsaver": "^2.0.5",
-        "@typescript-eslint/eslint-plugin": "^8.73.0",
-        "@typescript-eslint/parser": "^8.73.0",
-        "@vite-pwa/nuxt": "^1.1.1",
-        "@vitejs/plugin-vue": "6.0.11",
-        "@vitest/coverage-v8": "5.1.1",
+        "@typescript-eslint/eslint-plugin": "^8.76.0",
+        "@typescript-eslint/parser": "^8.76.0",
+        "@vite-pwa/nuxt": "^2.0.5",
+        "@vite-pwa/workbox-build": "^8.0.15",
+        "@vitejs/plugin-vue": "6.1.2",
+        "@vitest/coverage-v8": "5.1.2",
         "@vue/test-utils": "^2.6.0",
         "better-sqlite3": "^13.2.0",
-        "bun-types": "1.3.14",
-        "eslint": "^10.15.0",
-        "fake-indexeddb": "^6.2.8",
-        "jsdom": "^31.0.1",
+        "bun-types": "1.5.0",
+        "eslint": "^10.17.0",
+        "fake-indexeddb": "^6.2.9",
+        "jsdom": "^31.3.0",
         "patch-package": "8.0.1",
+        "postcss": "8.5.35",
+        "postcss-selector-parser": "7.2.1",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
-        "rolldown": "1.2.19",
-        "rolldown-minifier": "npm:rolldown@1.3.3",
+        "rolldown": "1.5.1",
+        "rolldown-minifier": "npm:rolldown@1.5.1",
         "svgo": "4.1.0",
         "tailwindcss": "4.3.5",
         "terser": "5.51.4",
-        "tsx": "^4.23.15",
-        "typescript": "^5.9.3",
-        "vite": "8.3.8",
+        "tsc7": "npm:typescript@7.1.2",
+        "tsx": "^4.23.16",
+        "typescript": "6.0.3",
+        "vite": "8.4.4",
         "vite-bundle-visualizer": "^1.2.1",
-        "vitest": "5.1.1",
-        "vue-tsc": "3.3.14"
+        "vitest": "5.1.2",
+        "vue-tsc": "3.4.4"
       },
       "engines": {
-        "node": "^24.22.1"
+        "node": "^24.24.0"
       }
     },
     "node_modules/better-sqlite3": {
@@ -132,6 +139,12 @@
         "node": ">=22"
       }
     },
+    "node_modules/js-cookie": {
+      "version": "3.0.8",
+      "resolved": "https://registry.npmjs.org/js-cookie/-/js-cookie-3.0.8.tgz",
+      "integrity": "sha512-yeJd4aNAdYZQjaon2bpD/Gb0B/omw7HQOsynXXcOiWVCacbBcPlgn8S/d1X6blFSaHao7ozqtW7NZW19xpCtIw==",
+      "license": "MIT"
+    },
     "node_modules/node-addon-api": {
       "version": "8.9.2",
       "resolved": "https://registry.npmjs.org/node-addon-api/-/node-addon-api-8.9.2.tgz",
@@ -141,30 +154,20 @@
       "engines": {
         "node": "^18 || ^20 || >= 21"
       }
-    },
-    "node_modules/react": {
-      "version": "19.3.1",
-      "resolved": "https://registry.npmjs.org/react/-/react-19.3.1.tgz",
-      "integrity": "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==",
-      "license": "MIT",
-      "peer": true,
-      "engines": {
-        "node": ">=0.10.0"
-      }
     }
   },
   "insertAfter": {
-    "node_modules/@apideck/better-ajv-errors": {
+    "node_modules/@antfu/install-pkg": {
       "node_modules/@aws-sdk/checksums": {
-        "version": "3.1002.5",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/checksums/-/checksums-3.1002.5.tgz",
-        "integrity": "sha512-OHlfkNzDFjYnwNPABhwAkDTUi0HPjfsKUHJDR0bSMORpCXNzRpInPCNCIT08xKDhjaPlcLJ+2Av+Sk7hHnuC8A==",
+        "version": "3.1003.0",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/checksums/-/checksums-3.1003.0.tgz",
+        "integrity": "sha512-W8qHobioYECJiH7Z6VvkFhkvpFKvN0Uup4MMYvSdWypZvHyd2bmeRwjpI/UWPHOUbYgU6RzoW39pr5YTkloj5Q==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -172,21 +175,21 @@
         }
       },
       "node_modules/@aws-sdk/client-s3": {
-        "version": "3.1174.0",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/client-s3/-/client-s3-3.1174.0.tgz",
-        "integrity": "sha512-1kFTURtzU9v4UBD89B6dnQfFa/z4oJ5HTkL7JQdn7ynuRmu7gk80KE9bjtV4h6Yx6GkEUrJJIRNtefdWTjl5KQ==",
+        "version": "3.1194.0",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/client-s3/-/client-s3-3.1194.0.tgz",
+        "integrity": "sha512-scABXLy7luUoFY8c7hDxul38lhfheavePbECFINiLfPQENA22aThyR8dAE5KL6P+p6XrlsO1Tu4uWRCuWsgY/Q==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/checksums": "^3.1002.5",
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/credential-provider-node": "^3.972.97",
-          "@aws-sdk/middleware-sdk-s3": "^3.972.90",
-          "@aws-sdk/signature-v4-multi-region": "^3.996.52",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
+          "@aws-sdk/checksums": "^3.1003.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/credential-provider-node": "^3.973.2",
+          "@aws-sdk/middleware-sdk-s3": "^3.972.98",
+          "@aws-sdk/signature-v4-multi-region": "^3.996.53",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
           "@smithy/fetch-http-handler": "^5.8.1",
           "@smithy/node-http-handler": "^4.14.2",
-          "@smithy/types": "^4.20.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -194,17 +197,17 @@
         }
       },
       "node_modules/@aws-sdk/core": {
-        "version": "3.981.0",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/core/-/core-3.981.0.tgz",
-        "integrity": "sha512-Mnu7gaDrC5UCdyH8uLxLfB2eWbjE/HbjKX1U1J2VQxG3TTATUDObW2wU3I8iH3e9YH5NN2CY6w1mlAIe2XJ3jg==",
+        "version": "3.982.2",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/core/-/core-3.982.2.tgz",
+        "integrity": "sha512-HfR8wRRXRAXC1/baKX3oLhTd9oky9ZRaDLSRFx8wufNH0eiOgLBbiaaJ6cInbNePQ5Udl4dlP8KqX7f4wScFQg==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/types": "^3.975.1",
-          "@aws-sdk/xml-builder": "^3.972.43",
+          "@aws-sdk/types": "^3.975.2",
+          "@aws-sdk/xml-builder": "^3.972.45",
           "@aws/lambda-invoke-store": "^0.3.0",
-          "@smithy/core": "^3.40.0",
-          "@smithy/signature-v4": "^5.7.5",
-          "@smithy/types": "^4.20.0",
+          "@smithy/core": "^3.43.2",
+          "@smithy/signature-v4": "^5.7.6",
+          "@smithy/types": "^4.21.0",
           "bowser": "^2.11.0",
           "tslib": "^2.6.2"
         },
@@ -213,15 +216,15 @@
         }
       },
       "node_modules/@aws-sdk/credential-provider-env": {
-        "version": "3.972.84",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-env/-/credential-provider-env-3.972.84.tgz",
-        "integrity": "sha512-akZJetiMVeLRHsKzYh3LamDCo74ZUCeo0XoyRKMEMZT5qP7ReM6LhpioBCyuqKP5Vav5gEOeCmaQV0VVQr1Meg==",
+        "version": "3.972.91",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-env/-/credential-provider-env-3.972.91.tgz",
+        "integrity": "sha512-GgRdYPoGrkkcNMs7PNdLuHpDsavV2MCk8EsVItNBIfjokkHVt1fQxNlXky+DvqRCJRUFwn4czcIqyLlbyKHBVA==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -229,17 +232,17 @@
         }
       },
       "node_modules/@aws-sdk/credential-provider-http": {
-        "version": "3.972.86",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-http/-/credential-provider-http-3.972.86.tgz",
-        "integrity": "sha512-U4mHaDRPWAn63yhl7FXIzbppNmW1F+4dSLeuiUpej2v3Xb6rGwvayEJ8SdlrdMV+/mZtd+GStTEP2HqurEzXtw==",
+        "version": "3.973.2",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-http/-/credential-provider-http-3.973.2.tgz",
+        "integrity": "sha512-6JhXZoHPcwtdS8e6F9Khlh+TIR/ZsqYLNUmlzXSNOTSHO5azJrn122OynhsDHHAdKT4tItU8MCmBygqDXzMTpA==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
           "@smithy/fetch-http-handler": "^5.8.1",
           "@smithy/node-http-handler": "^4.14.2",
-          "@smithy/types": "^4.20.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -247,23 +250,23 @@
         }
       },
       "node_modules/@aws-sdk/credential-provider-ini": {
-        "version": "3.973.30",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-ini/-/credential-provider-ini-3.973.30.tgz",
-        "integrity": "sha512-r6r6499GWoGN943NA5YEhBEQ6TEOGTf7tTOBhHd/zw0UbNvSzd1/zPCNcDkPmRarA+e24X7KgxutqxjoWcskBg==",
+        "version": "3.974.2",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-ini/-/credential-provider-ini-3.974.2.tgz",
+        "integrity": "sha512-3henlKD5rbOFFUR9S1ziuFHWMWm/S5uqm+cgfq6QBl2K0fOwdGRzjmQX/Kc1tExF/KZS+8Fw7jK/aWJfnuZmSw==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/credential-provider-env": "^3.972.84",
-          "@aws-sdk/credential-provider-http": "^3.972.86",
-          "@aws-sdk/credential-provider-login": "^3.972.92",
-          "@aws-sdk/credential-provider-process": "^3.972.84",
-          "@aws-sdk/credential-provider-sso": "^3.973.28",
-          "@aws-sdk/credential-provider-web-identity": "^3.972.90",
-          "@aws-sdk/nested-clients": "^3.998.3",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/credential-provider-imds": "^4.5.2",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/credential-provider-env": "^3.972.91",
+          "@aws-sdk/credential-provider-http": "^3.973.2",
+          "@aws-sdk/credential-provider-login": "^3.973.2",
+          "@aws-sdk/credential-provider-process": "^3.972.91",
+          "@aws-sdk/credential-provider-sso": "^3.974.2",
+          "@aws-sdk/credential-provider-web-identity": "^3.973.2",
+          "@aws-sdk/nested-clients": "^3.998.10",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/credential-provider-imds": "^4.6.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -271,16 +274,16 @@
         }
       },
       "node_modules/@aws-sdk/credential-provider-login": {
-        "version": "3.972.92",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-login/-/credential-provider-login-3.972.92.tgz",
-        "integrity": "sha512-96bcp9Pe/Xd60OEwncZ+kAQTQSu+fJnpUGz1qE6ghF5jnETmrk8XMU86mIP3lolvnCgR61XbZ+Ht6hdBjiQOmQ==",
+        "version": "3.973.2",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-login/-/credential-provider-login-3.973.2.tgz",
+        "integrity": "sha512-Ly90DZaPvokalBRksHvd14g+ZXzAOUV7q/aUEpKdtkhEWtr8v7N2wXy9RV1lGoiPirDui7H1BPp75sEN/O+VNA==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/nested-clients": "^3.998.3",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/nested-clients": "^3.998.10",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -288,21 +291,22 @@
         }
       },
       "node_modules/@aws-sdk/credential-provider-node": {
-        "version": "3.972.97",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-node/-/credential-provider-node-3.972.97.tgz",
-        "integrity": "sha512-E4a0IXXJVsIdo/K9roX4JAEfI0JJr7KTPymkbKgETRDqEcLygE4ZlLTe24+7Qkh8Dl5YpnPd+Tt0DOPJDFXIwA==",
+        "version": "3.973.2",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-node/-/credential-provider-node-3.973.2.tgz",
+        "integrity": "sha512-iChm8x0NFwCXSfYzCuA1IS33fnW4N3EZCuwItMy1pOCMwVH5OLCIxjO82btS45oQvMgnDObUsSf9s80Yox8XMQ==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/credential-provider-env": "^3.972.84",
-          "@aws-sdk/credential-provider-http": "^3.972.86",
-          "@aws-sdk/credential-provider-ini": "^3.973.30",
-          "@aws-sdk/credential-provider-process": "^3.972.84",
-          "@aws-sdk/credential-provider-sso": "^3.973.28",
-          "@aws-sdk/credential-provider-web-identity": "^3.972.90",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/credential-provider-imds": "^4.5.2",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/credential-provider-env": "^3.972.91",
+          "@aws-sdk/credential-provider-http": "^3.973.2",
+          "@aws-sdk/credential-provider-ini": "^3.974.2",
+          "@aws-sdk/credential-provider-process": "^3.972.91",
+          "@aws-sdk/credential-provider-sso": "^3.974.2",
+          "@aws-sdk/credential-provider-web-identity": "^3.973.2",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/credential-provider-imds": "^4.6.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -310,15 +314,15 @@
         }
       },
       "node_modules/@aws-sdk/credential-provider-process": {
-        "version": "3.972.84",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-process/-/credential-provider-process-3.972.84.tgz",
-        "integrity": "sha512-199C6OpNejd0nq9GFAkEFIKids1FL0R6LJtL9c1OTiDOXki7S1OduuPxW4+hE0LwndcYJ7YHOuYTlqScfpCocA==",
+        "version": "3.972.91",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-process/-/credential-provider-process-3.972.91.tgz",
+        "integrity": "sha512-vfehOZfYOy2w5u/YMaYUQQ685As9UBHSU34h3eksK7WBxdKvDQaqLpvzFt48GUK7RkJ/5454eDetJZcQ5sMR/Q==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -326,17 +330,17 @@
         }
       },
       "node_modules/@aws-sdk/credential-provider-sso": {
-        "version": "3.973.28",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-sso/-/credential-provider-sso-3.973.28.tgz",
-        "integrity": "sha512-bGg7wH8wVDJQIcJggO9lg1ZYbG7l+PbLwHuM3Bi/e1TlCZhU712JS1W3tdRpyptdJD1UGyhBNGO/YrhrQCHKbg==",
+        "version": "3.974.2",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-sso/-/credential-provider-sso-3.974.2.tgz",
+        "integrity": "sha512-Fb10YytbqRnzhVVdpEMoojbcuoKpg479fxLrh97Tv84PdEyLtvkJZ5nhvI7VruKxra7sMknJIXMSabY/+YGF6g==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/nested-clients": "^3.998.3",
-          "@aws-sdk/token-providers": "3.1166.0",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/nested-clients": "^3.998.10",
+          "@aws-sdk/token-providers": "^3.1193.0",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -344,16 +348,16 @@
         }
       },
       "node_modules/@aws-sdk/credential-provider-web-identity": {
-        "version": "3.972.90",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-web-identity/-/credential-provider-web-identity-3.972.90.tgz",
-        "integrity": "sha512-duLeE3xlf0viHeH+1RM4z5duR3b32BCZTWVMu+MbxFPjQBxy7hmIGEqt5hekuFPRuXoyhMovjNl+PNNsb5oiGQ==",
+        "version": "3.973.2",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/credential-provider-web-identity/-/credential-provider-web-identity-3.973.2.tgz",
+        "integrity": "sha512-bZLZZxkuDh0hmBQPKl+1PQTCMV+FhAo7zKt3VNQ1aJuKb6NN5kZUJMVK/LQgo9KEtBbRj7b4ISky3PGqPcd6bA==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/nested-clients": "^3.998.3",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/nested-clients": "^3.998.10",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -361,16 +365,16 @@
         }
       },
       "node_modules/@aws-sdk/middleware-sdk-s3": {
-        "version": "3.972.90",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/middleware-sdk-s3/-/middleware-sdk-s3-3.972.90.tgz",
-        "integrity": "sha512-UtdPoeKTfUyk4WI6iGirvuN+2MkVMNiWyYwHlwbdOBIonD66+Jm8qR4zdlJJDLqTIDmtvULTH0ZUyEyf/BGTsA==",
+        "version": "3.972.98",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/middleware-sdk-s3/-/middleware-sdk-s3-3.972.98.tgz",
+        "integrity": "sha512-EQoNB4sJF5Wst/fPVLP3yct/p/DjpAi2VuqiNTT++XaXT+B1qRRnmx8xHvqaE7pWNnMe/mOnsVCxBhnBevJlZA==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/signature-v4-multi-region": "^3.996.52",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/signature-v4-multi-region": "^3.996.53",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -378,18 +382,18 @@
         }
       },
       "node_modules/@aws-sdk/nested-clients": {
-        "version": "3.998.3",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/nested-clients/-/nested-clients-3.998.3.tgz",
-        "integrity": "sha512-acHTTzMB13CU6dU4sxABYExMI3PQM2zStWH2MiUwJp/7QKTrLg2f7mbzSXoegW2kYOk2tdqQYagsZrWB8Xv7eA==",
+        "version": "3.998.10",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/nested-clients/-/nested-clients-3.998.10.tgz",
+        "integrity": "sha512-WMKqcts+bR+F6tWUuQD7k/B1W5swrHzB2sB0zrq+CqweUd6yLYsAPVHXXAeDZ43/yir0pJiWmmSZAb384JZ55g==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/signature-v4-multi-region": "^3.996.52",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/signature-v4-multi-region": "^3.996.53",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
           "@smithy/fetch-http-handler": "^5.8.1",
           "@smithy/node-http-handler": "^4.14.2",
-          "@smithy/types": "^4.20.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -397,16 +401,16 @@
         }
       },
       "node_modules/@aws-sdk/s3-request-presigner": {
-        "version": "3.1174.0",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/s3-request-presigner/-/s3-request-presigner-3.1174.0.tgz",
-        "integrity": "sha512-HhVYxmhbBUf5IKjfDNEDVRcbulBSiqn+MGNHktngy8AbKs6mCPoVByxHwt0G88go6xczBTe8qMCE3G+1KCfltw==",
+        "version": "3.1194.0",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/s3-request-presigner/-/s3-request-presigner-3.1194.0.tgz",
+        "integrity": "sha512-HdGZ8zAS3UJDEgaUCIArNvoBVk8CrOtqTTjQveApz3XPY0mX0ay36u5ZUm8RViMbhF9OBbj2oYiAT67shOuxhA==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/signature-v4-multi-region": "^3.996.52",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/signature-v4-multi-region": "^3.996.53",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -414,14 +418,14 @@
         }
       },
       "node_modules/@aws-sdk/signature-v4-multi-region": {
-        "version": "3.996.52",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/signature-v4-multi-region/-/signature-v4-multi-region-3.996.52.tgz",
-        "integrity": "sha512-6W6SjGc8OXUhMzNxU1X922ghD+PP1XvzmCk5Scui0jaYsLezycMYR1RaLp5xTIOUrhTXyb4DnAbPr3fBgmdnzg==",
+        "version": "3.996.53",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/signature-v4-multi-region/-/signature-v4-multi-region-3.996.53.tgz",
+        "integrity": "sha512-Qsy2NibCVCoacZk3thQzWJ9OIsec64cCRhH+6vO/ugqty71Km/w+vnqX4dcJzj6ExaTmE4C1t6qei8Xg6I0W7w==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/signature-v4": "^5.7.5",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/signature-v4": "^5.7.6",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -429,16 +433,16 @@
         }
       },
       "node_modules/@aws-sdk/token-providers": {
-        "version": "3.1166.0",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/token-providers/-/token-providers-3.1166.0.tgz",
-        "integrity": "sha512-ngJ8mxXqtQ9mnp7QV6TWKJCxkpjVfPWxKQSc2FYhCyCfOVFIGdFv7P+/RqVffFrJAorwBPpktnv32gNlcEgF4g==",
+        "version": "3.1194.0",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/token-providers/-/token-providers-3.1194.0.tgz",
+        "integrity": "sha512-Ic9ioN5UamzY7EfT8tK5RnVfKYFDcYcE0ttMZ6Y9CqYOKZGA+993d+8J34tVEEfqK2Ag7uFpkfTnlYp8UnsGmQ==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@aws-sdk/core": "^3.981.0",
-          "@aws-sdk/nested-clients": "^3.998.3",
-          "@aws-sdk/types": "^3.975.1",
-          "@smithy/core": "^3.40.0",
-          "@smithy/types": "^4.20.0",
+          "@aws-sdk/core": "^3.982.2",
+          "@aws-sdk/nested-clients": "^3.998.10",
+          "@aws-sdk/types": "^3.975.2",
+          "@smithy/core": "^3.43.2",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -446,12 +450,12 @@
         }
       },
       "node_modules/@aws-sdk/types": {
-        "version": "3.975.1",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/types/-/types-3.975.1.tgz",
-        "integrity": "sha512-7rGxUkCB2QPoQOeJmonmAICTN2zrH+fpmi1p4Iwu72lnxNaMhOgqcbpyddifnM1DBb19TWQ1u6z/XjkaFNEDWw==",
+        "version": "3.975.2",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/types/-/types-3.975.2.tgz",
+        "integrity": "sha512-i5x3rnVFwM3ILVRDwCYDEFME/ij1peaqXyS0QiQprTMlUSkjIDp/YQ54KvUkKSjowovJstHVkqafog25RzfTTg==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@smithy/types": "^4.20.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -459,12 +463,12 @@
         }
       },
       "node_modules/@aws-sdk/xml-builder": {
-        "version": "3.972.43",
-        "resolved": "https://registry.npmjs.org/@aws-sdk/xml-builder/-/xml-builder-3.972.43.tgz",
-        "integrity": "sha512-rG8QVx4DOrJWptsogu1Aq+CDsnPKaBrAlJpKLxrJrIDXAq1ElnW0yQjjBnlWSXll0cDakCG6UDvaqwz0A9d9Og==",
+        "version": "3.972.45",
+        "resolved": "https://registry.npmjs.org/@aws-sdk/xml-builder/-/xml-builder-3.972.45.tgz",
+        "integrity": "sha512-sUQoJdm6x7UTNYZmHFG+gBiV7A66T+e4Olc1FupTmigT0wbARd/nmLZk0/KkC4qi9YXHE6RaALGiSZf0iETinQ==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@smithy/types": "^4.20.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -483,76 +487,47 @@
     },
     "node_modules/@clack/prompts": {
       "node_modules/@clerk/backend": {
-        "version": "2.33.9",
-        "resolved": "https://registry.npmjs.org/@clerk/backend/-/backend-2.33.9.tgz",
-        "integrity": "sha512-W9PQO3oTVmqtcwFspG16PwzO7q/C9uvtLof38B1ZwnDLX+iAuCBy4jtKYxRgOChmzq5owOhNVXG2Uhlykod12A==",
+        "version": "3.41.0",
+        "resolved": "https://registry.npmjs.org/@clerk/backend/-/backend-3.41.0.tgz",
+        "integrity": "sha512-sDGzXhdLW5JvB/KgEZNrXwPnfP96ojq0M1xv33xnf0THYnqEjbYrx+paBezLoXm1ABMNMAROmdECypexDk63Yw==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/shared": "^3.48.1",
-          "@clerk/types": "^4.101.29",
-          "standardwebhooks": "^1.0.0",
-          "tslib": "2.8.1"
+          "@clerk/shared": "^4.55.0",
+          "standardwebhooks": "^1.0.0"
         },
         "engines": {
-          "node": ">=18.17.0"
+          "node": ">=20.9.0"
         }
-      },
-      "node_modules/@clerk/backend/node_modules/tslib": {
-        "version": "2.8.1",
-        "resolved": "https://registry.npmjs.org/tslib/-/tslib-2.8.1.tgz",
-        "integrity": "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==",
-        "license": "0BSD"
       },
       "node_modules/@clerk/nuxt": {
-        "version": "1.13.34",
-        "resolved": "https://registry.npmjs.org/@clerk/nuxt/-/nuxt-1.13.34.tgz",
-        "integrity": "sha512-lkdTmdzAlvI5jeBWwtedzRNCbYSSQxHwh8dsJKQXsCSgY8qEpU2EahDJ3Q4rkhYG25BAY6c/iDqIwN0mrIfksA==",
+        "version": "3.2.1",
+        "resolved": "https://registry.npmjs.org/@clerk/nuxt/-/nuxt-3.2.1.tgz",
+        "integrity": "sha512-LuEYgd6qf4zbIRuoEIEzkLPOvjFrOHlRRbLZE7LjrA+YDRc5p1ZxyyYyNul0Vt7C+qVr66jJOY9urzteFHy2SA==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/backend": "^2.33.8",
-          "@clerk/shared": "^3.48.0",
-          "@clerk/types": "^4.101.28",
-          "@clerk/vue": "^1.17.26",
+          "@clerk/backend": "^3.41.0",
+          "@clerk/shared": "^4.55.0",
+          "@clerk/vue": "^2.5.37",
           "@nuxt/kit": "^4.1.3",
-          "@nuxt/schema": "^4.1.3",
-          "h3": "^1.15.4"
+          "@nuxt/schema": "^4.1.3"
         },
         "engines": {
-          "node": ">=18.17.0"
-        }
-      },
-      "node_modules/@clerk/nuxt/node_modules/@clerk/vue": {
-        "version": "1.17.27",
-        "resolved": "https://registry.npmjs.org/@clerk/vue/-/vue-1.17.27.tgz",
-        "integrity": "sha512-k5yeE8IlYEkUz/u8B2cM/DXwhvUtHeKSfm/LdptOD0DbhJ/Po8fl1QHzWwF3hAVcGCuMFpLp/DRXYOGPrcGVlw==",
-        "license": "MIT",
-        "dependencies": {
-          "@clerk/shared": "^3.48.1",
-          "@clerk/types": "^4.101.29"
-        },
-        "engines": {
-          "node": ">=18.17.0"
-        },
-        "peerDependencies": {
-          "vue": "^3.2.0"
+          "node": "^20.19.0 || >=22.12.0"
         }
       },
       "node_modules/@clerk/shared": {
-        "version": "3.48.1",
-        "resolved": "https://registry.npmjs.org/@clerk/shared/-/shared-3.48.1.tgz",
-        "integrity": "sha512-O49N5m4QkkSDh40hrLV38vbrSeJaxuBIq+1WA/cuHFyQ5uqeiTUI4I5UzyjNoq5MedJrU20VcbQB5Exy9V/FAg==",
-        "hasInstallScript": true,
+        "version": "4.55.0",
+        "resolved": "https://registry.npmjs.org/@clerk/shared/-/shared-4.55.0.tgz",
+        "integrity": "sha512-cOh2FU5tMyU0eyDArcdfSWJDyvpYzL/JeXcQnarBTDzI1p6QGLcdTEN1l56imR8Hs6Af7JQ7DrAXwGizVIai0g==",
         "license": "MIT",
         "dependencies": {
-          "csstype": "3.1.3",
+          "@tanstack/query-core": "^5.101.4",
           "dequal": "2.0.3",
           "glob-to-regexp": "0.4.1",
-          "js-cookie": "3.0.7",
-          "std-env": "^3.9.0",
-          "swr": "2.3.4"
+          "js-cookie": "3.0.8"
         },
         "engines": {
-          "node": ">=18.17.0"
+          "node": ">=20.9.0"
         },
         "peerDependencies": {
           "react": "^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0",
@@ -567,49 +542,30 @@
           }
         }
       },
-      "node_modules/@clerk/shared/node_modules/csstype": {
-        "version": "3.1.3",
-        "resolved": "https://registry.npmjs.org/csstype/-/csstype-3.1.3.tgz",
-        "integrity": "sha512-M1uQkMl8rQK/szD0LNhtqxIPLpimGm8sOBwU7lLnCpSbTyY3yeU1Vc7l4KT5zT4s/yOxHH5O7tIuuLOCnLADRw==",
-        "license": "MIT"
-      },
-      "node_modules/@clerk/shared/node_modules/js-cookie": {
-        "version": "3.0.7",
-        "resolved": "https://registry.npmjs.org/js-cookie/-/js-cookie-3.0.7.tgz",
-        "integrity": "sha512-z/wZZgDrkNV1eA0ULjM/F9/50Ya8fbzgKneSpoPsXSGd0KnpdtHfOZWK+GcwLk+EZbS4F9RBhU+K2RgzuDaItw==",
-        "license": "MIT",
-        "engines": {
-          "node": ">=20"
-        }
-      },
-      "node_modules/@clerk/shared/node_modules/std-env": {
-        "version": "3.10.0",
-        "resolved": "https://registry.npmjs.org/std-env/-/std-env-3.10.0.tgz",
-        "integrity": "sha512-5GS12FdOZNliM5mAOxFRg7Ir0pWz8MdpYm6AY6VPkGpbA7ZzmbzNcBJQ0GPvvyWgcY7QAhCgf9Uy89I03faLkg==",
-        "license": "MIT"
-      },
-      "node_modules/@clerk/types": {
-        "version": "4.101.29",
-        "resolved": "https://registry.npmjs.org/@clerk/types/-/types-4.101.29.tgz",
-        "integrity": "sha512-vYUwe2FU0aMu9pAXvWQg9pU2JaAh/XkAXJFOnsQZy1IgpqDggoqZa+28htCSoJhk92TGJmdwcjru0kK+f1ugXg==",
-        "deprecated": "This package is no longer supported. Please import types from @clerk/shared/types instead. See the upgrade guide for more info: https://clerk.com/docs/guides/development/upgrading/upgrade-guides/core-3",
+      "node_modules/@clerk/vue": {
+        "version": "2.5.37",
+        "resolved": "https://registry.npmjs.org/@clerk/vue/-/vue-2.5.37.tgz",
+        "integrity": "sha512-8KUvstfTp2EtMKQcTVJmNtDYcLthBx0hn1Ufv8Zs/rPdhe+aDdrNu0eazeViwTGdDTAKWfiy3FGAPPjaEtEX3w==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/shared": "^3.48.1"
+          "@clerk/shared": "^4.55.0"
         },
         "engines": {
-          "node": ">=18.17.0"
+          "node": ">=20.9.0"
+        },
+        "peerDependencies": {
+          "vue": "^3.2.0"
         }
       }
     },
     "node_modules/@sindresorhus/merge-streams": {
       "node_modules/@smithy/core": {
-        "version": "3.41.0",
-        "resolved": "https://registry.npmjs.org/@smithy/core/-/core-3.41.0.tgz",
-        "integrity": "sha512-fuZ34H1uizS3WgcX9VXG7Uy8od5A5/kCc+CR3NkHLNm2H/BE9AUHG02VIdu8ZB7FYhLqsr/RZbqAoXuOCg/Oxg==",
+        "version": "3.43.3",
+        "resolved": "https://registry.npmjs.org/@smithy/core/-/core-3.43.3.tgz",
+        "integrity": "sha512-rCI4izVySauHo8TDsINIL/iaNoobsAG3jDJC+7+vDv7z1m5RCDaVR7kD5LbACVAG6f2Q62O6D5YOPYQsIUputw==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@smithy/types": "^4.20.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -617,13 +573,13 @@
         }
       },
       "node_modules/@smithy/credential-provider-imds": {
-        "version": "4.5.2",
-        "resolved": "https://registry.npmjs.org/@smithy/credential-provider-imds/-/credential-provider-imds-4.5.2.tgz",
-        "integrity": "sha512-A9uSdn72ozbRUSit0eib0TW7nXuNPlaeM0zcGkJ+nE6tFcSDbnmtwoxbTCFBukVQcszDAyvsd7+rTduPTXpygg==",
+        "version": "4.6.0",
+        "resolved": "https://registry.npmjs.org/@smithy/credential-provider-imds/-/credential-provider-imds-4.6.0.tgz",
+        "integrity": "sha512-cqIzl6UkKl2O/KvGhO0Ebgq72POAsYp6n65n5Zh2CtCCcCaMsaG0D8f58j0uI/M7YlYn9Lplc6e/jtQzCc/bOA==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@smithy/core": "^3.33.2",
-          "@smithy/types": "^4.17.2",
+          "@smithy/core": "^3.42.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -659,13 +615,13 @@
         }
       },
       "node_modules/@smithy/signature-v4": {
-        "version": "5.7.5",
-        "resolved": "https://registry.npmjs.org/@smithy/signature-v4/-/signature-v4-5.7.5.tgz",
-        "integrity": "sha512-WPjdr5oWOk1LArpI4pavu+fSo+/evi0Re1olxGvqwuZopd4gYR1UGCi+Soyn/IjmafqbWs+ZC+3AKxJS3ZpwUg==",
+        "version": "5.7.6",
+        "resolved": "https://registry.npmjs.org/@smithy/signature-v4/-/signature-v4-5.7.6.tgz",
+        "integrity": "sha512-pUD4rYByPT0JzealoFbIO5XkyeJxYjrXCjMAdKL16pOKH4aVIY3PnD3RUfWrHv0/NLxQDV4r/uS6RVDdB3sANw==",
         "license": "Apache-2.0",
         "dependencies": {
-          "@smithy/core": "^3.38.0",
-          "@smithy/types": "^4.19.0",
+          "@smithy/core": "^3.42.0",
+          "@smithy/types": "^4.21.0",
           "tslib": "^2.6.2"
         },
         "engines": {
@@ -673,9 +629,9 @@
         }
       },
       "node_modules/@smithy/types": {
-        "version": "4.20.0",
-        "resolved": "https://registry.npmjs.org/@smithy/types/-/types-4.20.0.tgz",
-        "integrity": "sha512-lCA6QG22dPk9ecHbv91jDQZsmtPUjdS1aE2Il6NNPqe7DrYc0dZQi6DhcESk2KYXH2sp5xbAcGdYMZDFnuzA2A==",
+        "version": "4.21.0",
+        "resolved": "https://registry.npmjs.org/@smithy/types/-/types-4.21.0.tgz",
+        "integrity": "sha512-4zXqqxCPZFUQ5ByaqaCrMCiaKo2aJ7df05sVEy+hdWMtDzNXIkPoy8S0ZpgYZSrBAii/3YtLAAkfq92lNeEd0g==",
         "license": "Apache-2.0",
         "dependencies": {
           "tslib": "^2.6.2"
@@ -685,12 +641,16 @@
         }
       }
     },
-    "node_modules/@speed-highlight/core": {
-      "node_modules/@stablelib/base64": {
-        "version": "1.0.1",
-        "resolved": "https://registry.npmjs.org/@stablelib/base64/-/base64-1.0.1.tgz",
-        "integrity": "sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==",
-        "license": "MIT"
+    "node_modules/@tailwindcss/vite": {
+      "node_modules/@tanstack/query-core": {
+        "version": "5.108.9",
+        "resolved": "https://registry.npmjs.org/@tanstack/query-core/-/query-core-5.108.9.tgz",
+        "integrity": "sha512-ymbA7PTXmWQPAxCnw6FyOzsQuUQih6RbA0SE3hUIVitjIbgR0uni2RBg/hmCs5TiPJlQTidtDfwK6DRUrb7zRw==",
+        "license": "MIT",
+        "funding": {
+          "type": "github",
+          "url": "https://github.com/sponsors/tannerlinsley"
+        }
       }
     },
     "node_modules/boolbase": {
@@ -699,14 +659,6 @@
         "resolved": "https://registry.npmjs.org/bowser/-/bowser-2.15.0.tgz",
         "integrity": "sha512-xic6KSZglg/I4ymp45fdM4GWfYpBK79Fxd/TOvJktlaPgQqqDxvmGwOPZl2V0dyeS3Lj5c180bLhXF43iyAjZQ==",
         "license": "MIT"
-      }
-    },
-    "node_modules/fast-npm-meta": {
-      "node_modules/fast-sha256": {
-        "version": "1.3.0",
-        "resolved": "https://registry.npmjs.org/fast-sha256/-/fast-sha256-1.3.0.tgz",
-        "integrity": "sha512-n11RGP/lrWEFI/bWdygLxhI+pVeo1ZYIVwvvPkW7azl/rOy+F3HYRZ2K5zeE9mmkhQppyv9sQFx0JM9UabnpPQ==",
-        "license": "Unlicense"
       }
     },
     "node_modules/glob-parent": {
@@ -719,12 +671,12 @@
     },
     "node_modules/optionator": {
       "node_modules/or3-provider-clerk": {
-        "version": "0.0.12",
-        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.12.tgz",
-        "integrity": "sha512-qMqVWosvBRidOHiO1jyPyc22JjMk8sdIx4mJXqf8yxpZVgwviH0oBowdV2157vvs7IiMqZE+7uli7AOcdwdw7Q==",
+        "version": "0.0.16",
+        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.16.tgz",
+        "integrity": "sha512-uCu7jSezNwha3xjB3DHpWvlnubElGCcCH88wEsM+zuqTHIDwFDSszevjCGcfN2JxCgq/HSckR3af45LSUUsKfg==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/nuxt": "^1.13.34"
+          "@clerk/nuxt": "3.2.1"
         },
         "engines": {
           "node": "^24.22.1"
@@ -735,13 +687,13 @@
         }
       },
       "node_modules/or3-provider-s3": {
-        "version": "0.0.17",
-        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.17.tgz",
-        "integrity": "sha512-iWDWsArxf83O0vXndqpCjOXroX+7y1kz3lFuX3kEt0Zc0esFEweaU43BH10f0JeMPl0OEe2tFklT1/zkUoxkKw==",
+        "version": "0.0.21",
+        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.21.tgz",
+        "integrity": "sha512-oJQUHMrdeLdBEe3WguuAkpQMlRmYV/pye78eGoDdB8a9wkc3TVZl7JzALrINoE8xX/mHuHZaqZdwBnzrU7GaOQ==",
         "license": "MIT",
         "dependencies": {
-          "@aws-sdk/client-s3": "^3.1156.0",
-          "@aws-sdk/s3-request-presigner": "^3.1156.0"
+          "@aws-sdk/client-s3": "^3.1194.0",
+          "@aws-sdk/s3-request-presigner": "^3.1194.0"
         },
         "engines": {
           "node": "^24.22.1"
@@ -754,40 +706,10 @@
     },
     "node_modules/standard-as-callback": {
       "node_modules/standardwebhooks": {
-        "version": "1.3.0",
-        "resolved": "https://registry.npmjs.org/standardwebhooks/-/standardwebhooks-1.3.0.tgz",
-        "integrity": "sha512-5W9skHjqAm2dlA9wWvglTP+oX47JX4lFXVk1aJV7+TG1snvTR4QXaVgPscEzvOw9GRreeavMwbqEeL+MGhZHCg==",
-        "license": "MIT",
-        "dependencies": {
-          "@stablelib/base64": "^1.0.0",
-          "fast-sha256": "^1.3.0"
-        }
-      }
-    },
-    "node_modules/svgo/node_modules/commander": {
-      "node_modules/swr": {
-        "version": "2.3.4",
-        "resolved": "https://registry.npmjs.org/swr/-/swr-2.3.4.tgz",
-        "integrity": "sha512-bYd2lrhc+VarcpkgWclcUi92wYCpOgMws9Sd1hG1ntAu0NEy+14CbotuFjshBU2kt9rYj9TSmDcybpxpeTU1fg==",
-        "license": "MIT",
-        "dependencies": {
-          "dequal": "^2.0.3",
-          "use-sync-external-store": "^1.4.0"
-        },
-        "peerDependencies": {
-          "react": "^16.11.0 || ^17.0.0 || ^18.0.0 || ^19.0.0"
-        }
-      }
-    },
-    "node_modules/uri-js": {
-      "node_modules/use-sync-external-store": {
-        "version": "1.7.0",
-        "resolved": "https://registry.npmjs.org/use-sync-external-store/-/use-sync-external-store-1.7.0.tgz",
-        "integrity": "sha512-6L+EeigHMQhdaIPNIFUKwfWJSwWFQ8gJbJ2DLOs5sDIegTwR9fRxvnM3uciHKjIZhFz+KAv2emhWMRvDmMcY8A==",
-        "license": "MIT",
-        "peerDependencies": {
-          "react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0"
-        }
+        "version": "1.4.2",
+        "resolved": "https://registry.npmjs.org/standardwebhooks/-/standardwebhooks-1.4.2.tgz",
+        "integrity": "sha512-o+vfJtMhDfyEYh9d8qdPcr4OWN7uhru7CARM+sGaGtvc4c8+Sc/tCCFIsixuZK+lGFexM1TRXY4rAKUe7QUHbA==",
+        "license": "MIT"
       }
     }
   }

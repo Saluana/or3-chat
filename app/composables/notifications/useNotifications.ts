@@ -17,10 +17,12 @@
  */
 
 import { ref, computed, onScopeDispose, watch, type ComputedRef, getCurrentScope } from 'vue';
-import Dexie, { liveQuery, type Subscription } from 'dexie';
+import Dexie from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
+type Subscription = { unsubscribe(): void };
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
-import { getActiveWorkspaceId, getDb } from '~/db/client';
+import { getActiveWorkspaceId, getDb, subscribeActiveWorkspaceDb } from '~/db/client';
 import { NotificationService } from '~/core/notifications/notification-service';
 import { useHooks } from '~/core/hooks/useHooks';
 import { nowSec, getWriteTxTableNames } from '~/db/util';
@@ -181,25 +183,20 @@ export function useNotifications(): NotificationsComposable {
     function startNotificationSubscriptions(currentUserId: string): void {
         loading.value = true;
 
-        const notificationsObservable = liveQuery(async () => {
-            try {
-                if (!db.isOpen()) await db.open();
-                return await db.notifications
-                    .where('[user_id+created_at]')
-                    .between(
-                        [currentUserId, Dexie.minKey],
-                        [currentUserId, Dexie.maxKey]
-                    )
-                    .reverse()
-                    .and((n) => !n.deleted)
-                    .toArray();
-            } catch (err) {
-                if (!isDatabaseClosedError(err)) {
-                    console.error('[useNotifications] Query error:', err);
-                }
-                return [];
-            }
-        });
+        const source = db;
+        const current = () => source === getDb() && userId.value === currentUserId;
+        const notificationsObservable = retryLiveQuery(async () => {
+            if (!source.isOpen() && !source.upgradeFailed) await source.open();
+            return await source.notifications
+                .where('[user_id+created_at]')
+                .between(
+                    [currentUserId, Dexie.minKey],
+                    [currentUserId, Dexie.maxKey]
+                )
+                .reverse()
+                .and((n) => !n.deleted)
+                .toArray();
+        }, source, current);
 
         notificationsSubscription = notificationsObservable.subscribe({
             next: (result) => {
@@ -218,22 +215,15 @@ export function useNotifications(): NotificationsComposable {
         // Note: Using compound index [user_id+read_at] would be more efficient,
         // but Dexie doesn't support querying for undefined in compound indexes well.
         // The .and() filter is acceptable for typical notification volumes (<1000).
-        const unreadCountObservable = liveQuery(async () => {
-            try {
-                if (!db.isOpen()) await db.open();
-                const count = await db.notifications
-                    .where('user_id')
-                    .equals(currentUserId)
-                    .and((n) => n.read_at === undefined && !n.deleted)
-                    .count();
-                return count;
-            } catch (err) {
-                if (!isDatabaseClosedError(err)) {
-                    console.error('[useNotifications] Unread count error:', err);
-                }
-                return 0;
-            }
-        });
+        const unreadCountObservable = retryLiveQuery(async () => {
+            if (!source.isOpen() && !source.upgradeFailed) await source.open();
+            const count = await source.notifications
+                .where('user_id')
+                .equals(currentUserId)
+                .and((n) => n.read_at === undefined && !n.deleted)
+                .count();
+            return count;
+        }, source, current);
 
         unreadCountSubscription = unreadCountObservable.subscribe({
             next: (count) => {
@@ -257,28 +247,23 @@ export function useNotifications(): NotificationsComposable {
 
     function startMutedThreadsSubscription(currentUserId: string): void {
         const scopedMutedThreadsKey = mutedThreadsKeyForUser(currentUserId);
-        const mutedThreadsObservable = liveQuery(async () => {
-            try {
-                if (!db.isOpen()) await db.open();
-                const kvRecord =
-                    (await db.kv.get(scopedMutedThreadsKey)) ||
-                    (await db.kv.get(legacyMutedThreadsKey));
-                if (!kvRecord?.value) return [];
+        const source = db;
+        const current = () => source === getDb() && userId.value === currentUserId;
+        const mutedThreadsObservable = retryLiveQuery(async () => {
+            if (!source.isOpen() && !source.upgradeFailed) await source.open();
+            const kvRecord =
+                (await source.kv.get(scopedMutedThreadsKey)) ||
+                (await source.kv.get(legacyMutedThreadsKey));
+            if (!kvRecord?.value) return [];
 
-                // Parse and validate with Zod to prevent runtime crashes from malformed data
-                const parseResult = mutedThreadsSchema.safeParse(JSON.parse(kvRecord.value));
-                if (!parseResult.success) {
-                    console.warn('[useNotifications] Invalid muted threads data, resetting:', parseResult.error.message);
-                    return [];
-                }
-                return parseResult.data;
-            } catch (err) {
-                if (!isDatabaseClosedError(err)) {
-                    console.error('[useNotifications] Muted threads error:', err);
-                }
+            // Parse and validate with Zod to prevent runtime crashes from malformed data
+            const parseResult = mutedThreadsSchema.safeParse(JSON.parse(kvRecord.value));
+            if (!parseResult.success) {
+                console.warn('[useNotifications] Invalid muted threads data, resetting:', parseResult.error.message);
                 return [];
             }
-        });
+            return parseResult.data;
+        }, source, current);
 
         mutedThreadsSubscription = mutedThreadsObservable.subscribe({
             next: (threads) => {
@@ -293,19 +278,25 @@ export function useNotifications(): NotificationsComposable {
     }
 
     function syncUserId(): void {
+        const previous = db;
         db = getDb();
         const nextUserId = resolveNotificationUserId(
             sessionContext?.data.value?.session
         );
         const nextWorkspaceId = sessionContext?.data.value?.session?.workspace?.id
             ?? getActiveWorkspaceId();
-        const needsResubscribe =
+        const needsResubscribe = previous !== db ||
             nextUserId !== userId.value ||
             nextWorkspaceId !== workspaceId.value ||
             !notificationsSubscription ||
             !unreadCountSubscription ||
             !mutedThreadsSubscription;
         if (!needsResubscribe) return;
+        if (nextUserId !== userId.value || nextWorkspaceId !== workspaceId.value || previous !== db) {
+            notifications.value = [];
+            unreadCount.value = 0;
+            mutedThreadsData.value = [];
+        }
         userId.value = nextUserId;
         workspaceId.value = nextWorkspaceId;
         service = ensureSharedService(nextUserId, nextWorkspaceId);
@@ -329,7 +320,11 @@ export function useNotifications(): NotificationsComposable {
 
     // Cleanup subscriptions and service ref count
     if (getCurrentScope()) {
+        // A same-workspace history rebind changes the handle without changing
+        // the session. Stop the old observers before publishing any new data.
+        const stopWorkspace = subscribeActiveWorkspaceDb(syncUserId);
         onScopeDispose(() => {
+            stopWorkspace();
             stopNotificationSubscriptions();
             stopMutedThreadsSubscription();
 

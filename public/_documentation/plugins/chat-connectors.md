@@ -6,6 +6,8 @@ deployment can also opt in to device-only Free Local connectors. The declaration
 dispatch contracts for portable plugins live in the
 [Connections reference](/documentation/plugins/connections).
 
+[Home widgets](/documentation/cloud/workspace-chat-home) can reuse your Dashboard connection for enabled read-only actions that allow automatic execution. Each viewer approves a widget separately on their device. This approval grants no chat access. Disconnecting the service stops future reads.
+
 Ready connectors with permitted actions are selected when a new chat starts. You can change that default in
 **Dashboard → Connectors** or **Dashboard → Settings → AI Settings**. In chat settings, the switch beside
 **Plugins & Connectors** controls both groups. Open the row to toggle connectors independently or choose a specific
@@ -178,6 +180,12 @@ exceeds it gets an error rather than a partial list. On the Configure page,
 **Tools unavailable in OR3** lists individually rejected tools and the reason
 they were rejected, such as a schema over 32 KiB or MCP task execution being
 required. A tool that needs approval is still available to chat when enabled.
+
+When a Cloud action returns a new tool catalog or you choose to always
+allow it, OR3 checks the completed result before refreshing the available
+tools. The confirmed response keeps its job ID, if any. Refreshing the
+catalog does not repeat the action. A later call using an outdated tool
+definition still requires a new request.
 
 ### Model descriptions
 

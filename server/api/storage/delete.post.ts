@@ -5,11 +5,17 @@
  * independently validate any backend storage identifier against the canonical
  * workspace/hash-derived identifier and treat an absent object as success.
  */
+import { setNoCacheHeaders } from '../../utils/headers';
+import { normalizeStorageHash } from '../../utils/storage/normalize-hash';
+import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
+import { checkAndRecordSyncRateLimit } from '../../utils/sync/rate-limiter';
+import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import { readLimitedJsonBody, STORAGE_CONTROL_BODY_LIMIT_BYTES } from '../../utils/security/limited-json-body';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireCan } from '../../auth/can';
+import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
 import { getActiveStorageGatewayAdapter } from '../../storage/gateway/registry';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
@@ -23,6 +29,7 @@ const BodySchema = z.object({
 }).strict();
 
 export default defineEventHandler(async (event) => {
+    setNoCacheHeaders(event);
     if (!isSsrAuthEnabled(event) || !isStorageEnabled(event)) {
         throw createError({ statusCode: 404, statusMessage: 'Not Found' });
     }
@@ -30,6 +37,7 @@ export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
 
     const session = await resolveSessionContext(event);
+    requireExpectedStorageAccount(event, session.user?.id);
     if (!session.authenticated || !session.user) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
@@ -43,6 +51,13 @@ export default defineEventHandler(async (event) => {
         kind: 'workspace',
         id: body.data.workspace_id,
     });
+
+    if (!/^(?:(?:sha256:)?[a-f0-9]{64}|(?:md5:)?[a-f0-9]{32})$/i.test(body.data.hash)) {
+        throw createError({ statusCode: 400, statusMessage: 'Invalid storage hash' });
+    }
+    const digest = normalizeStorageHash(body.data.hash, ['sha256', 'md5']);
+    const hash = digest.length === 64 ? `sha256:${digest}` : `md5:${digest}`;
+    enforceRateLimit(event, checkAndRecordSyncRateLimit(session.user.id, 'storage:delete'));
 
     const adapter = getActiveStorageGatewayAdapter();
     if (!adapter) {
@@ -63,7 +78,7 @@ export default defineEventHandler(async (event) => {
         for (let pageNumber = 0; ; pageNumber++) {
             const page = await sync.queryCanonicalStorage(event, {
                 scope: { workspaceId: body.data.workspace_id }, kind,
-                hash: body.data.hash, cursor, limit: 100,
+                hash, cursor, limit: 100,
             });
             if (page.items.length) {
                 throw createError({ statusCode: 409, statusMessage: 'Cannot delete a retained file' });
@@ -80,9 +95,10 @@ export default defineEventHandler(async (event) => {
         || adapter.deletionCoordination.syncProviderId !== sync.id) {
         throw createError({ statusCode: 503, statusMessage: 'Provider-owned deletion coordination is required' });
     }
+    await requireStorageWorkspaceAccess(event, session, body.data.workspace_id, 'workspace.write');
     await adapter.deleteObject(event, {
         workspaceId: body.data.workspace_id,
-        hash: body.data.hash,
+        hash,
         storageId: body.data.storage_id,
     });
 

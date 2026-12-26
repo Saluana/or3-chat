@@ -18,6 +18,8 @@ export type NativeExecutionInput = {
     delegationDefaults?: DelegationDefaults;
     durableDelegation: boolean;
     decisionRequest?: string;
+    routingSnapshot?: import('~/utils/chat/tool-routing').RoutingSnapshot;
+    pendingDecision?: import('~/utils/chat/tool-routing').PendingToolDecision;
     stopAcceptanceHeartbeat?: () => void;
     capturedPreference?: import('~/composables/chat/useAiSettings').CapturedContextPreference;
     recoveryInput: NativeSendMessageParams & { content: string }; projectQuery?: string; advertisedToolDefs: import('~/utils/chat/types').ToolDefinition[];

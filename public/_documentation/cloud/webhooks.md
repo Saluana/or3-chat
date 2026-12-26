@@ -32,13 +32,15 @@ OR3_WEBHOOKS_DELIVERY_TIMEOUT_MS=10000
 OR3_WEBHOOKS_LOG_RETENTION_HOURS=72
 ```
 
-> **Important:** If `OR3_WEBHOOKS_ENCRYPTION_KEY` is not set, webhook creation
-> is rejected and the webhook runtime (dispatcher, event bridge, and delivery
-> logs) will not start. The rest of the app keeps running.
+> **Important:** Without `OR3_WEBHOOKS_ENCRYPTION_KEY`, OR3 uses
+> `OR3_ADMIN_JWT_SECRET` instead. Changing that secret then makes saved signing
+> secrets unreadable, so set a separate key. If neither is set, webhook creation
+> is rejected and the webhook runtime (dispatcher and event bridge) will not
+> start. The rest of the app keeps running.
 
 ### 2. Create a Webhook
 
-Open the **Dashboard → Webhooks** page and click **New Webhook**.
+Open the **Dashboard → Webhooks** page and click **Create webhook**.
 
 1. Enter your **Target URL** (must be HTTPS in production).
 2. Add an optional **Label** for identification.
@@ -63,11 +65,15 @@ User webhooks expose curated workspace-level events:
 | `thread.deleted` | A conversation thread is soft-deleted. |
 | `message.created` | A new message is stored. |
 | `message.updated` | An existing message is updated. |
-| `message.completed` | AI generation finishes for a message. |
+| `message.completed` | An AI reply finishes. Tool rounds, provider errors and cancelled replies do not emit it. |
 | `document.created` | A new document is created. |
 | `document.updated` | An existing document is updated. |
 | `document.deleted` | A document is soft-deleted. |
 | `notification.created` | The webhook owner receives a personal notification in this workspace. |
+
+SQLite and Convex emit the listed sync events for applied changes, including edits and soft deletes. Replaying an operation or losing a write conflict produces no new event. Chat admission emits creation hooks only for new rows. A delivery can still be retried, so receivers should deduplicate deliveries.
+
+Prompts, document revisions, files, project settings and private plugin records share storage with documents. They do not emit `document.*` events. Permanently deleting any of these records removes its type, so `document.deleted` can then contain an ID your receiver has not seen before.
 
 ---
 
@@ -77,7 +83,7 @@ Admin webhooks expose operational events. Payloads include `scope: "admin"` and 
 
 | Event | Description |
 |---|---|
-| `admin.user.created` | A new user is provisioned. |
+| `admin.user.created` | A new user is provisioned. During simultaneous signups, updated SQLite and Convex stores identify the request that created the account so only that request emits the event. |
 | `admin.workspace.created` | A workspace is created. |
 | `admin.workspace.deleted` | A workspace is deleted. |
 | `admin.user.role_changed` | A user role changes. |
@@ -89,6 +95,8 @@ Admin webhooks expose operational events. Payloads include `scope: "admin"` and 
 | `admin.job.completed` | A background job completes. |
 | `admin.job.failed` | A background job fails. |
 
+For failed chat streams with or without tools, the payload’s `error` string contains a JSON object. Parse it once and read `error.code` and `error.message` from that object. The message is safe to display. Older deliveries may contain plain text.
+
 ### Admin Custom Hooks
 
 Admin webhooks support subscribing to raw Nitro server hook names through `custom_hooks`. Use this when you need events not in the curated catalog.
@@ -96,7 +104,10 @@ Admin webhooks support subscribing to raw Nitro server hook names through `custo
 Rules:
 - Hook names must include `:action:` or `:filter:`.
 - Only hooks emitted on the Nitro server process bus are deliverable.
-- Payload schemas for custom hooks are **not stable** — treat them as internal contracts.
+- Each part of a name can contain letters, digits, `_`, `.` and `-`. A name can have at most 200 characters.
+- Payload schemas for custom hooks are **not stable** — treat them as internal contracts. The hook arguments are in `data.args`.
+- Fields whose names end in words such as `password`, `token`, `secret`, `api_key`, `authorization`, `cookie` or `credentials` are removed from the arguments. Other values are sent as they are.
+- With several server instances, the others start delivering a new hook within five seconds.
 
 Examples: `db.messages.create:action:after`, `db.threads.create:action:after`
 
@@ -135,7 +146,7 @@ Every delivery includes these headers:
 
 ### Event Data Shapes
 
-Each event type carries a specific `data` shape:
+Each event type carries a specific `data` shape. In thread, message and document events, `created_at` and `updated_at` are Unix seconds. Notifications created by the Convex server use milliseconds; other notifications use seconds.
 
 **Thread events** (`thread.created`, `thread.updated`, `thread.deleted`):
 ```ts
@@ -150,7 +161,7 @@ Each event type carries a specific `data` shape:
 }
 ```
 
-**Message events** (`message.created`, `message.updated`):
+**Message events** (`message.created`, `message.updated`). `content` holds at most the first 4,096 characters of the text:
 ```ts
 {
   id: string;
@@ -201,6 +212,33 @@ Each event type carries a specific `data` shape:
   read_at?: number | null;
   created_at?: number;
   updated_at?: number;
+}
+```
+
+**Admin events**:
+```ts
+// admin.user.created, admin.user.role_changed
+{ user_id: string; email?: string | null; role?: string | null; workspace_id?: string | null }
+
+// admin.workspace.created, admin.workspace.deleted
+// deleted_at is null even after a deletion; use the envelope's timestamp
+{ workspace_id: string; name?: string | null; slug?: string | null; deleted_at?: number | null }
+
+// admin.plugin.installed, admin.plugin.enabled, admin.plugin.disabled
+{ plugin_id: string; plugin_type?: string | null; version?: string | null; workspace_id?: string | null }
+
+// admin.sync.error, admin.storage.error
+{ source: string; message: string; details?: { status?: number; method?: string; path?: string } }
+
+// admin.job.completed, admin.job.failed
+{
+  job_id: string;
+  status: 'completed' | 'failed';
+  workspace_id?: string | null;
+  user_id?: string | null;
+  thread_id?: string | null;
+  message_id?: string | null;
+  error?: string | null;
 }
 ```
 
@@ -457,9 +495,15 @@ Failed deliveries are retried with a fixed schedule of increasing delays:
 | 5 | 30 minutes |
 | 6 | 1 hour |
 
-Retries stop after the configured `OR3_WEBHOOKS_MAX_RETRY_HOURS` window (default: 1 hour).
+Each delay starts when the previous attempt fails. Retries stop when the next one would fall outside the configured `OR3_WEBHOOKS_MAX_RETRY_HOURS` window (default: 1 hour, measured from the event). The default window therefore ends after attempt 5. Set it to 2 or more to allow attempt 6.
 
-A delivery is considered **successful** on any HTTP 2xx response. Any non-2xx, network error, or timeout triggers the next retry.
+A delivery is considered **successful** on any HTTP 2xx status, even if the response body arrives slowly or breaks off. Any non-2xx, network error, or timeout triggers the next retry. The timeout covers the DNS lookup, the connection and every redirect.
+
+When a receiver cannot be reached, its other queued deliveries wait 30 seconds without using an attempt. Other webhooks continue.
+
+### Redirects
+
+OR3 follows up to five redirects. It sends the same signed POST again after `301`, `302`, `307` and `308`. After `303` it sends a GET without a body. It does not follow a redirect from HTTPS to HTTP.
 
 ---
 
@@ -504,10 +548,10 @@ Webhook URLs must:
 | Setting | Env Var | Default | Description |
 |---|---|---|---|
 | Master switch | `OR3_WEBHOOKS_ENABLED` | `true` (when SSR auth enabled) | Enable/disable the webhook system |
-| Encryption key | `OR3_WEBHOOKS_ENCRYPTION_KEY` | — (**required**) | AES key for signing secret encryption |
-| User limit | `OR3_WEBHOOKS_MAX_PER_USER` | `20` | Max webhooks per user |
+| Encryption key | `OR3_WEBHOOKS_ENCRYPTION_KEY` | Value of `OR3_ADMIN_JWT_SECRET` | AES key for signing secret encryption |
+| User limit | `OR3_WEBHOOKS_MAX_PER_USER` | `20` | Max webhooks per user in each workspace |
 | Admin limit | `OR3_WEBHOOKS_ADMIN_MAX` | `50` | Max admin-scope webhooks |
-| Rate limit | `OR3_WEBHOOKS_RATE_LIMIT_PER_MINUTE` | `120` | Max deliveries per webhook per minute |
+| Rate limit | `OR3_WEBHOOKS_RATE_LIMIT_PER_MINUTE` | `120` | Max deliveries per webhook per minute on each server instance, including test pings |
 | Delivery timeout | `OR3_WEBHOOKS_DELIVERY_TIMEOUT_MS` | `10000` | HTTP timeout per delivery attempt |
 | Block private IPs | `OR3_WEBHOOKS_BLOCK_PRIVATE_IPS` | `true` | SSRF protection toggle; set `false` only for intentional local development |
 | Retry window | `OR3_WEBHOOKS_MAX_RETRY_HOURS` | `1` | Hours to keep retrying failed deliveries |
@@ -517,7 +561,7 @@ Webhook URLs must:
 
 ## Delivery Logs
 
-Both the user dashboard and admin panel show delivery logs for each webhook, including:
+Both the user dashboard and admin panel show the 100 most recent deliveries for each webhook, newest first. The logs API has the same limit. Each entry includes:
 
 - Event type and delivery status (`success`, `failed`, `pending`, `in_flight`, `cancelled`)
 - HTTP status code from the receiver
@@ -536,10 +580,11 @@ Logs are retained for the configured `OR3_WEBHOOKS_LOG_RETENTION_HOURS` (default
 ## Operational Notes
 
 - Rate-limited deliveries remain pending for the next admission window; dispatch rechecks the limit.
-- Pending deliveries **survive server restarts** — they are stored in the webhook store and reprocessed on startup.
-- Stale `in_flight` rows (from worker crashes) are automatically eligible for reaping after 2 minutes (the reaper runs every 60 seconds).
-- The dispatcher polls for claimable work every 5 seconds and processes in batches of 25.
-- A webhook is marked `failing` health after consecutive delivery failures.
+- Pending deliveries **survive server restarts** — they are stored in the webhook store and reprocessed in the background after startup. New events are recorded meanwhile.
+- While the server drains for a restart or shutdown, running deliveries finish and the rest return to the queue without using an attempt.
+- Stale `in_flight` rows (from worker crashes) return to the queue after 2 minutes, or twice the delivery timeout if that is longer. The check runs at startup and every 60 seconds.
+- The dispatcher checks for work every 5 seconds. It takes batches of 25 until the queue is empty.
+- A webhook has `failing` health when any of its last three finished deliveries failed. It has `healthy` health after three successes in a row. A delivery finishes when it succeeds or runs out of retries.
 - Use the **Test Ping** button in the UI to verify connectivity before going live.
 - Webhook persistence is **provider-owned**. The active sync provider must register a `WebhookStore` implementation.
 

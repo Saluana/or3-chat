@@ -17,7 +17,7 @@
 
             <div
                 ref="gridRef"
-                class="theme-image-grid"
+                class="theme-image-grid" :aria-busy="loading" :inert="!open"
                 role="group"
                 aria-label="Workspace images"
                 @keydown="onGridKeydown"
@@ -59,7 +59,11 @@
                 </button>
             </div>
 
-            <p v-if="!loading && !images.length" class="theme-image-empty">
+            <p v-if="!loading && failed" role="alert" class="theme-image-empty">
+                Could not load images.
+                <UButton size="xs" variant="link" @click="load()">Retry</UButton>
+            </p>
+            <p v-else-if="!loading && !images.length" class="theme-image-empty">
                 {{ query.trim() ? `No images match “${query.trim()}”.` : 'No images yet. Upload one to get started.' }}
             </p>
             <div v-if="hasMore" class="flex justify-center">
@@ -105,11 +109,12 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { watchDebounced } from '@vueuse/core';
 import AppModal from '~/components/ui/AppModal.vue';
 import PaletteImageThumb from '~/components/search/PaletteImageThumb.vue';
 import { listBackgroundImages } from '~/core/theme/background-image-library';
-import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { captureImageOwner } from '~/utils/files/image-originals';
+import { subscribeActiveWorkspaceDb } from '~/db/client';
 import type { FileMeta } from '~/db/schema';
 import { useIcon } from '~/composables/useIcon';
 
@@ -139,6 +144,7 @@ const limit = ref(PAGE_SIZE);
 const images = ref<FileMeta[]>([]);
 const hasMore = ref(false);
 const loading = ref(false);
+const failed = ref(false);
 const selectedHash = ref<string | null>(null);
 const gridRef = ref<HTMLElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -153,58 +159,82 @@ const selectionLabel = computed(() => {
 
 async function load() {
     const token = ++loadToken;
-    const generation = getWorkspaceGeneration();
+    const owner = captureImageOwner();
+    const term = query.value;
+    const pageSize = limit.value;
+    const current = () => token === loadToken && props.open && owner.current()
+        && term === query.value && pageSize === limit.value;
     loading.value = true;
+    failed.value = false;
     try {
         const page = await listBackgroundImages({
-            limit: Math.min(limit.value, MAX_LIMIT),
-            query: query.value,
+            limit: Math.min(pageSize, MAX_LIMIT),
+            query: term,
         });
-        if (token !== loadToken || generation !== getWorkspaceGeneration()) return;
+        if (!current()) return;
         images.value = page.items;
         hasMore.value = page.hasMore && limit.value < MAX_LIMIT;
     } catch (error) {
-        if (token !== loadToken) return;
-        images.value = [];
-        hasMore.value = false;
+        if (!current()) return;
+        failed.value = true;
         console.error('[ThemeImagePicker] Failed to list images:', error);
     } finally {
-        if (token === loadToken) loading.value = false;
+        if (current()) loading.value = false;
     }
 }
 
-watch(
-    () => props.open,
-    (open) => {
-        if (!open) {
-            loadToken++;
-            return;
-        }
-        query.value = '';
-        limit.value = PAGE_SIZE;
-        selectedHash.value = props.currentHash;
-        void load();
-    },
-    { immediate: true }
-);
-watch(limit, () => props.open && void load());
-watchDebounced(
-    query,
-    () => {
-        if (!props.open) return;
-        limit.value = PAGE_SIZE;
-        void load();
-    },
-    { debounce: 150 }
-);
+let timer: ReturnType<typeof setTimeout> | undefined;
+function invalidate() {
+    clearTimeout(timer);
+    loadToken++;
+    failed.value = false;
+    images.value = [];
+    hasMore.value = false;
+    selectedHash.value = null;
+    loading.value = false;
+}
 
-// Another workspace's images must never be offered for this one.
-const stopWorkspace = subscribeActiveWorkspaceDb(() => {
+let pickerOwner: ReturnType<typeof captureImageOwner> | undefined;
+watch(() => props.open, open => {
+    pickerOwner = open ? captureImageOwner() : undefined;
+    if (!open) {
+        clearTimeout(timer);
+        loadToken++;
+        return;
+    }
+    query.value = '';
+    limit.value = PAGE_SIZE;
+    selectedHash.value = props.currentHash;
+}, { immediate: true, flush: 'sync' });
+
+watch(query, () => {
+    invalidate();
+    limit.value = PAGE_SIZE;
+    loading.value = props.open;
+}, { flush: 'sync' });
+
+// Batch open, query and limit writes. Only typing waits for the debounce.
+watch([() => props.open, query, limit], ([open, term], [, previous]) => {
+    clearTimeout(timer);
+    if (!open) return;
+    if (term && term !== previous) timer = setTimeout(load, 150);
+    else void load();
+}, { immediate: true });
+
+function resetScope() {
+    pickerOwner = undefined;
+    invalidate();
     if (props.open) emit('update:open', false);
-});
-onBeforeUnmount(stopWorkspace);
+}
+const stopWorkspace = subscribeActiveWorkspaceDb(resetScope);
+watch(() => {
+    const owner = getLocalWorkspaceSession();
+    return JSON.stringify([owner?.user?.id, owner?.workspace?.id, owner?.role, owner?.authorizationRevision]);
+}, resetScope, { flush: 'sync' });
+onBeforeUnmount(() => { stopWorkspace(); invalidate(); });
 
 function apply(hash: string) {
+    if (!pickerOwner?.current() || !props.open || hash !== selectedHash.value && !images.value.some(image => image.hash === hash)) return;
     emit('select', hash);
     emit('update:open', false);
 }
@@ -213,7 +243,7 @@ function onUpload(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (!file || !props.open || !pickerOwner?.current()) return;
     emit('upload', file);
     emit('update:open', false);
 }

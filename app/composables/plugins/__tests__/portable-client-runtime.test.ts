@@ -1,3 +1,6 @@
+import { createPortableClient } from '@or3/plugin-sdk/portable';
+import { createPortablePlugin } from '@or3/plugin-sdk/portable-runtime';
+import { WorkerIsolationRuntime } from '~~/shared/plugins/isolation/worker-runtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PackageV2PluginDescriptor, Sha256 } from '~~/shared/plugins/runtime-descriptor';
 import { invokePortableUiEvent } from '../portable-client-runtime';
@@ -19,6 +22,12 @@ vi.mock('~~/shared/plugins/isolation/portable-bootstrap', () => ({
     defaultHostAbi: () => ({ abiVersion: 1, features: [], methods: [] }),
     detectBrowserEngine: () => 'chromium',
     startPortableWorker: startPortableWorkerMock,
+}));
+
+const session = vi.hoisted(() => ({ read: vi.fn(), refresh: vi.fn() }));
+vi.mock('~/composables/auth/useSessionContext', () => ({
+    getCachedSessionContext: session.read,
+    refreshCachedSessionContext: session.refresh,
 }));
 
 const fetchMock = vi.fn();
@@ -45,8 +54,10 @@ import {
     createPortableSettingsServices,
     deactivatePortableClient,
     ensurePortableClientActivation,
+    invokePortableToolRequest,
     getPortableActivation,
     getPortableClientDraft,
+    pausePortableClient,
     removePortableClientSource,
     isPortableActivationReady,
     isRecoverablePortableStop,
@@ -102,6 +113,8 @@ function startedRuntime(label: string) {
 }
 
 beforeEach(async () => {
+    session.read.mockReset();
+    session.refresh.mockReset();
     startPortableWorkerMock.mockReset();
     reconcileMock.mockReset();
     fetchMock.mockReset();
@@ -260,6 +273,47 @@ describe('portable settings services', () => {
 });
 
 describe('demand-driven activation', () => {
+    it('shares startup across pane, sidebar and tool discovery before and after minting', async () => {
+        mintedGrants = ['tools.register.client'];
+        const plugin = { ...descriptor(), effectiveGrants: ['tools.register.client'] as never[] };
+        setPortableClientSource({ descriptor: plugin, workspaceId: 'ws-1', runtimeEntry: undefined });
+        const worker = deferred<ReturnType<typeof startedRuntime>>();
+        startPortableWorkerMock.mockReturnValue(worker.promise);
+        const pane = ensurePortableClientActivation(plugin.id);
+        const sidebar = ensurePortableClientActivation(plugin.id);
+        await vi.waitFor(() => expect(startPortableWorkerMock).toHaveBeenCalledTimes(1));
+        const tools = invokePortableToolRequest(plugin.id, 'runtime.tools');
+        const started = startedRuntime('tools');
+        const callPlugin = vi.fn().mockResolvedValue({ ok: true, result: ['tasks'] });
+        Object.assign(started.runtime, { callPlugin });
+        worker.resolve(started);
+        await expect(tools).resolves.toEqual(['tasks']);
+        expect((await pane)?.status).toBe('active');
+        expect((await sidebar)?.status).toBe('active');
+        expect(callPlugin).toHaveBeenCalledTimes(1);
+        expect(revocationRequests).toEqual([]);
+    });
+
+    it('rejects tool discovery if a different workspace takes over during startup', async () => {
+        mintedGrants = ['tools.register.client'];
+        const plugin = { ...descriptor(), effectiveGrants: ['tools.register.client'] as never[] };
+        setPortableClientSource({ descriptor: plugin, workspaceId: 'ws-1', runtimeEntry: undefined });
+        const worker = deferred<ReturnType<typeof startedRuntime>>();
+        startPortableWorkerMock.mockReturnValueOnce(worker.promise);
+        const discovery = invokePortableToolRequest(plugin.id, 'runtime.tools');
+        await vi.waitFor(() => expect(startPortableWorkerMock).toHaveBeenCalledTimes(1));
+        await deactivatePortableClient(plugin.id);
+        setPortableClientSource({ descriptor: { ...plugin, workspaceId: 'ws-2' }, workspaceId: 'ws-2', runtimeEntry: undefined });
+        const next = startedRuntime('next');
+        const callPlugin = vi.fn();
+        Object.assign(next.runtime, { callPlugin });
+        startPortableWorkerMock.mockResolvedValueOnce(next);
+        expect((await ensurePortableClientActivation(plugin.id))?.status).toBe('active');
+        worker.resolve(startedRuntime('old'));
+        await expect(discovery).rejects.toThrow('workspace or plugin selection changed');
+        expect(callPlugin).not.toHaveBeenCalled();
+    });
+
     it.each([
         ['package', `sha256-${'f'.repeat(64)}`, []],
         ['grants', `sha256-${'a'.repeat(64)}`, ['network.http']],
@@ -286,6 +340,36 @@ describe('demand-driven activation', () => {
         await ensurePortableClientActivation('sample.plugin');
         await expect(invokePortableUiEvent('sample.plugin', { action: 'tasks.create-list' })).resolves.toEqual({ ok: true });
         await expect(deactivatePortableClient('sample.plugin')).resolves.not.toThrow();
+    });
+
+    it('delivers SDK warnings through the worker to the activation log shown by the panel', async () => {
+        startPortableWorkerMock.mockResolvedValue(startedRuntime('logs'));
+        await activatePortableClient({ descriptor: descriptor(), workspaceId: 'ws-1' });
+        const { onEvent, grants } = startPortableWorkerMock.mock.calls[0]![0];
+        let deliver!: (event: { data?: unknown }) => void;
+        const runtime = new WorkerIsolationRuntime({
+            pluginId: 'sample.plugin', workspaceId: 'ws-1', generation: 1,
+            moduleUrl: 'https://example.test/plugin', grants, onEvent, services: {},
+            createWorker: () => ({
+                addEventListener(type, listener) { if (type === 'message') deliver = listener; },
+                removeEventListener() {}, terminate() {}, postMessage() {},
+            }),
+        });
+        try {
+            await runtime.start();
+            const client = createPortableClient({
+                postMessage: data => deliver({ data }), addEventListener() {},
+            });
+            await createPortablePlugin({
+                manifest: descriptor() as never,
+                setup(context) {
+                    for (let i = 0; i < 50; i++) context.logger.warn('x'.repeat(3000), { ignored: true });
+                },
+            }, { client, bootstrap: { pluginId: 'sample.plugin', grants: [] } }).ready;
+            const logs = getPortableActivation('sample.plugin')?.logs;
+            expect(logs).toHaveLength(20);
+            expect(logs?.[0]).toEqual({ level: 'warn', message: 'x'.repeat(2000), at: expect.any(Number) });
+        } finally { runtime.dispose(); }
     });
 
     it('starts a recorded source on demand and reuses a running activation', async () => {
@@ -324,6 +408,41 @@ describe('demand-driven activation', () => {
         expect(restarted?.status).toBe('active');
         expect(restarted?.generation).toBe(2);
         expect(revocationRequests).toEqual(['act_test_1']);
+    });
+
+    it.each(['same', 'signed out', 'other user', 'other workspace', 'still expired'])(
+        'retries a rejected startup only once in the original session scope (%s)',
+        async outcome => {
+            const before = { authenticated: true, user: { id: 'me' }, workspace: { id: 'ws-1' } };
+            session.read.mockReturnValue(before);
+            session.refresh.mockImplementation(async () => {
+                if (outcome === 'signed out') session.read.mockReturnValue(null);
+                if (outcome === 'other user') session.read.mockReturnValue({ ...before, user: { id: 'other' } });
+                if (outcome === 'other workspace') session.read.mockReturnValue({ ...before, workspace: { id: 'ws-2' } });
+            });
+            vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }));
+            if (outcome === 'still expired') vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }));
+            startPortableWorkerMock.mockResolvedValue(startedRuntime('ready'));
+            setPortableClientSource({ descriptor: descriptor(), workspaceId: 'ws-1', runtimeEntry: undefined });
+            const result = await ensurePortableClientActivation('sample.plugin');
+            expect(session.refresh).toHaveBeenCalledTimes(1);
+            const starts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST');
+            expect(starts).toHaveLength(['same', 'still expired'].includes(outcome) ? 2 : 1);
+            if (outcome === 'same') expect(result?.status).toBe('active');
+            else {
+                expect(result?.blockCode).toBe('activation-session-required');
+                expect(startPortableWorkerMock).not.toHaveBeenCalled();
+            }
+        }
+    );
+
+    it('does not retry a plan denial as a sign-in failure', async () => {
+        session.read.mockReturnValue({ authenticated: true, user: { id: 'me' }, workspace: { id: 'ws-1' } });
+        vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: { reason: 'plan-required' } }, { status: 403 }));
+        setPortableClientSource({ descriptor: descriptor(), workspaceId: 'ws-1', runtimeEntry: undefined });
+        expect((await ensurePortableClientActivation('sample.plugin'))?.blockCode).toBe('plan-required');
+        expect(session.refresh).not.toHaveBeenCalled();
+        expect(startPortableWorkerMock).not.toHaveBeenCalled();
     });
 
     it('blocks the activation when the host refuses to mint a handle', async () => {
@@ -644,6 +763,32 @@ describe('stale handle lifecycle', () => {
         expect(stopped?.view?.nodes).toHaveLength(1);
         expect(revocationRequests).toEqual(['act_test_1']);
         expect(reconcileMock).toHaveBeenCalledWith('manifest-revision-change');
+    });
+
+    it('refuses writes and remote calls from a worker kept open for its last download', async () => {
+        const remote = vi.fn();
+        const previousFetch = globalThis.fetch;
+        vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+            if (String(url) !== '/api/plugins/isolation/capability') return (previousFetch as typeof fetch)(url, init);
+            remote();
+            return new Response(JSON.stringify({ ok: true, result: {} }), { headers: { 'content-type': 'application/json' } });
+        }));
+        startPortableWorkerMock.mockResolvedValue(startedRuntime('paused'));
+        const { generation } = await activatePortableClient({ descriptor: networkDescriptor(), workspaceId: 'ws-1' });
+        const call = startPortableWorkerMock.mock.calls[0]![0] as StartedCall & { services: ReturnType<typeof createPortableSettingsServices> };
+        const context = { pluginId: 'sample.plugin', workspaceId: 'ws-1', generation, requestId: 'rpc-1', signal: new AbortController().signal, deadlineMs: 5_000 };
+        pausePortableClient('sample.plugin', 'shop-unavailable');
+
+        const { settings, storage } = call.services;
+        const complete = call.methods.find(({ method }) => method === 'ai.complete')!;
+        for (const write of [
+            () => settings.set({ key: 'tone', value: 'x' }), () => settings.delete({ key: 'tone' }),
+            () => storage.set({ key: 'note', value: 'x' }), () => storage.delete({ key: 'note' }),
+            () => complete.handler({ model: 'm', prompt: 'p' }, context),
+        ]) await expect(write()).rejects.toMatchObject({ rpcCode: 'policy-denied' });
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(remote).not.toHaveBeenCalled();
+        expect(getPortableActivation('sample.plugin')?.status).toBe('active');
     });
 
     it('ignores a stale refusal for a superseded generation', async () => {
@@ -1098,7 +1243,7 @@ describe('explicit startup recovery and draft identity', () => {
         const fresh = {...identity, descriptorKey: await createDescriptorKey(identity)};
         const entry = {descriptorStatus: 'ready', descriptor: fresh, loadAllowed: true, hasServerRoutes: false, lifecycleCoverage: 'managed-v2'};
         vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-            if (url === '/api/plugins/runtime-manifest') return new Response(JSON.stringify({workspaceId: 'ws-1', enabledPluginIds: ['sample.plugin'], runtime: {'sample.plugin': entry}}));
+            if (url === '/api/plugins/runtime-manifest?scope=enabled') return new Response(JSON.stringify({workspaceId: 'ws-1', enabledPluginIds: ['sample.plugin'], runtime: {'sample.plugin': entry}}));
             if (url === '/api/plugins/isolation/activation' && init?.method === 'POST' && first) {
                 first = false;
                 if (failure === 'transport') throw new Error('offline');

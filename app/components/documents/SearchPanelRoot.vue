@@ -1,8 +1,8 @@
 <template>
-    <div class="search-results document-search-results">
+    <div class="search-results document-search-results" :aria-busy="eligible && !completed">
         <!-- Search Results -->
         <div
-            v-if="searchQuery && searchResults.length > 0"
+            v-if="eligible && searchResults.length > 0" :inert="!completed"
             class="space-y-2 document-search-results-list"
         >
             <UCard
@@ -31,13 +31,7 @@
             </UCard>
         </div>
         <div
-            v-else-if="searchQuery && !searchIndex"
-            class="text-sm text-[var(--md-on-surface-variant)] p-4 text-center document-search-loading-message"
-        >
-            Indexing docs&hellip;
-        </div>
-        <div
-            v-else-if="searchQuery && !isSearching"
+            v-else-if="eligible && completed"
             class="text-sm text-[var(--md-on-surface-variant)] p-4 text-center document-search-empty-message"
         >
             No results found
@@ -45,9 +39,14 @@
     </div>
 </template>
 
+<script lang="ts">
+// Only public documentation metadata is indexed. Replacing the docmap
+// invalidates the index even when its file count has not changed.
+const documentationIndexes = new WeakMap<object, unknown>();
+</script>
+
 <script setup lang="ts">
-import { ref, watch, onMounted, computed } from 'vue';
-import { watchDebounced } from '@vueuse/core';
+import { inject, ref, shallowRef, watch, watchEffect, onBeforeUnmount, onMounted, computed } from 'vue';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 
 interface Props {
@@ -69,19 +68,26 @@ const emit = defineEmits<{
     navigate: [path: string];
 }>();
 
-const searchQuery = ref(props.searchQuery || '');
-const isSearching = ref(false);
+const searchQuery = computed(() => props.searchQuery?.trim() ?? '');
+const eligible = computed(() => searchQuery.value.length >= 2);
+const completed = ref(false);
+let buildRevision = 0;
+let searchRevision = 0;
 const searchResults = ref<SearchResult[]>([]);
-const searchIndex = ref<any | null>(null);
+const loading = inject('or3:document-search-loading', ref(false));
+watchEffect(() => {
+    loading.value = eligible.value && !completed.value && !searchResults.value.length;
+});
+const searchIndex = shallowRef<any | null>(null);
 
 // Theme integration for search result cards
+const overrides = useThemeOverrides({
+    component: 'card',
+    context: 'document',
+    identifier: 'document.search-result',
+    isNuxtUI: true,
+});
 const searchResultCardProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'card',
-        context: 'document',
-        identifier: 'document.search-result',
-        isNuxtUI: true,
-    });
     const overridesValue = (overrides.value as Record<string, any>) || {};
     const overrideClass = (overridesValue.class as string) || '';
     const { class: _omit, ...restOverrides } = overridesValue;
@@ -97,16 +103,31 @@ const searchResultCardProps = computed(() => {
     };
 });
 
-// Initialize search index on mount
-onMounted(async () => {
-    await initializeSearch();
+onMounted(() => {
+    watch(() => props.docmap, initializeSearch, { immediate: true });
+});
+onBeforeUnmount(() => {
+    buildRevision++;
+    searchRevision++;
 });
 
 async function initializeSearch() {
+    const build = ++buildRevision;
+    searchIndex.value = null;
+    searchResults.value = [];
+    completed.value = false;
     try {
-        const { create, insert } = await import('@orama/orama');
+        const docmap = props.docmap;
+        if (!docmap) return;
+        const cached = documentationIndexes.get(docmap);
+        if (cached) {
+            searchIndex.value = cached;
+            return;
+        }
+        const { create, insertMultiple } = await import('@orama/orama');
+        if (build !== buildRevision) return;
 
-        searchIndex.value = create({
+        const index = await create({
             schema: {
                 title: 'string',
                 path: 'string',
@@ -115,57 +136,59 @@ async function initializeSearch() {
             },
         });
 
-        // Index metadata from docmap
-        if (props.docmap) {
-            for (const section of props.docmap.sections) {
-                for (const file of section.files) {
-                    await insert(searchIndex.value, {
-                        title: file.name.replace('.md', ''),
-                        path: `/documentation${file.path}`,
-                        category: section.title,
-                        description: (file.summary || file.category || '').replace(/`/g, ''),
-                    });
-                }
+        const documents: Array<{ title: string; path: string; category: string; description: string }> = [];
+        for (const section of docmap.sections) {
+            for (const file of section.files) {
+                documents.push({
+                    title: file.name.replace('.md', ''),
+                    path: `/documentation${file.path}`,
+                    category: section.title,
+                    description: (file.summary || file.category || '').replace(/`/g, ''),
+                });
             }
         }
-
-        // Run any query that arrived while the index was still building
-        const pendingQuery = props.searchQuery || searchQuery.value;
-        if (pendingQuery && pendingQuery.length >= 2) {
-            await performSearch(pendingQuery);
+        for (let start = 0; start < documents.length; start += 200) {
+            if (build !== buildRevision) return;
+            await insertMultiple(index, documents.slice(start, start + 200));
         }
+        if (build !== buildRevision || props.docmap !== docmap) return;
+        documentationIndexes.set(docmap, index);
+        searchIndex.value = index;
     } catch (error) {
-        console.error('[SearchPanelRoot] Failed to initialize:', error);
+        if (build !== buildRevision) return;
+        throw error;
     }
 }
 
-// Debounced search
-watchDebounced(
-    () => props.searchQuery,
-    async (query) => {
-        searchQuery.value = query || '';
+watch([searchQuery, searchIndex], async ([query, index], [, previousIndex], onCleanup) => {
+    const request = ++searchRevision;
+    completed.value = false;
+    if (!eligible.value || !index) {
+        searchResults.value = [];
+        return;
+    }
+    if (previousIndex) {
+        await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, 120);
+            onCleanup(() => { clearTimeout(timer); resolve(); });
+        });
+    }
+    await performSearch(query, request);
+}, { flush: 'sync' });
 
-        if (!query || query.length < 2) {
-            searchResults.value = [];
-            return;
-        }
-
-        await performSearch(query);
-    },
-    { debounce: 120 }
-);
-
-async function performSearch(query: string) {
-    if (!searchIndex.value) return;
-
-    isSearching.value = true;
+async function performSearch(query: string, request: number) {
+    const index = searchIndex.value;
+    if (!index || request !== searchRevision) return;
     try {
         const { search } = await import('@orama/orama');
-        const results = await search(searchIndex.value, {
+        if (request !== searchRevision) return;
+        const results = await search(index, {
             term: query,
             limit: 10,
         });
 
+        if (request !== searchRevision) return;
+        completed.value = true;
         searchResults.value = results.hits.map((hit: any) => ({
             id: hit.id,
             title: hit.document.title,
@@ -176,10 +199,12 @@ async function performSearch(query: string) {
 
         emit('search', query);
     } catch (error) {
-        console.error('[SearchPanelRoot] Search failed:', error);
+        if (request !== searchRevision) return;
         searchResults.value = [];
-    } finally {
-        isSearching.value = false;
+        if (props.docmap && documentationIndexes.get(props.docmap) === index) {
+            documentationIndexes.delete(props.docmap);
+        }
+        throw error; // LazySearchPanel owns the existing retry UI.
     }
 }
 

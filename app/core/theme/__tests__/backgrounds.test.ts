@@ -1,3 +1,5 @@
+import { effectScope } from 'vue';
+import { useResolvedThemeAsset } from '../useResolvedThemeAsset';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
     applyThemeBackgrounds, createThemeBackgroundTokenResolver,
@@ -5,6 +7,7 @@ import {
 } from '../backgrounds';
 import type { ThemeBackgrounds } from '~/theme/_shared/types';
 import { getFileBlob } from '~/db/files';
+import { setActiveWorkspaceDb } from '~/db/client';
 
 vi.mock('~/db/files', () => ({ getFileBlob: vi.fn() }));
 
@@ -19,8 +22,22 @@ describe('file-backed theme images', () => {
     });
     afterEach(() => {
         revokeBackgroundBlobs();
+        setActiveWorkspaceDb(null);
         vi.unstubAllGlobals();
         vi.mocked(getFileBlob).mockReset();
+    });
+
+    it('refreshes unchanged preview tokens after file invalidation', async () => {
+        vi.mocked(getFileBlob).mockResolvedValue(new Blob(['image']));
+        const scope = effectScope();
+        const preview = scope.run(() => useResolvedThemeAsset(token))!;
+        try {
+            await vi.waitFor(() => expect(preview.value).toBe('blob:image-1'));
+            invalidateBackgroundToken('wallpaper');
+            await vi.waitFor(() => expect(preview.value).toBe('blob:image-2'));
+        } finally {
+            scope.stop();
+        }
     });
 
     it('shares one revocable URL across concurrent layer and preview reads', async () => {
@@ -34,6 +51,31 @@ describe('file-backed theme images', () => {
         expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
         revokeBackgroundBlobs();
         expect(URL.revokeObjectURL).toHaveBeenCalledWith(layer);
+    });
+
+    it('revokes displayed pixels and drops pending reads on an A to B to A switch', async () => {
+        setActiveWorkspaceDb('theme-a');
+        const resolve = createThemeBackgroundTokenResolver();
+        let finish!: (blob: Blob) => void;
+        vi.mocked(getFileBlob).mockResolvedValueOnce(new Blob(['first']))
+            .mockReturnValueOnce(new Promise(done => { finish = done; }))
+            .mockResolvedValueOnce(new Blob(['new']));
+        const first = await resolve(token);
+        const style = document.documentElement.style;
+        style.setProperty('--app-content-bg-1', 'url(' + first + ')');
+        const pending = resolve('internal-file://second');
+        try {
+            setActiveWorkspaceDb('theme-b');
+            expect(URL.revokeObjectURL).toHaveBeenCalledWith(first);
+            expect(style.getPropertyValue('--app-content-bg-1')).toBe('none');
+            setActiveWorkspaceDb('theme-a');
+            finish(new Blob(['stale']));
+            await expect(pending).resolves.toBeNull();
+            expect(await resolve(token)).not.toBe(first);
+            expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+        } finally {
+            style.removeProperty('--app-content-bg-1');
+        }
     });
 
     it.each(['image', 'all'])('drops a pending read after invalidating %s without replacing its successor', async (what) => {
@@ -201,6 +243,13 @@ describe('Theme Backgrounds', () => {
 const identityResolver = async (token: string) => token;
 
 describe('applyThemeBackgrounds', () => {
+    it('prioritizes an explicit pixel size over inherited cover', async () => {
+        await applyThemeBackgrounds({
+            sidebar: { image: '/theme.png', fit: 'cover', size: '80px', repeat: 'no-repeat' },
+        }, { resolveToken: identityResolver });
+        expect(document.documentElement.style.getPropertyValue('--app-sidebar-bg-1-size')).toBe('80px');
+    });
+
     beforeEach(() => {
         document.documentElement.style.cssText = '';
     });

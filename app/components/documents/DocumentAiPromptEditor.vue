@@ -28,6 +28,8 @@ import {
     type DocumentAiPromptAction,
 } from '~/plugins/DocumentAiCommands/slashCommandExtension';
 import { createDocumentAiActionSuggestion } from '~/plugins/DocumentAiCommands/suggestions';
+import { PLAIN_TEXT_STARTER_KIT } from '~/utils/editor/plain-text-starter-kit';
+import { replaceEditorDocument } from '~/utils/editor/replace-editor-document';
 
 const props = defineProps<{
     modelValue: string;
@@ -97,20 +99,7 @@ onMounted(() => {
     const documentsEnabled = isMentionSourceEnabled('documents');
     const conversationsEnabled = isMentionSourceEnabled('conversations');
     const extensions: Extensions = [
-        StarterKit.configure({
-            bold: false,
-            italic: false,
-            strike: false,
-            code: false,
-            blockquote: false,
-            heading: false,
-            bulletList: false,
-            orderedList: false,
-            codeBlock: false,
-            horizontalRule: false,
-            dropcursor: false,
-            gapcursor: false,
-        }),
+        StarterKit.configure(PLAIN_TEXT_STARTER_KIT),
         Placeholder.configure({ placeholder: () => props.placeholder }),
         Extension.create({
             name: 'documentAiSubmit',
@@ -177,10 +166,13 @@ onMounted(() => {
     });
 });
 
-watch(() => props.modelValue, (value) => {
+watch([() => props.modelValue, () => props.documentId], ([value, id], [, previousId]) => {
     const instance = editor.value;
-    if (!instance || editorText(instance) === value) return;
-    instance.commands.setContent(plainTextDocument(value), { emitUpdate: false });
+    if (!instance) return;
+    // Another document's prompt must not be reachable through undo.
+    if (id !== previousId) replaceEditorDocument(instance, plainTextDocument(value));
+    else if (editorText(instance) === value) return;
+    else instance.commands.setContent(plainTextDocument(value), { emitUpdate: false });
     collectReferences(instance);
 });
 watch(() => props.placeholder, () => {

@@ -134,10 +134,11 @@ describe('GalleryGrid lifecycle management', () => {
         finish[1]!(new Blob(['obsolete']));
         await flushPromises();
         expect(a.find('img').exists()).toBe(false);
+        expect(sequence).toBe(1); // A detached load never minted a URL.
         finish[2]!(new Blob(['replacement']));
         await flushPromises();
-        expect(a.get('img').attributes('src')).toBe('blob:shared-3');
-        expect(revoke).toHaveBeenCalledWith('blob:shared-2');
+        expect(a.get('img').attributes('src')).toBe('blob:shared-2');
+        expect(revoke).not.toHaveBeenCalledWith('blob:shared-2');
     });
 
     it.each(['offscreen', 'items', 'unmount'])('keeps a joined gallery loading when the initiating gallery leaves by %s', async (exit) => {
@@ -302,7 +303,8 @@ describe('GalleryGrid lifecycle management', () => {
 
     it.each(['workspace', 'items', 'unmount'])('does not resize queued work after %s changes', async (change) => {
         const revoke = vi.fn();
-        stubObjectUrl(vi.fn(() => 'blob:held'), revoke);
+        const create = vi.fn(() => 'blob:held');
+        stubObjectUrl(create, revoke);
         let callback!: IntersectionObserverCallback;
         vi.stubGlobal('IntersectionObserver', vi.fn(function (cb: IntersectionObserverCallback) {
             callback = cb; return { observe: vi.fn(), disconnect: vi.fn() };
@@ -326,7 +328,8 @@ describe('GalleryGrid lifecycle management', () => {
         expect(mocks.getFileBlob).toHaveBeenCalledTimes(8);
         expect(decode).toHaveBeenCalledTimes(3);
         expect(wrapper.findAll('img')).toHaveLength(0);
-        expect(revoke).toHaveBeenCalledTimes(8);
+        expect(create).not.toHaveBeenCalled();
+        expect(revoke).not.toHaveBeenCalled();
     });
 
     it('shares decode admission with message thumbnail prefetch', async () => {

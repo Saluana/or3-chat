@@ -1,5 +1,5 @@
 import { ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue';
-import { createThemeBackgroundTokenResolver } from './backgrounds';
+import { backgroundInvalidationRevision, createThemeBackgroundTokenResolver } from './backgrounds';
 
 const resolveToken = createThemeBackgroundTokenResolver();
 
@@ -10,8 +10,8 @@ export function useResolvedThemeAsset(
     const resolved = ref<string | null>(null);
     let revision = 0;
     watch(
-        () => toValue(token),
-        async (value) => {
+        [() => toValue(token), backgroundInvalidationRevision],
+        async ([value]) => {
             const currentRevision = ++revision;
             const next = value ? await resolveToken(value) : null;
             if (currentRevision === revision) resolved.value = next;

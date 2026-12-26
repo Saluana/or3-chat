@@ -3,6 +3,7 @@ import type { UserThemeOverrides } from '../user-overrides-types';
 
 // Mock dependencies - must be defined before imports
 vi.mock('../backgrounds', () => ({
+    backgroundInvalidationRevision: { value: 0 },
     applyThemeBackgrounds: vi.fn().mockResolvedValue(undefined),
     createThemeBackgroundTokenResolver: vi.fn(() => vi.fn()),
 }));
@@ -11,7 +12,7 @@ vi.mock('../backgrounds', () => ({
 const { applyMergedTheme, __resetMergedThemeApplicationState } = await import(
     '../apply-merged-theme'
 );
-const { applyThemeBackgrounds, createThemeBackgroundTokenResolver } = await import('../backgrounds');
+const { applyThemeBackgrounds, backgroundInvalidationRevision, createThemeBackgroundTokenResolver } = await import('../backgrounds');
 const resolveToken = vi.mocked(createThemeBackgroundTokenResolver).mock.results[0]!.value as ReturnType<typeof vi.fn>;
 
 const mockLoadTheme = vi.fn();
@@ -61,6 +62,64 @@ describe('applyMergedTheme', () => {
 
     afterEach(() => {
         vi.clearAllMocks();
+    });
+
+    it('restores light inline colors while a cancelled dark background is pending', async () => {
+        const light = { colors: { enabled: true, primary: '#abcdef' } };
+        await applyMergedTheme('light', light, mockThemePlugin as any);
+        let valid = true;
+        const pending = Promise.withResolvers<string>();
+        resolveToken.mockReturnValueOnce(pending.promise);
+        const dark = applyMergedTheme('dark', {
+            colors: { enabled: true, primary: '#012345' },
+            backgrounds: { enabled: true, sidebar: { url: 'internal-file://pending' } },
+        }, mockThemePlugin as any, () => valid);
+        await vi.waitFor(() => expect(resolveToken).toHaveBeenCalledWith('internal-file://pending'));
+        valid = false;
+        await applyMergedTheme('light', light, mockThemePlugin as any);
+        pending.resolve('blob:delayed');
+        await dark;
+        expect(document.documentElement.style.getPropertyValue('--md-primary')).toBe('#abcdef');
+    });
+
+    it('uses inherited layers and gradients when disabled and restores explicit size after invalidation', async () => {
+        mockLoadTheme.mockResolvedValue({ backgrounds: { sidebar: { image: '/theme.png', fit: 'cover' } } });
+        const backgrounds = {
+            enabled: true, sidebar: { url: '/custom.png', fit: false, sizePx: 80 },
+            headerGradient: { enabled: false }, bottomNavGradient: { enabled: true },
+        };
+        const apply = () => applyMergedTheme('light', { backgrounds }, mockThemePlugin as any);
+        await apply();
+        const calls = vi.mocked(applyThemeBackgrounds).mock.calls;
+        expect(calls.at(-1)![0]?.sidebar).toMatchObject({ image: '/custom.png', size: '80px', fit: undefined });
+        backgroundInvalidationRevision.value++;
+        await apply();
+        expect(calls).toHaveLength(2);
+        backgrounds.enabled = false;
+        await apply();
+        expect(calls.at(-1)![0]?.sidebar).toEqual({ image: '/theme.png', fit: 'cover' });
+        for (const key of ['header', 'bottomnav']) {
+            expect(document.documentElement.style.getPropertyValue(`--app-${key}-gradient-display`)).toBe('');
+        }
+        expect(backgrounds.sidebar.url).toBe('/custom.png');
+    });
+
+    it('dims and restores the same background on a contrast-only transition', async () => {
+        const apply = () => applyMergedTheme('light', {
+            ui: { reducePatternsInHighContrast: true },
+        }, mockThemePlugin as any);
+        const root = document.documentElement;
+        const initial = root.className;
+        try {
+            for (const [className, opacity] of [['light-high-contrast', 0.04], ['light', 0.2]] as const) {
+                root.className = className;
+                await apply();
+                const layers = vi.mocked(applyThemeBackgrounds).mock.calls.at(-1)![0];
+                expect(layers?.content?.base?.opacity).toBe(opacity);
+            }
+        } finally {
+            root.className = initial;
+        }
     });
 
     it('should apply typography overrides to CSS variables', async () => {

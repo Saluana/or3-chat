@@ -162,6 +162,9 @@ export interface PluginAcquisitionOperation {
     readonly requesterUserId: string;
     /** Local Chat user whose workspace connections satisfy candidate setup. */
     readonly setupOwnerUserId?: string;
+    /** Install for the site and leave the plugin off in every workspace. */
+    readonly installOnly?: true;
+    readonly access?: import('../../pro/releases').SiteProAccess;
     /** A buyer-approved exact-release request; identity only, never a credential. */
     readonly libraryGrant?: {
         readonly requestId: string;
@@ -203,7 +206,7 @@ export interface PluginAcquisitionOperation {
     readonly advisoryCheckpointExpiresAt?: number | null;
     /** Provenance for a covered artifact; credentials and URLs are never stored. */
     readonly acquisitionReceipt?: PluginAcquisitionReceipt | null;
-    readonly acquisitionSource?: 'public' | 'library' | null;
+    readonly acquisitionSource?: 'public' | 'library' | 'site-pro' | null;
     /** Bytes staged so far, so a resume does not restart the download. */
     readonly downloadedBytes: number;
     /** Staging object, when it is still needed to resume. */
@@ -258,6 +261,9 @@ export interface AcquisitionStatusView {
     readonly pluginId: string;
     /** The workspace this operation installs into. */
     readonly workspaceId: string;
+    /** A site installation that leaves the workspace plugin off. */
+    readonly installOnly?: true;
+    readonly access?: import('../../pro/releases').SiteProAccess;
     readonly version: string;
     readonly stage: PluginAcquisitionStage;
     readonly status: PluginAcquisitionStatus;
@@ -293,8 +299,10 @@ export function describeAcquisitionStatus(
     const index = acquisitionStageIndex(operation.stage);
     return {
         operationId: operation.operationId,
+        ...(operation.access ? { access: operation.access } : {}),
         pluginId: operation.pluginId,
         workspaceId: operation.workspaceId,
+        ...(operation.installOnly ? { installOnly: true } : {}),
         version: operation.version,
         stage: operation.stage,
         status: operation.status,

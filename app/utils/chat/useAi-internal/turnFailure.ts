@@ -4,6 +4,7 @@ import type { SendResult } from '~/utils/chat/types';
 import { asAppError, reportError } from '~/utils/errors';
 import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
+import { AssistantWriteConflict } from '~/utils/chat/generation-lease';
 import { finalizeRequest, type ChatRequest, type RequestFinalization } from './requestController';
 import type { createChatViewProjection } from './viewProjection';
 
@@ -53,12 +54,25 @@ export async function finalizeTurnFailure(
         };
     }
     const raw = error instanceof Error ? error : new Error(String(error));
-    const fallbackMessage = grantWarning?.message || (ports.isStaleDevModuleError(error)
+    const conflict = error instanceof AssistantWriteConflict ? error.reason : undefined;
+    let recoverPrompt = false;
+    if (conflict === 'missing' && scope.ownsView() && !stopped) {
+        // Restore text only when the original row is absent. Never resurrect
+        // deleted or superseded history, or send another request automatically.
+        const db = scope.originDb;
+        recoverPrompt = await db.transaction('r', db.threads, db.messages, async () =>
+            !(await db.threads.get(threadId))?.deleted && !(await db.messages.get(userMessageId))
+        ).catch(() => false);
+    }
+    const conflictMessage = conflict === 'missing'
+        ? 'The local reply disappeared during generation. Check your chat and Files before retrying. Free disk space if needed.'
+        : conflict ? 'The saved reply changed or was removed. OR3 stopped this stream to avoid overwriting the chat.' : undefined;
+    const fallbackMessage = conflictMessage || grantWarning?.message || (ports.isStaleDevModuleError(error)
         ? 'The development server reloaded. Reload OR3, then retry the saved message from the conversation.'
         : undefined);
     const visible = asAppError(raw, {
         code: 'ERR_STREAM_FAILURE',
-        operation: 'chat_reply',
+        operation: conflict ? undefined : 'chat_reply',
         ...(fallbackMessage ? { fallbackMessage } : {}),
     });
     if (stopped) {
@@ -80,6 +94,7 @@ export async function finalizeTurnFailure(
         ?? (error instanceof ToolIterationLimitError ? 'tool_iteration_limit' : 'stream_error');
     const result: SendResult = {
         status: 'failed', requestId, reason, error: visible.message,
+        ...(recoverPrompt && scope.ownsView() ? { recoverPrompt: true } : {}),
         userMessageId, assistantMessageId: scope.assistantMessageId,
     };
     if (grantWarning && scope.ownsView()) grantWarning.show();
@@ -91,6 +106,7 @@ export async function finalizeTurnFailure(
     });
     reportFinalization(await finalizeRequest(scope, {
         outcome: 'failed',
+        persistence: conflict ? 'superseded' : 'request',
         error: visible,
         messageError: ctx.phase === 'native' && reason === 'context_full' ? 'context_full' : 'stream_interrupted',
         generationState: 'interrupted',

@@ -445,6 +445,68 @@ describe('user webhook API routes', () => {
         expect(await store.getDeliveryLogs(created.webhook.id, 0)).toEqual([]);
     });
 
+    it.each([
+        ['label', { label: '  Renamed ' }, { label: 'Renamed' }],
+        ['events', { events: ['thread.updated'] }, { events: ['thread.updated'] }],
+        ['url', { url: 'https://example.com/hooks/moved' }, { url: 'https://example.com/hooks/moved' }],
+    ])('changes only the %s when that is all the request contains', async (_field, body, changed) => {
+        const store = getRegisteredStore();
+        const { id, ...original } = await store.createWebhook(createWebhookInput());
+        const { default: patchHandler } = await import('../[id].patch');
+
+        await patchHandler(makeEvent({ params: { id }, body }));
+
+        expect(await store.getWebhook(id)).toEqual({ id, ...original, ...changed, updated_at: expect.any(Number) });
+    });
+
+    it('returns the newest 100 deliveries without loading the whole retention window', async () => {
+        const store = getRegisteredStore();
+        const webhook = await store.createWebhook(createWebhookInput());
+        const now = Date.now();
+        // 1,000 deliveries, one every four minutes.
+        for (let i = 0; i < 1_000; i++) {
+            await store.createDeliveryLog(createDeliveryLogInput(webhook.id, {
+                event_id: String(i), status: 'success', next_retry_at: null, created_at: now - i * 4 * 60_000,
+            }));
+        }
+        const getDeliveryLogs = vi.spyOn(store, 'getDeliveryLogs');
+        const { default: logsHandler } = await import('../[id]/logs.get');
+
+        const { logs } = await logsHandler(makeEvent({ params: { id: webhook.id } }));
+
+        expect(logs.map(log => log.event_id)).toEqual(Array.from({ length: 100 }, (_, i) => String(i)));
+        const loaded = await Promise.all(getDeliveryLogs.mock.results.map(async result => (await result.value).length));
+        expect(Math.max(...loaded)).toBeLessThan(300);
+    });
+
+    it('still finds the only delivery of a quiet webhook', async () => {
+        const store = getRegisteredStore();
+        const webhook = await store.createWebhook(createWebhookInput());
+        await store.createDeliveryLog(createDeliveryLogInput(webhook.id, {
+            event_id: 'old', status: 'success', next_retry_at: null, created_at: Date.now() - 71 * 60 * 60_000,
+        }));
+        const { default: logsHandler } = await import('../[id]/logs.get');
+
+        const { logs } = await logsHandler(makeEvent({ params: { id: webhook.id } }));
+        expect(logs.map(log => log.event_id)).toEqual(['old']);
+    });
+
+    it('refuses test pings above the delivery rate limit without storing or sending them', async () => {
+        runtimeConfig.webhooks.rateLimitPerMinute = 1;
+        const store = getRegisteredStore();
+        const webhook = await store.createWebhook(createWebhookInput());
+        const { default: testHandler } = await import('../[id]/test.post');
+        const event = makeEvent({ params: { id: webhook.id } });
+        event.node.res.setHeader = vi.fn();
+
+        await testHandler(event);
+        await expect(testHandler(event)).rejects.toMatchObject({ statusCode: 429 });
+        expect(event.node.res.setHeader).toHaveBeenCalledWith('Retry-After', 60);
+
+        expect(sendTestPingMock).toHaveBeenCalledTimes(1);
+        expect(await store.getDeliveryLogs(webhook.id, 0)).toHaveLength(1);
+    });
+
     it('returns validation errors for bad input and enforced limits', async () => {
         const createHandler =
             (await import('../index.post')).default as (

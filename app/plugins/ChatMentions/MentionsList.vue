@@ -84,7 +84,7 @@
                                     flatIndex(section, idx) === selectedIndex,
                             },
                         ]"
-                        :style="{ animationDelay: `${flatIndex(section, idx) * 20}ms` }"
+                        :style="{ animationDelay: `${Math.min(flatIndex(section, idx), 5) * 20}ms` }"
                         @click="selectItem(flatIndex(section, idx))"
                         @mouseenter="selectedIndex = flatIndex(section, idx)"
                     >
@@ -163,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+import { isComposingKey } from '~/utils/keyboard-composition';
 import { motionScrollBehavior } from '~/utils/motion';
 import { mentionResultsPerGroup } from './useChatMentions';
 const hoistedUiSearchIcon = useIcon('ui.search');
@@ -280,7 +281,9 @@ watch(
 
 watch(activeTab, () => {
     nextTick(() => {
-        searchInputRef.value?.focus();
+        if (!window.matchMedia?.('(pointer: coarse)').matches) {
+            searchInputRef.value?.focus({ preventScroll: true });
+        }
     });
 });
 
@@ -296,7 +299,7 @@ function flatIndex(section: SectionBucket, idx: number) {
 }
 
 function handleSearchKeydown(event: KeyboardEvent) {
-    if (!flatItems.value.length) {
+    if (isComposingKey(event) || !flatItems.value.length) {
         return;
     }
     if (event.key === 'ArrowDown') {
@@ -312,7 +315,7 @@ function handleSearchKeydown(event: KeyboardEvent) {
 }
 
 function onKeyDown({ event }: { event: KeyboardEvent }) {
-    if (!flatItems.value.length) return false;
+    if (isComposingKey(event) || !flatItems.value.length) return false;
 
     if (event.key === 'ArrowUp') {
         upHandler();
@@ -561,6 +564,8 @@ defineExpose({
         transform: translateX(0);
     }
 }
+
+.suggestion-item.is-selected { animation-duration: 0s; animation-delay: 0s !important; }
 
 .suggestion-item:hover,
 .suggestion-item.is-selected {

@@ -1,5 +1,6 @@
+import { usageMessages } from './attachment-identity';
 import type { ToolDefinition, ToolChoice } from './types';
-import type { ORContentPart, ORMessage as BuiltMessage } from '~/core/auth/openrouter-build';
+import type { ORMessage } from './openrouter-message';
 import type { StreamedFieldMode } from '~~/shared/openrouter/parseOpenRouterSSE';
 import type { OpenRouterReasoningConfig } from '~~/shared/openrouter/reasoning';
 import { getAnthropicPromptCacheControl, type OpenRouterCacheControl } from '~~/shared/openrouter/request';
@@ -9,17 +10,7 @@ import { admitProviderRequest, ChatContextAdmissionError, type ContextRequestPol
 import { estimateMeasuredChatRequest } from '~~/shared/chat/request-usage';
 import { countTokensApprox } from './tokens';
 
-type ORMessagePart = ORContentPart | { type: string; [key: string]: unknown };
-
-// Permissive message type that accepts both strict ORMessage from openrouter-build
-// and tool messages. Content is optional for tool role messages.
-export type ORMessage = BuiltMessage | {
-    role: string;
-    content?: string | ORMessagePart[];
-    name?: string;
-    tool_call_id?: string;
-    [key: string]: unknown;
-};
+export type { ORMessage } from './openrouter-message';
 
 export type OpenRouterRequestBody = {
     model: string;
@@ -84,7 +75,7 @@ export type OpenRouterStreamParams = {
 };
 
 /** Single provider-body constructor used by admission and dispatch. */
-export function buildOpenRouterRequestBody(params: OpenRouterStreamParams): OpenRouterRequestBody {
+function serializeRequest(params: OpenRouterStreamParams): string {
     const body: OpenRouterRequestBody = { model: params.model, messages: params.orMessages, stream: true };
     if (params.modalities?.length) body.modalities = params.modalities;
     if (params.maxCompletionTokens !== undefined) body.max_tokens = params.maxCompletionTokens;
@@ -95,14 +86,24 @@ export function buildOpenRouterRequestBody(params: OpenRouterStreamParams): Open
         body.tools = params.tools.map(stripUiMetadata);
         body.tool_choice = params.toolChoice ?? 'auto';
     }
-    return JSON.parse(JSON.stringify(body)) as OpenRouterRequestBody;
+    return JSON.stringify(body);
 }
+
+export function buildOpenRouterRequestBody(params: OpenRouterStreamParams): OpenRouterRequestBody {
+    return JSON.parse(serializeRequest(params)) as OpenRouterRequestBody;
+}
+
+// One successful admission per live turn. Compare the entire wire input and
+// policy by value: hooks and tool rounds can mutate arrays in place. Only
+// share the computed allowance, never mutable transport envelopes.
+const admissions = new WeakMap<AbortSignal, { request: string; policy: string; maximum: number }>();
 
 /** Admit the exact detached provider projection while preserving the host envelope. */
 export async function prepareOpenRouterDispatch(params: OpenRouterStreamParams): Promise<{
     hostBody: OpenRouterRequestBody; providerBody: OpenRouterRequestBody;
 }> {
-    const body = buildOpenRouterRequestBody(params);
+    const request = serializeRequest(params);
+    const body = JSON.parse(request) as OpenRouterRequestBody;
     if (params.projectContext) {
         const { assertProjectContextIncluded } = await import('~/utils/projects/context');
         assertProjectContextIncluded(params.projectContext, body.messages);
@@ -113,6 +114,14 @@ export async function prepareOpenRouterDispatch(params: OpenRouterStreamParams):
         return { hostBody: body, providerBody: encodeProviderRequest({ ...body }) };
     }
     const policy = params.contextPolicy;
+    const signal = params.projectContext ? undefined : params.signal;
+    const policyKey = signal ? JSON.stringify(policy) : '';
+    const cached = signal && admissions.get(signal);
+    if (cached && cached.request === request && cached.policy === policyKey) {
+        signal.throwIfAborted();
+        body.max_tokens = cached.maximum;
+        return { hostBody: body, providerBody: encodeProviderRequest({ ...body }) };
+    }
     const admit = async () => {
         // The host envelope retains the legacy model hint for server-side tool
         // validation. Count the provider projection that will actually be sent.
@@ -121,10 +130,12 @@ export async function prepareOpenRouterDispatch(params: OpenRouterStreamParams):
             requestedCompletionTokens: policy.requestedCompletionTokens ?? params.maxCompletionTokens },
             countTokensApprox, params.signal, async (request) => {
             const { messages, ...configuration } = request;
-            return estimateMeasuredChatRequest({ model: request.model, messages, tools: request.tools,
+            return estimateMeasuredChatRequest({ model: request.model, messages: usageMessages(messages, params.signal), tools: request.tools,
                 modalities: request.modalities, configuration, usage: params.contextPolicy?.measuredUsage,
                 countText: countTokensApprox });
         });
+        if (signal && admitted.max_tokens !== undefined)
+            admissions.set(signal, { request, policy: policyKey, maximum: admitted.max_tokens });
         body.max_tokens = admitted.max_tokens;
         return { hostBody: body, providerBody: admitted };
     };

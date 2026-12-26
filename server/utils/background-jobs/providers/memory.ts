@@ -32,12 +32,18 @@ import { AdmissionCancelledError, getChatJobExecution } from '../types';
 import { getJobConfig } from '../store';
 import { readRequestUsage } from '~~/shared/chat/compaction';
 import { toolCallFingerprint } from '~~/shared/chat/tool-ledger';
+import { emitJobStatus } from '../viewers';
+import { reconcileBackgroundJobHistory } from '../history';
 import { logBackgroundEvent } from '../logging';
 
 /**
  * Internal job record that includes an AbortController.
  */
 interface MemoryJob extends BackgroundJob {
+    historyRetryAt?: number;
+    historyRetryCount?: number;
+    lastHistoryAttemptAt?: number;
+    revision: number;
     abortController: AbortController;
     idempotencyKey?: string;
 }
@@ -101,7 +107,7 @@ async function cleanupExpiredJobs(): Promise<number> {
         // is still pending must never be reclaimed by retention.
         const historySettled =
             !job.historyPhase ||
-            job.historyPhase === 'ready' ||
+            (job.historyPhase === 'ready' && !getChatJobExecution(job)?.history) ||
             job.historyPhase === 'committed' ||
             job.historyPhase === 'superseded';
         const isStale =
@@ -112,12 +118,28 @@ async function cleanupExpiredJobs(): Promise<number> {
         if (isTimedOut) {
             // This is an inactivity watchdog, never a total runtime limit. A
             // workflow that is actively receiving model output must remain live.
-            job.abortController.abort();
+            job.leaseOwner = undefined;
+            job.leaseExpiresAt = undefined;
+            job.revision++;
             job.status = 'error';
             job.error = 'Job timed out';
             job.completedAt = now;
             if (getChatJobExecution(job)?.history && job.historyPhase !== 'admission_pending') {
                 job.historyPhase = 'finalization_pending';
+            }
+            job.abortController.abort();
+            const snapshot = toPublicJob(job);
+            emitJobStatus(id, 'error', {
+                content: snapshot.content, contentLength: snapshot.content.length,
+                reasoning: snapshot.reasoning, reasoningLength: snapshot.reasoning.length,
+                chunksReceived: snapshot.chunksReceived, attempt: snapshot.attempts,
+                completedAt: now, error: snapshot.error, usage: snapshot.usage,
+                tool_calls: snapshot.tool_calls, workflow_state: snapshot.workflow_state,
+            });
+            if (snapshot.historyPhase === 'finalization_pending') {
+                void reconcileBackgroundJobHistory(memoryJobProvider, snapshot).catch(() => {
+                    // The pending history scan retries transient failures.
+                });
             }
             cleaned++;
         } else if (isStale) {
@@ -172,15 +194,15 @@ function throwLeaseLost(): never {
 
 function toPublicJob(job: MemoryJob): BackgroundJob {
     const {
+        historyRetryAt: _historyRetryAt,
+        historyRetryCount: _historyRetryCount,
+        lastHistoryAttemptAt: _lastHistoryAttemptAt,
+        revision: _revision,
         abortController: _,
         idempotencyKey: _idempotencyKey,
         ...result
     } = job;
-    return result;
-}
-
-function cloneJob(job: MemoryJob): BackgroundJob {
-    return structuredClone(toPublicJob(job));
+    return structuredClone(result);
 }
 
 function claimJobRecord(
@@ -214,6 +236,7 @@ function claimJobRecord(
     const recovering = (job.attempts ?? 0) > 0 && !execution.cancellationRequestedAt &&
         !execution.delegationDispatch && execution.modelDispatch !== 'started' &&
         (execution.modelDispatch === 'ready' || !!execution.delegationRecoveryPolicy || !execution.history);
+    job.revision++;
     job.leaseOwner = leaseOwner;
     job.leaseExpiresAt = leaseExpiresAt;
     job.attempts = (job.attempts ?? 0) + 1;
@@ -294,6 +317,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         const now = Date.now();
         const job: MemoryJob = {
             id,
+            revision: 0,
             userId: params.userId,
             threadId: params.threadId,
             messageId: params.messageId,
@@ -318,6 +342,15 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
 
         jobs.set(id, job);
         return id;
+    },
+
+    async getJobControl(jobId, userId) {
+        const job = jobs.get(jobId);
+        if (!job || (userId !== '*' && job.userId !== userId)) return null;
+        return {
+            status: job.status, attempts: job.attempts ?? 0, leaseOwner: job.leaseOwner,
+            workspaceId: job.execution?.workspaceId, revision: job.revision,
+        };
     },
 
     async getJob(jobId: string, userId: string): Promise<BackgroundJob | null> {
@@ -357,6 +390,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         if (job) {
             if (job.status === 'streaming') {
                 await this.abortJob(job.id, userId);
+                job.revision++;
                 job.error = 'Cancelled by user';
                 cancelledAdmissions.set(
                     admissionKey(userId, admissionId),
@@ -376,6 +410,10 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
 
     async updateJob(jobId: string, update: JobUpdate): Promise<void> {
         const job = jobs.get(jobId);
+        if (job && (job.status === 'aborted' ||
+            (ownsLease(job, update.leaseOwner) && getChatJobExecution(job)?.cancellationRequestedAt !== undefined))) {
+            throw Object.assign(new Error('Job stopped by user'), { name: 'AbortError' });
+        }
         if (
             !job ||
             job.status !== 'streaming' ||
@@ -402,6 +440,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         }
         const usage = readRequestUsage(update.usage);
         if (usage) job.usage = usage;
+        job.revision++;
         job.lastActivityAt = Date.now();
     },
 
@@ -423,6 +462,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
 
         job.status = 'complete';
         job.content = finalContent;
+        job.revision++;
         job.completedAt = Date.now();
     },
 
@@ -444,6 +484,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
 
         job.status = 'error';
         job.error = error;
+        job.revision++;
         job.completedAt = Date.now();
     },
 
@@ -463,6 +504,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
 
         const execution = getChatJobExecution(job);
         if (execution && !execution.clientToolCall && job.leaseOwner && (job.leaseExpiresAt ?? 0) > Date.now()) {
+            job.revision++;
             execution.cancellationRequestedAt ??= Date.now();
             job.abortController.abort();
             return true;
@@ -470,6 +512,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         // Abort the controller (stops the upstream fetch)
         job.abortController.abort();
         job.status = 'aborted';
+        job.revision++;
         job.completedAt = Date.now();
         if (getChatJobExecution(job)?.history && job.historyPhase !== 'admission_pending') {
             job.historyPhase = 'finalization_pending';
@@ -535,6 +578,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         }
         if (getChatJobExecution(job)?.cancellationRequestedAt)
             throw Object.assign(new Error('Job stopped by user'), { name: 'AbortError' });
+        job.revision++;
         job.execution = execution;
         return true;
     },
@@ -564,8 +608,9 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         pending.claimToken = claimToken;
         pending.claimExpiresAt = claimExpiresAt;
         pending.claimFingerprint = toolCallFingerprint(pending.name, pending.arguments);
+        job.revision++;
         job.lastActivityAt = Date.now();
-        return cloneJob(job);
+        return toPublicJob(job);
     },
 
     async settleClientToolCall(
@@ -598,6 +643,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         job.tool_calls = toolCalls;
         job.leaseOwner = undefined;
         job.leaseExpiresAt = undefined;
+        job.revision++;
         job.lastActivityAt = Date.now();
         return true;
     },
@@ -614,6 +660,7 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         }
         if (getChatJobExecution(job)?.cancellationRequestedAt && snapshot.status !== 'aborted')
             throw Object.assign(new Error('Job stopped by user'), { name: 'AbortError' });
+        job.revision++;
         job.status = snapshot.status;
         job.content = snapshot.content;
         job.reasoning = snapshot.reasoning;
@@ -630,6 +677,33 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         return true;
     },
 
+    async completeAdmissionHistoryPhase(jobId, userId) {
+        const job = jobs.get(jobId);
+        if (!job || job.userId !== userId) return null;
+        if (job.historyPhase === 'admission_pending') {
+            job.historyPhase = job.status === 'streaming' ? 'ready' : 'finalization_pending';
+            job.revision++;
+            delete job.historyRetryAt;
+            delete job.historyRetryCount;
+            delete job.lastHistoryAttemptAt;
+        }
+        return toPublicJob(job);
+    },
+
+    async deferHistoryRetry(jobId, userId, options) {
+        const job = jobs.get(jobId);
+        if (!job || job.userId !== userId) return;
+        const attempt = job.historyRetryCount ?? 0;
+        job.historyRetryCount = attempt + 1;
+        job.lastHistoryAttemptAt = Date.now();
+        const baseDelay = Math.min(60_000, 10_000 * 2 ** Math.min(attempt, 3));
+        const policyMin = getChatJobExecution(job)?.delegationRecoveryPolicy === 'v1' ? 30_000 : 0;
+        const minDelay = typeof options?.minDelayMs === 'number' && Number.isFinite(options.minDelayMs)
+            ? Math.max(policyMin, options.minDelayMs) : policyMin;
+        const nextRetryAt = job.lastHistoryAttemptAt + Math.max(baseDelay, minDelay);
+        job.historyRetryAt = Math.max(job.historyRetryAt ?? 0, nextRetryAt);
+    },
+
     async setHistoryPhase(
         jobId: string,
         phase: GenerationHistoryPhase,
@@ -643,6 +717,12 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         ) {
             return false;
         }
+        job.revision++;
+        if (job.historyPhase !== phase) {
+            delete job.historyRetryAt;
+            delete job.historyRetryCount;
+            delete job.lastHistoryAttemptAt;
+        }
         job.historyPhase = phase;
         return true;
     },
@@ -650,13 +730,17 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
     async getPendingHistoryJobs(limit: number): Promise<BackgroundJob[]> {
         return Array.from(jobs.values())
             .filter(
-                (job) =>
+                (job) => (job.historyRetryAt ?? 0) <= Date.now() && (
                     job.historyPhase === 'admission_pending' ||
-                    job.historyPhase === 'finalization_pending'
+                    job.historyPhase === 'finalization_pending' ||
+                    (job.historyPhase === 'ready' && job.status !== 'streaming' && !!getChatJobExecution(job)?.history)
+                )
             )
-            .sort((left, right) => left.startedAt - right.startedAt)
+            .sort((left, right) => (left.historyRetryAt ?? left.startedAt) - (right.historyRetryAt ?? right.startedAt)
+                || left.startedAt - right.startedAt
+                || left.id.localeCompare(right.id))
             .slice(0, Math.max(1, limit))
-            .map(cloneJob);
+            .map(toPublicJob);
     },
 
     async cleanupExpired(): Promise<number> {
@@ -671,7 +755,8 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
     async getShutdownBlockerCount(): Promise<number> {
         return Array.from(jobs.values()).filter(job => job.status === 'streaming'
             || job.historyPhase === 'admission_pending'
-            || job.historyPhase === 'finalization_pending').length;
+            || job.historyPhase === 'finalization_pending'
+            || (job.historyPhase === 'ready' && !!getChatJobExecution(job)?.history)).length;
     },
 };
 

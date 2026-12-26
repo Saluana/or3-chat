@@ -1,3 +1,6 @@
+import { createHmac } from 'node:crypto';
+import { registerBillingClosure } from '~~/server/utils/account-deletion/billing';
+import { isAccountClosed } from '~~/server/utils/account-deletion/registry';
 import { defineNitroPlugin } from 'nitropack/runtime';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -24,10 +27,16 @@ export default defineNitroPlugin(app => {
     const quota = new AccountStorageQuota(config.syncDatabasePath, store);
     const service = new BillingService(store, new Stripe(config.secretKey, { timeout: 15_000, maxNetworkRetries: 1 }), config, userId => quota.usedBytes(userId));
     const uninstall = installBillingService(service);
+    const identity = store.db.prepare("SELECT value FROM billing_private_settings WHERE name='trial_hash_key'").get() as { value: string };
+    // Pin the exact Stripe authority too. Key rotation during a closure
+    // requires operator review instead of treating a new account as empty.
+    const binding = createHmac('sha256', identity.value)
+        .update('account-closure-v1:').update(config.secretKey).digest('hex');
+    const releaseClosure = registerBillingClosure(userId => service.closeAccount(userId), binding);
     const uninstallQuota = installAccountQuota(quota);
     const unavailable: CloudAccess = { enabled: false, expiresAt: 0 };
     const releaseAccess = registerCloudAccessPolicy(async (event, session) => {
-        if (!session.authenticated || !session.user) return unavailable;
+        if (!session.authenticated || !session.user || isAccountClosed(session.user.id)) return unavailable;
         const workspaceId = session.workspace?.id;
         const owner = workspaceId ? quota.workspaceOwner(workspaceId) : null;
         if (workspaceId && !owner) return unavailable;
@@ -51,6 +60,16 @@ export default defineNitroPlugin(app => {
         };
     }, {
         requirePersonalAiCredentials: true,
+        personalPlan: userId => {
+            if (isAccountClosed(userId)) return { current: false, endsAt: null, entitlements: [] };
+            const account = store.findAccount(userId);
+            const status = account && store.describe(account);
+            return {
+                current: status?.allowed === true,
+                endsAt: status?.allowed ? status.accessExpiresAt ?? null : null,
+                entitlements: [...(status?.allowed ? ['hosted-access'] : []), ...(status?.state === 'active' ? ['paid'] : [])],
+            };
+        },
         deviceConnectors: (event, session) => {
             if (!session.user?.id || !session.workspace?.id ||
                 !can(session, 'workspace.write', { kind: 'workspace', id: session.workspace.id }).allowed ||
@@ -75,6 +94,7 @@ export default defineNitroPlugin(app => {
         return [...existing, ...(status.allowed ? ['hosted-access'] : []), ...(status.state === 'active' ? ['paid'] : [])];
     });
     app.hooks.hook('close', () => {
+        releaseClosure();
         releaseAccess();
         undecorate();
         quota.close();

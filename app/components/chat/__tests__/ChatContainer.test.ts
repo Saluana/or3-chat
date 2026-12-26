@@ -1,13 +1,17 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { flushPromises, mount as mountComponent } from '@vue/test-utils';
 import * as nuxtImports from '#imports';
 import * as nuxtApp from '#app';
 import { kv } from '~/db';
-import { evictWorkspaceDb, getActiveWorkspaceId, getWorkspaceGeneration, setActiveWorkspaceDb } from '~/db/client';
+import { evictWorkspaceDb, getActiveWorkspaceId, getDb, getWorkspaceGeneration, setActiveWorkspaceDb } from '~/db/client';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine, tryGetHooks } from '~/core/hooks/useHooks';
 import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h, KeepAlive, nextTick, reactive, ref, shallowRef, toRaw, type Component } from 'vue';
+import { images, registerFixtures, videos } from '~~/shared/or-media/__tests__/fixtures';
+import * as activity from '~/composables/core/useCachedViewActivity';
+import * as iconResolver from '~/composables/useIcon';
+import * as homeTheme from '~/composables/chat/useWorkspaceChatHomeTheme';
 import ChatContainer from '../ChatContainer.vue';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import type { ChatRequestState, SendResult } from '~/utils/chat/types';
@@ -61,8 +65,9 @@ vi.mock('~/state/global', () => ({
     isMobile: { value: false },
 }));
 
-vi.mock('~/utils/chat/uiMessages', () => ({
-    ensureUiMessage: (m: any) => m,
+vi.mock('../ChatMessage.vue', () => ({
+    default: { name: 'ChatMessage', template: '<div />' },
+    prefetchChatMessageMarkdown: vi.fn().mockResolvedValue(undefined),
 }));
 
 const chatInstances: Array<ReturnType<typeof makeChatInstance>> = [];
@@ -81,7 +86,7 @@ const makeChatInstance = vi.hoisted(
             aborted: false,
             version: 0,
         });
-        const tailAssistant = ref<Record<string, unknown> | null>(null);
+        const tailAssistant = shallowRef<Record<string, unknown> | null>(null);
         const instance = {
             messages,
             rawMessages: ref<Record<string, unknown>[]>([]),
@@ -93,6 +98,7 @@ const makeChatInstance = vi.hoisted(
             tailAssistant,
             backgroundJobId: ref<string | null>(null),
             backgroundJobMode: ref('none'),
+            prewarmSendPipeline: vi.fn(),
             sendMessage: vi.fn().mockResolvedValue(undefined),
             retryMessage: vi.fn(),
             continueMessage: vi.fn(),
@@ -122,9 +128,8 @@ useChatMock.mockImplementation(() => {
     return instance;
 });
 
-vi.mock('@vueuse/core', async (importOriginal) => ({
-    ...await importOriginal<typeof import('@vueuse/core')>(),
-    useElementSize: () => ({ width: { value: 1000 }, height: { value: 800 } }),
+vi.mock('~/composables/ui/useObservedElementSize', () => ({
+    useObservedElementSize: () => ({ width: ref(1000), height: ref(800) }),
 }));
 
 // Mock child components
@@ -153,7 +158,9 @@ const LazyChatMessage = defineComponent({
         </div>
     `,
 });
-const LazyChatInputDropper = { template: '<div>Input</div>' };
+const LazyChatInputDropper = { methods: {
+    getSendOptions: () => ({ thinking: true, reasoningEffort: 'high' }),
+}, props: { historyLoading: Boolean }, template: '<div>Input</div>' };
 const lazyBoundaryUpdates = vi.fn<(id: string) => void>();
 const AsyncThemeMessage = Object.assign(defineAsyncComponent(async () => LazyChatMessage), {
     updated(this: { $attrs: { message: { id: string } } }) {
@@ -163,7 +170,8 @@ const AsyncThemeMessage = Object.assign(defineAsyncComponent(async () => LazyCha
 
 const createThemeMock = (messageRenderer: Component = LazyChatMessage) => ({
     ...useNuxtApp().$theme,
-    activeComponents: shallowRef({
+    activeTheme: ref('blank'),
+    activeComponents: shallowRef<Record<string, Component>>({
         ...CORE_APP_COMPONENT_DEFAULTS,
         'chat-message': messageRenderer,
         'chat-input': LazyChatInputDropper,
@@ -175,12 +183,100 @@ beforeEach(() => {
     vi.spyOn(nuxtApp, 'useNuxtApp').mockImplementation(() => {
         const app = useNuxtApp();
         const theme = getCurrentInstance()?.appContext.config.globalProperties.$theme;
-        return { ...app, $theme: theme ?? createThemeMock() };
+        return { ...app, vueApp: getCurrentInstance()?.appContext.app ?? app.vueApp, $theme: theme ?? createThemeMock() };
     });
 });
 afterEach(() => { vi.mocked(nuxtApp.useNuxtApp).mockRestore(); });
 
 describe('ChatContainer', () => {
+    it('does not block a second thread while retrying the first', async () => {
+        const sendFn = vi.fn().mockResolvedValue({ status: 'complete' });
+        const instance = makeChatInstance({ send: sendFn });
+        const held = Promise.withResolvers<unknown>();
+        instance.retryMessage.mockReturnValueOnce(held.promise);
+        instance.messages.value = [{ id: 'reply', role: 'assistant', text: 'Answer' }];
+        const wrapper = mountChatInstance(instance);
+        await flushPromises();
+        wrapper.getComponent(LazyChatMessage).vm.$emit('retry', 'reply');
+        await nextTick(); await nextTick();
+        const composer = () => wrapper.getComponent(LazyChatInputDropper);
+        const send = async () => { composer().vm.$emit('send', { text: 'Hello', model: 'model', settings: {}, registerResult: vi.fn() }); await flushPromises(); };
+        const text = () => /Preparing retry/.test(wrapper.text());
+        expect(instance.retryMessage.mock.calls[0]?.[2]).toEqual({ thinking: true, reasoningEffort: 'high' });
+        expect(text()).toBe(true);
+        wrapper.getComponent(LazyChatMessage).vm.$emit('continue', 'reply');
+        expect(instance.continueMessage).not.toHaveBeenCalled();
+        instance.messages.value = [{ id: 'other', role: 'assistant', text: 'Other chat' }];
+        await wrapper.setProps({ threadId: 'thread-2', messageHistory: [{ id: 'other', role: 'assistant', content: 'Other chat' }] });
+        await flushPromises();
+        await send();
+        expect(text()).toBe(false);
+        expect(sendFn).toHaveBeenCalledOnce();
+        held.resolve({ status: 'complete' });
+        await flushPromises();
+        wrapper.unmount();
+    });
+
+    it.each(['rejected', 'exception'])('suppresses late retry %s notifications after workspace changes', async mode => {
+        const add = vi.fn();
+        const spy = vi.spyOn(nuxtImports, 'useToast').mockReturnValue({ ...nuxtImports.useToast(), add });
+        const previous = getActiveWorkspaceId();
+        const instance = makeChatInstance();
+        const retry = Promise.withResolvers<unknown>();
+        instance.retryMessage.mockReturnValueOnce(retry.promise);
+        try {
+            instance.messages.value = [{ id: 'reply', role: 'assistant', text: 'Answer' }];
+            const wrapper = mountChatInstance(instance);
+            await flushPromises();
+            wrapper.getComponent(LazyChatMessage).vm.$emit('retry', 'reply');
+            await nextTick();
+            expect(instance.retryMessage).toHaveBeenCalled();
+            setActiveWorkspaceDb('late-retry-test');
+            setActiveWorkspaceDb(previous);
+            if (mode === 'exception') retry.reject(new Error('offline'));
+            else retry.resolve({ status: 'rejected' });
+            await flushPromises();
+            expect(add).not.toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/^Retry/) }));
+        } finally {
+            spy.mockRestore();
+            setActiveWorkspaceDb(previous);
+        }
+    });
+
+    it('renders the newest replies without seeding the controller with partial history', async () => {
+        const replace = vi.fn();
+        const send = vi.fn().mockResolvedValue({ status: 'complete' });
+        const instance = makeChatInstance({ replaceCanonicalHistory: replace, send });
+        const recent = [{ id: 'last', role: 'assistant' as const, content: 'Newest reply' }];
+        const wrapper = mountChatInstance(instance, { tabId: 'opening', messageHistory: undefined, recentMessages: recent });
+        await flushPromises();
+        expect(rowFor(wrapper, 'last').find('.test-text').text()).toBe('Newest reply');
+        expect(wrapper.get('main').attributes('inert')).toBeUndefined();
+        const composer = wrapper.getComponent(LazyChatInputDropper);
+        expect(composer.props('historyLoading')).toBe(true);
+        expect(wrapper.emitted('tab-status')).toBeUndefined();
+        const draft = { text: 'Early draft', model: 'model', settings: {}, registerResult: vi.fn() };
+        composer.vm.$emit('send', draft);
+        const message = wrapper.getComponent(LazyChatMessage);
+        expect(message.props('retryDisabled')).toBe(true);
+        message.vm.$emit('retry', 'last');
+        message.vm.$emit('continue', 'last');
+        await flushPromises();
+        expect(send).not.toHaveBeenCalled();
+        expect(instance.retryMessage).not.toHaveBeenCalled();
+        expect(instance.continueMessage).not.toHaveBeenCalled();
+        expect(useChatMock).toHaveBeenCalledWith(undefined, 'thread-1', undefined, expect.any(Object));
+        expect(replace).not.toHaveBeenCalled();
+        const full = [{ id: 'first', role: 'user' as const, content: 'First prompt' }, ...recent];
+        await wrapper.setProps({ recentMessages: undefined, messageHistory: full });
+        expect(replace).toHaveBeenCalledExactlyOnceWith(full);
+        expect(composer.props('historyLoading')).toBe(false);
+        expect(wrapper.emitted('tab-status')).toEqual([['idle', 'opening']]);
+        expect(send).not.toHaveBeenCalled();
+        composer.vm.$emit('send', draft);
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
     it('accepts synced completion for a reloaded pending turn without a local request', async () => {
         const replace = vi.fn();
         const instance = makeChatInstance({ replaceCanonicalHistory: replace });
@@ -287,6 +383,126 @@ describe('ChatContainer', () => {
         };
     }
 
+    it('keeps one directly exposed composer through all built-in layouts', async () => {
+        const options = chatMountOptions({ tabId: 'draft' });
+        const theme = options.global.config.globalProperties.$theme;
+        theme.activeComponents.value['chat-input'] = CORE_APP_COMPONENT_DEFAULTS['chat-input'];
+        const captureDraft = vi.fn();
+        const getSendOptions = vi.fn(() => ({ model: 'selected' }));
+        const ChatInputDropper = defineComponent({
+            name: 'ChatInputDropper',
+            props: ['containerWidth', 'tabId', 'paneId', 'threadId'],
+            setup(_, { expose }) {
+                expose({ captureDraft, getSendOptions });
+                return () => h('textarea');
+            },
+        });
+        Object.assign(options.global.stubs, { ChatInputDropper });
+        const wrapper = mount(ChatContainer, options);
+        const initial = wrapper.getComponent(ChatInputDropper);
+        const shell = initial.element.parentElement;
+        const composer = wrapper.vm.$refs.cardComposer as { captureDraft: () => void; getSendOptions: () => unknown };
+        for (const [name, prefix] of [
+            ['blank', 'blank2'], ['carbon', 'carbon'], ['material', 'm3'],
+            ['liquid-glass', 'liquid-glass2'], ['retro', ''], ['cyberpunk', ''], ['blank', 'blank2'],
+        ] as const) {
+            theme.activeTheme.value = name;
+            await nextTick();
+            const input = wrapper.getComponent(ChatInputDropper);
+            expect(input.element).toBe(initial.element);
+            expect(input.element.parentElement).toBe(shell);
+            expect(input.props()).toMatchObject({
+                containerWidth: prefix ? 1 : 1000, tabId: 'draft', paneId: 'pane-1', threadId: 'thread-1',
+            });
+            expect(shell?.className).toBe(prefix ? `${prefix}-chat-shell` : 'contents');
+            if (prefix) expect(input.classes()).toContain(`${prefix}-chat-dropper`);
+            expect(wrapper.vm.$refs.cardComposer).toBe(composer);
+            expect(composer.captureDraft).toBe(captureDraft);
+            expect(composer.getSendOptions()).toHaveProperty('model');
+            wrapper.vm.captureDraft();
+        }
+        expect(captureDraft).toHaveBeenCalledTimes(7);
+        theme.activeComponents.value = { ...theme.activeComponents.value, 'chat-input': LazyChatInputDropper };
+        await nextTick();
+        expect(wrapper.findComponent(LazyChatInputDropper).exists()).toBe(true);
+        expect(wrapper.findComponent(ChatInputDropper).exists()).toBe(false);
+    });
+
+    it('keeps the backdrop mounted while the empty theme changes', async () => {
+        const original = homeTheme.useWorkspaceChatHomeTheme;
+        const mock = vi.spyOn(homeTheme, 'useWorkspaceChatHomeTheme').mockImplementation(mode => ({
+            ...original(mode), appearance: computed(() => ({ heading: 'Hello', actions: [] })),
+        } as ReturnType<typeof original>));
+        onTestFinished(() => { mock.mockRestore(); });
+        const options = chatMountOptions({ threadId: undefined });
+        Object.assign(options.global.stubs, { WorkspaceChatHomeBackdrop: { template: '<div data-backdrop />' } });
+        const instance = makeChatInstance();
+        instance.threadId.value = undefined;
+        useChatMock.mockImplementationOnce(() => instance);
+        const wrapper = mount(ChatContainer, options);
+        const backdrop = wrapper.get('[data-backdrop]').element;
+        options.global.config.globalProperties.$theme.activeTheme.value = 'carbon';
+        await nextTick();
+        expect(wrapper.get('[data-backdrop]').element).toBe(backdrop);
+    });
+
+    it('updates glyphs in place and freezes padding and preloads in hidden panes', async () => {
+        const active = ref(true);
+        const visible = vi.spyOn(activity, 'useCachedViewActivity').mockReturnValue(active);
+        const glyph = ref('lucide:copy');
+        const icons = vi.spyOn(iconResolver, 'useIcon').mockImplementation(token =>
+            computed(() => token === 'chat.message.copy' ? glyph.value : 'other-icon'));
+        const config = vi.spyOn(nuxtImports, 'useAppConfig').mockReturnValue({
+            icon: { mode: 'css', cssSelectorPrefix: 'i-' },
+        } as ReturnType<typeof nuxtImports.useAppConfig>);
+        onTestFinished(() => { visible.mockRestore(); icons.mockRestore(); config.mockRestore(); });
+        const instance = makeChatInstance();
+        instance.messages.value = [{ id: 'saved', role: 'user', text: 'Saved' }];
+        useChatMock.mockImplementationOnce(() => instance);
+        // Exercise the core renderer branch without waiting for Markdown imports.
+        const renderer = CORE_APP_COMPONENT_DEFAULTS['chat-message'];
+        CORE_APP_COMPONENT_DEFAULTS['chat-message'] = LazyChatMessage;
+        onTestFinished(() => { CORE_APP_COMPONENT_DEFAULTS['chat-message'] = renderer; });
+        const options = chatMountOptions();
+        Object.assign(options.global.stubs, { UIcon: { props: ['name'], template: '<i :data-glyph="name" />' } });
+        const wrapper = mount(ChatContainer, options);
+        await flushPromises();
+        const icon = wrapper.get('[data-glyph="lucide:copy"]').element;
+        const input = wrapper.getComponent(LazyChatInputDropper);
+        const list = wrapper.getComponent({ name: 'Or3Scroll' });
+        input.vm.$emit('resize', { height: 56 });
+        glyph.value = 'carbon:copy';
+        await nextTick();
+        expect(wrapper.get('[data-glyph="carbon:copy"]').element).toBe(icon);
+        expect(list.props()).toMatchObject({ maintainBottom: true, paddingBottom: 140 });
+        input.vm.$emit('resize', { height: 0 });
+        await nextTick();
+        expect(list.props('paddingBottom')).toBe(140);
+        active.value = false;
+        input.vm.$emit('resize', { height: 114 });
+        await nextTick();
+        expect(wrapper.find('[data-glyph]').exists()).toBe(false);
+        expect(list.props('paddingBottom')).toBe(140);
+        active.value = true;
+        await nextTick();
+        expect(list.props('paddingBottom')).toBe(198);
+    });
+
+    it('warms a blank composer and its renderer only on user intent', async () => {
+        const instance = makeChatInstance();
+        instance.threadId.value = undefined;
+        const load = vi.fn(async () => LazyChatMessage);
+        const wrapper = mountChatInstance(instance, { threadId: undefined }, defineAsyncComponent(load));
+        await nextTick();
+        expect(load).not.toHaveBeenCalled();
+        expect(instance.prewarmSendPipeline).not.toHaveBeenCalled();
+        await wrapper.get('.chat-inner-input-container').trigger('beforeinput');
+        expect(instance.prewarmSendPipeline).toHaveBeenCalledOnce();
+        expect(load).toHaveBeenCalledOnce();
+        expect(instance.sendMessage).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
     it('keeps the loading placeholder until the themed message renderer is ready', async () => {
         const instance = makeChatInstance();
         instance.messages.value = [{ id: 'saved', role: 'user', text: 'Saved message' }];
@@ -330,6 +546,21 @@ describe('ChatContainer', () => {
 
         expect(restoredBeforeMount).toBe(false);
         expect(wrapper.findComponent({ name: 'Or3Scroll' }).exists()).toBe(true);
+    });
+
+    it.each(['absent', 'empty'] as const)('uses legacy images only when attachments are absent (attachments %s)', async mode => {
+        const send = vi.fn().mockResolvedValue({ status: 'complete' });
+        const wrapper = mountChatInstance(makeChatInstance({ send }));
+        await flushPromises();
+        const oldFile = { hash: 'legacy-hash', name: 'old.pdf', status: 'ready', mime: 'application/pdf', kind: 'pdf' };
+        wrapper.findComponent(LazyChatInputDropper).vm.$emit('send', {
+            text: 'Send', images: [oldFile], ...(mode === 'empty' ? { attachments: [] } : {}),
+            largeTexts: [], model: 'model', settings: {}, registerResult: vi.fn(),
+        });
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({
+            files: mode === 'empty' ? [] : [{ type: 'application/pdf', url: 'legacy-hash', name: 'old.pdf' }],
+            file_hashes: mode === 'empty' ? [] : ['legacy-hash'],
+        }));
     });
 
     it('sends the names of both composer selections even when their bytes match', async () => {
@@ -472,6 +703,9 @@ describe('ChatContainer', () => {
     });
 
     it('reopens welcome for an explicit preview and dismisses without saving preferences', async () => {
+        const previousHooks = tryGetHooks();
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        onTestFinished(() => { setHookEngine(previousHooks); });
         const runtimeConfig = nuxtImports.useRuntimeConfig();
         const config = vi.spyOn(nuxtImports, 'useRuntimeConfig').mockReturnValue({
             ...runtimeConfig,
@@ -515,6 +749,9 @@ describe('ChatContainer', () => {
     });
 
     it('removes the teleported welcome while its chat view is cached', async () => {
+        const previousHooks = tryGetHooks();
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        onTestFinished(() => { setHookEngine(previousHooks); });
         const runtimeConfig = nuxtImports.useRuntimeConfig();
         const config = vi.spyOn(nuxtImports, 'useRuntimeConfig').mockReturnValue({
             ...runtimeConfig, public: { ...runtimeConfig.public, ssrAuthEnabled: false },
@@ -538,7 +775,7 @@ describe('ChatContainer', () => {
             shown.value = true;
             await nextTick();
             await flushPromises();
-            expect(document.querySelectorAll('[data-welcome-backdrop]')).toHaveLength(1);
+            await vi.waitFor(() => expect(document.querySelectorAll('[data-welcome-backdrop]')).toHaveLength(1));
         } finally {
             wrapper.unmount();
             route.mockRestore();
@@ -747,6 +984,8 @@ describe('ChatContainer', () => {
         await nextTick();
         expect(wrapper.find('.absolute.bottom-full').isVisible()).toBe(false);
 
+        expect(scroller.attributes('data-scrolled')).toBeUndefined();
+
         // Initial state: at bottom
         scroller.vm.$emit('scroll', {
             scrollTop: 1000,
@@ -755,6 +994,8 @@ describe('ChatContainer', () => {
             isAtBottom: true,
         });
         await nextTick();
+
+        expect(scroller.attributes('data-scrolled')).toBe('true');
 
         // Button should be hidden (distanceFromBottom = 0)
         let buttonContainer = wrapper.find('.absolute.bottom-full');
@@ -782,6 +1023,8 @@ describe('ChatContainer', () => {
         });
         await nextTick();
         expect(buttonContainer.isVisible()).toBe(false);
+
+        expect(scroller.attributes('data-scrolled')).toBeUndefined();
 
         // Scroll up
         await scroller.trigger('wheel', { deltaY: -500 });
@@ -830,6 +1073,8 @@ describe('ChatContainer', () => {
         const exposed = scroller.vm.$.exposed as {
             scrollToBottom: (options?: { smooth?: boolean }) => void;
         };
+        // jsdom does not implement smooth element scrolling.
+        Object.defineProperty(scroller.element, 'scrollTo', { value: vi.fn(), configurable: true });
         const scroll = vi.spyOn(exposed, 'scrollToBottom');
         try {
             await scroller.trigger('wheel', { deltaY: -500 });
@@ -880,6 +1125,176 @@ describe('ChatContainer', () => {
     });
 
     describe('streaming rows through the real scroller', () => {
+        beforeEach(() => {
+            // The real virtualizer reads its viewport from the DOM. jsdom's
+            // default zero height would leave only the bottom overscan mounted.
+            const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!.get!;
+            const viewport = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+                return this.classList.contains('or3-scroll') ? 800 : clientHeight.call(this);
+            });
+            onTestFinished(() => { viewport.mockRestore(); });
+        });
+
+        it.each([
+            { rows: 10, images: 4, retained: 10 },
+            { rows: 12, images: 6, retained: 12 },
+            { rows: 13, images: 4, retained: 0 },
+            { rows: 10, images: 7, retained: 0 },
+            { rows: 10, images: 7, pending: 1, retained: 0 },
+            { rows: 10, images: 2, pending: 2, retained: 0 },
+            { rows: 10, images: 0, retained: 0 },
+            { rows: 10, images: 4, video: true, retained: 0 },
+            { rows: 10, images: 4, desktop: true, retained: 0 },
+            { rows: 10, images: 0, inline: 3, retained: 10 },
+            { rows: 10, images: 4, inline: 3, retained: 0 },
+        ])('bounds retention of generated image rows on touch ($rows rows, $images images, $inline inline, $pending pending, $desktop, $video)', async scenario => {
+            vi.stubGlobal('matchMedia', (query: string) => ({
+                matches: !!scenario.desktop && query.includes('pointer: fine'),
+                addEventListener() {}, removeEventListener() {},
+            }));
+            onTestFinished(() => { vi.unstubAllGlobals(); });
+            const instance = makeChatInstance();
+            instance.messages.value = Array.from({ length: scenario.rows }, (_, i) => ({
+                id: 'img-' + i, role: 'assistant', text: 'Reply ' + i,
+                ...(i === scenario.rows - 1 && scenario.inline
+                    && { file_hashes: Array.from({ length: scenario.inline }, (_, n) => 'hash-' + n) }),
+                toolCalls: i < scenario.images || (scenario.video && i === scenario.images)
+                    ? [{ name: i < scenario.images ? images.tool.name : videos.tool.name,
+                        status: i < (scenario.pending ?? 0) ? 'pending' : 'complete' }]
+                    : [],
+            }));
+            const wrapper = mountChatInstance(instance);
+            await flushPromises();
+            const scroller = wrapper.getComponent({ name: 'Or3Scroll' });
+            // On cold start, saved calls can be projected before tools register.
+            // Images stored on the message itself count from the start.
+            expect(scroller.props('tailCount')).toBe(scenario.inline ? scenario.rows : 0);
+            const stop = registerFixtures();
+            try {
+                await nextTick();
+                expect(scroller.props('tailCount')).toBe(scenario.retained);
+                expect(scroller.props('overscan')).toBe(scenario.desktop ? 700 : 1200);
+                if (scenario.retained) {
+                    expect(wrapper.findAll('.or3-scroll-item')).toHaveLength(scenario.rows);
+                    // Crossing the threshold should release the tail immediately.
+                    instance.messages.value.push(...Array.from({ length: 13 - scenario.rows }, (_, i) => ({
+                        id: 'more-' + i, role: 'user', text: 'Next',
+                    })));
+                    await nextTick();
+                    expect(scroller.props('tailCount')).toBe(0);
+                    expect(scroller.classes()).not.toContain('chat-stable-rows');
+                }
+            } finally { wrapper.unmount(); stop(); }
+        });
+
+        it('uses the live pane snapshot for local compaction anchors and reacts to changes', async () => {
+            const instance = makeChatInstance();
+            const history = (['user', 'assistant', 'user', 'assistant'] as const).map((role, i) => ({
+                id: 'm' + i, role, content: 'Message ' + i,
+            }));
+            instance.messages.value = history.map(row => ({ ...row, text: row.content }));
+            const reads = vi.spyOn(Object.getPrototypeOf(getDb().messages.toCollection()), 'primaryKeys');
+            const wrapper = mountChatInstance(instance, { messageHistory: history });
+            try {
+                await flushPromises();
+                const reason = (id: string) => rowFor(wrapper, id).get('.test-compaction').text();
+                expect(reason('m1')).toContain('Exchange at least two');
+                expect(reason('m3')).toBe('');
+                expect(reads).not.toHaveBeenCalled();
+                await wrapper.setProps({ messageHistory: history.slice(0, 3) });
+                expect(reason('m3')).toContain('Open the original conversation');
+                await wrapper.setProps({ messageHistory: history });
+                instance.messages.value[0]!.pending = true;
+                await nextTick();
+                expect(reason('m3')).toContain('Wait for pending generation');
+            } finally {
+                reads.mockRestore();
+                wrapper.unmount();
+            }
+        });
+
+        it('warms the current history during idle slices and waits for scrolling, dialogs, and loading', async () => {
+            const { prefetchChatMessageMarkdown } = await import('../ChatMessage.vue');
+            const prefetch = vi.mocked(prefetchChatMessageMarkdown);
+            prefetch.mockClear();
+            vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+            let idle: IdleRequestCallback | undefined;
+            const requestIdle = vi.fn((callback: IdleRequestCallback) => { idle = callback; return 1; });
+            const cancelIdle = vi.fn(() => { idle = undefined; });
+            vi.stubGlobal('requestIdleCallback', requestIdle);
+            vi.stubGlobal('cancelIdleCallback', cancelIdle);
+            const dialog = document.createElement('div');
+            dialog.setAttribute('role', 'dialog');
+            onTestFinished(() => {
+                dialog.remove();
+                vi.unstubAllGlobals();
+                vi.useRealTimers();
+            });
+            const runIdle = async (budget: number, didTimeout = false) => {
+                const callback = idle;
+                expect(callback).toBeDefined();
+                idle = undefined;
+                callback?.({ didTimeout, timeRemaining: () => budget });
+                await vi.dynamicImportSettled();
+                await flushPromises();
+            };
+
+            const instance = makeChatInstance();
+            const reply = { id: 'offscreen-reply', role: 'assistant', text: '```js\nlet x = 1\n```' };
+            instance.messages.value = Array.from({ length: 60 }, (_, index) => index === 25
+                ? reply
+                : index >= 52
+                    ? { id: `reply-${index}`, role: 'assistant', text: `Reply ${index}` }
+                    : { id: `user-${index}`, role: 'user', text: 'Question' });
+            useChatMock.mockImplementationOnce(() => instance);
+            const wrapper = mount(ChatContainer, {
+                ...chatMountOptions({}, CORE_APP_COMPONENT_DEFAULTS['chat-message']),
+                attachTo: document.body,
+            });
+            await vi.dynamicImportSettled();
+            await flushPromises();
+            await vi.advanceTimersByTimeAsync(500);
+
+            const scroller = wrapper.findComponent({ name: 'Or3Scroll' });
+            const mountedRows = wrapper.findAll('[data-msg-id]').map(row => row.attributes('data-msg-id'));
+            expect(mountedRows.length).toBeGreaterThan(0);
+            expect(mountedRows).not.toContain(reply.id);
+            expect(requestIdle).toHaveBeenCalledWith(expect.any(Function), { timeout: 1200 });
+            await runIdle(8);
+            expect(prefetch).not.toHaveBeenCalled();
+            await runIdle(12); // Load the renderer before starting a prefetch slice.
+            await runIdle(12);
+            expect(prefetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'reply-59' }), expect.any(String));
+            prefetch.mockClear();
+
+            scroller.vm.$emit('scroll', { scrollTop: 4000, scrollHeight: 9600, clientHeight: 800, isAtBottom: false });
+            scroller.vm.$emit('prefetchRange', { startIndex: 25, endIndex: 25 });
+            await runIdle(12);
+            await vi.advanceTimersByTimeAsync(399);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+            document.body.append(dialog);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+
+            dialog.remove();
+            await vi.advanceTimersByTimeAsync(150);
+            instance.loading.value = true;
+            await runIdle(12);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+
+            instance.loading.value = false;
+            await nextTick();
+            await runIdle(0, true);
+
+            expect(prefetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(reply), expect.stringMatching(/^github-(dark|light)$/));
+            expect(wrapper.findAll('[data-msg-id]').map(row => row.attributes('data-msg-id'))).toEqual(mountedRows);
+            wrapper.unmount();
+            expect(cancelIdle).toHaveBeenCalledExactlyOnceWith(1);
+        });
+
         it('renders repeated text updates through the same array and row', async () => {
             const instance = makeStreamingInstance();
             const wrapper = mountChatInstance(instance, {}, AsyncThemeMessage);
@@ -932,6 +1347,28 @@ describe('ChatContainer', () => {
             rendered.vm.$emit('save-edit', 'stable-2');
             await nextTick();
             expect(scroller.props('maintainBottom')).toBe(true);
+        });
+
+        it('overlays continuation frames in the existing row without replacing history', async () => {
+            const instance = makeStreamingInstance();
+            instance.tailAssistant.value = { ...instance.tailAssistant.value!, id: 'stable-2', text: 'First answer' };
+            instance.streamState.text = 'First answer';
+            const wrapper = mountChatInstance(instance);
+            await nextTick();
+            const scroller = wrapper.findComponent({ name: 'Or3Scroll' });
+            const items = scroller.props('items');
+            const row = rowFor(wrapper, 'stable-2').element;
+            instance.tailAssistant.value!.text += ' raw';
+            await nextTick();
+            expect(rowFor(wrapper, 'stable-2').find('.test-text').text()).toBe('First answer');
+            instance.streamState.text += ' batched';
+            instance.streamState.reasoningText = 'thought';
+            await nextTick();
+            expect(rowFor(wrapper, 'stable-2').find('.test-text').text()).toBe('First answer batched');
+            expect(rowFor(wrapper, 'stable-2').find('.test-reasoning').text()).toBe('thought');
+            expect(rowFor(wrapper, 'stable-2').element).toBe(row);
+            expect(scroller.props('items')).toBe(items);
+            expect(instance.messages.value[1]!.text).toBe('First answer');
         });
 
         it('renders reasoning, pending, and same-length text transitions in place', async () => {
@@ -994,14 +1431,14 @@ describe('ChatContainer', () => {
             const toolCalls = reactive([
                 { name: 'search', status: 'loading' },
             ]);
-            instance.tailAssistant.value!.toolCalls = toolCalls;
+            instance.tailAssistant.value = { ...instance.tailAssistant.value!, toolCalls };
             await nextTick();
             await nextTick();
             expect(rowFor(wrapper, 'tail-1').find('.test-tools').text()).toBe(
                 'search:loading'
             );
 
-            instance.tailAssistant.value!.file_hashes = ['hash-a'];
+            instance.tailAssistant.value = { ...instance.tailAssistant.value!, file_hashes: ['hash-a'] };
             await nextTick();
             await nextTick();
             expect(rowFor(wrapper, 'tail-1').find('.test-hashes').text()).toBe(
@@ -1014,6 +1451,7 @@ describe('ChatContainer', () => {
             await nextTick();
             expect(rowFor(wrapper, 'tail-1').find('.test-tools').text()).toBe('search:complete');
             delete instance.tailAssistant.value!.toolCalls;
+            instance.tailAssistant.value = { ...instance.tailAssistant.value! };
             await nextTick();
             await nextTick();
             expect(rowFor(wrapper, 'tail-1').find('.test-tools').text()).toBe('');

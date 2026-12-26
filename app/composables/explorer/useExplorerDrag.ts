@@ -19,6 +19,12 @@ export function useExplorerDrag(options: {
     accepts?: (destination: string | null) => boolean;
     /** Number of rows being moved, shown on the preview when above one. */
     count?: () => number;
+    /** Opt in to touch holds and insertion between siblings. */
+    touch?: {
+        cancel: () => void;
+        canInsert: (key: string, after: boolean) => boolean;
+        insert: (key: string, after: boolean) => void;
+    };
 }) {
     const rows = new WeakMap<HTMLElement, DragRow>();
     const announcement = ref('');
@@ -31,7 +37,9 @@ export function useExplorerDrag(options: {
         const sourceElement = event.currentTarget as HTMLElement;
         const row = rows.get(sourceElement);
         const source = row?.source;
-        if (!source || !options.enabled.value || !event.isPrimary || event.button !== 0 || event.pointerType === 'touch') return;
+        if (!source || !options.enabled.value || !event.isPrimary || event.button !== 0) return;
+        const touch = event.pointerType === 'touch';
+        if (touch && !options.touch) return;
         if ((event.target as Element).closest('input, textarea, button[aria-haspopup], button[aria-expanded], [data-no-drag]')) return;
         cancel?.();
         const root = options.rootTarget?.();
@@ -45,13 +53,28 @@ export function useExplorerDrag(options: {
         let timer: ReturnType<typeof setTimeout>;
         let frame = 0;
         let x = event.clientX, y = event.clientY;
-        function highlight(next: HTMLElement | null) {
-            if (target === next) return;
-            if (target) delete target.dataset.explorerDrop;
+        let hold: ReturnType<typeof setTimeout> | undefined;
+        let inserted: { key: string; after: boolean } | undefined;
+        let travelled = !touch;
+        let committed = false;
+        function highlight(next: HTMLElement | null, edge?: 'before' | 'after') {
+            if (target === next && target?.dataset.insert === edge) return;
+            if (target) {
+                delete target.dataset.explorerDrop;
+                delete target.dataset.insert;
+            }
+            inserted = undefined;
             clearTimeout(timer);
             target = next;
             const row = target ? rows.get(target) : undefined;
-            over.value = row?.destination;
+            over.value = edge ? undefined : row?.destination;
+            if (edge && target && row?.source) {
+                inserted = { key: row.source, after: edge === 'after' };
+                target.dataset.insert = edge;
+                announcement.value = 'Move ' + edge + ' ' + row.label;
+                preview?.removeAttribute('data-has-target');
+                return;
+            }
             if (hint) hint.textContent = row ? row.target ?? row.label ?? '' : '';
             preview?.toggleAttribute('data-has-target', !!row);
             if (!target) return;
@@ -61,7 +84,12 @@ export function useExplorerDrag(options: {
         }
         function update() {
             // The shell zooms <body>, which also scales the preview's offsets; divide so it tracks the pointer.
-            if (preview) preview.style.transform = `translate3d(${(x + 16) / zoom}px, ${(y + 18) / zoom}px, 0)`;
+            if (preview) {
+                const left = touch ? Math.max(8, Math.min(x - 48, innerWidth - preview.offsetWidth * zoom - 8)) : x + 16;
+                const top = touch ? (y < 80 ? y + 46 : y - 72) : y + 18;
+                preview.style.transform = `translate3d(${left / zoom}px, ${top / zoom}px, 0)`;
+            }
+            if (!travelled) return;
             let element = document.elementFromPoint(x, y) as HTMLElement | null;
             const viewport = options.viewport.value;
             if (viewport && element && viewport.contains(element)) {
@@ -71,12 +99,26 @@ export function useExplorerDrag(options: {
             }
             while (element && rows.get(element)?.destination === undefined) element = element.parentElement;
             const candidate = element && rows.get(element);
-            const valid = candidate && candidate.source !== source
+            let valid = candidate && candidate.source !== source
                 && (!options.accepts || options.accepts(candidate.destination ?? null));
-            highlight(valid ? element : null);
+            let edge: 'before' | 'after' | undefined;
+            if (touch && element && candidate?.source && candidate.source !== source) {
+                const rect = element.getBoundingClientRect();
+                const fraction = (y - rect.top) / rect.height;
+                // Reserve the middle of a folder for moving inside it.
+                if (candidate.source !== candidate.destination || fraction < .24 || fraction > .76) {
+                    const after = fraction >= .5;
+                    if (options.touch?.canInsert(candidate.source, after)) edge = after ? 'after' : 'before';
+                    // A no-op at the edge must not become a move inside the folder.
+                    else if (candidate.source === candidate.destination) valid = false;
+                }
+            }
+            highlight(valid || edge ? element : null, edge);
             frame = requestAnimationFrame(update);
         }
         function finish() {
+            if (touch && dragging.value && !committed) options.touch?.cancel();
+            clearTimeout(hold);
             preview?.remove();
             delete document.documentElement.dataset.explorerDragging;
             listeners.abort();
@@ -87,21 +129,39 @@ export function useExplorerDrag(options: {
             cancel = undefined;
         }
         cancel = finish;
+        const lift = () => {
+            if (!options.enabled.value || rows.get(sourceElement)?.source !== source) return finish();
+            dragging.value = true;
+            options.start(source);
+            document.documentElement.dataset.explorerDragging = 'true';
+            preview = buildPreview(sourceElement, row.label ?? 'Move', options.count?.() ?? 1);
+            hint = preview.querySelector<HTMLElement>('.explorer-drag-preview__hint') ?? undefined;
+            document.body.append(preview);
+            zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+            update();
+        };
+        if (touch) {
+            hold = setTimeout(lift, 420);
+            // Leave native scrolling untouched until the hold succeeds.
+            window.addEventListener('touchmove', move => {
+                if (dragging.value && move.cancelable) move.preventDefault();
+            }, { ...capture, passive: false });
+            window.addEventListener('touchstart', start => {
+                if (start.touches.length > 1) finish();
+            }, capture);
+            sourceElement.addEventListener('contextmenu', menu => menu.preventDefault(), capture);
+        }
         window.addEventListener('pointermove', move => {
             if (move.pointerId !== event.pointerId) return;
             x = move.clientX; y = move.clientY;
-            if (!dragging.value) {
-                if (Math.hypot(x - event.clientX, y - event.clientY) < 5) return;
-                dragging.value = true;
-                options.start(source);
-                document.documentElement.dataset.explorerDragging = 'true';
-                preview = buildPreview(sourceElement, row.label ?? 'Move', options.count?.() ?? 1);
-                hint = preview.querySelector<HTMLElement>('.explorer-drag-preview__hint') ?? undefined;
-                document.body.append(preview);
-                zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+            const distance = Math.hypot(x - event.clientX, y - event.clientY);
+            if (touch) {
+                if (distance < 9 || travelled) return;
+                if (!dragging.value) return finish();
+                travelled = true;
                 update();
-            }
-            move.preventDefault();
+            } else if (!dragging.value && distance >= 5) lift();
+            if (dragging.value) move.preventDefault();
         }, capture);
         window.addEventListener('pointerup', up => {
             if (up.pointerId !== event.pointerId) return;
@@ -111,14 +171,18 @@ export function useExplorerDrag(options: {
                 cancelAnimationFrame(frame);
                 update();
             }
+            const insertion = inserted;
             const destination = target && rows.get(target);
+            committed = options.enabled.value && (!!insertion || destination?.destination !== undefined);
             finish();
             if (!active) return;
             // Browsers dispatch a click after pointerup even when both land on the source.
             const suppress = (click: MouseEvent) => { click.preventDefault(); click.stopImmediatePropagation(); };
             window.addEventListener('click', suppress, { capture: true, once: true });
             setTimeout(() => window.removeEventListener('click', suppress, true), 0);
-            if (options.enabled.value && destination?.destination !== undefined) options.move(destination.destination);
+            if (!committed) return;
+            if (insertion) options.touch?.insert(insertion.key, insertion.after);
+            else if (destination?.destination !== undefined) options.move(destination.destination);
         }, capture);
         window.addEventListener('pointercancel', finish, capture);
         // Bubble phase: a captured listener would also see the focus moving off another element on press.

@@ -6,6 +6,7 @@ import { registerAuthWorkspaceStore } from '../../../auth/store/registry';
 import type { AuthWorkspaceStore } from '../../../auth/store/types';
 import { testRuntimeConfig } from '../../../../tests/setup';
 import { encryptSecret } from '../crypto';
+import { registerDeletionService } from '../../account-deletion/registry';
 import { createWebhookDispatcher } from '../dispatcher';
 import { resetNotificationEmitters, registerNotificationEmitter } from '../../notifications/registry';
 import { createSqliteWebhookStore } from 'or3-provider-sqlite/webhooks/sqlite-store';
@@ -77,6 +78,33 @@ describe('webhook dispatcher', () => {
         await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledOnce());
         try { await dispatcher.claimAndProcess(); expect(claim).toHaveBeenCalledTimes(1); }
         finally { release(new Response('ok')); await batch; }
+    });
+
+    it('drops a claimed delivery when the account closes during URL validation', async () => {
+        const { store } = createTestContext();
+        const webhook = await createStoredWebhook(store);
+        let closed = false;
+        const release = registerDeletionService({
+            accepting: false, isClosed: id => closed && id === webhook.user_id,
+            identityClosed: () => false, preview: vi.fn(), confirm: vi.fn(),
+        });
+        const fetchImpl = vi.fn(async () => new Response('ok'));
+        const dispatcher = createWebhookDispatcher(store, {
+            rateLimitPerMinute: 10, deliveryTimeoutMs: 1000, blockPrivateIps: true,
+            encryptionKey: 'test-encryption-key', maxRetryHours: 1, fetchImpl,
+            urlResolver: async () => {
+                closed = true;
+                await store.deleteWebhook(webhook.id);
+                return [{ address: '8.8.8.8', family: 4 }];
+            },
+        });
+        try {
+            await dispatcher.enqueue({ webhookId: webhook.id, eventType: 'thread.created', eventId: randomUUID(), payload: {} });
+            await dispatcher.claimAndProcess();
+            expect(closed).toBe(true);
+            expect(fetchImpl).not.toHaveBeenCalled();
+            expect(await store.getDeliveryLogs(webhook.id, 0)).toEqual([]);
+        } finally { release(); dispatcher.stop(); }
     });
 
     it('cancels queued work after membership revocation', async () => {
@@ -255,7 +283,7 @@ describe('webhook dispatcher', () => {
         const webhook = await createStoredWebhook(store);
         const notificationSpy = vi.fn(async () => null);
 
-        registerNotificationEmitter('test', {
+        registerNotificationEmitter('webhook-test', {
             emitBackgroundJobComplete: async () => null,
             emitBackgroundJobError: async () => null,
             emitWebhookDeliveryFailed: notificationSpy,
@@ -483,7 +511,7 @@ describe('webhook dispatcher', () => {
         const fetchImpl = vi.fn(async () =>
             new Response(null, {
                 status: 302,
-                headers: { location: 'http://127.0.0.1/internal' },
+                headers: { location: 'https://127.0.0.1/internal' },
             })
         );
         const dispatcher = createWebhookDispatcher(
@@ -514,7 +542,7 @@ describe('webhook dispatcher', () => {
         expect(log?.error_message?.toLowerCase()).toContain('private ip');
     });
 
-    it('matches fetch redirect semantics by switching POST to bodyless GET on 302', async () => {
+    it('follows a 303 with a bodyless GET', async () => {
         const { store } = createTestContext();
         const webhook = await createStoredWebhook(store, {
             url: 'https://public.example/webhooks',
@@ -523,7 +551,7 @@ describe('webhook dispatcher', () => {
             .fn()
             .mockResolvedValueOnce(
                 new Response(null, {
-                    status: 302,
+                    status: 303,
                     headers: { location: 'https://public.example/redirected' },
                 })
             )
@@ -738,4 +766,24 @@ describe('webhook dispatcher', () => {
         await processing;
     });
 
+});
+
+it('rejects invite webhook jobs and cancels previously enqueued invitations', async () => {
+    const { store } = createTestContext();
+    const webhook = await createStoredWebhook(store, { scope: 'admin' });
+    const fetchImpl = vi.fn(async () => new Response('ok'));
+    const dispatcher = createWebhookDispatcher(store, { rateLimitPerMinute: 10, deliveryTimeoutMs: 1000,
+        blockPrivateIps: false, encryptionKey: 'test-encryption-key', maxRetryHours: 1, fetchImpl });
+    const eventType = 'auth.invite:action:created';
+    await dispatcher.enqueue({ webhookId: webhook.id, eventType, eventId: randomUUID(), payload: {} });
+    expect(await store.getDeliveryLogs(webhook.id, 0)).toEqual([]);
+    await store.createDeliveryLog({
+        webhook_id: webhook.id, event_type: eventType, event_id: randomUUID(), attempt: 1,
+        status: 'pending', claimed_by: null, claimed_at: null, http_status: null,
+        request_payload: '{}', response_body: null, duration_ms: null, error_message: null,
+        next_retry_at: Date.now(), created_at: Date.now(),
+    });
+    await dispatcher.claimAndProcess();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await store.getDeliveryLogs(webhook.id, 0))[0]?.status).toBe('cancelled');
 });

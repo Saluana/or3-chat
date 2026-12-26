@@ -63,6 +63,16 @@ afterEach(() => {
 });
 
 describe('OpenRouter callback attempt ownership', () => {
+    it('removes only the old callback cache without blocking capture on denial', async () => {
+        const flow = await beginFlow();
+        const drop = vi.fn().mockRejectedValue(new Error('Cache storage unavailable'));
+        vi.stubGlobal('caches', { delete: drop });
+        land(flow.searchParams.get('state')!);
+        expect(drop.mock.calls).toEqual([['openrouter-callback-pages']]);
+        expect(window.location.search).toBe('');
+        expect((await showCallback()).text()).toContain('Login complete');
+    });
+
     it('finishes the captured callback after its query parameters have been removed', async () => {
         const flow = await beginFlow();
         land(flow.searchParams.get('state')!);

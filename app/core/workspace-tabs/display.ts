@@ -1,10 +1,22 @@
 import type { WorkspaceTab, WorkspaceTabStatus } from './types';
 import { DEFAULT_ICONS } from '~/config/icon-tokens';
 
+function isBlankChat(tab: WorkspaceTab): boolean {
+    return tab.resource.kind === 'chat' && !tab.resource.threadId;
+}
+
+function hasDefaultBlankTitle(tab: WorkspaceTab): boolean {
+    return !tab.cachedTitle || tab.cachedTitle === 'New chat';
+}
+
+function orderedBlankChats(tabs: readonly WorkspaceTab[]): WorkspaceTab[] {
+    return tabs.filter(isBlankChat)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+}
+
 export function workspaceTabTitle(tab: WorkspaceTab, tabs: readonly WorkspaceTab[] = []): string {
-    if (tab.resource.kind === 'chat' && !tab.resource.threadId && (!tab.cachedTitle || tab.cachedTitle === 'New chat')) {
-        const blanks = tabs.filter((entry) => entry.resource.kind === 'chat' && !entry.resource.threadId)
-            .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    if (tabs.length > 1 && isBlankChat(tab) && hasDefaultBlankTitle(tab)) {
+        const blanks = orderedBlankChats(tabs);
         const index = blanks.findIndex((entry) => entry.id === tab.id);
         if (blanks.length > 1 && index >= 0) return `New chat ${index + 1}`;
     }
@@ -12,6 +24,17 @@ export function workspaceTabTitle(tab: WorkspaceTab, tabs: readonly WorkspaceTab
     if (tab.resource.kind === 'chat') return 'New chat';
     if (tab.resource.kind === 'document') return 'Untitled document';
     return tab.resource.appId;
+}
+
+export function workspaceTabTitles(tabs: readonly WorkspaceTab[]): Map<string, string> {
+    const titles = new Map(tabs.map((tab) => [tab.id, workspaceTabTitle(tab)]));
+    const blanks = orderedBlankChats(tabs);
+    if (blanks.length > 1) {
+        blanks.forEach((tab, index) => {
+            if (hasDefaultBlankTitle(tab)) titles.set(tab.id, `New chat ${index + 1}`);
+        });
+    }
+    return titles;
 }
 
 export function workspaceTabKindLabel(tab: WorkspaceTab): string {
@@ -33,7 +56,8 @@ export function workspaceTabStatusDescription(
     status: WorkspaceTabStatus
 ): string {
     if (status === 'idle') return '';
-    if (status === 'attention') return 'Needs attention';
+    if (status === 'unread') return 'New response';
+    if (status === 'attention') return 'Awaiting approval';
     if (status === 'streaming') return 'Generating response';
     if (status === 'saving') return 'Saving';
     if (status === 'loading') return 'Loading';

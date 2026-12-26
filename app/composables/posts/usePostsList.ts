@@ -1,6 +1,7 @@
 import { ref, computed, onScopeDispose, getCurrentScope } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { getDb } from '~/db/client';
+import { privateCacheEpoch, subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import type { Post } from '~/db/schema';
 import { isInternalPostType } from '~~/shared/posts/visibility';
 
@@ -56,6 +57,8 @@ export function usePostsList(
     const error = ref<Error | null>(null);
 
     let subscription: Subscription | null = null;
+    let revision = 0;
+    let active = true;
 
     // Create live query
     const observable = liveQuery(async () => {
@@ -86,34 +89,54 @@ export function usePostsList(
         }
     });
 
-    // Subscribe to live query
-    subscription = observable.subscribe({
-        next: (result) => {
-            items.value = result;
-            loading.value = false;
-            error.value = null;
-        },
-        error: (err) => {
-            console.error('[usePostsList] Subscription error:', err);
-            error.value = err instanceof Error ? err : new Error(String(err));
-            loading.value = false;
-        },
-    });
+    // A fresh subscription executes immediately, even with no pending writes.
+    function refresh() {
+        if (!active) return;
+        const request = ++revision;
+        subscription?.unsubscribe();
+        error.value = null;
+        subscription = observable.subscribe({
+            next: (result) => {
+                if (request !== revision) return;
+                items.value = result;
+                loading.value = false;
+                error.value = null;
+            },
+            error: (err) => {
+                if (request !== revision) return;
+                console.error('[usePostsList] Subscription error:', err);
+                error.value = err instanceof Error ? err : new Error(String(err));
+                loading.value = false;
+            },
+        });
+    }
+    refresh();
 
     // Cleanup on component unmount
     if (getCurrentScope()) {
+        let epoch = privateCacheEpoch();
+        const stop = subscribePrivateCacheReset(() => {
+            revision++;
+            subscription?.unsubscribe();
+            subscription = null;
+            items.value = [];
+            error.value = null;
+            // Logout can retain the database for offline mode. Do not
+            // subscribe again until the active workspace DB changes.
+            const reset = epoch !== privateCacheEpoch();
+            epoch = privateCacheEpoch();
+            active = !reset;
+            loading.value = active;
+            if (active) refresh();
+        });
         onScopeDispose(() => {
+            active = false;
+            revision++;
+            stop();
             subscription?.unsubscribe();
             subscription = null;
         });
     }
-
-    // Manual refresh (subscription will auto-update)
-    const refresh = () => {
-        loading.value = true;
-        error.value = null;
-        // Subscription will trigger next update automatically
-    };
 
     return {
         items: computed(() => items.value),

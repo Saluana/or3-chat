@@ -182,7 +182,7 @@ Acceptance atomically creates the canonical user, provider mapping, private work
 
 Native SQLite uses one immediate transaction. Cloudflare D1 does not advertise signup-invite support because it cannot provide this transaction; legacy workspace capabilities remain available.
 
-Managed Cloud backup inspection qualifies `or3-provider-sqlite@0.0.34` with filesystem provider `0.0.19` or S3 provider `0.0.17`, through migrations `034_sync_intent_fingerprint`, `035_sync_unavailable_records`, `036_sync_history_incarnation`, `037_workspace_members_by_user`, and `038_workspace_templates`. Previously published complete histories, including `032_sync_observations`, `033_tool_result_operation_ids`, and `029_delegation_wait`, remain accepted; an interrupted upgrade at migration 030 is rejected. History acceptance alone does not certify sync contents: ordinary restore also requires the bounded semantic audit before startup. Recorded safety recovery explicitly leaves sync health uncertified. Unknown migrations remain rejected; provider upgrades must requalify backup inspection before releasing an image. Normal deployment updates follow the [Cloud update guide](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/cloud-updates.md).
+Managed Cloud backup inspection qualifies `or3-provider-sqlite@0.0.39` with filesystem provider `0.0.20` or S3 provider `0.0.21`, through migrations `034_sync_intent_fingerprint`, `035_sync_unavailable_records`, `036_sync_history_incarnation`, `037_workspace_members_by_user`, `038_workspace_templates`, and `039_background_job_controls`. Migration 039 maintains a compact table for polling background jobs without reading their full responses. Previously published complete histories, including `032_sync_observations`, `033_tool_result_operation_ids`, and `029_delegation_wait`, remain accepted; an interrupted upgrade at migration 030 is rejected. History acceptance alone does not certify sync contents: ordinary restore also requires the bounded semantic audit before startup. Recorded safety recovery explicitly leaves sync health uncertified. Unknown migrations remain rejected; provider upgrades must requalify backup inspection before releasing an image. Normal deployment updates follow the [Cloud update guide](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/cloud-updates.md).
 
 SQLite provider `0.0.24` reports structured validation, authorization, conflict,
 and supersession errors for background history. Unknown database failures remain
@@ -207,9 +207,23 @@ reserves the difference above its verified retained size.
 
 Pre-receipt files and raw incomplete uploads are outside this verified ledger;
 metadata alone cannot prove their physical size. Existing consumed receipts are
-retained and reconciled during upgrade. Physical filesystem/S3 GC remains
-disabled. The provider advertises `atomicUploadQuota: 'retained-v1'`; configure
+retained and reconciled during upgrade. Legacy filesystem and mutable S3 objects remain outside generation cleanup. The provider advertises `atomicUploadQuota: 'retained-v1'`; configure
 `OR3_STORAGE_WORKSPACE_QUOTA_BYTES` to enforce a quota (the default is unlimited).
+
+### Versioned S3 uploads
+
+The [versioned S3 profile](/documentation/cloud/provider-s3#opt-in-versioned-storage)
+requires local, persistent SQLite with WAL, synchronous FULL or EXTRA and
+foreign keys enabled. D1 and Turso cannot coordinate this mode. Keep an
+independent recovery journal and verify offline checkpoints against that
+journal before restoring. Follow the linked enrollment steps before startup.
+
+The SQLite coordinator binds reservations to an owner, workspace and immutable
+object identity. It charges the retained ledger on allocation, fences pending
+metadata and file references, and holds quota through Trash and interrupted
+cleanup. A verified restore reuses the charge. The deployment must keep the
+same provider pair, namespace and journal after enrollment. Both manual and scheduled
+cleanup require a separate switch and a workspace allowlist.
 
 Migration 028 namespaces device acknowledgements by workspace, authenticated
 user and device ID. Accounts sharing one browser maintain independent monotonic
@@ -233,8 +247,8 @@ Matched hardened SQLite builds require host `stored-record-v1` push support to
 isolate corrupt stored receipts/winners without blocking healthy siblings.
 Unsupported clients receive an explicit update-required response. See
 [stored-record push holds](/documentation/cloud/sync-layer#stored-record-push-holds) for the
-capability, bounded evidence contract and manual recovery behavior. The pinned published 0.0.34 supplies the hardened history contract. The generated
+capability, bounded evidence contract and manual recovery behavior. The pinned published 0.0.39 supplies the hardened history contract. The generated
 Basic Auth/SQLite/filesystem image binds its reset and health-validation capabilities
-to that exact provider and complete 038 migration set. Candidate native-image,
+to that exact provider and complete 039 migration set. Candidate native-image,
 browser and managed lifecycle qualification must pass before promotion. Clerk/S3
 managed replacement and D1 service lifecycle remain separate qualification lanes.

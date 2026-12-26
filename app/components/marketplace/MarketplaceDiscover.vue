@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import MarketplaceState from './MarketplaceState.vue';
+import { pluginName } from './pluginPresentation';
+import { isMobile } from '~/state/global';
 import { makeLeavingInert } from '~/utils/motion';
 import { formatDate } from '~/utils/date';
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
 import { PLUGIN_LIBRARY_CATEGORIES, PLUGIN_LIBRARY_CATEGORY_LABELS } from '~~/shared/plugins/library-categories';
 import { marketplaceListing, marketplaceReleaseNotes, marketplaceRuntimeLabel, marketplaceWorksOffline } from '~~/shared/plugins/marketplace-display';
-import { describePluginGrant } from '~~/shared/plugins/grant-description';
+import { describeDestinationScopes, describePluginGrant } from '~~/shared/plugins/grant-description';
 /**
  * Dashboard > Marketplace > Discover.
  *
@@ -18,7 +21,7 @@ import { useRoute, useRouter, useRuntimeConfig, useToast } from '#imports';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import MarketplaceFailure from './MarketplaceFailure.vue';
-import MarketplaceCatalogIcon from './MarketplaceCatalogIcon.vue';
+import MarketplaceTile from './MarketplaceTile.vue';
 import {
     acquisitionDiagnosticReport,
     acquisitionFailureHelp,
@@ -51,6 +54,7 @@ import {
 } from '~/composables/marketplace/useMarketplace';
 import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
 import { setMarketplaceSetupPlugin } from '~/composables/marketplace/useMarketplaceSetup';
+import { usePluginPaneLookup } from '~/composables/plugins/plugin-pane-lookup';
 import { openInstalledPluginPane } from '~/composables/plugins/portable-pane';
 
 const toast = useToast();
@@ -115,16 +119,25 @@ watch(activeWorkspaceId, (next, previous) => {
     }
 });
 onBeforeUnmount(() => {
+    disposed = true;
     selectionGeneration++;
     if (searchTimer !== null) clearTimeout(searchTimer);
     catalog.dispose(); detail.clear(); preflight.clear(); install.reset();
 });
 const navigation = useDashboardNavigation();
+const findPluginPane = usePluginPaneLookup();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {
         // Restoring is a convenience: a refused list must not break discovery.
     });
 
-const selectedPluginId = ref<string | null>(null);
+// Reserve a validated deep link before the first render. The dashboard
+// lives inside the shell, so the document URL owns the initial selection.
+const initialParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+const initialPlugin = initialParams.get('plugin');
+const selectedPluginId = ref<string | null>(
+    initialPlugin && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(initialPlugin) ? initialPlugin : null,
+);
+let disposed = false;
 const rolloutOpen = ref(false);
 const installRequestId = ref<string | null>(null);
 const adminRequestCopied = ref(false);
@@ -186,7 +199,8 @@ function clearSearch(): void {
 }
 
 async function closeDetail(): Promise<void> {
-    selectionGeneration++;
+    const previousPlugin = selectedPluginId.value;
+    const closing = ++selectionGeneration;
     confirmationBusy.value = false;
     selectedPluginId.value = null;
     installRequestId.value = null;
@@ -198,6 +212,13 @@ async function closeDetail(): Promise<void> {
         workspace: undefined, installRequest: undefined, acquisition: undefined, rollout: undefined, setup: undefined } });
     await nextTick();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (closing !== selectionGeneration || selectedPluginId.value) return;
+    if (isMobile.value) {
+        if (previousPlugin) document.querySelector<HTMLButtonElement>(
+            `[data-marketplace-plugin="${CSS.escape(previousPlugin)}"]`
+        )?.focus();
+        return;
+    }
     document.querySelector<HTMLInputElement>('[data-testid="marketplace-search"]')?.focus();
 }
 /**
@@ -217,25 +238,30 @@ const browserEngine = ref<string | null>(null);
 
 onMounted(async () => {
     browserEngine.value = detectBrowserEngine();
-    await Promise.all([catalog.load(), account.load(), installed.load()]);
-    // A request link selects one plugin: open it rather than dropping the reader
-    // on the catalog. The dashboard query is read from the document URL because
-    // the marketplace runs inside the shell's modal, not on a route of its own.
-    const params = new URLSearchParams(window.location.search);
-    const requested = params.get('plugin');
-    if (requested && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(requested)) {
+    const requested = selectedPluginId.value;
+    const params = initialParams;
+    const installedRead = installed.load(activeWorkspaceId.value);
+    void catalog.load();
+    void account.load();
+    if (requested) {
+        if (!activeWorkspaceId.value) await installedRead;
+        if (disposed || selectedPluginId.value !== requested) return;
         const requestedWorkspace = params.get('workspace');
         if (requestedWorkspace && requestedWorkspace !== activeWorkspaceId.value) {
+            selectedPluginId.value = null;
             linkWorkspaceMismatch.value = true;
             return;
         }
         const version = params.get('version');
         const requestId = params.get('installRequest');
-        await openDetail(requested,
+        const opening = openDetail(requested,
             version && /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/.test(version) ? version : undefined,
             requestId && /^lir_[a-f0-9]{32}$/.test(requestId) ? requestId : undefined,
             params.get('acquisition') ?? undefined);
-        if (params.get('setup') === '1' && selectedPluginId.value === requested &&
+        const generation = selectionGeneration;
+        await Promise.all([opening, installedRead]);
+        if (disposed || generation !== selectionGeneration || selectedPluginId.value !== requested) return;
+        if (params.get('setup') === '1' &&
             (!requestedWorkspace || requestedWorkspace === activeWorkspaceId.value)) {
             openConfigure(requested);
         }
@@ -277,7 +303,7 @@ async function openDetail(pluginId: string, requestedVersion?: string, requestId
     preflight.clear();
 
     const loaded = await detail.load(pluginId);
-    if (loaded.superseded || selectedPluginId.value !== pluginId) return;
+    if (generation !== selectionGeneration || loaded.superseded || selectedPluginId.value !== pluginId) return;
     const version = requestedVersion ?? resolveLatestVersion(loaded.entry);
     if (!new URLSearchParams(window.location.search).has('setup')) {
         await persistDetailLink(pluginId, version, workspaceId, requestId, requestedOperationId);
@@ -318,17 +344,21 @@ function resolveLatestVersion(entry: Record<string, unknown> | null): string | u
 
 function publisherName(card: Record<string, unknown>): string {
     const publisher = card.publisher as { displayName?: string } | undefined;
-    return publisher?.displayName ?? pluginIdOf(card);
+    return publisher?.displayName ?? '';
 }
 
 function pluginIdOf(card: Record<string, unknown>): string {
     return typeof card.pluginId === 'string' ? card.pluginId : '';
 }
 
+const installedIds = computed(() => new Set(installed.packages.value
+    .filter(entry => entry.display?.selectedDigest ?? entry.pointer?.current?.packageDigest ?? entry.startup.selectedDigest)
+    .map(entry => entry.pluginId)));
+
 const detailName = computed(() => {
     // `detail.entry` is a ref: reading it inside script does not auto-unwrap.
     const entry = detail.entry.value;
-    return entry && typeof entry.name === 'string' ? entry.name : selectedPluginId.value ?? '';
+    return entry && typeof entry.name === 'string' ? entry.name : pluginName(selectedPluginId.value ?? '');
 });
 
 const summary = computed(() => {
@@ -890,13 +920,13 @@ function blockActionLabel(block: { action: string }): string | null {
 </script>
 
 <template>
-    <div class="dashboard-page-frame" data-testid="marketplace-discover">
+    <div class="dashboard-page-frame or3-view-stack" data-testid="marketplace-discover">
         <section v-if="linkWorkspaceMismatch" class="rounded-lg border border-(--ui-border) p-4 text-sm" role="alert" data-testid="marketplace-workspace-mismatch">
             <p>This plugin link belongs to another workspace. Choose that workspace to continue the same review.</p>
             <UButton size="sm" color="neutral" variant="soft" class="mt-2" @click="navigation.openPage('workspaces', 'manage')">Choose workspace</UButton>
         </section>
         <section
-            v-if="installed.error.value && !catalog.error.value"
+            v-if="installed.error.value && !catalog.error.value && (selectedPluginId || (catalog.configured.value && !catalog.loading.value))"
             class="flex flex-col gap-4 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated)/40 p-4 sm:p-5"
             role="alert"
             data-testid="marketplace-installed-error"
@@ -913,17 +943,17 @@ function blockActionLabel(block: { action: string }): string | null {
             </div>
         </section>
         <UAlert v-if="install.otherWorkspaceOperation.value" title="Installation belongs to another workspace"
-            :description="'Workspace ' + install.otherWorkspaceOperation.value.workspaceId + ' owns this operation. Switch to that workspace to resume or cancel it.'">
+            description="Switch to the original workspace to resume or cancel this installation.">
             <template #actions>
                 <UButton @click="navigation.openPage('workspaces', 'manage')">Choose workspace</UButton>
             </template>
         </UAlert>
-        <div class="flex flex-wrap items-center gap-3">
+        <div v-if="!selectedPluginId && catalog.configured.value && !catalog.error.value" class="market-filters flex items-stretch gap-2">
             <UInput
                 v-model="catalog.search.value"
                 icon="i-lucide-search"
-                placeholder="Search the marketplace"
-                class="min-w-56 flex-1"
+                placeholder="Search plugins"
+                class="min-w-0 flex-1" size="lg" aria-label="Search the marketplace"
                 data-testid="marketplace-search"
                 :aria-busy="catalog.loading.value"
                 @input="onSearchInput"
@@ -943,24 +973,13 @@ function blockActionLabel(block: { action: string }): string | null {
                 :items="categoryItems"
                 value-key="value"
                 :search-input="false"
-                aria-label="Marketplace category"
+                aria-label="Marketplace category" size="lg" class="max-w-[48%]"
                 @update:model-value="changeCategory"
             />
-            <UButton
-                v-if="!catalog.error.value"
-                color="neutral"
-                variant="soft"
-                icon="i-lucide-refresh-cw"
-                :loading="catalog.loading.value"
-                :aria-busy="catalog.loading.value"
-                @click="refreshCatalogPage"
-            >
-                Refresh
-            </UButton>
         </div>
 
         <section
-            v-if="catalog.error.value"
+            v-if="!selectedPluginId && catalog.error.value"
             class="flex flex-col gap-4 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated)/40 p-4 sm:p-5"
             role="alert"
             data-testid="marketplace-catalog-error"
@@ -976,32 +995,37 @@ function blockActionLabel(block: { action: string }): string | null {
                 <UButton size="sm" :loading="catalog.loading.value || installed.loading.value" @click="refreshCatalogPage">Try again</UButton>
             </div>
         </section>
-        <UAlert
-            v-else-if="!catalog.configured.value"
-            color="neutral"
-            variant="soft"
-            title="Marketplace is not set up yet"
-            description="Ask an administrator to connect the marketplace for this site."
+        <MarketplaceState
+            v-else-if="!selectedPluginId && !catalog.configured.value && !catalog.loading.value"
+            icon="i-lucide-store"
+            title="The store isn’t connected"
+            description="Ask your administrator to connect Marketplace so you can browse new plugins."
             data-testid="marketplace-unconfigured"
-        />
+        >
+            <UButton v-if="installed.packages.value.length && !installed.error.value"
+                @click="navigation.openPage('marketplace', 'installed')">See installed plugins</UButton>
+            <UButton v-else color="neutral" variant="soft" @click="refreshCatalogPage">Check again</UButton>
+        </MarketplaceState>
         <UAlert
-            v-else-if="catalog.notice.value"
+            v-else-if="!selectedPluginId && catalog.notice.value"
             color="warning"
             variant="subtle"
             :description="catalog.notice.value"
-        />
+        >
+            <template #actions><UButton color="neutral" variant="soft" @click="refreshCatalogPage">Try again</UButton></template>
+        </UAlert>
 
         <Transition name="or3-reveal" @before-leave="makeLeavingInert">
-        <div v-if="selectedPluginId" :key="selectedPluginId" class="flex flex-col gap-5 rounded-lg border border-(--ui-border) p-5" data-testid="marketplace-detail">
+        <div v-if="selectedPluginId" :key="selectedPluginId" class="flex flex-col gap-5 [overflow-wrap:anywhere]" data-testid="marketplace-detail">
             <div class="flex items-start justify-between gap-4">
                 <div class="flex min-w-0 items-start gap-3">
-                    <MarketplaceCatalogIcon :listing="listingOf(detail.entry.value)" class="mt-1 size-5" />
+                    <MarketplaceTile :plugin-id="selectedPluginId" :listing="listingOf(detail.entry.value)" />
                     <div>
-                        <h3 class="text-lg font-medium">{{ detailName }}</h3>
+                        <h3 class="text-xl font-semibold tracking-tight">{{ detailName }}</h3>
+                        <p v-if="detail.entry.value && publisherName(detail.entry.value)" class="text-xs text-(--ui-text-muted)">{{ publisherName(detail.entry.value) }}</p>
                         <p class="mt-1 text-sm text-(--ui-text-muted)">{{ summary }}</p>
-                        <div v-if="runtimeLabel || marketplaceWorksOffline(listedRelease)" class="mt-2 flex flex-wrap gap-2">
-                            <UBadge v-if="runtimeLabel" color="neutral" variant="subtle">{{ runtimeLabel }}</UBadge>
-                            <UBadge v-if="marketplaceWorksOffline(listedRelease)" color="neutral" variant="subtle">Works offline</UBadge>
+                        <div v-if="marketplaceWorksOffline(listedRelease)" class="mt-2 flex flex-wrap gap-2">
+                            <UBadge color="neutral" variant="subtle">Works offline</UBadge>
                         </div>
                     </div>
                 </div>
@@ -1014,6 +1038,11 @@ function blockActionLabel(block: { action: string }): string | null {
                 />
             </div>
 
+            <div v-if="detail.loading.value && !detail.entry.value" class="or3-loading-delay space-y-4" role="status" aria-label="Loading plugin details">
+                <USkeleton class="h-4 w-4/5" />
+                <USkeleton class="h-4 w-2/3" />
+                <USkeleton class="h-32" />
+            </div>
             <ul v-if="listing.screenshots.length" class="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="Plugin screenshots">
                 <li v-for="({ url, alt }, index) in listing.screenshots" :key="url" class="min-w-0">
                     <a :href="url" target="_blank" rel="noopener noreferrer" class="block rounded-lg">
@@ -1048,17 +1077,15 @@ function blockActionLabel(block: { action: string }): string | null {
                 <summary class="cursor-pointer">Release notes</summary>
                 <p class="mt-2 whitespace-pre-wrap break-words">{{ releaseNotes }}</p>
             </details>
-            <dl v-if="selectedRelease" class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
-                <dt class="text-(--ui-text-muted)">Version</dt>
-                <dd>{{ selectedRelease.version }}</dd>
-                <dt class="text-(--ui-text-muted)">License</dt>
-                <dd>{{ selectedRelease.license }}</dd>
-                <dt class="text-(--ui-text-muted)">Published</dt>
-                <dd>{{ formatDate(selectedRelease.publishedAt) }}</dd>
-            </dl>
+            <p v-if="selectedRelease" class="text-sm text-(--ui-text-muted)">
+                Version {{ selectedRelease.version }} · {{ selectedRelease.license }} · {{ formatDate(selectedRelease.publishedAt) }}
+            </p>
             <details v-if="selectedRelease" class="text-sm text-(--ui-text-muted)">
                 <summary>Technical details</summary>
                 <dl class="mt-3 grid grid-cols-2 gap-x-6 gap-y-2">
+                    <dt>Plugin</dt>
+                    <dd class="break-all">{{ selectedPluginId }}</dd>
+                    <template v-if="runtimeLabel"><dt>Runs on</dt><dd>{{ runtimeLabel }}</dd></template>
                     <dt>Profile</dt>
                     <dd class="break-all">{{ selectedRelease.profile }}</dd>
                     <dt>Advisories accepted</dt>
@@ -1067,7 +1094,7 @@ function blockActionLabel(block: { action: string }): string | null {
             </details>
 
             <div v-if="preflight.loading.value" class="text-sm text-(--ui-text-muted)">
-                Checking this instance…
+                Checking compatibility…
             </div>
 
             <UAlert
@@ -1105,27 +1132,13 @@ function blockActionLabel(block: { action: string }): string | null {
                         </p>
                     </div>
                 </div>
-                <p class="text-sm text-(--ui-text-muted)">
-                    <template v-if="selectedInstalledEntry">
-                        Open Installed to manage workspace access and check that this plugin runs in your browser.
-                    </template>
-                    <template v-else>
-                        This plugin is already installed on this OR3 site. An administrator can enable it for this workspace.
-                    </template>
+                <p v-if="!selectedInstalledEntry" class="text-sm text-(--ui-text-muted)">
+                    An administrator can enable this plugin for your workspace.
                 </p>
                 <div class="flex flex-wrap gap-2">
                     <UButton color="neutral" variant="outline" @click="navigation.openPage('marketplace', 'installed')">Manage in Installed</UButton>
                     <UButton
-                        color="neutral"
-                        variant="soft"
-                        icon="i-lucide-refresh-cw"
-                        data-testid="marketplace-installed-updates"
-                        @click="navigation.openPage('marketplace', 'updates')"
-                    >
-                        View updates
-                    </UButton>
-                    <UButton
-                        v-if="selectedInstalledEntry?.display?.canOpen"
+                        v-if="selectedInstalledEntry?.display?.canOpen && findPluginPane(selectedInstalledEntry.pluginId)"
                         color="primary"
                         variant="soft"
                         icon="i-lucide-play"
@@ -1136,60 +1149,65 @@ function blockActionLabel(block: { action: string }): string | null {
                     >
                         Open
                     </UButton>
-                    <UButton
-                        color="neutral"
-                        variant="soft"
-                        icon="i-lucide-settings-2"
-                        data-testid="marketplace-installed-configure"
-                        @click="openConfigure(selectedPluginId!)"
-                    >
-                        Configure
-                    </UButton>
-                    <UButton
-                        v-if="installed.canManageWorkspacePlugins.value && selectedInstalledEntry"
-                        color="neutral"
-                        variant="soft"
-                        :loading="installedActionBusy === selectedInstalledEntry?.pluginId"
-                        :disabled="installed.stale.value || installed.loading.value || installed.mutating.value"
-                        data-testid="marketplace-installed-toggle"
-                        @click="toggleSelectedPlugin"
-                    >
-                        {{ installed.enabled.value.includes(selectedInstalledEntry?.pluginId ?? '') ? 'Disable' : 'Enable' }}
-                    </UButton>
-                    <UButton
-                        v-if="installed.canManageSitePlugins.value && selectedInstalledEntry?.pointer?.current"
-                        color="neutral"
-                        variant="soft"
-                        data-testid="marketplace-installed-workspaces"
-                        @click="rolloutOpen = !rolloutOpen"
-                    >
-                        {{ rolloutOpen ? 'Hide workspace guide' : 'Enable workspaces' }}
-                    </UButton>
-                    <UButton
-                        v-if="installed.canManageSitePlugins.value && selectedInstalledEntry?.pointer?.previous"
-                        color="neutral"
-                        variant="ghost"
-                        icon="i-lucide-undo-2"
-                        :loading="installedActionBusy === selectedInstalledEntry?.pluginId"
-                        :disabled="installed.stale.value || installed.loading.value || installed.mutating.value"
-                        data-testid="marketplace-installed-rollback"
-                            @click="requestRollbackSelectedPlugin"
-                    >
-                        Restore previous version
-                    </UButton>
-                    <UButton
-                        v-if="installed.canManageSitePlugins.value && selectedInstalledEntry"
-                        color="error"
-                        variant="ghost"
-                        icon="i-lucide-trash-2"
-                        :loading="installedActionBusy === selectedInstalledEntry?.pluginId"
-                        :disabled="installed.stale.value || installed.loading.value || installed.mutating.value"
-                        data-testid="marketplace-installed-uninstall"
-                        @click="selectedPluginId && requestUninstall(selectedPluginId)"
-                    >
-                        Uninstall
-                    </UButton>
                 </div>
+                <details data-testid="marketplace-more-actions">
+                    <summary class="cursor-pointer py-2 text-sm font-medium">Manage plugin</summary>
+                    <div class="flex flex-wrap gap-2">
+                        <UButton
+                            color="neutral"
+                            variant="soft"
+                            icon="i-lucide-settings-2"
+                            data-testid="marketplace-installed-configure"
+                            @click="openConfigure(selectedPluginId!)"
+                        >
+                            Configure
+                        </UButton>
+                        <UButton
+                            v-if="installed.canManageWorkspacePlugins.value && selectedInstalledEntry"
+                            color="neutral"
+                            variant="soft"
+                            :loading="installedActionBusy === selectedInstalledEntry?.pluginId"
+                            :disabled="installed.stale.value || installed.loading.value || installed.mutating.value"
+                            data-testid="marketplace-installed-toggle"
+                            @click="toggleSelectedPlugin"
+                        >
+                            {{ installed.enabled.value.includes(selectedInstalledEntry?.pluginId ?? '') ? 'Disable' : 'Enable' }}
+                        </UButton>
+                        <UButton
+                            v-if="installed.canManageSitePlugins.value && selectedInstalledEntry?.pointer?.current"
+                            color="neutral"
+                            variant="soft"
+                            data-testid="marketplace-installed-workspaces"
+                            @click="rolloutOpen = !rolloutOpen"
+                        >
+                            {{ rolloutOpen ? 'Hide workspace guide' : 'Enable workspaces' }}
+                        </UButton>
+                        <UButton
+                            v-if="installed.canManageSitePlugins.value && selectedInstalledEntry?.pointer?.previous"
+                            color="neutral"
+                            variant="ghost"
+                            icon="i-lucide-undo-2"
+                            :loading="installedActionBusy === selectedInstalledEntry?.pluginId"
+                            :disabled="installed.stale.value || installed.loading.value || installed.mutating.value"
+                            data-testid="marketplace-installed-rollback"
+                            @click="requestRollbackSelectedPlugin"
+                        >
+                            Restore previous version
+                        </UButton>
+                        <UButton
+                            v-if="installed.canManageSitePlugins.value && selectedInstalledEntry"
+                            color="error"
+                            variant="ghost"
+                            icon="i-lucide-trash-2"
+                            :loading="installedActionBusy === selectedInstalledEntry?.pluginId"
+                            :disabled="installed.stale.value || installed.loading.value || installed.mutating.value"
+                            data-testid="marketplace-installed-uninstall"
+                            @click="selectedPluginId && requestUninstall(selectedPluginId)"
+                        >
+                            Uninstall
+                        </UButton>
+                    </div>
+                </details>
                 <AdminPluginWorkspaceRollout
                     v-if="rolloutOpen && selectedInstalledEntry"
                     :plugin-id="selectedInstalledEntry.pluginId"
@@ -1202,7 +1220,7 @@ function blockActionLabel(block: { action: string }): string | null {
                 color="info"
                 variant="subtle"
                 title="Installation is not available in this mode"
-                description="Discovery works anywhere, but installing needs an OR3 Cloud instance with the marketplace registry configured."
+                description="Ask your administrator to enable plugin installation."
                 data-testid="marketplace-install-unsupported"
             />
 
@@ -1211,7 +1229,7 @@ function blockActionLabel(block: { action: string }): string | null {
                 color="warning"
                 variant="subtle"
                 title="This browser cannot install this plugin"
-                description="Discovery stays read-only here. The portable client profile is qualified only on Chromium-based browsers; open the plugin link in a supported browser to install it."
+                description="Open this link in a supported desktop browser such as Chrome or Edge to install."
                 data-testid="marketplace-browser-unsupported"
             />
 
@@ -1226,11 +1244,11 @@ function blockActionLabel(block: { action: string }): string | null {
                 </p>
                 <ul class="list-disc pl-5 text-sm">
                     <li v-for="grant in requestedGrants" :key="grant">
-                        <code>{{ describePluginGrant(grant) }}</code>
+                        {{ describePluginGrant(grant) }}
                     </li>
                 </ul>
                 <details v-if="selectedRelease?.authority" class="rounded-lg border border-(--ui-border) p-3 text-xs">
-                    <summary class="cursor-pointer font-medium">Review complete authority</summary>
+                    <summary class="cursor-pointer font-medium">See all permissions</summary>
                     <div class="mt-2 flex flex-col gap-2">
                         <p><strong>Trust:</strong> {{ selectedRelease.authority.trust }}</p>
                         <p><strong>Features:</strong> {{ selectedRelease.authority.features.join(', ') || 'none' }}</p>
@@ -1240,7 +1258,7 @@ function blockActionLabel(block: { action: string }): string | null {
                             <ul class="list-disc pl-5">
                                 <li v-for="destination in selectedRelease.authority.destinations" :key="`${destination.host}:${destination.connection ?? ''}`">
                                     {{ destination.host }} — {{ destination.methods.join(', ') || 'no methods' }}
-                                    ({{ destination.pathPrefixes.join(', ') || 'all paths' }})
+                                    ({{ describeDestinationScopes(destination.pathPrefixes) }})
                                     <span v-if="destination.connection">via {{ destination.connection }}</span>
                                 </li>
                             </ul>
@@ -1254,7 +1272,7 @@ function blockActionLabel(block: { action: string }): string | null {
                     </div>
                 </details>
                 <p v-else-if="requestedGrants.length > 0" class="text-xs text-(--ui-text-error)">
-                    The complete signed authority descriptor is unavailable; this release cannot be approved safely.
+                    We couldn’t verify all permissions. Installation is blocked for your safety.
                 </p>
                 <label class="flex items-center gap-2 text-sm">
                     <input
@@ -1285,7 +1303,7 @@ function blockActionLabel(block: { action: string }): string | null {
                         data-testid="marketplace-copy-plugin-link"
                         @click="copyAdminRequest"
                     >
-                        {{ adminRequestCopied ? 'Plugin link copied' : 'Copy plugin link for a supported browser' }}
+                        {{ adminRequestCopied ? 'Plugin link copied' : 'Copy plugin link' }}
                     </UButton>
                     <span class="text-sm text-(--ui-text-muted)">
                         You can still read the listing here.
@@ -1302,14 +1320,14 @@ function blockActionLabel(block: { action: string }): string | null {
                         {{ adminRequestCopied ? 'Request link copied' : 'Copy request for an administrator' }}
                     </UButton>
                     <span class="text-sm text-(--ui-text-muted)">
-                        Installing needs an administrator of this instance.
+                        Share the link with an administrator to request installation.
                     </span>
                 </template>
             </div>
 
             <Transition name="or3-reveal" @before-leave="makeLeavingInert">
             <div v-if="showInstallStatus && install.status.value" class="flex flex-col gap-3 text-sm" data-testid="marketplace-install-status">
-                <div class="flex items-center gap-2">
+                <div v-if="install.status.value.status !== 'completed'" class="flex items-center gap-2">
                     <UBadge color="neutral" variant="subtle">{{ install.status.value.status }}</UBadge>
                     <span>Installation progress: {{ install.status.value.percentComplete }}%</span>
                 </div>
@@ -1318,16 +1336,12 @@ function blockActionLabel(block: { action: string }): string | null {
                 </p>
                 <p v-if="install.status.value.interrupted" role="status">
                     {{ install.status.value.canceled
-                        ? 'This installation was interrupted after cancellation was requested. Finish cancellation to stop it.'
-                        : 'This installation was interrupted. Continue resumes this operation; Cancel stops it.' }}
+                        ? 'Finish canceling this installation.'
+                        : 'Installation paused. Choose Continue to resume or Cancel to stop.' }}
                 </p>
                 <MarketplaceFailure v-if="install.status.value.failure" :operation="install.status.value" />
                 <p v-if="['failed', 'blocked'].includes(install.status.value.status)" class="text-(--ui-text-muted)">
-                    This is a saved installation result. Refreshing does not retry it; the record is
-                    kept for diagnostics until you dismiss it.
-                </p>
-                <p v-if="install.status.value.status === 'completed'" class="text-(--ui-text-muted)">
-                    This version is already selected and cannot be cancelled. Use Installed → Roll back where a previous version exists.
+                    Refreshing does not retry it. You can dismiss this result.
                 </p>
                 <div
                     v-if="confirmationBusy || install.activationConfirmation.value || install.activationTimedOut.value"
@@ -1338,15 +1352,15 @@ function blockActionLabel(block: { action: string }): string | null {
                     data-testid="marketplace-activation-confirmation"
                 >
                     <p v-if="confirmationBusy" class="text-(--ui-text-muted)">
-                        Confirming the installed package runs in this workspace…
+                        Starting the plugin…
                     </p>
                     <p v-else-if="install.activationConfirmation.value?.confirmed === true" class="text-(--ui-text-muted)">
-                        Running here: the installed package was observed in this workspace.
+                        Ready to use in this workspace.
                     </p>
                     <p v-else class="text-(--ui-text-muted)">
                         {{ ACTIVATION_NOT_CONFIRMED_COPY }}. The installation stands; only this browser's confirmation is missing.
                     </p>
-                    <div v-if="!confirmationBusy" class="flex flex-wrap gap-2">
+                    <div v-if="!confirmationBusy && !install.activationConfirmation.value?.confirmed" class="flex flex-wrap gap-2">
                         <UButton
                             size="sm"
                             color="neutral"
@@ -1423,49 +1437,44 @@ function blockActionLabel(block: { action: string }): string | null {
 
         </Transition>
 
-        <!-- Keep the previous results on screen while a new term loads, so typing
-             does not flash the catalog away and back on every keystroke. -->
-        <div
-            v-if="catalog.loading.value && catalog.cards.value.length === 0"
-            class="or3-loading-delay text-sm text-(--ui-text-muted)"
-        >
-            Loading plugins…
+        <div v-if="!selectedPluginId && catalog.loading.value && !catalog.cards.value.length"
+            class="market-grid or3-loading-delay" role="status">
+            <span class="sr-only">Loading plugins…</span>
+            <div v-for="i in 6" :key="i" class="market-card pointer-events-none">
+                <USkeleton class="size-12 shrink-0" />
+                <div class="flex-1 space-y-2">
+                    <USkeleton class="h-5 w-1/2" />
+                    <USkeleton class="h-3 w-full" />
+                    <USkeleton class="h-3 w-3/4" />
+                </div>
+            </div>
         </div>
-        <div v-else-if="catalog.cards.value.length === 0 && catalog.configured.value && !catalog.error.value && !catalog.notice.value" class="text-sm text-(--ui-text-muted)">
-            {{ catalog.search.value.trim() || catalog.category.value ? 'No site-approved plugins matched these filters.' : 'No plugins are available for this site yet. A site administrator can approve releases in Admin > Plugins.' }}
-        </div>
-        <ul
-            v-else
-            class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-            :aria-busy="catalog.loading.value"
-        >
-            <li
-                v-for="card in catalog.cards.value"
-                :key="pluginIdOf(card)"
-                class="rounded-lg border border-(--ui-border) p-4"
-            >
-                <button
-                    type="button"
-                    class="flex w-full flex-col items-start gap-2 text-left"
-                    data-testid="marketplace-card"
-                    @click="openDetail(pluginIdOf(card))"
-                >
-                    <span class="flex items-center gap-2 font-medium">
-                        <MarketplaceCatalogIcon :listing="listingOf(card)" class="size-4" />
-                        {{ card.name }}
+        <MarketplaceState v-else-if="!selectedPluginId && !catalog.cards.value.length && catalog.configured.value && !catalog.error.value && !catalog.notice.value"
+            icon="i-lucide-search"
+            :title="catalog.search.value.trim() || catalog.category.value ? 'No matches' : 'No plugins yet'"
+            :description="catalog.search.value.trim() || catalog.category.value ? 'Try a different name or category.' : 'Plugins will appear here once your administrator approves them.'">
+            <UButton v-if="catalog.search.value.trim() || catalog.category.value" variant="soft" color="neutral"
+                @click="catalog.category.value = null; clearSearch()">Clear filters</UButton>
+        </MarketplaceState>
+        <ul v-else-if="catalog.cards.value.length" v-show="!selectedPluginId" class="market-grid" :aria-busy="catalog.loading.value">
+            <li v-for="card in catalog.cards.value" :key="pluginIdOf(card)">
+                <button type="button" class="market-card" data-testid="marketplace-card"
+                    :data-marketplace-plugin="pluginIdOf(card)" @click="openDetail(pluginIdOf(card))">
+                    <MarketplaceTile :plugin-id="pluginIdOf(card)" :listing="listingOf(card)" />
+                    <span class="min-w-0 flex-1">
+                        <span class="market-title">{{ card.name }}</span>
+                        <span class="mt-1 line-clamp-2 text-sm text-(--ui-text-muted)">{{ card.summary }}</span>
+                        <span class="market-meta">
+                            <span v-if="publisherName(card)">{{ publisherName(card) }}</span>
+                            <span v-if="!installed.stale.value && installedIds.has(pluginIdOf(card))" class="market-installed"><UIcon name="i-lucide-check" class="size-3.5" />Installed</span>
+                            <span v-else-if="marketplaceWorksOffline(card.latestRelease)">Works offline</span>
+                        </span>
                     </span>
-                    <span class="text-xs text-(--ui-text-muted)">{{ card.summary }}</span>
-                    <span class="flex flex-wrap items-center gap-2 text-xs text-(--ui-text-muted)">
-                        <span>{{ publisherName(card) }}</span>
-                        <UBadge v-if="marketplaceRuntimeLabel(card.latestRelease)" color="neutral" variant="subtle">
-                            {{ marketplaceRuntimeLabel(card.latestRelease) }}
-                        </UBadge>
-                        <UBadge v-if="marketplaceWorksOffline(card.latestRelease)" color="neutral" variant="subtle">Works offline</UBadge>
-                    </span>
+                    <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 self-center text-(--ui-text-muted)" />
                 </button>
             </li>
         </ul>
-        <nav v-if="catalogPageCount > 1 && !catalog.error.value" class="mt-4 flex items-center justify-between gap-3" aria-label="Marketplace results pages">
+        <nav v-if="!selectedPluginId && catalogPageCount > 1 && !catalog.error.value" class="mt-4 flex items-center justify-between gap-3" aria-label="Marketplace results pages">
             <UButton size="sm" color="neutral" variant="soft" :disabled="catalogPage === 1 || catalog.loading.value"
                 data-testid="marketplace-previous-page" @click="changeCatalogPage(-1)">Previous</UButton>
             <span class="text-sm text-(--ui-text-muted)">Page {{ catalogPage }} of {{ catalogPageCount }}</span>
@@ -1491,3 +1500,76 @@ function blockActionLabel(block: { action: string }): string | null {
         </template>
     </ConfirmDialog>
 </template>
+
+<style scoped>
+.market-filters :deep(input), .market-filters :deep([aria-label="Marketplace category"]) {
+    min-height: 44px;
+    border-radius: 12px;
+    border-color: var(--ui-border);
+}
+.market-filters :deep(input) { height: 100%; }
+.market-filters :deep(input::placeholder) { color: var(--ui-text-muted); opacity: 1; }
+@container (max-width: 365px) {
+    .market-filters { flex-wrap: wrap; }
+    .market-filters :deep([aria-label="Marketplace category"]) {
+        width: 100%;
+        max-width: none;
+    }
+}
+.market-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 16px;
+}
+.market-card {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    gap: 14px;
+    align-items: flex-start;
+    padding: 19px 16px;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--ui-border), transparent 30%);
+    border-radius: 18px;
+    box-shadow: 0 3px 9px #0b467709;
+}
+.market-card:hover, .market-card:focus-visible {
+    background: light-dark(#2ba5eb0a, #2ba5eb16);
+    border-color: light-dark(#086db877, #82ccff87);
+}
+.market-title {
+    display: block;
+    font-weight: 625;
+    font-size: 17px;
+    line-height: 1.3;
+    letter-spacing: -.025em;
+}
+.market-meta, .market-installed {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.market-meta {
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 8px;
+    color: var(--ui-text-muted);
+    font-size: 12px;
+}
+.market-installed {
+    color: light-dark(#075e9e, #82ccff);
+    font-weight: 600;
+}
+@container (max-width: 635px) {
+    .market-grid { gap: 0; }
+    .market-card {
+        padding-inline: 2px;
+        border-width: 0 0 1px;
+        border-radius: 0;
+        box-shadow: none;
+    }
+    .market-card:focus-visible { outline-offset: -2px; }
+}
+</style>

@@ -46,3 +46,15 @@ it.each(['block', 'selection'] as const)('preserves rich formatting in both side
     toggle.click();
     expect(after.querySelector('p strong')?.textContent).toBe('Bold words');
 });
+
+it('keeps the review on its block while the document above it is edited', () => {
+    editor = new Editor({ extensions: [StarterKit, DocumentAiHunks], content: '<p>First</p><p>Second</p>' });
+    const snapshot = freezeDocumentForAi(editor);
+    const hunks = createDocumentAiHunks([{ kind: 'replace_block', ref: 'b2', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Changed' }] }] }], snapshot);
+    editor.commands.setDocumentAiHunks({ snapshot, hunks });
+    const target = () => editor.view.dom.querySelector('.document-ai-hunk-target')?.textContent;
+    expect(target()).toBe('Second');
+    editor.view.dispatch(editor.state.tr.insertText(' and more', 6));
+    expect(target()).toBe('Second');
+    expect(editor.view.dom.querySelector('.document-ai-hunk')?.parentElement).toBe(editor.view.dom);
+});

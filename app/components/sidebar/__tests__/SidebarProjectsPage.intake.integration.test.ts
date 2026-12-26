@@ -18,12 +18,12 @@ const authSession = shallowRef<ReturnType<typeof import('~/composables/auth/useS
 const authPayload = computed(() => authSession.value ? { session: authSession.value, appAccessAllowed: true } : null);
 vi.mock('#imports', async load => ({ ...(await load<Record<string, unknown>>()), useRuntimeConfig: () => testRuntimeConfig.value }));
 vi.mock('~/composables/sidebar/useProjectSidebar', () => ({
-    useProjectSidebar: () => ({ projectId, returnTo: ref('home'), settingsRequest: ref<string | null>(null) }),
+    useProjectSidebar: () => ({ syncProjectLocation: vi.fn(), projectId, returnTo: ref('home'), settingsRequest: ref<string | null>(null) }),
 }));
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ useActiveSidebarPage: () => ({ setActivePage: async () => {} }) }));
 vi.mock('~/utils/chat/tool-registry', () => ({ useToolRegistry: () => ({ listTools: shallowRef(toolCatalog.tools) }) }));
 vi.mock('~/composables/chat/useModelStore', () => ({ useModelStore: () => ({ catalog: ref([]), favoriteModels: ref([]) }) }));
-vi.mock('~/composables/search/useCommandPalette', () => ({ getPaletteHostContext: () => null }));
+vi.mock('~/composables/search/useCommandPalette', () => ({ ensurePaletteHostContext: () => null }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({ data: authPayload, refresh: refreshSession }),
     getCachedSessionContext: () => authSession.value,
@@ -77,6 +77,7 @@ function mountProjectHost(onError?: AppConfig['errorHandler']) {
             emits: ['update:modelValue'],
             template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
         }),
+        ProjectResourceSheet: defineComponent({ template: '<div><slot name="action" /><slot /></div>' }),
         UPopover: defineComponent({ template: '<div><slot /><slot name="content" /></div>' }),
     } } });
 }
@@ -167,6 +168,7 @@ it.each(['note', 'document', 'file'] as const)('retains a newer %s draft after k
     await vi.waitFor(() => expect(wrapper.text()).toContain('Project A'));
     await openProjectSection('Knowledge');
     const label = kind === 'note' ? 'Write a note' : kind === 'document' ? 'OR3 document' : 'Saved file';
+    await wrapper.get('button[aria-label="Add source"]').trigger('click');
     await wrapper.get(`button[label="${label}"]`).trigger('click');
     let release!: () => void;
     if (kind === 'note') useHooks().addAction('db.documents.create:action:before', () => new Promise<void>(resolve => { release = resolve; }));
@@ -189,7 +191,7 @@ it.each(['note', 'document', 'file'] as const)('retains a newer %s draft after k
     if (kind === 'file') workers[0]!.onmessage?.({ data: { ok: true, text: 'one', partial: false, locations: [] } });
     else release();
     await vi.waitFor(async () => expect((await readProjectWorkspace(db, 'a')).sources).toHaveLength(1));
-    await vi.waitFor(() => expect((wrapper.get('button[label="Add source"]').element as HTMLButtonElement).disabled).toBe(false));
+    await vi.waitFor(() => expect((wrapper.get('button[aria-label="Add source"]').element as HTMLButtonElement).disabled).toBe(false));
     await vi.waitFor(() => expect(wrapper.find('form').exists()).toBe(true));
     if (kind === 'note') {
         expect((wrapper.get('input[aria-label="Note title"]').element as HTMLInputElement).value).toBe('Newer draft');
@@ -200,6 +202,7 @@ it.each(['note', 'document', 'file'] as const)('retains a newer %s draft after k
 it('does not commit a note when its project knowledge binding is refused', async () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Project A'));
     await openProjectSection('Knowledge');
+    await wrapper.get('button[aria-label="Add source"]').trigger('click');
     await wrapper.get('button[label="Write a note"]').trigger('click');
     await wrapper.get('input[aria-label="Note title"]').setValue('Atomic note');
     await wrapper.get('textarea[aria-label="Note text"]').setValue('Keep on failure');
@@ -260,6 +263,7 @@ it.each(['brief', 'settings', 'note', 'memory'] as const)('retains the %s draft 
         selector = 'textarea[aria-label="Instructions"]';
     } else if (kind === 'note') {
         await openProjectSection('Knowledge');
+        await wrapper.get('button[aria-label="Add source"]').trigger('click');
         await wrapper.get('button[label="Write a note"]').trigger('click');
         selector = 'textarea[aria-label="Note text"]';
     } else {

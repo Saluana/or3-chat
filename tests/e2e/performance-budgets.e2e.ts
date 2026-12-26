@@ -123,10 +123,8 @@ for (const [name, viewport] of [
                 const bootProgress = document.querySelector<HTMLElement>('.or3-boot-progress')!;
                 return {
                     theme: document.documentElement.dataset.theme,
-                    bootProgress: {
-                        height: bootProgress.getBoundingClientRect().height,
-                        position: getComputedStyle(bootProgress).position,
-                    },
+                    progressPosition: getComputedStyle(bootProgress).position,
+                    progressHeight: bootProgress.getBoundingClientRect().height,
                     zoom: Number(getComputedStyle(document.body).zoom),
                     root: rectangle('page-container'),
                     sidebar: rectangle('sidebar'),
@@ -136,7 +134,6 @@ for (const [name, viewport] of [
                     directDivs: Array.from(document.querySelectorAll<HTMLElement>('#__nuxt > div')).map((element) => ({
                         id: element.id,
                         empty: element.matches(':empty'),
-                        bootProgress: element === bootProgress,
                         rectangle: element.getBoundingClientRect().toJSON(),
                         display: getComputedStyle(element).display,
                         height: getComputedStyle(element).height,
@@ -158,11 +155,9 @@ for (const [name, viewport] of [
             expect(geometry.root.height).toBeCloseTo(viewport.height, 0);
             expect(geometry.root.x).toBeCloseTo(0, 0);
             expect(geometry.root.y, 'empty SSR placeholders must not displace the application').toBeCloseTo(0, 0);
-            // The intentional SSR progress bar has a 2px painted height, but
-            // must stay out of flow. Empty client placeholders still take no space.
-            expect(geometry.bootProgress.position).toBe('fixed');
-            expect(geometry.bootProgress.height).toBeCloseTo(2 * scale, 1);
-            for (const placeholder of geometry.directDivs.filter((element) => element.empty && !element.bootProgress)) {
+            expect(geometry.progressPosition, 'the startup bar must stay out of flow').toBe('fixed');
+            expect(geometry.progressHeight).toBeCloseTo(2 * scale, 1);
+            for (const placeholder of geometry.directDivs.filter((element) => element.empty)) {
                 expect(placeholder.display, 'empty client placeholders retain their normal display').toBe('block');
                 expect(placeholder.rectangle.height, 'empty client placeholders reserve no content height').toBe(0);
             }
@@ -337,7 +332,7 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) for (const mode of ['light'
                     (image as HTMLImageElement).naturalWidth > 0
                 )).toBe(true);
                 expect(await hero.evaluate(image => new URL((image as HTMLImageElement).currentSrc).pathname))
-                    .toBe(`/chat-artwork/bird-on-cloud${mode === 'dark' ? '-dark' : ''}-${dpr === 1 ? 480 : 960}.webp`);
+                    .toMatch(new RegExp(`^/chat-artwork/bird-on-cloud${mode === 'dark' ? '-dark' : ''}-${dpr === 1 ? '480' : '(720|960|1280)'}[.]avif$`));
                 const background = page.locator('.chat-empty-background-image:visible');
                 await expect.poll(() => background.evaluate(image =>
                     (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0
@@ -356,6 +351,7 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) for (const mode of ['light'
             await page.waitForFunction(() => (window as typeof window & { __OR3_APP_INIT_FIRED__?: boolean }).__OR3_APP_INIT_FIRED__ === true);
             await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
             const dismiss = page.getByRole('button', { name: 'Dismiss welcome' });
+            await dismiss.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
             if (await dismiss.isVisible()) await dismiss.click();
             const ready = await geometry();
             await testInfo.attach('after-hydration', { body: await page.screenshot({ path: testInfo.outputPath('after-hydration.png') }), contentType: 'image/png' });

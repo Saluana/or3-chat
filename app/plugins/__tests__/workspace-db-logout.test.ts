@@ -44,13 +44,18 @@ vi.mock('~/composables/auth/useSessionContext', () => ({
     }),
 }));
 
+const subscribe = vi.fn(() => vi.fn());
+const cleanupBreakers = vi.fn();
+vi.mock('~~/shared/sync/circuit-breaker', () => ({ cleanupSyncCircuitBreakers: cleanupBreakers }));
 vi.mock('~/db/client', () => ({
     setActiveWorkspaceDb: vi.fn(),
+    subscribeActiveWorkspaceDb: subscribe,
 }));
 
 vi.mock('~/composables/workspace/useWorkspaceManager', () => ({
     useWorkspaceManager: () => ({
         activeWorkspaceId: { value: null },
+        bindWorkspaceDb: () => vi.fn(),
     }),
 }));
 
@@ -58,12 +63,13 @@ vi.mock('~/core/sync/cursor-manager', () => ({
     cleanupCursorManager: vi.fn(),
 }));
 
-vi.mock('~/core/sync/hook-bridge', () => ({
+vi.mock('~/core/sync/hook-bridge', async (importOriginal) => ({
+    ...await importOriginal<typeof import('~/core/sync/hook-bridge')>(),
     cleanupHookBridge: vi.fn(),
 }));
 
-vi.mock('~/core/sync/subscription-manager', () => ({
-    cleanupSubscriptionManager: vi.fn(),
+vi.mock('~/core/sync/subscription-registry', () => ({
+    cleanupSubscriptionManagersByWorkspace: vi.fn(),
 }));
 
 vi.mock('vue', async () => {
@@ -90,6 +96,17 @@ describe('workspace logout cleanup plugin', () => {
         vi.stubGlobal('useNuxtApp', () => ({
             vueApp: { onUnmount: (callback: () => void) => scope.run(() => onScopeDispose(callback)) },
         }));
+    });
+
+    it('releases every subscription and circuit breaker on departure to the default DB', async () => {
+        subscribe.mockClear();
+        await import('~/plugins/00-workspace-db.client');
+        await vi.waitFor(() => expect(subscribe).toHaveBeenCalled());
+        const depart = (subscribe.mock.calls[0] as unknown as [(event: object) => void])[0];
+        depart({ oldWorkspaceId: 'departed', newWorkspaceId: null });
+        const registry = await import('~/core/sync/subscription-registry');
+        expect(registry.cleanupSubscriptionManagersByWorkspace).toHaveBeenCalledWith('departed');
+        expect(cleanupBreakers).toHaveBeenCalledWith('departed');
     });
 
     it('does not clear workspace DBs when sign-out is not confirmed', async () => {
@@ -185,6 +202,17 @@ describe('workspace logout cleanup plugin', () => {
         } finally {
             localStorage.removeItem(key);
         }
+    });
+
+    it('releases every subscription and circuit breaker on departure to the default DB', async () => {
+        subscribe.mockClear();
+        await import('~/plugins/00-workspace-db.client');
+        await vi.waitFor(() => expect(subscribe).toHaveBeenCalled());
+        const depart = (subscribe.mock.calls[0] as unknown as [(event: object) => void])[0];
+        depart({ oldWorkspaceId: 'departed', newWorkspaceId: null });
+        const registry = await import('~/core/sync/subscription-registry');
+        expect(registry.cleanupSubscriptionManagersByWorkspace).toHaveBeenCalledWith('departed');
+        expect(cleanupBreakers).toHaveBeenCalledWith('departed');
     });
 
     it('does not clear workspace DBs when session is authenticated', async () => {

@@ -22,8 +22,9 @@ import { subscribeActiveWorkspaceDb, getActiveWorkspaceId } from '~/db/client';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import {
     appearanceStyle, availableTemplateItems, includedTemplateItems, slugifyTemplateLink, templateSlugFromTitle,
-    templateSwatchesKey, unavailableTemplateSelections, useWorkspaceTemplateInventory,
+    unavailableTemplateSelections, useWorkspaceTemplateInventory,
 } from './template-inventory';
+import { templateSwatchesKey } from './template-swatches';
 import type { ThemePlugin } from '~/theme/_shared/types';
 import { NEUTRAL_SURFACES } from '~/theme/_shared/neutral-theme';
 import TemplateShareDialog from './TemplateShareDialog.vue';
@@ -34,7 +35,7 @@ import TemplateToolPicker from './TemplateToolPicker.vue';
 import TemplateLanding from './TemplateLanding.vue';
 import TemplatePreview from './TemplatePreview.vue';
 import { templateImageBudgetBytes, templateImageBudgetMessage, templateImageBytes } from './template-image';
-import { changeDraft, loadDraft, type TemplateDraftSettings } from './template-drafts';
+import { changeDraft, loadDraft, type TemplateDraftSettings, type TemplatePluginOptions } from './template-drafts';
 import { aboutSection, newSection, withIncludedTemplateHighlights } from './template-sections';
 
 const props = defineProps<{ chatDraftId?: string }>();
@@ -61,6 +62,9 @@ const appearances = ref<Record<string, Appearance>>({});
 const toolOwners = shallowRef<ReadonlyMap<string, string | undefined>>(new Map());
 const pluginNames = shallowRef<Record<string, string>>({});
 const connectorNames = shallowRef<Record<string, string | undefined>>({});
+type EditorPlugin = Awaited<ReturnType<typeof loadInventory>>['editor']['plugins'][number];
+const pluginDetails = shallowRef<EditorPlugin[]>([]);
+const pluginOptions = ref<TemplatePluginOptions>({ optional: [], descriptions: {} });
 const modelChoices = ref<WorkspaceModelChoices>({ pinned: [], defaultModel: null });
 const hiddenModels = ref<string[]>([]);
 type SetupCategory = Category | 'models';
@@ -149,16 +153,18 @@ function enqueueDraft(page: TemplatePage | undefined, settings = draftSettings()
 }
 let disposed = false;
 const restoredDraft = ref(0);
+let draftDirty = false;
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 function draftSettings(): TemplateDraftSettings {
-    return { chosen: copy(toRaw(chosen.value)), models: copy(toRaw(modelChoices.value)), slug: slug.value, slugEdited: slugEdited.value };
+    return { chosen: copy(toRaw(chosen.value)), pluginOptions: copy(toRaw(pluginOptions.value)), models: copy(toRaw(modelChoices.value)), slug: slug.value, slugEdited: slugEdited.value };
 }
 watch(() => page.value.title, (title) => {
     if (ready.value && publicationRevision.value === null && !slugEdited.value)
         slug.value = templateSlugFromTitle(title, suffix.value);
 }, { flush: 'sync' });
 function flushDraft(force = false) {
-    if (!force && draftTimer === undefined) return;
+    if (!force && !draftDirty) return;
+    draftDirty = false;
     clearTimeout(draftTimer);
     draftTimer = undefined;
     if (!draftState) return;
@@ -167,20 +173,34 @@ function flushDraft(force = false) {
         && JSON.stringify(settings) === savedSettings && !draftState.cardId;
     enqueueDraft(unchanged ? undefined : copy(toRaw(page.value)), settings);
 }
-watch([page, chosen, modelChoices, slug, slugEdited], () => {
-    if (!ready.value || !draftState) return;
+// Stop tracking the deep graph on the first synchronous write of a batch.
+// Re-arm after Vue has flushed the batch. A scope change can still flush the
+// dirty draft synchronously, even before the timer has been scheduled.
+const trackDraft = ref(true);
+watch(() => trackDraft.value && ready.value
+    ? [page.value, chosen.value, pluginOptions.value, modelChoices.value, slug.value, slugEdited.value]
+    : null, (next, previous) => {
+    if (!next || !previous || !draftState) return;
+    draftDirty = true;
+    trackDraft.value = false;
     clearTimeout(draftTimer);
-    draftTimer = setTimeout(flushDraft, 800);
+    void nextTick(() => {
+        if (disposed) return;
+        trackDraft.value = true;
+        if (draftDirty) draftTimer = setTimeout(flushDraft, 800);
+    });
 }, { deep: true, flush: 'sync' });
 function discardDraft() {
     if (!publishedJson) return;
     page.value = JSON.parse(publishedJson);
     const settings = JSON.parse(savedSettings) as TemplateDraftSettings;
     chosen.value = settings.chosen;
+    if (settings.pluginOptions) pluginOptions.value = settings.pluginOptions;
     if (settings.models) modelChoices.value = settings.models;
     slug.value = settings.slug;
     slugEdited.value = settings.slugEdited ?? false;
     restoredDraft.value = 0;
+    draftDirty = false;
     clearTimeout(draftTimer);
     draftTimer = undefined;
     enqueueDraft(undefined);
@@ -234,6 +254,18 @@ const previewPage = computed(() => {
     const preview = publicTemplatePage(page.value, appearance.value);
     return { ...preview, accent: preview.accent ?? themeColor.value };
 });
+/** The same list visitors get from the public page, worked out from the draft. */
+const previewPlugins = computed(() => chosen.value.plugins.flatMap((id) => {
+    const plugin = pluginDetails.value.find((item) => item.id === id);
+    if (!plugin) return [];
+    return [{
+        name: plugin.label,
+        description: pluginOptions.value.descriptions[id]?.trim() || plugin.description,
+        optional: plugin.canBeOptional && pluginOptions.value.optional.includes(id),
+        terms: plugin.terms,
+        externalCostNote: plugin.externalCostNote,
+    }];
+}));
 function availableItems(category: Category) {
     return availableTemplateItems(category, catalogs.value, chosen.value, toolOwners.value);
 }
@@ -403,15 +435,17 @@ watch(
         if (!id || id !== dbId || !userId || role !== 'owner') return;
         try {
             const key = `${userId}:${id}`;
-            const draft = await loadDraft(key).catch(() => undefined);
+            const [draft, inventory] = await Promise.all([
+                loadDraft(key).catch(() => undefined),
+                loadInventory(id, workspace.value!.name, session.value?.session?.user?.displayName ?? '', () => {
+                    if (!current || getActiveWorkspaceId() !== id) throw new Error('Switch back to the source workspace and reopen the editor.');
+                }),
+            ]);
             if (!current) return;
             if (props.chatDraftId && draft?.cardId !== props.chatDraftId) {
                 error.value = 'This chat card points to an older draft. Open Share as template in Workspaces to review the current draft.';
                 return;
             }
-            const inventory = await loadInventory(id, workspace.value!.name, session.value?.session?.user?.displayName ?? '', () => {
-                if (!current || getActiveWorkspaceId() !== id) throw new Error('Switch back to the source workspace and reopen the editor.');
-            });
             const { editor, page: loaded, slug: defaultSlug } = inventory;
             catalogs.value = inventory.catalogs;
             toolOwners.value = inventory.toolOwners;
@@ -420,6 +454,11 @@ watch(
             connectorNames.value = editor.previous?.connectorNames ?? {};
             publicationRevision.value = editor.previous?.revision ?? null;
             chosen.value = inventory.chosen;
+            pluginDetails.value = editor.plugins;
+            pluginOptions.value = {
+                optional: editor.previous?.setup.optionalPlugins ?? [],
+                descriptions: editor.previous?.setup.pluginDescriptions ?? {},
+            };
             const { hidden, ...choices } = editor.models;
             hiddenModels.value = hidden;
             modelChoices.value = editor.previous?.setup.models ?? choices;
@@ -433,6 +472,7 @@ watch(
             draftState = { key, cardId, revision: draftRevision(draft), queued: Promise.resolve() };
             if (draft?.settings) {
                 chosen.value = draft.settings.chosen;
+                if (draft.settings.pluginOptions) pluginOptions.value = draft.settings.pluginOptions;
                 if (draft.settings.models) modelChoices.value = draft.settings.models;
                 if (!editor.previous?.live) {
                     slugEdited.value = draft.settings.slugEdited ?? draft.settings.slug !== defaultSlug;
@@ -702,6 +742,11 @@ async function publish() {
             models: modelChoices.value,
             appearance: appearances.value[chosen.value.appearance[0]!]!,
             plugins: chosen.value.plugins,
+            optionalPlugins: pluginDetails.value
+                .filter((plugin) => plugin.canBeOptional && chosen.value.plugins.includes(plugin.id) && pluginOptions.value.optional.includes(plugin.id))
+                .map((plugin) => plugin.id),
+            pluginDescriptions: Object.fromEntries(Object.entries(pluginOptions.value.descriptions)
+                .filter(([id, text]) => chosen.value.plugins.includes(id) && text.trim())),
             connectors: chosen.value.connectors,
             tools: catalogs.value.tools.map((t) => ({
                 name: t.id,
@@ -722,7 +767,7 @@ async function publish() {
         if (disposed || draftState !== origin || workspace.value?.id !== workspaceId) return;
         if (draftRevision(current) !== origin.revision)
             throw new Error('Another tab saved a newer draft. Close and reopen this editor to load it.');
-        const res = await $fetch('/api/workspace-templates/publish', { method: 'POST', headers, body });
+        const res = await $fetch<{ revision: string; slug: string }, '/api/workspace-templates/publish'>('/api/workspace-templates/publish', { method: 'POST', headers, body });
         if (!disposed && draftState === origin && workspace.value?.id === workspaceId) {
             publicationRevision.value = res.revision;
             publishedJson = JSON.stringify(body.page);
@@ -734,6 +779,7 @@ async function publish() {
             savedSettings = JSON.stringify({ ...submittedSettings, slug: slug.value });
             if (unchanged) page.value = body.page;
             if (unchanged && !props.chatDraftId) {
+                draftDirty = false;
                 clearTimeout(draftTimer);
                 draftTimer = undefined;
                 enqueueDraft(undefined);
@@ -761,7 +807,7 @@ async function unpublish() {
     busy.value = true;
     error.value = '';
     try {
-        const result = await $fetch('/api/workspace-templates/unpublish', {
+        const result = await $fetch<{ revision: string }, '/api/workspace-templates/unpublish'>('/api/workspace-templates/unpublish', {
             method: 'POST',
             headers,
             body: { workspaceId, revision },
@@ -954,7 +1000,7 @@ async function unpublish() {
             <div v-if="chatDraftId" class="overflow-hidden rounded-lg border border-default bg-default">
                 <div ref="thumb" class="template-thumb" aria-hidden="true" @click="expandedPreview = true">
                     <div class="template-thumb-page" inert :style="{ transform: `scale(${thumbWidth / 1280})` }">
-                        <TemplateLanding :page="previewPage" preview />
+                        <TemplateLanding :page="previewPage" :plugins="previewPlugins" preview />
                     </div>
                 </div>
                 <div class="flex flex-col gap-2 px-3 py-2.5">
@@ -987,6 +1033,8 @@ async function unpublish() {
                 :tools="chosen.tools"
                 :tool-owners="toolOwners"
                 :unavailable="unavailablePlugins"
+                :details="pluginDetails"
+                v-model:options="pluginOptions"
                 @change="updateSelection"
                 @done="picker = null"
             />
@@ -1018,7 +1066,7 @@ async function unpublish() {
                                     inert
                                     :style="{ width: publisherPreviewWidth + 'px', transform: `scale(${thumbWidth / publisherPreviewWidth})` }"
                                 >
-                                    <TemplateLanding :page="previewPage" preview />
+                                    <TemplateLanding :page="previewPage" :plugins="previewPlugins" preview />
                                 </div>
                             </div>
                         </div>
@@ -1150,6 +1198,7 @@ async function unpublish() {
                 :page="previewPage"
                 :available="unfeatured"
                 :prompts="catalogs.prompts.filter(p => chosen.prompts.includes(p.id))"
+                :plugins="previewPlugins"
                 :busy="busy"
                 :can-publish="uploads === 0"
                 :item-to-reveal="itemToReveal"
@@ -1208,7 +1257,7 @@ async function unpublish() {
                 <template #body>
                     <div class="min-h-0 flex-1 overflow-y-auto border-t border-default bg-muted p-0 sm:p-6">
                         <div class="mx-auto max-w-[1280px] overflow-hidden bg-default sm:rounded-xl sm:shadow-xl sm:ring-1 sm:ring-(--ui-border)">
-                            <TemplateLanding :page="previewPage" preview />
+                            <TemplateLanding :page="previewPage" :plugins="previewPlugins" preview />
                         </div>
                     </div>
                 </template>
@@ -1234,9 +1283,18 @@ async function unpublish() {
                 </template>
             </UModal>
         </template>
-        <div v-else-if="!error" class="flex items-center justify-center gap-2 py-12 text-sm text-muted">
-            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
-            Loading workspace…
+        <div v-else-if="!error" role="status" class="template-publisher or3-loading-delay">
+            <span class="sr-only">Loading workspace…</span>
+            <div :class="chatDraftId ? 'space-y-3' : 'template-publisher-grid'">
+                <div class="template-publisher-page">
+                    <USkeleton class="aspect-video w-full" />
+                    <USkeleton class="h-10 w-full" />
+                </div>
+                <div v-if="!chatDraftId" class="template-publisher-side">
+                    <USkeleton class="h-6 w-1/2" />
+                    <USkeleton v-for="i in 4" :key="i" class="h-14" />
+                </div>
+            </div>
         </div>
         <UModal
             v-if="chatDraftId && ready"

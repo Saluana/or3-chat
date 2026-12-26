@@ -1,3 +1,4 @@
+import type { PluginImageRequest } from './providers';
 import type { PluginToolCardDefinition } from './cards';
 import type { Component, Ref, ComputedRef } from 'vue';
 import type {
@@ -6,6 +7,7 @@ import type {
     PluginStorageClient,
 } from './clients';
 import type { PluginRegistrationHandle } from './contracts';
+import type { PluginChatHomeWidget } from './manifest';
 import type { PluginFileAction, PluginFilesCatalogClient } from './workspace-files';
 import { pluginError } from './results';
 import type { PluginError, PluginResult } from './results';
@@ -79,7 +81,7 @@ export interface PluginWorkspaceClient {
     };
 }
 
-export type PluginUiSurface = 'sidebar' | 'pane' | 'card' | 'action';
+export type PluginUiSurface = 'sidebar' | 'pane' | 'chat-home-widget' | 'card' | 'action';
 
 export interface PluginSidebarDefinition {
     readonly id: string;
@@ -109,6 +111,31 @@ export interface PluginPaneDefinition {
     };
     /** Host Vue component. Omitted registrations render a placeholder. */
     readonly component?: unknown;
+}
+
+/** Props OR3 passes to a trusted chat home widget component. */
+export interface PluginChatHomeWidgetProps {
+    /** Stable for one placement on the start screen; a layout can place the same widget more than once. */
+    readonly placementId: string;
+    /** `compact` when the tile is narrower than 360px. */
+    readonly width: 'compact' | 'regular';
+    /** The owner's choices, limited to the declared settings and choices. */
+    readonly settings: Readonly<Record<string, string>>;
+    /** True in the start screen editor and its preview: show sample content and make no changes. */
+    readonly preview: boolean;
+}
+
+export interface PluginChatHomeWidgetDefinition {
+    /** Lowercase letters, digits, `-` or `_`; stored in published layouts, so keep it stable. */
+    readonly id: string;
+    readonly label: string;
+    /** Lucide icon such as `lucide:calendar`, shown in the editor's widget picker. */
+    readonly icon: string;
+    /** Columns the widget takes when added. Defaults to 1. */
+    readonly preferredColumns?: 1 | 2;
+    readonly settings?: PluginChatHomeWidget['settings'];
+    /** Host Vue component receiving {@link PluginChatHomeWidgetProps}. */
+    readonly component: Component;
 }
 
 export interface PluginCardDefinition {
@@ -157,6 +184,8 @@ export interface PluginUiClient {
     registerWorkspaceProfile(profile: unknown): PluginRegistrationHandle;
     registerSidebar(definition: PluginSidebarDefinition): PluginRegistrationHandle;
     registerPane(definition: PluginPaneDefinition): PluginRegistrationHandle;
+    /** Trusted hosts only. Requires `ui.pane.register`. */
+    registerChatHomeWidget(definition: PluginChatHomeWidgetDefinition): PluginRegistrationHandle;
     registerCard(definition: PluginCardDefinition): PluginRegistrationHandle;
     registerAction(definition: PluginActionDefinition): PluginRegistrationHandle;
     toast(input: PluginToastInput): PluginResult<void>;
@@ -232,10 +261,10 @@ export interface PluginModelCatalog {
     readonly configured: boolean;
     readonly models: readonly PluginModelInfo[];
     readonly limits: {
-        readonly maxOutputTokens: number;
-        readonly spendLimitUsd: number;
-        readonly maxConcurrentCalls: number;
-        readonly deadlineMs: number;
+        readonly maxOutputTokens?: number;
+        readonly spendLimitUsd?: number;
+        readonly maxConcurrentCalls?: number;
+        readonly deadlineMs?: number;
     };
 }
 
@@ -256,6 +285,10 @@ export interface PluginAiOrigin {
 }
 
 export interface PluginAiClient {
+    /** Host-governed provider SDK methods. */
+    approvedModels?(): Promise<PluginResult<PluginModelCatalog>>;
+    generateImage?(input: PluginImageRequest): Promise<PluginResult<{ readonly jpeg: string }>>;
+
     provider(origin?: PluginAiOrigin): Promise<PluginResult<{ readonly client: unknown; readonly apiKey: string; readonly headers: Readonly<Record<string, string>> }>>;
     requestSignIn(): PluginResult<void>;
     onModelsChange(listener: () => void): PluginRegistrationHandle;
@@ -633,6 +666,7 @@ export function createUnsupportedPluginClients(input: {
             registerWorkspaceProfile: () => unsupportedHandle('ui.registerWorkspaceProfile'),
             registerSidebar: () => unsupportedHandle('ui.registerSidebar'),
             registerPane: () => unsupportedHandle('ui.registerPane'),
+            registerChatHomeWidget: () => unsupportedHandle('ui.registerChatHomeWidget'),
             registerCard: () => unsupportedHandle('ui.registerCard'),
             registerAction: () => unsupportedHandle('ui.registerAction'),
             toast: () => unsupported('ui.toast'),

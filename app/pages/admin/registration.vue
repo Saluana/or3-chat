@@ -7,8 +7,14 @@
         <p v-if="serverRestart.progress.value" role="status" aria-live="polite" class="text-sm">{{ serverRestart.progress.value }}</p>
         <UTabs v-model="activeTab" :items="tabs" :unmount-on-hide="false" color="neutral" variant="link" class="w-full" aria-label="Registration tabs">
             <template #settings>
-                <div class="space-y-5 pt-4">
-                    <p v-if="loading" role="status" class="text-sm">Loading registration settings…</p>
+                <div class="space-y-5 pt-4" :aria-busy="loading" :inert="loading && !!settings">
+                    <div v-if="loading && !settings" role="status" class="or3-loading-delay space-y-4">
+                        <span class="sr-only">Loading registration settings…</span>
+                        <div v-for="i in 4" :key="i" class="space-y-2">
+                            <USkeleton class="h-4 w-40" />
+                            <USkeleton class="h-9 w-full" />
+                        </div>
+                    </div>
                     <UAlert v-else-if="loadError" color="error" variant="soft" role="alert" title="Unable to load registration settings" :description="loadError">
                         <template #actions><UButton color="neutral" variant="outline" @click="loadSettings">Try again</UButton></template>
                     </UAlert>
@@ -101,31 +107,38 @@ watch(() => form.mode, mode => {
 }, { flush: 'sync' });
 function modeLabel(mode: RegistrationMode) { return modes.find(item => item.value === mode)!.label; }
 
+let settingsRevision = 0;
+onBeforeUnmount(() => { settingsRevision++; });
 async function loadSettings() {
+    const request = ++settingsRevision;
     loading.value = true;
     loadError.value = '';
     try {
-        const next = await $fetch<RegistrationSettings>('/api/admin/registration');
+        const next = await $fetch<RegistrationSettings, '/api/admin/registration'>('/api/admin/registration');
+        if (request !== settingsRevision) return;
         const preserveDraft = hasChanges.value;
         settings.value = next;
         if (!preserveDraft) form.mode = settings.value.savedMode;
-    } catch (error) { loadError.value = parseErrorMessage(error, 'Please try again.'); }
-    finally { loading.value = false; }
+    } catch (error) { if (request === settingsRevision) loadError.value = parseErrorMessage(error, 'Please try again.'); }
+    finally { if (request === settingsRevision) loading.value = false; }
 }
 async function saveSettings() {
-    if (saving.value || restarting.value || !hasChanges.value || needsInviteSetup.value) return;
+    if (loading.value || saving.value || restarting.value || !hasChanges.value || needsInviteSetup.value) return;
     saving.value = true;
     saved.value = false;
     saveError.value = '';
+    const request = ++settingsRevision;
     try {
-        settings.value = await $fetch<RegistrationSettings>('/api/admin/registration', { method: 'POST', headers: ADMIN_HEADERS, body: { mode: form.mode, expectedRevision: settings.value?.savedRevision } });
+        const response = await $fetch<RegistrationSettings, '/api/admin/registration'>('/api/admin/registration', { method: 'POST', headers: ADMIN_HEADERS, body: { mode: form.mode, expectedRevision: settings.value?.savedRevision } });
+        if (request !== settingsRevision) return;
+        settings.value = response;
         saved.value = true;
         try { sessionStorage.removeItem(draftKey); } catch { /* Non-secret draft only. */ }
-    } catch (error) { saveError.value = parseErrorMessage(error, 'Please try again.'); }
+    } catch (error) { if (request === settingsRevision) saveError.value = parseErrorMessage(error, 'Please try again.'); }
     finally { saving.value = false; }
 }
 async function restart() {
-    if (restarting.value || saving.value || !canRestart.value) return;
+    if (loading.value || restarting.value || saving.value || !canRestart.value) return;
     await serverRestart.restart('saved');
 }
 watch(() => serverRestart.operation.value?.phase, phase => { if (phase === 'succeeded') void loadSettings(); });

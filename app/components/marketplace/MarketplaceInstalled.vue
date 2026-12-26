@@ -1,12 +1,8 @@
 <script setup lang="ts">
-/**
- * Dashboard > Marketplace > Installed and Updates.
- *
- * One lifecycle for both views: the installed list enables, disables, opens,
- * configures and removes during the acquisition-created packages, and the update
- * list filters the same entries down to those with a recorded candidate so a
- * release is reviewed, health-checked and activated through the same services.
- */
+import MarketplaceState from './MarketplaceState.vue';
+import MarketplaceTile from './MarketplaceTile.vue';
+import { pluginName } from './pluginPresentation';
+import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
 import { shallowRef, computed, inject, onMounted, ref, watch } from 'vue';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import { useRoute, useRouter, useToast } from '#imports';
@@ -18,11 +14,13 @@ import {
     describePluginStatus,
 } from '~~/shared/plugins/lifecycle/lifecycle-view';
 import { pluginLifecycleView } from '~/composables/plugins/plugin-lifecycle-view';
+import { usePluginPaneLookup } from '~/composables/plugins/plugin-pane-lookup';
 import { openInstalledPluginPane } from '~/composables/plugins/portable-pane';
 import { useTrustedV2Activations } from '~/composables/plugins/trusted-v2-manager';
 import { requestWorkspacePluginReconcile } from '~/composables/plugins/workspace-plugin-coordinator';
 
 
+const navigation = useDashboardNavigation();
 const toast = useToast();
 const route = useRoute();
 const router = useRouter();
@@ -46,6 +44,7 @@ function requestUninstall(pluginId: string): void {
 }
 const activations = usePortableActivations();
 const trustedActivations = useTrustedV2Activations();
+const findPluginPane = usePluginPaneLookup();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
 const busyPluginId = ref<string | null>(null);
 type HealthResult = {
@@ -94,12 +93,6 @@ function isEnabled(pluginId: string): boolean {
 
 function activationFor(pluginId: string) {
     return activations.get(`portable:${pluginId}`) ?? activations.get(pluginId) ?? null;
-}
-
-function selectedActivationFor(entry: InstalledEntry) {
-    const activation = activationFor(entry.pluginId);
-    return activation?.workspaceId === installed.workspaceId.value &&
-        activation.packageDigest === (entry.display?.selectedDigest ?? entry.startup.selectedDigest) ? activation : null;
 }
 
 function trustedActivationFor(pluginId: string) {
@@ -205,27 +198,10 @@ function lifecycleBadge(entry: InstalledEntry) {
     return status;
 }
 
-/**
- * Chip styling for one lifecycle state.
- *
- * `info` is a container color in every OR3 theme (near-white in light mode,
- * near-black in dark mode), so a Nuxt UI `color="info"` badge paints its label
- * in a color that disappears into the surface. Its paired `on-info` token is
- * the readable foreground, which is what the chip uses instead.
- */
-function lifecycleBadgeClass(state: string): string {
-    switch (state) {
-        case 'active':
-            return 'bg-success/10 text-success ring-success/25';
-        case 'enabled-unconfirmed':
-        case 'starting':
-            return 'bg-info text-[var(--md-on-info)] ring-[var(--md-info)]/25';
-        case 'needs-attention':
-            return 'bg-warning/10 text-warning ring-warning/25';
-        default:
-            return 'bg-elevated text-[var(--ui-text-muted)] ring-[var(--ui-border)]';
-    }
-}
+const rows = computed(() => installed.packages.value.map(entry => ({
+    entry, status: lifecycleBadge(entry), enabled: isEnabled(entry.pluginId),
+    name: entry.display?.name?.trim() || pluginName(entry.pluginId),
+})));
 
 async function toggle(pluginId: string): Promise<void> {
     if (!hasCurrentWorkspace.value) return;
@@ -342,144 +318,205 @@ async function apiGet<T>(url: string): Promise<T> {
             </div>
         </section>
 
-        <div v-if="installed.canManageSitePlugins.value" class="flex justify-end">
-            <UButton
-                size="sm"
-                color="neutral"
-                variant="ghost"
-                icon="i-lucide-clipboard-list"
-                data-testid="marketplace-copy-diagnostics"
-                @click="copyDiagnostics"
-            >
-                Copy diagnostics
-            </UButton>
-        </div>
-
-        <section v-if="!installed.error.value || installed.packages.value.length > 0" class="flex flex-col gap-4" data-testid="marketplace-installed">
-            <p class="text-sm text-(--ui-text-muted)">Packages are installed once for this OR3 site. Enable or disable each plugin for the current workspace.</p>
-            <div v-if="installed.loading.value" class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading…</div>
-            <div v-else-if="!installed.error.value && installed.packages.value.length === 0" class="text-sm text-(--ui-text-muted)">
-                No packages are installed yet. Browse the marketplace to add one.
+        <section v-if="!installed.error.value || rows.length" data-testid="marketplace-installed">
+            <div v-if="installed.loading.value && !rows.length" class="market-list or3-loading-delay" role="status">
+                <span class="sr-only">Loading plugins…</span>
+                <div v-for="i in 4" :key="i" class="market-row flex items-center gap-3">
+                    <USkeleton class="size-12 shrink-0" />
+                    <div class="flex-1 space-y-2">
+                        <USkeleton class="h-5 w-1/3" />
+                        <USkeleton class="h-4 w-1/2" />
+                    </div>
+                    <USkeleton class="w-12 h-6" />
+                </div>
             </div>
-            <ul v-else class="flex flex-col gap-4">
-                <li
-                    v-for="entry in installed.packages.value"
-                    :key="entry.pluginId"
-                    class="flex flex-col gap-3 rounded-lg border border-(--ui-border) p-4"
-                >
-                    <div class="flex flex-wrap items-center gap-2">
-                        <span class="font-medium">{{ entry.pluginId }}</span>
-                        <UBadge color="neutral" variant="subtle">
-                            installed {{ entry.display?.version ?? (entry.startup.status === 'blocked' ? 'version unavailable' : 'no version selected') }}
-                        </UBadge>
-                        <span
-                            class="font-medium inline-flex items-center text-xs px-2 py-1 gap-1 rounded-md ring ring-inset"
-                            :class="lifecycleBadgeClass(lifecycleBadge(entry).state)"
-                            :data-lifecycle-state="lifecycleBadge(entry).state"
-                        >
-                            {{ lifecycleBadge(entry).label }}
-                        </span>
-                        <UBadge
-                            v-if="selectedActivationFor(entry)?.status === 'blocked'"
-                            color="warning"
-                            variant="subtle"
-                        >
-                            Needs attention
-                        </UBadge>
-                    </div>
-                    <p class="text-xs text-(--ui-text-muted) break-words">{{ lifecycleBadge(entry).reason }}</p>
-                    <div v-if="healthFor(entry)" class="text-xs text-(--ui-text-muted) space-y-1" role="status">
-                        <p>Checked {{ healthFor(entry)?.checkedAt }}.</p>
-                        <p v-if="healthFor(entry)?.reason && healthFor(entry)?.reason !== lifecycleBadge(entry).reason" class="break-words">{{ healthFor(entry)?.reason }}</p>
-                    </div>
-                    <UButton v-if="installed.canManageSitePlugins.value && (lifecycleBadge(entry).action === 'approve-site' || lifecycleBadge(entry).action === 'review-permissions')"
-                        size="xs" color="neutral" variant="soft" :to="`/admin/plugins?plugin=${encodeURIComponent(entry.pluginId)}`">
-                        {{ lifecycleBadge(entry).action === 'approve-site' ? 'Review site approval' : 'Review permissions' }}
-                    </UButton>
-                    <details class="text-xs text-(--ui-text-muted)">
-                        <summary class="cursor-pointer">Technical details</summary>
-                        <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                            <dt>Selected digest</dt>
-                            <dd class="break-all">{{ entry.display?.selectedDigest ?? entry.startup.selectedDigest ?? 'none' }}</dd>
-                            <dt>Running version</dt>
-                            <dd class="break-all">{{ activationFor(entry.pluginId)?.version ?? trustedActivationFor(entry.pluginId)?.version ?? 'not running here' }}</dd>
-                            <dt>Running digest</dt>
-                            <dd class="break-all">{{ activationFor(entry.pluginId)?.packageDigest ?? trustedActivationFor(entry.pluginId)?.packageDigest ?? 'not running here' }}</dd>
-                        </dl>
-                        <div v-if="healthFor(entry)" class="mt-3 space-y-1">
-                            <p>Workspace: {{ healthFor(entry)?.workspaceId }}</p>
-                            <p>Selected package: {{ entry.startup.status === 'ready' ? 'ready' : 'blocked' }}</p>
-                            <p>Enabled: {{ isEnabled(entry.pluginId) ? 'yes' : 'no' }}; permissions: {{ entry.grantReview ?? 'unknown' }}; setup: {{ entry.setup ?? 'unknown' }}</p>
-                            <p>Browser activation: {{ healthFor(entry)?.activation === 'not-observed' ? 'Enabled; browser check pending' : healthFor(entry)?.activation === 'unavailable' ? 'Check unavailable' : healthFor(entry)?.activation }}<span v-if="healthFor(entry)?.observedAt"> at {{ healthFor(entry)?.observedAt }}</span></p>
+            <MarketplaceState v-else-if="!rows.length" icon="i-lucide-puzzle" title="No plugins yet"
+                description="Find a plugin in Discover to add it to your workspace.">
+                <UButton @click="navigation.openPage('marketplace', 'discover')">Browse plugins</UButton>
+            </MarketplaceState>
+            <ul v-else class="market-list">
+                <li v-for="{ entry, status, enabled, name } in rows" :key="entry.pluginId" class="market-row relative">
+                    <div class="plugin-head">
+                        <MarketplaceTile :plugin-id="entry.pluginId" :listing="{ iconName: entry.display?.iconName }" />
+                        <div class="min-w-0 flex-1">
+                            <h3 class="plugin-title [overflow-wrap:anywhere]">{{ name }}</h3>
+                            <span class="plugin-status"
+                                :data-lifecycle-state="status.state">
+                                <span class="size-1.5 shrink-0 rounded-full" :class="status.state.startsWith('needs-') || status.label === 'Active with issues'
+                                    ? 'bg-warning' : status.state === 'active' ? 'bg-success' : 'bg-current opacity-60'" />
+                                {{ status.state === 'enabled-unconfirmed' ? 'Enabled' : status.label }}
+                            </span>
                         </div>
-                        <p class="mt-2">Running means this browser observed the exact selected package; a matching version with a different digest never counts.</p>
-                    </details>
-                    <div class="flex flex-wrap gap-2">
-                        <UButton size="sm" color="neutral" variant="soft"
-                            :to="marketplacePluginDeepLink('', entry.pluginId, undefined, undefined, installed.workspaceId.value ?? undefined)">
-                            View details
-                        </UButton>
-                        <UButton size="sm" color="neutral" variant="soft" icon="i-lucide-heart-pulse"
-                            :loading="checkingPluginId === entry.pluginId"
-                            :disabled="!hasCurrentWorkspace || !entry.display?.selectedDigest || checkingPluginId !== null"
-                            @click="runHealthCheck(entry)">
-                            Run check
-                        </UButton>
-                        <UButton
-                            v-if="entry.display?.canOpen"
-                            size="sm"
-                            color="primary"
-                            variant="soft"
-                            icon="i-lucide-play"
-                            :disabled="!hasCurrentWorkspace || !isEnabled(entry.pluginId)"
-                            @click="openPlugin(entry.pluginId)"
-                        >
-                            Open
-                        </UButton>
-                        <UButton
-                            v-if="installed.canManageWorkspacePlugins.value"
-                            size="sm"
-                            color="neutral"
-                            variant="soft"
-                            icon="i-lucide-settings"
-                            :disabled="!hasCurrentWorkspace"
-                            @click="openConfigure(entry.pluginId)"
-                        >
-                            Configure
-                        </UButton>
-                        <UButton
-                            v-if="installed.canManageWorkspacePlugins.value"
-                            size="sm"
-                            color="neutral"
-                            variant="soft"
-                            :loading="busyPluginId === entry.pluginId"
+                        <UButton v-if="entry.display?.canOpen && enabled && !status.state.startsWith('needs-') && findPluginPane(entry.pluginId)" size="sm" color="neutral" variant="soft"
+                            class="open-plugin" :disabled="!hasCurrentWorkspace" @click="openPlugin(entry.pluginId)">Open</UButton>
+                        <UButton v-else-if="!enabled && installed.canManageWorkspacePlugins.value && status.action === 'enable'"
+                            size="sm" class="open-plugin" :loading="busyPluginId === entry.pluginId"
                             :disabled="!hasCurrentWorkspace || installed.loading.value || installed.mutating.value"
-                            @click="toggle(entry.pluginId)"
-                        >
-                            {{ isEnabled(entry.pluginId) ? 'Disable' : 'Enable' }}
-                        </UButton>
-                        <UButton
-                            v-if="installed.canManageSitePlugins.value"
-                            size="sm"
-                            color="error"
-                            variant="ghost"
-                            icon="i-lucide-trash-2"
-                            :loading="busyPluginId === entry.pluginId"
-                            :disabled="!hasCurrentWorkspace || installed.loading.value || installed.mutating.value"
-                            @click="requestUninstall(entry.pluginId)"
-                        >
-                            Uninstall
+                            @click="toggle(entry.pluginId)">Enable</UButton>
+                        <UButton v-else-if="status.action === 'configure' && installed.canManageWorkspacePlugins.value"
+                            size="sm" :disabled="!hasCurrentWorkspace" @click="openConfigure(entry.pluginId)">Set up</UButton>
+                    </div>
+                    <div v-if="status.state.startsWith('needs-')" class="mt-3 space-y-2 text-sm text-(--ui-text-muted)">
+                        <p>{{ status.reason }}</p>
+                        <UButton v-if="installed.canManageSitePlugins.value && (status.action === 'approve-site' || status.action === 'review-permissions')"
+                            size="sm" color="neutral" variant="soft" :to="`/admin/plugins?plugin=${encodeURIComponent(entry.pluginId)}`">
+                            {{ status.action === 'approve-site' ? 'Review site approval' : 'Review permissions' }}
                         </UButton>
                     </div>
+                    <details class="plugin-options">
+                        <summary :aria-label="'Manage ' + name" :title="'Manage ' + name">
+                            <UIcon name="i-lucide-ellipsis" class="size-5" />
+                        </summary>
+                        <div class="market-actions my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <UButton size="sm" color="neutral" variant="soft" icon="i-lucide-info"
+                                :to="marketplacePluginDeepLink('', entry.pluginId, undefined, undefined, installed.workspaceId.value ?? undefined)">
+                                View details
+                            </UButton>
+                            <UButton
+                                v-if="installed.canManageWorkspacePlugins.value"
+                                size="sm"
+                                color="neutral"
+                                variant="soft"
+                                icon="i-lucide-settings"
+                                :disabled="!hasCurrentWorkspace"
+                                @click="openConfigure(entry.pluginId)"
+                            >
+                                Configure
+                            </UButton>
+                            <UButton
+                                v-if="installed.canManageWorkspacePlugins.value && (enabled || status.action !== 'enable')"
+                                icon="i-lucide-power"
+                                size="sm"
+                                color="neutral"
+                                variant="soft"
+                                :loading="busyPluginId === entry.pluginId"
+                                :disabled="!hasCurrentWorkspace || installed.loading.value || installed.mutating.value"
+                                @click="toggle(entry.pluginId)"
+                            >
+                                {{ enabled ? 'Disable' : 'Enable' }}
+                            </UButton>
+                            <UButton
+                                v-if="installed.canManageSitePlugins.value"
+                                size="sm"
+                                color="error"
+                                variant="ghost"
+                                icon="i-lucide-trash-2"
+                                :loading="busyPluginId === entry.pluginId"
+                                :disabled="!hasCurrentWorkspace || installed.loading.value || installed.mutating.value"
+                                @click="requestUninstall(entry.pluginId)"
+                            >
+                                Uninstall
+                            </UButton>
+                        </div>
+                        <details class="text-xs text-(--ui-text-muted)">
+                            <summary class="cursor-pointer py-2">Troubleshooting</summary>
+                            <div class="flex flex-wrap gap-2">
+                                <UButton size="sm" color="neutral" variant="soft" icon="i-lucide-heart-pulse"
+                                    :loading="checkingPluginId === entry.pluginId"
+                                    :disabled="!hasCurrentWorkspace || !entry.display?.selectedDigest || checkingPluginId !== null"
+                                    @click="runHealthCheck(entry)">
+                                    Run check
+                                </UButton>
+                                <UButton v-if="installed.canManageSitePlugins.value" size="sm" color="neutral"
+                                    variant="ghost" icon="i-lucide-clipboard-list"
+                                    data-testid="marketplace-copy-diagnostics" @click="copyDiagnostics">Copy site diagnostics</UButton>
+                            </div>
+                            <div v-if="healthFor(entry)" class="mb-3 text-sm text-(--ui-text-muted)" role="status">
+                                <p>{{ healthFor(entry)?.activation === 'confirmed' ? 'Running in this browser' : 'Check complete' }}</p>
+                                <p class="break-words">{{ healthFor(entry)?.reason }}</p>
+                            </div>
+                            <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                                <dt>Plugin</dt>
+                                <dd class="break-all">{{ entry.pluginId }}</dd>
+                                <dt>Version</dt>
+                                <dd>installed {{ entry.display?.version ?? (entry.startup.status === 'blocked' ? 'version unavailable' : 'no version selected') }}</dd>
+                                <dt>Selected digest</dt>
+                                <dd class="break-all">{{ entry.display?.selectedDigest ?? entry.startup.selectedDigest ?? 'none' }}</dd>
+                                <dt>Running version</dt>
+                                <dd class="break-all">{{ activationFor(entry.pluginId)?.version ?? trustedActivationFor(entry.pluginId)?.version ?? 'not running here' }}</dd>
+                                <dt>Running digest</dt>
+                                <dd class="break-all">{{ activationFor(entry.pluginId)?.packageDigest ?? trustedActivationFor(entry.pluginId)?.packageDigest ?? 'not running here' }}</dd>
+                            </dl>
+                            <div v-if="healthFor(entry)" class="mt-3 space-y-1">
+                                <p>Workspace: {{ healthFor(entry)?.workspaceId }}</p>
+                                <p>Selected package: {{ entry.startup.status === 'ready' ? 'ready' : 'blocked' }}</p>
+                                <p>Enabled: {{ isEnabled(entry.pluginId) ? 'yes' : 'no' }}; permissions: {{ entry.grantReview ?? 'unknown' }}; setup: {{ entry.setup ?? 'unknown' }}</p>
+                                <p>Browser activation: {{ healthFor(entry)?.activation === 'not-observed' ? 'Enabled; browser check pending' : healthFor(entry)?.activation === 'unavailable' ? 'Check unavailable' : healthFor(entry)?.activation }}<span v-if="healthFor(entry)?.observedAt"> at {{ healthFor(entry)?.observedAt }}</span></p>
+                            </div>
+                            <p class="mt-2">{{ status.label }} · {{ status.reason }}</p>
+                        </details>
+                    </details>
                 </li>
             </ul>
         </section>
-
-        <p v-if="installed.role.value && installed.role.value !== 'owner'" class="text-xs text-(--ui-text-muted)">
-            Advanced package operations and raw uploads remain on the admin plugins page.
-        </p>
     </div>
     <ConfirmDialog v-model="uninstallOpen" @after-leave="leavingUninstall = null" title="Remove plugin from this instance?"
         :message="displayedUninstall ? displayedUninstall.pluginId + ' ' + displayedUninstall.version + ' will stop in every workspace. Its data is retained. To stop it only here, cancel and choose Disable.' : ''"
         confirm-text="Remove from every workspace" danger @confirm="uninstall" />
 </template>
+
+<style scoped>
+.market-list {
+    --row-padding: clamp(16px, 3cqi, 22px);
+    --row-gap: clamp(12px, 2.4cqi, 18px);
+}
+.market-row { padding-block: var(--row-padding); }
+.market-row:first-child { padding-top: 10px; --row-padding-top: 10px; }
+.market-row + .market-row { border-top: 1px solid color-mix(in srgb, var(--ui-border), transparent 30%); }
+.plugin-head {
+    display: flex;
+    align-items: center;
+    gap: var(--row-gap);
+    padding-inline-end: 48px;
+}
+.market-list .plugin-head h3.plugin-title {
+    /* Row labels use the theme’s body typeface, as they do in Discover. */
+    --app-font-heading-current: var(--app-font-sans-current, var(--font-sans));
+    font-size: clamp(16px, 3cqi, 18px);
+    font-weight: 625;
+    line-height: 1.3;
+    letter-spacing: -.025em;
+}
+.plugin-status {
+    display: flex;
+    align-items: center;
+    margin-top: 4px;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--ui-text-muted);
+}
+.plugin-head .open-plugin {
+    border-radius: 999px;
+    min-height: 40px;
+    padding-inline: 21px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ui-text-highlighted);
+    background: color-mix(in srgb, var(--ui-text-highlighted) 6%, var(--ui-bg));
+}
+.plugin-head .open-plugin:hover { background: var(--ui-bg-accented); }
+.market-actions > * { justify-content: center; min-height: 42px; }
+.plugin-options > summary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: absolute;
+    top: calc(var(--row-padding-top, var(--row-padding)) + clamp(24px, 6cqi, 29px) - 21px);
+    right: 0;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    color: var(--ui-text-muted);
+    cursor: pointer;
+}
+.plugin-options > summary::-webkit-details-marker { display: none; }
+.plugin-options[open] > summary, .plugin-options > summary:hover {
+    color: var(--ui-text-highlighted);
+    background: var(--ui-bg-elevated);
+}
+@container (max-width: 375px) {
+    .plugin-head { padding-inline-end: 44px; gap: 8px; }
+    .plugin-head .open-plugin { padding-inline: 13px; }
+    .market-list { --market-tile-size: 44px; }
+}
+</style>

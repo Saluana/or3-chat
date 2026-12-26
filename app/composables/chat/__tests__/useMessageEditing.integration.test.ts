@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { ref } from 'vue';
+import { effectScope, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
@@ -63,6 +63,110 @@ function holdPreparation() {
 }
 
 describe('message editor persistence ownership', () => {
+    it('restores a scoped dirty draft with its original revision and guards unload until resolved', async () => {
+        const a = await fixture('A'); setActiveWorkspaceDb(a.id);
+        const message = { id: 'message', sourceThreadId: 'thread', content: 'A' };
+        const scope = effectScope();
+        const first = scope.run(() => useMessageEditing(message))!;
+        first.beginEdit(); first.draft.value = 'mine';
+        const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+        expect(unload()).toBe(false);
+        scope.stop();
+        expect(unload()).toBe(true);
+        await a.db.messages.update('message', { clock: 2, data: { content: 'theirs' } });
+        const other = useMessageEditing({ ...message, sourceThreadId: 'other' });
+        other.beginEdit(); expect(other.draft.value).toBe('A'); other.cancelEdit();
+        const editor = useMessageEditing({ ...message, content: 'theirs' });
+        editor.beginEdit();
+        expect(editor.draft.value).toBe('mine');
+        await expect(editor.saveEdit()).rejects.toMatchObject({ code: 'ERR_STALE_MESSAGE_EDIT' });
+        expect(editor.conflict.value?.content).toBe('theirs');
+        expect(editor.draft.value).toBe('mine');
+        expect(unload()).toBe(false);
+        editor.confirmVersion();
+        expect(await editor.saveEdit()).toBe('saved');
+        expect(unload()).toBe(true);
+        const reopened = useMessageEditing({ ...message, content: 'latest' });
+        reopened.beginEdit(); expect(reopened.draft.value).toBe('latest');
+        reopened.draft.value = 'discard'; reopened.cancelEdit();
+        reopened.beginEdit(); expect(reopened.draft.value).toBe('latest');
+        reopened.cancelEdit();
+    });
+
+    it('does not let a delayed baseline replace a newer draft in another tab', async () => {
+        const a = await fixture('A'); setActiveWorkspaceDb(a.id);
+        const message = { id: 'message', thread_id: 'thread', content: 'A' };
+        const key = 'or3:message-edit:v1:' + JSON.stringify([null, a.db.name, 'thread', 'message']);
+        const editor = useMessageEditing(message);
+        editor.beginEdit();
+        editor.draft.value = 'first tab';
+        const newer = JSON.stringify({ text: 'second tab', original: 'A' });
+        localStorage.setItem(key, newer);
+        // A following read completes after the edit-entry read.
+        await a.db.messages.get('message');
+        expect(localStorage.getItem(key)).toBe(newer);
+        editor.cancelEdit();
+        expect(localStorage.getItem(key)).toBe(newer);
+        localStorage.removeItem(key);
+    });
+
+    it('does not recreate a cleared draft on a late blur after account change', async () => {
+        const a = await fixture('A'); setActiveWorkspaceDb(a.id);
+        auth.session = { authenticated: true, user: { id: 'one' }, workspace: { id: a.id, name: 'A' }, role: 'owner' };
+        const editor = useMessageEditing({ id: 'message', thread_id: 'thread', content: 'A' });
+        const key = 'or3:message-edit:v1:' + JSON.stringify(['one', a.db.name, 'thread', 'message']);
+        editor.beginEdit();
+        editor.draft.value = 'private';
+        expect(localStorage.getItem(key)).toContain('private');
+        auth.session = null;
+        localStorage.removeItem(key);
+        editor.draft.value = 'private late blur';
+        expect(localStorage.getItem(key)).toBeNull();
+        editor.cancelEdit();
+    });
+
+    it('isolates drafts by account and workspace, and restores the clock even when text is unchanged', async () => {
+        const a = await fixture('A'); const b = await fixture('A');
+        setActiveWorkspaceDb(a.id);
+        auth.session = { authenticated: true, user: { id: 'one' }, workspace: { id: a.id, name: 'A' }, role: 'owner' };
+        const message = { id: 'message', thread_id: 'thread', content: 'A' };
+        const open = () => {
+            const editor = useMessageEditing(message);
+            editor.beginEdit();
+            return editor;
+        };
+        const first = effectScope();
+        const initial = first.run(open)!;
+        initial.draft.value = 'private';
+        await a.db.messages.update('message', { clock: 2 });
+        first.stop();
+        auth.session.user = { id: 'two' };
+        const otherAccount = open();
+        expect(otherAccount.draft.value).toBe('A'); otherAccount.cancelEdit();
+        auth.session.user = { id: 'one' };
+        setActiveWorkspaceDb(b.id);
+        const otherWorkspace = open();
+        expect(otherWorkspace.draft.value).toBe('A'); otherWorkspace.cancelEdit();
+        setActiveWorkspaceDb(a.id);
+        const restored = open();
+        expect(restored.draft.value).toBe('private');
+        await expect(restored.saveEdit()).rejects.toMatchObject({ code: 'ERR_STALE_MESSAGE_EDIT' });
+        restored.cancelEdit();
+    });
+
+    it.each([{ data: { content: 'remote' } }, { clock: 3 }, { updated_at: 2 }])('checks the edit baseline after hooks (%j)', async change => {
+        const a = await fixture('A'); setActiveWorkspaceDb(a.id);
+        const { editor } = edit(); const hold = holdPreparation();
+        const saving = editor.saveEdit(); await hold.reached;
+        await a.db.messages.update('message', change);
+        hold.release();
+        await expect(saving).rejects.toMatchObject({ code: 'ERR_STALE_MESSAGE_EDIT' });
+        expect(await a.db.messages.get('message')).toMatchObject(change);
+        expect(editor.editing.value).toBe(true);
+        expect(editor.draft.value).toBe('edited');
+        editor.cancelEdit();
+    });
+
     it.each(['account', 'permission', 'revision', 'expired'] as const)('rejects a change in %s while preparation waits', async change => {
         const a = await fixture('A'); setActiveWorkspaceDb(a.id);
         auth.cloud = true;

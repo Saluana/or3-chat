@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { useIcon } from '~/composables/useIcon';
-import { disclosureMotionDuration } from '~/utils/motion';
+import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
 import { downloadBlob } from '~/utils/download-blob';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { liveQuery } from 'dexie';
+import { renewExpiredSessionKey } from '~/composables/auth/session-renewal';
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { shallowRef } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
-import { useLocalStorage } from '@vueuse/core';
-import ExplorerMoveDialog from './ExplorerMoveDialog.vue';
+import { useLocalStorage, useResizeObserver } from '@vueuse/core';
 import { useExplorerAvailable } from '~/composables/explorer/explorer-availability';
 import { useExplorerSelection } from '~/composables/explorer/useExplorerSelection';
 import { useExplorerDrag } from '~/composables/explorer/useExplorerDrag';
 import { useExplorerUndo } from '~/composables/explorer/useExplorerUndo';
 import { useFilesExplorerReveal, useProjectExplorerReveal } from '~/composables/explorer/useExplorerReveal';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
-import { listExplorerItems } from '~/db/explorer-items';
+import { hydrateExplorerItems, listExplorerKeys, type ExplorerItemMetadata } from '~/db/explorer-items';
 import { assertExplorerQueueCapacity } from '~/db/explorer-admission';
 import {
     createExplorerFolder, importPreviewExplorerRecords, explorerRevision, moveExplorerRows, readExplorerOrganization,
@@ -24,7 +24,7 @@ import { EXPLORER_MAX_WRITES, explorerItemKey, explorerPlacementId } from '~~/sh
 import type { ExplorerItemRef } from '~~/shared/explorer/records';
 import { explorerRecoveryLabel, type ExplorerFolderRow } from '~~/shared/explorer/tree';
 import AppModal from '~/components/ui/AppModal.vue';
-import WorkspaceFilePreview from './WorkspaceFilePreview.vue';
+import FileRowMenu from './FileRowMenu.vue';
 import PaletteImageThumb from '~/components/search/PaletteImageThumb.vue';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import type { Post, Project, FileMeta } from '~/db/schema';
@@ -44,6 +44,9 @@ import { reportError } from '~/utils/errors';
 import { isCloudFileStorageEnabled, isCloudFileStorageConfigured } from '~/core/storage/file-policy';
 import type { StoredAttachment } from '~/components/chat/file-upload-utils';
 
+const ExplorerMoveDialog = defineAsyncComponent(() => import('./ExplorerMoveDialog.vue'));
+const WorkspaceFilePreview = defineAsyncComponent(() => import('./WorkspaceFilePreview.vue'));
+
 const chevronDownIcon = useIcon('ui.chevron.down');
 const chevronRightIcon = useIcon('ui.chevron.right');
 const backIcon = useIcon('ui.arrow.left');
@@ -53,6 +56,7 @@ const newFolderIcon = useIcon('sidebar.new_folder');
 const pageElement = ref<HTMLElement | null>(null);
 const paneWidth = ref(0);
 const filesHeading = ref<HTMLElement | null>(null);
+const previewBody = ref<HTMLElement | null>(null);
 const previewHeading = ref<HTMLElement | null>(null);
 let resizeObserver: ResizeObserver | undefined;
 let previewTrigger: HTMLElement | null = null;
@@ -61,15 +65,39 @@ const menuUi = {
     content: 'min-w-[220px]',
 };
 const pluginFileActions = useWorkspaceFileActions();
+const inspector = ref<HTMLElement | null>(null);
+const inspectorScope = ref(0);
+const departingImages = new Map<Element, string>();
+function releaseDepartingImage(element: Element) {
+    const url = departingImages.get(element);
+    if (url) URL.revokeObjectURL(url);
+    departingImages.delete(element);
+}
+function releaseInspectors() {
+    for (const element of departingImages.keys()) releaseDepartingImage(element);
+}
 async function closePreview() {
-    preview.value = false;
-    await nextTick();
-    if (previewTrigger?.isConnected && previewTrigger.getClientRects().length) {
-        previewTrigger.focus();
-        if (document.activeElement === previewTrigger) return;
+    const id = selected.value?.id;
+    const trigger = previewTrigger;
+    if (inspector.value && previewImageUrl.value) {
+        departingImages.set(inspector.value, previewImageUrl.value);
+        previewImageUrl.value = '';
     }
-    const index = listRows.value.findIndex(row => row.kind === 'file' && row.file.id === selected.value?.id);
-    if (index >= 0) await focusListRow(index, false);
+    clearPreview();
+    const request = previewGeneration;
+    await nextTick();
+    if (disposed || request !== previewGeneration) return;
+    if (trigger?.isConnected && trigger !== document.body && trigger.getClientRects().length) {
+        trigger.focus({ preventScroll: true });
+        if (document.activeElement === trigger) return;
+    }
+    const index = listRows.value.findIndex(row => row.kind === 'file' && row.file.id === id);
+    // Safari taps need not focus a button. Prefer the mounted row to a
+    // virtual scroll request, which can realign the list during dismissal.
+    const button = listViewport.value?.querySelector<HTMLElement>(`[data-list-index="${index}"] .files-name-button`);
+    if (button?.getClientRects().length) button.focus({ preventScroll: true });
+    else if (index >= 0) await focusListRow(index, false);
+    else filesHeading.value?.focus();
 }
 const props = defineProps<{ recordId?: string | null }>();
 type FileListRow = Pick<Post, 'id' | 'postType' | 'title' | 'file_hashes' | 'updated_at' | 'clock' | 'meta'>
@@ -81,6 +109,8 @@ const widePreview = computed(() => paneWidth.value >= (explorerEnabled.value ? 1
 const organization = shallowRef<Awaited<ReturnType<typeof readExplorerOrganization>>>();
 const filesWorkspace = ref(getActiveWorkspaceId() ?? 'local');
 const sessionData = useLocalWorkspaceSession();
+const renewExpiredSession = inject(renewExpiredSessionKey, null);
+let listReadFailed = false;
 const offlineWorkspace = useOfflineWorkspace();
 const filesPreferenceScope = computed(() => JSON.stringify([sessionData.value?.session?.user?.id ?? 'local', filesWorkspace.value]));
 const storedFolder = useLocalStorage(computed(() => 'or3:files-explorer:folder:v1:' + filesPreferenceScope.value), '');
@@ -99,12 +129,13 @@ const folderName = ref('');
 const organizationError = ref('');
 const folderFormError = ref('');
 const moveDialog = ref(false);
+const moveMounted = ref(false);
 const folderRemoval = shallowRef<Awaited<ReturnType<typeof planExplorerFolderRemoval>>>();
 const removeFolderDialog = ref(false);
 const bulkTrash = ref(false);
 const listViewport = ref<HTMLElement | null>(null);
 const rowHeight = 64;
-const fileDetails = ref<Record<string, FileMeta>>({});
+const fileDetails = shallowRef<Record<string, FileMeta>>({});
 const previewSyncStatus = ref<string>();
 const cloudEnabled = useRuntimeConfig().public.ssrAuthEnabled === true;
 const icons = {
@@ -117,10 +148,14 @@ const icons = {
 };
 const query = ref('');
 const trash = ref(false);
-async function setTrashView(inTrash: boolean) {
-    trash.value = inTrash;
-    await nextTick();
-    filesHeading.value?.focus();
+const requestedTrash = ref(false);
+const switchingView = computed(() => requestedTrash.value !== trash.value);
+function setTrashView(inTrash: boolean) {
+    if (busy.value || switchingView.value || trash.value === inTrash) return;
+    requestedTrash.value = inTrash;
+    limit.value = 50;
+    clearTimeout(timer);
+    void refresh();
 }
 const limit = ref(50);
 const more = ref(false);
@@ -130,15 +165,15 @@ const error = ref('');
 const feedback = ref('');
 const selected = ref<Post | null>(null);
 const actionTarget = ref<Post | null>(null);
+// The inspector stays mounted while a replacement file is being read.
 const preview = ref(false);
+const previewError = ref('');
 const previewText = ref('');
 const previewImageUrl = ref('');
+const imagePending = ref(false);
+const previewDimensions = shallowRef<Pick<FileMeta, 'width' | 'height'>>();
+const switchingPreview = ref(false);
 let previewGeneration = 0;
-function releasePreviewImage() {
-    previewGeneration++;
-    if (previewImageUrl.value) URL.revokeObjectURL(previewImageUrl.value);
-    previewImageUrl.value = '';
-}
 const rename = ref(false);
 const newTitle = ref('');
 const uploadInput = ref<HTMLInputElement | null>(null);
@@ -156,17 +191,36 @@ let uploadResultTimer: ReturnType<typeof setTimeout> | undefined;
 const readOnly = ref(false);
 const typeFilter = ref('all');
 const projectFilter = ref('all');
-const projects = ref<Project[]>([]);
+const projects = shallowRef<Project[]>([]);
 const existingCursor = ref('');
 const existingComplete = ref(false);
 const associate = ref(false);
 const remove = ref(false);
+const removeMounted = mountOnOpen(remove);
+const associateMounted = mountOnOpen(associate);
+const renameMounted = mountOnOpen(rename);
+const folderDialogMounted = mountOnOpen(folderDialog);
+const bulkTrashMounted = mountOnOpen(bulkTrash);
+const removeFolderDialogMounted = mountOnOpen(removeFolderDialog);
+// Keep each dialog mounted after first use so closing animations and focus
+// restoration finish normally without mounting six hidden dialogs on entry.
+function mountOnOpen(open: typeof remove) {
+    const mounted = ref(false);
+    watch(open, () => { mounted.value = true; }, { once: true });
+    return mounted;
+}
 const associationProject = ref('');
 let scope: WorkspaceOperationScope | null = null;
+// refresh() installs the live query before it returns. Wait for the first
+// result (including errors) before competing with it for IndexedDB reads.
+const pendingBackfill = shallowRef<WorkspaceOperationScope | null>(null);
+watch([loading, pendingBackfill], ([isLoading, origin]) => {
+    if (isLoading || !origin) return;
+    pendingBackfill.value = null;
+    if (!disposed && origin === scope) void backfillFiles(origin, explorerEnabled.value);
+}, { flush: 'post' });
 let stop: (() => void) | undefined;
 let subscription: { unsubscribe(): void } | undefined;
-let organizationSubscription: { unsubscribe(): void } | undefined;
-let previewSubscription: { unsubscribe(): void } | undefined;
 let resultTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -180,8 +234,21 @@ function fileErrorMessage(caught: unknown, fallback: string): string {
     return reportError(caught, { message, toast: false, tags: { domain: 'files' } }).message;
 }
 function clearPreview() {
-    preview.value = false; selected.value = null; previewText.value = ''; previewProjectLocations.value = [];
-    releasePreviewImage();
+    preview.value = false;
+    previewTrigger = null;
+    resetPreviewContent();
+}
+function resetPreviewContent() {
+    previewGeneration++;
+    switchingPreview.value = false;
+    selected.value = null;
+    previewText.value = '';
+    previewError.value = '';
+    previewProjectLocations.value = [];
+    if (previewImageUrl.value) URL.revokeObjectURL(previewImageUrl.value);
+    previewImageUrl.value = '';
+    imagePending.value = false;
+    previewDimensions.value = undefined;
 }
 const activeExplorer = computed(() => explorerEnabled.value && !trash.value);
 const filterActive = computed(() => !!query.value.trim() || typeFilter.value !== 'all' || projectFilter.value !== 'all');
@@ -196,7 +263,7 @@ const filterUi = computed(() => ({
         : 'files-filter-base',
     trailingIcon: 'size-4',
 }));
-const navigatorAvailable = computed(() => activeExplorer.value && paneWidth.value >= 1280 && !preview.value);
+const navigatorAvailable = computed(() => activeExplorer.value && paneWidth.value >= 1280);
 interface NavigatorFolder {
     id: string;
     label: string;
@@ -225,15 +292,15 @@ const contentRef = (row: FileListRow): ExplorerItemRef => ({
 function location(row: FileListRow, tree = organization.value?.tree) {
     return tree?.placements.get(explorerItemKey(contentRef(row)))?.parentId ?? null;
 }
-const searchFolders = computed(() => {
+function foldersForSearch(tree: NonNullable<typeof organization.value>['tree'] | undefined) {
     if (!filterActive.value || searchAll.value || folderId.value === null) return;
     const descendants = new Set([folderId.value]);
-    const tree = organization.value?.tree;
     for (const id of descendants) {
         for (const child of tree?.children.get(id) ?? []) descendants.add(child.id);
     }
     return descendants;
-});
+}
+const searchFolders = computed(() => foldersForSearch(organization.value?.tree));
 function compareRows(a: { title: string; updatedAt: number; id: string; type?: string }, b: typeof a) {
     return (sort.value === 'recent' ? b.updatedAt - a.updatedAt : 0)
         || (sort.value === 'type' ? (a.type ?? '').localeCompare(b.type ?? '', undefined, { sensitivity: 'base' }) : 0)
@@ -281,25 +348,58 @@ const explorerSelection = useExplorerSelection(computed(() => listRows.value.map
 const { selected: selectedRows, selectMode, choose, clear: clearSelection, all: selectAll } = explorerSelection;
 const hasPartialSelection = computed(() => activeExplorer.value && selectedRows.value.size > 0
     && selectedRows.value.size < listRows.value.length);
+// Header, notices and rows share one scroller. Measure the offset in layout
+// pixels (also under CSS zoom) when controls wrap or the selection bar changes.
+const filesLayout = ref<HTMLElement | null>(null);
+const rowRegion = ref<HTMLElement | null>(null);
+const selectionBar = ref<HTMLElement | null>(null);
+const rowsOffset = ref(0);
+const pinnedHeight = ref(0);
+useResizeObserver([filesLayout, selectionBar, listViewport], () => {
+    const viewport = listViewport.value;
+    const region = rowRegion.value;
+    if (!viewport || !region) return;
+    let offset = 0;
+    for (let el: HTMLElement | null = region; el && el !== viewport; el = el.offsetParent as HTMLElement | null) {
+        offset += el.offsetTop;
+    }
+    rowsOffset.value = offset;
+    const bar = selectionBar.value?.offsetHeight ?? 0;
+    pinnedHeight.value = bar < viewport.clientHeight / 2 ? bar : 0;
+});
 const virtualizer = useVirtualizer(computed(() => ({
     count: explorerEnabled.value ? listRows.value.length : 0,
     estimateSize: () => rowHeight,
+    scrollMargin: rowsOffset.value,
+    scrollPaddingStart: pinnedHeight.value,
     getScrollElement: () => listViewport.value,
     getItemKey: index => listRows.value[index]?.key ?? index,
-    overscan: 8,
+    overscan: 4,
 })));
-const renderedRows = computed(() => explorerEnabled.value
-    ? virtualizer.value.getVirtualItems().flatMap(item => {
+const renderedRows = computed(() => {
+    if (!explorerEnabled.value) return listRows.value.map((row, index) => ({ ...row, start: 0, index }));
+    const range = virtualizer.value.getVirtualItems();
+    // The viewport may still measure 0 as it becomes visible.
+    // Render one bounded range until the virtualizer has a usable rectangle.
+    if (!range.length) return listRows.value.slice(0, 12).map((row, index) => ({
+        ...row, start: index * rowHeight, index,
+    }));
+    return range.flatMap(item => {
         const row = listRows.value[item.index];
-        return row ? [{ ...row, start: item.start, index: item.index }] : [];
-    })
-    : listRows.value.map((row, index) => ({ ...row, start: 0, index })));
+        return row ? [{ ...row, start: item.start - rowsOffset.value, index: item.index }] : [];
+    });
+});
 const toolbarBeforeDrag = ref(false);
+// Hold the upload status height during a drag: its timed dismissal would
+// otherwise shift every row under a stationary pointer before the drop.
+const statusRegion = ref<HTMLElement | null>(null);
+const statusHeightBeforeDrag = ref(0);
 const { directive: vExplorerDrag, announcement: dragAnnouncement, dragging } = useExplorerDrag({
     enabled: computed(() => activeExplorer.value && !readOnly.value && !busy.value),
     viewport: listViewport,
     start: id => {
         toolbarBeforeDrag.value = selectedRows.value.size > 0;
+        statusHeightBeforeDrag.value = statusRegion.value?.offsetHeight ?? 0;
         if (!selectedRows.value.has(id)) { clearSelection(); choose(id); }
     },
     move: destination => { void moveSelection(destination); },
@@ -338,7 +438,7 @@ function recoveredPath(entry: ListedFile | ListedFolder) {
 function navigateFolder(id: string | null) {
     folderId.value = id;
     clearSelection();
-    listViewport.value?.scrollTo({ top: 0 });
+    listViewport.value?.scrollTo?.({ top: 0 });
 }
 function openFolderDialog(folder: ExplorerFolderRow | null = null) {
     editingFolder.value = folder;
@@ -427,6 +527,7 @@ async function runOrganization(action: (origin: WorkspaceOperationScope) => Prom
 }
 function openMove() {
     organizationError.value = '';
+    moveMounted.value = true;
     moveDialog.value = true;
 }
 function selectRowMenu(key: string) {
@@ -448,7 +549,7 @@ function folderActions(folder: ExplorerFolderRow) {
 }
 async function moveSelection(destination: string | null) {
     const selected = listRows.value.filter(row => selectedRows.value.has(row.key));
-    if (!selected.length) return;
+    if (switchingView.value || !selected.length) return;
     const records = organization.value?.canonical;
     await runOrganization(async origin => {
         const targets = await Promise.all(selected.map(async (row): Promise<ExplorerMoveRow> => {
@@ -499,7 +600,7 @@ async function focusListRow(index: number, select: boolean) {
     }
 }
 function listKey(event: KeyboardEvent) {
-    if (!activeExplorer.value || event.isComposing || !(event.target instanceof HTMLElement)
+    if (event.defaultPrevented || !activeExplorer.value || event.isComposing || !(event.target instanceof HTMLElement)
         || event.target.closest('input:not([type="checkbox"]),textarea,[contenteditable="true"]')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
         event.preventDefault();
@@ -555,7 +656,7 @@ async function revealInFiles(row: FileListRow) {
     if (disposed || scope !== origin) return;
     revealId = row.id;
     query.value = '';
-    trash.value = false;
+    requestedTrash.value = false;
     typeFilter.value = 'all';
     projectFilter.value = 'all';
     searchAll.value = false;
@@ -592,9 +693,15 @@ async function revealInProject(projectId: string) {
     }
 }
 async function activateFile(row: FileListRow, event: MouseEvent) {
-    if (!activeExplorer.value || choose(explorerItemKey(contentRef(row)), event)) await open(row);
+    if (!activeExplorer.value || explorerSelection.shouldPreview(explorerItemKey(contentRef(row)), event)) await open(row);
 }
 async function withFileRow(row: FileListRow, action: (current: Post) => unknown) {
+    const view = trash.value;
+    const request = generation;
+    const ownsRow = () => !disposed && !switchingView.value && request === generation && view === trash.value;
+    // Explorer's covering index omits post metadata. Verify ownership
+    // against this snapshot, then check Trash on the freshly read post.
+    if (!ownsRow() || !rows.value.includes(row)) return;
     try {
         const origin = scope ?? capture();
         const current = await origin.db.posts.get(row.id);
@@ -602,8 +709,11 @@ async function withFileRow(row: FileListRow, action: (current: Post) => unknown)
         if (!current || current.deleted || current.clock !== row.clock || ('content' in row
             && await workspaceRevision(current) !== await workspaceRevision(row))) throw new Error('This file changed.');
         origin.assertCurrent();
+        if (!ownsRow() || view !== (workspaceItemMetadata(current.meta)?.trashed_at != null)) return;
         await action(current);
-    } catch (cause) { error.value = fileErrorMessage(cause, 'This file changed. Refresh Files and try again.'); }
+    } catch (cause) {
+        if (ownsRow()) error.value = fileErrorMessage(cause, 'This file changed. Refresh Files and try again.');
+    }
 }
 watch([trash, query, typeFilter, projectFilter, searchAll, sort], clearSelection);
 const rowProjects = computed(() => {
@@ -642,14 +752,17 @@ function formatSize(row: FileListRow) {
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
+const timeFormat = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const dateFormat = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+const fullDateFormat = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', year: 'numeric' });
 function modifiedDate(row: FileListRow) {
     // Dexie timestamps use Unix seconds.
     const date = new Date(row.updated_at * 1000);
     if (Number.isNaN(date.getTime())) return '—';
     const today = new Date();
     return date.toDateString() === today.toDateString()
-        ? 'Today, ' + date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-        : date.toLocaleDateString([], { month: 'short', day: 'numeric', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+        ? 'Today, ' + timeFormat.format(date)
+        : (date.getFullYear() === today.getFullYear() ? dateFormat : fullDateFormat).format(date);
 }
 function textCoverage(row: Post) {
     if (row.postType === 'doc') return 'Document text is searchable';
@@ -717,29 +830,87 @@ async function refresh() {
     const current = ++generation;
     subscription?.unsubscribe(); clearTimeout(resultTimer);
     loading.value = true;
+    listReadFailed = false;
     try {
+        const renewal = !offlineWorkspace.value && renewExpiredSession?.();
+        if (renewal) await renewal;
+        if (disposed || current !== generation) return;
         if (!scope) scope = capture();
         const origin = scope;
         origin.assertCurrent(); readOnly.value = !origin.writable;
-        const term = query.value.trim(); const inTrash = trash.value;
+        const term = query.value.trim(); const inTrash = requestedTrash.value;
         const type = typeFilter.value; const projectId = projectFilter.value; const pageSize = limit.value;
-        const palette = term && !inTrash ? (await import('~/composables/search/useCommandPalette')).useCommandPalette() : null;
+        // The first Files search can beat the shell's idle registration of
+        // document and file sources. Wait for them before warming the index.
+        const search = term && !inTrash ? await import('~/composables/search/useCommandPalette') : null;
+        if (search) await search.ensurePaletteHostContext();
+        const palette = search?.useCommandPalette();
         if (palette && !palette.getCoordinator()) await palette.warm();
         if (disposed || current !== generation) return;
         // Observe the bounded result itself. Changes to unrelated transfers or
         // file metadata cannot trigger a full catalog refresh.
-        subscription = liveQuery(async () => {
+        const currentRead = () => !disposed && current === generation && origin === scope;
+        subscription = retryLiveQuery(async () => {
             origin.assertCurrent();
-            const currentProjects = await origin.db.projects.filter(project => !project.deleted).toArray();
+            const [currentProjects, keys, foldersResult] = await Promise.all([
+                origin.db.projects.filter(project => !project.deleted).toArray(),
+                explorerEnabled.value ? listExplorerKeys(origin.db, inTrash ? 'trash' : 'active') : null,
+                explorerEnabled.value ? readExplorerOrganization(origin, filesScope).then(
+                    state => ({ state, message: '' }),
+                    cause => ({ state: undefined, message: fileErrorMessage(cause, 'Folders could not be loaded.') }),
+                ) : null,
+            ]);
             const project = projectId === 'all' ? undefined : currentProjects.find(row => row.id === projectId);
             const missingProject = projectId !== 'all' && (!project || project.deleted);
             const members = project && !project.deleted ? new Set(normalizeProjectData(project.data)
                 .filter(item => item.kind === 'doc' || item.kind === 'file').map(item => item.id)) : null;
-            const items = explorerEnabled.value ? await listExplorerItems(origin.db, inTrash ? 'trash' : 'active') : null;
+            function explorerRows(items: ExplorerItemMetadata[], ids?: Set<string>) {
+                const metadata: Record<string, FileMeta> = {};
+                const rows = items.flatMap((item): FileListRow[] => {
+                    if ((ids && !ids.has(item.id)) || (members && !members.has(item.id))
+                        || (type === 'image' ? !item.file?.mime_type.startsWith('image/') : type !== 'all' && type !== item.kind)
+                        || (inTrash && term && !item.title.toLowerCase().includes(term.toLowerCase()))) return [];
+                    if (item.file) metadata[item.file.hash] = item.file;
+                    return [{ id: item.id, title: item.title, postType: item.kind === 'document' ? 'doc' : FILE_CATALOG_POST_TYPE,
+                        file_hashes: item.file ? JSON.stringify([item.file.hash]) : undefined,
+                        updated_at: item.updatedAt, clock: item.clock, coverage: item.textCoverage }];
+                });
+                return { rows, metadata };
+            }
+            // Only publish an early slice when order and folder membership
+            // are known from the covering index. Search and MIME filters need
+            // all live metadata before applying their result limit.
+            let items: ExplorerItemMetadata[] | null = null;
+            if (keys && keys.length > 50 && currentRead() && loading.value && !rows.value.length &&
+                !inTrash && !trash.value && !filterActive.value && !term && type === 'all' &&
+                projectId === 'all' && sort.value !== 'type' && foldersResult?.state) {
+                const { tree } = foldersResult.state;
+                const folder = folderId.value;
+                const order = sort.value;
+                const first = keys.filter(key => (tree.placements.get(explorerItemKey({
+                    kind: key[1], item_id: key[4],
+                }))?.parentId ?? null) === folder).sort((a, b) =>
+                    (order === 'recent' ? b[2] - a[2] : 0) || a[3].localeCompare(b[3]) || a[4].localeCompare(b[4])
+                ).slice(0, 50);
+                const visible = await hydrateExplorerItems(origin.db, first, currentRead);
+                origin.assertCurrent();
+                if (currentRead() && folder === folderId.value && order === sort.value && !filterActive.value) {
+                    const page = explorerRows(visible);
+                    organization.value = foldersResult.state;
+                    projects.value = currentProjects;
+                    rows.value = page.rows;
+                    fileDetails.value = page.metadata;
+                }
+                const hydrated = new Set(first);
+                items = visible.concat(await hydrateExplorerItems(origin.db, keys.filter(key => !hydrated.has(key)), currentRead));
+            } else if (keys) {
+                items = await hydrateExplorerItems(origin.db, keys, currentRead);
+            }
+            origin.assertCurrent();
             let ids: Set<string> | undefined;
             if (palette) {
-                const tree = organization.value?.tree;
-                const folders = searchFolders.value;
+                const tree = foldersResult?.state?.tree ?? organization.value?.tree;
+                const folders = foldersForSearch(tree);
                 const eligible = items ? new Set(items.filter(item => {
                     if (type === 'image' && !item.file?.mime_type.startsWith('image/')) return false;
                     if (!folders) return true;
@@ -753,18 +924,9 @@ async function refresh() {
                 ids = new Set(result.results.map(hit => hit.recordId));
             }
             if (items) {
-                const metadata: Record<string, FileMeta> = {};
-                const rows = items.flatMap((item): FileListRow[] => {
-                    if ((ids && !ids.has(item.id)) || (members && !members.has(item.id))
-                        || (type === 'image' ? !item.file?.mime_type.startsWith('image/') : type !== 'all' && type !== item.kind)
-                        || (inTrash && term && !item.title.toLowerCase().includes(term.toLowerCase()))) return [];
-                    if (item.file) metadata[item.file.hash] = item.file;
-                    return [{ id: item.id, title: item.title, postType: item.kind === 'document' ? 'doc' : FILE_CATALOG_POST_TYPE,
-                        file_hashes: item.file ? JSON.stringify([item.file.hash]) : undefined,
-                        updated_at: item.updatedAt, clock: item.clock, coverage: item.textCoverage }];
-                });
+                const { rows, metadata } = explorerRows(items, ids);
                 origin.assertCurrent();
-                return { projects: currentProjects, missingProject, rows, metadata, more: false };
+                return { foldersResult, projects: currentProjects, missingProject, rows, metadata, more: false };
             }
             const collection = origin.db.posts.orderBy('updated_at').reverse().filter(row =>
                 ['doc', FILE_CATALOG_POST_TYPE].includes(row.postType) && !row.deleted
@@ -788,13 +950,32 @@ async function refresh() {
                 if (batch.length < count) break;
             }
             origin.assertCurrent();
-            return { projects: currentProjects, missingProject,
+            return { foldersResult, projects: currentProjects, missingProject,
                 rows: candidates.slice(0, pageSize),
                 metadata: Object.fromEntries(metadata), more: candidates.length > pageSize };
-        }).subscribe({ next: snapshot => {
+        }, origin.db, currentRead, SHORT_RETRY_DELAYS_MS).subscribe({ next: snapshot => {
             clearTimeout(resultTimer);
-            resultTimer = setTimeout(() => {
+            const applySnapshot = () => {
                 if (disposed || current !== generation || origin !== scope) return;
+                const folders = snapshot.foldersResult;
+                if (folders?.message) organizationError.value = folders.message;
+                if (folders?.state) {
+                    organization.value = folders.state;
+                    const folder = folderId.value;
+                    if (folder && folders.state.tree.folders.get(folder)?.deleted !== false) {
+                        navigateFolder(folders.state.tree.folderLocations.get(folder)?.parentId ?? null);
+                    }
+                }
+                if (trash.value !== inTrash) {
+                    trash.value = inTrash;
+                    clearPreview();
+                    clearSelection();
+                    void nextTick(() => {
+                        if (!currentRead()) return;
+                        listViewport.value?.scrollTo?.({ top: 0 });
+                        filesHeading.value?.focus({ preventScroll: true });
+                    });
+                }
                 projects.value = snapshot.projects; rows.value = snapshot.rows;
                 fileDetails.value = snapshot.metadata; more.value = snapshot.more;
                 error.value = ''; loading.value = false;
@@ -808,32 +989,54 @@ async function refresh() {
                     }
                 }
                 if (snapshot.missingProject) projectFilter.value = 'all';
-            }, 40);
+            };
+            if (loading.value) applySnapshot();
+            else resultTimer = setTimeout(applySnapshot, 40);
         }, error: caught => {
-            if (disposed || current !== generation || origin !== scope) return;
+            if (!currentRead()) return;
+            clearTimeout(resultTimer);
+            listReadFailed = true;
+            requestedTrash.value = trash.value;
             error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.');
             loading.value = false;
         } });
     } catch (caught) {
         if (disposed || current !== generation) return;
-        rows.value = []; fileDetails.value = {}; clearPreview();
+        listReadFailed = true;
+        requestedTrash.value = trash.value;
+        rows.value = [];
+        fileDetails.value = {};
+        more.value = false;
+        clearPreview();
         error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.');
         loading.value = false;
     }
 }
 
 watch([
-    () => preview.value ? selected.value?.id : undefined,
-    () => preview.value && selected.value ? parseFileHashes(selected.value.file_hashes)[0] : undefined,
+    () => switchingPreview.value ? undefined : selected.value?.id,
+    () => selected.value ? parseFileHashes(selected.value.file_hashes)[0] : undefined,
 ], ([id, hash], _, onCleanup) => {
     previewSyncStatus.value = undefined;
     const origin = scope;
     if (!origin || !id) return;
+    const request = previewGeneration;
+    const current = () => !disposed && origin === scope && request === previewGeneration
+        && selected.value?.id === id && parseFileHashes(selected.value.file_hashes)[0] === hash;
     const keys = [['posts', id]];
     if (hash) keys.push(['file_meta', hash]);
-    const sub = liveQuery(async () => {
+    const pendingOperations = async () => {
+        try {
+            return await origin.db.pending_ops.where('[tableName+pk]').anyOf(keys).toArray();
+        } catch {
+            const parts = await Promise.all(keys.map(key =>
+                origin.db.pending_ops.where('[tableName+pk]').equals(key).toArray()));
+            return parts.flat();
+        }
+    };
+    const sub = retryLiveQuery(async () => {
         const [operations, uploads, meta, local] = await Promise.all([
-            cloudEnabled ? origin.db.pending_ops.where('[tableName+pk]').anyOf(keys).toArray() : [],
+            cloudEnabled ? pendingOperations() : [],
             cloudEnabled && hash ? origin.db.file_transfers.where('[hash+direction]').equals([hash, 'upload'])
                 .filter(transfer => transfer.workspace_id === origin.workspaceId).toArray() : [],
             hash ? origin.db.file_meta.get(hash) : undefined,
@@ -852,41 +1055,46 @@ watch([
         }
         if (!hash || meta?.storage_id) return 'Synced';
         return local ? 'Saved locally' : 'Original unavailable';
-    }).subscribe({
-        next: status => { if (origin === scope && selected.value?.id === id) previewSyncStatus.value = status; },
-        error: () => { if (origin === scope && selected.value?.id === id) previewSyncStatus.value = undefined; },
+    }, origin.db, current, SHORT_RETRY_DELAYS_MS).subscribe({
+        next: status => { if (current()) previewSyncStatus.value = status; },
+        error: () => { if (current()) previewSyncStatus.value = undefined; },
     });
     onCleanup(() => sub.unsubscribe());
 });
-watch(() => preview.value ? selected.value?.id : null, id => {
-    previewSubscription?.unsubscribe(); previewSubscription = undefined;
+watch(() => switchingPreview.value ? undefined : selected.value?.id, (id, _, onCleanup) => {
     const origin = scope;
     if (!id || !origin) return;
-    previewSubscription = liveQuery(async () => {
+    const request = previewGeneration;
+    const current = () => !disposed && request === previewGeneration && origin === scope && selected.value?.id === id;
+    const sub = retryLiveQuery(async () => {
         const row = await origin.db.posts.get(id);
         const hash = row?.postType === FILE_CATALOG_POST_TYPE ? parseFileHashes(row.file_hashes)[0] : undefined;
         const meta = hash ? await origin.db.file_meta.get(hash) : undefined;
         if (!row || !isVisibleWorkspaceItem(row) || (row.postType !== 'doc' && (!meta || meta.deleted))) return null;
-        const locations = [];
+        const locations: Array<{ id: string; name: string; path: string }> = [];
         if (explorerEnabled.value) {
             const kind = row.postType === 'doc' ? 'doc' : 'file';
-            const candidates = await origin.db.projects.filter(project => !project.deleted).toArray();
-            for (const project of candidates) {
-                if (!normalizeProjectData(project.data).some(item => item.id === row.id && item.kind === kind)) continue;
-                const result = await readExplorerOrganization(origin, { kind: 'project', project_id: project.id });
-                const parent = result.tree.placements.get(explorerItemKey(contentRef(row)))?.parentId ?? null;
-                locations.push({ id: project.id, name: project.name,
-                    path: result.tree.path(parent).map(result.tree.label).join(' / ') || 'Project root' });
+            const candidates = (await origin.db.projects.filter(project => !project.deleted).toArray())
+                .filter(project => normalizeProjectData(project.data).some(item => item.id === row.id && item.kind === kind));
+            for (let start = 0; start < candidates.length; start += 4) {
+                if (!current()) return null;
+                locations.push(...await Promise.all(candidates.slice(start, start + 4).map(async project => {
+                    const result = await readExplorerOrganization(origin, { kind: 'project', project_id: project.id });
+                    const parent = result.tree.placements.get(explorerItemKey(contentRef(row)))?.parentId ?? null;
+                    return { id: project.id, name: project.name,
+                        path: result.tree.path(parent).map(result.tree.label).join(' / ') || 'Project root' };
+                })));
             }
         }
         return { row, locations };
-    }).subscribe({ next: result => {
-        if (disposed || origin !== scope || selected.value?.id !== id) return;
+    }, origin.db, current, SHORT_RETRY_DELAYS_MS).subscribe({ next: result => {
+        if (!current()) return;
         if (!result) { clearPreview(); return; }
         const { row, locations } = result;
         previewProjectLocations.value = locations;
         selected.value = row; previewText.value = row.postType === 'doc' ? documentPreview(row.content) : row.content;
-    }, error: () => { if (!disposed && origin === scope) clearPreview(); } });
+    }, error: () => { if (current()) clearPreview(); } });
+    onCleanup(() => sub.unsubscribe());
 });
 
 async function run(action: (origin: WorkspaceOperationScope) => Promise<void>, failureMessage = 'The file action could not be completed. Try again.') {
@@ -975,37 +1183,109 @@ function renameOnEnter(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return;
     submitRename();
 }
-async function open(row: FileListRow) {
+// Claim the preview before resolving a link. A later row click, navigation or
+// workspace change must supersede every part of the read, including failures.
+async function open(target: FileListRow | string) {
+    const origin = scope;
+    if (!origin || disposed) return;
+    if (!switchingPreview.value && typeof target !== 'string' && selected.value?.id === target.id && !previewError.value) {
+        // A missing local image may have finished syncing since the last click.
+        if (previewImageUrl.value || !isSupportedRasterMimeType(detail(target)?.mime_type ?? '')) return;
+    }
+    // Keep the last frame inert until the next file and its pixels can swap together.
+    const request = ++previewGeneration;
+    switchingPreview.value = !!selected.value;
+    previewError.value = '';
+    let pendingUrl = '';
+    const current = () => !disposed && origin === scope && request === previewGeneration;
     previewTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     error.value = '';
-    releasePreviewImage();
-    const request = previewGeneration;
     try {
-        const origin = scope ?? capture();
-        const { readWorkspaceItem } = await import('~/utils/chat/workspace-items');
-        const current = await readWorkspaceItem(origin, { kind: row.postType === 'doc' ? 'document' : 'file', id: row.id });
+        const row = typeof target === 'string' ? await origin.db.posts.get(target) : target;
+        if (!current()) return;
         origin.assertCurrent();
-        if (request !== previewGeneration) return;
-        selected.value = current.row as Post; previewText.value = row.postType === 'doc' ? documentPreview(selected.value.content) : current.content; preview.value = true;
-        previewProjectLocations.value = [];
-        await nextTick();
-        previewHeading.value?.focus();
-        const hash = parseFileHashes(selected.value.file_hashes)[0];
-        const meta = hash ? await origin.db.file_meta.get(hash) : undefined;
-        origin.assertCurrent();
-        if (row.postType === FILE_CATALOG_POST_TYPE && meta?.kind === 'image' && isSupportedRasterMimeType(meta.mime_type)) {
-            const { getFileBlob } = await import('~/db/files');
-            const blob = await getFileBlob(meta.hash, origin.db);
-            origin.assertCurrent();
-            await readWorkspaceItem(origin, { kind: 'file', id: row.id });
-            origin.assertCurrent();
-            if (blob && request === previewGeneration && preview.value && selected.value?.id === row.id) previewImageUrl.value = URL.createObjectURL(blob);
+        if (!row || !isVisibleWorkspaceItem(row)) {
+            resetPreviewContent();
+            previewError.value = 'This item is no longer available in Files.';
+            return;
         }
+        const { readWorkspaceItem } = await import('~/utils/chat/workspace-items');
+        if (!current()) return;
+        const item = await readWorkspaceItem(origin, { kind: row.postType === 'doc' ? 'document' : 'file', id: row.id });
+        if (!current()) return;
+        origin.assertCurrent();
+        let next = item.row as Post;
+        const showDetails = () => {
+            selected.value = next;
+            previewText.value = row.postType === 'doc' ? documentPreview(next.content) : item.content;
+            previewProjectLocations.value = [];
+            switchingPreview.value = false;
+            preview.value = true;
+            void nextTick(() => {
+                if (!current()) return;
+                if (previewBody.value) previewBody.value.scrollTop = 0;
+                previewHeading.value?.focus({ preventScroll: true });
+            });
+        };
+        const hash = row.postType === FILE_CATALOG_POST_TYPE ? parseFileHashes(next.file_hashes)[0] : undefined;
+        // Deep links can arrive before the listing has file metadata.
+        let dimensions = detail(next);
+        if (!switchingPreview.value) {
+            imagePending.value = !!hash && (!dimensions || isSupportedRasterMimeType(dimensions.mime_type));
+            previewDimensions.value = dimensions;
+            showDetails();
+        }
+        if (hash) {
+            const meta = await origin.db.file_meta.get(hash);
+            if (!current()) return;
+            origin.assertCurrent();
+            if (meta?.kind === 'image' && isSupportedRasterMimeType(meta.mime_type)) {
+                dimensions = meta;
+                if (!switchingPreview.value) previewDimensions.value = meta;
+                const [{ getFileBlob }, { imagePreview }] = await Promise.all([
+                    import('~/db/files'), import('~/utils/files/image-previews'),
+                ]);
+                if (!current()) return;
+                const blob = await imagePreview(hash, 960, () => getFileBlob(hash, origin.db),
+                    { db: origin.db, current });
+                if (!current()) return;
+                origin.assertCurrent();
+                if (blob) {
+                    pendingUrl = URL.createObjectURL(blob);
+                    const image = new Image();
+                    image.src = pendingUrl;
+                    try {
+                        await image.decode?.();
+                    } catch {
+                        // Keep file details and Download available for an unreadable thumbnail.
+                        URL.revokeObjectURL(pendingUrl);
+                        pendingUrl = '';
+                    }
+                    if (!current()) return;
+                }
+                next = (await readWorkspaceItem(origin, { kind: 'file', id: row.id })).row as Post;
+                if (!current()) return;
+                origin.assertCurrent();
+                if (parseFileHashes(next.file_hashes)[0] !== hash) throw new Error('The file changed. Open it again.');
+            }
+        }
+        const previousUrl = previewImageUrl.value;
+        if (switchingPreview.value) showDetails();
+        previewDimensions.value = dimensions;
+        previewImageUrl.value = pendingUrl;
+        imagePending.value = false;
+        pendingUrl = '';
+        if (previousUrl) await nextTick(() => URL.revokeObjectURL(previousUrl));
     } catch (caught) {
-        if (request === previewGeneration) error.value = fileErrorMessage(caught, 'This item could not be opened. Refresh Files and try again.');
+        if (!current()) return;
+        resetPreviewContent();
+        previewError.value = fileErrorMessage(caught, 'This item could not be opened. Refresh Files and try again.');
+    } finally {
+        if (pendingUrl) URL.revokeObjectURL(pendingUrl);
     }
 }
 async function openEditor(row: Post) {
+    const request = previewGeneration;
     error.value = '';
     try {
         const origin = scope ?? capture();
@@ -1014,8 +1294,10 @@ async function openEditor(row: Post) {
         const { openWorkspaceSource } = await import('~/utils/chat/workspace-source-receipts');
         origin.assertCurrent();
         await openWorkspaceSource({ workspaceId: origin.workspaceId, source: { kind: 'document', id: row.id, title: row.title, revision }, partial: false });
-        preview.value = false;
-    } catch (caught) { error.value = fileErrorMessage(caught, 'This document could not be opened. Refresh Files and try again.'); }
+        if (request === previewGeneration) clearPreview();
+    } catch (caught) {
+        if (request === previewGeneration) error.value = fileErrorMessage(caught, 'This document could not be opened. Refresh Files and try again.');
+    }
 }
 async function download(row: Pick<Post, 'id' | 'postType'> | null = selected.value) {
     error.value = '';
@@ -1066,6 +1348,7 @@ async function download(row: Pick<Post, 'id' | 'postType'> | null = selected.val
 let askInChatRequest = 0;
 async function askInChat(row: Post) {
     const request = ++askInChatRequest;
+    const originalPreview = previewGeneration;
     let origin: WorkspaceOperationScope | undefined;
     let openingChat = false;
     let targetStillActive: (() => boolean) | undefined;
@@ -1081,7 +1364,7 @@ async function askInChat(row: Post) {
     try {
         origin = scope ?? capture();
         const sourceKind = row.postType === 'doc' ? 'document' : 'file';
-        const [{ readWorkspaceItem }, { getGlobalMultiPaneApi }, { getPaletteHostContext },
+        const [{ readWorkspaceItem }, { getGlobalMultiPaneApi }, { ensurePaletteHostContext },
             { getPaneInputTabId, hasPane, programmaticInsertReference, programmaticAttachStoredFile, waitForPaneInput },
             { getOpenWorkspaceTabs }] = await Promise.all([
             import('~/utils/chat/workspace-items'),
@@ -1109,8 +1392,9 @@ async function askInChat(row: Post) {
             }
         }
         assertCurrent();
+        const host = await ensurePaletteHostContext();
+        assertCurrent();
         const api = getGlobalMultiPaneApi();
-        const host = getPaletteHostContext();
         if (!api || !host) throw new Error('Chat navigation is unavailable.');
         const chatIndex = api.panes.value.findIndex(pane => pane.mode === 'chat');
         const chatPane = api.panes.value[chatIndex];
@@ -1144,14 +1428,14 @@ async function askInChat(row: Post) {
         assertCurrent();
         if (!isTargetChat()) return;
         if (!ready) throw new Error('The chat composer is unavailable.');
-        let result: ReturnType<typeof programmaticInsertReference>;
+        let result: Awaited<ReturnType<typeof programmaticInsertReference>>;
         if (attachment) {
             result = await programmaticAttachStoredFile(paneId, attachment);
         } else {
             const latest = await readWorkspaceItem(origin, { kind: sourceKind, id: row.id });
             assertCurrent();
             if (!isTargetChat()) return;
-            result = programmaticInsertReference(paneId, { id: row.id, source: sourceKind, label: latest.source.title });
+            result = await programmaticInsertReference(paneId, { id: row.id, source: sourceKind, label: latest.source.title });
         }
         assertCurrent();
         if (!isTargetChat()) return;
@@ -1159,7 +1443,7 @@ async function askInChat(row: Post) {
             if (!attachment) failureMessage = 'This chat cannot accept references. Enable mentions and retry.';
             throw new Error(failureMessage);
         }
-        preview.value = false;
+        if (originalPreview === previewGeneration) clearPreview();
     } catch (caught) {
         try { assertCurrent(); } catch { return; }
         if (targetStillActive?.() === false) return;
@@ -1243,42 +1527,31 @@ async function newDocument() {
 }
 
 watch([query, typeFilter, projectFilter], scheduleFilesRefresh);
-watch(trash, () => {
-    // Never render a snapshot with actions belonging to the other view.
-    rows.value = [];
-    more.value = false;
-    limit.value = 50;
-    clearTimeout(timer);
-    void refresh();
-});
 watch([folderId, searchAll], () => { if (query.value.trim()) scheduleFilesRefresh(); });
 function scheduleFilesRefresh() {
     limit.value = 50;
     clearTimeout(timer);
     timer = setTimeout(() => void refresh(), 120);
 }
-watch(preview, open => { if (!open) releasePreviewImage(); });
-watch(() => props.recordId, async id => {
-    if (!id || !scope) return;
-    const origin = scope;
-    try {
-        const row = await origin.db.posts.get(id);
-        origin.assertCurrent();
-        if (!disposed && origin === scope && row && isVisibleWorkspaceItem(row)) await open(row);
-    } catch (caught) {
-        if (!disposed && origin === scope) { clearPreview(); error.value = fileErrorMessage(caught, 'This file could not be opened. Refresh Files and try again.'); }
-    }
+watch(() => props.recordId, id => {
+    if (id) void open(id);
+    else clearPreview();
 });
 function resetScope(resumePreviewId?: string) {
     if (disposed) return;
     undo.clear();
-    generation++; scope = null; organization.value = undefined;
+    requestedTrash.value = trash.value;
+    clearTimeout(timer);
+    moveMounted.value = false;
+    inspectorScope.value++;
+    releaseInspectors();
+    generation++; scope = null; pendingBackfill.value = null; organization.value = undefined;
     filesWorkspace.value = getActiveWorkspaceId() ?? 'local';
     clearSelection(); revealId = undefined; rows.value = []; fileDetails.value = {}; clearPreview(); rename.value = false;
     folderDialog.value = false; moveDialog.value = false; removeFolderDialog.value = false; bulkTrash.value = false;
     associate.value = false; remove.value = false; existingCursor.value = ''; existingComplete.value = false;
     failures.value = []; uploadResult.value = ''; clearTimeout(uploadResultTimer); projects.value = []; readOnly.value = true; projectFilter.value = 'all'; actionTarget.value = null;
-    organizationSubscription?.unsubscribe(); previewSubscription?.unsubscribe(); clearTimeout(resultTimer);
+    clearTimeout(resultTimer);
     subscription?.unsubscribe(); subscription = undefined; void initialize(resumePreviewId);
 }
 watch([
@@ -1288,15 +1561,26 @@ watch([
     () => sessionData.value?.session?.role,
     () => sessionData.value?.session?.authorizationRevision,
     () => sessionData.value?.session?.authenticated,
+    () => sessionData.value?.appAccessAllowed,
     explorerEnabled,
 ], ([offline, workspace, user, role], [wasOffline, previousWorkspace, previousUser, previousRole]) => {
     // Re-read the file under the new session before restoring its preview.
     const sameMembership = workspace && user && workspace === previousWorkspace && user === previousUser && role === previousRole;
     resetScope(offline !== wasOffline && sameMembership && preview.value ? selected.value?.id : undefined);
+}, { flush: 'sync' });
+function retryFiles() {
+    // Retry an established list in place without reopening the original preview.
+    return scope ? refresh() : initialize();
+}
+// A renewal can finish after a failed initial capture or the last read retry.
+// Healthy lists keep their subscription, selection and preview across renewals.
+watch(() => sessionData.value?.session?.expiresAt, expiresAt => {
+    if (listReadFailed && expiresAt && Date.parse(expiresAt) > Date.now()) void retryFiles();
 });
 // The container query widths in the styles below (page and list).
 const LAYOUT_BREAKPOINTS = [600, 800, 1050];
 const layoutTier = (width: number) => LAYOUT_BREAKPOINTS.filter(breakpoint => width > breakpoint).length;
+let layoutFade: Animation | undefined;
 let pageTier: number | undefined;
 let listTier: number | undefined;
 // Opening or closing a split crosses breakpoints in one frame (table ↔ cards).
@@ -1309,63 +1593,53 @@ function softenLayoutChange(page: HTMLElement) {
         || (listTier !== undefined && nextListTier !== undefined && nextListTier !== listTier);
     pageTier = nextPageTier;
     listTier = nextListTier;
-    if (changed && disclosureMotionDuration())
-        page.querySelector('.files-content')?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+    if (!changed) return;
+    if (!disclosureMotionDuration() || document.querySelector('.pane-resize-handle:active, [role="separator"]:active')) {
+        layoutFade?.cancel();
+        return;
+    }
+    if (layoutFade?.playState === 'running') return;
+    layoutFade = page.querySelector('.files-content')?.animate(
+        [{ opacity: 0.35 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
 }
-onMounted(async () => {
+onMounted(() => {
     if (pageElement.value) {
         const page = pageElement.value;
-        // Match DocumentEditorRoot.css: full-pane inspector below 720px.
+        paneWidth.value = page.clientWidth;
         resizeObserver = new ResizeObserver(entries => {
             paneWidth.value = entries[0]?.contentRect.width ?? 0;
             softenLayoutChange(page);
         });
         resizeObserver.observe(pageElement.value);
     }
-    stop = subscribeActiveWorkspaceDb(() => resetScope());
-    await initialize();
 });
-function observeOrganization(origin: WorkspaceOperationScope) {
-    organizationSubscription?.unsubscribe();
-    organizationSubscription = liveQuery(async () => readExplorerOrganization(origin, filesScope)).subscribe({
-        next: state => {
-            if (disposed || origin !== scope) return;
-            organization.value = state;
-            const folder = folderId.value;
-            if (folder && state.tree.folders.get(folder)?.deleted !== false) {
-                navigateFolder(state.tree.folderLocations.get(folder)?.parentId ?? null);
-            } else if (folder && !searchAll.value && !trash.value && query.value.trim()) {
-                scheduleFilesRefresh();
-            }
-        },
-        error: cause => {
-            if (!disposed && origin === scope) organizationError.value = fileErrorMessage(cause, 'Folders could not be loaded.');
-        },
-    });
+if (typeof window !== 'undefined') {
+    stop = subscribeActiveWorkspaceDb(() => resetScope());
+    void initialize();
 }
 async function initialize(resumePreviewId?: string) {
+    const initialPreview = previewGeneration;
+    const current = generation;
+    listReadFailed = false;
     let origin: WorkspaceOperationScope | null = null;
     try {
+        const renewal = !offlineWorkspace.value && renewExpiredSession?.();
+        if (renewal) await renewal;
+        if (disposed || current !== generation) return;
         scope = capture(); readOnly.value = !scope.writable;
         origin = scope;
-        if (resumePreviewId) await nextTick();
-        const initialPreview = previewGeneration;
         origin.assertCurrent();
         if (disposed || origin !== scope) return;
-        if (explorerEnabled.value) observeOrganization(origin);
+        pendingBackfill.value = origin.writable ? origin : null;
         await refresh();
         if (disposed || origin !== scope) return;
-        if (origin.writable) void backfillFiles(origin, explorerEnabled.value);
         const recordId = resumePreviewId ?? props.recordId;
-        if (recordId) {
-            const row = await origin.db.posts.get(recordId);
-            origin.assertCurrent();
-            if (disposed || origin !== scope || (resumePreviewId && initialPreview !== previewGeneration)) return;
-            if (row && isVisibleWorkspaceItem(row)) await open(row);
-        }
+        if (recordId && initialPreview === previewGeneration) await open(recordId);
     } catch (caught) {
         if (disposed || origin !== scope) return;
-        clearPreview(); error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.'); loading.value = false;
+        if (initialPreview === previewGeneration) clearPreview();
+        listReadFailed = true;
+        error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.'); loading.value = false;
     }
 }
 // The list and existing originals are read operations. A failed migration or
@@ -1412,11 +1686,11 @@ async function catalogExistingImages(origin: WorkspaceOperationScope) {
         cursor = batch[batch.length - 1]!.hash;
     }
 }
-onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generation++; clearTimeout(typeaheadTimer); releasePreviewImage(); clearTimeout(timer); clearTimeout(uploadResultTimer); stop?.(); subscription?.unsubscribe(); organizationSubscription?.unsubscribe(); previewSubscription?.unsubscribe(); clearTimeout(resultTimer); });
+onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserver?.disconnect(); disposed = true; generation++; clearTimeout(typeaheadTimer); clearPreview(); clearTimeout(timer); clearTimeout(uploadResultTimer); stop?.(); subscription?.unsubscribe(); clearTimeout(resultTimer); });
 </script>
 
 <template>
-    <section ref="pageElement" aria-label="Workspace Files" class="files-page" :data-explorer-dragging="dragging || undefined" :data-preview="preview && widePreview" :data-compact-preview="preview && !widePreview" :data-selecting="activeExplorer && (selectMode || selectedRows.size > 0) || undefined">
+    <section ref="pageElement" aria-label="Workspace Files" class="files-page" :inert="switchingView" :aria-busy="loading" :data-explorer-dragging="dragging || undefined" :data-selecting="activeExplorer && (selectMode || selectedRows.size > 0) || undefined">
         <nav v-if="navigatorAvailable && showNavigator" aria-label="Files folders" class="files-navigator">
             <UButton v-explorer-drag="{ destination: null, label: 'Files root' }" color="neutral" variant="ghost" size="workspace" label="Files root" :icon="icons.folder.value"
                 :aria-current="folderId === null ? 'location' : undefined" @click="navigateFolder(null)" />
@@ -1436,7 +1710,10 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 </template>
             </UTree>
         </nav>
-        <div v-show="!preview || widePreview" class="files-content" @keydown="undo.onKey">
+        <!-- Keep the virtual viewport measured beneath the sliding inspector. -->
+        <div ref="listViewport" :inert="preview && !widePreview" class="files-content"
+            :style="{ scrollPaddingTop: pinnedHeight + 'px' }" @keydown="undo.onKey">
+            <div ref="filesLayout" class="files-layout">
             <header class="files-header" :data-trash="trash">
                 <div class="files-heading">
                     <UButton v-if="trash" class="files-back" size="workspace" color="neutral" variant="ghost" label="Files" aria-label="Back to files"
@@ -1483,14 +1760,15 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                         :items="[{ label: 'Recently modified', value: 'recent' }, { label: 'Name', value: 'name' }, { label: 'Type', value: 'type' }]" />
                 </div>
             </div>
-            <div v-if="readOnly || feedback || error" class="files-notices">
+            <div v-if="readOnly || feedback || error || (previewError && !preview)" class="files-notices">
                 <p v-if="readOnly" role="status">This workspace is read-only.</p>
                 <p v-if="feedback" role="status">{{ feedback }}</p>
+                <UAlert v-if="previewError && !preview" role="alert" color="error" variant="soft" title="Could not open item" :description="previewError" />
                 <UAlert v-if="error && !rename && !associate && !remove" role="alert" color="error" variant="soft" title="Files action failed" :description="error">
-                    <template #actions><UButton size="workspace" label="Refresh files" color="neutral" variant="ghost" @click="refresh" /></template>
+                    <template #actions><UButton size="workspace" label="Refresh files" color="neutral" variant="ghost" @click="retryFiles" /></template>
                 </UAlert>
             </div>
-            <div role="status">
+            <div ref="statusRegion" role="status" :style="dragging && statusHeightBeforeDrag ? { minHeight: statusHeightBeforeDrag + 'px' } : undefined">
                 <Transition name="or3-fade" mode="out-in">
                     <div v-if="uploadStatus" key="uploading" class="files-upload">
                         <div class="files-upload-line">
@@ -1522,7 +1800,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                     <span class="sr-only" role="status">{{ dragAnnouncement }}</span>
                     <UButton v-if="navigatorAvailable" size="workspace" color="neutral" variant="ghost" :icon="icons.folder.value"
                         :aria-pressed="showNavigator" :label="showNavigator ? 'Hide folders' : 'Show folders'" @click="showNavigator = !showNavigator" />
-                    <span v-if="compact && !folderPath.length" class="files-count">{{ listRows.length }} {{ listRows.length === 1 ? 'item' : 'items' }}</span>
+                    <span v-if="compact && !folderPath.length && (listRows.length || (!loading && !error))" class="files-count">{{ listRows.length }} {{ listRows.length === 1 ? 'item' : 'items' }}</span>
                     <nav aria-label="Files location" class="files-breadcrumbs" :class="{ 'sr-only': compact && !folderPath.length }">
                         <UButton v-explorer-drag="{ destination: null, label: 'Files root' }" color="neutral" variant="ghost" label="Files" size="workspace" @dragover="dropFiles($event, null)" @drop="dropFiles($event, null)" :aria-current="folderId === null ? 'location' : undefined" :tabindex="compact && !folderPath.length ? -1 : undefined" @click="navigateFolder(null)" />
                         <template v-for="folder in folderPath" :key="folder.id">
@@ -1536,7 +1814,8 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                     <UButton v-if="selectMode && !selectedRows.size" size="workspace" color="neutral" variant="ghost"
                         label="Select all results" @click="selectAll" />
                 </div>
-                <div v-if="dragging ? toolbarBeforeDrag : selectedRows.size" class="files-explorer-tools files-selection-bar">
+                <div v-if="dragging ? toolbarBeforeDrag : selectedRows.size" ref="selectionBar" class="files-explorer-tools files-selection-bar"
+                    :class="{ 'files-selection-pinned': pinnedHeight }">
                     <span aria-live="polite" class="text-muted">{{ selectedRows.size }} selected</span>
                     <UButton v-if="!compact" size="workspace" color="neutral" variant="ghost" label="Select all results" @click="selectAll" />
                     <UButton size="workspace" color="neutral" variant="ghost" label="Clear" @click="clearSelection" />
@@ -1563,7 +1842,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                     <p>{{ query ? 'Try a different name or a few words from the file.' : trash ? 'Files you move to trash will appear here.' : 'Upload a file or create a document to get started.' }}</p>
                     <UButton v-if="!query && !trash" size="workspace" label="Upload your first file" :icon="icons.upload.value" :disabled="busy || readOnly" @click="chooseUpload" />
                 </div>
-                <div v-else ref="listViewport" :class="{ 'files-viewport': explorerEnabled }"
+                <div v-show="!!listRows.length" ref="rowRegion"
                     @keydown.esc.stop="clearSelection" @keydown="listKey">
                 <ul :aria-label="trash ? 'Trash' : 'Files'" class="files-rows"
                     :style="explorerEnabled ? { position: 'relative', height: virtualizer.getTotalSize() + 'px' } : undefined">
@@ -1588,9 +1867,11 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                             </div>
                             <span class="files-type-column">Folder</span><span class="files-project-column" /><span class="files-date-column" /><span class="files-size-column" />
                             <div class="files-row-actions">
-                                <UDropdownMenu :ui="menuUi" :items="folderActions(entry.folder)" @update:open="open => { if (open) selectRowMenu(entry.key); }">
-                                    <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + entry.folder.payload.name" color="neutral" variant="ghost" square />
-                                </UDropdownMenu>
+                                <FileRowMenu :icon="icons.more.value" :label="'More actions for ' + entry.folder.payload.name" @activate="selectRowMenu(entry.key)">
+                                    <UDropdownMenu default-open :ui="menuUi" :items="folderActions(entry.folder)" @update:open="open => { if (open) selectRowMenu(entry.key); }">
+                                        <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + entry.folder.payload.name" color="neutral" variant="ghost" square />
+                                    </UDropdownMenu>
+                                </FileRowMenu>
                             </div>
                         </template>
                         <template v-else>
@@ -1624,14 +1905,18 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                         <div class="files-row-actions">
                             <template v-if="trash">
                                 <UButton size="workspace" label="Restore" color="neutral" variant="ghost" :disabled="busy || readOnly" @click="withFileRow(row, current => change(current, { trashed: false }))" />
-                                <UDropdownMenu :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="[{ label: 'Remove entry', color: 'error', disabled: busy || readOnly, onSelect: () => withFileRow(row, current => { error = ''; actionTarget = current; remove = true; }) }]">
+                                <FileRowMenu :icon="icons.more.value" :label="'More actions for ' + row.title">
+                                    <UDropdownMenu default-open :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="[{ label: 'Remove entry', color: 'error', disabled: busy || readOnly, onSelect: () => withFileRow(row, current => { error = ''; actionTarget = current; remove = true; }) }]">
+                                        <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + row.title" color="neutral" variant="ghost" square />
+                                    </UDropdownMenu>
+                                </FileRowMenu>
+                            </template>
+                            <FileRowMenu v-else :icon="icons.more.value" :label="'More actions for ' + row.title" @activate="selectRowMenu(entry.key)">
+                                <UDropdownMenu default-open :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="rowActions(row)"
+                                    @update:open="open => { if (open) selectRowMenu(entry.key); }">
                                     <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + row.title" color="neutral" variant="ghost" square />
                                 </UDropdownMenu>
-                            </template>
-                            <UDropdownMenu v-else :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="rowActions(row)"
-                                @update:open="open => { if (open) selectRowMenu(entry.key); }">
-                                <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + row.title" color="neutral" variant="ghost" square />
-                            </UDropdownMenu>
+                            </FileRowMenu>
                         </div>
                         </template>
                         </template>
@@ -1643,20 +1928,22 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                     <UButton v-if="more" size="workspace" label="Load more" color="neutral" variant="outline" :disabled="loading" @click="limit += 50; refresh()" />
                 </footer>
             </div>
+            </div>
         </div>
-        <Transition name="files-inspector">
-        <aside v-if="preview" aria-label="File preview" class="files-inspector" :class="{ 'files-inspector-compact': !widePreview }" @keydown.esc.stop="closePreview">
+        <Transition :key="inspectorScope" name="files-inspector" @before-leave="makeLeavingInert"
+            @after-leave="releaseDepartingImage" @leave-cancelled="releaseDepartingImage">
+        <aside v-if="preview" ref="inspector" data-no-tab-swipe aria-label="File preview" class="files-inspector" :class="{ 'files-inspector-compact': !widePreview }" @keydown.esc.stop="closePreview">
             <div class="files-inspector-header"><h2 ref="previewHeading" tabindex="-1">File preview</h2><UButton size="workspace" :icon="closeIcon" aria-label="Close" color="neutral" variant="ghost" square @click="closePreview" /></div>
-            <div class="files-inspector-body">
+            <div ref="previewBody" class="files-inspector-body" :aria-busy="switchingPreview" :inert="switchingPreview || undefined">
             <WorkspaceFilePreview v-if="selected" :title="selected.title" :type="fileType(selected)" :size="formatSize(selected)" :icon="fileIcon(selected)" :coverage="textCoverage(selected)" :project="projectNames(selected).join(', ')"
                 :files-location="explorerEnabled ? filePath(selected) : undefined" :project-locations="explorerEnabled ? previewProjectLocations : undefined"
-                @reveal="revealInFiles(selected)" @reveal-project="revealInProject" :text="previewText" :image-url="previewImageUrl" :partial="workspaceItemMetadata(selected.meta)?.text?.coverage !== 'full'" :disabled="trash" :document="selected.postType === 'doc'" :status="previewSyncStatus" @ask="askInChat(selected)" @download="download" @open="openEditor(selected)" />
-            <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not open item" :description="error" />
+                @reveal="revealInFiles(selected)" @reveal-project="revealInProject" :text="previewText" :image-url="previewImageUrl" :image-pending="imagePending" :image-width="previewDimensions?.width" :image-height="previewDimensions?.height" :partial="workspaceItemMetadata(selected.meta)?.text?.coverage !== 'full'" :disabled="trash" :document="selected.postType === 'doc'" :status="previewSyncStatus" @ask="askInChat(selected)" @download="download" @open="openEditor(selected)" />
+            <UAlert v-if="error || previewError" role="alert" color="error" variant="soft" title="Could not open item" :description="error || previewError" />
             </div>
         </aside>
         </Transition>
-        <ExplorerMoveDialog v-if="activeExplorer" v-model="moveDialog" label="Files" :folders="destinations" :busy="busy" :error="organizationError" :create-folder="createMoveDestination" @move="moveSelection" />
-        <AppModal v-model:open="removeFolderDialog" title="Remove folder, keep contents">
+        <ExplorerMoveDialog v-if="activeExplorer && moveMounted" v-model="moveDialog" @after-leave="!moveDialog && (moveMounted = false)" label="Files" :folders="destinations" :busy="busy" :error="organizationError" :create-folder="createMoveDestination" @move="moveDialog && moveSelection($event)" />
+        <AppModal v-if="removeFolderDialogMounted" v-model:open="removeFolderDialog" title="Remove folder, keep contents">
             <p v-if="folderRemoval">
                 {{ folderRemoval.counts.file }} {{ folderRemoval.counts.file === 1 ? 'file' : 'files' }},
                 {{ folderRemoval.counts.document }} {{ folderRemoval.counts.document === 1 ? 'document' : 'documents' }} and
@@ -1670,14 +1957,14 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 <UButton size="workspace" label="Remove folder" :loading="busy" @click="finishRemoveFolder" />
             </template>
         </AppModal>
-        <AppModal v-model:open="bulkTrash" :title="bulkTrashLabel">
+        <AppModal v-if="bulkTrashMounted" v-model:open="bulkTrash" :title="bulkTrashLabel">
             <p>You can restore these items from Files Trash.</p>
             <template #footer>
                 <UButton size="workspace" label="Cancel" color="neutral" variant="ghost" @click="bulkTrash = false" />
                 <UButton size="workspace" color="error" label="Move to Trash" :loading="busy" @click="executeBulkTrash" />
             </template>
         </AppModal>
-        <AppModal v-model:open="folderDialog" :title="editingFolder ? 'Rename folder in Files' : 'New folder in ' + folderLabel">
+        <AppModal v-if="folderDialogMounted" v-model:open="folderDialog" :title="editingFolder ? 'Rename folder in Files' : 'New folder in ' + folderLabel">
             <form id="files-folder-form" @submit.prevent="saveFolder">
                 <UInput v-model="folderName" aria-label="Folder name" class="w-full" size="workspace" />
                 <UAlert v-if="folderFormError" role="alert" :description="folderFormError" color="error" variant="soft" class="mt-3" />
@@ -1687,13 +1974,15 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 <UButton size="workspace" :label="editingFolder ? 'Save name' : 'Create folder'" form="files-folder-form" type="submit" :loading="busy" :disabled="!folderName.trim()" />
             </template>
         </AppModal>
-        <AppModal v-model:open="rename" title="Rename item" close-label="Close">
+        <AppModal v-if="renameMounted" v-model:open="rename" title="Rename item" close-label="Close">
             <p class="mb-3 text-sm text-muted">This changes the shared title in Files and projects.</p>
             <UInput v-model="newTitle" aria-label="Item title" class="w-full" size="workspace" @keydown.enter="renameOnEnter" />
             <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not rename item" :description="error" class="mt-4" />
             <template #footer><UButton size="workspace" label="Save title" :loading="busy" :disabled="readOnly || !newTitle.trim()" @click="submitRename" /></template>
         </AppModal>
-        <AppModal v-model:open="associate" title="Add to project" close-label="Close">
+        <!-- A scaling trigger changes the portaled select's width during ResizeObserver delivery. -->
+        <AppModal v-if="associateMounted" v-model:open="associate" title="Add to project" close-label="Close"
+            :ui="{ content: 'data-[state=open]:animate-[fade-in_200ms_var(--ease-out)]' }">
             <USelect v-model="associationProject" aria-label="Project" class="w-full" size="workspace" :ui="{ content: 'min-w-[240px] max-w-[calc(100vw-2rem)]' }" :items="projects.map(project => ({ label: project.name, value: project.id }))" />
             <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not update project" :description="error" class="mt-4" />
             <template #footer>
@@ -1701,7 +1990,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 <UButton size="workspace" label="Add to project" :disabled="busy || readOnly || !associationProject" @click="associateItem()" />
             </template>
         </AppModal>
-        <AppModal v-model:open="remove" :title="actionTarget?.postType === 'doc' ? 'Remove document?' : 'Remove from Files?'" close-label="Cancel">
+        <AppModal v-if="removeMounted" v-model:open="remove" :title="actionTarget?.postType === 'doc' ? 'Remove document?' : 'Remove from Files?'" close-label="Cancel">
             <p>{{ actionTarget?.title }} will be removed from Files. Copies used by chats and other saved work will remain available.</p>
             <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not remove item" :description="error" class="mt-4" />
             <template #footer><UButton size="workspace" :label="actionTarget?.postType === 'doc' ? 'Remove document' : 'Remove catalog entry'" color="error" :disabled="busy || readOnly" @click="removeCatalog" /></template>
@@ -1717,49 +2006,68 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
 }
 
 .files-row:has([data-explorer-drag-handle]), .files-row .files-name-button { cursor: grab; user-select: none; }
-.files-viewport { max-height: min(64vh, 720px); overflow-y: auto; overscroll-behavior: contain; }
+.files-selection-pinned { position: sticky; top: 0; z-index: 2; }
 .files-explorer-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
 .files-selection-bar { padding: 6px 8px 6px 14px; border-radius: var(--md-border-radius-small); background: color-mix(in srgb, var(--md-primary) 6%, var(--md-surface)); font-size: 13px; }
 .files-breadcrumbs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--md-on-surface-variant); }
 .files-explorer-tools .files-breadcrumbs :deep(button) { min-width: 0; max-width: 100%; }
 .files-row :deep([data-slot="label"]) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-.files-page { container-type: inline-size; position: relative; display: flex; min-width: 0; color: var(--md-on-surface); background: var(--md-surface); height: 100%; min-height: 0; overflow: hidden; }
-.files-content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; max-width: 1440px; margin: 0 auto; padding: 32px; }
+.files-page { container-type: inline-size; position: relative; display: flex; min-width: 0; color: var(--md-on-surface); background: var(--md-surface); height: 100%; min-height: 0; overflow: clip; isolation: isolate; }
+.files-content { position: relative; z-index: 0; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.files-layout { display: flow-root; max-width: 1440px; margin: 0 auto; padding: 32px; }
 .files-navigator { flex: 0 0 224px; min-height: 0; padding: 24px 12px; border-inline-end: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant)); background: var(--md-surface-container-low, var(--md-surface)); }
 .files-navigator-tree { max-height: calc(100% - 48px); overflow: auto; overscroll-behavior: contain; }
 .files-navigator :deep([aria-current="location"]) { background: var(--md-surface-hover); color: var(--md-primary); }
-.files-header { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; margin-bottom: 24px; }
+.files-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; margin-bottom: 24px; }
 .files-heading { min-width: 0; }
 .files-header h1 { font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: -0.03em; }
 .files-header p { color: var(--md-on-surface-variant); font-size: 14px; margin-top: 6px; line-height: 1.5; }
 .files-back { margin: -8px 0 2px -10px; color: var(--md-on-surface-variant); }
-.files-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.files-header-actions { display: flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 8px; flex-shrink: 0; }
 .files-header-actions :deep(button) { gap: 8px; white-space: nowrap; }
 .files-header-actions :deep([data-slot="label"]) { letter-spacing: normal; }
 .files-header-divider { width: 1px; height: 24px; margin-inline: 4px; background: var(--md-border-color, var(--md-outline-variant)); }
-.files-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.files-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
 .files-filters { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .files-count { flex: 1; min-width: 0; font-size: 13px; color: var(--md-on-surface-variant); padding-inline: 4px; }
 .files-search { flex: 1; min-width: 180px; }
-.files-list { box-shadow: var(--app-elevation-low, none); container-type: inline-size; border: var(--md-border-width,1px) solid var(--md-border-color,var(--md-outline-variant)); border-radius: var(--md-border-radius); overflow: hidden; }
-.files-page[data-preview="true"] .files-header { align-items: flex-start; flex-direction: column; gap: 20px; }
-.files-page[data-preview="true"] .files-content { width: 100%; padding: 28px; }
-.files-page[data-compact-preview="true"] { overflow: hidden; }
-.files-inspector { flex: 0 0 320px; width: 320px; min-width: 320px; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; border-left: var(--md-border-width-subtle, var(--md-border-width, 1px)) solid var(--md-border-color,var(--md-outline-variant)); background: var(--md-surface); box-shadow: -12px 0 36px rgb(0 0 0 / 4%); }
-.files-inspector-compact { position: absolute; inset: 0; width: 100%; min-width: 0; border-left: 0; }
-.files-inspector-enter-active, .files-inspector-leave-active { transition: flex-basis var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), min-width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)); }
-.files-inspector-enter-from, .files-inspector-leave-to { flex-basis: 0; min-width: 0; width: 0; opacity: 0; transform: translateX(1rem); }
-.files-inspector-compact.files-inspector-enter-from, .files-inspector-compact.files-inspector-leave-to { width: 100%; transform: translateX(100%); }
-@container (min-width: 720px) and (max-width: 1119px) {
-    .files-inspector { flex-basis: 300px; width: 300px; min-width: 300px; }
-    .files-inspector-enter-from, .files-inspector-leave-to { flex-basis: 0; width: 0; min-width: 0; }
+.files-list { box-shadow: var(--app-elevation-low, none); container-type: inline-size; border: var(--md-border-width,1px) solid var(--md-border-color,var(--md-outline-variant)); border-radius: var(--md-border-radius); overflow: clip; }
+.files-inspector {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+    overflow: clip;
+    border-left: var(--md-border-width-subtle, var(--md-border-width, 1px)) solid var(--md-border-color,var(--md-outline-variant));
+    background: var(--md-surface);
 }
-.files-inspector-header { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 24px; background: var(--md-surface); }
-.files-inspector-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 24px 20px; }
-.files-inspector-compact .files-inspector-header { padding: 20px; }
-.files-inspector-compact .files-inspector-body { padding: 0 20px 20px; }
-.files-inspector-header h2 { font-size: 13px; font-weight: 600; }
+.files-inspector-compact { position: absolute; inset: 0; width: 100%; border-left: 0; }
+/* Take the outgoing panel out of flow immediately so the list settles once. */
+.files-inspector-leave-active { position: absolute; inset: 0 0 0 auto; pointer-events: none; }
+.files-inspector-enter-active, .files-inspector-leave-active {
+    transition: transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease-out);
+}
+.files-inspector-enter-from, .files-inspector-leave-to { transform: translate3d(100%, 0, 0); }
+@container (min-width: 720px) and (max-width: 1119px) {
+    .files-inspector:not(.files-inspector-compact) { width: 300px; }
+}
+.files-inspector-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px 8px 20px;
+    border-bottom: 1px solid var(--md-border-color,var(--md-outline-variant));
+}
+.files-inspector-header h2 { font-size: 15px; font-weight: 600; }
+.files-inspector-header h2:focus { outline: none; }
+.files-inspector-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px; }
 .files-columns, .files-row { display: grid; grid-template-columns: minmax(180px, 1fr) 110px minmax(100px, .5fr) 155px 80px 48px; gap: 16px; align-items: center; padding: 0 20px; }
 .files-name-label { padding-left: 44px; }
 .files-page[data-selecting] .files-columns[data-checkboxes] .files-name-label { padding-left: 72px; }
@@ -1822,15 +2130,15 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
     .files-row[data-trash="true"], .files-columns[data-trash="true"] { grid-template-columns: minmax(150px, 1fr) 100px minmax(90px, .45fr) 140px 130px; }
 }
 @container (max-width: 800px) {
-    .files-content { padding: 24px; }
+    .files-layout { padding: 24px; }
     .files-header { align-items: flex-start; flex-direction: column; gap: 20px; margin-bottom: 24px; }
     .files-project-column { display: none; }
     .files-columns, .files-row { grid-template-columns: minmax(140px, 1fr) 100px 140px 48px; }
     .files-row[data-trash="true"], .files-columns[data-trash="true"] { grid-template-columns: minmax(140px, 1fr) 100px 140px 130px; }
 }
 @container (max-width: 600px) {
-    .files-content { padding: 16px 16px 24px; }
-    .files-header, .files-page[data-preview="true"] .files-header { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+    .files-layout { padding: 16px 16px 0; }
+    .files-header { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
     .files-header[data-trash="true"] { align-items: flex-start; }
     .files-header[data-trash="true"] { margin-bottom: 20px; }
     .files-header h1 { font-size: 24px; }
@@ -1838,7 +2146,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
     .files-header[data-trash="false"] .files-heading { flex-shrink: 0; }
     .files-header-actions { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: 2px; margin-inline-start: auto; }
     .files-header-actions .files-upload-button { margin-left: 6px; }
-    .files-toolbar { flex-direction: column; align-items: stretch; gap: 10px; margin-bottom: 8px; }
+    .files-toolbar { flex-flow: column nowrap; align-items: stretch; gap: 10px; margin-bottom: 8px; }
     .files-search :deep(input) { border-color: transparent !important; background: var(--md-surface-container-low, var(--md-surface-variant)); }
     /* Filters become one row of compact chips that scrolls sideways instead of wrapping. */
     .files-filters { overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding: 2px 16px; gap: 6px; }

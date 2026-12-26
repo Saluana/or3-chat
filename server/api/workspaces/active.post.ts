@@ -4,8 +4,10 @@
  * Purpose:
  * Sets the active workspace for the current user.
  */
+import { z } from 'zod';
+import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
-import { defineEventHandler, readBody, createError } from 'h3';
+import { defineEventHandler, createError } from 'h3';
 import {
     requireWorkspaceSession,
     resolveTargetWorkspaceSession,
@@ -15,20 +17,22 @@ import { requireCan } from '../../auth/can';
 import { invalidateSharedSessionCacheForIdentity } from '../../auth/session';
 import { revokeHostActivationsForUserWorkspace } from '../../utils/plugins/isolation/activation-registry';
 import { useRuntimeConfig } from '#imports';
+import { templateHostEnabled } from '../../workspace-templates/store';
 
-type SetActiveBody = { id?: string };
+const BodySchema = z.object({
+    id: z.string().trim().min(1).max(1024),
+}).strict();
 
 export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
     const session = await requireWorkspaceSession(event);
     const store = resolveWorkspaceStore(event);
 
-    const body = (await readBody(event)) as SetActiveBody;
-    const workspaceId = body.id;
-
-    if (!workspaceId) {
-        throw createError({ statusCode: 400, statusMessage: 'Workspace id is required' });
+    const parsed = BodySchema.safeParse(await readLimitedJsonBody(event));
+    if (!parsed.success) {
+        throw createError({ statusCode: 400, statusMessage: 'Invalid workspace request' });
     }
+    const workspaceId = parsed.data.id;
 
     if (!session.user?.id) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
@@ -48,6 +52,16 @@ export default defineEventHandler(async (event) => {
     // The session still carries the workspace being left; capture it before the
     // switch commits so stale portable handles can be revoked authoritatively.
     const previousWorkspaceId = session.workspace?.id;
+
+    if (targetSession.role === 'owner' && templateHostEnabled(event)) {
+        try {
+            const { prepareDefaultOnActivation } = await import('../../workspace-templates/activate-default');
+            await prepareDefaultOnActivation(event, targetSession);
+        } catch {
+            // A pending setup is resumable. It must never prevent selecting the workspace.
+            console.warn('[templates] Default setup will resume when the workspace opens.', { workspaceId });
+        }
+    }
 
     await store.setActiveWorkspace({
         userId: session.user.id,

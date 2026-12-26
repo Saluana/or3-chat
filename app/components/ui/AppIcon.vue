@@ -1,11 +1,13 @@
 <template>
+    <!-- Icons are small and usually on screen: load them eagerly, since lazy
+         loading let visible tab and result icons pop in after layout. -->
     <span class="app-icon inline-flex shrink-0 items-center justify-center overflow-hidden">
         <img
             v-if="image && !imageFailed"
             :src="image"
             alt=""
             class="h-full w-full object-contain"
-            loading="lazy"
+            loading="eager"
             decoding="async"
             draggable="false"
             @error="imageFailed = true"

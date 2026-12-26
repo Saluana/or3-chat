@@ -6,6 +6,8 @@ Client navigation uses `useProjectSidebar()` from `~/composables/sidebar/useProj
 
 Project activity reuses `SidebarTimeGroupedList` with `type="all"`, `projectId`, and an explicit `query` string. Omitting `query` retains the normal inherited sidebar search. Its optional `header` slot places the project summary in the same virtual scroll container as the activity rows; loading and empty messages stay below that header. Project document filtering includes both document associations and live document sources from Knowledge. Standard selection, rename, delete, and add-to-project events retain their existing sidebar handlers.
 
+Expanding a project shortcut on Home keeps the sidebar at its current scroll position. The project tree initializes its virtual rows from the shared sidebar’s scroll offset.
+
 Kept-alive activity views unsubscribe when hidden and refresh when activated.
 Home's project query loads six live rows (five shortcuts and a Show more sentinel);
 the complete catalog loads only for search or the project picker. Project activity
@@ -15,6 +17,12 @@ of scanning unrelated workspace rows, including expanded conversation families.
 Project family headers use an original chat's title and actions only when that original belongs to the selected project. The activity list forwards the family row's rename/delete target unchanged to the sidebar handlers. When only a branch belongs to the project, its header keeps the branch title and rename/delete target and does not offer navigation to the foreign original. Search and pinned filters do not change the title of a permitted family original.
 
 ---
+
+Repeated source searches can reuse normalized text for up to one minute in
+the active workspace. The in-memory cache holds at most 12 entries and 4 MiB.
+Each search still checks access, current source and document revisions, and
+the retrieval byte limit. Switching workspaces, signing out or leaving the
+page clears the cached text.
 
 ## What does it do?
 
@@ -314,7 +322,7 @@ there is no migration, backfill or additional memory store. Automatic capture us
 
 One Decisions choice question classifies a saved reference, on the router of the workspace
 fast model (Dashboard → AI Settings → Fast Model). On OpenRouter the pinned model is
-`~perplexity/pplx-decider-latest`; on OpenAI it is `gpt-6-luna` through `POST /v1/decisions`,
+`~typesafe/jev-latest`; on OpenAI it is `gpt-6-luna` through `POST /v1/decisions`,
 which takes the state as JSON text and returns choice probabilities rounded to two places.
 Both use a 0.9 decision threshold. On November 3, 2026, `gpt-6-luna` matched 39/40 labels with
 no false decisions; the one adopted decision it scored 0.78 stays a fact, the conservative outcome,

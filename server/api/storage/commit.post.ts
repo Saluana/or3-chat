@@ -21,7 +21,9 @@ import {
     STORAGE_CONTROL_BODY_LIMIT_BYTES,
 } from '../../utils/security/limited-json-body';
 import { z } from 'zod';
+import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
+import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { requireCan } from '../../auth/can';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import { isStorageEnabled } from '../../utils/storage/is-storage-enabled';
@@ -86,6 +88,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const session = await resolveSessionContext(event);
+    requireExpectedStorageAccount(event, session.user?.id);
     requireCan(session, 'workspace.write', {
         kind: 'workspace',
         id: body.data.workspace_id,
@@ -117,6 +120,12 @@ export default defineEventHandler(async (event) => {
     // all pass the same remaining rate-limit slot.
     recordSyncRequest(userId, 'storage:commit');
 
+    if (adapter.externalStorageGenerations) {
+        if (!adapter.commit || !body.data.intent_id) {
+            throw createError({ statusCode: 409, statusMessage: 'Upload authorization required' });
+        }
+        await requireStorageWorkspaceAccess(event, session, body.data.workspace_id, 'workspace.write');
+    }
     // Check if adapter supports commit
     if (adapter.commit) {
         // Dispatch to adapter

@@ -1,10 +1,10 @@
 import { getSchema } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
 import { Placeholder } from '@tiptap/extensions/placeholder';
 import { TableKit } from '@tiptap/extension-table';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Or3DocumentImage } from '~/extensions/or3-document-image';
 import { DocumentAiHunks } from '~/plugins/DocumentAiHunks/TiptapExtension';
+import { DocumentStarterKit } from './document-starter-kit';
 import { loadEditorExtensions } from '~/composables/editor/useEditorExtensionLoader';
 import { listEditorExtensions, listEditorMarks, listEditorNodes } from '~/composables/editor/useEditorNodes';
 
@@ -12,7 +12,7 @@ import { listEditorExtensions, listEditorMarks, listEditorNodes } from '~/compos
 export async function loadDocumentEditorExtensions() {
     const loaded = await loadEditorExtensions(listEditorNodes(), listEditorMarks(), listEditorExtensions());
     return [
-        StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
+        DocumentStarterKit,
         TaskList, TaskItem.configure({ nested: true }),
         TableKit.configure({ table: { resizable: true } }),
         Or3DocumentImage, DocumentAiHunks,

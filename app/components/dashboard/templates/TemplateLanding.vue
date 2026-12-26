@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import defaultLogo from '../../../../public/logos/logo-svg.svg?url';
 import { createReusableTemplate, useMounted } from '@vueuse/core';
 import { computed, defineAsyncComponent, nextTick, onScopeDispose, ref, watch } from 'vue';
 import TemplateEditableText from './TemplateEditableText.vue';
@@ -7,6 +8,8 @@ import { contrastingTextColor } from '~/utils/theme-colors';
 import { NEUTRAL_THEME } from '~/theme/_shared/neutral-theme';
 import { COLOR_TOKEN_REGISTRY } from '~/theme/_shared/design-token-registry';
 import TemplateIcon from './TemplateIcon.vue';
+import TemplatePluginNeeds from './TemplatePluginNeeds.vue';
+import type { TemplatePluginList } from '~~/shared/shop/view';
 import { checkTemplateImageBudget, readScreenshot, readTemplateImage, screenshotTypes } from './template-image';
 import { move, removeSection, sectionMenu } from './template-sections';
 import {
@@ -36,6 +39,9 @@ const props = defineProps<{
     actionDisabled?: boolean;
     itemToReveal?: { section: string; index: number };
     prompts?: Choice[];
+    /** The plugins in the setup with their current terms. */
+    plugins?: TemplatePluginList['items'];
+    pluginsPending?: boolean;
     /** Turns the page into a visual editor that writes to `source`. */
     editable?: boolean;
     /** Included items that are not highlighted yet. */
@@ -45,6 +51,40 @@ const props = defineProps<{
 const source = defineModel<TemplatePage>('source');
 const emit = defineEmits<{ use: []; signIn: []; uploading: [busy: boolean] }>();
 const editing = computed(() => !!props.editable && !!source.value);
+
+// The public projection may be rebuilt on every keystroke. Only the source
+// objects survive reordering and editing, and no ID is written to the draft.
+const itemKeys = new WeakMap<object, number>();
+let nextItemKey = 0;
+function itemKey(section: number, index: number) {
+    if (!editing.value) return index;
+    const block = source.value?.sections[section];
+    const item = block && 'items' in block ? block.items[index] : undefined;
+    if (!item) return index;
+    if (!itemKeys.has(item)) itemKeys.set(item, ++nextItemKey);
+    return itemKeys.get(item)!;
+}
+
+// Template uploads are GIF or WebP data URLs. Read only the header so SSR
+// and first paint can reserve the true aspect ratio without decoding pixels.
+function dimensions(url: string | null | undefined) {
+    if (!url) return;
+    const start = url.indexOf(',') + 1;
+    if (!start || typeof atob !== 'function') return;
+    try {
+        const bytes = atob(url.slice(start, start + 40));
+        const value = (offset: number) => bytes.charCodeAt(offset);
+        const word = (offset: number) => value(offset) + 256 * value(offset + 1);
+        const size = (offset: number) => 1 + word(offset) + 65536 * value(offset + 2);
+        if (bytes.startsWith('GIF') && bytes.length >= 10) return { width: word(6), height: word(8) };
+        if (bytes.length < 30 || bytes.slice(8, 12) !== 'WEBP') return;
+        switch (bytes.slice(12, 16)) {
+            case 'VP8X': return { width: size(24), height: size(27) };
+            case 'VP8 ': return { width: word(26) & 0x3fff, height: word(28) & 0x3fff };
+            case 'VP8L': return { width: 1 + (word(21) & 0x3fff), height: 1 + ((word(22) >> 6) | ((value(24) & 15) << 10)) };
+        }
+    } catch { /* Let the browser handle an invalid or incomplete upload. */ }
+}
 
 const spotlight = computed(() => props.page.layout === 'spotlight');
 const compact = computed(() => props.page.layout === 'compact');
@@ -560,7 +600,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                                 @pointermove="pickFocus"
                                 @keydown="nudgeFocus"
                             >
-                                <img :src="page.cover" alt="" class="pointer-events-none block w-full" draggable="false" />
+                                <img v-bind="dimensions(page.cover)" :src="page.cover" alt="" class="pointer-events-none block w-full" draggable="false" />
                                 <span
                                     class="absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-white/30 shadow-[0_0_0_1px_rgb(0_0_0/0.6),0_2px_6px_rgb(0_0_0/0.4)]"
                                     :style="{ left: focusPoint.x + '%', top: focusPoint.y + '%' }"
@@ -641,7 +681,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
             >
                 <img
                     v-if="page.cover"
-                    :src="page.cover"
+                    v-bind="dimensions(page.cover)" :src="page.cover"
                     alt=""
                     class="absolute inset-0 -z-10 size-full object-cover"
                     :style="coverStyle"
@@ -683,7 +723,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                 >
                     <img
                         v-if="page.cover"
-                        :src="page.cover"
+                        v-bind="dimensions(page.cover)" :src="page.cover"
                         alt=""
                         class="absolute inset-0 size-full object-cover"
                         :style="coverStyle"
@@ -732,7 +772,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
             </template>
         </header>
 
-        <div class="hero-copy mx-auto max-w-3xl px-5 @3xl:px-8" :class="sections.length || editing ? '' : 'pb-16'">
+        <div class="hero-copy mx-auto max-w-3xl px-5 @3xl:px-8" :class="sections.length || editing || plugins?.length || pluginsPending ? '' : 'pb-16'">
             <TemplateEditableText
                 v-if="editing || page.headline"
                 tag="p"
@@ -783,6 +823,17 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                 <UButton v-if="page.secondary && sections.some(({ s }) => s.id === page.secondary?.target)" as="a" :href="'#section-' + page.secondary.target" block size="xl" variant="outline" @click="jumpToSection">{{ page.secondary.label }}</UButton>
             </div>
         </div>
+
+        <TemplatePluginNeeds v-if="plugins?.length" :items="plugins" :class="{ 'mb-16': !sections.length && !editing }" />
+        <p
+            v-else-if="pluginsPending"
+            role="status"
+            class="mx-auto mt-12 flex w-full max-w-3xl items-center gap-2 px-5 text-sm text-muted @3xl:px-8"
+            :class="{ 'mb-16': !sections.length && !editing }"
+        >
+            <UIcon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+            Loading plugin details…
+        </p>
 
         <div v-if="sections.length || editing" class="flex flex-col gap-16 py-16 @3xl:gap-20 @3xl:py-20">
             <section
@@ -955,7 +1006,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                         <ul v-if="s.type === 'features'" class="feature-list mt-6 grid gap-3" :class="{ '@xl:grid-cols-2': !s.layout || s.layout === 'cards' }">
                             <li
                                 v-for="(feature, i) in s.items"
-                                :key="i"
+                                :key="itemKey(index, i)"
                                 :style="!s.layout || s.layout === 'cards' ? cardStyle : undefined"
                                 class="template-card group/item relative flex gap-3 rounded-xl border border-default p-4"
                                 data-edit-item
@@ -1041,7 +1092,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                             <figure
                                 v-for="(shot, i) in s.items"
                                 v-show="s.layout !== 'spotlight' || i === slide(s)"
-                                :key="i"
+                                :key="itemKey(index, i)"
                                 :style="cardStyle"
                                 class="template-card group/item relative flex flex-col overflow-hidden rounded-xl border border-default"
                                 :class="{
@@ -1053,7 +1104,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                             >
                                 <div class="relative min-w-0 bg-primary/5 px-3 pt-3 @xl:px-4 @xl:pt-4">
                                     <img
-                                        :src="shot.image"
+                                        v-bind="dimensions(shot.image)" :src="shot.image"
                                         :alt="shot.caption || `Screenshot ${i + 1}`"
                                         class="block w-full rounded-t-lg shadow-[0_0_0_1px_var(--ui-border),0_8px_24px_-12px_rgb(0_0_0/0.25)]"
                                     />
@@ -1123,7 +1174,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                         <ol v-else-if="s.type === 'steps'" class="mt-6 grid gap-6" :class="s.layout === 'timeline' ? 'step-timeline' : columns(s)">
                             <li
                                 v-for="(item, i) in s.items"
-                                :key="i"
+                                :key="itemKey(index, i)"
                                 class="group/item relative"
                                 :class="{ 'pr-12': editing }"
                                 data-edit-item
@@ -1176,7 +1227,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                             <figure
                                 v-show="s.layout !== 'single' || i === slide(s)"
                                 v-for="(item, i) in s.items"
-                                :key="i"
+                                :key="itemKey(index, i)"
                                 :style="cardStyle"
                                 class="template-card group/item relative flex flex-col rounded-xl border border-default p-5"
                                 data-edit-item
@@ -1235,7 +1286,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
 
                         <div v-else-if="s.type === 'media'" class="grid items-center gap-6 @2xl:grid-cols-2">
                             <figure class="relative min-w-0" :class="{ '@2xl:order-last': s.layout === 'right' }">
-                                <img v-if="s.image" :src="s.image" :alt="s.alt" loading="lazy" class="w-full rounded-xl" />
+                                <img v-if="s.image" v-bind="dimensions(s.image)" :src="s.image" :alt="s.alt" loading="lazy" class="w-full rounded-xl" />
                                 <UButton
                                     v-if="editing"
                                     data-media-upload
@@ -1345,7 +1396,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                             <div v-if="editing" class="mt-4 divide-y divide-default border-y border-default">
                                 <div
                                     v-for="(item, i) in s.items"
-                                    :key="i"
+                                    :key="itemKey(index, i)"
                                     class="group/item relative py-4 pr-14"
                                     data-edit-item
                                     :data-drop="markFor(index, i)"
@@ -1425,7 +1476,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
 
         <footer class="flex items-center justify-center gap-2 border-t border-default px-5 py-4 text-xs text-muted">
             Made with
-            <img src="/logos/logo-svg.svg" alt="or3.chat" class="h-4 w-auto" />
+            <img :src="defaultLogo" alt="or3.chat" class="h-4 w-auto" />
         </footer>
     </article>
 </template>

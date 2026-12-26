@@ -9,6 +9,7 @@ vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     readBody: (...args: unknown[]) => readBodyMock(...args),
     getRouterParam: (...args: unknown[]) => getRouterParamMock(...args),
+    getHeader: (event: H3Event, key: string) => event.node?.req?.headers?.[key],
     createError: (opts: { statusCode: number; statusMessage?: string }) => {
         const err = new Error(opts.statusMessage ?? 'Error') as Error & {
             statusCode: number;
@@ -47,6 +48,14 @@ function makeEvent(): H3Event {
 }
 
 describe('PATCH /api/workspaces/:id', () => {
+    it('rejects invalid field types and oversized bodies', async () => {
+        const handler = (await import('../[id].patch')).default;
+        readBodyMock.mockResolvedValue({ name: 123 });
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
+        readBodyMock.mockResolvedValue({ name: 'a'.repeat(9000) });
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 413 });
+    });
+
     beforeEach(() => {
         readBodyMock.mockReset();
         getRouterParamMock.mockReset().mockReturnValue('ws-2');

@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useWorkspaceTabDrafts, type WorkspaceChatTabDraft } from '../useWorkspaceTabDrafts';
 import legacySchema from '~/core/sync/__tests__/fixtures/legacy-v31-schema.json';
 
+vi.mock('~/core/hooks/useHooks', () => ({
+    useHooks: () => ({ doAction: vi.fn(), applyFilters: async (_name: string, value: unknown) => value }),
+}));
+
 const session = vi.hoisted(() => ({ userId: null as string | null }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
     getCachedSessionContext: () => (session.userId ? { user: { id: session.userId } } : null),
@@ -43,6 +47,7 @@ describe('useWorkspaceTabDrafts', () => {
         expect(revokeObjectURL).not.toHaveBeenCalled();
 
         drafts.discardAfter('tab-a', 1000);
+        expect(drafts.peek('tab-a')?.text).toBe('draft');
         vi.advanceTimersByTime(1000);
         expect(drafts.read('tab-a')).toBeUndefined();
         expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview-a');
@@ -109,6 +114,129 @@ describe('durable workspace tab drafts', () => {
         await a.flush();
         expect((await b.drafts.listVersions(b.drafts.scope())).map(row => row.draft?.text))
             .toContain('page B independent words');
+    });
+
+    it('releases only the restored attachment after reload and send, fencing late retries', async () => {
+        const first = await reload();
+        const ref = { hash: 'reload-file', name: 'reload.png', mime: 'image/png', kind: 'image' as const };
+        first.drafts.write('sent', draft('before reload', { attachmentRefs: [ref] }));
+        await first.flush();
+        const [original] = await first.drafts.listVersions();
+        const second = await reload();
+        const db = second.client.getDb();
+        const { hardDeleteMany } = await import('~/db/files');
+        const recovery = await import('~/db/workspace-draft-recovery');
+        await db.file_meta.put({ hash: ref.hash, name: ref.name, mime_type: ref.mime, kind: ref.kind,
+            size_bytes: 1, ref_count: 0, clock: 1, created_at: 1, updated_at: 1, deleted: false });
+        await db.file_blobs.put({ hash: ref.hash, blob: new NodeBlob(['a']) as unknown as Blob });
+        await recovery.commitDraftVersion(db, { account: 'local', tab: 'sent', writer: 'other', sequence: 1,
+            draft: { ...original!.draft!, text: 'never sent', attachments: [] }, archiveOnly: true });
+        expect((await second.drafts.load('sent'))?.attachments[0]?.hash).toBe(ref.hash);
+        await expect(hardDeleteMany([ref.hash])).rejects.toThrow(/draft/);
+        second.drafts.discard('sent');
+        await vi.waitFor(async () => expect(await db.workspace_tab_drafts.count()).toBe(0));
+        const late = await recovery.commitDraftVersion(db, { account: 'local', tab: 'sent',
+            writer: original!.writer_id, sequence: original!.sequence, draft: original!.draft });
+        expect(late.superseded).toBe(true);
+        expect((await second.drafts.listVersions()).flatMap(row => row.draft ? [row.draft.text] : [])).toEqual(['never sent']);
+        expect(await hardDeleteMany([ref.hash])).toEqual([ref.hash]);
+    });
+
+    it('transfers a restored slot atomically at capacity across edits, reload and clear', async () => {
+        const first = await reload();
+        first.drafts.write('edited', draft('initial'));
+        await first.flush();
+        const second = await reload();
+        const db = second.client.getDb();
+        await db.workspace_draft_versions.bulkPut(Array.from({ length: 199 }, (_, i) => ({
+            id: `other-${i}`, account_key: 'local', tab_id: 'other', writer_id: `other-${i}`, sequence: 1,
+            updated_at: 1, kind: 'version' as const, draft: { version: 1 as const, text: 'keep', updatedAt: 1, attachments: [], largeTextBlocks: [] },
+        })));
+        sessionStorage.clear();
+        expect((await second.drafts.load('edited'))?.text).toBe('initial');
+        second.drafts.write('edited', draft('after reload'));
+        vi.spyOn(db.workspace_tab_drafts, 'put').mockRejectedValueOnce(new Error('abort handoff'));
+        await second.flush();
+        expect((await second.drafts.listVersions()).find(row => row.tab_id === 'edited')?.draft?.text).toBe('initial');
+        await second.flush();
+        expect(second.drafts.saveFailed.value).toBe(false);
+        const third = await reload();
+        expect((await third.drafts.load('edited'))?.text).toBe('after reload');
+        third.drafts.write('edited', draft(''));
+        await third.flush();
+        expect((await third.drafts.listVersions()).filter(row => row.draft)).toHaveLength(199);
+        third.drafts.write('fresh', draft('new draft'));
+        await third.flush();
+        expect(third.drafts.saveFailed.value).toBe(false);
+    });
+
+    it('distinguishes a full archive and retries successfully after a reviewed copy is removed', async () => {
+        const { drafts, flush, client } = await reload();
+        const db = client.getDb();
+        const saved = { version: 1 as const, text: 'historical', updatedAt: 1, attachments: [], largeTextBlocks: [] };
+        await db.workspace_draft_versions.bulkPut(Array.from({ length: 200 }, (_, i) => ({
+            id: `old-${i}`, account_key: 'local', tab_id: 'old', writer_id: `old-${i}`, sequence: 1,
+            updated_at: 1, kind: 'version' as const, draft: saved,
+        })));
+        drafts.write('current', draft('keep me'));
+        await flush();
+        expect(drafts.isArchiveFull('current')).toBe(true);
+        expect(drafts.isArchiveFull('elsewhere')).toBe(false);
+        expect(drafts.isArchiveFull()).toBe(true);
+        expect(drafts.read('current')?.text).toBe('keep me');
+        await drafts.discardVersion((await drafts.listVersions())[0]!);
+        await flush();
+        expect(drafts.isArchiveFull()).toBe(false);
+        expect(drafts.saveFailed.value).toBe(false);
+        expect((await db.workspace_tab_drafts.toArray())[0]?.draft.text).toBe('keep me');
+    });
+
+    it('offers unopened copies for cleanup while protecting the version in the editor', async () => {
+        const first = await reload();
+        first.drafts.write('open', draft('still typing'));
+        first.drafts.write('orphan', draft('older unsent copy'));
+        await first.flush();
+        const second = await reload();
+        await second.drafts.load('open');
+        const versions = await second.drafts.listVersions();
+        const active = versions.find(row => row.tab_id === 'open')!;
+        const orphan = versions.find(row => row.tab_id === 'orphan')!;
+        expect(second.drafts.isComposerVersion(active)).toBe(true);
+        await expect(second.drafts.discardVersion(active)).rejects.toThrow('editor');
+        expect(second.drafts.isComposerVersion(orphan)).toBe(false);
+        await second.drafts.discardVersion(orphan);
+        expect(await second.drafts.load('orphan')).toBeUndefined();
+        expect(second.drafts.read('open')?.text).toBe('still typing');
+    });
+
+    it('retires the hinted branch after interrupted discard without deleting the other writer', async () => {
+        const first = await reload();
+        first.drafts.write('branched', draft('send this'));
+        await first.flush();
+        const hint = 'or3:draft-restore:' + encodeURIComponent(first.drafts.scope().key) + ':branched';
+        const other = await reload();
+        other.drafts.write('branched', draft('keep this'));
+        await other.flush();
+        sessionStorage.setItem(hint, first.drafts.writerId);
+        const sending = await reload();
+        expect((await sending.drafts.load('branched'))?.text).toBe('send this');
+        const recovery = await import('~/db/workspace-draft-recovery');
+        vi.spyOn(recovery, 'commitDraftVersion').mockImplementationOnce(() => new Promise(() => undefined));
+        sending.drafts.discard('branched');
+        const reloaded = await reload();
+        expect(await reloaded.drafts.load('branched')).toBeUndefined();
+        expect((await reloaded.drafts.listVersions()).flatMap(row => row.draft ? [row.draft.text] : [])).toEqual(['keep this']);
+        expect(journalKeys()).toEqual([]);
+    });
+
+    it('does not archive a restored legacy canonical row on discard', async () => {
+        const first = await reload();
+        const db = first.client.getDb();
+        await db.workspace_tab_drafts.put({ id: 'local\u0000legacy', account_key: 'local', tab_id: 'legacy',
+            updated_at: 1, draft: { version: 1, text: 'legacy text', attachments: [], largeTextBlocks: [], updatedAt: 1 } });
+        expect((await first.drafts.load('legacy'))?.text).toBe('legacy text');
+        first.drafts.discard('legacy');
+        await vi.waitFor(async () => expect((await first.drafts.listVersions()).some(row => row.draft)).toBe(false));
     });
 
     it('retains orphaned legacy drafts and old journals instead of expiring unread data', async () => {
@@ -320,15 +448,50 @@ describe('durable workspace tab drafts', () => {
         } finally { template.close(); await Dexie.delete(name); }
     });
 
-    it('compacts acknowledged immutable journal keys while retaining a later failed operation', async () => {
+    it('keeps one journal during typing and retains a later failed operation', async () => {
         const { drafts, flush, client } = await reload();
         for (let i = 0; i < 12; i++) drafts.write('journal-compaction', draft(`synthetic keystroke ${i}`));
-        expect(journalKeys()).toHaveLength(12); await flush(); expect(journalKeys()).toEqual([]);
+        expect(journalKeys()).toHaveLength(1); await flush(); expect(journalKeys()).toEqual([]);
         const rejection = vi.spyOn(client.getDb().workspace_tab_drafts, 'put').mockRejectedValueOnce(new Error('Synthetic later failure'));
         drafts.write('journal-compaction', draft('latest unacknowledged operation')); await flush();
         expect(journalKeys()).toHaveLength(1);
         expect(JSON.parse(localStorage.getItem(journalKeys()[0]!)!).draft.text).toBe('latest unacknowledged operation');
         rejection.mockRestore(); await flush(); expect(journalKeys()).toEqual([]);
+    });
+
+    it.each([false, true])('selects the highest sequence per writer with rejected imports (clear=%s)', async clear => {
+        const page = await reload();
+        const tabId = 'scrambled';
+        const scope = encodeURIComponent(page.drafts.scope().key);
+        const prefix = `or3:tab-draft-journal:v2:${scope}:${tabId}:`;
+        sessionStorage.setItem(`or3:draft-restore:${scope}:${tabId}`, 'mine');
+        for (const [writerId, sequence] of [['mine', 10], ['other', 15], ['mine', 2], ['mine', 9]] as const) {
+            localStorage.setItem(`${prefix}${writerId}:${sequence}`, JSON.stringify({ tabId, writerId, sequence,
+                updatedAt: 1, draft: clear && sequence === 10 ? null : draft('x'.repeat(sequence), { updatedAt: 1 }) }));
+        }
+        const blocked = vi.spyOn(page.client.getDb().workspace_draft_versions, 'put').mockRejectedValue(new Error('quota'));
+        expect((await page.drafts.load(tabId))?.text).toBe(clear ? undefined : 'x'.repeat(10));
+        expect(journalKeys().sort()).toEqual([prefix + 'mine:10', prefix + 'other:15']);
+        blocked.mockRestore();
+        const recovered = await reload();
+        expect((await recovered.drafts.load(tabId))?.text).toBe(clear ? undefined : 'x'.repeat(10));
+        expect((await recovered.drafts.listVersions()).find(row => row.writer_id === 'other')?.draft?.text).toBe('x'.repeat(15));
+        expect(journalKeys()).toEqual([]);
+    });
+
+    it('keeps the last backup when replacement fails and compacts it on the next successful edit', async () => {
+        const { drafts, flush } = await reload();
+        drafts.write('quota', draft('protected'));
+        const [prior] = journalKeys();
+        const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+        drafts.write('quota', draft('no space'));
+        blocked.mockRestore();
+        expect(journalKeys()).toEqual([prior]);
+        expect(drafts.needsUnloadConfirmation()).toBe(true);
+        drafts.write('quota', draft('latest'));
+        expect(journalKeys()).toHaveLength(1);
+        expect(localStorage.getItem(prior!)).toBeNull();
+        await flush();
     });
 
     it('keeps an operation floor after explicit removal so a delayed foreign retry cannot resurrect it', async () => {

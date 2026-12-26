@@ -22,6 +22,12 @@ Invite links (`/?invite=TOKEN` from the admin invitation flow) keep the token wh
 
 A user can belong to multiple workspaces. Each request resolves one active workspace and its membership role. Switching workspaces refreshes the session and switches the browser's Dexie database to `or3-db-${workspaceId}`. It does not merge or delete the old workspace data.
 
+**Manage workspaces** can show a cached list for your account while it refreshes. Use **Retry** if the refresh fails. To import local data, first select a workspace where you are an owner or editor. The app checks that your session and open database match that workspace and asks you to confirm its name. The originals stay on this device.
+
+Device-only keys, cached workspace lists and sign-out preferences stay out
+of the import. If a workspace change succeeds but the list or session cannot
+refresh, use **Reload** to check the result before repeating the action.
+
 The store honors `users.active_workspace_id`. Workspace switches are coordinated across tabs using a monotonic revision, so a late response cannot commit an older selection. If data looks empty after login or switching, check the resolved workspace before resetting local storage.
 
 Background jobs remain tied to their original workspace when you switch. Reading their status or stream requires current membership there; stopping them requires an editor or owner role there. Open streams recheck membership through their existing reconciliation loop and close when access is revoked. Jobs without a recorded workspace cannot be accessed safely and are denied.
@@ -53,6 +59,10 @@ provider package; a host-only update does not replace the installed provider.
 | `session.user.id` | Canonical internal OR3 user, membership, sync/storage authorization, notification scope |
 
 The selected sync backend implements `AuthWorkspaceStore` for internal users and workspaces. The auth provider verifies external identity; it is not a second workspace database. This store is required even when sync transfer is disabled.
+
+During open registration, two requests can miss the same initial identity lookup. The SQLite and Convex workspace stores report `createdUser` from the atomic identity write so only the request that inserted the account emits `auth.user:action:created`. Stores that omit this optional field retain the earlier lookup-based behavior.
+
+Direct workspace creation, restores into a new workspace and new copies from template links share a default limit of 10 attempts per account per minute on each server process. A throttled request receives HTTP 429 and a `Retry-After` header.
 
 ## Roles and permissions
 
@@ -131,6 +141,10 @@ continue to work offline.
 
 Use a separate browser or OS profile for each person on shared hardware. In **Dashboard → Workspaces → Manage Workspaces**, choose **Clear from this device** under **On sign out**. This removes browser copies associated only with your account, including unsynced changes and local drafts. Sync or export any work you need before signing out. The app retains workspace copies used by multiple accounts and older copies it has yet to associate with an account.
 
+For a workspace set to clear, the browser also removes your local recovery
+copies for document edits, Document AI instructions, inline message edits
+and partial replies. Other accounts' recovery copies remain on this device.
+
 For deployments where browser retention is unnecessary, set `NUXT_PUBLIC_CLEAR_WORKSPACE_ON_LOGOUT=true` in the deployment environment and reload the app after applying the configuration. On a managed install, run `stop` and then `start` with the exact installed Cloud CLI version so the container receives the new environment. The setting makes **Clear from this device** the default for signed-in workspaces without a saved choice. Explicit workspace choices still take precedence.
 
 ## OpenRouter is separate
@@ -203,6 +217,8 @@ In the deployment **Admin** panel, use **Workspaces** to search by name, open wo
 **Include deleted** to find workspaces that can be restored. **Create Workspace**
 requires a name and an existing owner account; owner search also works with Enter
 and explains when no accounts match.
+
+Site administrators can [set a default workspace template](/documentation/cloud/workspace-templates#default-template-for-new-workspaces) under **Admin → Workspaces**. It applies to newly created workspaces, including personal workspaces at signup. A shared template selected during signup takes priority.
 
 Workspace details distinguish member access from guest access. Viewers can read,
 editors can make changes, and owners manage the workspace and its members. The

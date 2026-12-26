@@ -3,6 +3,9 @@
         <Transition name="or3-fade">
         <div v-show="!detailModel" class="settings-page-view" :inert="Boolean(detailModel)">
             <div class="settings-page-toolbar">
+                <p v-if="props.setsChatDefault" class="mb-2 text-sm">
+                    Your choice applies to this chat and sets the default. Other chats with a chat or project override keep their model.
+                </p>
                 <UInput
                     v-model="query"
                     v-bind="theme.searchProps.value"
@@ -57,7 +60,7 @@
 
             <!-- Rows stay quiet: tap highlights a model; the action bar acts on it. -->
             <div class="settings-page-body">
-                <p v-if="catalogStatus === 'loading' && !sourceModels.length" class="settings-page-empty">
+                <p v-if="catalogStatus === 'loading' && !sourceModels.length" class="settings-page-empty or3-loading-delay">
                     Loading models…
                 </p>
                 <section
@@ -205,6 +208,7 @@ const props = defineProps<{
     selectedModel?: string;
     detailId?: string | null;
     disabled?: boolean;
+    setsChatDefault?: boolean;
     modelFilter?: (model: OpenRouterModel) => boolean;
 }>();
 
@@ -225,6 +229,7 @@ const starFilledIcon = useIcon('catalog.star.filled');
 const {
     catalog,
     favoriteModels,
+    resolveKnownModel,
     recentModelIds,
     loadRecentModels,
     getFavoriteModels,
@@ -356,9 +361,12 @@ const filtered = computed(() => {
     return sortModels(list, sort.value);
 });
 
+const selectedId = computed(() => props.selectedModel
+    ? resolveKnownModel(props.selectedModel).model?.id
+    : undefined);
+
 function isSelected(model: OpenRouterModel) {
-    const current = props.selectedModel;
-    return !!current && (model.id === current || model.canonical_slug === current);
+    return model.id === selectedId.value;
 }
 
 const CAPABILITY_LABELS: Array<[keyof ReturnType<typeof getCapabilities>, string]> = [

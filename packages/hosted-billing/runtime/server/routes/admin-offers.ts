@@ -7,6 +7,8 @@ import { useBillingService } from '../runtime';
 import { BillingCommandError } from '../store';
 
 const CreateOffer = z.object({ kind: z.literal('create_current'), priceId: z.string().regex(/^price_[A-Za-z0-9_]{1,190}$/),
+    monthlyPriceId: z.string().regex(/^price_[A-Za-z0-9_]{1,190}$/).optional(),
+    monthlyAmountCents: z.number().int().min(1).max(100_000_000).optional(),
     amountCents: z.number().int().min(1).max(100_000_000), paidStorageGb: z.number().int().min(1).max(1_000_000),
     trialStorageGb: z.number().int().min(1).max(1_000_000), trialDays: z.number().int().min(1).max(90) }).strict();
 const Change = z.object({ operationId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), reason: z.string().trim().min(1).max(500), expectedRevision: z.number().int().positive(),

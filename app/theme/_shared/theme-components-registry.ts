@@ -4,6 +4,9 @@ import {
     type AppThemeComponent,
 } from './types';
 
+import { loadNavigationCode } from '~/utils/navigation-load';
+import { lazyNavigationView } from '~/utils/sidebar/prefetch-view';
+
 type ThemeComponentLoader = () => Promise<Component>;
 
 function isComponentLike(value: unknown): value is Component {
@@ -25,7 +28,7 @@ function defineAsyncVueComponent(
     loader: () => Promise<{ default: unknown }>
 ): Component {
     return defineAsyncComponent(async () => {
-        const module = await loader();
+        const module = await loadNavigationCode(loader);
         return requireComponent(module.default, 'async Vue module');
     });
 }
@@ -39,8 +42,8 @@ const asyncChunkCache = new Map<
     { moduleKey: string; component: Component }
 >();
 
-const DashboardModalDefault = defineAsyncVueComponent(
-    () => import('~/components/dashboard/Dashboard.vue')
+const DashboardModalDefault = lazyNavigationView(
+    async () => (await import('~/components/dashboard/Dashboard.vue')).default, true
 );
 
 const SystemPromptsModalDefault = defineAsyncVueComponent(
@@ -161,7 +164,7 @@ function getMemoizedAsyncThemeComponent(
         return cached.component;
     }
 
-    const component = defineAsyncComponent(loader);
+    const component = lazyNavigationView(loader, true);
     asyncChunkCache.set(cacheKey, { moduleKey, component });
     return component;
 }
@@ -169,7 +172,8 @@ function getMemoizedAsyncThemeComponent(
 export function createThemeComponentMap(
     themeDirName: string,
     customConfig?: Partial<Record<AppThemeComponent, string>>,
-    defaults: Record<AppThemeComponent, Component> = CORE_APP_COMPONENT_DEFAULTS
+    defaults: Record<AppThemeComponent, Component> = CORE_APP_COMPONENT_DEFAULTS,
+    modules: Readonly<Record<string, ThemeComponentLoader>> = themeVueModules
 ): Record<AppThemeComponent, Component> {
     const componentMap = {
         ...defaults,
@@ -195,7 +199,7 @@ export function createThemeComponentMap(
             continue;
         }
 
-        const loader = themeVueModules[moduleKey];
+        const loader = modules[moduleKey];
         if (!loader) {
             warnThemeComponentFallback(themeDirName, key, componentPath);
             continue;

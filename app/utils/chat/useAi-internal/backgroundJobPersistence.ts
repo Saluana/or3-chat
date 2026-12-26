@@ -95,7 +95,7 @@ export async function projectCanonicalBackgroundMessage(
         error?: string | null;
         data?: Record<string, unknown>;
     },
-    expected?: { generationId?: string; jobId?: string }
+    expected?: { generationId?: string; jobId?: string; admissionId?: string; current?: (row: StoredMessage) => boolean }
 ): Promise<boolean> {
     return await db.transaction(
         'rw',
@@ -109,14 +109,18 @@ export async function projectCanonicalBackgroundMessage(
             const existing = (await db.messages.get(messageId)) as
                 | StoredMessage
                 | undefined;
-            if (!existing) return false;
+            if (!existing || (expected?.current && !expected.current(existing))) return false;
             const data =
                 existing.data && typeof existing.data === 'object'
                     ? (existing.data as Record<string, unknown>)
                     : {};
             if (
                 expected &&
-                ((expected.generationId &&
+                ((expected.admissionId && (existing.deleted || !existing.pending ||
+                    data.background_admission_id !== expected.admissionId ||
+                    data.generation_id !== expected.generationId ||
+                    typeof data.superseded_by === 'string' || data.generation_state === 'superseded')) ||
+                    (expected.generationId &&
                     typeof data.generation_id === 'string' &&
                     data.generation_id !== expected.generationId) ||
                     (expected.jobId &&
@@ -236,52 +240,79 @@ export function normalizeTerminalWorkflowState(
     };
 }
 
-/**
- * Records that local tracking was interrupted (job missing, auth lost, or a
- * malformed protocol response) without claiming the server generation failed.
- * Only the `interrupt` mode writes a durable interrupted projection; auth and
- * protocol interruptions leave the row pending so reattachment can retry.
- */
+// Compare JSON fields directly, including same-length result corrections.
+// Snapshot only after a successful write so in-place updates remain detectable.
+function sameSnapshot(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) &&
+        sameSnapshot((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
+function durableTools(calls: BackgroundJobStatus['tool_calls']) {
+    return Array.isArray(calls)
+        ? calls.map((toolCall) => {
+              const { delegation, ...rest } = toolCall;
+              return { ...rest,
+                  ...(delegation?.version === 1 ? { delegation } : {}),
+                  status: toolCall.status === 'skipped' ? ('error' as const) : toolCall.status };
+          })
+        : undefined;
+}
+
+/** A paused viewer can reattach. Only a confirmed missing job ends the local generation. */
 export async function persistBackgroundTrackingInterruption(
     tracker: BackgroundJobTracker,
-    options: { interrupt: boolean }
+    options: { interrupt: boolean; message?: string; tools?: BackgroundJobStatus['tool_calls'] }
 ): Promise<void> {
-    if (!isClientRuntime() || !options.interrupt) return;
+    if (!isClientRuntime()) return;
     const db = tracker.originDb ?? getDb();
-    const existing = (await db.messages.get(tracker.messageId)) as
-        | StoredMessage
-        | undefined;
-    if (!existing) return;
-    const data =
-        existing.data && typeof existing.data === 'object'
-            ? (existing.data as Record<string, unknown>)
-            : {};
-    if (existing.pending !== true || data.background_job_id !== tracker.jobId) {
-        // Superseded, deleted, or already finalized by another path.
-        return;
-    }
-    await updateMessageRecord(
-        db,
-        tracker.messageId,
-        {
-            pending: false,
-            error: 'stream_interrupted',
-            data: {
-                background_job_status: 'error',
-                background_job_error: 'stream_interrupted',
-                generation_state: 'interrupted',
-                error: 'stream_interrupted',
-            },
+    const existing = await db.messages.get(tracker.messageId) as StoredMessage | undefined;
+    const data = existing?.data;
+    if (!existing?.pending || !data || data.background_job_id !== tracker.jobId) return;
+    const error = options.interrupt ? 'stream_interrupted' : options.message;
+    const tools = durableTools(options.tools);
+    const storedContent = data.content ?? (typeof existing.content === 'string' ? existing.content : '');
+    const storedReasoning = data.reasoning_text ?? existing.reasoning_text ?? '';
+    const storedTools = Array.isArray(data.tool_calls) ? data.tool_calls : [];
+    const newerTools = tools && tools.length >= storedTools.length && storedTools.every((old, i) => {
+        const next = tools[i];
+        return next && next.id === old.id && next.name === old.name &&
+            (old.status !== 'complete' && old.status !== 'error' ||
+                (next.status === old.status && (old.result == null || next.result === old.result)));
+    });
+    const patch = {
+        pending: !options.interrupt,
+        error,
+        data: {
+            ...(options.interrupt ? { background_job_status: 'error' as const, generation_state: 'interrupted' } : {}),
+            background_job_error: error,
+            error,
+            // A different tab may have accepted a shorter server reset. A paused
+            // tracker can extend a checkpoint but cannot replace divergent text.
+            ...(tracker.lastContent.length > storedContent.length && tracker.lastContent.startsWith(storedContent)
+                ? { content: tracker.lastContent } : {}),
+            ...(tracker.lastReasoning.length > storedReasoning.length && tracker.lastReasoning.startsWith(storedReasoning)
+                ? { reasoning_text: tracker.lastReasoning } : {}),
+            ...(newerTools ? { tool_calls: tools } : {}),
         },
-        existing,
-        (latest) => {
-            const latestData = latest?.data as Record<string, unknown> | null;
-            return latest?.pending === true && !latest.deleted &&
-                latestData?.background_job_id === tracker.jobId &&
-                typeof latestData.superseded_by !== 'string' &&
-                (!tracker.generationId || latestData.generation_id === tracker.generationId);
-        }
-    );
+    };
+    const current = (latest: StoredMessage | undefined) => {
+        const next = latest?.data;
+        return latest?.pending === true && !latest.deleted && !!next &&
+            next.background_job_id === tracker.jobId && typeof next.superseded_by !== 'string' &&
+            next.generation_state !== 'superseded' &&
+            (!tracker.generationId || next.generation_id === tracker.generationId) &&
+            !(typeof next.background_job_attempt === 'number' && next.background_job_attempt > (tracker.lastAttempt ?? 0)) &&
+            next.content === data.content && next.reasoning_text === data.reasoning_text &&
+            JSON.stringify(next.tool_calls) === JSON.stringify(data.tool_calls);
+    };
+    if (tracker.canonicalHistory) {
+        await projectCanonicalBackgroundMessage(db, tracker.messageId, patch, { current });
+    } else {
+        await updateMessageRecord(db, tracker.messageId, patch, existing, latest => current(latest as StoredMessage | undefined));
+    }
 }
 
 export async function persistBackgroundJobUpdate(
@@ -290,7 +321,8 @@ export async function persistBackgroundJobUpdate(
     content: string,
     replaceContent = false,
     reasoning?: string,
-    replaceReasoning = false
+    replaceReasoning = false,
+    { previousAttempt }: { previousAttempt?: number } = { previousAttempt: tracker.lastAttempt }
 ): Promise<{
     persisted: boolean;
     /** The target row no longer exists (deleted/superseded). */
@@ -313,12 +345,12 @@ export async function persistBackgroundJobUpdate(
     const usageFingerprint = usage ? JSON.stringify(usage) : undefined;
     const usageChanged = usageFingerprint !== undefined &&
         usageFingerprint !== tracker.lastPersistedUsageFingerprint;
-    const resetUsage = isBackgroundUsageReset(status, tracker.lastAttempt) ||
+    const resetUsage = isBackgroundUsageReset(status, previousAttempt) ||
         tracker.usageResetPending === true;
     const statusChanged = status.status !== tracker.status;
     const attemptChanged =
         typeof status.attempt === 'number' &&
-        status.attempt !== tracker.lastAttempt;
+        status.attempt !== previousAttempt;
     const contentChanged =
         replaceContent || content.length > tracker.lastPersistedLength;
     const reasoningChanged =
@@ -327,29 +359,18 @@ export async function persistBackgroundJobUpdate(
             reasoning.length > (tracker.lastPersistedReasoningLength));
     // Live child activity is a viewer snapshot, not a durable outcome. Keeping
     // it in the local row would resurrect stale waiting/saving labels on reload.
-    const persistedToolCalls = Array.isArray(status.tool_calls)
-        ? status.tool_calls.map((toolCall) => {
-              const { delegation, ...rest } = toolCall;
-              return { ...rest,
-                  ...(delegation?.version === 1 ? { delegation } : {}),
-                  status: toolCall.status === 'skipped' ? ('error' as const) : toolCall.status };
-          })
-        : undefined;
-    const toolStateFingerprint = JSON.stringify(persistedToolCalls ?? []);
-    const workflowFingerprint = JSON.stringify(status.workflow_state ?? null);
-    const toolStateChanged =
-        toolStateFingerprint !== (tracker.lastToolStateFingerprint ?? '[]');
-    const workflowChanged =
-        workflowFingerprint !== (tracker.lastWorkflowFingerprint ?? 'null');
+    const persistedToolCalls = durableTools(status.tool_calls);
+    const toolStateChanged = !sameSnapshot(persistedToolCalls ?? [], tracker.persistedTools ?? []);
+    const workflowChanged = !sameSnapshot(status.workflow_state ?? null, tracker.persistedWorkflow ?? null);
     const shouldPersistContent =
         contentChanged &&
         (replaceContent ||
-            now - tracker.lastPersistAt > BACKGROUND_JOB_PERSIST_INTERVAL_MS ||
+            now - tracker.lastPersistAt >= BACKGROUND_JOB_PERSIST_INTERVAL_MS ||
             status.status !== 'streaming');
     const shouldPersistReasoning =
         reasoningChanged &&
         (replaceReasoning ||
-            now - tracker.lastPersistAt > BACKGROUND_JOB_PERSIST_INTERVAL_MS ||
+            now - tracker.lastPersistAt >= BACKGROUND_JOB_PERSIST_INTERVAL_MS ||
             status.status !== 'streaming');
 
     if (
@@ -362,7 +383,9 @@ export async function persistBackgroundJobUpdate(
         !usageChanged &&
         !resetUsage
     ) {
-        if (tracker.canonicalHistory) {
+        if (tracker.canonicalHistory && (tracker.lastProjectionCheckAt === undefined ||
+            now - tracker.lastProjectionCheckAt >= BACKGROUND_JOB_PERSIST_INTERVAL_MS)) {
+            tracker.lastProjectionCheckAt = now;
             const db = tracker.originDb ?? getDb();
             if (!await ownsInstalledHistory(db)) return rejectedProjection('superseded');
             const existing = await db.messages.get(tracker.messageId) as StoredMessage | undefined;
@@ -502,19 +525,18 @@ export async function persistBackgroundJobUpdate(
 
     tracker.status = status.status;
     tracker.lastPersistAt = now;
+    tracker.lastProjectionCheckAt = now;
     tracker.lastPersistedLength = content.length;
     if (reasoning !== undefined) {
         tracker.lastPersistedReasoningLength = reasoning.length;
     }
-    tracker.lastToolStateFingerprint = toolStateFingerprint;
+    if (toolStateChanged) tracker.persistedTools = structuredClone(persistedToolCalls);
     if (persistedResult.usage || persistedResult.usageCleared) {
         tracker.lastPersistedUsageFingerprint = persistedResult.usage
             ? JSON.stringify(persistedResult.usage) : undefined;
     }
     tracker.usageResetPending = false;
-    tracker.lastWorkflowFingerprint = JSON.stringify(
-        persistedResult.workflowState ?? null
-    );
+    if (workflowChanged) tracker.persistedWorkflow = structuredClone(persistedResult.workflowState);
     if (persistedResult.workflowVersion >= tracker.lastWorkflowVersion) {
         tracker.lastWorkflowVersion = persistedResult.workflowVersion;
     }

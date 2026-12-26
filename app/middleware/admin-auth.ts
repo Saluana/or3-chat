@@ -15,6 +15,7 @@ import {
 } from '#app';
 
 type AdminSessionKind = 'super_admin' | 'workspace_admin';
+type AdminSession = { authenticated: boolean; kind: AdminSessionKind };
 
 type FetchLikeError = {
     statusCode?: number;
@@ -46,14 +47,28 @@ function resolveAdminLanding(kind: AdminSessionKind): string {
 }
 
 export default defineNuxtRouteMiddleware(async (to) => {
+    // Consume the SSR proof once. A missing route, changed identity or
+    // subsequent navigation always requires a fresh credentialed request.
+    const route = typeof to.fullPath === 'string' ? to.fullPath.split('#')[0] : undefined;
+    const proof = route
+        ? useNuxtData<{ route: string; session: AdminSession; kind: AdminSessionKind }>('admin:auth:validated-route').data
+        : undefined;
+    const validated = proof?.value;
+    if (proof) proof.value = undefined;
     // Skip for login page
     if (to.path === '/admin/login' || to.path.startsWith('/admin/login/')) {
         return;
     }
 
     try {
-        const requestFetch = useRequestFetch();
-        const data = await requestFetch<{ authenticated: boolean; kind: AdminSessionKind }>('/api/admin/auth/session', {
+        const session = useNuxtData<AdminSession>('admin:auth:session').data;
+        const cached = session.value;
+        const app = import.meta.client && validated ? useNuxtApp() : null;
+        const hydration = app?.isHydrating && app.payload.serverRendered &&
+            validated && validated.route === route && cached?.authenticated === true &&
+            validated.session === cached && validated.kind === cached.kind &&
+            ['super_admin', 'workspace_admin'].includes(cached.kind);
+        const data = hydration ? cached : await useRequestFetch()<AdminSession>('/api/admin/auth/session', {
             credentials: 'include',
             cache: 'no-store',
             retry: 0,
@@ -62,9 +77,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
                 Accept: 'application/json',
             },
         });
-        useNuxtData<{ authenticated: boolean; kind: AdminSessionKind }>(
-            'admin:auth:session'
-        ).data.value = data;
+        session.value = data;
+        if (import.meta.server && proof && route && data.authenticated) {
+            proof.value = { route, session: data, kind: data.kind };
+        }
 
         if (data.authenticated && data.kind === 'super_admin') {
             return;

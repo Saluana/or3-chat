@@ -20,6 +20,7 @@ vi.mock('vue-router', () => ({
 }));
 
 const UPopoverStub = defineComponent({
+    props: { open: Boolean },
     setup(_props, { slots }) {
         return () =>
             h('div', [slots.default?.(), slots.content ? slots.content() : null]);
@@ -46,6 +47,24 @@ describe('NotificationBell', () => {
         unreadCountRef.value = 0;
     });
 
+    it('keeps the panel mounted during the popover leave transition and preserves the themed trigger', async () => {
+        const wrapper = mount(NotificationBell, {
+            props: { openOnMount: true, buttonClass: 'workspace-chrome-action', buttonProps: { square: true }, compact: true },
+            global: { stubs: {
+                UPopover: UPopoverStub, UTooltip: UTooltipStub, UButton: UButtonStub, UIcon: UIconStub,
+                LazyNotificationsNotificationPanel: { template: '<section />' },
+            } },
+        });
+        expect(wrapper.get('button[aria-label="Notifications"]').classes()).toContain('workspace-chrome-action');
+        const popover = wrapper.getComponent(UPopoverStub);
+        expect(popover.props('open')).toBe(true);
+        const panel = popover.get('section').element;
+        popover.vm.$emit('update:open', false);
+        await wrapper.vm.$nextTick();
+        expect(popover.props('open')).toBe(false);
+        expect(popover.get('section').element).toBe(panel);
+    });
+
     it('shows tooltip with no unread count', () => {
         const wrapper = mount(NotificationBell, {
             global: {
@@ -54,7 +73,7 @@ describe('NotificationBell', () => {
                     UTooltip: UTooltipStub,
                     UButton: UButtonStub,
                     UIcon: UIconStub,
-                    NotificationsNotificationPanel: true,
+                    LazyNotificationsNotificationPanel: true,
                 },
             },
         });
@@ -73,7 +92,7 @@ describe('NotificationBell', () => {
                     UTooltip: UTooltipStub,
                     UButton: UButtonStub,
                     UIcon: UIconStub,
-                    NotificationsNotificationPanel: true,
+                    LazyNotificationsNotificationPanel: true,
                 },
             },
         });
@@ -92,7 +111,7 @@ describe('NotificationBell', () => {
                     UTooltip: UTooltipStub,
                     UButton: UButtonStub,
                     UIcon: UIconStub,
-                    NotificationsNotificationPanel: true,
+                    LazyNotificationsNotificationPanel: true,
                 },
             },
         });

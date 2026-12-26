@@ -9,7 +9,7 @@ import { connectorApproval, connectorApprovalSchema } from '~~/shared/chat/cloud
 import { showConnectorApproval, activeConnectorReview, type ConnectorReviewContext } from '../action-review';
 import { expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import { useConnectors } from '~/composables/connectors/useConnectors';
+import { useConnectors, readWidgetConnector, widgetReads } from '~/composables/connectors/useConnectors';
 import { evictWorkspaceDb, getActiveWorkspaceId, setActiveWorkspaceDb } from '~/db/client';
 import { startCloudConnectors } from '../cloud-client';
 
@@ -95,6 +95,42 @@ it('delivers a confirmed MCP job outcome after Stop without mounting a chat card
         setActiveWorkspaceDb(previousWorkspace);
         evictWorkspaceDb(workspace.id);
         await Dexie.delete(db.name);
+        vi.unstubAllGlobals();
+    }
+});
+
+it('reuses the signed-in Dashboard member for widgets and excludes writes and unconfirmed reads', async () => {
+    const previous = getActiveWorkspaceId();
+    const workspace = { id: crypto.randomUUID(), name: 'Home' };
+    const id = crypto.randomUUID(), grant = crypto.randomUUID(), revision = crypto.randomUUID();
+    const action = { name: 'list_notes', label: 'Notes', description: 'List notes', parameters: { type: 'object', properties: {} },
+        toolName: 'or3_connector_' + crypto.randomUUID(), readOnly: true };
+    const actions = [action, { ...action, name: 'write', readOnly: false }, { ...action, name: 'unknown', readOnly: undefined },
+        { ...action, name: 'explicit', alwaysAsk: true }, { ...action, name: 'off' }, { ...action, name: 'manual' }];
+    const sent = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+        if (url === '/api/workspaces/home-connector') {
+            sent(JSON.parse(String(init.body)), new Headers(init.headers).get('x-or3-connector-approval'));
+            return Response.json({ values: { ':title': ['A'] } });
+        }
+        return Response.json({ connectors: [{ id, grant, revision, name: 'Notes', status: 'ready', actions,
+            selectedActions: actions.map(a => a.name).filter(name => name !== 'off'), actionModes: { manual: 'ask' } }] });
+    }));
+    setActiveWorkspaceDb(workspace.id);
+    const stop = startCloudConnectors(ref({ authenticated: true, user: { id: 'owner' }, workspace }));
+    try {
+        await vi.waitFor(() => expect(widgetReads().map(a => a.action.name)).toEqual(['list_notes']));
+        const target = widgetReads()[0]!;
+        const connector = { id, tool: action.name, args: {}, bindings: [{ path: 'title' }] };
+        const context = { userId: 'owner', workspaceId: workspace.id, blockId: crypto.randomUUID(), assetId: crypto.randomUUID(), preview: false };
+        const signal = new AbortController().signal;
+        await expect(readWidgetConnector(target, connector, context, signal)).resolves.toEqual({ ':title': ['A'] });
+        expect(sent).toHaveBeenCalledWith(expect.objectContaining({ grant, revision, connector, toolName: action.toolName }), 'widget');
+        await expect(readWidgetConnector(target, connector, { ...context, userId: 'other' }, signal)).rejects.toThrow();
+        expect(sent).toHaveBeenCalledTimes(1);
+    } finally {
+        stop();
+        setActiveWorkspaceDb(previous);
         vi.unstubAllGlobals();
     }
 });

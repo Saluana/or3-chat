@@ -43,7 +43,7 @@ interface ContentPart {
 interface ImagePart { url?: string; image_url?: ImageUrlObject }
 interface ToolCallDelta {
     index?: number;
-    id?: string;
+    id?: string | null;
     function?: { name?: string; arguments?: string };
 }
 interface ReasoningDetail { type?: string; text?: string; summary?: string }
@@ -133,6 +133,9 @@ export async function* parseOpenRouterSSE(
     const emittedImages = new Set<string>();
     const textStreamedByChoice = new Map<number, boolean>();
     const toolCallMap = new Map<string, AccumulatedToolCall>();
+    const callKeysById = new Map<string, string>();
+    const nextImplicitIndex = new Map<number, number>();
+    const latestCallKey = new Map<number, string>();
     let buffer = '';
     let bufferBytes = 0;
     let trailingCR = false;
@@ -267,8 +270,21 @@ export async function* parseOpenRouterSSE(
 
             if (Array.isArray(delta.tool_calls)) {
                 for (const toolCallDelta of delta.tool_calls) {
-                    const index = toolCallDelta.index ?? 0;
-                    const mapKey = `idx_${choiceIndex}_${index}`;
+                    const id = toolCallDelta.id;
+                    const idKey = id ? `${choiceIndex}:${id}` : undefined;
+                    // Without an index, a known ID or the latest call identifies the continuation.
+                    let mapKey = toolCallDelta.index != null ? undefined
+                        : idKey ? callKeysById.get(idKey) : latestCallKey.get(choiceIndex);
+                    if (!mapKey) {
+                        let index = toolCallDelta.index ?? 0;
+                        if (toolCallDelta.index == null && idKey) {
+                            index = nextImplicitIndex.get(choiceIndex) ?? 0;
+                            while (toolCallMap.has(`idx_${choiceIndex}_${index}`)) index++;
+                            nextImplicitIndex.set(choiceIndex, index + 1);
+                        }
+                        mapKey = `idx_${choiceIndex}_${index}`;
+                    }
+                    latestCallKey.set(choiceIndex, mapKey);
                     let accumulated = toolCallMap.get(mapKey);
                     if (!accumulated) {
                         accumulated = {
@@ -283,11 +299,11 @@ export async function* parseOpenRouterSSE(
                         };
                         toolCallMap.set(mapKey, accumulated);
                     }
-                    if (toolCallDelta.id !== undefined) {
-                        if (typeof toolCallDelta.id !== 'string' || !toolCallDelta.id.trim()
-                            || (accumulated.id && accumulated.id !== toolCallDelta.id))
+                    if (id !== undefined && !(accumulated.id && (id === null || id === ''))) {
+                        if (typeof id !== 'string' || !id.trim() || (accumulated.id && accumulated.id !== id))
                             throw new OpenRouterProtocolError('Invalid or conflicting streamed tool call ID');
-                        accumulated.id = toolCallDelta.id;
+                        accumulated.id = id;
+                        if (idKey) callKeysById.set(idKey, mapKey);
                     }
                     const fn = toolCallDelta.function;
                     if (fn?.name) {

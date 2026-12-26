@@ -6,7 +6,7 @@
     ]"
     aria-label="Activity detail"
   >
-    <div v-if="loading && !detail" class="mx-auto max-w-4xl space-y-4">
+    <div v-if="loading && !detail" class="or3-loading-delay mx-auto max-w-4xl space-y-4">
       <USkeleton class="h-24 w-full" />
       <USkeleton v-for="index in 4" :key="index" class="h-20 w-full" />
     </div>

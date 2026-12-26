@@ -90,6 +90,9 @@ export function useDocumentInsights(
         return result;
     }
 
+    // Adjacent scroll frames generally cross zero or one heading. Read the
+    // nearest live boundaries so edits, media and zoom never stale a pixel map.
+    let cursor = -1;
     function updateActiveHeading() {
         frame = 0;
         if (followScroll) {
@@ -99,12 +102,9 @@ export function useDocumentInsights(
         const current = editor.value;
         if (!current) return;
         const selectionPosition = current.state.selection.from;
-        let nextActiveId: string | undefined;
-        for (const item of outline.value) {
-            if (item.position > selectionPosition) break;
-            nextActiveId = item.id;
-        }
-        activeOutlineId.value = nextActiveId;
+        while (cursor >= 0 && outline.value[cursor]!.position > selectionPosition) cursor--;
+        while (cursor + 1 < outline.value.length && outline.value[cursor + 1]!.position <= selectionPosition) cursor++;
+        activeOutlineId.value = outline.value[cursor]?.id;
     }
 
     // While reading, follow the heading at the top of the viewport rather than
@@ -119,14 +119,18 @@ export function useDocumentInsights(
         // line; count every heading already on screen.
         const atEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - 2;
         const line = atEnd ? bounds.bottom : bounds.top + element.clientTop + READING_LINE_PX;
-        let nextActiveId: string | undefined;
-        for (const item of outline.value) {
-            const heading = current.view.nodeDOM(item.position);
-            if (!(heading instanceof HTMLElement)) continue;
-            if (heading.getBoundingClientRect().top > line) break;
-            nextActiveId = item.id;
+        const top = (index: number) => {
+            const heading = current.view.nodeDOM(outline.value[index]!.position);
+            return heading instanceof HTMLElement ? heading.getBoundingClientRect().top : undefined;
+        };
+        while (cursor >= 0 && (top(cursor) ?? Infinity) > line) cursor--;
+        for (let index = cursor + 1; index < outline.value.length; index++) {
+            const y = top(index);
+            if (y === undefined) continue;
+            if (y > line) break;
+            cursor = index;
         }
-        activeOutlineId.value = nextActiveId;
+        activeOutlineId.value = outline.value[cursor]?.id;
     }
 
     function onViewportScroll() {
@@ -142,6 +146,7 @@ export function useDocumentInsights(
         if (!current) return;
         const doc = current.state.doc;
         const result = analyze(doc);
+        cursor = -1;
         outline.value = result.headings.map(heading => {
             const position = heading.position - 1; // The document itself has no opening token.
             return { ...heading, position, id: `heading-${position}` };
@@ -185,7 +190,22 @@ export function useDocumentInsights(
         scrollFrame = 0;
     }
 
-    if (viewport) useEventListener(viewport, 'scroll', onViewportScroll, { passive: true });
+    if (viewport) {
+        const invalidate = () => {
+            cursor = -1;
+            if (followScroll) onViewportScroll();
+        };
+        useEventListener(viewport, 'scroll', onViewportScroll, { passive: true });
+        useEventListener(viewport, 'load', invalidate, { capture: true });
+        watch([() => toValue(viewport), editor, () => toValue(enabled)], ([element, current, active], _, cleanup) => {
+            invalidate();
+            if (!element || !active || typeof ResizeObserver === 'undefined') return;
+            const observer = new ResizeObserver(invalidate);
+            observer.observe(element);
+            if (current && !current.isDestroyed && current.view.dom instanceof Element) observer.observe(current.view.dom);
+            cleanup(() => observer.disconnect());
+        }, { immediate: true, flush: 'post' });
+    }
 
     const stop = watch([editor, () => toValue(enabled)], ([nextEditor, active]) => {
         detach();

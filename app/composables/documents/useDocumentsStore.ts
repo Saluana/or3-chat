@@ -1,4 +1,12 @@
-import { reactive } from 'vue';
+import {
+    acknowledgeDocumentDraft,
+    documentDraftKey,
+    documentDraftKeys,
+    documentRecoveryScope,
+    readDocumentDraft,
+    writeDocumentDraft,
+} from '~/utils/documents/document-recovery';
+import { getCurrentWatcher, reactive, toRaw } from 'vue';
 import { useDebounceFn } from '@vueuse/core';
 import {
     createDocumentInDb,
@@ -6,6 +14,7 @@ import {
     getDocumentInDb,
     type Document,
 } from '~/db/documents';
+import { changeRefCount } from '~/db/files';
 import { reportError } from '~/utils/errors';
 import { getDb, type Or3DB } from '~/db/client';
 import { captureProjectOperation } from '~/utils/projects/operation';
@@ -13,6 +22,7 @@ import { captureProjectOperation } from '~/utils/projects/operation';
 import type { TipTapDocument } from '~/types/database';
 
 interface EditorConflictDraft {
+    provisionalRefs?: Record<string, number>;
     title: string;
     content: TipTapDocument;
     baselineTitle: string;
@@ -20,6 +30,7 @@ interface EditorConflictDraft {
 }
 
 interface DocState {
+    scope: string;
     record: Document | null;
     status: 'idle' | 'saving' | 'saved' | 'error' | 'loading' | 'unavailable';
     lastError?: unknown;
@@ -29,6 +40,7 @@ interface DocState {
     pendingContentGeneration?: number;
     editorConflicts?: Map<string, EditorConflictDraft>;
     editorOwners?: number;
+    provisional?: Map<string, number>;
     nextGeneration: number;
     readGeneration?: number;
     flushPromise?: Promise<void>; // Track active flush operation
@@ -37,10 +49,10 @@ interface DocState {
 
 // A copied/imported document can have the same id in multiple workspaces.
 // Cache and pending saves follow the actual originating DB, just like CRUD.
-const documentScopes = new WeakMap<Or3DB, Map<string, DocState>>();
+const documentScopes = new WeakMap<Or3DB, { key: string; documents: Map<string, DocState> }>();
 const pendingSaves = new Set<DocState>();
 // Keep only unsaved edits alive when the workspace DB's LRU handle is closed.
-// DB names identify the same local workspace across handle replacement.
+// The account and DB name identify a workspace across handle replacement.
 const retainedDocuments = new Map<string, Map<string, DocState>>();
 const saveDatabases = new WeakMap<DocState, Or3DB>();
 const saveListeners = new Set<(db: Or3DB, id: string) => void>();
@@ -51,42 +63,194 @@ export function subscribeDocumentSaves(listener: (db: Or3DB, id: string) => void
     return () => { saveListeners.delete(listener); };
 }
 
-function retainDocument(db: Or3DB, id: string, st: DocState) {
-    let pending = retainedDocuments.get(db.name);
-    if (!pending) {
-        pending = new Map();
-        retainedDocuments.set(db.name, pending);
-    }
-    pending.set(id, st);
+function guardDrafts(event: BeforeUnloadEvent) {
+    event.preventDefault();
+    event.returnValue = '';
 }
 
-function forgetRetainedDocument(db: Or3DB, id: string, st: DocState) {
-    if (st.editorConflicts?.size) return;
-    const pending = retainedDocuments.get(db.name);
-    if (pending?.get(id) !== st) return;
-    pending.delete(id);
-    if (!pending.size) retainedDocuments.delete(db.name);
+interface RecoveredDraft {
+    key: string;
+    snapshot: string;
+    pending: boolean;
+    intake?: Map<string, number>;
+    owners: string[];
+}
+const recoveredDrafts = new WeakMap<DocState, RecoveredDraft[]>();
+
+const tabWriterId = typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID()
+    : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const ownsDraft = (stored: unknown) => (stored as { writer?: unknown } | undefined)?.writer === tabWriterId;
+
+// Plugins can supply arbitrary attributes. Keep Vue's normal ref unwrapping
+// and getter receivers for anything outside a plain JSON tree.
+function isDraftData(value: unknown, depth = 0): boolean {
+    if (!value || typeof value !== 'object') return typeof value !== 'function';
+    if (depth > 100 || '__v_isRef' in value || 'toJSON' in value) return false;
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) return false;
+    if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+            const item = Object.getOwnPropertyDescriptor(value, i);
+            if (!item || !('value' in item) || !isDraftData(item.value, depth + 1)) return false;
+        }
+        return true;
+    }
+    for (const key in value) {
+        if (key === 'hasOwnProperty' || key.startsWith('__v_')) return false;
+        const field = Object.getOwnPropertyDescriptor(value, key);
+        if (!field || !('value' in field) || !isDraftData(field.value, depth + 1)) return false;
+    }
+    return true;
+}
+
+function draftData<T>(value: T): T {
+    if (getCurrentWatcher()) return value;
+    try {
+        if (value && typeof value === 'object' && '__v_raw' in value) return value;
+        const raw = toRaw(value);
+        if (isDraftData(raw)) return raw;
+    } catch { /* Leave unusual proxies to the journal's serialization guard. */ }
+    return value;
+}
+
+function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
+    const staged = st.pendingTitle !== undefined || st.pendingContent !== undefined;
+    let pending = retainedDocuments.get(st.scope);
+    const key = documentDraftKey(st.scope, id, tabWriterId);
+    const recovered = recoveredDrafts.get(st) ?? [];
+    const peerOwners = new Set<string>();
+    for (const source of recovered) {
+        // Keep a peer's journal separate. Only acknowledge an unchanged
+        // snapshot, and only when its own staged fields have been resolved.
+        const owners = source.owners.filter(owner => st.editorConflicts?.has(owner));
+        for (const owner of owners) peerOwners.add(owner);
+        // A local edit supersedes fields in memory only. Keep the original until
+        // the staged generation is committed or explicitly discarded.
+        const keepPending = source.pending && staged;
+        if ((!source.pending || keepPending) && owners.length === source.owners.length) continue;
+        const stored = readDocumentDraft(source.key) as { writer?: string } | undefined;
+        if (!stored || JSON.stringify(stored) !== source.snapshot) continue;
+        const remaining = keepPending || owners.length ? {
+            ...(keepPending ? stored : { writer: stored.writer }),
+            conflicts: owners.map(owner => [owner, st.editorConflicts!.get(owner)]),
+        } : undefined;
+        if (acknowledgeDocumentDraft(source.key, source.snapshot, remaining)) {
+            source.snapshot = JSON.stringify(remaining);
+            source.pending = keepPending;
+            source.owners = owners;
+        }
+    }
+    if (!staged && !st.editorConflicts?.size) {
+        if (pending?.get(id) !== st) return;
+        pending.delete(id);
+        if (!pending.size) retainedDocuments.delete(st.scope);
+        if (!retainedDocuments.size && typeof window !== 'undefined') window.removeEventListener('beforeunload', guardDrafts);
+        writeDocumentDraft(key, undefined, ownsDraft);
+        return;
+    }
+    if (!pending) {
+        if (!retainedDocuments.size && typeof window !== 'undefined') window.addEventListener('beforeunload', guardDrafts);
+        pending = new Map();
+        retainedDocuments.set(st.scope, pending);
+    }
+    pending.set(id, st);
+    const conflicts = Array.from(st.editorConflicts ?? []).filter(([owner]) => !peerOwners.has(owner));
+    if (!staged && !conflicts.length) {
+        writeDocumentDraft(key, undefined, ownsDraft);
+        return;
+    }
+    if (acknowledgingSave && !ownsDraft(readDocumentDraft(key))) return;
+    writeDocumentDraft(key, {
+        writer: tabWriterId,
+        baseline: staged ? draftData(st.record) : undefined,
+        title: st.pendingTitle, content: draftData(st.pendingContent),
+        provisionalRefs: st.provisional && Object.fromEntries(st.provisional),
+        conflicts,
+    }, ownsDraft);
+}
+
+function readIntake(refs?: Record<string, number>) {
+    const counts = new Map(Object.entries(refs ?? {}).filter(([hash, count]) =>
+        hash && Number.isSafeInteger(count) && count > 0));
+    return counts.size ? counts : undefined;
+}
+
+function hasDocumentType(value: unknown): boolean {
+    return typeof value === 'object' && value !== null && 'type' in value && value.type === 'doc';
+}
+
+function restoreDraft(id: string, st: DocState) {
+    const recovered: RecoveredDraft[] = [];
+    for (const key of documentDraftKeys(st.scope, id)) {
+        const draft = readDocumentDraft(key) as {
+            provisionalRefs?: Record<string, number>;
+            baseline?: Document; title?: string; content?: TipTapDocument | null;
+            conflicts?: [string, EditorConflictDraft | null][];
+        } | undefined;
+        if (!Array.isArray(draft?.conflicts)) continue;
+        const source: RecoveredDraft = { key, snapshot: JSON.stringify(draft), pending: false, owners: [] };
+        const retain = (owner: string, conflict: EditorConflictDraft) => {
+            while (st.editorConflicts?.has(owner)) owner += ':peer';
+            (st.editorConflicts ??= new Map()).set(owner, conflict);
+            source.owners.push(owner);
+        };
+        for (const entry of draft.conflicts) {
+            if (!Array.isArray(entry)) continue;
+            const [owner, conflict] = entry;
+            if (typeof owner === 'string' && typeof conflict?.title === 'string'
+                && typeof conflict.baselineTitle === 'string' && hasDocumentType(conflict.content)
+                && hasDocumentType(conflict.baselineContent)) retain(owner, conflict);
+        }
+        const base = draft.baseline;
+        if (base?.id === id && typeof base.title === 'string' && (base.content === null || hasDocumentType(base.content))
+            && (typeof draft.title === 'string' || draft.content === null || draft.content?.type === 'doc')) {
+            if (st.record) {
+                const baselineContent = base.content ?? { type: 'doc', content: [] };
+                retain(key, { provisionalRefs: draft.provisionalRefs, title: typeof draft.title === 'string' ? draft.title : base.title,
+                    content: draft.content === null ? { type: 'doc', content: [] }
+                        : draft.content?.type === 'doc' ? draft.content : baselineContent,
+                    baselineTitle: base.title, baselineContent });
+            } else {
+                // Retry against the original baseline, never a newer synced row.
+                source.pending = true;
+                source.intake = readIntake(draft.provisionalRefs);
+                st.record = base;
+                if (typeof draft.title === 'string') st.pendingTitle = draft.title;
+                if (draft.content === null || draft.content?.type === 'doc') st.pendingContent = draft.content;
+                st.status = 'error';
+            }
+        }
+        recovered.push(source);
+    }
+    recoveredDrafts.set(st, recovered);
+    syncDraft(id, st, true);
 }
 
 function getDocumentsMap(db = getDb()): Map<string, DocState> {
+    const key = documentRecoveryScope(db.name);
     let scope = documentScopes.get(db);
-    if (!scope) {
-        scope = reactive(new Map<string, DocState>(retainedDocuments.get(db.name)));
+    if (scope?.key !== key) {
+        const documents = reactive(new Map<string, DocState>(retainedDocuments.get(key)));
+        scope = { key, documents };
         documentScopes.set(db, scope);
-        for (const st of scope.values()) saveDatabases.set(st, db);
+        for (const st of documents.values()) saveDatabases.set(st, db);
     }
-    return scope;
+    return scope.documents;
 }
 
 function ensure(id: string, db = getDb()): DocState {
     const documentsMap = getDocumentsMap(db);
     let st = documentsMap.get(id);
     if (!st) {
-        st = reactive({ record: null, status: 'loading', nextGeneration: 0 }) as DocState;
+        st = reactive({ scope: documentRecoveryScope(db.name), record: null, status: 'loading', nextGeneration: 0 }) as DocState;
+        restoreDraft(id, st);
         const state = st;
         st.debouncedSave = useDebounceFn(() => {
             pendingSaves.delete(state);
-            return flushInDb(saveDatabases.get(state) ?? db, id);
+            const origin = saveDatabases.get(state) ?? db;
+            if (state.scope === documentRecoveryScope(origin.name)) return flushInDb(origin, id);
+            return Promise.resolve();
         }, 750, { maxWait: 5_000 });
         documentsMap.set(id, st);
         saveDatabases.set(st, db);
@@ -124,6 +288,48 @@ export async function flush(id: string, db = getDb()) {
     return flushInDb(db, id);
 }
 
+/** Called synchronously after capturing the editor transaction that inserted the image. */
+export function registerDocumentIntake(id: string, hash: string, db: Or3DB): boolean {
+    const st = getDocumentsMap(db).get(id);
+    if (!st || st.pendingContent === undefined) return false;
+    const counts = st.provisional ??= new Map();
+    counts.set(hash, (counts.get(hash) ?? 0) + 1);
+    syncDraft(id, st);
+    return true;
+}
+
+// Keep counts journaled while the write is pending. Only consume the captured
+// generation on success, leaving any intake registered during the write intact.
+function captureIntake(st: DocState, includeRecovered = true) {
+    const local = new Map(st.provisional);
+    const counts = new Map(local);
+    const sources = includeRecovered ? (recoveredDrafts.get(st) ?? []).filter(source =>
+        source.pending && source.intake && JSON.stringify(readDocumentDraft(source.key)) === source.snapshot) : [];
+    for (const source of sources) {
+        for (const [hash, count] of source.intake!) counts.set(hash, (counts.get(hash) ?? 0) + count);
+    }
+    return {
+        counts: counts.size ? counts : undefined,
+        consume() {
+            for (const source of sources) source.intake = undefined;
+            for (const [hash, count] of local) {
+                const remaining = (st.provisional?.get(hash) ?? 0) - count;
+                if (remaining > 0) st.provisional!.set(hash, remaining);
+                else st.provisional?.delete(hash);
+            }
+            if (!st.provisional?.size) st.provisional = undefined;
+        },
+    };
+}
+
+async function releaseIntake(db: Or3DB, counts?: Map<string, number>) {
+    if (!counts) return;
+    for (const [hash, count] of counts) {
+        try { await changeRefCount(hash, -count, db); }
+        catch (error) { reportError(error, { message: 'Could not release document image intake.' }); }
+    }
+}
+
 async function flushInDb(db: Or3DB, id: string) {
     const st = getDocumentsMap(db).get(id);
     if (!st || !st.record) return;
@@ -147,6 +353,8 @@ async function flushInDb(db: Or3DB, id: string) {
     }
     pendingSaves.delete(st);
 
+    const captured = captureIntake(st);
+    const intake = captured.counts;
     const capturedTitleGeneration = st.pendingTitleGeneration;
     const capturedContentGeneration = st.pendingContentGeneration;
     let saveSucceeded = false;
@@ -160,7 +368,9 @@ async function flushInDb(db: Or3DB, id: string) {
         try {
             const expected = { title: st.record!.title,
                 content: st.record!.content ? JSON.parse(JSON.stringify(st.record!.content)) as TipTapDocument : null };
-            const updated = await updateDocumentInDb(db, id, patch, expected);
+            const updated = intake
+                ? await updateDocumentInDb(db, id, patch, expected, intake)
+                : await updateDocumentInDb(db, id, patch, expected);
             if (updated) {
                 st.record = updated;
                 st.status = 'saved';
@@ -174,6 +384,7 @@ async function flushInDb(db: Or3DB, id: string) {
             st.lastError = e;
             reportError(e, { message: 'Document could not be saved locally.', tags: { domain: 'documents' } });
         } finally {
+            if (saveSucceeded) captured.consume();
             // Clear only the exact generations that were persisted. New edits
             // made during the write remain staged for the next flush.
             if (
@@ -191,10 +402,10 @@ async function flushInDb(db: Or3DB, id: string) {
                 st.pendingContentGeneration = undefined;
             }
             st.flushPromise = undefined;
-            if (st.pendingTitle === undefined && st.pendingContent === undefined) {
-                forgetRetainedDocument(db, id, st);
-            }
             if (saveSucceeded) {
+                // The edit was journaled before saving. A failed write changes
+                // no draft fields and must not republish stale text on failure.
+                syncDraft(id, st, true);
                 for (const listener of saveListeners) {
                     try { listener(db, id); } catch { /* Notification must not affect persistence. */ }
                 }
@@ -287,7 +498,11 @@ export async function saveDocumentRecoveryCopy(
     }
     st.debouncedSave?.cancel();
     pendingSaves.delete(st);
-    const copy = await createDocumentInDb(db, { title: `${draft.title || 'Untitled'} (recovered copy)`, content: draft.content });
+    const captured = conflict ? undefined : captureIntake(st);
+    const intake = conflict ? readIntake(conflict.provisionalRefs) : captured?.counts;
+    const copy = await createDocumentInDb(db, { title: `${draft.title || 'Untitled'} (recovered copy)`, content: draft.content }, undefined, intake);
+    captured?.consume();
+    if (conflict) delete conflict.provisionalRefs;
     const latest = await getDocumentInDb(db, id);
     if (!options.isCurrent() || st.nextGeneration !== generation || st.record !== record || st.flushPromise
         || (options.conflictOwner && st.editorConflicts?.get(options.conflictOwner) !== conflict)) {
@@ -308,7 +523,7 @@ export async function saveDocumentRecoveryCopy(
         st.record = latest;
         st.status = 'idle';
         st.lastError = undefined;
-        forgetRetainedDocument(db, id, st);
+        syncDraft(id, st);
     }
     return copy;
 }
@@ -324,7 +539,7 @@ export function acceptCommittedDocument(record: Document, db: Or3DB): void {
     st.record = record;
     st.status = 'saved';
     st.lastError = undefined;
-    forgetRetainedDocument(db, record.id, st);
+    syncDraft(record.id, st);
 }
 
 /**
@@ -387,7 +602,7 @@ export function setDocumentTitle(id: string, title: string, db = getDb()) {
     if (st.record) {
         st.pendingTitle = title;
         st.pendingTitleGeneration = ++st.nextGeneration;
-        retainDocument(db, id, st);
+        syncDraft(id, st);
         scheduleSave(id, db);
     }
 }
@@ -415,22 +630,39 @@ export function setDocumentContent(id: string, content: TipTapDocument | null, d
     if (st.record) {
         st.pendingContent = content;
         st.pendingContentGeneration = ++st.nextGeneration;
-        retainDocument(db, id, st);
+        syncDraft(id, st);
         scheduleSave(id, db);
     }
+}
+
+export function discardDocumentDraft(id: string, owner: string | undefined, db: Or3DB) {
+    const st = ensure(id, db);
+    if (owner) return setDocumentEditorConflict(id, owner, undefined, db);
+    if (st.flushPromise) return;
+    const captured = captureIntake(st);
+    captured.consume();
+    void releaseIntake(db, captured.counts);
+    st.debouncedSave?.cancel();
+    pendingSaves.delete(st);
+    st.pendingTitle = undefined;
+    st.pendingContent = undefined;
+    st.pendingTitleGeneration = st.pendingContentGeneration = undefined;
+    st.nextGeneration++;
+    syncDraft(id, st);
 }
 
 /** Retain a competing pane's draft without replacing the shared pending save. */
 export function setDocumentEditorConflict(id: string, key: string, draft: EditorConflictDraft | undefined, db = getDb()): void {
     const st = ensure(id, db);
+    const previous = st.editorConflicts?.get(key);
     if (draft) {
+        if (previous?.provisionalRefs) draft.provisionalRefs = previous.provisionalRefs;
         (st.editorConflicts ??= new Map()).set(key, draft);
-        retainDocument(db, id, st);
-    } else {
-        st.editorConflicts?.delete(key);
-        if (!st.flushPromise && st.pendingTitle === undefined && st.pendingContent === undefined) {
-            forgetRetainedDocument(db, id, st);
-        }
+        syncDraft(id, st);
+    } else if (st.editorConflicts?.delete(key)) {
+        if (previous?.provisionalRefs && !Array.from(st.editorConflicts.values()).includes(previous))
+            void releaseIntake(db, readIntake(previous.provisionalRefs));
+        syncDraft(id, st);
     }
 }
 
@@ -568,6 +800,13 @@ export async function releaseDocument(
             await flushInDb(db, id);
         } catch { /* Silently ignore flush errors during release */ }
     }
+    if (!shouldFlush && !st.flushPromise && st.provisional) {
+        // The retained draft can still be retried later as a fresh ownership delta.
+        const captured = captureIntake(st, false);
+        captured.consume();
+        syncDraft(id, st);
+        await releaseIntake(db, captured.counts);
+    }
     // Release is cache eviction, not a user-authorized discard. A failed save
     // or an edit staged while release awaited storage must remain retryable.
     if (documentsMap.get(id) !== st || st.editorOwners || st.flushPromise || st.pendingTitle !== undefined || st.pendingContent !== undefined || st.editorConflicts?.size) {
@@ -587,7 +826,7 @@ export async function releaseDocument(
     st.pendingContent = undefined;
     st.pendingTitleGeneration = undefined;
     st.pendingContentGeneration = undefined;
-    forgetRetainedDocument(db, id, st);
+    syncDraft(id, st);
     if (deleteEntry) {
         documentsMap.delete(id);
     }
@@ -614,6 +853,7 @@ if (import.meta.hot) {
                 st.debouncedSave.cancel();
             }
         }
+        if (typeof window !== 'undefined') window.removeEventListener('beforeunload', guardDrafts);
         pendingSaves.clear();
     });
 }

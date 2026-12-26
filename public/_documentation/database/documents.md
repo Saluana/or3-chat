@@ -29,7 +29,8 @@ The original stored content is preserved, with **Download original document** an
 **Try again** controls. A failed IndexedDB read remains a retryable error.
 
 When a save conflicts, **Save local copy and reload** first saves the local draft
-as a separate document in Files, then reloads the original. It preserves the
+as a separate document in Files, then reloads the original with the other tab
+or pane’s saved edits. Use **Open recovered copy** to review your local edits. It preserves the
 committed version and other panes' pending drafts. If the copy cannot be saved or
 the draft changes during recovery, the original pending draft remains retained.
 
@@ -38,9 +39,18 @@ sync payload ceiling shows a size warning; its content is never truncated. Use
 **Download Markdown** or split the document into smaller documents before syncing.
 Markdown downloads include embedded local image bytes, alt text, width and alignment; a
 missing image fails the export visibly instead of producing an incomplete copy.
+Tables keep their column alignment, line breaks and literal `|` characters; tables
+with merged cells export as HTML.
+
+Documents store web, email and relative links. Other addresses, such as `tel:` and
+`ftp:`, stay as plain text when pasted. A document saved with one by an older
+version opens with that text unlinked.
 
 While Document AI works, its status appears above the input. The document gently
 pulses unless reduced motion is enabled. Use **Stop AI** to cancel.
+
+Review suggestions before leaving. Refreshing discards unreviewed suggestions
+and keeps the saved document unchanged. The browser may ask for confirmation.
 
 AI proposals retain the version and workspace/account identity of their frozen
 snapshot. Newer edits require regeneration. Partial approvals apply in proposal
@@ -51,6 +61,8 @@ Removed/added review panes render the frozen native rich-text nodes, retaining
 headings, paragraph spacing, lists and inline marks. Long changes collapse
 visually and expand without flattening or truncating their formatting.
 Autocomplete retires timed-out requests so later typing can request suggestions.
+Press **Tab** to accept a suggestion or **Escape** to dismiss it; typing along
+with it keeps the rest visible.
 Document AI preferences are scoped to the originating workspace database.
 Preference updates merge into the latest durable row and reject concurrent
 changes during the write instead of overwriting another tab's preferences.
@@ -132,6 +144,16 @@ Document storage built on the shared `posts` table (`postType: 'doc'`) with TipT
 -   Write hook extensions to auto-tag docs or enforce title casing.
 
 ## Live editor content and autosave
+
+If a save fails, keep the editor open and retry. An unresolved conflict or
+pending edit can block a workspace switch or a return to the documents list.
+The browser also tries to keep a local recovery copy for that document and
+account. If storage is full or unavailable, keep the page open and copy
+your edits somewhere safe before leaving.
+
+Document AI saves instruction text locally. After reopening a submitted
+request, check the current selection and reattach any files before sending
+again. Restoring the text never starts a new request.
 
 Selecting an outline heading moves the caret there and aligns the heading near
 the top of that document pane, with space below the toolbar. Compact layouts
@@ -233,6 +255,11 @@ debounces; late results cannot reappear after reconnecting. New online typing
 can request suggestions again, without replaying offline edits automatically.
 
 Document image node views capture their database, workspace generation and account when mounted. A delayed blob read cannot create or replace a preview after node removal, workspace/account changes, or a newer image request. Owned preview URLs are revoked on teardown or scope invalidation; read failures show the existing unavailable-image placeholder.
+
+When an image is selected, adding another image or a table places it directly
+after the selected image. This also applies when a document opens with its
+first image selected. If you choose several images together, the editor keeps
+them in the order you chose them.
 
 Selecting an image shows its own toolbar; the text-formatting popup appears only
 for a nonempty text selection. Image controls include alt text, a labeled Resize

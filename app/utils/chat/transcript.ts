@@ -66,6 +66,7 @@ export interface CanonicalToolCall {
     fingerprint?: string;
     status: ToolCallInfo['status'];
     outcome?: ToolCallInfo['outcome'];
+    startedAt?: number;
     executionReceipt?: ToolCallInfo['executionReceipt'];
     result?: string;
     error?: string;
@@ -205,6 +206,7 @@ export function messageToCanonicalTranscript(
             fingerprint: call.fingerprint,
             status: call.status,
             outcome: call.outcome,
+            startedAt: call.startedAt,
             executionReceipt: call.executionReceipt,
             result: call.result,
             error: call.error,
@@ -327,6 +329,25 @@ export function reconcileTranscriptToolState(
     });
 }
 
+/** Shared by the pane seed and the provider transcript. */
+export function projectToolCall(call: CanonicalToolCall) {
+    return {
+        id: call.callId,
+        name: call.name,
+        outcome: call.outcome,
+        ...(call.startedAt === undefined ? {} : { startedAt: call.startedAt }),
+        executionReceipt: call.executionReceipt,
+        args: call.arguments,
+        status: call.status,
+        result: call.result,
+        error: call.error,
+        fingerprint: call.fingerprint,
+        ...(call.textOffset === undefined ? {} : { text_offset: call.textOffset }),
+        ...(call.toolRound === undefined ? {} : { tool_round: call.toolRound }),
+        ...(call.toolRoundPosition === undefined ? {} : { tool_round_position: call.toolRoundPosition }),
+    };
+}
+
 export function projectTranscriptForOpenRouter(
     input: CanonicalTranscriptRecord[]
 ): ChatMessage[] {
@@ -350,6 +371,7 @@ export function projectTranscriptForOpenRouter(
               }))
             : undefined;
         const message: ChatMessage = {
+            thread_id: record.threadId,
             id: record.id,
             ...(record.answerVersions ? { answerVersions: record.answerVersions } : {}),
             role: record.role,
@@ -382,20 +404,7 @@ export function projectTranscriptForOpenRouter(
                 turn_id: record.turnId,
                 parent_turn_id: record.parentTurnId,
                 parent_assistant_id: record.parentAssistantId,
-                tool_calls: record.toolCalls.map((call) => ({
-                    id: call.callId,
-                    name: call.name,
-                    outcome: call.outcome,
-                    executionReceipt: call.executionReceipt,
-                    args: call.arguments,
-                    status: call.status,
-                    result: call.result,
-                    error: call.error,
-                    fingerprint: call.fingerprint,
-                    ...(call.textOffset === undefined ? {} : { text_offset: call.textOffset }),
-                    ...(call.toolRound === undefined ? {} : { tool_round: call.toolRound }),
-                    ...(call.toolRoundPosition === undefined ? {} : { tool_round_position: call.toolRoundPosition }),
-                })),
+                tool_calls: record.toolCalls.map(projectToolCall),
             },
         };
         // Older/background projections keep completed results on the assistant
@@ -404,7 +413,7 @@ export function projectTranscriptForOpenRouter(
         // rows or duplicate a result already present in the durable transcript.
         const embeddedResults: ChatMessage[] = record.kind === 'assistant'
             ? record.toolCalls.filter((call) => !durableResultByCall.has(toolResultKey(record.threadId, record.id, call.callId)))
-                .map((call) => ({ id: `${record.id}:tool-result:${call.callId}`, role: 'tool',
+                .map((call) => ({ id: `${record.id}:tool-result:${call.callId}`, role: 'tool', thread_id: record.threadId,
                     // This is provider context only, never a successful save or
                     // permission to replay an operation with an unknown outcome.
                     content: call.outcome !== 'unresolved' && call.executionReceipt?.state !== 'running'
@@ -428,6 +437,9 @@ export function projectTranscriptForUi(
 
 /** UI-only navigation hints; callers retain their established presentation projection. */
 export function associateUiToolResultMessages(messages: UiChatMessage[], input: readonly (CanonicalTranscriptRecord | ChatMessage)[]): UiChatMessage[] {
+    // Plain chat rows have neither canonical source IDs nor separate tool
+    // results to attach. Avoid normalizing and cloning every message again.
+    if (!input.some(row => 'kind' in row || row.role === 'tool')) return messages;
     // Durable navigation identities only: never fabricate storage records for
     // a provider projection or normalize its historical text a second time.
     const identities = input.flatMap<{
@@ -437,7 +449,7 @@ export function associateUiToolResultMessages(messages: UiChatMessage[], input: 
         if ('kind' in row) return [row];
         if (!row.id) return [];
         const data = asObject(row.data);
-        return [{ id: row.id, role: row.role, threadId: undefined,
+        return [{ id: row.id, role: row.role, threadId: row.thread_id,
             parentAssistantId: readParentAssistantId(data, row.role === 'tool'),
             callId: row.tool_call_id ?? (typeof data.tool_call_id === 'string' ? data.tool_call_id : undefined),
             toolCalls: normalizeStreamingMessage({ data: { tool_calls: data.tool_calls } }).toolCalls.map(call => ({ callId: call.id })) }];

@@ -36,13 +36,99 @@ export function removeSavedRoutingHint(messages: OpenRouterMessage[], hint: stri
     return messages.map(message => message === latest ? { ...message, content } : message);
 }
 
+type Decision = ReturnType<typeof toolDecisionResult.parse>;
+type DecisionOptions = {
+    preference: CapturedContextPreference; workspaceId?: string; apiKey: string | null; signal: AbortSignal;
+};
+
+function planDecision(tools: ToolDefinition[], request: string, recent: ReturnType<typeof recentlyCalledRoutingActions>) {
+    const actions = rankRoutingActions(tools.map(describe), request, recent).slice(0, 100);
+    const input = toolDecisionInput.safeParse({
+        request,
+        // History can contain project context and unredacted pasted text.
+        recentRequests: [],
+        actions: actions.map(action => `${action.category} — ${action.label}: ${routingDescription(action.description)}`.slice(0, 320)),
+    });
+    if (input.success) return { actions, state: input.data };
+}
+type DecisionPlan = NonNullable<ReturnType<typeof planDecision>>;
+
+async function requestDecision(plan: DecisionPlan, options: DecisionOptions, assertCurrent: () => void) {
+    const { preference, workspaceId, signal } = options;
+    const config = useRuntimeConfig().public as { ssrAuthEnabled?: boolean; openRouter?: { baseUrl?: string } };
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(TOOL_DECIDER_TIMEOUT_MS)]);
+    let attempted = false;
+    try {
+        const openAi = isOpenAiModel(preference.fastModel);
+        if (config.ssrAuthEnabled || openAi) {
+            const session = config.ssrAuthEnabled ? getCachedSessionContext() : null;
+            const account = session?.authenticated && session.user?.id && workspaceId && session.workspace?.id === workspaceId
+                ? { 'x-or3-account': JSON.stringify([session.provider, session.user.id, workspaceId]) } : undefined;
+            const headers = config.ssrAuthEnabled ? account : await openAiKeyHeaders(preference.fastModel);
+            assertCurrent();
+            if (!headers || !Object.keys(headers).length) return;
+            attempted = true;
+            const response = await fetch('/api/openrouter/route-tools', {
+                method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: deadline,
+                headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, ...headers },
+                body: JSON.stringify({ state: plan.state, decisionModel: preference.decisionModel,
+                    ...(!config.ssrAuthEnabled ? { model: preference.fastModel } : {}) }),
+            });
+            return { decision: response.ok ? toolDecisionResult.safeParse((await response.json()).decision).data : undefined };
+        }
+        if (options.apiKey) {
+            assertCurrent();
+            attempted = true;
+            const result = await decideToolActions(plan.state, { apiKey: options.apiKey, fastModel: preference.fastModel,
+                decisionModel: preference.decisionModel, baseUrl: config.openRouter?.baseUrl, signal: deadline });
+            return { decision: toolDecisionResult.safeParse(result).data };
+        }
+    } catch {
+        // Discovery remains available if the decision model is unavailable.
+        if (attempted) return { decision: undefined };
+    }
+}
+
+export function startToolDecision(options: DecisionOptions & {
+    messages: OpenRouterMessage[]; tools: ToolDefinition[]; request: string; ownsPreparation: () => boolean;
+}) {
+    const candidates = options.tools.filter(tool => isRoutableTool(tool.function.name));
+    // Connector descriptions require verification against the accepted thread.
+    if (!candidates.length || candidates.some(isConnector)) return;
+    const plan = planDecision(candidates, options.request, recentlyCalledRoutingActions(options.messages));
+    if (!plan) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([options.signal, controller.signal]);
+    const key = JSON.stringify(plan);
+    return {
+        matches: (current: DecisionPlan, apiKey: string | null) =>
+            !signal.aborted && options.apiKey === apiKey && key === JSON.stringify(current),
+        abort: () => controller.abort(),
+        result: requestDecision(plan, { ...options, signal }, () => {
+            if (signal.aborted || !options.ownsPreparation()) throw new DOMException('Cancelled', 'AbortError');
+        }).catch(() => undefined),
+    };
+}
+export type PendingToolDecision = ReturnType<typeof startToolDecision>;
+
+export interface RoutingSnapshot {
+    initialPreferences: Awaited<ReturnType<typeof readChatToolPreferences>>;
+    preferencesCurrent: () => boolean;
+    priorUserMessages?: Message[];
+    priorMessagesCurrent: (user: string, assistant: string) => boolean;
+}
+
 export async function prepareToolRouting(options: {
+    initialPreferences?: RoutingSnapshot['initialPreferences'];
+    preferencesCurrent?: () => boolean;
+    priorUserMessages?: Message[];
     db: Or3DB; threadId: string; user: Message; workspaceId?: string;
     messages: OpenRouterMessage[]; tools: ToolDefinition[]; apiKey: string | null; signal: AbortSignal;
     preference: CapturedContextPreference; registry: ReturnType<typeof useToolRegistry>; background: boolean;
+    pendingDecision?: PendingToolDecision;
     discoveryOnly?: boolean; decisionRequest?: string; admit: (messages: OpenRouterMessage[], directTools?: ToolDefinition[]) => Promise<unknown>;
 }) {
-    const { db, threadId, user, workspaceId, messages, registry, signal, preference } = options;
+    const { db, threadId, user, workspaceId, messages, registry, signal } = options;
     const generation = getWorkspaceGeneration();
     const assertCurrent = () => {
         signal.throwIfAborted();
@@ -55,7 +141,11 @@ export async function prepareToolRouting(options: {
         const verifyOffers = config.ssrAuthEnabled === true && current.some(isConnector);
         const offers = verifyOffers ? await import('~/utils/connectors/cloud-client')
             .then(({ readCloudConnectorOffers }) => readCloudConnectorOffers(threadId, signal)).catch(() => undefined) : undefined;
-        const prefs = await readChatToolPreferences(db, threadId);
+        return validate(current, await readChatToolPreferences(db, threadId), offers);
+    }
+    function validate(current: ToolDefinition[], prefs: RoutingSnapshot['initialPreferences'],
+        offers?: Awaited<ReturnType<typeof import('~/utils/connectors/cloud-client').readCloudConnectorOffers>>) {
+        const verifyOffers = config.ssrAuthEnabled === true && current.some(isConnector);
         assertCurrent();
         const allowed = new Map(registry.getEnabledDefinitions({ workspaceId: workspaceId ?? null, threadId }, prefs)
             .map(tool => [tool.function.name, tool]));
@@ -71,8 +161,16 @@ export async function prepareToolRouting(options: {
         });
     }
 
-    const previous = await db.messages.where('thread_id').equals(threadId)
-        .filter(row => row.role === 'user' && !row.deleted && row.id !== user.id && row.index <= user.index).toArray();
+    // Only reuse the admission snapshot for initial routing. Actual tool calls
+    // and discovery always reauthorize against live preferences and grants.
+    function fromSnapshot(current: ToolDefinition[]) {
+        if (options.initialPreferences && options.preferencesCurrent?.() && !current.some(isConnector))
+            return validate(current, options.initialPreferences);
+    }
+    const prior = (row: Message) => row.thread_id === threadId && row.role === 'user' && !row.deleted
+        && row.id !== user.id && row.index <= user.index;
+    const previous = options.priorUserMessages?.filter(prior)
+        ?? await db.messages.where('thread_id').equals(threadId).filter(prior).toArray();
     assertCurrent();
     const known = new Set(previous.flatMap(row => readToolRouting(row.data)?.known ?? []));
     // Background discovery is saved in the canonical tool transcript and can
@@ -100,7 +198,7 @@ export async function prepareToolRouting(options: {
     let providerMessages = messages;
     let directTools: ToolDefinition[] = [];
     if (latest && !options.discoveryOnly && (!saved || saved.hint)) {
-        const ready = await available();
+        const ready = fromSnapshot(candidates) ?? await available();
         const smallConnectorCatalog = options.background ? [] : directRoutingConnectorTools(ready);
         if (smallConnectorCatalog.length) {
             try {
@@ -113,46 +211,26 @@ export async function prepareToolRouting(options: {
         }
         const actionsByName = new Map(ready.map(tool => [tool.function.name, tool]));
         const direct = new Set(directTools.map(tool => tool.function.name));
-        const forDecision = !saved && options.decisionRequest
-            ? rankRoutingActions(ready.filter(tool => !direct.has(tool.function.name)).map(describe), options.decisionRequest, recent).slice(0, 100)
-            : [];
-        const input = toolDecisionInput.safeParse({
-            request: options.decisionRequest,
-            // Stored user-role history does not distinguish redacted composer
-            // text from project context, pasted blocks, or other additions.
-            recentRequests: [],
-            actions: forDecision.map(action => `${action.category} — ${action.label}: ${routingDescription(action.description)}`.slice(0, 320)),
-        });
-        let decision: ReturnType<typeof toolDecisionResult.parse> | undefined;
+        const plan = !saved && options.decisionRequest
+            ? planDecision(ready.filter(tool => !direct.has(tool.function.name)), options.decisionRequest, recent)
+            : undefined;
+        const forDecision = plan?.actions ?? [];
+        let decision: Decision | undefined;
         let stillReady = ready;
-        if (!saved && input.success) {
-            const deadline = AbortSignal.any([signal, AbortSignal.timeout(TOOL_DECIDER_TIMEOUT_MS)]);
-            try {
-                const openAi = isOpenAiModel(preference.fastModel);
-                if (config.ssrAuthEnabled || openAi) {
-                    const session = config.ssrAuthEnabled ? getCachedSessionContext() : null;
-                    const account = session?.authenticated && session.user?.id && workspaceId && session.workspace?.id === workspaceId
-                        ? { 'x-or3-account': JSON.stringify([session.provider, session.user.id, workspaceId]) } : undefined;
-                    const headers = config.ssrAuthEnabled ? account : await openAiKeyHeaders(preference.fastModel);
-                    assertCurrent();
-                    if (headers && Object.keys(headers).length) {
-                        const response = await fetch('/api/openrouter/route-tools', {
-                            method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: deadline,
-                            headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, ...headers },
-                            body: JSON.stringify({ state: input.data, decisionModel: preference.decisionModel,
-                                ...(!config.ssrAuthEnabled ? { model: preference.fastModel } : {}) }),
-                        });
-                        if (response.ok) decision = toolDecisionResult.safeParse((await response.json()).decision).data;
-                    }
-                } else if (options.apiKey) {
-                    const result = await decideToolActions(input.data, { apiKey: options.apiKey, fastModel: preference.fastModel,
-                        decisionModel: preference.decisionModel, baseUrl: config.openRouter?.baseUrl, signal: deadline });
-                    decision = toolDecisionResult.safeParse(result).data;
-                }
-            } catch { /* Discovery remains available when the decision model is unavailable. */ }
-            stillReady = await available(ready);
-            directTools = directTools.filter(tool => stillReady.includes(tool));
-        }
+        if (plan) {
+            const pending = options.pendingDecision;
+            const reuse = pending?.matches(plan, options.apiKey) ? pending : undefined;
+            if (!reuse) pending?.abort();
+            const result = await (reuse?.result ?? requestDecision(plan, options, assertCurrent));
+            assertCurrent();
+            decision = result?.decision;
+            if (result) {
+                // Recheck mutable grants after an actual model request, even
+                // if it failed or returned an invalid selection.
+                stillReady = fromSnapshot(ready) ?? await available(ready);
+                directTools = directTools.filter(tool => stillReady.includes(tool));
+            }
+        } else options.pendingDecision?.abort();
         const visible = messages.flatMap(message => message.role === 'tool' ? textParts(message.content)
             : message.role === 'user' ? textParts(message.content).filter(text => text.startsWith(TOOL_ROUTING_PREFIX)) : []);
         const selected = saved ? stillReady.filter(tool => saved.known.includes(tool.function.name) && !direct.has(tool.function.name))
@@ -236,7 +314,7 @@ export async function prepareToolRouting(options: {
         return result(discoveryResult);
     }
 
-    const ready = options.background ? await available() : [];
+    const ready = options.background ? fromSnapshot(candidates) ?? await available() : [];
     const admission: ToolRoutingAdmission | undefined = options.background ? {
         known: ready.filter(tool => known.has(tool.function.name)).slice(0, 384).map(tool => tool.function.name),
         categories: Object.fromEntries(ready.map(tool => [tool.function.name, category(tool)])),

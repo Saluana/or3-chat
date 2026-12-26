@@ -24,6 +24,7 @@ import { normalizeError, presentError, parseRetryAfter } from '~~/shared/errors'
  */
 import type { ObjectStorageProvider, PresignedUrlResult } from '../types';
 import { FILE_KIND_CAPABILITY } from '~~/shared/files/file-capability';
+import { STORAGE_PROVIDER_IDS } from '~~/shared/cloud/provider-ids';
 import { withStorageDeadline } from '../storage-request';
 
 /**
@@ -45,14 +46,23 @@ async function requestJson<T>(
     body: Record<string, unknown>,
     baseUrl: string,
     signal?: AbortSignal,
+    expectedUserId?: string,
 ): Promise<T> {
+    // A custom gateway can be cross-origin. Never disclose the application
+    // identity header outside our own control plane, including redirects.
+    const endpoint = `${baseUrl}${path}`;
+    const origin = typeof location === 'undefined' ? undefined : location.origin;
+    const sameOrigin = !baseUrl || (origin && new URL(endpoint, origin).origin === origin);
+    const bound = expectedUserId && sameOrigin;
     return withStorageDeadline(async requestSignal => {
-        const res = await fetch(`${baseUrl}${path}`, {
+        const res = await fetch(endpoint, {
             method: 'POST',
             credentials: 'include',
+            ...(bound && { redirect: 'error' }),
             headers: {
                 'Content-Type': 'application/json',
                 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
+                ...(bound && { 'x-or3-account-id': expectedUserId }),
             },
             body: JSON.stringify(body),
             signal: requestSignal,
@@ -98,6 +108,8 @@ export function createGatewayStorageProvider(
         supports: {
             presignedUpload: true,
             presignedDownload: true,
+            replayUploadCommit: id === STORAGE_PROVIDER_IDS.fs ||
+                id === STORAGE_PROVIDER_IDS.s3 || id === STORAGE_PROVIDER_IDS.convex,
         },
 
         async getPresignedUploadUrl(input): Promise<PresignedUrlResult> {
@@ -108,23 +120,26 @@ export function createGatewayStorageProvider(
                 method?: string;
                 storageId?: string;
                 intentId?: string;
+                reused?: true;
             }>('/api/storage/presign-upload', {
                 workspace_id: input.workspaceId,
                 hash: input.hash,
                 mime_type: input.mimeType,
                 size_bytes: input.sizeBytes,
+                expected_storage_id: input.expectedStorageId,
                 expires_in_ms: input.expiresInMs,
                 disposition: input.disposition,
                 file_kind_capability: FILE_KIND_CAPABILITY,
-            }, baseUrl, input.signal);
+            }, baseUrl, input.signal, input.expectedUserId);
 
             return {
                 url: result.url,
-                expiresAt: result.expiresAt,
+                expiresAt: result.reused ? 0 : result.expiresAt,
                 headers: result.headers,
                 method: result.method,
                 storageId: result.storageId,
                 intentId: result.intentId,
+                ...(result.reused === true ? { reused: true } : {}),
             };
         },
 
@@ -145,7 +160,7 @@ export function createGatewayStorageProvider(
                 expires_in_ms: input.expiresInMs,
                 disposition: input.disposition,
                 file_kind_capability: FILE_KIND_CAPABILITY,
-            }, baseUrl, input.signal);
+            }, baseUrl, input.signal, input.expectedUserId);
 
             return {
                 url: result.url,
@@ -172,7 +187,7 @@ export function createGatewayStorageProvider(
                 height: input.meta.height,
                 page_count: input.meta.pageCount,
                 file_kind_capability: FILE_KIND_CAPABILITY,
-            }, baseUrl, input.signal);
+            }, baseUrl, input.signal, input.expectedUserId);
         },
 
         async deleteObject(input): Promise<void> {
@@ -180,7 +195,7 @@ export function createGatewayStorageProvider(
                 workspace_id: input.workspaceId,
                 hash: input.hash,
                 storage_id: input.storageId,
-            }, baseUrl, input.signal);
+            }, baseUrl, input.signal, input.expectedUserId);
         },
     };
 }

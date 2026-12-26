@@ -4,6 +4,7 @@ import { useRuntimeConfig } from '#imports';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import {
     evaluatePluginGate,
+    isPluginPauseReason,
     mergePluginGatePolicy,
     type PluginGateDecision,
     type PluginGatePolicy,
@@ -185,7 +186,11 @@ export function getPluginGateDecision(
         return local;
     }
 
-    return combineGateDecisions(local, state.decisions[pluginId]);
+    // Shop refusals reach surfaces through the runtime manifest, which removes a locked
+    // plugin or keeps an open one paused. Hiding it here would drop the typed text.
+    const server = state.decisions[pluginId];
+    if (!server.allowed && server.reasons.length && server.reasons.every(isPluginPauseReason)) return local;
+    return combineGateDecisions(local, server);
 }
 
 export function isPluginGateDecisionPending(pluginId?: string): boolean {

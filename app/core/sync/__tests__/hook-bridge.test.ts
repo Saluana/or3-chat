@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HookBridge } from '../hook-bridge';
 
+const session = vi.hoisted(() => vi.fn((): unknown => null));
+vi.mock('~/composables/auth/useLocalWorkspaceSession', () => ({ getLocalWorkspaceSession: session }));
+
 const hookState = vi.hoisted(() => ({
     doAction: vi.fn(async () => undefined),
     applyFiltersSync: vi.fn((_: string, blocklist: string[]) => blocklist),
@@ -126,6 +129,19 @@ describe('HookBridge', () => {
         expect(op.payload).toMatchObject({ clock: op.stamp.clock, op_id: op.stamp.opId });
     });
 
+    it('captures the local workspace owner without guessing after a workspace switch', () => {
+        const { db } = makeDbWithHookableTable(['kv', 'pending_ops', 'tombstones']);
+        db.name = 'or3-db-workspace';
+        const { tx, pendingOps } = makeTx(['kv', 'pending_ops', 'tombstones']);
+        const bridge = new HookBridge(db as any);
+        for (const id of ['workspace', 'different']) {
+            session.mockReturnValueOnce({ authenticated: true, user: { id: 'local-owner' }, workspace: { id } });
+            (bridge as any).captureWrite(tx, 'kv', 'put', 'k', { id: 'k', name: 'k', clock: 1 });
+        }
+        expect(pendingOps[0]).toMatchObject({ accountId: 'local-owner' });
+        expect(pendingOps[1]).not.toHaveProperty('accountId');
+    });
+
     it('suppresses capture for marked sync transactions (including wrappers)', () => {
         const { db } = makeDbWithHookableTable(['messages', 'pending_ops', 'tombstones']);
         const bridge = new HookBridge(db as any);
@@ -157,8 +173,10 @@ describe('HookBridge', () => {
         const updating = firstHook(hookFns, 'messages:updating');
         expect(updating).toBeTypeOf('function');
 
+        session.mockReturnValueOnce({ authenticated: true, user: { id: 'author' } });
         updating?.(
-            { 'meta.nested.value': 42 },
+            { 'meta.nested.value': 42, '__proto__.polluted': true, 'meta.constructor.name': 'bad',
+                'meta.prototype.value': 1, 'meta.__proto__.polluted': true },
             'm1',
             {
                 id: 'm1',
@@ -169,13 +187,15 @@ describe('HookBridge', () => {
                 created_at: 1,
                 updated_at: 1,
                 clock: 1,
-                meta: {},
+                meta: { nested: null },
             },
             tx
         );
 
         const payload = (pendingOps[0] as any).payload;
-        expect(payload.meta.nested.value).toBe(42);
+        expect(pendingOps[0]).toMatchObject({ accountId: 'author' });
+        expect(payload.meta).toEqual({ nested: { value: 42 } });
+        expect(Object.prototype).not.toHaveProperty('polluted');
     });
 
     it('skips capture for empty primary keys', () => {

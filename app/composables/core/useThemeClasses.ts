@@ -1,26 +1,4 @@
-/**
- * `useThemeClasses`
- *
- * Purpose:
- * Ensures theme selector classes are applied to lazy-loaded components.
- *
- * Behavior:
- * Loads the active theme on mount and applies its selector classes.
- *
- * Constraints:
- * - Requires the theme plugin to be available in Nuxt app context
- * - Runs on the client after mount
- *
- * Non-Goals:
- * - Does not change the active theme
- *
- * @example
- * ```vue
- * <script setup>
- * useThemeClasses();
- * </script>
- * ```
- */
+/** @deprecated Added DOM nodes are themed automatically. Remove calls to this compatibility shim. */
 export function useThemeClasses() {
     if (import.meta.dev) {
         console.warn(

@@ -1,3 +1,4 @@
+export type BillingInterval = 'year' | 'month';
 export type BillingState = 'trial' | 'active' | 'grant' | 'expired' | 'payment_required' | 'review' | 'paused';
 export type AccessSource = 'paid' | 'renewal_grace' | 'trial' | 'support_trial' | 'grant' | 'none';
 export type AccessBlock = 'review_required' | 'account_paused' | 'entitlement_expired' | 'cloud_not_started';
@@ -30,7 +31,7 @@ export interface BillingStatus {
     storageUsedBytes?: number;
     storageLimitBytes: number;
     paidStorageLimitBytes: number;
-    offer?: { amountCents: number; currency: string; interval: string; trialDays: number; paidStorageGb: number };
+    offer?: { id?: string; monthlyAmountCents?: number; amountCents: number; currency: string; interval: string; trialDays: number; paidStorageGb: number };
 }
 
 export interface FreeConnectorPolicy {

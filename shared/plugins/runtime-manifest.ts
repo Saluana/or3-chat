@@ -15,6 +15,8 @@ export interface LegacyPluginRuntimeManifestEntry {
 
 interface PluginRuntimeManifestEntryBase extends LegacyPluginRuntimeManifestEntry {
     lifecycleCoverage: PluginLifecycleCoverage;
+    /** Set when access comes from the person's plan or trial: the time it ends. */
+    planEndsAt?: number;
 }
 
 export type PluginRuntimeManifestBlockCode =

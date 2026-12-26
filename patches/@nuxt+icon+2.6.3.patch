@@ -22,3 +22,59 @@ diff --git a/node_modules/@nuxt/icon/dist/shared/icon.sP0tVXUq.mjs b/node_module
    const bundleSizeKb = Buffer.byteLength(valuesCompat, "utf-8") / 1024;
    if (sizeLimitKb > 0) {
      if (bundleSizeKb > sizeLimitKb) {
+diff --git a/node_modules/@nuxt/icon/dist/runtime/components/css-selectors.js b/node_modules/@nuxt/icon/dist/runtime/components/css-selectors.js
+--- a/node_modules/@nuxt/icon/dist/runtime/components/css-selectors.js
++++ b/node_modules/@nuxt/icon/dist/runtime/components/css-selectors.js
+@@ -13,51 +13,13 @@
+       selectors.add(match[1] || match[2]);
+   }
+ }
+-function scanStyleSheets(doc, selectors) {
+-  const filter = (selector) => {
+-    selector = selector.replace(/^:where\((.*)\)$/, "$1").trim();
+-    if (selector.startsWith(".")) {
+-      return selector;
+-    }
+-  };
+-  const scanCssRules = (rules) => {
+-    if (!rules?.length)
+-      return;
+-    for (const rule of rules) {
+-      if (rule?.cssRules) {
+-        scanCssRules(rule.cssRules);
+-      }
+-      const selectorRaw = rule?.selectorText;
+-      if (typeof selectorRaw === "string") {
+-        const selector = filter(selectorRaw);
+-        if (selector)
+-          selectors.add(selector);
+-      }
+-    }
+-  };
+-  for (const styleSheet of doc.styleSheets) {
+-    try {
+-      const rules = styleSheet.cssRules || styleSheet.rules;
+-      scanCssRules(rules);
+-    } catch {
+-    }
+-  }
+-}
+ export function createIconSelectors(prefix, doc = globalThis.document) {
+   const known = /* @__PURE__ */ new Set();
+-  let all;
+   if (doc)
+     scanStyleElements(doc, prefix, known);
+   return {
+     has(selector) {
+-      if (known.has(selector))
+-        return true;
+-      if (!all) {
+-        all = /* @__PURE__ */ new Set();
+-        if (doc)
+-          scanStyleSheets(doc, all);
+-      }
+-      return all.has(selector);
++      return known.has(selector);
+     },
+     add(selector) {
+       known.add(selector);

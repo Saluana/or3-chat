@@ -18,16 +18,21 @@ import AppModal from '~/components/ui/AppModal.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PortablePaneFrame from './PortablePaneFrame.vue';
 import PortableUiTree from './PortableUiTree.vue';
-import { openPortablePane } from '~/composables/plugins/portable-pane';
+import { closeSidebarIfMobile } from '~/utils/sidebarLayoutApi';
+import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
+import { openPortablePane, portablePaneId } from '~/composables/plugins/portable-pane';
 import { $fetch, navigateTo, useRoute, useToast } from '#imports';
 import {
     bindPortableFileRequests,
     ensurePortableClientActivation,
     getPortableClientSource,
     getPortableClientDraft,
+    getPortableClientPause,
+    finishPausedPortableClient,
     invokePortableUiEvent,
     schedulePortableClientRecovery,
     usePortableActivations,
+    readFieldReplacement,
 } from '~/composables/plugins/portable-client-runtime';
 import {
     usePortableHostActions,
@@ -45,6 +50,8 @@ import {
 } from '~/utils/plugins/portable-host-actions';
 import type { PortableUiNode } from '~~/shared/plugins/isolation/ui-primitives';
 import type { PortableUiEvent } from '~~/shared/plugins/isolation/ui-primitives';
+import type { PluginRuntimeManifestEntry } from '~~/shared/plugins/runtime-manifest';
+import { requestWorkspacePluginReconcile } from '~/composables/plugins/workspace-plugin-coordinator';
 
 import { PORTABLE_FILE_COUNT, PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
 import { PORTABLE_FILE_METHODS, type PortableFileOperation } from '@or3/plugin-sdk';
@@ -112,6 +119,8 @@ const selectedDocumentId = computed(() => {
  * field store (and the user's typing) survives a containment expiry or a
  * restart. New renders replace it.
  */
+const activationPending = ref(!activation.value);
+let activationRevision = 0;
 const nodes = ref<readonly PortableUiNode[]>([]);
 const surfaceNodes = computed(() => {
     const view = activation.value?.view;
@@ -126,18 +135,23 @@ watch(
     },
     async (next, previous) => {
         if (next === previous) return;
+        const revision = ++activationRevision;
+        activationPending.value = !!next;
         nodes.value = [];
         pendingConfirm.value = null;
         if (next) {
             try {
                 await ensurePortableClientActivation(props.pluginId);
-                nodes.value = surfaceNodes.value;
+                if (revision === activationRevision) nodes.value = surfaceNodes.value;
             } catch (error) {
+                if (revision !== activationRevision) return;
                 toast.add({
                     title: 'The plugin could not start',
                     description: error instanceof Error ? error.message : 'The sandbox did not start',
                     color: 'error',
                 });
+            } finally {
+                if (revision === activationRevision) activationPending.value = false;
             }
         }
     },
@@ -183,16 +197,56 @@ const stoppedMessage = computed(() => {
     return activation.value?.blockMessage ?? `${pluginName.value} stopped unexpectedly. Your typed values are still here.`;
 });
 const blockedMessage = computed(() => {
-    if (['activation-unavailable', 'activation-invalid-response'].includes(activation.value?.blockCode ?? '')) {
-        return `Couldn't reconnect to ${pluginName.value}. Please try again.`;
+    switch (activation.value?.blockCode) {
+        case 'activation-session-required':
+            return 'We couldn’t verify your sign-in. If this keeps happening, sign out and sign back in.';
+        case 'plan-required':
+            return 'This plugin requires Cloud access on your account. Check your plan or ask your workspace owner for help.';
+        case 'activation-unavailable':
+        case 'activation-invalid-response':
+            return 'We couldn’t connect. Check your connection and try again.';
+        case 'activation-refused':
+            return 'Check that this plugin is enabled in My plugins, or ask your workspace owner for access.';
+        default:
+            return 'This plugin isn’t available right now. Check My plugins for updates or ask your workspace owner for help.';
     }
-    return activation.value?.blockMessage ?? `${pluginName.value} could not open in this workspace.`;
 });
 
 /** The host execution lock: one write or plugin request at a time. */
-const locked = computed(
+const working = computed(
     () => busy.value || firstActionBusy.value || pendingConfirm.value !== null || activation.value?.status !== 'active'
 );
+/** The person's plan ended, or it could not be checked. Only one last download still works. */
+const paused = computed(() => getPortableClientPause(props.pluginId));
+// Access is restored before the replacement worker starts. Keep the retained
+// tree visibly paused until that worker can actually accept its events.
+const resuming = ref(false);
+watch(
+    () => [paused.value, activation.value, activation.value?.status, activation.value?.view] as const,
+    ([reason, current, status, view], [previousReason, previous]) => {
+        if (reason || !current || status === 'blocked' || (status === 'active' && view)) {
+            resuming.value = false;
+        } else if (previousReason) {
+            // The old worker is stopped while the new handle is being minted.
+            resuming.value = current === previous || status !== 'stopped';
+        } else if (status === 'stopped') {
+            resuming.value = false;
+        }
+    }
+);
+const locked = computed(() => working.value || paused.value !== null || resuming.value);
+const lastDownload = computed(() => !working.value && !!activation.value?.view);
+const canDownload = computed(() => lastDownload.value && fileAccess.value.download && hasDownload(nodes.value));
+function hasDownload(items: readonly PortableUiNode[]): boolean {
+    return items.some((node) => node.type === 'file-download' || ('children' in node && hasDownload(node.children as readonly PortableUiNode[])));
+}
+
+/** Shown during the last week, so the end of a plan or trial is never a surprise. */
+const planEnds = computed(() => {
+    const entry = getPortableClientSource(props.pluginId)?.runtimeEntry as PluginRuntimeManifestEntry | undefined;
+    if (paused.value || props.surface === 'sidebar' || !entry?.planEndsAt || entry.planEndsAt - Date.now() > 7 * 86_400_000) return null;
+    return new Date(entry.planEndsAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+});
 
 /** First action offered by the package plan, with its host-resolved context. */
 interface FirstActionState {
@@ -236,6 +290,25 @@ function canonicalize(nodesToRender: readonly PortableUiNode[]): readonly Portab
     });
 }
 const renderNodes = computed(() => canonicalize(nodes.value));
+const showSidebarPrompt = computed(() => {
+    const navigation = activation.value?.view?.navigation;
+    return props.surface === 'pane' && activation.value?.status === 'active'
+        && !!navigation?.length && !isPaneShortcut(navigation)
+        && renderNodes.value.length === 2 && renderNodes.value[0]?.type === 'heading'
+        && renderNodes.value[1]?.type === 'text';
+});
+
+async function showPluginSidebar() {
+    const id = portablePaneId(props.pluginId);
+    try {
+        const { openSidebarPlugin } = await import('~/composables/sidebar/useActiveSidebarPage');
+        if (await openSidebarPlugin(id)) return;
+    } catch {
+        // Keep the existing pane usable if the sidebar is unavailable.
+    }
+    toast.add({ title: 'Couldn’t open the sidebar', description: 'Try opening this plugin from Plugins.', color: 'error' });
+}
+
 
 async function executePrepared(prepared: PreparedHostAction): Promise<void> {
     const result = await hostActions.execute(prepared);
@@ -280,6 +353,7 @@ async function runHostAction(action: string): Promise<void> {
             });
             return;
         }
+        if (paused.value) return;
         if (prepared.prepared.requiresConfirmation) {
             pendingConfirm.value = prepared.prepared;
             return;
@@ -307,29 +381,6 @@ async function confirmPending(): Promise<void> {
  * selection, context replacement) through the renderer's host-approved
  * replacement path. Only rendered field ids and bounded values are accepted.
  */
-function readFieldReplacement(
-    response: unknown
-): Record<string, string | boolean> | null {
-    if (!response || typeof response !== 'object') return null;
-    const envelope = response as { ok?: unknown; result?: unknown };
-    if (envelope.ok !== true) return null;
-    const result = envelope.result;
-    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
-    const raw = (result as { fieldValues?: unknown }).fieldValues;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const values: Record<string, string | boolean> = {};
-    for (const [id, value] of Object.entries(raw)) {
-        if (!id || id.length > 64) continue;
-        if (typeof value === 'string') {
-            if (new TextEncoder().encode(value).byteLength > 8 * 1024) continue;
-            values[id] = value;
-            continue;
-        }
-        if (typeof value === 'boolean') values[id] = value;
-    }
-    return Object.keys(values).length > 0 ? values : null;
-}
-
 function applyFieldReplacement(response: unknown): void {
     const next = readFieldReplacement(response);
     if (next) treeRef.value?.replaceValues(next);
@@ -349,7 +400,7 @@ async function loadFirstAction(): Promise<void> {
                 reason?: string;
                 reasonCode?: string;
             };
-        }>(`/api/plugins/${encodeURIComponent(props.pluginId)}/setup-plan${query}`);
+        }, `/api/plugins/${string}/setup-plan${string}`>(`/api/plugins/${encodeURIComponent(props.pluginId)}/setup-plan${query}`);
         const handoff = plan.firstAction;
         if (!handoff || typeof handoff.label !== 'string') {
             firstAction.value = null;
@@ -404,7 +455,7 @@ async function runFirstAction(): Promise<void> {
         let title = action.label;
         let content: string | null = null;
         if (action.contextKind === 'sample') {
-            const sample = await $fetch<{ content?: string; label?: string }>(
+            const sample = await $fetch<{ content?: string; label?: string }, `/api/plugins/${string}/sample`>(
                 `/api/plugins/${encodeURIComponent(props.pluginId)}/sample`
             );
             if (!stillExpected()) return;
@@ -423,7 +474,7 @@ async function runFirstAction(): Promise<void> {
                 status: string;
                 reason?: string;
                 handle?: { handleId: string; kind: string; generation: number; contextId: string };
-            }>(`/api/plugins/${encodeURIComponent(props.pluginId)}/first-action`, {
+            }, `/api/plugins/${string}/first-action`>(`/api/plugins/${encodeURIComponent(props.pluginId)}/first-action`, {
                 method: 'POST',
                 headers: { 'content-type': 'application/json', 'x-or3-plugin-intent': 'plugin' },
                 body: {
@@ -507,10 +558,10 @@ async function restartActivation(): Promise<void> {
         }
         nodes.value = surfaceNodes.value;
         await loadFirstAction();
-    } catch (error) {
+    } catch {
         toast.add({
             title: `Couldn't open ${pluginName.value}`,
-            description: error instanceof Error ? error.message : 'Please try again.',
+            description: activation.value?.status === 'blocked' ? blockedMessage.value : 'Please try again.',
             color: 'error',
         });
     } finally {
@@ -533,12 +584,14 @@ watch(
 );
 
 onBeforeUnmount(() => {
+    activationRevision++;
     firstActionCancelled = true;
 });
 
 onMounted(async () => {
     // A stopped activation is left to the recovery watcher above: it restarts
     // with a backoff instead of racing a second start on mount.
+    const revision = activationRevision;
     if (activation.value === null) {
         try {
             await ensurePortableClientActivation(props.pluginId);
@@ -548,7 +601,8 @@ onMounted(async () => {
             }
         }
     }
-    await loadFirstAction();
+    if (revision === activationRevision) activationPending.value = false;
+    if (!firstActionCancelled) await loadFirstAction();
 });
 
 const contributions = computed(() => activation.value?.contributions ?? []);
@@ -564,7 +618,7 @@ const statusLabel = computed(() => {
 
 const canRestart = computed(
     () => (activation.value?.status === 'stopped' ||
-        ['activation-unavailable', 'activation-invalid-response'].includes(activation.value?.blockCode ?? '')) && getPortableClientSource(props.pluginId) !== null
+        ['activation-session-required', 'activation-unavailable', 'activation-invalid-response'].includes(activation.value?.blockCode ?? '')) && getPortableClientSource(props.pluginId) !== null
 );
 
 /**
@@ -644,6 +698,15 @@ const fileAccess = computed(() => {
 
 type FileUiEvent = Extract<PortableUiEvent, { kind: 'local-files' | 'workspace-files' | 'file-download' }>;
 const picker = ref<PortableFileOperation | null>(null);
+const pickerOpen = ref(false);
+function releasePicker() {
+    if (pickerOpen.value) return;
+    picker.value = null;
+    fileChoices.value = [];
+    selectedFiles.value = [];
+    fileQuery.value = '';
+    fileError.value = '';
+}
 const fileChoices = ref<Awaited<ReturnType<typeof listPortableWorkspaceFiles>>>([]);
 const selectedFiles = ref<string[]>([]);
 const fileQuery = ref('');
@@ -651,7 +714,7 @@ const fileError = ref('');
 
 async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promise<void> {
     const target = activation.value;
-    if (!target || locked.value) return;
+    if (!target || working.value || (paused.value && event.kind !== 'file-download')) return;
     busy.value = true;
     fileError.value = '';
     try {
@@ -666,6 +729,7 @@ async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promis
             const file = await readPortableFileExport(request, event.id, assertCurrent);
             assertCurrent();
             downloadBlob(file, file.name);
+            finishPausedPortableClient(props.pluginId);
             return;
         }
         const operation = event.operation;
@@ -690,7 +754,8 @@ async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promis
         if (workspaceIds) {
             const files = await readPortableWorkspaceFiles(scope, workspaceIds, operation);
             await send(files, 'workspace', check);
-            picker.value = null;
+            check();
+            pickerOpen.value = false;
             return;
         }
         const choices = await listPortableWorkspaceFiles(scope, operation, fileQuery.value);
@@ -698,31 +763,43 @@ async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promis
         fileChoices.value = choices;
         selectedFiles.value = [];
         picker.value = operation;
+        pickerOpen.value = true;
     } catch (error) {
-        if (!firstActionCancelled) fileError.value = error instanceof Error ? error.message : 'The file request failed.';
+        if (!firstActionCancelled && !paused.value && props.pluginId === target.pluginId &&
+            activation.value?.epoch === target.epoch && activation.value?.workspaceId === target.workspaceId) {
+            fileError.value = error instanceof Error ? error.message : 'The file request failed.';
+        }
     } finally {
         busy.value = false;
     }
 }
 
 function toggleWorkspaceFile(id: string, checked: boolean) {
+    if (!pickerOpen.value || busy.value) return;
     if (!checked) selectedFiles.value = selectedFiles.value.filter(selected => selected !== id);
     else if (!picker.value?.multiple) selectedFiles.value = [id];
     else if (selectedFiles.value.length < PORTABLE_FILE_COUNT) selectedFiles.value.push(id);
 }
 
-watch(() => activation.value?.epoch, () => {
-    picker.value = null;
-    fileError.value = '';
-    fileQuery.value = '';
-});
+// A question asked before the pause must not be answerable during or after it.
+watch(paused, (reason) => {
+    if (!reason) return;
+    pendingConfirm.value = null;
+    pickerOpen.value = false;
+    releasePicker();
+}, { flush: 'sync' });
+
+watch([() => props.pluginId, () => activation.value?.workspaceId, () => activation.value?.epoch], () => {
+    pickerOpen.value = false;
+    releasePicker();
+}, { flush: 'sync' });
 
 async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promise<void> {
     // The retained tree is display-only until the new activation renders its
     // own view. Never send an old control into a replacement session.
     if (!activation.value?.view) return;
     if (payload.kind === 'local-files' || payload.kind === 'file-download' || payload.kind === 'workspace-files') {
-        if (payload.kind === 'workspace-files' && !picker.value) fileQuery.value = '';
+        if (payload.kind === 'workspace-files' && !pickerOpen.value) fileQuery.value = '';
         await runFileEvent(payload);
         return;
     }
@@ -793,7 +870,7 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
             }
         } else applyFieldReplacement(response);
         if (props.surface === 'sidebar' && payload.action.startsWith('navigation.open:')) {
-            await openPortablePane(props.pluginId);
+            if (await openPortablePane(props.pluginId)) closeSidebarIfMobile();
         }
     } catch (error) {
         toast.add({
@@ -812,27 +889,38 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
 <template>
     <div class="flex min-h-0 flex-col gap-4" :class="surface === 'pane' ? 'h-full overflow-hidden' : ''">
         <div
-            v-if="!activation"
+            v-if="!activation && activationPending"
+            class="or3-loading-delay flex items-center gap-2 text-sm"
+            role="status"
+        >
+            <UIcon name="i-lucide-loader-circle" class="animate-spin" />
+            <span>Opening {{ pluginName }}…</span>
+        </div>
+        <div
+            v-else-if="!activation"
             class="text-sm text-(--ui-text-muted)"
             data-testid="portable-plugin-idle"
         >
             This plugin is not running in the current workspace.
         </div>
 
-        <UAlert
+        <section
             v-else-if="activation.status === 'blocked'"
-            color="warning"
-            variant="subtle"
-            :title="`Couldn't open ${pluginName}`"
-            :description="blockedMessage"
+            role="alert"
             data-testid="portable-plugin-blocked"
+            class="mx-auto flex w-full max-w-sm flex-col items-center gap-3 px-5 py-10 text-center"
         >
-            <template v-if="canRestart" #actions>
-                <UButton :loading="restartBusy" @click="restartActivation">Try again</UButton>
-            </template>
-        </UAlert>
+            <span class="flex size-12 items-center justify-center rounded-full bg-(--md-surface-variant)" aria-hidden="true">
+                <UIcon :name="activation.blockCode === 'activation-session-required' ? 'i-lucide-lock' : 'i-lucide-puzzle'" class="size-6" />
+            </span>
+            <h2 class="text-base font-semibold text-balance">Couldn’t open {{ pluginName }}</h2>
+            <p class="text-sm leading-relaxed text-(--md-on-surface-variant)">{{ blockedMessage }}</p>
+            <UButton v-if="canRestart" class="mt-1 min-h-[max(44px,calc(44px/var(--app-ui-zoom,1)))] px-5" :loading="restartBusy" @click="restartActivation">
+                Try again
+            </UButton>
+        </section>
 
-        <div v-else-if="(activation.status === 'starting' || recovering) && renderNodes.length === 0" class="flex items-center gap-2 text-sm">
+        <div v-else-if="(activation.status === 'starting' || recovering) && renderNodes.length === 0" class="or3-loading-delay flex items-center gap-2 text-sm">
             <UIcon name="i-lucide-loader-circle" class="animate-spin" />
             <span>Opening {{ pluginName }}…</span>
         </div>
@@ -844,8 +932,35 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 <span v-if="activation.crashed" class="text-red-500">a safety check failed</span>
             </div>
 
+            <p v-if="planEnds" class="shrink-0 text-xs text-(--ui-text-muted)" :class="surface === 'pane' && 'px-3 pt-3'" data-testid="portable-plugin-plan-ends">
+                Included in your plan until {{ planEnds }}
+            </p>
+
             <div
-                v-if="activation.status === 'stopped' && !recovering"
+                v-if="paused || resuming"
+                role="status"
+                class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-(--ui-border) p-3"
+                :class="surface === 'pane' && 'mx-3 mt-3'"
+                data-testid="portable-plugin-paused"
+            >
+                <span v-if="resuming">Reopening {{ pluginName }}…</span>
+                <template v-else>
+                    <div class="min-w-0 flex-1 basis-56">
+                        <p class="text-sm font-medium">
+                            {{ paused === 'plan-required' ? 'Your plan has ended' : 'We can’t check access right now' }}
+                        </p>
+                        <p class="text-sm text-(--ui-text-muted)">
+                            Your text is still here.<template v-if="canDownload"> You can download once more.</template>
+                        </p>
+                    </div>
+                    <!-- A new tab, so checkout never replaces the page holding the typed text. -->
+                    <UButton v-if="paused === 'plan-required'" to="/billing" target="_blank" size="sm">Upgrade</UButton>
+                    <UButton v-else size="sm" color="neutral" variant="soft" @click="requestWorkspacePluginReconcile()">Try again</UButton>
+                </template>
+            </div>
+
+            <div
+                v-else-if="activation.status === 'stopped' && !recovering"
                 class="rounded-lg border border-(--ui-border) p-3"
                 data-testid="portable-plugin-stopped"
             >
@@ -918,22 +1033,25 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
 
             <div
                 v-if="renderNodes.length > 0"
-                :class="surface === 'pane' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex flex-col gap-2'"
+                :class="showSidebarPrompt
+                    ? 'flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto px-6 py-8 text-center'
+                    : surface === 'pane' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex flex-col gap-2'"
                 :aria-busy="busy || activation.status !== 'active' || !activation.view"
                 data-testid="portable-plugin-view"
             >
             <p v-if="fileError && !picker" role="alert" class="shrink-0 text-sm text-error">{{ fileError }}</p>
             <AppModal
                 v-if="picker"
-                :open="true"
+                :open="pickerOpen"
+                @after:leave="releasePicker"
                 title="Choose workspace files"
-                @update:open="open => { if (!open && !busy) { picker = null; fileError = ''; } }"
+                @update:open="open => { if (!open && !busy) pickerOpen = false }"
             >
-                <form class="flex gap-2" @submit.prevent="runFileEvent({ kind: 'workspace-files', operation: picker })">
+                <form :inert="!pickerOpen" class="flex gap-2" @submit.prevent="pickerOpen && runFileEvent({ kind: 'workspace-files', operation: picker })">
                     <UInput v-model="fileQuery" class="min-w-0 flex-1" aria-label="Search saved files" placeholder="Search saved files" />
                     <UButton type="submit" color="neutral" variant="soft" :disabled="busy">Search</UButton>
                 </form>
-                <ul v-if="fileChoices.length" class="mt-4 max-h-[40vh] space-y-2 overflow-auto">
+                <ul v-if="fileChoices.length" :inert="!pickerOpen || busy" class="mt-4 max-h-[40vh] space-y-2 overflow-auto">
                     <li v-for="file in fileChoices" :key="file.id" class="break-all">
                         <UCheckbox
                             :label="file.name"
@@ -946,11 +1064,14 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 <p v-else class="mt-4 text-sm text-muted">No matching saved files.</p>
                 <p v-if="fileError" role="alert" class="mt-2 text-sm text-error">{{ fileError }}</p>
                 <template #footer>
-                    <UButton :disabled="!selectedFiles.length || busy" :loading="busy" @click="runFileEvent({ kind: 'workspace-files', operation: picker }, selectedFiles)">
+                    <UButton :disabled="!selectedFiles.length || busy" :loading="busy" @click="pickerOpen && runFileEvent({ kind: 'workspace-files', operation: picker }, selectedFiles)">
                         Use selected files
                     </UButton>
                 </template>
             </AppModal>
+            <div v-if="showSidebarPrompt" class="mt-auto mb-2 grid size-14 shrink-0 place-items-center rounded-2xl bg-elevated">
+                <UIcon name="i-lucide-panel-left" class="size-7 text-muted" aria-hidden="true" />
+            </div>
             <PortablePaneFrame v-if="surface === 'pane' && activation.status === 'active' && renderNodes.length === 1 && renderNodes[0]?.type === 'pane'"
                 :key="[pluginId,activation.workspaceId,activation.generation,activation.descriptorKey,renderNodes[0].id].join(':')"
                 :plugin-id="pluginId" :target="activation" :node="renderNodes[0]" :title="getPortableClientSource(pluginId)?.descriptor.name ?? pluginId" />
@@ -965,10 +1086,14 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 :retained-dirty-keys="fieldDraft.dirty"
                 :recorder-authority="recorderAuthority"
                 :disabled="locked || !activation.view"
+                :paused="paused ? (lastDownload ? 'ready' : 'done') : undefined"
                 :on-live-field="(payload) => forwardUiEvent(payload, true)"
                 :live-updating="liveUpdating && activation.status === 'active' && !!activation.view"
                 @ui-event="forwardUiEvent"
             />
+            <UButton v-if="showSidebarPrompt" class="mt-3 mb-auto min-h-11 shrink-0" color="neutral" @click="showPluginSidebar">
+                Open sidebar
+            </UButton>
             </div>
             <div v-else class="text-sm text-(--ui-text-muted)">
                 <p>The plugin has not rendered anything yet.</p>

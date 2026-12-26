@@ -7,6 +7,7 @@ import {
     FRAME_TO_HOST,
     HOST_TO_FRAME,
     PORTABLE_FRAME_SANDBOX,
+    PORTABLE_FRAME_URL,
     PortableOpaqueSandbox,
     type HostFrameElementPort,
 } from '../portable-frame-transport';
@@ -168,6 +169,7 @@ async function startInput(
     const input: StartPortableWorkerInput = {
         release: {
             releaseId: 'rel_1',
+            version: '2.5.0',
             pluginId: 'example.plugin',
             packageTreeSha256: await sha256Identity('tree'),
             clientEntryDigest: await sha256Identity(bytes),
@@ -191,6 +193,15 @@ async function startInput(
 }
 
 describe('portable sandbox transport (4.1)', () => {
+    it.each([{ frameSandbox: 'allow-scripts allow-same-origin' }, { csp: "default-src *" }])(
+        'blocks relaxed frame policy before fetching the module', async overrides => {
+            const loadServedBytes = vi.fn();
+            const { input } = await startInput({ ...overrides, loadServedBytes });
+            expect(await startPortableWorker(input)).toMatchObject({ status: 'blocked', codes: ['host-incompatible'] });
+            expect(loadServedBytes).not.toHaveBeenCalled();
+        }
+    );
+
     it('keeps the host-owned bootstrap source free of ambient capability', () => {
         // The shim that actually runs in the shipped sandbox is inert too.
         expect(bootstrapSourceIsInert(PORTABLE_WORKER_SHIM)).toBe(true);
@@ -283,6 +294,7 @@ describe('portable sandbox transport (4.1)', () => {
 
         expect(harness.attributes.get('sandbox')).toBe(PORTABLE_FRAME_SANDBOX);
         expect(harness.attributes.get('sandbox')).not.toContain('allow-same-origin');
+        expect(harness.attributes.get('src')).toBe(PORTABLE_FRAME_URL);
         expect(harness.removed()).toBe(false);
         if (result.status !== 'started') throw new Error('sandbox did not start');
         result.runtime.dispose();
@@ -316,6 +328,8 @@ describe('portable sandbox transport (4.1)', () => {
             // The sandbox has no other source for these, and the SDK builds its
             // context from them rather than inventing or ignoring them.
             expect(envelope.envelope.payload).toMatchObject({
+                version: '2.5.0',
+                trust: 'isolated-client',
                 features: [...input.abi.features],
                 grants: [...input.grants.approvedGrants],
             });
@@ -515,7 +529,7 @@ describe('portable sandbox transport (4.1)', () => {
             },
         });
 
-        for (const engine of ['firefox', 'webkit', 'unknown']) {
+        for (const engine of ['firefox', 'unknown']) {
             const unsupportedBrowser = await startPortableWorker({ ...input, engine });
             expect(unsupportedBrowser.status).toBe('blocked');
             if (unsupportedBrowser.status === 'blocked') {
@@ -667,13 +681,15 @@ describe('browser engine qualification (finding 12)', () => {
                 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
             )
         ).toBe('webkit');
+        expect(detectBrowserEngine('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148')).toBe('webkit');
+        expect(detectBrowserEngine('Android AppleWebKit/537.36 Mobile/1')).toBe('unknown');
         expect(detectBrowserEngine('')).toBe('unknown');
     });
 
     it('qualifies only the engines the harness passed and never an unknown one', () => {
         expect(browserEngineQualified('chromium')).toBe(true);
         expect(browserEngineQualified('firefox')).toBe(false);
-        expect(browserEngineQualified('webkit')).toBe(false);
+        expect(browserEngineQualified('webkit')).toBe(true);
         expect(browserEngineQualified('unknown')).toBe(false);
         // A host that qualified another engine is honored by the same rule.
         expect(browserEngineQualified('firefox', ['firefox'])).toBe(true);

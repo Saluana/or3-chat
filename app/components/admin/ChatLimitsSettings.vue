@@ -24,7 +24,7 @@
             </form>
             <p class="text-xs opacity-70">Leave workspace tool iterations blank to inherit the instance limit. Set generated images to 0 to stop saving generated images.</p>
         </template>
-        <p v-else-if="!error" role="status">Loading chat limits…</p>
+        <p v-else-if="!error" role="status" class="or3-loading-delay">Loading chat limits…</p>
         <p v-if="error" role="alert" class="text-[var(--md-error)]">{{ error }}</p>
         <p v-if="saved" role="status">{{ saved }}</p>
     </section>
@@ -34,6 +34,7 @@
 import { reactive, ref, watch } from 'vue';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { ChatLimitsSchema, DEFAULT_CHAT_LIMITS, MAX_CONFIGURED_TOOL_ROUNDS, type ChatLimits } from '~~/shared/chat/chat-limits';
+import { invalidateWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 
 const props = defineProps<{ workspaceId?: string }>();
 type Settings = { workspaceId: string; instance: ChatLimits; workspace: ChatLimits | null; effective: ChatLimits; canEditInstance: boolean; revision?: string };
@@ -47,13 +48,13 @@ function roundFieldValue(value: unknown) {
 const error = ref('');
 const saved = ref('');
 async function load(id = props.workspaceId) {
-    const result = await $fetch<Settings>('/api/admin/chat-limits', { query: { workspaceId: id } });
+    const result = await $fetch<Settings, '/api/admin/chat-limits'>('/api/admin/chat-limits', { query: { workspaceId: id } });
     if (props.workspaceId !== id) return;
     settings.value = result;
     Object.assign(instance, result.instance);
     Object.assign(workspace, result.effective, { toolIterations: result.workspace?.toolIterations ?? null });
 }
-watch(() => props.workspaceId, async id => {
+if (typeof window !== 'undefined') watch(() => props.workspaceId, async id => {
     settings.value = null; error.value = ''; saved.value = '';
     try { await load(id); } catch { if (props.workspaceId === id) error.value = 'Unable to load chat limits. Refresh to retry.'; }
 }, { immediate: true });
@@ -63,8 +64,9 @@ async function write(scope: 'instance' | 'workspace', limits: ChatLimits | null)
     const target = settings.value.workspaceId;
     saving.value = true; saved.value = ''; error.value = '';
     try {
-        await $fetch('/api/admin/chat-limits', { method: 'POST', headers: ADMIN_HEADERS,
+        await $fetch<void, '/api/admin/chat-limits'>('/api/admin/chat-limits', { method: 'POST', headers: ADMIN_HEADERS,
             body: { scope, workspaceId: target, limits: limits && ChatLimitsSchema.parse(limits), ...(scope === 'instance' ? { revision: settings.value.revision } : {}) } });
+        invalidateWorkspaceChatLimits();
         await load(id);
         if (props.workspaceId === id) saved.value = scope === 'instance' ? 'Instance chat limits saved.' : 'Workspace chat limits saved.';
     } catch { if (props.workspaceId === id) error.value = 'Could not save chat limits. Check the values and refresh if settings changed elsewhere.'; }

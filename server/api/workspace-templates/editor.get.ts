@@ -1,6 +1,7 @@
 import { readWorkspaceModels } from '../../utils/chat/workspace-models';
 import { defineEventHandler } from 'h3';
 import { templateOwner } from '../../workspace-templates/access';
+import { templatePluginLabel } from '../../shop/templates';
 import { templatePlugins, templateConnectors } from '../../workspace-templates/inventory';
 import { editorMedia } from '../../workspace-templates/public-media';
 import { parseRecord, templateStore, templateLinkSuffix, templateStats, type Snapshot, type PublicationRecord } from '../../workspace-templates/store';
@@ -19,7 +20,7 @@ export default defineEventHandler(async (event) => {
         official,
         suffix: templateLinkSuffix(workspace, official),
         stats: await templateStats(event, workspace),
-        plugins: plugins.map(({ id, label, description }) => ({ id, label, description })),
+        plugins: await Promise.all(plugins.map(async ({ id, label, description, source }) => ({ id, label, description, canBeOptional: !source, ...(await templatePluginLabel(event, id)) }))),
         connectors: services.map(({ id, name }) => ({ id, label: name, description: '' })),
         previous: row && previous
             ? {

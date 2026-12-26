@@ -1,9 +1,11 @@
 /* @vitest-environment node */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { zipSync } from 'fflate';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import {
+    inspectExtensionArchive,
+    resolveExtensionInstallLimits,
     ExtensionAlreadyInstalledError,
     installExtensionFromZip,
     stageV2PluginPackageFromZip,
@@ -32,8 +34,49 @@ async function cleanup(id: string) {
 
 describe('installExtensionFromZip', () => {
     afterEach(async () => {
+        vi.restoreAllMocks();
         await cleanup('test-plugin');
         await cleanup('test-declarative-theme');
+    });
+
+    it.each(['.', '_new', '-new', '.new'])('refuses new unsafe id %s before a swap', async (id) => {
+        const zip = makeZip({ 'or3.manifest.json': JSON.stringify({ kind: 'plugin', id, name: 'Test', version: '1' }) });
+        await expect(inspectExtensionArchive(zip)).rejects.toThrow('Invalid manifest');
+        await expect(installExtensionFromZip(zip, true)).rejects.toThrow('Invalid manifest');
+    });
+
+    it('keeps older punctuation-prefixed installs manageable', async () => {
+        const id = '_test-legacy-plugin';
+        const root = join(EXTENSIONS_BASE_DIR, 'plugins', id);
+        await fs.mkdir(root, { recursive: true });
+        try {
+            await fs.writeFile(join(root, 'or3.manifest.json'), JSON.stringify({ kind: 'plugin', id, name: 'Legacy', version: '1' }));
+            invalidateExtensionsCache();
+            expect(await listInstalledExtensions()).toContainEqual(expect.objectContaining({ id }));
+            await uninstallExtension('plugin', id);
+            await expect(fs.access(root)).rejects.toMatchObject({ code: 'ENOENT' });
+        } finally {
+            await cleanup(id);
+        }
+    });
+
+    it('bounds inflation at inspection and in both installation lanes, including the manifest', async () => {
+        const zip = makeZip({ 'or3.manifest.json': ' '.repeat(100_000) });
+        const limits = resolveExtensionInstallLimits({ maxTotalBytes: 1024 });
+        await expect(inspectExtensionArchive(zip, limits)).rejects.toThrow('byte limit');
+        await expect(installExtensionFromZip(zip, false, limits)).rejects.toThrow('byte limit');
+        await expect(stageV2PluginPackageFromZip(zip, limits)).rejects.toThrow('byte limit');
+    });
+
+    it('refuses symlinks and corrupt checksums before inspection', async () => {
+        const zip = makeZip({ 'or3.manifest.json': JSON.stringify({ kind: 'plugin', id: 'test-plugin', name: 'Test', version: '1' }) });
+        const central = zip.indexOf(Buffer.from([80, 75, 1, 2]));
+        zip.writeUInt16LE(0xa1ff, central + 40);
+        await expect(inspectExtensionArchive(zip)).rejects.toThrow('symlink');
+        zip.writeUInt16LE(0, central + 40);
+        zip.writeUInt32LE(0, central + 16);
+        zip.writeUInt32LE(0, 14);
+        await expect(inspectExtensionArchive(zip)).rejects.toThrow('CRC-32');
     });
 
     it('rejects missing manifest', async () => {
@@ -221,10 +264,74 @@ describe('installExtensionFromZip', () => {
         ).rejects.toThrow('lower-kebab-case');
     });
 
+    function themeZip(fields: Record<string, unknown>) {
+        const id = 'test-declarative-theme';
+        return makeZip({
+            'or3.manifest.json': JSON.stringify({
+                kind: 'theme', id, name: 'Test', version: '0.0.1',
+                capabilities: [], themeTrust: 'declarative',
+            }),
+            'or3.theme.json': JSON.stringify({
+                name: id,
+                colors: { primary: '#3366ff', secondary: '#6633ff', surface: '#ffffff' },
+                ...fields,
+            }),
+        });
+    }
+
+    it.each<Record<string, unknown>>([
+        { cssSelectors: { '} body {': {} } },
+        { cssSelectors: { 'a[href="open]': {} } },
+        { cssSelectors: { ':is(.bad': {} } },
+        { cssSelectors: { 'a/*comment*/': {} } },
+        { cssSelectors: { 'a': { style: { background: 'url(/local)' } } } },
+        { backgrounds: { sidebar: { image: 'https://example.com/bg.png' } } },
+        { backgrounds: { dark: { content: { base: { image: './../escape' } } } } },
+        { palette: { 'bad;key': '#fff' } },
+        { colors: { primary: '#fff', secondary: '#fff', surface: '#fff', 'bad;key': '#fff' } },
+        { fonts: { sans: 'Arial; color: red' } },
+        { darkColors: { primary: 123 } },
+        { colors: { primary: 123 } },
+        { behavior: './behavior.ts' },
+        { customComponents: {} },
+        { ui: { constructor: {} } },
+        { ui: { ['__proto__']: {} } },
+    ])('rejects unsafe declarative fields %j', async fields => {
+        await expect(installExtensionFromZip(themeZip(fields), false, undefined, 'theme'))
+            .rejects.toThrow('Invalid declarative theme');
+    });
+
+    it.each(['copy', 'link'])('restores source and %s projection on a failed replacement', async mode => {
+        const id = 'test-declarative-theme';
+        const root = join(process.cwd(), 'app', 'theme');
+        const target = join(root, id);
+        if (mode === 'copy') vi.spyOn(fs, 'symlink').mockRejectedValue(new Error('Unsupported'));
+        await installExtensionFromZip(themeZip({ displayName: 'Original' }), false, undefined, 'theme');
+        const rename = fs.rename.bind(fs);
+        vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+            if (String(from).includes('.or3-stage-') && to === target) throw new Error('Swap failed');
+            return rename(from, to);
+        });
+        await expect(installExtensionFromZip(themeZip({ displayName: 'Replacement' }), true, undefined, 'theme'))
+            .rejects.toThrow('Swap failed');
+        for (const dir of [target, join(EXTENSIONS_BASE_DIR, 'themes', id)]) {
+            expect(await fs.readFile(join(dir, 'theme.ts'), 'utf8')).toContain('Original');
+        }
+        expect((await fs.readdir(root)).filter(entry => entry.startsWith('.or3-') && entry.includes(id))).toEqual([]);
+    });
+
     it('installs a schema-validated declarative theme without executable source', async () => {
         const definition = {
             name: 'test-declarative-theme',
             displayName: 'Test Declarative Theme',
+            fonts: { sans: '"IBM Plex Sans", sans-serif' },
+            cssSelectors: { 'button:is(.a, .b)[type="submit"]': { style: { color: 'var(--md-primary)' } } },
+            backgrounds: {
+                content: { base: { image: './assets/bg.webp' }, overlay: { image: '/overlay.png' } },
+                sidebar: { image: 'internal-file://sidebar' },
+            },
+            palette: { accent: 'oklch(70% 0.1 80)' },
+            darkColors: { accent: 'color-mix(in srgb, red, blue)' },
             colors: {
                 primary: '#3366ff',
                 secondary: '#6633ff',
@@ -496,6 +603,7 @@ describe('installExtensionFromZip', () => {
 
     it('accepts nested zip prefix and installs at package root', async () => {
         const zip = makeZip({
+            'pkg/': '',
             'pkg/or3.manifest.json': JSON.stringify({
                 kind: 'plugin',
                 id: 'test-plugin',

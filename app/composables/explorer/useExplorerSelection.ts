@@ -38,10 +38,21 @@ export function useExplorerSelection(order: Readonly<Ref<readonly string[]>>) {
         return true;
     }
 
+    // A plain open anchors a future Shift-click without inserting bulk
+    // controls above the row. Explicit selection gestures still select.
+    function shouldPreview(id: string, event: MouseEvent) {
+        if (selectMode.value || event.shiftKey || event.ctrlKey || event.metaKey) {
+            return choose(id, event);
+        }
+        if (selected.value.size) clear();
+        anchor = id;
+        return true;
+    }
+
     function all() {
         selected.value = new Set(order.value);
         anchor = order.value[0];
     }
 
-    return { selected, selectMode, choose, clear, all };
+    return { selected, selectMode, choose, shouldPreview, clear, all };
 }

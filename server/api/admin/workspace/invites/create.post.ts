@@ -75,8 +75,15 @@ export default defineEventHandler(async (event) => {
     }
 
     const inviteUrl = `/?invite=${encodeURIComponent(token)}`;
+    // An admin-only session can attribute an invite to the workspace owner
+    // for storage. Never present that owner or an admin login as the sender.
+    const actor = adminCtx.session?.user;
+    const displayName = actor?.id === invitedByUserId ? actor.displayName?.trim() : undefined;
+    const inviterDisplayName = displayName && displayName.length <= 80 &&
+        !/[@\p{Cc}\p{Bidi_Control}]|https?:|www\./iu.test(displayName) ? displayName : undefined;
     await notifyInviteCreated({
-        kind: 'workspace', inviteId: created.inviteId, email, workspaceId, role: body.role,
+        ...(inviterDisplayName ? { inviterDisplayName } : {}),
+        kind: 'workspace', inviteId: created.inviteId, email, workspaceId, invitedByUserId, role: body.role,
         expiresAt: expiresAt * 1000, inviteUrl,
     });
     return {

@@ -1,3 +1,5 @@
+import { validChatHomeWidgetManifest, validStaticChatHomeWidgetNodes } from '../../../packages/plugin-sdk/src/chat-home-widget-manifest';
+import { validateRenderPayload } from '../../../packages/plugin-sdk/src/ui-validation';
 import { toolCardManifestProblems } from '../../../packages/plugin-sdk/src/tool-card-manifest';
 /**
  * @module server/admin/extensions/types.ts
@@ -304,7 +306,10 @@ export const ExtensionIdSchema = z
     .string()
     .min(1)
     .regex(/^[A-Za-z0-9._-]+$/, 'Invalid extension id')
-    .refine((id) => !id.includes('..'), 'Invalid extension id');
+    .refine((id) => id !== '.' && !id.includes('..'), 'Invalid extension id');
+
+// Keep legacy punctuation-prefixed IDs addressable for inventory and removal.
+export const NewExtensionIdSchema = ExtensionIdSchema.refine((id) => /^[A-Za-z0-9]/.test(id));
 
 export type ExtensionId = z.infer<typeof ExtensionIdSchema>;
 /**
@@ -380,6 +385,33 @@ export const Or3ExtensionManifestV2Schema = z
             .strict(),
         runtime: V2RuntimeSchema,
         requestedGrants: z.array(V2GrantSchema),
+        chatHomeWidgets: z.array(z.object({
+            id: z.string(),
+            label: z.string(),
+            icon: z.string(),
+            preferredColumns: z.union([z.literal(1), z.literal(2)]),
+            kind: z.enum(['view', 'action']),
+            preview: z.object({
+                title: z.string().optional(),
+                nodes: z.array(z.unknown()).max(50),
+            }).strict().transform((preview, ctx) => {
+                if (!validStaticChatHomeWidgetNodes(preview.nodes)) {
+                    ctx.addIssue({ code: 'custom', message: 'Widget preview must use static portable UI nodes' });
+                    return z.NEVER;
+                }
+                const view = validateRenderPayload(preview);
+                if (!view.ok) {
+                    ctx.addIssue({ code: 'custom', message: view.reason });
+                    return z.NEVER;
+                }
+                return { ...(view.title === null ? {} : { title: view.title }), nodes: view.nodes };
+            }),
+            settings: z.array(z.object({
+                id: z.string(),
+                label: z.string(),
+                choices: z.array(z.object({ value: z.string(), label: z.string() }).strict()).max(12),
+            }).strict()).max(5).optional(),
+        }).strict()).max(16).optional(),
         toolCards: z
             .array(
                 z
@@ -414,6 +446,8 @@ export const Or3ExtensionManifestV2Schema = z
     })
     .strict()
     .superRefine((value, ctx) => {
+        if (!validChatHomeWidgetManifest(value))
+            ctx.addIssue({ code: 'custom', path: ['chatHomeWidgets'], message: 'Invalid chat-home widget declarations' });
         for (const problem of toolCardManifestProblems(value))
             ctx.addIssue({ code: z.ZodIssueCode.custom, ...problem });
         if (new Set(value.requestedGrants).size !== value.requestedGrants.length) {

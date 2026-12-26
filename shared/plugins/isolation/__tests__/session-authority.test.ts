@@ -14,6 +14,17 @@ import {
     HostSessionAuthority,
 } from '../session-authority';
 
+import { createSandboxSourceId } from '../portable-frame-transport';
+
+it('keeps long plugin ids within wire bounds and gives every frame a unique source', () => {
+    const pluginId = 'a'.repeat(128);
+    const sourceId = createSandboxSourceId(pluginId);
+    expect(createSandboxSourceId(pluginId)).not.toBe(sourceId);
+    const authority = new HostSessionAuthority({ pluginId, workspaceId: 'w', generation: 1, sourceId });
+    const request = createRpcRequest({ id: 'test', method: 'storage.get', params: { key: 'k' } });
+    expect(parseRpcEnvelope(serializeRpcEnvelope({ ...request, ...authority.echoFields })).ok).toBe(true);
+});
+
 function grants(
     approved: readonly string[] = ['storage.read', 'storage.write']
 ): PluginGrantReviewSnapshot {

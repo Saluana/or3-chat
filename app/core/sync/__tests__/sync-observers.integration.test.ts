@@ -14,6 +14,7 @@ import { FULL_HISTORY_PULL_RETENTION, type PushBatch, type SyncChange, type Sync
 
 const scope = { workspaceId: 'observer-regression' };
 const actions = [
+    'sync.bootstrap:action:end', 'sync.rescan:action:end',
     'sync.bootstrap:action:start', 'sync.bootstrap:action:progress',
     'sync.bootstrap:action:complete', 'sync.bootstrap:action:error',
     'sync.rescan:action:starting', 'sync.rescan:action:completed',

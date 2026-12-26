@@ -9,7 +9,7 @@ test.skip(
 // Keep project journeys deterministic and prevent paid auxiliary inference.
 test.beforeEach(async ({ page }) => {
     await page.route('https://openrouter.ai/api/alpha/decisions', route => route.fulfill({
-        json: { model: 'perplexity/pplx-decider-v1.2',
+        json: { model: 'typesafe/jev-1.14',
             answers: { memory_kind: { type: 'choice', choice: 'uncertain', probabilities: { fact: 0.01, decision: 0.01, uncertain: 0.98 } } },
             usage: { input_tokens: 20, output_tokens: 0 } },
     }));
@@ -697,7 +697,7 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         projects.getByRole('button', { name: 'Overview', exact: true }),
     ).toHaveCount(1);
     await expect(
-        projects.getByRole('textbox', { name: 'Note title' }),
+        page.getByRole('textbox', { name: 'Note title' }),
     ).toHaveCount(0);
     await projects
         .getByRole('button', { name: 'Add source', exact: true })
@@ -706,13 +706,13 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         .getByRole('dialog', { name: 'Add source', exact: true })
         .getByRole('button', { name: 'Write a note', exact: true })
         .click();
-    await projects
+    await page
         .getByRole('textbox', { name: 'Note title' })
         .fill('Project note');
-    await projects
+    await page
         .getByRole('textbox', { name: 'Note text' })
         .fill('Project document activity marker.');
-    await projects
+    await page
         .getByRole('button', { name: 'Add note', exact: true })
         .click();
     await openProjectSection(page, 'Memory');
@@ -720,15 +720,15 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         projects.getByRole('heading', { name: 'Memory', exact: true }),
     ).toBeVisible();
     await expect(
-        projects.getByRole('textbox', { name: 'New project memory' }),
+        page.getByRole('textbox', { name: 'New project memory' }),
     ).toHaveCount(0);
     await projects
         .getByRole('button', { name: 'Add memory', exact: true })
         .click();
-    await projects
+    await page
         .getByRole('textbox', { name: 'New project memory' })
         .fill('A saved memory remains editable.');
-    await projects
+    await page
         .getByRole('button', { name: 'Save memory', exact: true })
         .click();
     await expect(
@@ -742,10 +742,10 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
     await page
         .getByRole('menuitem', { name: 'Edit memory', exact: true })
         .click();
-    await projects
+    await page
         .getByLabel('Edit saved memory')
         .fill('An edited memory persists.');
-    await projects
+    await page
         .getByRole('button', { name: 'Save changes', exact: true })
         .click();
     await expect(
@@ -761,10 +761,10 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         await projects
             .getByRole('button', { name: 'Add memory', exact: true })
             .click();
-        await projects
+        await page
             .getByRole('textbox', { name: 'New project memory' })
             .fill(text);
-        await projects
+        await page
             .getByRole('button', { name: 'Save memory', exact: true })
             .click();
         await expect(projects.getByText(text, { exact: true })).toBeVisible();
@@ -779,12 +779,7 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         .getByRole('menuitem', { name: 'Delete memory', exact: true })
         .press('Enter');
     await expect(disposableMemory).toHaveCount(0);
-    await expect(
-        projects.getByRole('heading', {
-            name: 'Saved memories 5',
-            exact: true,
-        }),
-    ).toBeVisible();
+    await expect(projects.getByRole('article')).toHaveCount(5);
     await projects
         .getByRole('heading', { name: 'Memory', exact: true })
         .scrollIntoViewIfNeeded();
@@ -1029,25 +1024,30 @@ test('persistent projects retain settings, extract files, preserve failed replac
     });
     const source = page.locator('article').filter({ hasText: 'saffron.pdf' });
     await expect(source).toContainText('ready', { timeout: 45000 });
-    await source.getByRole('button', { name: 'Preview', exact: true }).click();
+    await source.getByRole('button', { name: 'Preview saffron.pdf', exact: true }).click();
     await expect(
         page
             .getByRole('region', { name: 'Projects', exact: true })
             .locator('pre'),
     ).toContainText('Saffron PDF acceptance marker');
-    await source.getByText(/History and actions/).click();
-    await source.getByRole('button', { name: 'Replace', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to Knowledge' }).click();
+    const actions = source.getByRole('button', { name: 'Actions for saffron.pdf' });
+    await actions.click();
+    await page.getByRole('menuitem', { name: 'Replace', exact: true }).click();
     await upload.setInputFiles({
         name: 'broken.pdf',
         mimeType: 'application/pdf',
         buffer: Buffer.from('not a PDF'),
     });
     await expect(source).toContainText('failed', { timeout: 45000 });
-    await expect(source).toContainText('Current · ready');
+    await actions.click();
+    await page.getByRole('menuitem', { name: 'Revision history' }).click();
+    const history = page.getByRole('dialog', { name: 'Revision history' });
+    await expect(history).toContainText('Current · ready');
     const beforeRetry = (await projectState(page)).sources.find(
         (row) => JSON.parse(row.content).title === 'saffron.pdf',
     )!.clock;
-    await source.getByRole('button', { name: 'Retry', exact: true }).click();
+    await history.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect
         .poll(
             async () =>
@@ -1056,7 +1056,8 @@ test('persistent projects retain settings, extract files, preserve failed replac
                 )?.clock,
         )
         .toBeGreaterThan(beforeRetry);
-    await expect(source).toContainText('Current · ready');
+    await expect(history).toContainText('Current · ready');
+    await history.getByRole('button', { name: 'Close', exact: true }).click();
 
     const docx = zipSync({
         '[Content_Types].xml': strToU8(
@@ -1246,7 +1247,7 @@ test('project backup restores memories and extracted revision bytes', { tag: '@w
     await page
         .locator('article')
         .filter({ hasText: 'retained.pdf' })
-        .getByRole('button', { name: 'Preview', exact: true })
+        .getByRole('button', { name: 'Preview retained.pdf', exact: true })
         .click();
     await expect(
         page
@@ -1768,14 +1769,14 @@ test('documents created from project chat messages join the project', async ({ p
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
             });
-            if (!db.objectStoreNames.contains('projects') || !db.objectStoreNames.contains('posts')) { db.close(); continue; }
+            if (!db.objectStoreNames.contains('current_projects') || !db.objectStoreNames.contains('current_posts')) { db.close(); continue; }
             const read = (table: string) => new Promise<any[]>((resolve, reject) => {
                 const request = db.transaction(table).objectStore(table).getAll();
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
             });
-            const project = (await read('projects')).find(row => row.id === 'workspace-journey-project');
-            const posts = await read('posts');
+            const project = (await read('current_projects')).find(row => row.id === 'workspace-journey-project');
+            const posts = await read('current_posts');
             const docs = posts.filter(row => row.postType === 'doc' && !row.deleted);
             const sources = posts.filter(row => row.postType === 'or3:project-source' && row.title === 'workspace-journey-project' && !row.deleted).map(row => JSON.parse(row.content));
             db.close();
@@ -1802,4 +1803,44 @@ test('documents created from project chat messages join the project', async ({ p
     const path = info.outputPath('project-message-document.json');
     await writeFile(path, JSON.stringify(await membership(), null, 2));
     await info.attach('project-message-document', { path, contentType: 'application/json' });
+});
+
+test('project context survives reload on a document and respects returning to the list', async ({ page }) => {
+    await page.goto('/chat');
+    await page.getByRole('button', { name: 'Dismiss welcome' }).click({ timeout: 45000 });
+    await page.getByRole('complementary', { name: 'Navigation' })
+        .getByRole('button', { name: 'Projects', exact: true }).click();
+    await createProject(page, 'Reload project');
+    const projects = page.getByRole('region', { name: 'Projects', exact: true });
+    await projects.getByRole('button', { name: 'New in Reload project' }).click();
+    await page.getByRole('menuitem', { name: 'New document', exact: true }).click();
+    await expect(page).toHaveURL(/\/docs\/.+/);
+    await page.reload();
+    await expect(page.getByRole('textbox', { name: 'Document title' })).toBeVisible();
+    await expect(projects.getByRole('heading', { name: 'Reload project' })).toBeVisible();
+    await openAllProjects(page);
+    await page.reload();
+    await expect(projects.getByRole('button', { name: 'New project', exact: true })).toBeVisible();
+});
+
+test('a settings link opens after the saved document tab restores', { tag: '@workspace-recovery' }, async ({ page }) => {
+    test.setTimeout(120000);
+    await page.goto('/chat');
+    await page.getByRole('button', { name: 'Dismiss welcome' }).click({ timeout: 45000 });
+    await page.keyboard.press('Control+Shift+D');
+    const body = page.getByRole('textbox', { name: 'Document body' });
+    await body.fill('Saved document');
+    await expect(page).toHaveURL(/\/docs\/.+/);
+    await page.reload();
+    await expect(body).toContainText('Saved document', { timeout: 30000 });
+
+    // Restoring that tab rewrites /chat to /docs/<id>. Keep the dashboard
+    // loading until then, because the rewrite used to drop the link.
+    let release = () => {};
+    const restored = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/core\/dashboard\/core-items\.ts/, async route => { await restored; await route.continue(); });
+    await page.goto('/chat?dashboard=core:settings&page=ai-settings');
+    await expect(page).toHaveURL(/\/docs\/.+dashboard=core:settings/, { timeout: 30000 });
+    release();
+    await expect(page.locator('#dashboard-ai-fast-row')).toBeVisible({ timeout: 30000 });
 });

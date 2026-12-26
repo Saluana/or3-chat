@@ -4,7 +4,7 @@ Use the managed `@or3/cloud` distribution for normal local or single-VPS deploym
 
 ## Before you start
 
-Install Docker Engine and Docker Compose v2. The operator CLI requires Node.js 24.22.1 or later in the 24.x line to run through `npx`; the container owns the application dependencies. Supported container architectures are Linux amd64 and arm64, including those architectures through Docker on a local machine.
+Install Docker Engine and Docker Compose v2. The operator CLI requires Node.js 24.24.0 or later in the 24.x line to run through `npx`; the container owns the application dependencies. Supported container architectures are Linux amd64 and arm64, including those architectures through Docker on a local machine.
 
 `init` creates an `or3-cloud` folder for the deployment; run later operator commands from inside it. Do not install application dependencies or build OR3 source in that folder.
 
@@ -36,7 +36,7 @@ Older installers gave the owner and the super-admin the same initial password. A
 
 Managed registration is invite-only. The bootstrap account is the initial owner. Use **Admin → Registration → Invitations** to give a new user their own private workspace. Use **Workspaces → a workspace → Team invites** when you intend to share that workspace. Signup invites need provider support from the updated Basic Auth and SQLite packages. Older deployments retain team invites until updated through the [Cloud update guide](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/cloud-updates.md).
 
-To email either kind of invitation through your own provider, register a server plugin for [invite email delivery](/documentation/hooks/reference#invite-email-delivery).
+For both invite types, a super admin can [enable Cloudflare invite email](/documentation/plugins/install-and-manage#invite-email). To use your own provider, register a server plugin for [invite email delivery](/documentation/hooks/reference#invite-email-delivery).
 
 Connect an OpenRouter account or paste an OpenRouter key to send AI messages. Cloud account credentials do not provide model access. See [accounts and access](/documentation/cloud/auth-system) for the distinction.
 

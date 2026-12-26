@@ -117,6 +117,7 @@
 
 /* Streamdown code blocks */
 .or3-prose :deep([data-streamdown='code-block']) {
+    contain: layout style;
     margin: 1rem 0;
     border: var(--md-border-width) solid var(--or3-prose-code-border);
     border-radius: var(--md-border-radius-large);
@@ -263,6 +264,7 @@
 
 /* Safety net for table layout */
 .or3-prose :deep([data-streamdown='table-wrapper']) {
+    contain: layout style;
     border: var(--or3-prose-table-border-width) solid var(--md-border-color);
     border-radius: var(--md-border-radius);
     margin-top: 32px !important;
@@ -300,19 +302,6 @@
         -webkit-overflow-scrolling: touch;
     }
 
-    /* A fitting table has an inactive scroll timeline and uses the unmasked
-       end state. The last few pixels of horizontal travel clear the fade. */
-    @supports (animation-timeline: scroll(self x)) {
-        .or3-prose :deep([data-streamdown='table-wrapper']) {
-            mask-image: linear-gradient(to right, black calc(100% - 18px), transparent);
-            mask-size: calc(100% + 18px) 100%;
-            mask-repeat: no-repeat;
-            animation: table-scroll-edge linear both;
-            animation-timeline: scroll(self x);
-            animation-range: calc(100% - 18px) 100%;
-        }
-    }
-
     .or3-prose :deep([data-streamdown='table']) {
         width: max-content;
     }
@@ -322,11 +311,6 @@
         max-width: 16rem;
         overflow-wrap: break-word;
     }
-}
-
-@keyframes table-scroll-edge {
-    from { mask-size: 100% 100%; }
-    to { mask-size: calc(100% + 18px) 100%; }
 }
 
 .or3-prose :deep([data-streamdown='table'] [data-streamdown='tr'] > [data-streamdown='th']:first-child),
@@ -352,13 +336,13 @@
 /* Native tables place the header row first inside tbody. Swap the stripes
    there so data rows match chat tables and the header stays distinct. Avoid
    :nth-child(… of :has()): WebKit restyles every message on each list insert. */
-.or3-prose :deep(tbody:has(> tr:first-child > th) > tr:nth-child(even)) {
+.or3-prose :deep(.ProseMirror tbody:has(> tr:first-child > th) > tr:nth-child(even)) {
     background: var(--md-surface-container-lowest);
 }
-.or3-prose :deep(tbody:has(> tr:first-child > th) > tr:nth-child(odd)) {
+.or3-prose :deep(.ProseMirror tbody:has(> tr:first-child > th) > tr:nth-child(odd)) {
     background: var(--md-surface-container-low);
 }
-.or3-prose :deep(tbody:has(> tr:first-child > th) > tr:first-child) {
+.or3-prose :deep(.ProseMirror tbody:has(> tr:first-child > th) > tr:first-child) {
     background: none;
 }
 /* Optional hover highlight */

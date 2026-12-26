@@ -14,7 +14,7 @@
                 This app is still loading or is not enabled in this workspace.
             </p>
             <p class="text-xs opacity-50 text-[var(--md-on-surface-variant)]">
-                If it stays unavailable, check Marketplace → Installed, then reload.
+                If it stays unavailable, check My plugins or contact your site administrator.
             </p>
             <details class="text-xs opacity-70"><summary>App details</summary><code>{{ mode }}</code></details>
         </div>

@@ -1,6 +1,6 @@
 import { DEFAULT_CHAT_MODEL } from '~~/shared/ai/chat-model';
 /** Public chat facade: composes view, preparation, execution, and durable request owners. */
-import { ref, shallowRef, shallowReactive, computed, watch, onScopeDispose, getCurrentScope } from 'vue';
+import { ref, shallowRef, shallowReactive, triggerRef, computed, watch, onScopeDispose, getCurrentScope } from 'vue';
 import { useToast, useAppConfig, useRuntimeConfig, useUserApiKey, useActivePrompt, useHooks } from '#imports';
 import { newId } from '~/db/util';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
@@ -9,9 +9,10 @@ import { COMPOSER_MESSAGE_ID, type ContentPart, type ChatMessage, type SendMessa
 import { ensureUiMessage, type UiChatMessage } from '~/utils/chat/uiMessages';
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
-import { latestRetryUser } from '~/db/messages';
+import { latestRetryUser, messagesByThread } from '~/db/messages';
 import { discardStaleRecovery } from '~/utils/chat/native-recovery';
-import { cloudMode } from '~/utils/connectors/cloud-client';
+import { cloudMode } from '~/utils/connectors/cloud-mode';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { reportError, err } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
@@ -21,9 +22,8 @@ import { resolveWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES } from '~~/shared/chat/tool-limits';
 import { ChatContextAdmissionError, contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { redactDiagnosticDetails } from '~~/shared/logging/sensitive-metadata';
-import { openRouterCatalogLookupId } from '~~/shared/openrouter/selection';
 import { CONVEX_PROVIDER_ID } from '~~/shared/cloud/provider-ids';
-import { abortBackgroundJob, abortBackgroundAdmission, pollJobStatus, isBackgroundStreamingEnabled } from '../../utils/chat/openrouterStream';
+import { getBackgroundClientToolCapability, isBackgroundStreamingEnabled } from '~/utils/chat/background-job-transport';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
@@ -37,12 +37,11 @@ import type { PaneContext } from '../../../types/chat-internal';
 import type { UseMultiPaneApi } from '~/composables/core/useMultiPane';
 import type { StoredMessage } from '~/utils/chat/useAi-internal/nativeExecutionTypes';
 import { resolveSystemPromptText } from '~/utils/chat/useAi-internal/messageBuild';
-import { createNativeRecovery, createNativeRecoveryCandidates } from '~/utils/chat/useAi-internal/nativeRecovery';
-import { createNativeExecution } from '~/utils/chat/useAi-internal/nativeExecution';
-import { acceptUserTurn } from '~/utils/chat/useAi-internal/turnAcceptance';
-import { createTurnPreparation } from '~/utils/chat/useAi-internal/turnPreparation';
-import { createTurnDispatch } from '~/utils/chat/useAi-internal/turnDispatch';
-import { createBackgroundAttachmentCoordinator } from '~/utils/chat/useAi-internal/backgroundAttachment';
+import type { createBackgroundAttachmentCoordinator } from '~/utils/chat/useAi-internal/backgroundAttachment';
+import type { createNativeRecoveryCandidates } from '~/utils/chat/useAi-internal/nativeRecovery';
+import type { createTurnPreparation } from '~/utils/chat/useAi-internal/turnPreparation';
+import type { createTurnDispatch } from '~/utils/chat/useAi-internal/turnDispatch';
+import type { acceptUserTurn } from '~/utils/chat/useAi-internal/turnAcceptance';
 import { createHistorySynchronizer } from '~/utils/chat/useAi-internal/historySync';
 import { createChatViewProjection } from '~/utils/chat/useAi-internal/viewProjection';
 import { createChatRequest, cancelRequest, finalizeRequest, retryRequestFinalization, publishRequest,
@@ -81,7 +80,7 @@ export function useChat(
     msgs: ChatMessage[] = [],
     initialThreadId?: string,
     pendingPromptId?: string,
-    options: { historyAlreadyLoaded?: boolean; forceForeground?: boolean; excludedTools?: readonly string[]; toolDraftId?: () => string | undefined; paneBindingOwnedByView?: boolean } = {}
+    options: { historyAlreadyLoaded?: boolean; openingPending?: Promise<boolean | undefined>; forceForeground?: boolean; excludedTools?: readonly string[]; toolDraftId?: () => string | undefined; paneBindingOwnedByView?: boolean } = {}
 ) {
     // Messages and basic state
     const { messages, rawMessages, tailAssistant, flushTailAssistant, resolveUiMessage,
@@ -115,8 +114,8 @@ export function useChat(
     const publicChatConfig: { chatToolIterations?: number; chatGeneratedImages?: number } = runtimeConfig.public;
     const resolveChatLimits = async (workspaceId: string, signal?: AbortSignal) => runtimeConfig.public.ssrAuthEnabled === true && runtimeConfig.public.sync.enabled && workspaceId !== 'local'
         ? await resolveWorkspaceChatLimits(workspaceId,
-            // An explicit result type keeps Nitro's typed-route inference shallow.
-            loadSignal => $fetch<unknown>('/api/chat/limits', { query: { workspaceId }, signal: loadSignal }), signal)
+            // Keep Nitro's inference scoped to this route before validating the result.
+            loadSignal => $fetch<unknown, '/api/chat/limits'>('/api/chat/limits', { query: { workspaceId }, signal: loadSignal }), signal)
         : { toolIterations: configuredToolRoundLimit(publicChatConfig.chatToolIterations),
             generatedImages: publicChatConfig.chatGeneratedImages ?? DEFAULT_CHAT_LIMITS.generatedImages };
     // Nuxt UI resolves its toast service through Vue injection. Capture it
@@ -410,11 +409,10 @@ export function useChat(
 
     /**
      * Purpose:
-     * Enforces local client-side limits for conversations and daily messages.
+     * Enforces local client-side limits for conversations.
      *
      * Behavior:
      * - Checks max conversation count for new threads
-     * - Checks daily message quota
      * - Emits toast warnings when limits are exceeded
      *
      * Constraints:
@@ -430,38 +428,13 @@ export function useChat(
                 : 0;
         if (isNewThread && maxConversations > 0) {
             const threadCount = await getDb()
-                .threads.filter((thread) => thread.deleted !== true)
+                .threads.orderBy('id').filter((thread) => thread.deleted !== true).limit(maxConversations)
                 .count();
             if (threadCount >= maxConversations) {
                 toast.add({
                     title: 'Conversation limit reached',
                     description:
                         'You have reached the maximum number of conversations allowed for this instance.',
-                    color: 'warning',
-                    duration: 4000,
-                });
-                return false;
-            }
-        }
-
-        const maxMessagesPerDay =
-            typeof limits.maxMessagesPerDay === 'number'
-                ? limits.maxMessagesPerDay
-                : 0;
-        if (maxMessagesPerDay > 0) {
-            const startOfDay = new Date();
-            startOfDay.setHours(0, 0, 0, 0);
-            const startOfDaySec = Math.floor(startOfDay.getTime() / 1000);
-            const messageCount = await getDb()
-                .messages.where('created_at')
-                .aboveOrEqual(startOfDaySec)
-                .and((msg) => msg.deleted !== true)
-                .count();
-            if (messageCount >= maxMessagesPerDay) {
-                toast.add({
-                    title: 'Daily message limit reached',
-                    description:
-                        'You have reached the maximum messages per day for this instance.',
                     color: 'warning',
                     duration: 4000,
                 });
@@ -694,17 +667,76 @@ export function useChat(
         return /failed to fetch dynamically imported module/i.test(message);
     }
 
-    const { reconcileForegroundGenerations, reattachBackgroundJobs, clearForegroundReconcileTimers,
-        clearBackgroundJobSubscriptions, attachBackgroundJobToUi, ensureScopedBackgroundTracker,
-        normalizeBackgroundToolCalls, attachedCount } =
-        createBackgroundAttachmentCoordinator({
-            view: { messages, rawMessages, tailAssistant }, threadIdRef, loading,
-            backgroundStreamingAllowed, notificationUserId, detached, backgroundJobId, backgroundJobMode,
-            backgroundJobInfo, navigationRevision: () => navigationRevision,
-            disposed: () => disposed, reportFinalization, logBgStream, warnBgStream,
-            backgroundRequestScopes, visibleRequest, serverNotificationsEnabled, streamAcc,
-            resolveUiMessage, syncTailAccumulator, admitRequest, releaseBackgroundControls,
-        });
+    type BackgroundAttachmentApi = ReturnType<typeof createBackgroundAttachmentCoordinator>;
+    let backgroundAttachment: BackgroundAttachmentApi | null = null;
+    let backgroundAttachmentPromise: Promise<BackgroundAttachmentApi> | null = null;
+
+    function ensureBackgroundAttachment(): Promise<BackgroundAttachmentApi> {
+        if (backgroundAttachment) return Promise.resolve(backgroundAttachment);
+        if (!backgroundAttachmentPromise) {
+            backgroundAttachmentPromise = import('~/utils/chat/useAi-internal/backgroundAttachment').then(
+                ({ createBackgroundAttachmentCoordinator }) => {
+                    backgroundAttachment = createBackgroundAttachmentCoordinator({
+                        view: { messages, rawMessages, tailAssistant }, threadIdRef, loading,
+                        backgroundStreamingAllowed, notificationUserId, detached, backgroundJobId, backgroundJobMode,
+                        backgroundJobInfo, navigationRevision: () => navigationRevision,
+                        disposed: () => disposed, reportFinalization, logBgStream, warnBgStream,
+                        backgroundRequestScopes, visibleRequest, serverNotificationsEnabled, streamAcc,
+                        resolveUiMessage, syncTailAccumulator, admitRequest, releaseBackgroundControls,
+                    });
+                    return backgroundAttachment;
+                }
+            ).catch(error => {
+                backgroundAttachmentPromise = null;
+                throw error;
+            });
+        }
+        return backgroundAttachmentPromise;
+    }
+
+    let historyRead: { thread: string; revision: number; pending: Promise<boolean> } | undefined;
+    async function hasPendingHistoryMessages(): Promise<boolean> {
+        if (
+            rawMessages.value.some((message) => message.pending === true) ||
+            messages.value.some((message) => message.pending === true)
+        ) {
+            return true;
+        }
+        const target = threadIdRef.value;
+        if (!target) return false;
+        if (historyRead?.thread === target && historyRead.revision === navigationRevision) return historyRead.pending;
+        const pending = messagesByThread(target)
+            .then(rows => Array.isArray(rows) && rows.some(row => row.pending === true))
+            .finally(() => { if (historyRead?.pending === pending) historyRead = undefined; });
+        historyRead = { thread: target, revision: navigationRevision, pending };
+        return pending;
+    }
+
+    async function reattachBackgroundJobs(): Promise<void> {
+        if (!backgroundAttachment && !backgroundStreamingAllowed.value && !(await hasPendingHistoryMessages())) return;
+        const api = await ensureBackgroundAttachment();
+        if (disposed) return;
+        await api.reattachBackgroundJobs();
+    }
+
+    async function reconcileForegroundGenerations(): Promise<void> {
+        if (!backgroundAttachment && !(await hasPendingHistoryMessages())) return;
+        const api = await ensureBackgroundAttachment();
+        if (disposed) return;
+        await api.reconcileForegroundGenerations();
+    }
+
+    function clearForegroundReconcileTimers(): void {
+        backgroundAttachment?.clearForegroundReconcileTimers();
+    }
+
+    function clearBackgroundJobSubscriptions(opts?: { keepTracking?: boolean }): void {
+        backgroundAttachment?.clearBackgroundJobSubscriptions(opts);
+    }
+
+    function attachedCount(): number {
+        return backgroundAttachment?.attachedCount() ?? 0;
+    }
     cleanupFns.push(clearForegroundReconcileTimers);
 
     const ensureHistorySynced = createHistorySynchronizer({
@@ -822,7 +854,9 @@ export function useChat(
                 });
                 reportFinalization(finalization);
             }
-            if (nativeRecoveryCandidates.shouldCleanup(requestScope, result)) await nativeRecoveryCandidates.cleanup(requestScope, result);
+            if (turnPipeline?.nativeRecoveryCandidates.shouldCleanup(requestScope, result)) {
+                await turnPipeline.nativeRecoveryCandidates.cleanup(requestScope, result);
+            }
             if (activeRequestId.value === requestId) activeRequestId.value = null;
             if (activeRequestScope === requestScope) {
                 activeRequestScope = null;
@@ -850,7 +884,8 @@ export function useChat(
             if (typeof id === 'string') composerMessageId = id;
             contentOrParams = params;
         }
-        const preparation = await prepareTurn(requestScope, contentOrParams, maybeParams);
+        const pipeline = await ensureTurnPipeline();
+        const preparation = await pipeline.prepareTurn(requestScope, contentOrParams, maybeParams);
         if (preparation.done) return preparation.result;
         // Only a fully prepared native background turn can outlive navigation.
         // Account/workspace changes still fence admission, even if they change
@@ -873,15 +908,22 @@ export function useChat(
         const { chatToolPreferences } = preparation.model;
         const cloud = cloudMode.value;
         requestScope.diagnosticCheckpoint = 'save_message';
-        const accepted = await acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
+        const accepted = await pipeline.acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
+            uploadInfo: preparation.turn.uploadInfo,
             admissionThreadId, newPromptSelection, firstTurnPromptId, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
-            cloud,
+            cloud, hasSavedThreadToolPreferences: preparation.model.hasSavedThreadToolPreferences,
             persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId, composerMessageId,
             projectAttachmentScope, projectExtractionScope, resolveChatProject }, {
             view: { messages, rawMessages }, threadIdRef, hooks, limits: runtimeConfig.public.limits,
             getActivePaneContext, paneBindingOwnedByView: options.paneBindingOwnedByView,
+        }).catch(error => {
+            preparation.model.pendingDecision?.abort();
+            throw error;
         });
-        if ('result' in accepted) return accepted.result;
+        if ('result' in accepted) {
+            preparation.model.pendingDecision?.abort();
+            return accepted.result;
+        }
         if (accepted.connectorDraftTransferred === false) {
             for (const key of ['advertisedToolDefs', 'enabledToolDefs', 'foregroundToolDefs'] as const) {
                 preparation.model[key] = preparation.model[key].filter(tool => !isConnectorToolName(tool.function.name));
@@ -890,57 +932,119 @@ export function useChat(
         const { userDbMsg, assistantDbMsg, requestThreadId, stopAcceptanceHeartbeat } = accepted;
         requestScope.diagnosticCheckpoint = 'start_reply';
         try {
-            return await dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId,
+            return await pipeline.dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId,
                 stopAcceptanceHeartbeat, cloud && accepted.connectorDraftTransferred === true);
         } finally { stopAcceptanceHeartbeat(); }
     }
 
-    const prepareTurn = createTurnPreparation({
-        view: { messages, rawMessages, threadIdRef, pendingPromptIdRef, abortController }, options, hooks, toast,
-        defaultModel: DEFAULT_CHAT_MODEL, connected, allowUserOverride, effectiveApiKey, hasInstanceKey,
-        guestAccessEnabled, backgroundStreamingAllowed, ssrAuthEnabled: () => runtimeConfig.public.ssrAuthEnabled === true,
-        startLogin: () => { void openRouterAuth.startLogin(); }, taskPrompt: () => activePromptContent.value,
-        enforceClientLimits, recoverNativeTurn: (...args) => recoverNativeTurn(...args),
-        flushForSend: flushTailAssistant,
-    });
-    const nativeRecoveryCandidates = createNativeRecoveryCandidates();
-    const runPreparedNative = createNativeExecution({
-        view: { rawMessages, tailAssistant, resolveUiMessage, threadIdRef, visibleRequest,
-            abortController, loading, activeRequest: () => activeRequestScope, isDetached, resetStream,
-            getActivePaneContext },
-        background: { backgroundStreamingAllowed, serverNotificationsEnabled, backgroundJobId,
-            backgroundJobMode, backgroundJobInfo, attachBackgroundJobToUi, ensureScopedBackgroundTracker,
-            normalizeBackgroundToolCalls, notifyBackgroundAdmissionUncertain, logBgStream, warnBgStream },
-        hooks, nativeRecoveryCandidates, effectiveApiKey, resolveChatLimits, taskPrompt: () => activePromptContent.value,
-        canonicalOutputLimitBytes, ownsCurrentView, reportFinalization, isStaleDevModuleError,
-    });
+    type TurnPipeline = {
+        prepareTurn: ReturnType<typeof createTurnPreparation>;
+        dispatchTurn: ReturnType<typeof createTurnDispatch>;
+        acceptUserTurn: typeof acceptUserTurn;
+        nativeRecoveryCandidates: ReturnType<typeof createNativeRecoveryCandidates>;
+    };
+    let turnPipeline: TurnPipeline | null = null;
+    let turnPipelinePromise: Promise<TurnPipeline> | null = null;
 
-    const dispatchTurn = createTurnDispatch({
-        view: { messages, rawMessages, tailAssistant, resolveUiMessage, visibleRequest, abortController,
-            loading, streamId, aborted, detached, activeRequest: () => activeRequestScope, isDetached, resetStream },
-        backgroundJobId, backgroundJobMode, backgroundJobInfo, workflowMessageScopes, hooks, toast,
-        executeNative: runPreparedNative, reportFinalization, isStaleDevModuleError,
-    });
+    function ensureTurnPipeline(): Promise<TurnPipeline> {
+        if (turnPipeline) return Promise.resolve(turnPipeline);
+        if (!turnPipelinePromise) {
+            turnPipelinePromise = Promise.all([
+                ensureDeferredBootGroup('tools'),
+                ensureBackgroundAttachment(),
+                import('~/utils/chat/useAi-internal/turnPreparation'),
+                import('~/utils/chat/useAi-internal/turnDispatch'),
+                import('~/utils/chat/useAi-internal/nativeExecution'),
+                import('~/utils/chat/useAi-internal/nativeRecovery'),
+                import('~/utils/chat/useAi-internal/turnAcceptance'),
+            ]).then(([
+                ,
+                bg,
+                { createTurnPreparation },
+                { createTurnDispatch },
+                { createNativeExecution },
+                { createNativeRecovery, createNativeRecoveryCandidates },
+                { acceptUserTurn },
+            ]) => {
+                const nativeRecoveryCandidates = createNativeRecoveryCandidates();
+                const runPreparedNative = createNativeExecution({
+                    view: { rawMessages, tailAssistant, resolveUiMessage, threadIdRef, visibleRequest,
+                        abortController, loading, activeRequest: () => activeRequestScope, isDetached, resetStream,
+                        getActivePaneContext },
+                    background: { backgroundStreamingAllowed, serverNotificationsEnabled, backgroundJobId,
+                        backgroundJobMode, backgroundJobInfo,
+                        attachBackgroundJobToUi: bg.attachBackgroundJobToUi,
+                        ensureScopedBackgroundTracker: bg.ensureScopedBackgroundTracker,
+                        normalizeBackgroundToolCalls: bg.normalizeBackgroundToolCalls,
+                        notifyBackgroundAdmissionUncertain, logBgStream, warnBgStream },
+                    hooks, nativeRecoveryCandidates, effectiveApiKey, resolveChatLimits, taskPrompt: () => activePromptContent.value,
+                    canonicalOutputLimitBytes, ownsCurrentView, reportFinalization, isStaleDevModuleError,
+                });
+                const recoverNativeTurn = createNativeRecovery({
+                    defaultModel: DEFAULT_CHAT_MODEL, forceForeground: options.forceForeground, excludedTools: options.excludedTools,
+                    backgroundAllowed: () => backgroundStreamingAllowed.value, taskPrompt: () => activePromptContent.value, hooks,
+                    onAdmitted: (requestScope, userId, assistantId, newStreamId) => {
+                        requestScope.streamId = newStreamId; streamId.value = newStreamId;
+                        rawMessages.value = rawMessages.value.filter(row => row.id !== assistantId);
+                        messages.value = messages.value.filter(row => row.id !== assistantId);
+                        if (tailAssistant.value?.id === assistantId) tailAssistant.value = null;
+                        publishRequest(requestScope, { status: 'streaming', requestId: requestScope.requestId,
+                            userMessageId: userId, assistantMessageId: assistantId });
+                    },
+                    execute: input => runPreparedNative(input),
+                });
+                const prepareTurn = createTurnPreparation({
+                    view: { messages, rawMessages, threadIdRef, pendingPromptIdRef, abortController }, options, hooks, toast,
+                    defaultModel: DEFAULT_CHAT_MODEL, connected, allowUserOverride, effectiveApiKey, hasInstanceKey,
+                    cloudStorage: runtimeConfig.public.ssrAuthEnabled === true ? runtimeConfig.public.storage : undefined,
+                    guestAccessEnabled, backgroundStreamingAllowed, ssrAuthEnabled: () => runtimeConfig.public.ssrAuthEnabled === true,
+                    startLogin: () => { void openRouterAuth.startLogin(); }, taskPrompt: () => activePromptContent.value,
+                    enforceClientLimits, recoverNativeTurn: (...args) => recoverNativeTurn(...args),
+                    flushForSend: flushTailAssistant,
+                });
+                const dispatchTurn = createTurnDispatch({
+                    view: { messages, rawMessages, tailAssistant, resolveUiMessage, visibleRequest, abortController,
+                        loading, streamId, aborted, detached, activeRequest: () => activeRequestScope, isDetached, resetStream },
+                    backgroundJobId, backgroundJobMode, backgroundJobInfo, workflowMessageScopes, hooks, toast,
+                    executeNative: runPreparedNative, reportFinalization, isStaleDevModuleError,
+                });
+                turnPipeline = { prepareTurn, dispatchTurn, acceptUserTurn, nativeRecoveryCandidates };
+                return turnPipeline;
+            }).catch(error => {
+                turnPipelinePromise = null;
+                throw error;
+            });
+        }
+        return turnPipelinePromise;
+    }
 
-    const recoverNativeTurn = createNativeRecovery({
-        defaultModel: DEFAULT_CHAT_MODEL, forceForeground: options.forceForeground, excludedTools: options.excludedTools,
-        backgroundAllowed: () => backgroundStreamingAllowed.value, taskPrompt: () => activePromptContent.value, hooks,
-        onAdmitted: (requestScope, userId, assistantId, newStreamId) => {
-            requestScope.streamId = newStreamId; streamId.value = newStreamId;
-            rawMessages.value = rawMessages.value.filter(row => row.id !== assistantId);
-            messages.value = messages.value.filter(row => row.id !== assistantId);
-            if (tailAssistant.value?.id === assistantId) tailAssistant.value = null;
-            publishRequest(requestScope, { status: 'streaming', requestId: requestScope.requestId,
-                userMessageId: userId, assistantMessageId: assistantId });
-        },
-        execute: input => runPreparedNative(input),
-    });
 
+    let warmedAt = -Infinity;
+    let warmedGeneration = -1;
+    let warmedAccount = -1;
+    function prewarmSendPipeline() {
+        if (disposed || import.meta.server) return;
+        const generation = getWorkspaceGeneration();
+        if (generation === warmedGeneration && warmedAccount === accountRevision &&
+            performance.now() - warmedAt < 60_000) return;
+        warmedGeneration = generation;
+        warmedAccount = accountRevision;
+        warmedAt = performance.now();
+        // Intent only. A failed preload must leave the real send free to retry.
+        void Promise.allSettled([
+            ensureTurnPipeline(),
+            import('~/utils/chat/useAi-internal/foregroundStream'),
+            import('~/core/auth/openrouter-build'),
+            import('~/db/project-workspace'),
+            resolveChatLimits(getActiveWorkspaceId() ?? 'local'),
+            !options.forceForeground && backgroundStreamingAllowed.value && getBackgroundClientToolCapability(),
+        ]);
+    }
 
     // END sendMessage
 
     /** Retry the latest turn, reusing a valid saved provider request when available. */
-    async function retryMessage(messageId: string, modelOverride?: string) {
+    async function retryMessage(messageId: string, modelOverride?: string, options?: import('~/utils/chat/types').ChatReasoningOptions) {
         if (disposed || loading.value || activeRequestId.value)
             return { status: 'rejected' as const, reason: disposed ? 'unavailable' as const : 'busy' as const };
         const threadId = threadIdRef.value;
@@ -963,7 +1067,7 @@ export function useChat(
                 if (checkpoint.version !== 1)
                     return { status: 'rejected' as const, reason: 'unavailable' as const,
                         error: 'This saved attempt uses an unsupported recovery version. Update the app or edit the draft to prepare a new request.' };
-                return sendMessage({ ...checkpoint.input, model: modelOverride || checkpoint.input.model, retryRecoveryRequestId: checkpoint.request_id });
+                return sendMessage({ ...checkpoint.input, ...options, model: modelOverride || checkpoint.input.model, retryRecoveryRequestId: checkpoint.request_id });
             }
         }
         const { retryMessageImpl } = await import('~/utils/chat/useAi-internal/retry');
@@ -979,7 +1083,7 @@ export function useChat(
                 defaultModelId: DEFAULT_CHAT_MODEL,
             },
             messageId,
-            modelOverride
+            modelOverride, options
         );
     }
 
@@ -996,14 +1100,17 @@ export function useChat(
      */
     let activeContinuationScope: ChatRequestScope | null = null;
     function getContinuationScope(): ChatRequestScope | null { return activeContinuationScope; }
-    async function continueMessage(messageId: string, modelOverride?: string) {
+    async function continueMessage(messageId: string, modelOverride?: string, options?: import('~/utils/chat/types').ChatReasoningOptions) {
         if (disposed || loading.value || activeRequestId.value) return;
         const request = admitRequest('continue');
         const requestId = request.requestId;
         activeContinuationScope = request;
         const continuationGeneration = getWorkspaceGeneration();
         try {
-            const { continueMessageImpl } = await import('~/utils/chat/useAi-internal/continue');
+            const [{ continueMessageImpl }, bg] = await Promise.all([
+                import('~/utils/chat/useAi-internal/continue'),
+                ensureBackgroundAttachment(),
+            ]);
             if (isRequestCancelled(request) || getDb() !== request.originDb
                 || getWorkspaceGeneration() !== continuationGeneration) return;
             await continueMessageImpl(
@@ -1020,6 +1127,7 @@ export function useChat(
                     streamAcc,
                     streamState,
                     hooks,
+                    cloudStorage: runtimeConfig.public.ssrAuthEnabled === true ? runtimeConfig.public.storage : undefined,
                     effectiveApiKey,
                     hasInstanceKey,
                     hasUserKey: computed(() => allowUserOverride.value && connected.value),
@@ -1034,14 +1142,7 @@ export function useChat(
                         return Object.freeze({ model: model.metadata, source: model.source,
                             userMaxContextTokens: preference.maxContextTokens });
                     },
-                    catalogModel: (selectedModelId) => {
-                        const { catalog, favoriteModels } = useModelStore();
-                        const id = openRouterCatalogLookupId(selectedModelId);
-                        // Exact IDs win over aliases, as in send's context resolution.
-                        return catalog.value.find((entry) => entry.id === id) ?? favoriteModels.value.find((entry) => entry.id === id)
-                            ?? catalog.value.find((entry) => entry.canonical_slug === id)
-                            ?? favoriteModels.value.find((entry) => entry.canonical_slug === id);
-                    },
+                    catalogModel: (selectedModelId) => useModelStore().resolveKnownModel(selectedModelId).model,
                     backgroundStreamingAllowed:
                         backgroundStreamingAllowed.value,
                     workspaceId: request.workspaceId,
@@ -1068,7 +1169,7 @@ export function useChat(
                                 threadId: params.threadId,
                                 messageId: params.messageId,
                             };
-                            return attachBackgroundJobToUi({
+                            return bg.attachBackgroundJobToUi({
                                 ...params,
                                 userId: request.originUserId!,
                                 workspaceId: params.workspaceId,
@@ -1077,7 +1178,7 @@ export function useChat(
                                 request,
                             });
                         }
-                        return ensureScopedBackgroundTracker({
+                        return bg.ensureScopedBackgroundTracker({
                             ...params,
                             userId: request.originUserId!,
                             workspaceId: params.workspaceId,
@@ -1090,7 +1191,7 @@ export function useChat(
                     resetStream,
                 },
                 messageId,
-                modelOverride
+                modelOverride, options
             );
         } finally {
             if (!request.finalization && request.attached.value)
@@ -1120,6 +1221,8 @@ export function useChat(
                 activeContinuationScope = null;
             }
         }
+        const state = request.publicState.value;
+        return state.status === 'terminal' ? state.result : { status: 'detached' as const };
     }
 
     /**
@@ -1188,6 +1291,11 @@ export function useChat(
             seedMessages?: ChatMessage[];
             pendingPromptId?: string | null;
             historyAlreadyLoaded?: boolean;
+            /**
+             * Called at most once, when the incoming history has replaced the
+             * outgoing rows (before durable-job reattachment settles).
+             */
+            onHistoryReady?: () => void;
         } = {}
     ): Promise<void> {
         if (disposed) {
@@ -1316,6 +1424,7 @@ export function useChat(
                 : null;
         backgroundJobId.value = null;
         backgroundJobMode.value = 'none';
+        backgroundJobInfo.value = null;
 
         visibleRequest.value = null;
         if (!isForegroundStreamActive || canDetachAdmission) {
@@ -1334,10 +1443,31 @@ export function useChat(
             clearConversation({ persistence: 'preserve' });
         }
 
-        // A loaded seed skips the history reload, which is what reattaches
-        // durable generations; reattach them as a new controller does.
-        if (historyLoadedFor.value) await reattachBackgroundJobs();
-        await ensureHistorySynced();
+        // Tell the view once the incoming rows have replaced the outgoing ones.
+        // Reattachment and reconciliation below only update those rows in place.
+        const onHistoryReady = switchOptions.onHistoryReady;
+        let historyReadyNotified = false;
+        const notifyHistoryReady = () => {
+            if (historyReadyNotified || !ownsSwitch()) return;
+            historyReadyNotified = true;
+            onHistoryReady?.();
+        };
+        let stopHistoryReadyWatch: (() => void) | undefined;
+        if (onHistoryReady) {
+            if (!nextThreadId || historyLoadedFor.value === nextThreadId) notifyHistoryReady();
+            else stopHistoryReadyWatch = watch(historyLoadedFor, (loadedFor) => {
+                if (loadedFor === nextThreadId && threadIdRef.value === nextThreadId) notifyHistoryReady();
+            }, { flush: 'sync' });
+        }
+
+        try {
+            // A loaded seed skips the history reload, which is what reattaches
+            // durable generations; reattach them as a new controller does.
+            if (historyLoadedFor.value) await reattachBackgroundJobs();
+            await ensureHistorySynced();
+        } finally {
+            stopHistoryReadyWatch?.();
+        }
     }
 
     function clear() {
@@ -1395,16 +1525,35 @@ export function useChat(
 
     // Recovery reads browser-local storage. Direct chat routes also create this
     // controller during SSR, where IndexedDB is unavailable.
+    let attachRecoveryPromise: Promise<void> | null = null;
     if (typeof window !== 'undefined') {
-        void reattachBackgroundJobs();
-        // Seeded histories skip ensureHistorySynced, so recover abandoned
-        // foreground generations on attach (e.g. refresh mid-stream).
+        // A preview mounts before the pane finishes its full database read.
+        // Share only its pending flag, never the display rows. Keep the normal
+        // filtered recovery reads for pending, failed and plugin-filtered loads.
+        const recoverOnAttach = async () => {
+            if (options.openingPending) {
+                const revision = navigationRevision;
+                const generation = getWorkspaceGeneration();
+                const pending = await options.openingPending.catch(() => undefined);
+                if (disposed || navigationRevision !== revision || getWorkspaceGeneration() !== generation ||
+                    threadIdRef.value !== initialThreadId) return;
+                if (pending === false && !hooks.hasFilter('db.messages.byThread:filter:output')) return;
+            }
+            void reattachBackgroundJobs();
+            // Seeded histories skip ensureHistorySynced; recover foreground
+            // generations on attach (e.g. refresh mid-stream).
+            if (threadIdRef.value) await reconcileForegroundGenerations();
+        };
         if (threadIdRef.value) {
-            void reconcileForegroundGenerations().catch((error) => {
-                if (import.meta.dev) {
-                    console.warn('[useChat] attach-time recovery failed', errorDiagnostics(error));
-                }
-            });
+            attachRecoveryPromise = recoverOnAttach()
+                .catch((error) => {
+                    if (import.meta.dev) {
+                        console.warn('[useChat] attach-time recovery failed', errorDiagnostics(error));
+                    }
+                })
+                .finally(() => {
+                    attachRecoveryPromise = null;
+                });
         }
     }
 
@@ -1483,9 +1632,10 @@ export function useChat(
             messageId: info?.messageId ?? null,
         });
         try {
-            const cancellation = { pending: false };
+            const { abortBackgroundJob, pollJobStatus } = await import('../../utils/chat/openrouterStream');
+            const outcome = { stopping: false };
             const aborted = await abortBackgroundJob(jobId, (state) => {
-                cancellation.pending = state === 'cancel_requested';
+                outcome.stopping = state === 'cancel_requested';
                 logBgStream('abort-background-outcome', { jobId, state });
             });
             if (aborted) {
@@ -1493,7 +1643,7 @@ export function useChat(
                 await markBackgroundStopped(request);
                 return;
             }
-            if (cancellation.pending) {
+            if (outcome.stopping) {
                 if (backgroundJobId.value === jobId && stoppingJobId !== jobId) {
                     stoppingJobId = jobId;
                     toast.add({ id: `background-stop:${jobId}`, title: 'Stopping response…', color: 'info', duration: 0 });
@@ -1561,6 +1711,7 @@ export function useChat(
             /* intentionally empty */
         }
         try {
+            const { abortBackgroundAdmission } = await import('../../utils/chat/openrouterStream');
             const result = await abortBackgroundAdmission(admissionId, scope?.workspaceId ?? continuation?.workspaceId);
             if (result.aborted && (!result.state || result.state === 'aborted')) {
                 await markBackgroundStopped(scope ?? continuation ?? undefined);
@@ -1654,7 +1805,10 @@ export function useChat(
             /* intentionally empty */
         }
         requestScope.accumulator.finalize({ aborted: true });
-        if (tailAssistant.value?.pending) tailAssistant.value.pending = false;
+        if (tailAssistant.value?.pending) {
+            tailAssistant.value.pending = false;
+            triggerRef(tailAssistant);
+        }
         try {
             const showAbort =
                 typeof appConfig.errors === 'object' &&
@@ -1681,6 +1835,7 @@ export function useChat(
         rawMessages,
         sendMessage,
         send: sendMessage,
+        prewarmSendPipeline,
         retryMessage,
         continueMessage,
         loading,
@@ -1695,7 +1850,16 @@ export function useChat(
         flushTailAssistant,
         applyLocalEdit,
         replaceCanonicalHistory,
-        ensureHistorySynced,
+        ensureHistorySynced: async () => {
+            // Mount also requests a sync. A seeded preview is already doing
+            // this reconciliation; only this initial owner can join it.
+            if (options.openingPending && attachRecoveryPromise && navigationRevision === 0 &&
+                threadIdRef.value === initialThreadId && historyLoadedFor.value === initialThreadId) {
+                return attachRecoveryPromise;
+            }
+            await ensureHistorySynced();
+            if (attachRecoveryPromise) await attachRecoveryPromise;
+        },
         abort: abortChat,
         clear,
         clearConversation,

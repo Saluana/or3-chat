@@ -10,9 +10,10 @@
 import type { PluginGrantReviewSnapshot } from '../grant-review';
 import { evaluateReviewedPluginGrant } from '../grant-review';
 import {
+    capabilityDeadlineMs,
+    MAX_PAID_CALL_MS,
     ContainmentBudgetLedger,
     resolveContainmentBudgets,
-    validateUiTreeBudgets,
     type ContainmentBudgets,
 } from './budgets';
 import {
@@ -32,9 +33,11 @@ import {
 import { RpcSession } from './rpc-session';
 import type { HostSessionAuthority } from './session-authority';
 import {
-    validatePortableUiNode,
+    validateRenderPayload,
     type PortableUiNode,
 } from './ui-primitives';
+
+export { validateRenderPayload };
 
 export type WorkerCrashReport = {
     readonly pluginId: string;
@@ -101,6 +104,7 @@ export type HostPluginEvent =
     | {
           readonly status: 'rendered';
           readonly name: 'ui.render';
+          readonly viewId?: string;
           readonly key?: string | null;
           readonly navigation?: readonly PortableUiNode[];
           readonly title: string | null;
@@ -210,50 +214,6 @@ function readString(value: unknown): string | null {
     return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
-function isUnknownArray(value: unknown): value is unknown[] {
-    return Array.isArray(value);
-}
-
-/**
- * Validate a `ui.render` payload against the primitive schema and the UI-tree
- * budgets. Rendering never relies on the publisher validating its own tree.
- */
-export function validateRenderPayload(payload: Readonly<Record<string, unknown>>): {
-    readonly ok: true;
-    readonly title: string | null;
-    readonly nodes: readonly PortableUiNode[];
-    readonly key: string | null;
-    readonly navigation: readonly PortableUiNode[];
-    readonly metrics: { readonly nodes: number; readonly depth: number; readonly textBytes: number };
-} | { readonly ok: false; readonly reason: string } {
-    if (payload.key !== undefined && (typeof payload.key !== 'string' || payload.key.length > 128)) return {ok:false,reason:'ui.render key must be a bounded string'};
-    const rawNodes = payload.nodes;
-    const rawNavigation = payload.navigation ?? [];
-    if (!isUnknownArray(rawNavigation)) return {ok:false,reason:'ui.render navigation must be an array'};
-    if (!isUnknownArray(rawNodes)) {
-        return { ok: false, reason: 'ui.render requires a nodes array' };
-    }
-    const nodes: PortableUiNode[] = [];
-    for (const raw of [...rawNodes, ...rawNavigation]) {
-        const validated = validatePortableUiNode(raw);
-        if (!validated.ok) return { ok: false, reason: validated.message };
-        nodes.push(validated.node);
-    }
-    if (nodes.some((node, i) => node.type === 'pane' && (i !== 0 || rawNodes.length !== 1))) {
-        return { ok: false, reason: 'A pane must be the only root node in its view.' };
-    }
-    const metrics = validateUiTreeBudgets({ type: 'box', children: nodes });
-    if (!metrics.ok) return { ok: false, reason: metrics.message };
-    return {
-        ok: true,
-        title: readString(payload.title),
-        key: readString(payload.key),
-        nodes: nodes.slice(0, rawNodes.length),
-        navigation: nodes.slice(rawNodes.length),
-        metrics: { nodes: metrics.nodes, depth: metrics.depth, textBytes: metrics.textBytes },
-    };
-}
-
 /**
  * Slot → reviewed grant mapping. Dashboard and command-palette contributions
  * carry distinct grants; the host boundary enforces them even when a publisher
@@ -319,6 +279,12 @@ export class WorkerIsolationRuntime {
     #bootstrapReady = false;
     #bootstrapFailure: string | null = null;
     #bootstrapWaiters = new Set<(outcome: { readonly ready: boolean; readonly failure: string | null }) => void>();
+    #events = 0;
+    #eventWindowStart = -Infinity;
+    #windowEvents = 0;
+    #windowLogs = 0;
+    #paidCalls = 0;
+    #draining = false;
     #activationTimer: ReturnType<typeof setTimeout> | null = null;
     #budgetReason: string | null = null;
 
@@ -352,7 +318,10 @@ export class WorkerIsolationRuntime {
         const budgetPort: HostRpcBudgetPort = {
             admitCall: () => this.#ledger.admitCall(),
             releaseCall: () => this.#ledger.releaseCall(),
-            clampDeadlineMs: (requested) => this.#clampDeadlineMs(requested),
+            clampDeadlineMs: (requested, method, params) => this.#clampDeadlineMs(
+                requested,
+                options.budgets?.defaultCallDeadlineMs ?? capabilityDeadlineMs(method, params)
+            ),
             onTerminalBreach: ({ kind, message }) => {
                 this.#budgetReason = message;
                 this.#reportCrash(`budget-exceeded:${kind}`, true);
@@ -390,9 +359,12 @@ export class WorkerIsolationRuntime {
                 this.#postToWorker(envelope);
             },
             maxInFlight: options.maxInFlight ?? this.#budgets.maxConcurrentCalls,
-            defaultDeadlineMs: options.defaultDeadlineMs ?? this.#budgets.defaultCallDeadlineMs,
+            // An inbound UI action can await a paid capability before answering.
+            defaultDeadlineMs: options.defaultDeadlineMs ?? options.budgets?.defaultCallDeadlineMs ??
+                (this.#capabilityNames.some(method => method === 'ai.complete' || method === 'ai.images.generate')
+                    ? MAX_PAID_CALL_MS + 1000 : this.#budgets.defaultCallDeadlineMs),
             // Host→plugin ids are prefixed so a cancel cannot target the wrong side.
-            idPrefix: `hp-${options.pluginId}`,
+            idPrefix: 'hp',
             now: options.now,
         });
     }
@@ -518,7 +490,7 @@ export class WorkerIsolationRuntime {
         this.#startActivationWatchdog();
         this.#postToWorker(
             createRpcEvent({
-                id: `boot-${this.#pluginId}`,
+                id: 'runtime-bootstrap',
                 name: 'runtime.bootstrap',
                 payload: {
                     pluginId: this.#pluginId,
@@ -606,8 +578,7 @@ export class WorkerIsolationRuntime {
         return registered;
     }
 
-    #clampDeadlineMs(requested: number | undefined): number {
-        const ceiling = this.#budgets.defaultCallDeadlineMs;
+    #clampDeadlineMs(requested: number | undefined, ceiling: number): number {
         if (requested === undefined || !Number.isFinite(requested)) return ceiling;
         if (requested <= 0) return ceiling;
         return Math.min(requested, ceiling);
@@ -629,8 +600,21 @@ export class WorkerIsolationRuntime {
                 return;
             }
             this.#budgetReason = decision.message;
+            if (this.#paidCalls > 0) {
+                // No new work during drain. Bound even a transport ignoring cancellation.
+                this.#draining = true;
+                this.#activationTimer = setTimeout(() => this.#reportCrash('budget-exceeded:activation-ms', true), MAX_PAID_CALL_MS + 1000);
+                return;
+            }
             this.#reportCrash(`budget-exceeded:${decision.kind}`, true);
         }, this.#budgets.maxActivationMs);
+    }
+
+    /** Once the last paid call settles, let the worker consume it and publish a final render. */
+    #finishDraining(): void {
+        if (!this.#draining || this.#paidCalls > 0 || !this.#worker) return;
+        if (this.#activationTimer) clearTimeout(this.#activationTimer);
+        this.#activationTimer = setTimeout(() => this.#reportCrash('budget-exceeded:activation-ms', true), 1000);
     }
 
     #postToWorker(envelope: RpcEnvelope): void {
@@ -685,7 +669,19 @@ export class WorkerIsolationRuntime {
         }
 
         if (parsed.envelope.kind === 'request') {
-            await this.#broker.dispatch(parsed.envelope);
+            const request = parsed.envelope;
+            if (this.#draining || (this.#paidCalls && this.#ledger.snapshot().activationMs >= this.#budgets.maxActivationMs)) {
+                this.#postToWorker({ v: 1, kind: 'error', id: request.id, code: 'budget-exceeded', message: 'Activation is ending' });
+                return;
+            }
+            const paid = request.method === 'ai.complete' || request.method === 'ai.images.generate';
+            if (paid) this.#paidCalls++;
+            try {
+                await this.#broker.dispatch(request);
+            } finally {
+                if (paid) this.#paidCalls--;
+                this.#finishDraining();
+            }
             return;
         }
         if (parsed.envelope.kind === 'cancel') {
@@ -700,6 +696,16 @@ export class WorkerIsolationRuntime {
             return;
         }
         if (parsed.envelope.kind === 'event') {
+            const now = this.#now();
+            if (now - this.#eventWindowStart >= 1000) {
+                this.#eventWindowStart = now;
+                this.#windowEvents = 0;
+                this.#windowLogs = 0;
+            }
+            if (++this.#events > 10_000 || ++this.#windowEvents > 200) {
+                this.#reportCrash('budget-exceeded:events', true);
+                return;
+            }
             if (this.#handleBootstrapEvent(parsed.envelope)) {
                 return;
             }
@@ -746,7 +752,20 @@ export class WorkerIsolationRuntime {
      * trees are reported, never rendered.
      */
     #handlePluginEvent(event: RpcEventEnvelope): boolean {
+        if (event.name === 'runtime.log') {
+            const { level, message } = event.payload;
+            if (++this.#windowLogs <= 20 && typeof message === 'string' &&
+                typeof level === 'string' && ['debug', 'info', 'warn', 'error'].includes(level)) {
+                this.#deliverEvent({ status: 'forwarded', name: event.name, payload: { level, message: message.slice(0, 2000) } });
+            }
+            return true;
+        }
         if (event.name === UI_RENDER_EVENT) {
+            const viewId = event.payload.viewId;
+            if (viewId !== undefined && (typeof viewId !== 'string' || !/^chat-home:[a-z0-9-]{1,80}$/.test(viewId))) {
+                this.#deliverEvent({ status: 'invalid', name: event.name, reason: 'Invalid render view ID' });
+                return true;
+            }
             const rendered = validateRenderPayload(event.payload);
             if (!rendered.ok) {
                 this.#deliverEvent({
@@ -759,6 +778,7 @@ export class WorkerIsolationRuntime {
             this.#deliverEvent({
                 status: 'rendered',
                 name: UI_RENDER_EVENT,
+                ...(viewId === undefined ? {} : { viewId }),
                 title: rendered.title,
                 nodes: rendered.nodes,
                 navigation: rendered.navigation,
@@ -788,6 +808,10 @@ export class WorkerIsolationRuntime {
                     name: event.name,
                     reason: `Grant ${requiredGrant} was not approved (${decision.reason})`,
                 });
+                return true;
+            }
+            if (this.#contributions.size >= 32 && !this.#contributions.has(validated.contribution.contributionId)) {
+                this.#reportCrash('budget-exceeded:contributions', true);
                 return true;
             }
             this.#contributions.set(

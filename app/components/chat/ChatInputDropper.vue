@@ -1,14 +1,19 @@
 <template>
     <ChatComposerShell
-        id="chat-input-main"
+        data-chat-input
         ref="composerShell"
         size="sm"
         :class="[
             isDragging
-                ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-                : 'hover:border-(--md-primary) focus-within:border-(--md-primary) dark:focus-within:border-gray-600',
+                ? 'border-primary bg-primary/10'
+                : 'hover:border-(--md-primary) focus-within:border-(--md-primary)',
             loading ? 'opacity-90 pointer-events-auto' : '',
-            { 'chat-input-main--multiline': editorMultiline },
+            {
+                'chat-input-main--multiline': editorMultiline,
+                'chat-input-main--has-attachments': uploadedImages.length > 0 || largeTextBlocks.length > 0 || attachmentTrayCollapsing,
+                'chat-input-main--has-compat': modelCannotReadAttachments && !streaming,
+                'chat-input-main--has-quote': showTouchQuote,
+            },
             mainContainerProps?.class || '',
         ]"
         :data-theme-target="mainContainerProps?.['data-theme-target']"
@@ -68,6 +73,9 @@
                 </details>
             </div>
             <!-- A notice sits in its own panel above the draft, so it never reads as part of the message. -->
+            <div v-if="modelCannotReadAttachments && !streaming" role="status" class="chat-composer-notice text-sm">
+                {{ attachmentWarningMessage }}
+            </div>
             <div v-if="!modelCannotReadAttachments && toolCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="chat-composer-notice">
                 <div class="flex items-start gap-2.5">
                     <UIcon :name="iconNotice" class="mt-px size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
@@ -83,7 +91,7 @@
                     <UButton v-if="toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
                 </div>
             </div>
-            <ChatConnectorKeyNotice :thread-id="props.threadId" :draft-id="promptOwnerId" @open="openConnectorSettings" />
+            <ChatConnectorKeyNotice :chat="compatibilityConnectors" @open="openConnectorSettings" />
             <ConnectorReadRecovery v-if="props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
                 :thread-id="props.threadId" :loading="loading" :flush-draft="flushConnectorRecoveryDraft"
                 @recovered="emit('connector-read-recovered', $event)" />
@@ -99,10 +107,10 @@
                     :data-theme-target="editorProps?.['data-theme-target']"
                     :data-theme-matches="editorProps?.['data-theme-matches']"
                 >
-                    <!-- TipTap Editor -->
+                    <!-- TipTap Editor (lazy loaded on interaction or idle) -->
                     <component
-                        :is="editorContent"
-                        v-if="editor && editorContent"
+                        :is="EditorContentComponent"
+                        v-if="editor && EditorContentComponent"
                         class="chat-input-editor prosemirror-host"
                         :editor="(editor as any)"
                         :data-theme-target="editorProps?.['data-theme-target']"
@@ -110,10 +118,25 @@
                             editorProps?.['data-theme-matches']
                         "
                     />
-                    <!-- Keep the same themed line box while TipTap initializes. -->
-                    <div v-else class="chat-input-editor prosemirror-host" aria-hidden="true">
-                        <div class="tiptap ProseMirror">
-                            <p class="is-editor-empty" :data-placeholder="composerPlaceholder"><br /></p>
+                    <!-- Keep the exact same themed line box and interactive textbox while TipTap loads lazily. -->
+                    <div v-else class="chat-input-editor prosemirror-host">
+                        <div
+                            ref="fallbackEditorRef"
+                            class="tiptap ProseMirror"
+                            :role="composerMounted ? 'textbox' : undefined"
+                            :aria-label="composerMounted ? 'Message input' : undefined"
+                            :aria-multiline="composerMounted ? 'true' : undefined"
+                            :contenteditable="composerMounted && !viewOnly ? 'true' : undefined"
+                            @focus="onFallbackFocus"
+                            @blur="pendingFocusAfterInit = false"
+                            @pointerdown="onFallbackInteract"
+                            @compositionstart="onFallbackComposition"
+                            @compositionend="onFallbackComposition"
+                            @input="onFallbackInput"
+                            @keydown="onFallbackKeydown"
+                            @paste="onFallbackPaste"
+                        >
+                            <p :class="{ 'is-editor-empty': !promptText }" :data-placeholder="composerPlaceholder"><br /></p>
                         </div>
                     </div>
                 </div>
@@ -142,6 +165,7 @@
                     <div class="chat-input-settings-btn relative shrink-0">
                         <ClientOnly>
                             <ResponsiveSettingsSurface
+                                v-if="settingsSurfaceActivated || chatSettingsOpen"
                                 v-model:open="chatSettingsOpen"
                                 :mobile="isMobile"
                                 title="Chat settings"
@@ -165,6 +189,7 @@
                                 <template #content>
                                     <ChatSettingsPopover
                                         :key="props.paneId"
+                                        :restore-version="restoreSavedVersion"
                                         :sheet="isMobile"
                                         :container-width="containerWidth"
                                         :loading="loading"
@@ -185,6 +210,7 @@
                                         @compact="compactFromSettings"
                                         @cancel-compaction="emit('cancel-compaction')"
                                         :pane-id="promptOwnerId"
+                                        :tool-preferences="composerTools"
                                         :prompt-selection-revision="promptSelectionRevision"
                                         v-model:model="selectedModel"
                                         :model-variant="modelVariant"
@@ -212,6 +238,21 @@
                                     />
                                 </template>
                             </ResponsiveSettingsSurface>
+                            <UButton
+                                v-else
+                                v-bind="settingsButtonProps"
+                                label="Open"
+                                type="button"
+                                aria-label="Settings"
+                                aria-haspopup="dialog"
+                                aria-expanded="false"
+                                @pointerenter="warmChatSettings"
+                                @pointerdown="warmChatSettings"
+                                @focus="warmChatSettings"
+                                @click="openChatSettings"
+                            >
+                                <UIcon :name="iconModelSettings" class="w-4 h-4" />
+                            </UButton>
                             <template #fallback>
                                 <UButton
                                     v-bind="settingsButtonProps"
@@ -299,6 +340,7 @@
                             "
                             type="button"
                             aria-label="Send message"
+                            :title="historyLoading ? 'Loading conversation history' : undefined"
                             :aria-busy="sendBusy"
                         >
                             <UIcon :name="sendBusy ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': sendBusy }" aria-hidden="true" />
@@ -324,10 +366,11 @@
         <TransitionGroup
             tag="div"
             name="or3-reveal"
+            :key="attachmentTrayRevision"
             ref="attachmentGroup"
             :class="{ 'can-scroll-left': canScrollLeft, 'can-scroll-right': canScrollRight }"
             @scroll.passive="measureAttachmentScroll"
-            @after-leave="measureAttachmentScroll"
+            @after-leave="onAttachmentAfterLeave"
             class="chat-input-attachments relative mx-3.5 mb-3.5 grid gap-3"
             @before-leave="holdLeavingAttachment"
         >
@@ -340,18 +383,19 @@
                 <img
                     :src="image.url"
                     :alt="'Uploaded Image ' + (image.displayIndex + 1)"
-                    class="chat-input-attachment-image w-full h-full object-cover rounded-[var(--md-border-radius-small,var(--md-border-radius))] shadow-sm border-[length:var(--md-border-width)] border-gray-200 dark:border-gray-700"
+                    class="chat-input-attachment-image w-full h-full object-cover rounded-[var(--md-border-radius-small,var(--md-border-radius))] shadow-sm border-[length:var(--md-border-width)] border-default"
+                    @click.stop
                 />
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
-                    @click="removeImage(image.index)"
+                    @click.stop="removeImage(image.index)"
                     :disabled="loading"
                     aria-label="Remove image"
                     :aria-describedby="`${attachmentNameId}-${image.index}`"
                 />
                 <div
                     :id="`${attachmentNameId}-${image.index}`"
-                    class="chat-input-attachment-image-name absolute bottom-0 left-0 right-0 bg-black/70 text-white text-[11px] p-1 truncate group-hover:opacity-100 opacity-0 transition-opacity duration-[var(--app-motion-duration-medium,200ms)] ease-[var(--app-motion-easing-standard,ease)] rounded-b-[var(--md-border-radius-small,var(--md-border-radius))]"
+                    class="chat-input-attachment-image-name absolute bottom-0 left-0 right-0 bg-(--md-inverse-surface)/80 text-(--md-inverse-on-surface) text-[11px] p-1 truncate group-hover:opacity-100 opacity-0 transition-opacity duration-[var(--app-motion-duration-medium,200ms)] ease-[var(--app-motion-easing-standard,ease)] rounded-b-[var(--md-border-radius-small,var(--md-border-radius))]"
                 >
                     {{ image.name }}
                 </div>
@@ -373,6 +417,7 @@
             >
                 <div
                     class="chat-input-attachment-pdf-inner flex flex-col items-center justify-center w-full h-full"
+                    @click.stop
                 >
                     <span
                         class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase bg-(--ui-bg-accented) text-(--ui-text) px-1 py-0.5 rounded mb-1"
@@ -387,7 +432,7 @@
                 </div>
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
-                    @click="removeImage(file.index)"
+                    @click.stop="removeImage(file.index)"
                     :disabled="loading"
                     :aria-label="file.kind === 'audio' ? 'Remove audio' : file.kind === 'video' ? 'Remove video' : 'Remove PDF'"
                     :aria-describedby="`${attachmentNameId}-${file.index}`"
@@ -398,7 +443,7 @@
                 v-for="(block, tIndex) in largeTextBlocks"
                 :key="'txt-' + block.id"
                 :class="[
-                    'chat-input-attachment-text-container relative group aspect-square overflow-hidden flex items-center justify-center bg-(--md-surface-container-low) p-2 text-center',
+                    'chat-input-attachment-text-container relative group col-span-2 rounded-xl overflow-hidden flex items-center justify-center bg-(--md-surface-container-low) p-2 text-center',
                     attachmentTextContainerProps?.class || '',
                 ]"
                 :data-theme-target="
@@ -409,26 +454,22 @@
                 "
             >
                 <div
-                    class="chat-input-attachment-text-inner flex flex-col items-center justify-center w-full h-full"
+                    class="chat-input-attachment-text-inner flex flex-col items-start justify-center min-w-0 w-full pr-4 text-left"
+                    @click.stop
                 >
-                    <span
-                        class="chat-input-attachment-text-inner-label text-[10px] font-semibold tracking-wide uppercase bg-black text-white px-1 py-0.5 rounded mb-1"
-                        >TXT</span
-                    >
-                    <span
-                        class="chat-input-attachment-text-inner-name text-[11px] leading-snug line-clamp-2 px-1 wrap-break-word"
-                        :title="block.previewFull"
-                    >
-                        {{ block.preview }}
-                    </span>
-                    <span
-                        class="chat-input-attachment-text-inner-wordcount mt-1 text-[10px] opacity-70 whitespace-nowrap"
-                        >{{ block.wordCount.toLocaleString() }} {{ block.wordCount === 1 ? 'word' : 'words' }}</span
-                    >
+                    <span class="w-full truncate text-xs font-medium" :title="block.previewFull">{{ block.preview }}</span>
+                    <span class="text-[11px]">TXT · {{ block.wordCount.toLocaleString() }} words</span>
+                    <button
+                        type="button"
+                        class="text-xs underline underline-offset-2 py-1"
+                        :disabled="loading || restoringDraft"
+                        @mousedown.prevent
+                        @click.stop="showInTextField(block.id)"
+                    >Show in text field</button>
                 </div>
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
-                    @click="removeTextBlock(tIndex)"
+                    @click.stop="removeTextBlock(tIndex)"
                     :disabled="loading"
                     aria-label="Remove text block"
                 />
@@ -439,7 +480,7 @@
         <div
             v-if="isDragging"
             :class="[
-                'chat-input-drag-and-drop-overlay absolute inset-0 bg-blue-50 dark:bg-blue-900/20 border-blue-500 flex items-center justify-center z-50',
+                'chat-input-drag-and-drop-overlay absolute inset-0 bg-primary/10 border-primary flex items-center justify-center z-50',
                 dragOverlayProps?.class || '',
             ]"
             :data-theme-target="dragOverlayProps?.['data-theme-target']"
@@ -448,9 +489,9 @@
             <div class="text-center">
                 <UIcon
                     :name="iconUpload"
-                    class="w-12 h-12 mx-auto mb-3 text-blue-500"
+                    class="w-12 h-12 mx-auto mb-3 text-primary"
                 />
-                <p class="text-blue-600 dark:text-blue-400 text-sm font-medium">
+                <p class="text-primary text-sm font-medium">
                     Drop files to attach
                 </p>
             </div>
@@ -468,22 +509,23 @@
 </template>
 
 <script setup lang="ts">
-import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
+import { disclosureMotionDuration, holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
 import { policyString } from '~~/shared/config/operator-policy';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
 import { modelPrices } from '~~/shared/ai/model-catalog';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
-import { useChatConnectors } from '~/composables/connectors/useConnectors';
+import { useChatConnectorsRead } from '~/composables/connectors/connector-bridge';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { openRouterToolCapability, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
-import { presentError } from '~~/shared/errors';
+import { errorDiagnostics, presentError } from '~~/shared/errors';
 import { claimAutomaticCompaction, CompactionError } from '~/db/compaction';
 import { useContextPreview } from '~/composables/chat/useContextPreview';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useModelStore } from '~/composables/chat/useModelStore';
-import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
+import { PLAIN_TEXT_STARTER_KIT } from '~/utils/editor/plain-text-starter-kit';
 import { hasConnectorGrant } from '~/utils/chat/tool-preferences';
 import { useOpenAiKey } from '~/core/auth/useOpenAiKey';
 import { canAdmitTurnModel, filterTurnTools, turnCredentialSource } from '~/utils/chat/turn-model';
@@ -504,6 +546,9 @@ import {
     getCurrentInstance,
     useId,
     defineAsyncComponent,
+    defineComponent,
+    h,
+    type Component,
 } from 'vue';
 import { isMentionSourceEnabled, useOr3Config } from '~/composables/useOr3Config';
 import { useSystemPromptsModal } from '~/composables/chat/useSystemPromptsModal';
@@ -525,27 +570,25 @@ import {
     type ComposerActionContext,
 } from '#imports';
 import { useHooks } from '~/core/hooks/useHooks';
-import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
+import { captureWorkspaceOperation, workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { mediaReferenceKind } from '~/utils/or-media/composer';
 import { getActiveWorkspaceId } from '~/db/client';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { trustedEditorRevision } from '~/composables/plugins/trusted-editor';
 import { useIcon } from '~/composables/useIcon';
 import {
+    getPaneInputTabId,
     registerPaneInput,
     unregisterPaneInput,
 } from '~/composables/chat/useChatInputBridge';
-import type {
-    ImageSettings,
-    LargeTextBlock,
-    UploadedImage,
-} from '~/components/chat/chat-input/types';
-import { useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
+import type { UploadedImage } from '~/components/chat/chat-input/types';
+import type { ChatInputSendPayload } from './chat-input/send-payload';
+import { releaseAttachment, useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
 import { importChatTextAttachment, type StoredAttachmentSource } from '~/components/chat/file-upload-utils';
 import { FileOriginalUnavailableError } from '~/db/files-util';
 import AttachmentCompatibilityPopover from './AttachmentCompatibilityPopover.vue';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import ChatProjectChoice from '~/components/projects/ChatProjectChoice.vue';
-import ConnectorReadRecovery from '~/components/connectors/ConnectorReadRecovery.vue';
 import ChatConnectorKeyNotice from '~/components/connectors/ChatConnectorKeyNotice.vue';
 import { useChatModelSelection } from '~/composables/chat/useChatModelSelection';
 import { SIGN_IN_PROMPT, useSignInGate } from '~/composables/auth/useSignInGate';
@@ -557,7 +600,6 @@ import { useChatAttachmentDisplay } from '~/composables/chat/useChatAttachmentDi
 import { useChatInputTheme } from '~/composables/chat/useChatInputTheme';
 import {
     hasDurableSendAcceptance,
-    type RegisterSendResult,
     type SendResult,
 } from '~/utils/chat/types';
 import PassageQuoteQueue from './chat-input/PassageQuoteQueue.vue';
@@ -566,42 +608,222 @@ import type { PassageQuote } from './chat-input/types';
 import { useWorkspaceTabDrafts, type WorkspaceChatTabDraft } from '~/composables/core/useWorkspaceTabDrafts';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
-import {
-    sanitizeModelVariant,
-    type OpenRouterModelVariant,
-} from '~~/shared/openrouter/model-variants';
+import { sanitizeModelVariant } from '~~/shared/openrouter/model-variants';
 
 const online = useOnline();
 
 const OpenRouterKeyModal = defineAsyncComponent(
     () => import('~/components/chat/OpenRouterKeyModal.vue')
 );
+const ConnectorReadRecovery = defineAsyncComponent(
+    () => import('~/components/connectors/ConnectorReadRecovery.vue')
+);
 
 const loadChatSettings = () => import('~/components/chat/ChatSettingsPopover.vue');
-const ChatSettingsPopover = defineAsyncComponent(loadChatSettings);
+// Idle warming normally fetches the settings first. If a tap still beats the
+// download, the popover or sheet opens at its own width with a skeleton that
+// fades in after the shared loading delay, never as an empty box.
+const ChatSettingsLoading = defineComponent({
+    name: 'ChatSettingsLoading',
+    setup() {
+        const bar = 'rounded bg-[var(--md-surface-variant)]';
+        return () => h('div', {
+            class: ['chat-settings-loading or3-loading-delay flex flex-col gap-4 px-4 py-3',
+                isMobile.value ? 'flex-1' : 'w-[360px] max-w-[calc(100vw-1.5rem)] min-h-64'],
+            role: 'status',
+        }, [
+            h('span', { class: 'sr-only' }, 'Loading chat settings…'),
+            h('div', { class: `h-4 w-28 animate-pulse ${bar}`, 'aria-hidden': 'true' }),
+            ...[0, 1, 2, 3, 4].map((row) => h('div', {
+                key: row, class: 'flex items-center gap-3 animate-pulse', 'aria-hidden': 'true',
+            }, [
+                h('div', { class: `size-7 shrink-0 ${bar}` }),
+                h('div', { class: `h-3 flex-1 ${bar}` }),
+            ])),
+        ]);
+    },
+});
+const ChatSettingsPopover = defineAsyncComponent({
+    loader: loadChatSettings,
+    loadingComponent: ChatSettingsLoading,
+    delay: 0,
+});
 function warmChatSettings() {
     void loadChatSettings().catch(() => undefined);
 }
 
+type TipTapModules = {
+    Editor: typeof import('@tiptap/vue-3').Editor;
+    EditorContent: Component;
+    Extension: typeof import('@tiptap/core').Extension;
+    Node: typeof import('@tiptap/core').Node;
+    StarterKit: typeof import('@tiptap/starter-kit').default;
+    Placeholder: typeof import('@tiptap/extensions/placeholder').Placeholder;
+};
+
+// Assigned with the editor modules, so it is set whenever an editor exists.
+let replaceEditorDocument: typeof import('~/utils/editor/replace-editor-document').replaceEditorDocument;
+let tipTapModulesPromise: Promise<TipTapModules> | null = null;
+function loadTipTapModules(): Promise<TipTapModules> {
+    return (tipTapModulesPromise ??= Promise.all([
+        import('@tiptap/vue-3'),
+        import('@tiptap/core'),
+        import('@tiptap/starter-kit'),
+        import('@tiptap/extensions/placeholder'),
+        import('~/utils/editor/replace-editor-document'),
+    ]).then(([vue3, core, starterKit, placeholder, content]) => {
+        replaceEditorDocument = content.replaceEditorDocument;
+        return {
+            Editor: vue3.Editor,
+            EditorContent: vue3.EditorContent as unknown as Component,
+            Extension: core.Extension,
+            Node: core.Node,
+            StarterKit: starterKit.default,
+            Placeholder: placeholder.Placeholder,
+        };
+    }).catch(error => {
+        tipTapModulesPromise = null;
+        throw error;
+    }));
+}
+
+// A failed preload must leave the plain-text composer usable. The next
+// interaction can retry the upgrade without dropping the current draft.
+function warmEditor() {
+    void loadTipTapModules().catch(() => undefined);
+}
+
+const EditorContentComponent = shallowRef<Component | null>(null);
+const fallbackEditorRef = ref<HTMLElement | null>(null);
+
+function plainTextDoc(value: string): JSONContent {
+    return { type: 'doc', content: value.split(/\r?\n/u).map(text => ({
+        type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}),
+    })) };
+}
+
+/**
+ * Document whose `getText()` is exactly `value`, with markup kept literal.
+ * A blank line starts a paragraph; a single newline stays an inline break.
+ */
+function literalTextDoc(value: string): JSONContent {
+    return { type: 'doc', content: value.replace(/\r\n?/gu, '\n').split('\n\n').map(paragraph => ({
+        type: 'paragraph',
+        content: paragraph.split('\n').flatMap((text, index): JSONContent[] => [
+            ...(index ? [{ type: 'hardBreak' }] : []),
+            ...(text ? [{ type: 'text', text }] : []),
+        ]),
+    })) };
+}
+
+function readFallbackText(el: HTMLElement, partial = false): string {
+    // Native Enter creates a new paragraph. innerText on their parent adds
+    // two line breaks between paragraphs, inserting a blank line on upgrade.
+    const blocks = Array.from(el.children);
+    if (blocks.length && blocks.length === el.childNodes.length &&
+        blocks.every((block): block is HTMLElement => block instanceof HTMLElement && block.matches('p, div'))) {
+        return blocks.map((block, index) => {
+            const text = block.childElementCount ? block.innerText ?? block.textContent ?? '' : block.textContent ?? '';
+            // The final break holds the caret after Shift+Enter. A range
+            // ending at that caret already excludes this placeholder.
+            return partial && index === blocks.length - 1 ? text : text.replace(/\n$/, '');
+        }).join('\n');
+    }
+    const raw = (el.innerText ?? el.textContent ?? '').replace(/\r\n?/g, '\n');
+    if (partial) return raw;
+    return raw.endsWith('\n') ? raw.slice(0, -1) : raw;
+}
+
+/** Map the native caret or selection to the paragraphs created by plainTextDoc. */
+function fallbackSelection(el: HTMLElement, text: string) {
+    const selection = el.ownerDocument.getSelection();
+    if (!selection?.anchorNode || !selection.focusNode ||
+        !el.contains(selection.anchorNode) || !el.contains(selection.focusNode)) return;
+    const position = (node: globalThis.Node, offset: number) => {
+        // The common one-line case needs no DOM copy.
+        if (node.nodeValue === text && !text.includes('\n')) return 1 + offset;
+        const range = el.ownerDocument.createRange();
+        range.selectNodeContents(el);
+        range.setEnd(node, offset);
+        const prefix = el.ownerDocument.createElement('div');
+        prefix.append(range.cloneContents());
+        // Detached elements don't include BR in innerText.
+        for (const br of prefix.querySelectorAll('br')) br.replaceWith('\n');
+        const before = readFallbackText(prefix, true);
+        if (!text.startsWith(before)) return;
+        // ProseMirror counts both the closing and opening paragraph boundaries.
+        return 1 + before.length + (before.match(/\n/g)?.length ?? 0);
+    };
+    const from = position(selection.anchorNode, selection.anchorOffset);
+    const to = selection.isCollapsed ? from : position(selection.focusNode, selection.focusOffset);
+    if (from !== undefined && to !== undefined) return { from, to };
+}
+
+function syncFallbackElementText(text: string): void {
+    const el = fallbackEditorRef.value;
+    if (!el || editor.value) return;
+    if (!text) {
+        const p = el.querySelector('p');
+        if (p && el.childNodes.length === 1) {
+            p.innerHTML = '<br>';
+            p.classList.add('is-editor-empty');
+        } else {
+            el.innerHTML = '';
+            const nextP = document.createElement('p');
+            nextP.className = 'is-editor-empty';
+            nextP.dataset.placeholder = composerPlaceholder.value;
+            nextP.appendChild(document.createElement('br'));
+            el.appendChild(nextP);
+        }
+        return;
+    }
+    el.textContent = text;
+}
+
+function isEditorExtension(
+    value: unknown,
+    ExtensionCtor?: typeof import('@tiptap/core').Extension,
+    NodeCtor?: typeof import('@tiptap/core').Node
+): value is Extension | Node {
+    if ((ExtensionCtor && value instanceof ExtensionCtor) || (NodeCtor && value instanceof NodeCtor)) return true;
+    if (!value || typeof value !== 'object') return false;
+    const candidate = value as {
+        type?: unknown;
+        name?: unknown;
+        config?: unknown;
+        configure?: unknown;
+    };
+    // Installed trusted packages may bundle a second TipTap constructor. Its
+    // extension instances still follow the shape consumed by Editor.
+    return (candidate.type === 'extension' || candidate.type === 'node') &&
+        typeof candidate.name === 'string' && candidate.name.length > 0 &&
+        candidate.config !== null && typeof candidate.config === 'object' &&
+        typeof candidate.configure === 'function';
+}
+
 function contentForEditor(doc: JSONContent, editor: Editor): JSONContent {
-    const convert = (node: JSONContent, parent?: string): JSONContent => {
+    // One unknown node or mark, or an empty text node, would blank the whole draft.
+    const convert = (node: JSONContent, parent?: string): JSONContent[] => {
         if (node.type && !editor.schema.nodes[node.type]) {
             const label = [node.attrs?.label, node.attrs?.name, node.attrs?.id]
                 .find((value): value is string => typeof value === 'string') ?? '';
             const text = node.type === 'workflow' ? `/${label}` : label;
-            return parent === 'paragraph'
-                ? { type: 'text', text }
-                : { type: 'paragraph', content: text ? [{ type: 'text', text }] : [] };
+            const run = text ? [{ type: 'text', text }] : [];
+            return parent === 'paragraph' ? run : [{ type: 'paragraph', content: run }];
         }
-        return node.content
-            ? { ...node, content: node.content.map((child) => convert(child, node.type)) }
-            : node;
+        const marks = node.marks?.filter(({ type }) => editor.schema.marks[type]);
+        return [{
+            ...node,
+            ...(marks && { marks }),
+            ...(node.content && { content: node.content.flatMap((child) => convert(child, node.type)) }),
+        }];
     };
-    return convert(doc);
+    return convert(doc)[0] ?? literalTextDoc('');
 }
 
 const props = defineProps<{
     loading?: boolean;
+    historyLoading?: boolean;
     containerWidth?: number;
     threadId?: string;
     streaming?: boolean; // assistant response streaming
@@ -665,19 +887,172 @@ function hasModelConnection(id: string) {
 }
 let componentDisposed = false;
 let editorBuild = 0;
+let editorInitPromise: Promise<void> | null = null;
+let idleEditorTimer: ReturnType<typeof setTimeout> | undefined;
+let idleEditorCallbackId: number | undefined;
+let typingUpgradeTimer: ReturnType<typeof setTimeout> | undefined;
+let fallbackComposing = false;
+let pendingFocusAfterInit = false;
+let pendingRestoredEditorJson: Record<string, unknown> | undefined;
+
+function cancelIdleEditorInit(): void {
+    if (idleEditorTimer !== undefined) {
+        clearTimeout(idleEditorTimer);
+        idleEditorTimer = undefined;
+    }
+    if (typingUpgradeTimer !== undefined) {
+        clearTimeout(typingUpgradeTimer);
+        typingUpgradeTimer = undefined;
+    }
+    if (idleEditorCallbackId !== undefined && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleEditorCallbackId);
+        idleEditorCallbackId = undefined;
+    }
+}
+
+function ensureEditorInitialized(): Promise<void> {
+    if (!process.client || componentDisposed || fallbackComposing) return Promise.resolve();
+    if (editor.value && !editor.value.isDestroyed) return Promise.resolve();
+    cancelIdleEditorInit();
+    if (!editorInitPromise) {
+        editorInitPromise = initializeEditor(false).finally(() => {
+            editorInitPromise = null;
+        });
+    }
+    return editorInitPromise;
+}
+
+function scheduleIdleEditorInit(): void {
+    if (!process.client || componentDisposed || editor.value || editorInitPromise) return;
+    cancelIdleEditorInit();
+    const idleDelayMs = import.meta.env?.MODE === 'test' ? 0 : 2600;
+    idleEditorTimer = setTimeout(() => {
+        idleEditorTimer = undefined;
+        if (componentDisposed || editor.value || editorInitPromise) return;
+        const trigger = () => {
+            idleEditorCallbackId = undefined;
+            if (!componentDisposed && !editor.value && !editorInitPromise) {
+                void ensureEditorInitialized();
+            }
+        };
+        if (idleDelayMs > 0 && typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+            idleEditorCallbackId = window.requestIdleCallback(trigger, { timeout: 2500 });
+        } else {
+            trigger();
+        }
+    }, idleDelayMs);
+}
+
+// Warm the settings chunk alongside the idle editor upgrade, independently of
+// it, so a first tap on Settings opens the real controls. Focusing the
+// composer early cancels only the editor's idle timer, not this one.
+let idleSettingsTimer: ReturnType<typeof setTimeout> | undefined;
+let idleSettingsCallbackId: number | undefined;
+function cancelIdleSettingsWarm(): void {
+    clearTimeout(idleSettingsTimer);
+    idleSettingsTimer = undefined;
+    if (idleSettingsCallbackId !== undefined && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleSettingsCallbackId);
+    }
+    idleSettingsCallbackId = undefined;
+}
+function scheduleIdleSettingsWarm(): void {
+    // Unit tests mount composers by the hundred; keep the real chunk out of them.
+    if (import.meta.env?.MODE === 'test' || componentDisposed) return;
+    cancelIdleSettingsWarm();
+    idleSettingsTimer = setTimeout(() => {
+        idleSettingsTimer = undefined;
+        if (componentDisposed) return;
+        const warm = () => {
+            idleSettingsCallbackId = undefined;
+            if (!componentDisposed) warmChatSettings();
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            idleSettingsCallbackId = window.requestIdleCallback(warm, { timeout: 2500 });
+        } else {
+            warm();
+        }
+    }, 2600);
+}
+
+function schedulePostTypingUpgrade(): void {
+    if (!process.client || componentDisposed || editor.value || editorInitPromise || fallbackComposing) return;
+    cancelIdleEditorInit();
+    typingUpgradeTimer = setTimeout(() => {
+        typingUpgradeTimer = undefined;
+        if (!componentDisposed && !editor.value && !editorInitPromise) {
+            void ensureEditorInitialized();
+        }
+    }, 450);
+}
+
+// Replacing a live IME composition would insert the provisional text and
+// then insert it again when the input method commits the candidate.
+function onFallbackComposition(event: CompositionEvent): void {
+    fallbackComposing = event.type === 'compositionstart';
+    if (fallbackComposing) cancelIdleEditorInit();
+    else schedulePostTypingUpgrade();
+}
+
+function onFallbackInteract(): void {
+    warmEditor();
+    schedulePostTypingUpgrade();
+}
+
+function onFallbackFocus(): void {
+    pendingFocusAfterInit = true;
+    warmEditor();
+    schedulePostTypingUpgrade();
+}
+
+function onFallbackInput(event: Event): void {
+    const el = event.currentTarget as HTMLElement | null;
+    if (!el) return;
+    const nextText = readFallbackText(el);
+    composerRevision++;
+    if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
+    if (nextText || promptText.value) noteDraftEdit(true);
+    pendingRestoredEditorJson = undefined;
+    promptText.value = nextText;
+    if (!restoringDraft.value) scheduleDraftCapture(props.tabId);
+    // Keep typing at native 60fps; upgrade immediately only if the user invokes
+    // a mention trigger (`@`), otherwise upgrade seamlessly after a short pause.
+    if (nextText.includes('@')) {
+        void ensureEditorInitialized();
+    } else {
+        warmEditor();
+        schedulePostTypingUpgrade();
+    }
+}
+
+function onFallbackKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Enter' || event.shiftKey || fallbackComposing || event.isComposing) return;
+    if (quotes.value.length || isMobile.value || policyString('workspaceDefaults.composer.desktopEnterBehavior', 'send') === 'newline') return;
+    event.preventDefault();
+    void handleSend();
+}
+
+function onFallbackPaste(event: ClipboardEvent): void {
+    void handlePaste(event);
+}
 
 async function initializeEditor(replaceExisting = false) {
     if (!process.client) return;
+    cancelIdleEditorInit();
     const build = ++editorBuild;
     try {
-        // Keep the editor engine out of shell hydration. The existing themed
-        // placeholder preserves the composer geometry until the editor mounts.
-        const { Editor, EditorContent, Extension, StarterKit, Placeholder, isEditorExtension } =
-            await import('./chat-input/editor-runtime');
+        const {
+            Editor: TipTapEditor,
+            EditorContent: LoadedEditorContent,
+            Extension: TipTapExtension,
+            Node: TipTapNode,
+            StarterKit: TipTapStarterKit,
+            Placeholder: TipTapPlaceholder,
+        } = await loadTipTapModules();
         if (componentDisposed || build !== editorBuild) return;
 
         // Minimal shortcut: Enter sends, Shift+Enter = newline
-        const enterToSend = Extension.create({
+        const enterToSend = TipTapExtension.create({
             name: 'enterToSend',
             addKeyboardShortcuts() {
                 return {
@@ -698,28 +1073,12 @@ async function initializeEditor(replaceExisting = false) {
         // Collect extensions (plugins can augment via hooks)
         let extensions: Array<Extension | Node> = [
             enterToSend,
-            Placeholder.configure({
+            TipTapPlaceholder.configure({
                 // A view-only composer is read-only but still explains why.
                 showOnlyWhenEditable: false,
                 placeholder: () => composerPlaceholder.value,
             }),
-            StarterKit.configure({
-                // The composer sends plain text. Keep pasted URLs editable
-                // instead of turning them into links that navigate on click.
-                link: false,
-                bold: false,
-                italic: false,
-                strike: false,
-                code: false,
-                blockquote: false,
-                heading: false,
-                bulletList: false,
-                orderedList: false,
-                codeBlock: false,
-                horizontalRule: false,
-                dropcursor: false,
-                gapcursor: false,
-            }),
+            TipTapStarterKit.configure(PLAIN_TEXT_STARTER_KIT),
         ];
 
         // Request mentions extension (lazy loads if plugin is installed)
@@ -735,14 +1094,17 @@ async function initializeEditor(replaceExisting = false) {
             if (Array.isArray(filtered)) {
                 const next: Array<Extension | Node> = [];
                 for (const item of filtered) {
-                    if (isEditorExtension(item)) next.push(item);
+                    if (isEditorExtension(item, TipTapExtension, TipTapNode)) next.push(item);
                 }
                 if (next.length) extensions = next;
             }
-        } catch {}
-        if (componentDisposed || build !== editorBuild) return;
+        } catch (error) {
+            console.warn('[composer] Editor extension failed', errorDiagnostics(error));
+            toast.add({ title: 'Some editor extensions could not load', color: 'warning' });
+        }
+        if (componentDisposed || build !== editorBuild || fallbackComposing) return;
 
-        const nextEditor = new Editor({
+        const nextEditor = new TipTapEditor({
             extensions,
             editable: !viewOnly.value,
             editorProps: {
@@ -765,7 +1127,6 @@ async function initializeEditor(replaceExisting = false) {
                 if (nextText || promptText.value) noteDraftEdit(true);
                 promptText.value = nextText;
                 if (!restoringDraft.value) scheduleDraftCapture(props.tabId);
-                autoResize();
             },
             content: '',
         });
@@ -775,47 +1136,90 @@ async function initializeEditor(replaceExisting = false) {
         }
         const previous = editor.value;
         const previousJson = replaceExisting ? previous?.getJSON() : undefined;
-        const text = replaceExisting ? previous?.getText({ blockSeparator: '\n' }) ?? promptText.value : '';
+        const fallbackEl = !previous ? fallbackEditorRef.value : null;
+        const fallbackFocused = Boolean(
+            fallbackEl &&
+            document.activeElement &&
+            (document.activeElement === fallbackEl || fallbackEl.contains(document.activeElement))
+        );
+        const fallbackText = fallbackEl ? readFallbackText(fallbackEl) : '';
+        const nativeSelection = fallbackFocused && fallbackEl && fallbackText && !pendingRestoredEditorJson
+            ? fallbackSelection(fallbackEl, fallbackText) : undefined;
+        if (fallbackText && fallbackText !== promptText.value) {
+            promptText.value = fallbackText;
+        }
+        const text = replaceExisting ? previous?.getText({ blockSeparator: '\n' }) ?? promptText.value : promptText.value;
         const selection = previous?.state.selection.from ?? 1;
-        const wasFocused = previous?.isFocused ?? false;
+        const wasFocused = previous?.isFocused ?? (fallbackFocused || pendingFocusAfterInit);
+        pendingFocusAfterInit = false;
         previous?.destroy();
-        editorContent.value = EditorContent;
+        EditorContentComponent.value = LoadedEditorContent;
         editor.value = nextEditor;
         nextEditor.storage.or3MentionAttachments = { attachImage: attachMentionImage };
         if (replaceExisting && previous) {
-            nextEditor.commands.setContent(
-                previousJson ? contentForEditor(previousJson, nextEditor) : text,
-                { emitUpdate: false }
-            );
+            replaceEditorDocument(nextEditor, previousJson
+                ? contentForEditor(previousJson, nextEditor) : plainTextDoc(text));
             promptText.value = nextEditor.getText();
             nextEditor.commands.setTextSelection(
                 Math.min(selection, nextEditor.state.doc.content.size)
             );
             if (wasFocused) nextEditor.commands.focus();
         } else {
-            await restoreDraft(props.tabId);
+            const restoredJson = pendingRestoredEditorJson;
+            pendingRestoredEditorJson = undefined;
+            if (restoredJson) {
+                replaceEditorDocument(nextEditor, contentForEditor(restoredJson as JSONContent, nextEditor));
+                promptText.value = nextEditor.getText();
+            } else if (text) {
+                replaceEditorDocument(nextEditor, plainTextDoc(text));
+            }
+            if (!draftHydrated && !restoringDraft.value) {
+                await restoreDraft(props.tabId);
+            } else if (draftHydrated && pendingStarter) {
+                requestConnectorStarter(pendingStarter);
+            }
+            if (wasFocused && !componentDisposed && editor.value === nextEditor) {
+                await nextTick();
+                if (!componentDisposed && editor.value === nextEditor && !nextEditor.isDestroyed) {
+                    // A selected passage can coexist with a focused phone
+                    // composer. Refocusing would erase that selection.
+                    const selected = document.getSelection();
+                    if (selected && !selected.isCollapsed && !nextEditor.view.dom.contains(selected.anchorNode)) return;
+                    if (nativeSelection && nextEditor.getText({ blockSeparator: '\n' }) === fallbackText) {
+                        nextEditor.commands.setTextSelection(nativeSelection);
+                        nextEditor.commands.focus();
+                    } else {
+                        nextEditor.commands.focus('end');
+                    }
+                }
+            }
         }
     } catch (err) {
-        // Silently handle TipTap init failure
+        console.error('[composer] Editor initialization failed', errorDiagnostics(err));
+        if (!componentDisposed) toast.add({ title: 'Using the basic message editor', color: 'warning' });
     }
 }
 
-onMounted(async () => {
+onMounted(() => {
     // Capture before the shell's bubbling unload guard evaluates durability.
     window.addEventListener('beforeunload', saveDraftNow, { capture: true });
     window.addEventListener('pagehide', saveDraftNow);
     document.addEventListener('visibilitychange', saveDraftWhenHidden);
-    await initializeEditor();
     inputReady = true;
-    if (props.paneId && !componentDisposed && inputActive.value) {
-        registerPaneInput(props.paneId, { tabId: props.tabId, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
+    if (!componentDisposed && inputActive.value) registerOwnedInput();
+    if (process.client) {
+        void restoreDraft(props.tabId);
+        scheduleIdleEditorInit();
+        scheduleIdleSettingsWarm();
     }
 });
 watch(trustedEditorRevision, () => {
-    if (!componentDisposed) void initializeEditor(true);
+    if (!componentDisposed && (editor.value || editorInitPromise)) void initializeEditor(true);
 });
 
 onBeforeUnmount(() => {
+    cancelIdleEditorInit();
+    cancelIdleSettingsWarm();
     window.removeEventListener('beforeunload', saveDraftNow, { capture: true });
     window.removeEventListener('pagehide', saveDraftNow);
     document.removeEventListener('visibilitychange', saveDraftWhenHidden);
@@ -848,6 +1252,16 @@ watch(showKeyModal, (open) => {
     if (open) keyModalActivated.value = true;
 });
 const chatSettingsOpen = ref(false);
+const settingsSurfaceActivated = ref(false);
+// Keep the original trigger mounted through pointerdown and keyboard focus.
+async function openChatSettings() {
+    warmChatSettings();
+    settingsSurfaceActivated.value = true;
+    await nextTick();
+    const root = componentRootRef.value ?? composerShell.value?.rootElement;
+    root?.querySelector<HTMLElement>('.chat-input-settings-btn button')?.focus({ preventScroll: true });
+    chatSettingsOpen.value = true;
+}
 // The connector key notice opens settings on that connector's row.
 const settingsConnectorId = ref<string | null>(null);
 function openConnectorSettings(id: string) {
@@ -855,7 +1269,8 @@ function openConnectorSettings(id: string) {
     chatSettingsOpen.value = true;
 }
 watch(chatSettingsOpen, (open) => {
-    if (!open) settingsConnectorId.value = null;
+    if (open) settingsSurfaceActivated.value = true;
+    else settingsConnectorId.value = null;
 });
 const promptOwnerId = computed(() => props.tabId ?? props.paneId);
 const stagedPromptId = usePanePendingPrompt(promptOwnerId);
@@ -889,29 +1304,10 @@ function openModelCatalogFromSettings() {
 }
 
 const emit = defineEmits<{
-    (
-        e: 'send',
-        payload: {
-            text: string;
-            images: UploadedImage[]; // backward compatibility
-            attachments: UploadedImage[]; // new unified field
-            largeTexts: LargeTextBlock[];
-            model: string;
-            settings: ImageSettings;
-            modelVariant: OpenRouterModelVariant;
-            thinkingEnabled: boolean;
-            reasoningEffort: string | null;
-            editorDoc?: Record<string, unknown>;
-            registerResult: RegisterSendResult;
-            inspectLossyRequest?: boolean;
-            lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview;
-        }
-    ): void;
-    (e: 'prompt-change', value: string): void;
+    (e: 'send', payload: ChatInputSendPayload): void;
     (e: 'image-add', image: UploadedImage): void;
     (e: 'image-remove', index: number): void;
     (e: 'model-change', model: string): void;
-    (e: 'settings-change', settings: ImageSettings): void;
     (e: 'trigger-file-input'): void;
     (e: 'pending-prompt-selected', promptId: string | null): void;
     (e: 'stop-stream'): void; // New event for stopping the stream
@@ -954,9 +1350,7 @@ async function resetModel() {
 const attachmentProject = useChatProjectOwner(() => props.threadId);
 const promptText = ref('');
 // Fallback textarea ref (used while TipTap not yet integrated / or fallback active)
-const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const editor = ref<Editor | null>(null);
-const editorContent = shallowRef<typeof import('@tiptap/vue-3').EditorContent>();
 // The placeholder callback only runs on editor transactions; nudge one when
 // the session resolves so an empty composer updates without a keystroke.
 watch([signInRequired, viewOnly], () => {
@@ -986,7 +1380,8 @@ async function handleComposerAction(entry: ComposerActionEntry) {
     try {
         await entry.action.handler(composerActionContext());
     } catch (error) {
-        // Silently handle composer action failure
+        console.error('[composer] Action failed', { action: entry.action.id, pluginId: entry.action.pluginId, error: errorDiagnostics(error) });
+        toast.add({ title: 'Action failed', description: 'Please try again.', color: 'error' });
     }
 }
 
@@ -997,7 +1392,6 @@ const {
     settingsButtonProps,
     composerActionButtonProps,
     mainContainerProps,
-    containerProps,
     editorProps,
     attachmentPdfContainerProps,
     attachmentTextContainerProps,
@@ -1018,8 +1412,8 @@ const {
     isDragging,
     removeImage,
     removeTextBlock,
-    clearAll,
     releaseAll,
+    releaseLeftPreviews,
     dispose: disposeAttachmentIntake,
     replaceDraft,
     handlePaste,
@@ -1031,7 +1425,7 @@ const {
     ownerKey: () => props.tabId ?? props.threadId,
     onImageAdd: (attachment) => {
         emit('image-add', attachment);
-        if (unsupportedAttachment(attachment.kind)) {
+        if (unsupportedAttachment(attachment)) {
             toast.add({ id: 'attachment-compatibility', title: 'Attachment needs another model', description: attachmentWarningMessage.value, color: 'warning' });
         }
     },
@@ -1041,7 +1435,7 @@ const {
         const initiatingTab = props.tabId;
         const post = await importChatTextAttachment(file, owner);
         if (componentDisposed || props.tabId !== initiatingTab) throw new Error('File saved in Files; the originating chat is no longer open.');
-        if (!insertReference({ id: post.id, source: 'file', label: post.title })) {
+        if (!await insertReference({ id: post.id, source: 'file', label: post.title })) {
             throw new Error('File saved in Files. Enable mentions to insert a chat reference.');
         }
     },
@@ -1049,11 +1443,6 @@ const {
 const failedAttachmentNames = computed(() => attachments.value
     .filter(attachment => attachment.status === 'error')
     .map(attachment => attachment.name));
-const imageSettings = ref<ImageSettings>({
-    quality: 'medium',
-    numResults: 2,
-    size: '1024x1024',
-});
 const previewModels = useModelStore();
 const previewModel = computed(() => appendModelVariant(stripLegacyThinkingSuffix(selectedModel.value), modelVariant.value));
 const previewReasoning = computed(() => {
@@ -1099,8 +1488,11 @@ const quoteTouch = useTouchActivation<void>(queuePassage);
 const quotedText = computed(() => quotes.value.map(q =>
     [q.text.split(/\r?\n/u).map(line => '> ' + line).join('\n'), q.comment].filter(Boolean).join('\n\n')
 ).join('\n\n'));
-const contextPreview = useContextPreview({ threadId: () => props.threadId, draftId: promptOwnerId, model: previewModel,
-    enabled: () => inputActive.value && Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
+const toolScope = { threadId: () => props.threadId, draftId: () => promptOwnerId.value };
+const composerTools = useChatToolPreferences(toolScope);
+const contextPreview = useContextPreview({ ...toolScope, toolPreferences: composerTools, model: previewModel,
+    enabled: () => inputActive.value && !props.historyLoading && !props.streaming && !props.loading &&
+        Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
     text: promptText, extraText: () => [quotedText.value, ...largeTextBlocks.value.map(block => block.text)].filter(Boolean).join('\n\n'),
     attachments: () => attachments.value, promptSelection: stagedPromptId,
     revision: () => [props.contextRevision, promptSelectionRevision.value], reasoning: previewReasoning });
@@ -1116,6 +1508,9 @@ let draftRestoreNoticeId: string | undefined;
 // only the revision it submitted, so text typed while it was being prepared
 // survives even if it later matches the submitted text.
 let composerRevision = 0;
+// While admission is pending, pagehide, tab changes and autosave must not
+// overwrite the recoverable draft with the temporarily empty composer.
+let pendingClear: { tabId?: string; revision: number } | undefined;
 const tabContentRevisions = new Map<string, number>();
 const restoringDraft = ref(false);
 // Empty editor bookkeeping must not compete with a saved buffer being restored.
@@ -1131,6 +1526,7 @@ function noteDraftEdit(textChanged: boolean): void {
     draftRestoreFailed = false;
 }
 function updateQuotes(next: PassageQuote[]) {
+    if (alreadyQuoted.value && !next.some(quote => quote.id === passage.value?.id)) dismissPassage();
     quotes.value = next;
     composerRevision++;
     if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
@@ -1182,6 +1578,7 @@ async function compactFromSettings() {
     await props.compactThread?.();
 }
 let draftContentLoading = false;
+let loadingEditRevision = 0;
 let draftRestoreRevision = 0;
 // The picker belongs to this composer. Its grant can settle before the editor's first draft read.
 function requestConnectorStarter(text?: string) {
@@ -1220,20 +1617,20 @@ function draftComposerSettings(tabId: string) {
         modelVariant: modelVariant.value,
         thinkingEnabled: thinkingEnabled.value,
         reasoningEffort: reasoningEffort.value,
-        imageSettings: { ...imageSettings.value },
     };
 }
 
 function captureDraft(tabId = props.tabId): void {
-    // Until saved content is applied the composer holds nothing the user wrote;
-    // capturing now would overwrite the saved draft with an empty one.
-    if (!tabId || draftContentLoading) return;
-    // Preserve unread content before initialization, while retaining files that
-    // the user may already have selected through the attachment picker.
-    if (!editor.value && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length) return;
+    if (pendingClear && pendingClear.tabId === tabId && pendingClear.revision === composerRevision) return;
+    // Protect unread drafts unless the user edited this load's composer.
+    if (!tabId || (draftContentLoading && draftEditRevision === loadingEditRevision)) return;
+    // Preserve unread content before initialization, while retaining files or
+    // composer settings that the user may already have selected.
+    if (!editor.value && !draftHydrated && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !getPanePendingPrompt(tabId)) return;
     if (draftRestoreFailed && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length) return;
-    draftRestoreFailed = false;
     const scope = draftScope ?? tabDrafts.scope();
+    if (!draftHydrated) tabDrafts.preserveUnreadVersion(tabId, scope);
+    draftRestoreFailed = false;
     const saved = tabDrafts.read(tabId, scope);
     tabDrafts.write(tabId, {
         version: 1,
@@ -1256,6 +1653,16 @@ function saveDraftNow(): void {
     clearDraftCaptureTimer();
     captureDraft();
     void tabDrafts.flush();
+}
+
+async function restoreSavedVersion(row: import('~/db/client').WorkspaceDraftVersionRow) {
+    const current = await flushConnectorRecoveryDraft();
+    const tabId = props.tabId!;
+    await tabDrafts.restoreVersion(tabId, row, draftScope, current);
+    if (!current()) return;
+    await restoreDraft(tabId);
+    if (draftRestoreFailed) throw new Error('Draft could not be loaded.');
+    chatSettingsOpen.value = false;
 }
 
 async function flushConnectorRecoveryDraft(): Promise<() => boolean> {
@@ -1286,7 +1693,7 @@ function saveDraftWhenHidden(): void {
 }
 
 // A failure in another tab/account must not warn about this composer's text.
-watch([() => props.tabId, draftAccountId, () => tabDrafts.hasSaveFailure(props.tabId)], ([tabId, , failed]) => {
+watch([() => props.tabId, draftAccountId, () => tabDrafts.hasSaveFailure(props.tabId), () => tabDrafts.isArchiveFull(props.tabId)], ([tabId, , failed, full]) => {
     if (draftSaveNoticeId) toast.remove(draftSaveNoticeId);
     draftSaveNoticeId = undefined;
     if (!tabId || !failed) return;
@@ -1295,7 +1702,9 @@ watch([() => props.tabId, draftAccountId, () => tabDrafts.hasSaveFailure(props.t
     toast.add({
         id: draftSaveNoticeId,
         title: 'Draft could not be saved',
-        description: 'Your unsent message is still here, but the latest changes will not survive a reload. Browser storage may be full or blocked, or this draft may be too large.',
+        description: full
+            ? 'Saved drafts are full. Open Settings → Saved drafts, discard a copy you no longer need, then retry.'
+            : 'Your unsent message is still here. Recent edits may be lost on reload. Browser storage may be full or blocked, or this draft may be too large.',
         color: 'warning',
         duration: 0,
         actions: [{ label: 'Retry', onClick: () => {
@@ -1316,9 +1725,16 @@ function restoreDraftItems<T>(saved: T[], before: T[], current: T[]) {
     return [...kept, ...added];
 }
 
-async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
+let draftRestoration: Promise<void> | undefined;
+function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
+    draftRestoration = restoreComposerDraft(tabId, retry);
+    return draftRestoration;
+}
+
+async function restoreComposerDraft(tabId: string | undefined, retry: boolean): Promise<void> {
     clearSelection();
     const revision = ++draftRestoreRevision;
+    draftContentLoading = false;
     draftHydrated = false;
     draftRestoreFailed = false;
     if (!tabId) {
@@ -1346,11 +1762,14 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
     const noticeId = `${noticePrefix}${revision}`;
     let editedDuringRestore = false;
     let restored = false;
+    let revisionAfterContent: number | undefined;
     try {
         let draft: WorkspaceChatTabDraft | undefined;
         if (tabDrafts.isLoaded(tabId, scope)) {
             draft = tabDrafts.read(tabId, scope);
         } else {
+            draftScope = scope;
+            loadingEditRevision = revisionBeforeLoad;
             draftContentLoading = true;
             draft = await tabDrafts.load(tabId, scope);
             if (componentDisposed || revision !== draftRestoreRevision || props.tabId !== tabId) return;
@@ -1366,7 +1785,18 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
         quotes.value = [...mergedQuotes.values()];
         if (draftTextRevision === textBeforeLoad) {
             promptText.value = draft?.text ?? '';
-            editor.value?.commands.setContent(draft?.editorJson ?? draft?.text ?? '', { emitUpdate: false });
+            if (editor.value) {
+                pendingRestoredEditorJson = undefined;
+                const current = editor.value as Editor;
+                replaceEditorDocument(current, draft?.editorJson
+                    ? contentForEditor(draft.editorJson, current) : literalTextDoc(draft?.text ?? ''));
+            } else {
+                pendingRestoredEditorJson = draft?.editorJson;
+                syncFallbackElementText(draft?.text ?? '');
+                if (draft?.editorJson || draft?.text) void ensureEditorInitialized();
+            }
+        } else if (draft && draft.text !== promptText.value) {
+            tabDrafts.preserveUnreadVersion(tabId, scope);
         }
         if (!editedDuringRestore && !pendingTextImports.value) {
             replaceDraft(draft?.attachments ?? [], draft?.largeTextBlocks ?? []);
@@ -1375,6 +1805,9 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
             attachments.value = restoreDraftItems(draft?.attachments ?? [], filesBeforeLoad, attachments.value);
             largeTextBlocks.value = restoreDraftItems(draft?.largeTextBlocks ?? [], blocksBeforeLoad, largeTextBlocks.value);
         }
+        // Restoring saved content also advances the revision. Only subsequent
+        // changes belong to the user while default settings are still loading.
+        revisionAfterContent = draftEditRevision;
         if (draft?.missingAttachments?.length) {
             toast.add({
                 title: 'Attach these files again',
@@ -1397,9 +1830,10 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
                         ? 'online'
                         : undefined)
             ));
-            thinkingEnabled.value = draft.composer.thinkingEnabled;
-            reasoningEffort.value = draft.composer.reasoningEffort;
-            imageSettings.value = { ...draft.composer.imageSettings };
+            if (!props.threadId) {
+                thinkingEnabled.value = draft.composer.thinkingEnabled;
+                reasoningEffort.value = draft.composer.reasoningEffort;
+            }
         } else {
             // New chat: apply the dashboard default variant.
             try {
@@ -1443,13 +1877,16 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
         // A newer restore owns the flag; only the latest one may release it.
         if (revision === draftRestoreRevision) draftContentLoading = false;
         await nextTick();
-        if (!componentDisposed && revision === draftRestoreRevision) {
+        if (!componentDisposed && revision === draftRestoreRevision && props.tabId === tabId) {
             restoringDraft.value = false;
             draftHydrated = restored;
             if (restored) requestConnectorStarter(draftEditRevision === revisionBeforeLoad ? pendingStarter : undefined);
-            autoResize();
-            // Capture was paused while loading; what the user typed must still reach the store.
-            if (editedDuringRestore || tabContentRevisions.get(tabId) !== tabRevisionBeforeLoad || (!props.threadId && getPanePendingPrompt(tabId) !== promptBeforeLoad)) {
+            // Publish concurrent edits before another reader can pick up the stale
+            // snapshot. The draft store still batches the IndexedDB write.
+            if (editedDuringRestore || (revisionAfterContent !== undefined && draftEditRevision !== revisionAfterContent)) {
+                clearDraftCaptureTimer();
+                captureDraft(tabId);
+            } else if (tabContentRevisions.get(tabId) !== tabRevisionBeforeLoad || (!props.threadId && getPanePendingPrompt(tabId) !== promptBeforeLoad)) {
                 scheduleDraftCapture(tabId);
             }
         }
@@ -1457,10 +1894,22 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
 }
 
 watch(
-    () => props.tabId,
-    async (next, previous) => {
+    [() => props.tabId, draftAccountId],
+    async ([next, account], [previous, previousAccount]) => {
         clearDraftCaptureTimer();
         if (previous) captureDraft(previous);
+        if (account !== previousAccount && previous) clearPanePendingPrompt(previous);
+        // An async restore may fail or take long enough for the new owner to
+        // type. Never let the previous owner's content become their starting
+        // point, including through undo.
+        restoringDraft.value = true;
+        pendingRestoredEditorJson = undefined;
+        promptText.value = '';
+        if (editor.value) replaceEditorDocument(editor.value as Editor, literalTextDoc(''));
+        else syncFallbackElementText('');
+        replaceDraft([], []);
+        quotes.value = [];
+        draftScope = tabDrafts.scope();
         await restoreDraft(next);
     }
 );
@@ -1469,27 +1918,93 @@ watch(() => props.threadId, () => {
     clearSelection();
     if (!props.tabId) quotes.value = [];
 });
-watch(draftAccountId, () => {
-    clearDraftCaptureTimer();
-    captureDraft(props.tabId);
-    // The in-memory selection belongs to the outgoing account, just like its draft.
-    if (props.tabId) clearPanePendingPrompt(props.tabId);
-    void restoreDraft(props.tabId);
-});
 
 watch([attachments, largeTextBlocks], () => scheduleDraftCapture(props.tabId), {
     deep: true,
 });
 watch(
-    [selectedModel, modelVariant, thinkingEnabled, reasoningEffort, imageSettings, stagedPromptId],
+    [selectedModel, modelVariant, thinkingEnabled, reasoningEffort, stagedPromptId],
     () => scheduleDraftCapture(props.tabId),
     { deep: true }
 );
 
 function holdLeavingAttachment(element: Element) {
     if (uploadedImages.value.length || largeTextBlocks.value.length) holdLeavingPosition(element);
-    else makeLeavingInert(element);
+    else {
+        makeLeavingInert(element);
+        collapseAttachmentTray();
+    }
 }
+
+// The last attachment fades out in place. Close the tray's height and margin
+// over the same leave, and keep the composer's attachment layout until it has
+// closed, so the composer and timeline do not drop ~94px in one frame.
+const attachmentTrayRevision = ref(0);
+const attachmentTrayCollapsing = ref(false);
+let attachmentTrayCollapse: Animation | undefined;
+function collapseAttachmentTray() {
+    const running = attachmentTrayCollapse;
+    if (running) {
+        // All attachments left again while the tray was reopening.
+        if (running.playbackRate < 0) running.reverse();
+        attachmentTrayCollapsing.value = true;
+        return;
+    }
+    const tray = attachmentTray.value;
+    const duration = disclosureMotionDuration();
+    if (!tray || !duration || typeof tray.animate !== 'function') return;
+    const style = getComputedStyle(tray);
+    const easing = style.getPropertyValue('--app-motion-easing-standard').trim() || 'ease';
+    let animation: Animation;
+    try {
+        animation = tray.animate([
+            {
+                height: `${tray.offsetHeight}px`,
+                marginTop: style.marginTop,
+                marginBottom: style.marginBottom,
+                paddingTop: style.paddingTop,
+                paddingBottom: style.paddingBottom,
+            },
+            {
+                height: '0px',
+                marginTop: '0px',
+                marginBottom: '0px',
+                paddingTop: '0px',
+                paddingBottom: '0px',
+            },
+        ], { duration, easing, fill: 'forwards' });
+    } catch {
+        return;
+    }
+    attachmentTrayCollapse = animation;
+    attachmentTrayCollapsing.value = true;
+    // A reversed (reopening) collapse hands the tray back to its own layout.
+    void animation.finished.then(() => {
+        if (attachmentTrayCollapse === animation && animation.playbackRate < 0) finishAttachmentTrayCollapse();
+    }, () => {});
+}
+function finishAttachmentTrayCollapse() {
+    const animation = attachmentTrayCollapse;
+    attachmentTrayCollapse = undefined;
+    attachmentTrayCollapsing.value = false;
+    animation?.cancel();
+}
+function onAttachmentAfterLeave() {
+    measureAttachmentScroll();
+    const tray = attachmentTray.value;
+    if (tray?.querySelector(':scope > .or3-reveal-leave-active')) return;
+    // Every departing thumbnail has faded out; its preview can be released.
+    releaseLeftPreviews();
+    if (!tray?.childElementCount) finishAttachmentTrayCollapse();
+}
+// An attachment added during the final leave reopens the tray smoothly.
+watch(() => uploadedImages.value.length + largeTextBlocks.value.length, (count) => {
+    const running = attachmentTrayCollapse;
+    if (!count || !running) return;
+    attachmentTrayCollapsing.value = false;
+    if (running.playbackRate > 0) running.reverse();
+}, { flush: 'sync' });
+onBeforeUnmount(finishAttachmentTrayCollapse);
 
 const attachmentNameId = useId();
 const { imageAttachments, fileAttachments } =
@@ -1515,31 +2030,20 @@ useResizeObserver(attachmentTray, measureAttachmentScroll);
 watch(() => imageAttachments.value.length + fileAttachments.value.length + largeTextBlocks.value.length,
     measureAttachmentScroll, { flush: 'post' });
 
-// hiddenFileInput removed
-// hiddenFileInputListener removed
-const showSettingsDropdown = ref(false);
-
-const autoResize = async () => {
-    await nextTick();
-    if (textareaRef.value) {
-        textareaRef.value.style.height = 'auto';
-        textareaRef.value.style.height =
-            Math.min(textareaRef.value.scrollHeight, 384) + 'px';
-    }
-};
-
 // Multiline drafts get the full composer width; the layout returns to one
 // line only once the draft is cleared, so wrapping cannot flip it back and forth.
 const editorContainer = ref<HTMLElement | null>(null);
 const editorMultiline = ref(false);
 const editorOverflowTop = ref(false);
 function updateEditorOverflow() {
-    editorOverflowTop.value = (editorContainer.value?.scrollTop ?? 0) > 1;
+    // A fractional UI scale can leave a couple of pixels of scroll even
+    // when every line fits. Keep the first line legible in that case.
+    editorOverflowTop.value = (editorContainer.value?.scrollTop ?? 0) > 3;
 }
 function updateEditorMultiline() {
     const ed = editor.value;
-    const dom = ed && !ed.isDestroyed ? ed.view.dom as HTMLElement : null;
-    if (!dom?.isConnected || ed!.isEmpty) {
+    const dom = ed && !ed.isDestroyed ? ed.view.dom : fallbackEditorRef.value;
+    if (!dom?.isConnected || (ed ? ed.isEmpty : !promptText.value)) {
         editorMultiline.value = false;
     } else if (!editorMultiline.value) {
         const lineHeight = Number.parseFloat(getComputedStyle(dom).lineHeight) || 24;
@@ -1547,7 +2051,7 @@ function updateEditorMultiline() {
     }
     updateEditorOverflow();
 }
-// The extra quote actions can temporarily wrap a one-line draft. Measure it
+// The extra quote action can temporarily wrap a one-line draft. Measure it
 // again at the normal send width when the user resumes typing.
 watch(showTouchQuote, async (visible, previous) => {
     if (visible || !previous || !editorMultiline.value) return;
@@ -1557,27 +2061,26 @@ watch(showTouchQuote, async (visible, previous) => {
 });
 let editorResizeObserver: ResizeObserver | undefined;
 let multilineFrame = 0;
-watch(editor, async (ed) => {
+// The plain-text editor can wrap long before typing pauses for TipTap.
+// Observe both editors without measuring layout on every keystroke.
+watch([editor, fallbackEditorRef], async ([ed, fallback]) => {
     editorResizeObserver?.disconnect();
     await nextTick();
-    if (!ed || ed !== editor.value || ed.isDestroyed || typeof ResizeObserver === 'undefined') return;
+    if (componentDisposed || ed !== editor.value || fallback !== fallbackEditorRef.value ||
+        ed?.isDestroyed || typeof ResizeObserver === 'undefined') return;
+    const dom = ed?.view.dom ?? fallback;
+    if (!dom) return;
     editorResizeObserver ??= new ResizeObserver(() => {
         cancelAnimationFrame(multilineFrame);
         multilineFrame = requestAnimationFrame(updateEditorMultiline);
     });
-    editorResizeObserver.observe(ed.view.dom);
-    updateEditorMultiline();
+    editorResizeObserver.observe(dom);
 });
 watch(promptText, (text) => { if (!text) updateEditorMultiline(); });
 onBeforeUnmount(() => {
     editorResizeObserver?.disconnect();
     if (multilineFrame) cancelAnimationFrame(multilineFrame);
 });
-
-const handlePromptInput = () => {
-    emit('prompt-change', promptText.value);
-    autoResize();
-};
 
 const triggerFileInput = () => {
     emit('trigger-file-input');
@@ -1591,6 +2094,10 @@ const triggerFileInput = () => {
 const handleContainerClick = (event: MouseEvent) => {
     const target = event.target as HTMLElement;
     if (!target) return;
+    // Thumbnails are not part of the text field: tapping one must not focus
+    // the editor (opening the phone keyboard, hiding the home grid and
+    // flashing the focus ring). Their remove buttons handle their own clicks.
+    if ((event.target as Element | null)?.closest?.('.chat-input-attachments')) return;
 
     // List of interactive elements that should NOT trigger focus
     const interactiveTags = [
@@ -1633,9 +2140,18 @@ const handleContainerClick = (event: MouseEvent) => {
         el = el.parentElement;
     }
 
+    // A drag from the editor to a toolbar button clicks their common ancestor.
+    // Focusing the end here would collapse the selection on the next frame.
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && editorContainer.value?.contains(selection.anchorNode)) return;
+
     // Focus the editor
     if (editor.value) {
         editor.value.commands.focus('end');
+    } else {
+        pendingFocusAfterInit = true;
+        fallbackEditorRef.value?.focus();
+        void ensureEditorInitialized();
     }
 };
 
@@ -1646,49 +2162,51 @@ onBeforeUnmount(stopContextWorkspace);
 // Compare each source independently; a watch getter returning a new array
 // would also invalidate when a dependency republishes an unchanged value.
 const invalidateContextDecision = () => { sendBlock.value = undefined; lossyPreview.value = undefined; };
-const contextTools = useToolRegistry();
+const contextTools = useToolRegistryRead();
 const toolsAcknowledged = ref(false);
-const compatibilityTools = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => promptOwnerId.value });
 const compatibilityModel = computed(() => previewModels.resolveKnownModel(selectedModel.value).model);
 const hasImageAttachments = computed(() => attachments.value.some(file => file.kind === 'image'));
 const hasAudioAttachments = computed(() => attachments.value.some(file => file.kind === 'audio'));
-function unsupportedAttachment(kind: string) {
-    return kind === 'audio' && !acceptsAudioInput(compatibilityModel.value)
-        || kind === 'video' && !acceptsVideoInput(compatibilityModel.value)
-        || kind === 'image' && !acceptsImageInput(compatibilityModel.value);
+function unsupportedAttachment(file: UploadedImage) {
+    const model = compatibilityModel.value;
+    if (file.kind === 'audio') return !acceptsAudioInput(model);
+    if (file.kind === 'pdf' || (file.kind === 'image' ? acceptsImageInput(model) : acceptsVideoInput(model))) return false;
+    return !model || openRouterToolCapability(model) === 'unsupported' ||
+        mediaReferenceKind(file.file?.type || file.mime, effectiveToolsFor(model.id)) !== file.kind || !workspaceFilesAvailable();
 }
-const modelCannotReadAttachments = computed(() => attachments.value.some(file => unsupportedAttachment(file.kind)));
+const modelCannotReadAttachments = computed(() => attachments.value.some(unsupportedAttachment));
 const attachmentWarningTitle = computed(() => {
     const labels = { image: 'images', video: 'video', audio: 'audio' } as const;
     const kinds = Object.keys(labels) as (keyof typeof labels)[];
-    const blocked = kinds.filter(kind => attachments.value.some(file => file.kind === kind) && unsupportedAttachment(kind));
+    const blocked = kinds.filter(kind => attachments.value.some(file => file.kind === kind && unsupportedAttachment(file)));
     const media = new Intl.ListFormat('en', { type: 'disjunction' }).format(blocked.map(kind => labels[kind]));
     return `This model can’t read ${media}`;
 });
 const attachmentWarningMessage = computed(() => `${attachmentWarningTitle.value}. Switch models or remove the attachment to send.`);
 const attachmentWarningButton = ref<InstanceType<typeof AttachmentCompatibilityPopover> | null>(null);
-const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
+const compatibilityConnectors = useChatConnectorsRead(toolScope, composerTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
 const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
-    { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
+    // Match send admission in a local workspace, where the database id is null.
+    { workspaceId: getActiveWorkspaceId() ?? 'local', threadId: props.threadId ?? null },
     compatibilityConnectors.preferences.value,
 ));
 const needsToolCompatibility = computed(() => openRouterToolCapability(compatibilityModel.value) !== 'supported');
-const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && compatibilityTools.ready.value
-    && (selectedToolDefinitions.value.length > 0 || hasConnectorGrant(compatibilityTools.preferences.value)));
+const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && composerTools.ready.value
+    && (selectedToolDefinitions.value.length > 0 || hasConnectorGrant(composerTools.preferences.value)));
 const toolPolicyError = computed(() => {
     if (!needsToolCompatibility.value) return '';
-    if (!compatibilityTools.ready.value && compatibilityTools.error.value)
+    if (!composerTools.ready.value && composerTools.error.value)
         return 'Couldn’t load this chat’s tool settings. Reload this chat to try again.';
     if (needsProjectToolPolicy.value && projectToolSettings.value === 'unavailable')
         return 'Couldn’t load this chat’s project tool policy. Reload this chat to try again.';
     return '';
 });
 const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPolicyError.value
-    && (!compatibilityTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
+    && (!composerTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
 // Like `loading`, busy states start after mount so the server and client render the same button.
-const sendBusy = computed(() => composerMounted.value && (loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
+const sendBusy = computed(() => composerMounted.value && (props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
     if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true
@@ -1796,7 +2314,25 @@ watch([() => props.threadId, () => props.contextRevision, selectedModel, modelVa
     () => contextTools.listTools.value.map((tool) => [tool.definition, tool.enabled.value])], invalidateContextDecision);
 // Attachment processing mutates the existing array and its pending/hash fields.
 // A shallow ref watch misses those changes and leaves an obsolete decision visible.
-watch([quotes, attachments, largeTextBlocks, imageSettings], invalidateContextDecision, { deep: true });
+watch([quotes, attachments, largeTextBlocks], invalidateContextDecision, { deep: true });
+function clearSubmittedDraft() {
+    clearDraftCaptureTimer();
+    if (isMobile.value && inputActive.value && editor.value?.isFocused) editor.value.view.dom.blur();
+    quotes.value = [];
+    clearSelection();
+    pendingRestoredEditorJson = undefined;
+    promptText.value = '';
+    if (editor.value) editor.value.commands.clearContent(false);
+    else syncFallbackElementText('');
+    // Sending removes the whole tray in the same patch as the text. Only
+    // manual removals should play a leave transition. Keep the blobs for retry.
+    if (attachments.value.length || largeTextBlocks.value.length || attachmentTrayCollapsing.value) {
+        finishAttachmentTrayCollapse();
+        attachmentTrayRevision.value++;
+        replaceDraft([], []);
+    }
+}
+
 async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview } = {}, explicitText?: string): Promise<SendResult> {
     const result = await performSend(decision, explicitText);
     if (explicitText !== undefined) return result;
@@ -1814,7 +2350,7 @@ async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfir
 }
 const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview }, explicitText?: string): Promise<SendResult> => {
     const independent = explicitText !== undefined;
-    if (props.loading || toolPolicyPending.value) return { status: 'rejected', reason: 'busy' };
+    if (props.historyLoading || props.loading || toolPolicyPending.value) return { status: 'rejected', reason: 'busy' };
     if (unavailableModelMessage.value) return { status: 'rejected', reason: 'unavailable', error: unavailableModelMessage.value };
     if (toolPolicyError.value) return { status: 'rejected', reason: 'unavailable', error: toolPolicyError.value };
     if (viewOnly.value) return { status: 'rejected', reason: 'unavailable' };
@@ -1879,130 +2415,137 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         });
         return { status: 'rejected', reason: 'missing_credentials' };
     }
-    if (
-        independent ? explicitText.trim() : (quotes.value.length || promptText.value.trim() ||
-        uploadedImages.value.length > 0 ||
-        largeTextBlocks.value.length > 0)
-    ) {
+    if (independent ? explicitText.trim() : hasSendableDraft.value) {
         // Provide the current editor JSON to hooks so downstream filters (mentions)
         // can extract structured mentions before the text is flattened.
         // Programmatic text is literal text, never editor HTML or the user's mentions.
-        const editorDoc = independent ? { type: 'doc', content: explicitText.split(/\r?\n/u).map(text => ({
-            type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}),
-        })) } : editor.value?.getJSON?.();
-        const submittedEditorDoc = editorDoc ? structuredClone(editorDoc) : undefined;
         const submittedText = independent ? explicitText : promptText.value;
+        const editorJson = independent ? undefined : editor.value?.getJSON() ?? pendingRestoredEditorJson;
+        const submittedEditorDoc = structuredClone(editorJson ?? plainTextDoc(submittedText));
         const submittedQuotes = independent ? [] : quotes.value.slice();
         const messageText = independent ? explicitText : [quotedText.value, submittedText].filter(Boolean).join('\n\n');
         const submittedAttachments = independent ? [] : attachments.value.slice();
         const submittedLargeTexts = independent ? [] : largeTextBlocks.value.slice();
         const submittedTabId = props.tabId; const submittedThreadId = props.threadId;
-        const submittedRevision = composerRevision;
-        const submittedTabRevision = submittedTabId ? tabContentRevisions.get(submittedTabId) ?? 0 : 0;
         const submittedScope = draftScope;
-        const submittedContent = JSON.stringify({ quotes: submittedQuotes, text: submittedText, editorJson: submittedEditorDoc,
-            attachments: submittedAttachments, largeTextBlocks: submittedLargeTexts });
         const submittedWorkspaceGeneration = getWorkspaceGeneration();
         const submittedSettings = {
             model: selectedModel.value,
-            settings: { ...imageSettings.value },
             modelVariant: modelVariant.value,
             thinkingEnabled: thinkingEnabled.value && modelSupportsThinking.value,
             reasoningEffort: thinkingEnabled.value && modelSupportsThinking.value ? reasoningEffort.value ?? null : null,
         };
-        try {
-            const json = submittedEditorDoc ? structuredClone(submittedEditorDoc) : undefined;
-            // Fire as an action to avoid transforming data; listeners can stash it
-            if (json && !decision.inspectLossyRequest) {
-                await hooks.doAction('ui.chat.editor:action:before_send', json);
+        // Programmatic sends and context previews never own the user's draft.
+        const ownsDraft = !independent && !decision.inspectLossyRequest;
+        if (ownsDraft) {
+            captureDraft();
+            clearSubmittedDraft();
+        }
+        const cleared = { tabId: submittedTabId, revision: composerRevision };
+        if (ownsDraft) pendingClear = cleared;
+        const saved = ownsDraft ? tabDrafts.peek(submittedTabId, submittedScope) : undefined;
+        const tabRevision = submittedTabId && tabContentRevisions.get(submittedTabId);
+        const submission: { result?: Promise<SendResult>; acceptance?: Promise<SendResult> } = {};
+        const admit = async (): Promise<SendResult> => {
+            try {
+                // Fire as an action to avoid transforming data; listeners can stash it
+                if (!decision.inspectLossyRequest) {
+                    await hooks.doAction('ui.chat.editor:action:before_send', structuredClone(submittedEditorDoc));
+                }
+            } catch (e) {
+                // Silently handle editor JSON dispatch failure
             }
-        } catch (e) {
-            // Silently handle editor JSON dispatch failure
-        }
 
-        if (componentDisposed || getWorkspaceGeneration() !== submittedWorkspaceGeneration
-            || props.tabId !== submittedTabId || props.threadId !== submittedThreadId) {
-            return { status: 'rejected', reason: 'filtered' };
-        }
+            if (componentDisposed || getWorkspaceGeneration() !== submittedWorkspaceGeneration
+                || submittedScope.key !== tabDrafts.scope().key
+                || props.tabId !== submittedTabId || props.threadId !== submittedThreadId) {
+                return { status: 'rejected', reason: 'filtered' };
+            }
 
-        const submission: { result: Promise<SendResult> | null; acceptance: Promise<SendResult> | null } = { result: null, acceptance: null };
-        // A new chat's first send creates its thread; that chat keeps this composer's explicit model.
-        if (!props.threadId) armNewChatSelection();
-        emit('send', {
-            ...decision,
-            ...submittedSettings,
-            editorDoc: submittedEditorDoc,
-            text: messageText,
-            images: submittedAttachments, // backward compatibility
-            attachments: submittedAttachments,
-            largeTexts: submittedLargeTexts,
-            registerResult: (result, acceptance = result) => {
-                submission.result = result;
-                submission.acceptance = acceptance;
-            },
-        });
-        // A parent that cannot accept the request leaves the draft untouched.
-        const sendResult = submission.result;
-        if (!sendResult) {
-            return {
-                status: 'failed',
-                requestId: 'composer-send',
-                reason: 'stream_error',
-                error: 'No chat submission handler accepted the request.',
-            };
-        }
-        let acceptance: SendResult;
-        try {
-            acceptance = await (submission.acceptance ?? sendResult);
-        } catch (error) {
-            return {
-                status: 'failed',
-                requestId: 'composer-send',
-                reason: 'stream_error',
-                error: error instanceof Error ? error.message : String(error),
-            };
-        }
-        if (!hasDurableSendAcceptance(acceptance) || acceptance.status === 'failed' || acceptance.status === 'aborted') return acceptance;
-        // Admission can finish after the composer has moved to another tab.
-        // Clear the saved original only if it still matches the submitted turn.
-        if (getWorkspaceGeneration() !== submittedWorkspaceGeneration || submittedScope.key !== tabDrafts.scope().key) {
-            return await sendResult;
-        }
-        void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
-        // A plugin submission has no ownership of the user's current or saved draft.
-        if (independent) return await sendResult;
-        const sameView = props.tabId === submittedTabId && (!submittedThreadId || props.threadId === submittedThreadId);
-        if (!sameView || composerRevision !== submittedRevision) {
-            if (!submittedTabId || (tabContentRevisions.get(submittedTabId) ?? 0) !== submittedTabRevision) return await sendResult;
-            const saved = tabDrafts.read(submittedTabId, submittedScope);
-            const currentContent = sameView
-                ? { quotes: quotes.value, text: promptText.value, editorJson: editor.value?.getJSON(), attachments: attachments.value, largeTextBlocks: largeTextBlocks.value }
-                : saved && { quotes: saved.quotes ?? [], text: saved.text, editorJson: saved.editorJson, attachments: saved.attachments, largeTextBlocks: saved.largeTextBlocks };
-            if (!currentContent || JSON.stringify(currentContent) !== submittedContent) return await sendResult;
-            if (!sameView) {
+            // A new chat's first send creates its thread; that chat keeps this composer's explicit model.
+            if (!props.threadId) armNewChatSelection();
+            emit('send', {
+                ...decision,
+                ...submittedSettings,
+                editorDoc: submittedEditorDoc,
+                text: messageText,
+                images: submittedAttachments, // backward compatibility
+                attachments: submittedAttachments,
+                largeTexts: submittedLargeTexts,
+                registerResult: (result, acceptance = result) => {
+                    submission.result = result;
+                    submission.acceptance = acceptance;
+                },
+            });
+            // A parent that cannot accept the request returns the draft.
+            const sendResult = submission.result;
+            if (!sendResult) {
+                return {
+                    status: 'failed',
+                    requestId: 'composer-send',
+                    reason: 'stream_error',
+                    error: 'No chat submission handler accepted the request.',
+                };
+            }
+            return submission.acceptance ?? sendResult;
+        };
+        const acceptance = await admit().catch((error: unknown): SendResult => ({
+            status: 'failed', requestId: 'composer-send', reason: 'stream_error',
+            error: error instanceof Error ? error.message : String(error),
+        }));
+        const accepted = hasDurableSendAcceptance(acceptance) && acceptance.status !== 'failed' && acceptance.status !== 'aborted';
+        const sameScope = getWorkspaceGeneration() === submittedWorkspaceGeneration && submittedScope.key === tabDrafts.scope().key;
+        const sameView = sameScope && !componentDisposed && props.tabId === submittedTabId &&
+            (!submittedThreadId || props.threadId === submittedThreadId);
+        const untouched = sameView && composerRevision === cleared.revision;
+        if (pendingClear === cleared) pendingClear = undefined;
+        if (ownsDraft && (sameScope || !submittedTabId)) {
+            // Save intervening edits before releasing previews from the submitted draft.
+            if (sameView && !untouched && submittedTabId && tabContentRevisions.get(submittedTabId) !== tabRevision)
+                captureDraft();
+            const current = tabDrafts.peek(submittedTabId, submittedScope);
+            if (!accepted && untouched && (!saved || current === saved)) {
+                quotes.value = submittedQuotes;
+                promptText.value = submittedText;
+                if (editor.value) editor.value.commands.setContent(submittedEditorDoc, { emitUpdate: false });
+                else {
+                    pendingRestoredEditorJson = submittedEditorDoc;
+                    syncFallbackElementText(submittedText);
+                }
+                replaceDraft(submittedAttachments, submittedLargeTexts);
+            } else if (accepted && saved && current === saved) {
+                // A tab can leave and return during admission. Clear a restored
+                // copy only if the user hasn't edited it in the meantime.
+                if (sameView && !untouched && submittedTabId && tabContentRevisions.get(submittedTabId) === tabRevision)
+                    clearSubmittedDraft();
                 tabDrafts.discard(submittedTabId, submittedScope);
-                return await sendResult;
+            } else if (!current || current !== saved) {
+                // Detached attachment URLs no longer belong to a saved draft.
+                for (const file of submittedAttachments) {
+                    if (!current?.attachments.some(item => item.url === file.url) &&
+                        !attachments.value.some(item => item.url === file.url)) releaseAttachment(file);
+                }
             }
         }
-        clearDraftCaptureTimer();
-        tabDrafts.discard(submittedTabId, submittedScope);
-        // Touch release submits before iOS can move the target. Dismiss the
-        // mobile keyboard only once this composer owns a durable acceptance.
-        if (isMobile.value && editor.value?.isFocused) editor.value.view.dom.blur();
-        quotes.value = [];
-        clearSelection();
-        // Reset local state and editor content so placeholder shows again
-        promptText.value = '';
+        if (!accepted || !submission.result) return acceptance;
+        const sendResult = submission.result;
+        if (!sameScope) return await sendResult;
+        void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
+        if (!ownsDraft || !untouched) return await sendResult;
+        const clearedRevision = composerRevision;
+        const clearedThread = props.threadId;
         try {
-            editor.value?.commands.clearContent();
-        } catch (e) {
-            // noop
-        }
-        // Release any blob URLs to avoid leaking when clearing attachments
-        clearAll();
-        autoResize();
-        try {
-            return await sendResult;
+            const result = await sendResult;
+            if (result.status === 'failed' && result.recoverPrompt && submittedText &&
+                !componentDisposed && submittedWorkspaceGeneration === getWorkspaceGeneration() &&
+                submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
+                props.threadId === clearedThread && composerRevision === clearedRevision &&
+                !promptText.value && !attachments.value.length && !largeTextBlocks.value.length) {
+                // Keep a recoverable draft, never a second persisted turn.
+                if (editor.value) editor.value.commands.setContent(contentForEditor(submittedEditorDoc, editor.value as Editor), { emitUpdate: true });
+                else setText(submittedText);
+            }
+            return result;
         } catch (error) {
             return {
                 status: 'failed',
@@ -2018,22 +2561,70 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
 const sendTouch = useTouchActivation<void>(handleSendClick);
 
 function handleSendClick(): void {
-    if (showTouchQuote.value && hasSendableDraft.value && !alreadyQuoted.value) queuePassage();
     void handleSend();
 }
 
 // Imperative bridge API (used by programmatic pane plugin sends)
+async function showInTextField(id: string) {
+    const tab = props.tabId;
+    const fallback = fallbackEditorRef.value;
+    const range = !editor.value && fallback
+        ? fallbackSelection(fallback, readFallbackText(fallback)) : undefined;
+    await ensureEditorInitialized();
+    const current = editor.value;
+    const index = largeTextBlocks.value.findIndex(block => block.id === id);
+    const block = largeTextBlocks.value[index];
+    if (!block || componentDisposed || tab !== props.tabId || loading.value || restoringDraft.value) return;
+    if (!current?.isEditable || current.isDestroyed) {
+        toast.add({ title: 'Editor unavailable', description: 'Your pasted text is still attached.', color: 'warning' });
+        return;
+    }
+    // Paragraphs serialize with two newlines. Inline breaks keep the original
+    // spacing and text nodes keep markup literal.
+    const content: JSONContent[] = [];
+    for (const [i, line] of block.text.split(/\r\n?|\n/).entries()) {
+        if (i) content.push({ type: 'hardBreak' });
+        if (line) content.push({ type: 'text', text: line });
+    }
+    const paragraph = current.schema.nodeFromJSON({ type: 'paragraph', content });
+    const slice = paragraph.slice(0, paragraph.content.size);
+    const chain = current.chain();
+    if (range) chain.setTextSelection(range);
+    const inserted = chain.command(({ tr }) => {
+        tr.replaceSelection(slice).scrollIntoView();
+        return tr.docChanged;
+    }).focus().run();
+    if (inserted) {
+        removeTextBlock(index);
+        captureDraft();
+    }
+}
+
 function setText(t: string) {
+    const previousText = promptText.value;
     promptText.value = t;
+    pendingRestoredEditorJson = undefined;
     try {
         if (editor.value) {
-            editor.value.commands.setContent(t, { emitUpdate: true });
+            editor.value.commands.setContent(literalTextDoc(t), { emitUpdate: true });
+        } else {
+            composerRevision++;
+            if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
+            if (t || previousText) noteDraftEdit(true);
+            syncFallbackElementText(t);
+            if (!restoringDraft.value) scheduleDraftCapture(props.tabId);
+            if (t) void ensureEditorInitialized();
         }
     } catch {}
-    autoResize();
 }
 function focus() {
-    editor.value?.commands.focus('end');
+    if (editor.value) {
+        editor.value.commands.focus('end');
+    } else {
+        pendingFocusAfterInit = true;
+        fallbackEditorRef.value?.focus();
+        void ensureEditorInitialized();
+    }
 }
 function triggerSend(): Promise<SendResult> {
     return handleSend();
@@ -2041,8 +2632,12 @@ function triggerSend(): Promise<SendResult> {
 function sendText(text: string): Promise<SendResult> {
     return handleSend({}, text);
 }
-function insertReference(reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText = ''): boolean {
+async function insertReference(reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText = ''): Promise<boolean> {
     if (!isMentionSourceEnabled(reference.source === 'chat' ? 'conversations' : 'documents')) return false;
+    const tab = props.tabId;
+    const generation = getWorkspaceGeneration();
+    if (!editor.value) await ensureEditorInitialized();
+    if (componentDisposed || props.tabId !== tab || generation !== getWorkspaceGeneration()) return false;
     const current = editor.value;
     if (!current?.schema.nodes.mention) return false;
     const inserted = current.chain().focus('end').insertContent([
@@ -2082,6 +2677,29 @@ async function attachMentionImage(id: string): Promise<void> {
         }
     }
 }
+async function appendWidgetPrompt(text: string) {
+    const owner = registeredInput;
+    const generation = getWorkspaceGeneration();
+    const revision = draftRestoreRevision;
+    const scope = tabDrafts.scope();
+    function current() {
+        const active = tabDrafts.scope();
+        return !componentDisposed && inputActive.value && owner && owner === registeredInput &&
+            owner.paneId === props.paneId && owner.tabId === props.tabId && getPaneInputTabId(owner.paneId) === owner.tabId &&
+            generation === getWorkspaceGeneration() && revision === draftRestoreRevision &&
+            draftHydrated && !draftRestoreFailed && !restoringDraft.value &&
+            scope.key === draftScope.key && scope.db === draftScope.db &&
+            scope.key === active.key && scope.db === active.db;
+    }
+    // An insert counts as typing and would otherwise supersede the unread draft.
+    await draftRestoration;
+    if (!current()) return;
+    await ensureEditorInitialized();
+    if (!current() || !editor.value || editor.value.isDestroyed) return;
+    const chain = editor.value.chain().focus('end', { scrollIntoView: false });
+    if (!editor.value.isEmpty) chain.insertContent({ type: 'paragraph' });
+    if (chain.insertContent({ type: 'text', text }).run()) captureDraft();
+}
 defineExpose({ setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile, captureDraft,
     getSendOptions: () => ({
         model: selectedModel.value,
@@ -2091,16 +2709,29 @@ defineExpose({ setText, focus, triggerSend, sendText, insertReference, attachFil
     }),
 });
 
-onBeforeUnmount(() => {
-    if (props.paneId) unregisterPaneInput(props.paneId);
-});
+let registeredInput: { paneId: string; tabId?: string } | undefined;
+function canUseMediaTool(name: string) {
+    return !!selectedModel.value && openRouterToolCapability(compatibilityModel.value) !== 'unsupported'
+        && workspaceFilesAvailable() && effectiveToolsFor(selectedModel.value).some(tool => tool.function.name === name);
+}
+function registerOwnedInput() {
+    if (!props.paneId) return;
+    registeredInput = { paneId: props.paneId, tabId: props.tabId };
+    registerPaneInput(props.paneId, { tabId: props.tabId, canUseMediaTool, appendWidgetPrompt, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
+}
+function unregisterOwnedInput() {
+    const owner = registeredInput;
+    registeredInput = undefined;
+    if (owner && getPaneInputTabId(owner.paneId) === owner.tabId) unregisterPaneInput(owner.paneId);
+}
+onBeforeUnmount(unregisterOwnedInput);
 // A cached (hidden) chat view must not receive input meant for the view now
 // showing in its pane.
 watch(inputActive, (active) => {
     if (!active) {
-        if (props.paneId) unregisterPaneInput(props.paneId);
-    } else if (props.paneId && !componentDisposed && inputReady) {
-        registerPaneInput(props.paneId, { tabId: props.tabId, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
+        unregisterOwnedInput();
+    } else if (!componentDisposed && inputReady) {
+        registerOwnedInput();
     }
 }, { flush: 'sync' });
 
@@ -2148,8 +2779,9 @@ onMounted(() => {
             ? rootEl
             : (composerShell.value?.rootElement ?? null);
     // Seed chat padding before the parent mounts its message scroller. The
-    // observer reports later edits and responsive changes.
-    const initialHeight = componentRootRef.value?.offsetHeight;
+    // observer reports later edits and responsive changes. A blank chat has no
+    // scroller to seed, so it does not force a layout inside the mount.
+    const initialHeight = props.threadId ? componentRootRef.value?.offsetHeight : 0;
     if (initialHeight) {
         lastHeight = initialHeight;
         emit('resize', { height: initialHeight });
@@ -2177,6 +2809,10 @@ if (import.meta.client) {
     });
 }
 </script>
+
+<!-- Keep the external block at index zero. Vite's standalone style transform
+     has only one descriptor when Vitest loads this stylesheet independently. -->
+<style scoped src="./ChatInputDropper.css"></style>
 
 <style>
 @layer utilities {
@@ -2256,5 +2892,3 @@ if (import.meta.client) {
 }
 .passage-reply button:hover, .passage-reply button:focus-visible { background: var(--md-surface-container-high); }
 </style>
-
-<style scoped src="./ChatInputDropper.css"></style>

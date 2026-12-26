@@ -128,7 +128,7 @@ function saveRename() {
                     </div>
                     <template v-if="selected === 'chat'">
                         <div class="preview-conversation">
-                            <p class="preview-bubble cm-user bg-primary text-white dark:text-white/95" :class="bubbleOverrides?.class">What should I pack?</p>
+                            <p class="preview-bubble cm-user bg-primary text-(--md-on-primary)" :class="bubbleOverrides?.class">What should I pack?</p>
                             <p class="preview-assistant">A rain jacket and a small daypack.</p>
                         </div>
                         <div class="preview-composer" aria-hidden="true">

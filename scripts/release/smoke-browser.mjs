@@ -306,7 +306,7 @@ async function signInOwner(page, email, password) {
     // can be aborted while this check reports a false positive.
     const session = await waitForOwnerSession(page, email);
     await waitForVisible(
-        page.locator('#chat-input-main'),
+        page.locator('[data-chat-input]'),
         'workspace/chat shell did not render after owner sign-in'
     );
     return session;
@@ -532,9 +532,6 @@ async function verifyManagedFrames(page, name) {
     assert(ordinary.status === 200 && ordinary.frameOptions === 'DENY'
         && ordinary.csp?.includes("frame-ancestors 'none'"), `${name}: ordinary documents lost anti-framing protection`);
 
-    // Portable lifecycle support is qualified for Chromium. Other engines still
-    // verify the proxy headers, without expanding the advertised support matrix.
-    if (!name.endsWith('chromium')) return { headers, portableWorker: 'chromium-only' };
     const challenge = randomUUID();
     const roundtrip = await page.evaluate(async (nonce) => {
         const frame = document.createElement('iframe');
@@ -724,7 +721,7 @@ async function main() {
         // 4. Workspace/chat shell loads.
         await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
         await waitForVisible(
-            page.locator('#chat-input-main'),
+            page.locator('[data-chat-input]'),
             'workspace/chat shell did not render'
         );
         await waitForVisible(

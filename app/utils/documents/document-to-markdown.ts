@@ -3,6 +3,8 @@ import type { MarkdownStorage, MarkdownNodeSpec } from 'tiptap-markdown';
 import { Or3DocumentImage } from '~/extensions/or3-document-image';
 import { getDb } from '~/db/client';
 import { getFileBlob } from '~/db/files';
+import { readBounded } from '~~/shared/files/read-bounded';
+import { MarkdownTableKit } from '~/utils/editor/markdown-table';
 import { loadDocumentEditorExtensions } from './document-editor-schema';
 
 function hasMarkdownSerializer(storage: unknown): storage is Pick<MarkdownStorage, 'getMarkdown'> {
@@ -36,11 +38,11 @@ export async function documentToMarkdown(content: JSONContent, db = getDb()): Pr
         for (const child of node.content ?? []) collect(child);
     }
     collect(content);
-    const images = new Map(await Promise.all([...hashes].map(async (hash) => {
+    const images = new Map(await readBounded([...hashes], async (hash) => {
         const blob = await getFileBlob(hash, db);
         if (!blob) throw new Error('A document image is unavailable. Export was not completed.');
         return [hash, await imageDataUrl(blob)] as const;
-    })));
+    }));
     const [{ Editor, getSchema }, { Markdown }] = await Promise.all([
         import('@tiptap/core'), import('tiptap-markdown'),
     ]);
@@ -57,9 +59,12 @@ export async function documentToMarkdown(content: JSONContent, db = getDb()): Pr
             state.closeBlock(node);
         },
     };
-    const extensions: Extensions = (await loadDocumentEditorExtensions()).map((extension) => extension.name === 'or3Image'
-        ? Or3DocumentImage.extend({ addStorage() { return { ...this.parent?.(), markdown: imageMarkdown }; } })
-        : extension);
+    const extensions: Extensions = (await loadDocumentEditorExtensions()).map((extension) => {
+        if (extension.name === 'tableKit') return MarkdownTableKit;
+        return extension.name === 'or3Image'
+            ? Or3DocumentImage.extend({ addStorage() { return { ...this.parent?.(), markdown: imageMarkdown }; } })
+            : extension;
+    });
     const exportExtensions = [...extensions, Markdown];
     getSchema(exportExtensions).nodeFromJSON(content).check();
     const editor = new Editor({ extensions: exportExtensions, content, editable: false });

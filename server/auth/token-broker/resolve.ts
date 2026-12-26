@@ -12,6 +12,7 @@ import { CLERK_PROVIDER_ID } from '~~/shared/cloud/provider-ids';
 import type { ProviderTokenRequest } from './types';
 import { getProviderTokenBroker } from './registry';
 import { resolveSessionContext } from '../session';
+import { accountFencingActive, assertAccountOpen } from '../../utils/account-deletion/registry';
 
 const DEFAULT_PROVIDER_TOKEN_CACHE_TTL_MS = 55_000;
 const MAX_PROVIDER_TOKEN_CACHE_ENTRIES = 2_000;
@@ -90,7 +91,9 @@ export async function resolveProviderToken(
     }
 
     const credentialDigest = getCredentialDigest(event);
-    const session = credentialDigest ? await resolveSessionContext(event) : null;
+    const fenced = accountFencingActive();
+    const session = credentialDigest || fenced ? await resolveSessionContext(event) : null;
+    if (fenced && (!session?.authenticated || !session.provider || !session.providerUserId)) return null;
     const subject = session?.authenticated &&
         session.provider &&
         session.providerUserId &&
@@ -102,6 +105,7 @@ export async function resolveProviderToken(
               authorizationRevision: session.authorizationRevision ?? 0,
           }
         : null;
+    if (fenced && !subject) return null;
     if (credentialDigest && subject) {
         const cacheKey = getTokenCacheKey(
             brokerId,
@@ -112,6 +116,7 @@ export async function resolveProviderToken(
         const cached = providerTokenCache.get(cacheKey);
         if (cached) {
             if (cached.expiresAtMs > Date.now()) {
+                assertAccountOpen(subject.provider, subject.providerUserId, session?.user?.id);
                 return cached.token;
             }
             providerTokenCache.delete(cacheKey);
@@ -119,6 +124,7 @@ export async function resolveProviderToken(
     }
 
     const token = await broker.getProviderToken(event, request);
+    if (subject) assertAccountOpen(subject.provider, subject.providerUserId, session?.user?.id);
     if (token && credentialDigest && subject) {
         providerTokenCache.set(getTokenCacheKey(
             brokerId,

@@ -45,6 +45,8 @@ export interface WorkspaceSummary {
  * Request to create a new workspace.
  */
 export interface CreateWorkspaceRequest {
+    /** A backup supplies its own content and must start without the site template. */
+    restore?: true;
     name: string;
     description?: string | null;
 }

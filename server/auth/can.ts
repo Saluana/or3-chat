@@ -103,6 +103,14 @@ export function can(
         return { ...baseDecision, reason: 'unauthenticated' };
     }
 
+    // An account request is self-only and has no workspace permission.
+    // A workspace owner (or deployment admin) cannot close another login.
+    if (permission === 'account.delete') {
+        const allowed = Boolean(session.user?.id && session.provider && session.providerUserId &&
+            resource?.kind === 'account' && resource.id === session.user.id);
+        return applyDecisionFilters({ ...baseDecision, allowed, userId: session.user?.id,
+            reason: allowed ? undefined : 'forbidden' }, session);
+    }
     const role = session.role;
     if (!role) {
         return {

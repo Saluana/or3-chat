@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ref, computed } from 'vue';
+import { ref, computed, shallowRef } from 'vue';
+import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import type { ChatMessage, SendMessageParams } from '~/utils/chat/types';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import type { AssistantPersister } from '../types';
@@ -231,7 +232,13 @@ describe('continue/retry regressions', () => {
         parseFileHashesSpy.mockReset();
         dbState.messagesGet.mockReset();
         dbState.messagesDelete.mockReset();
-        dbState.where.mockReset();
+        dbState.where.mockReset().mockReturnValue({
+            between: vi.fn().mockReturnThis(),
+            reverse: vi.fn().mockReturnThis(),
+            limit: (n: number) => ({
+                toArray: async () => (await messagesByThreadSpy()).slice(-n).reverse(),
+            }),
+        });
         dbState.transaction.mockReset();
         dbState.transaction.mockImplementation(
             async (_mode, _tables, run) => await run()
@@ -318,7 +325,7 @@ describe('continue/retry regressions', () => {
         } finally { vi.useRealTimers(); }
     });
 
-    it.each(['deleted', 'superseded_by', 'generation_state', 'background_job_id'] as const)('does not retry terminal output after same-generation %s takeover', async (field) => {
+    it.each(['pending', 'deleted', 'superseded_by', 'generation_state', 'background_job_id'] as const)('does not retry terminal output after same-generation %s takeover', async (field) => {
         vi.useFakeTimers();
         try {
             const row = { id: 'same-generation-takeover', role: 'assistant', pending: true, deleted: false, data: { generation_id: 'same-generation' } as Record<string, unknown> };
@@ -328,7 +335,12 @@ describe('continue/retry regressions', () => {
             request.persistAssistant = vi.fn().mockRejectedValue(new Error('Synthetic terminal write failure'));
             const afterPersist = vi.fn(async () => {});
             await finalizeRequest(request, { outcome: 'completed', content: 'unsaved former suffix', afterPersist });
-            if (field === 'deleted') row.deleted = true;
+            if (field === 'pending') {
+                row.pending = false;
+                row.data.content = 'user edit';
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(request.persistence.value).toBe('superseded');
+            } else if (field === 'deleted') row.deleted = true;
             else row.data[field] = field === 'generation_state' ? 'superseded' : 'synthetic-new-owner';
             const result = await retryRequestFinalization(request);
             expect(result?.superseded).toBe(true); expect(request.persistence.value).toBe('superseded');
@@ -441,7 +453,7 @@ describe('continue/retry regressions', () => {
                     error: null,
                 },
             ]);
-            const tailAssistant = ref<{
+            const tailAssistant = shallowRef<{
                 id: string;
                 role: string;
                 text: string;
@@ -451,7 +463,8 @@ describe('continue/retry regressions', () => {
                 file_hashes?: string[];
                 toolCalls?: unknown[] | null;
             } | null>(null);
-            const streamAccAppend = vi.fn();
+            const streamAcc = createStreamAccumulator();
+            const hydrate = vi.spyOn(streamAcc, 'hydrate');
 
             continuation = continueMessageImpl(
                 {
@@ -459,20 +472,18 @@ describe('continue/retry regressions', () => {
                     tailAssistant: tailAssistant as any,
                     rawMessages: rawMessages as any,
                     messages: messages as any,
-                    streamAcc: {
-                        reset: vi.fn(),
-                        append: streamAccAppend,
-                        finalize: vi.fn(),
-                        state: { finalized: false },
-                    },
+                    streamAcc,
                 },
                 'a1'
             );
 
             await chunkConsumed;
+            expect(messages.value[0]).toMatchObject({ text: 'Hello', reasoning_text: null });
+            expect(tailAssistant.value).not.toBe(messages.value[0]);
+            expect(hydrate).toHaveBeenCalledExactlyOnceWith({ text: 'Hello', reasoningText: null });
             if (type === 'superseded-image') {
                 await continuation;
-                expect(streamAccAppend.mock.calls.map(([delta]) => delta).join('')).toBe('Hello');
+                expect(streamAcc.getText()).toBe('Hello');
                 expect(tailAssistant.value?.text).toBe('Hello');
                 expect(persistAssistant.mock.calls.every(([patch]) => !String(patch.content).includes('file-hash:'))).toBe(true);
                 expect(reportErrorSpy).not.toHaveBeenCalled();
@@ -493,16 +504,16 @@ describe('continue/retry regressions', () => {
             }
             expect(persistAssistant.mock.lastCall?.[0]).toMatchObject({ content, reasoning });
             expect(persistAssistant.mock.calls[0]?.[0].finalize).not.toBe(true);
-            const liveText = streamAccAppend.mock.calls
-                .filter(([, options]) => options.kind === 'text')
-                .map(([delta]) => delta).join('');
-            expect(liveText).toBe(content);
+            expect(streamAcc.state.text).toBe(content);
+            expect(streamAcc.state.reasoningText).toBe(reasoning ?? '');
 
             release();
             await continuation;
             expect(messages.value.map((m) => m.id)).toEqual(['a1']);
             expect(tailAssistant.value?.text).toBe(content);
-            expect(streamAccAppend).toHaveBeenCalled();
+            expect(messages.value[0]).toMatchObject({ text: content, pending: false });
+            expect(messages.value[0]?.reasoning_text ?? null).toBe(reasoning);
+            expect(streamAcc.state.finalized).toBe(true);
             expect(reportErrorSpy).not.toHaveBeenCalled();
             const writes = persistAssistant.mock.calls.length;
             await vi.advanceTimersByTimeAsync(1_000);
@@ -531,7 +542,7 @@ describe('continue/retry regressions', () => {
             deleted: false,
             clock: 1,
         };
-        dbState.messagesGet.mockResolvedValue(target);
+        dbState.messagesGet.mockResolvedValueOnce(target).mockResolvedValue({ ...target, pending: true });
         const whereChain = {
             between: vi.fn().mockReturnThis(),
             filter: vi.fn().mockReturnThis(),
@@ -539,7 +550,8 @@ describe('continue/retry regressions', () => {
         };
         dbState.where.mockReturnValue(whereChain);
 
-        makeAssistantPersisterSpy.mockReturnValue(vi.fn(async () => null));
+        const persist = vi.fn(async () => null);
+        makeAssistantPersisterSpy.mockReturnValue(persist);
         openRouterStreamSpy.mockReturnValue(
             (async function* () {
                 throw new Error('stream exploded');
@@ -582,16 +594,11 @@ describe('continue/retry regressions', () => {
             'a1'
         );
 
-        expect(updateMessageRecordSpy).toHaveBeenCalledWith(
-            expect.anything(),
-            'a1',
-            expect.objectContaining({
-                pending: false,
-                error: 'stream_interrupted',
-            }),
-            expect.anything(),
-            expect.any(Function)
-        );
+        expect(persist).toHaveBeenCalledWith(expect.objectContaining({
+            finalize: true,
+            terminalPatch: expect.objectContaining({ error: 'stream_interrupted' }),
+            ifCurrent: expect.any(Function),
+        }));
         expect(reportErrorSpy).toHaveBeenCalled();
         expect(tailAssistant.value?.pending).toBe(false);
         expect(tailAssistant.value?.error).toBe('stream_interrupted');
@@ -805,12 +812,6 @@ describe('continue/retry regressions', () => {
         };
 
         dbState.messagesGet.mockResolvedValue(userMsg);
-        const assistantChain = {
-            between: vi.fn().mockReturnThis(),
-            filter: vi.fn().mockReturnThis(),
-            first: vi.fn().mockResolvedValue(assistantMsg),
-        };
-        dbState.where.mockReturnValue(assistantChain);
         dbState.transaction.mockImplementation(
             async (_mode: string, _tables: string[], cb: () => Promise<void>) => {
                 return await cb();
@@ -867,12 +868,6 @@ describe('continue/retry regressions', () => {
         };
 
         dbState.messagesGet.mockResolvedValue(userMsg);
-        const assistantChain = {
-            between: vi.fn().mockReturnThis(),
-            filter: vi.fn().mockReturnThis(),
-            first: vi.fn().mockResolvedValue(undefined),
-        };
-        dbState.where.mockReturnValue(assistantChain);
         dbState.transaction.mockImplementation(
             async (_mode: string, _tables: string[], cb: () => Promise<void>) => {
                 return await cb();
@@ -918,12 +913,6 @@ describe('continue/retry regressions', () => {
         };
 
         dbState.messagesGet.mockResolvedValue(userMsg);
-        const assistantChain = {
-            between: vi.fn().mockReturnThis(),
-            filter: vi.fn().mockReturnThis(),
-            first: vi.fn().mockResolvedValue(undefined),
-        };
-        dbState.where.mockReturnValue(assistantChain);
         dbState.transaction.mockImplementation(
             async (_mode: string, _tables: string[], cb: () => Promise<void>) => {
                 return await cb();

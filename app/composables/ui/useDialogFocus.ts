@@ -3,6 +3,12 @@ import { useDialogViewport, type DialogLayout } from './useDialogViewport';
 import type { ModalProps } from '@nuxt/ui';
 import { createSharedComposable, useEventListener } from '@vueuse/core';
 
+function revealFocus(element: Element | null | undefined) {
+    if (element && typeof element.scrollIntoView === 'function') {
+        element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+}
+
 // One scoped listener for all hosts. Safari clicks blur buttons before autofocus.
 const useDialogOpener = createSharedComposable(() => {
     const pointerOpener = shallowRef<{ element: HTMLElement; at: number } | null>(null);
@@ -31,6 +37,8 @@ export function useDialogFocus(
     const usable = (element: HTMLElement | null): element is HTMLElement => Boolean(
         element?.isConnected && element !== document.body &&
         !element.closest('[inert], [aria-hidden="true"]') &&
+        // Chromium can return client rects for unfocusable collapsed content.
+        !element.closest('details:not([open]) > :not(summary)') &&
         !element.matches(':disabled') && element.getClientRects().length
     );
 
@@ -53,14 +61,14 @@ export function useDialogFocus(
             if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
             if (event.defaultPrevented) {
                 // Reka may have handled an edge before this handler runs.
-                (document.activeElement as HTMLElement | null)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                revealFocus(document.activeElement);
                 return;
             }
             const dialog = event.currentTarget as HTMLElement;
             // Safari can skip buttons in its native Tab order. Advance through
             // the dialog's actual controls so focus cannot fall into browser chrome.
             const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
-                'button, a[href], input:not([type="hidden"]), select, textarea, [contenteditable="true"], [tabindex]'
+                'button, summary, a[href], input:not([type="hidden"]), select, textarea, [contenteditable="true"], [tabindex]'
             )).filter(element => usable(element) && element.tabIndex >= 0);
             if (!controls.length) return;
             const index = controls.indexOf(document.activeElement as HTMLElement);
@@ -68,8 +76,8 @@ export function useDialogFocus(
             const next = (current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
             event.preventDefault();
             event.stopImmediatePropagation();
-            controls[next]?.focus();
-            controls[next]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            controls[next]?.focus({ preventScroll: true });
+            revealFocus(controls[next]);
         },
         onCloseAutoFocus(event: Event) {
             options()?.onCloseAutoFocus?.(event);
@@ -77,7 +85,10 @@ export function useDialogFocus(
             event.preventDefault();
             const target = opener;
             // A mouse/touch opener shouldn't light up its focus ring (or tooltip) on return.
-            const restoreOptions = openedByPointer ? { focusVisible: false } as FocusOptions : undefined;
+            const restoreOptions = {
+                preventScroll: true,
+                ...(openedByPointer && { focusVisible: false }),
+            } as FocusOptions;
             opener = null;
             openedByPointer = false;
             // Reka removes the outgoing focus scope and aria-hidden siblings
@@ -93,13 +104,18 @@ export function useDialogFocus(
                 if (usable(active) && (active.isContentEditable || active.matches('input, textarea'))) return;
                 if (usable(target)) {
                     target.focus(restoreOptions);
+                    revealFocus(target);
                     return;
                 }
                 // The original control may have vanished or become inert on resize.
-                const fallback = Array.from(document.querySelectorAll<HTMLElement>(
+                const candidates = Array.from(document.querySelectorAll<HTMLElement>(
                     '[role="dialog"][data-state="open"] button, button[aria-label="Open sidebar"], [role="textbox"][aria-label="Message input"]'
-                )).find(usable);
-                fallback?.focus();
+                )).filter(usable);
+                const fallback = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+                    ? candidates.find(el => el.matches('button')) ?? candidates[0]
+                    : candidates[0];
+                fallback?.focus(restoreOptions);
+                revealFocus(fallback);
             });
         },
     }));

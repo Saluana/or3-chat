@@ -1,3 +1,4 @@
+@import '../_shared/composer-shell-base.css';
 @reference '../../assets/css/main.css';
 
 /*
@@ -112,6 +113,9 @@ html[data-theme="carbon"] {
     --cds-focus: var(--md-focus-ring);
     --cds-focus-inset: var(--md-focus-ring-inset);
     --cds-focus-inverse: #ffffff;
+    /* Blue 60 is both the primary fill and the focus color on White. Keep
+       the contrasting line one pixel inside the user's outline width. */
+    --carbon-focus-inset-shadow: inset 0 0 0 calc(var(--app-focus-ring-width, 2px) + 1px) var(--cds-focus-inset);
     --cds-highlight: var(--md-primary-container);
     --cds-overlay: var(--md-dialog-backdrop);
     --cds-toggle-off: #8d8d8d;
@@ -407,14 +411,14 @@ html[data-theme="carbon"] :is(.dashboard-main, .dashboard-page-frame .section-ca
 
     /* A footer made only of buttons is Carbon's: 64px, full bleed, equal
        shares, secondary actions filled gray and the primary one last. */
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) {
+    html[data-theme='carbon'] .cds--modal-footer.app-modal-footer--buttons-only {
         flex-wrap: nowrap;
         justify-content: flex-end !important;
         gap: 0 !important;
         padding: 0 0 var(--dialog-safe-area-bottom, 0) !important;
     }
 
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button {
+    html[data-theme='carbon'] .cds--modal-footer.app-modal-footer--buttons-only > button {
         flex: 0 1 50%;
         align-items: flex-start !important;
         justify-content: flex-start !important;
@@ -426,7 +430,7 @@ html[data-theme="carbon"] :is(.dashboard-main, .dashboard-page-frame .section-ca
         text-align: start;
     }
 
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button:not(:last-child, :disabled, [aria-disabled='true']) {
+    html[data-theme='carbon'] .cds--modal-footer.app-modal-footer--buttons-only > button:not(:last-child, :disabled, [aria-disabled='true']) {
         border: 0 !important;
         box-shadow: inset -1px 0 0 var(--cds-button-separator) !important;
         background: var(--cds-modal-secondary-fill) !important;
@@ -900,6 +904,7 @@ html[data-theme="carbon"] {
 
     /* Project Explorer rows use the chat rows' icon size, tone and spacing. */
     .project-explorer .explorer-row {
+        --row-inset: var(--carbon-sb-inset);
         --row-icon: var(--carbon-sb-row-icon);
         --row-gap: 0.5rem;
     }
@@ -1060,8 +1065,9 @@ html[data-theme="carbon"] {
     }
 
     .chat-input-wrapper {
+        --chat-composer-bottom: 28px;
         min-height: 0px !important;
-        padding-bottom: 28px !important;
+        padding-bottom: var(--chat-composer-bottom) !important;
     }
 
     .chat-inner-input-container {
@@ -1198,12 +1204,11 @@ html[data-theme="carbon"] {
         align-self: center;
         margin-inline-start: auto;
         padding-inline: 8px;
-        color: var(--md-on-surface-variant);
+        color: var(--cds-text-helper);
         font-size: var(--carbon-text-caption);
         line-height: var(--carbon-leading-caption);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
-        opacity: 0.65;
         cursor: default;
     }
 
@@ -1743,6 +1748,22 @@ html[data-theme='carbon']
         touch-action: manipulation;
     }
 
+    /* Only the switch button toggles its value. Fill the reserved touch
+       area without changing the small 32×16 or regular 48×24 track. */
+    html[data-theme="carbon"] [data-slot="base"][role="switch"] {
+        position: relative;
+    }
+
+    html[data-theme="carbon"] [data-slot="base"][role="switch"]::before {
+        content: '';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        translate: -50% -50%;
+        width: max(100%, var(--carbon-mobile-control-min));
+        height: var(--carbon-mobile-control-min);
+    }
+
     /* Keep tiny utility text legible without flattening the whole hierarchy. */
     html[data-theme="carbon"] :where(
         .text-xs,
@@ -2046,13 +2067,11 @@ html[data-theme='carbon']
         }
     }
 
-    /*
-     * Mobile workspace chrome: keep the single header row compact while the
-     * Nuxt UI buttons still meet the 40px touch floor from the theme config.
-     */
+    /* Each control owns its full 48px header slot. Enlarging New chat with
+       a pseudo-element would steal taps from the adjacent overflow menu. */
     html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
         .workspace-chrome-active-title {
-        min-height: var(--carbon-mobile-control-min) !important;
+        min-height: var(--or3-workspace-chrome-mobile-size) !important;
         min-width: 0 !important;
         font-size: var(--carbon-mobile-label-text) !important;
         padding-block: 0 !important;
@@ -2064,25 +2083,13 @@ html[data-theme='carbon']
         font-size: var(--carbon-mobile-label-text) !important;
     }
 
-    /*
-     * New-tab control: paint the compact desktop-sized square and let the
-     * pseudo-element extend the hit region (same pattern as the composer).
-     */
-    html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new {
-        position: relative;
-        width: 32px !important;
-        height: 32px !important;
-        min-width: 32px !important;
-        min-height: 32px !important;
-        padding: 0 !important;
-    }
-
-    html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new::before {
-        content: '';
-        position: absolute;
-        inset: -0.375rem;
+    @layer utilities {
+        html[data-theme="carbon"] .workspace-chrome--mobile
+            .workspace-chrome-mobile-leading > button:not(.workspace-chrome-active-title) {
+            min-width: var(--or3-workspace-chrome-mobile-size) !important;
+            min-height: var(--or3-workspace-chrome-mobile-size) !important;
+            padding: 0 !important;
+        }
     }
 
     html[data-theme="carbon"] .workspace-tab-switcher-option {
@@ -2136,7 +2143,7 @@ html[data-theme='carbon']
 
     /*
      * Document AI composer: same single-line pill as the mobile chat composer
-     * (ChatInput.vue): 3rem tall, 8px insets, 32px controls whose 44px hit
+     * (see the compact composer rules below): 3rem tall, 8px insets, 32px controls whose 44px hit
      * areas come from DocumentAiPanel.css pseudo-elements.
      */
     html[data-theme="carbon"] .document-ai-composer:not(.reviewing) {
@@ -2788,8 +2795,16 @@ html[data-theme='carbon'] .chat-empty-action {
     padding: var(--cds-spacing-05);
     transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
 }
-html[data-theme='carbon'] .chat-empty-action:hover { background: var(--cds-layer-hover-01); box-shadow: none; }
-html[data-theme='carbon'] .chat-empty-action:active { background: var(--cds-layer-active-01); }
+/* The underlying ghost button sets important hover and press fills. */
+@layer utilities {
+    html[data-theme='carbon'] .chat-empty-action:not(:disabled, [aria-disabled='true']):hover {
+        background: var(--cds-layer-hover-01) !important;
+        box-shadow: none;
+    }
+    html[data-theme='carbon'] .chat-empty-action:not(:disabled, [aria-disabled='true']):active {
+        background: var(--cds-layer-active-01) !important;
+    }
+}
 html[data-theme='carbon'] .chat-empty-action:focus-visible { outline-color: var(--cds-focus); }
 html[data-theme='carbon'] .chat-empty-action-label {
     font-size: var(--cds-heading-compact-01-font-size);
@@ -3426,6 +3441,12 @@ html[data-theme='carbon'] .sb-welcome-card :is(.sb-welcome-primary, .sb-welcome-
     color: currentColor !important;
 }
 html[data-theme='carbon'] .sb-welcome-card .sb-welcome-primary > .iconify:last-child { display: none; }
+html[data-theme='carbon'] .sb-welcome-card .sb-welcome-primary:active {
+    background: var(--cds-button-primary-active) !important;
+}
+html[data-theme='carbon'] .sb-welcome-card .sb-welcome-primary:focus-visible {
+    box-shadow: var(--carbon-focus-inset-shadow) !important;
+}
 html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary {
     border: 1px solid var(--cds-button-tertiary) !important;
     background: transparent !important;
@@ -3499,6 +3520,22 @@ html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary:active {
     html[data-theme='carbon'] .project-root-toggle > .project-label:focus-visible {
         outline: none !important;
     }
+
+    /* The shell stays Gray 100 in both modes. The selected tab alone uses
+       the page surface and the corresponding page focus color. */
+    html[data-theme='carbon'] #top-header button:focus-visible,
+    html[data-theme='carbon'] .workspace-chrome :is(.workspace-chrome-actions, .workspace-chrome-mobile-leading, .workspace-tab-wrap:not(.is-active)) button:focus-visible,
+    html[data-theme='carbon'] .workspace-chrome :is(.workspace-tab-new, .workspace-tab-overflow-button):focus-visible {
+        outline-color: var(--cds-shell-header-focus) !important;
+    }
+
+    html[data-theme='carbon'] .workspace-chrome :is(.workspace-chrome-actions, .workspace-chrome-mobile-leading) button:hover {
+        background: var(--cds-shell-header-hover) !important;
+    }
+
+    html[data-theme='carbon'] .workspace-chrome :is(.workspace-chrome-actions, .workspace-chrome-mobile-leading) button:active {
+        background: var(--cds-shell-header-active) !important;
+    }
 }
 
 /* Blank's sidebar is a solid panel. When the user picks a sidebar background
@@ -3553,11 +3590,6 @@ html[data-theme='carbon'] {
 
     #top-header button:active {
         background: var(--cds-shell-header-active) !important;
-    }
-
-    #top-header button:focus-visible {
-        outline: 2px solid var(--cds-shell-header-focus) !important;
-        outline-offset: -2px !important;
     }
 
     #top-header button .iconify {
@@ -3622,6 +3654,20 @@ html[data-theme='carbon'] {
             color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
     }
 
+    .workspace-chrome .workspace-tab-overflow-button {
+        color: var(--cds-shell-header-text);
+        font-weight: 400;
+    }
+
+    .workspace-chrome .workspace-tab-overflow-button:hover {
+        background: var(--cds-shell-header-hover);
+        color: var(--cds-shell-header-text-hover);
+    }
+
+    .workspace-chrome .workspace-tab-overflow-button:active {
+        background: var(--cds-shell-header-active);
+    }
+
     .workspace-chrome .workspace-tab:hover {
         color: var(--cds-shell-header-text-hover);
     }
@@ -3634,18 +3680,6 @@ html[data-theme='carbon'] {
     /* A tab visible in another pane: Carbon's selected-but-not-focused cue. */
     .workspace-chrome .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
         box-shadow: inset 0 2px 0 var(--cds-shell-header-text);
-    }
-
-    .workspace-chrome .workspace-tab:focus-visible,
-    .workspace-chrome .workspace-tab-close:focus-visible,
-    .workspace-chrome .workspace-tab-new:focus-visible {
-        outline: 2px solid var(--cds-focus) !important;
-        outline-offset: -2px !important;
-    }
-
-    .workspace-chrome .workspace-tab-wrap:not(.is-active) .workspace-tab:focus-visible,
-    .workspace-chrome .workspace-tab-new:focus-visible {
-        outline-color: var(--cds-shell-header-focus) !important;
     }
 
     .workspace-chrome .workspace-tab-title {
@@ -3718,19 +3752,7 @@ html[data-theme='carbon'] {
         color: var(--cds-shell-header-text-hover) !important;
     }
 
-    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):hover {
-        background: var(--cds-shell-header-hover) !important;
-    }
-
-    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):active {
-        background: var(--cds-shell-header-active) !important;
-    }
-
-    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):focus-visible {
-        outline: 2px solid var(--cds-shell-header-focus) !important;
-        outline-offset: -2px !important;
-    }
-
+    .workspace-chrome .workspace-chrome-mobile-leading > button:not(.workspace-chrome-active-title) .iconify,
     .workspace-chrome .workspace-chrome-actions .iconify,
     .workspace-chrome .workspace-chrome-actions .workspace-chrome-action .iconify {
         width: 20px !important;
@@ -3849,15 +3871,21 @@ html[data-theme='carbon'] {
         color: var(--cds-link-visited);
     }
 
-    /* Carbon skeleton: $skeleton-background with a 3000ms shimmer sweep. */
-    .animate-pulse {
+    /* Only empty placeholders are skeletons. Pulsing text and groups of
+       placeholders must not be covered by a sweep across the whole group. */
+    .animate-pulse:empty {
         position: relative;
         overflow: hidden;
         background: var(--cds-skeleton-background) !important;
-        animation: none !important;
+        animation-name: none !important;
     }
 
-    .animate-pulse::before {
+    /* Preserve the shared anti-flash delay without the second pulse loop. */
+    .animate-pulse:empty.or3-loading-delay {
+        animation-name: or3-loading-reveal !important;
+    }
+
+    .animate-pulse:empty::before {
         content: '';
         position: absolute;
         inset: 0;
@@ -3888,15 +3916,17 @@ html[data-theme='carbon'] {
     100% { transform: rotate(360deg); }
 }
 
+/* Without a sweep, leave only the static skeleton background. */
+html[data-theme='carbon'][data-motion-resolved='reduced'] .animate-pulse:empty::before {
+    content: none;
+}
 @media (prefers-reduced-motion: reduce) {
-    html[data-theme='carbon'] .animate-pulse::before,
     html[data-theme='carbon'] .animate-spin {
         animation: none !important;
     }
 
-    /* Without the sweep, the static fill is $skeleton-background alone. */
-    html[data-theme='carbon'] .animate-pulse::before {
-        display: none;
+    html[data-theme='carbon'] .animate-pulse:empty::before {
+        content: none;
     }
 }
 
@@ -4291,7 +4321,7 @@ html[data-theme='carbon'] {
     .theme-mode-option:focus-visible {
         outline: 2px solid var(--cds-focus) !important;
         outline-offset: -2px !important;
-        box-shadow: inset 0 0 0 3px var(--cds-focus-inset);
+        box-shadow: var(--carbon-focus-inset-shadow);
     }
 }
 
@@ -4313,6 +4343,28 @@ html[data-theme='carbon'] .workspace-chrome .workspace-chrome-active-icon {
 html[data-theme='carbon'] .workspace-chrome.workspace-chrome--mobile :is(button, a):not(.workspace-tab, .workspace-tab-close) {
     color: var(--cds-shell-header-text-hover) !important;
     border-radius: 0 !important;
+}
+
+/* The chat and plugin panes share horizontal navigation. Keep the same
+   hit areas and use Carbon line tabs in place of the shared pill. */
+html[data-theme='carbon'] .chat-mobile-nav button {
+    border-radius: 0;
+    font-size: var(--cds-label-01-font-size);
+    line-height: var(--cds-label-01-line-height);
+    letter-spacing: var(--cds-label-01-letter-spacing);
+    font-weight: 400;
+    color: var(--cds-text-secondary);
+}
+html[data-theme='carbon'] .chat-mobile-nav button:is([aria-current], :active)::before {
+    content: none;
+}
+html[data-theme='carbon'] .chat-mobile-nav button[aria-current] {
+    color: var(--cds-text-primary);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--cds-border-interactive);
+}
+html[data-theme='carbon'] .chat-mobile-nav button:active {
+    background: var(--cds-background-active);
 }
 
 /* Phone nav create action: Carbon primary icon button states, no press scale. */
@@ -4390,7 +4442,7 @@ html[data-theme='carbon'] .chat-scroll-to-bottom-backdrop {
 }
 
 /* Dashboard surfaces and the standalone image library share Carbon's square corners. */
-html[data-theme='carbon'] :is(.app-modal:has(#dashboard-shell), .image-library-page, .webhook-dialog) {
+html[data-theme='carbon'] :is(.app-modal--dashboard, .image-library-page, .webhook-dialog) {
     --md-border-radius-small: 0px;
     --md-border-radius: 0px;
     --md-border-radius-large: 0px;
@@ -4756,7 +4808,7 @@ html[data-theme='carbon'] {
  * A side nav, a flush structured list and a detail panel on the modal's layer. */
 html[data-theme='carbon'] {
     @layer components {
-        .app-modal:has(.model-catalog-shell, .system-prompts-shell) > [data-slot='header'] {
+        .app-modal--workspace:not(.app-modal--dashboard) > [data-slot='header'] {
             border-bottom: 1px solid var(--cds-border-subtle-01) !important;
         }
     }
@@ -5196,5 +5248,318 @@ html[data-theme='carbon'] {
 @media (max-width: 47.999rem) {
     html[data-theme='carbon'] .chat-container-root:not(.chat-container--empty) .chat-inner-input-container {
         padding-inline: 16px;
+    }
+}
+
+/* Compact composer */
+:where(html)[data-theme='carbon'] .carbon-chat-shell {
+    max-width: 736px;
+    @media (width < 768px), (pointer: coarse) {
+        padding: 0;
+    }
+}
+
+:where(html)[data-theme='carbon'] .carbon-chat-dropper {
+    &.chat-input-main {
+        position: relative;
+        margin: 0 !important;
+        border: 0;
+        border-bottom: 1px solid var(--cds-border-strong-01);
+        border-radius: 0 !important;
+        background: var(--cds-field-01) !important;
+        box-shadow: none;
+        transition: background-color var(--cds-duration-fast-01) var(--cds-easing-standard-productive);
+    }
+    &.chat-input-main::after {
+        content: '';
+        position: absolute;
+        inset: 0 0 -1px;
+        z-index: 2;
+        border: 2px solid transparent;
+        pointer-events: none;
+        transition: border-color var(--cds-duration-fast-01) var(--cds-easing-standard-productive);
+    }
+
+    &.chat-input-main:hover:not(:focus-within) {
+        background: var(--cds-field-hover-01) !important;
+        box-shadow: none;
+    }
+
+    &.chat-input-main:focus-within {
+        box-shadow: none;
+    }
+
+    &.chat-input-main:focus-within::after {
+        border-color: var(--cds-focus);
+    }
+    & .chat-input-inner-container {
+        padding: 0.75rem 0 !important;
+    }
+    & .chat-input-inner-container > :is([role='status'], [role='alert'], section) {
+        padding: 0.25rem 1rem 0.5rem;
+    }
+    & .chat-input-bottom-controls {
+        top: auto;
+        height: 3rem;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    & .chat-input-bottom-controls-left,
+    & .chat-input-bottom-controls-right {
+        display: flex;
+        align-items: center;
+        gap: 0;
+    }
+
+    & .chat-input-bottom-controls-left {
+        left: 0;
+    }
+
+    & .chat-input-bottom-controls-right {
+        right: 0;
+    }
+    & .chat-input-editor-container {
+        min-height: 1.5rem !important;
+        padding: 0 4rem 0 6.5rem !important;
+        background: transparent;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: var(--cds-border-strong-01) transparent;
+    }
+
+    & .chat-input-editor {
+        min-height: 1.5rem !important;
+        padding: 0;
+    }
+
+    & .ProseMirror {
+        width: 100%;
+        padding: 0;
+        font-size: 1rem;
+        line-height: 1.5;
+        color: var(--cds-text-primary);
+        font-weight: 400;
+        letter-spacing: 0;
+    }
+
+    & .ProseMirror p {
+        margin: 0;
+        width: 100%;
+    }
+
+    & .ProseMirror p.is-editor-empty:first-child::before {
+        font-weight: 400;
+        font: inherit;
+        letter-spacing: inherit;
+        color: var(--cds-text-placeholder);
+        height: auto;
+        margin-inline-start: -2px;
+    }
+    & .chat-input-attachment-btn button,
+    & .chat-input-settings-btn button {
+        min-height: 3rem;
+        height: 3rem;
+        width: 3rem;
+        padding: 0;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        color: var(--cds-icon-primary) !important;
+        scale: none;
+        transition-property: background-color, color;
+        transition-duration: var(--cds-duration-fast-02);
+        transition-timing-function: var(--cds-easing-standard-productive);
+    }
+
+    & .chat-input-attachment-btn button:hover,
+    & .chat-input-settings-btn button:hover {
+        background: var(--cds-background-hover) !important;
+    }
+
+    & .chat-input-attachment-btn button:active,
+    & .chat-input-settings-btn button:active {
+        background: var(--cds-background-active) !important;
+    }
+
+    & .chat-input-attachment-btn .w-4,
+    & .chat-input-settings-btn .w-4 {
+        width: 1rem;
+        height: 1rem;
+    }
+    & .chat-input-send-btn,
+    & .chat-input-stop-btn {
+        flex: 0 0 3rem;
+        min-width: 3rem;
+        min-height: 3rem;
+        width: 3rem;
+        height: 3rem;
+        aspect-ratio: 1 / 1;
+        border: 0;
+        border-radius: 0 !important;
+        background: var(--cds-button-primary) !important;
+        color: var(--cds-icon-on-color) !important;
+        box-shadow: none;
+        scale: none;
+        transition-property: background-color, box-shadow, color;
+        transition-duration: var(--cds-duration-fast-02);
+        transition-timing-function: var(--cds-easing-standard-productive);
+    }
+
+    & .chat-input-send-btn:hover:not(:disabled) {
+        background: var(--cds-button-primary-hover) !important;
+    }
+
+    & .chat-input-send-btn:active:not(:disabled) {
+        background: var(--cds-button-primary-active) !important;
+    }
+
+    & .chat-input-stop-btn:hover {
+        background: var(--cds-button-danger-hover) !important;
+    }
+
+    & .chat-input-stop-btn:active {
+        background: var(--cds-button-danger-active) !important;
+    }
+
+    & .chat-input-send-btn:focus-visible,
+    & .chat-input-stop-btn:focus-visible {
+        outline: none !important;
+        box-shadow:
+            inset 0 0 0 2px var(--cds-focus),
+            inset 0 0 0 3px var(--cds-focus-inset) !important;
+    }
+    & .chat-input-send-btn:disabled {
+        background: var(--cds-button-disabled) !important;
+        color: var(--cds-text-on-color-disabled) !important;
+        opacity: 1 !important;
+        box-shadow: none;
+        cursor: not-allowed;
+    }
+
+    & .chat-input-send-btn .w-4,
+    & .chat-input-stop-btn .w-4 {
+        width: 1rem;
+        height: 1rem;
+    }
+
+    & .chat-input-stop-btn {
+        background: var(--cds-button-danger-primary) !important;
+    }
+    & .chat-input-attachments {
+        position: relative;
+        margin: 1rem 1rem 0;
+        padding: 0;
+    }
+    @media (width < 768px), (pointer: coarse) {
+
+        & .chat-input-editor,
+        & .ProseMirror {
+            font-size: 1rem;
+        }
+
+        & .ProseMirror:focus p.is-editor-empty:first-child::after {
+            border-radius: 0;
+            background: var(--cds-focus);
+        }
+        & .chat-input-editor {
+            min-height: 1.5rem !important;
+        }
+
+        & .chat-input-editor-container {
+            min-height: 1.5rem !important;
+            padding: 0 3.5rem 0 6.5rem !important;
+        }
+        & .chat-input-bottom-controls {
+            height: 3rem;
+        }
+
+        & .chat-input-inner-container {
+            padding: 0.75rem 0 !important;
+        }
+
+        & .chat-input-bottom-controls-left {
+            left: 0;
+            gap: 0;
+        }
+
+        & .chat-input-bottom-controls-right {
+            right: 0;
+        }
+
+        & .chat-input-attachments {
+            margin: 0.5rem 0.5rem 0;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button,
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button {
+            position: relative;
+            min-width: 48px !important;
+            min-height: 48px !important;
+            width: 48px !important;
+            height: 48px !important;
+            padding: 0 !important;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button::before,
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before {
+            inset: 0;
+            height: auto;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn,
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-stop-btn {
+            position: relative;
+            flex-basis: 48px;
+            min-width: 48px !important;
+            min-height: 48px !important;
+            width: 48px !important;
+            height: 48px !important;
+            padding: 0 !important;
+        }
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn::before,
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-stop-btn::before {
+            inset: 0;
+            height: auto;
+        }
+
+        & .chat-input-attachment-btn .iconify,
+        & .chat-input-settings-btn .iconify,
+        & .chat-input-send-btn .iconify,
+        & .chat-input-stop-btn .iconify {
+            width: 1.25rem !important;
+            height: 1.25rem !important;
+            min-width: 1.25rem;
+            min-height: 1.25rem;
+        }
+    }
+    @media (min-width: 768px) {
+        @container (max-width: 480px) {
+            & .chat-input-inner-container {
+                padding: 0.75rem 0 0 !important;
+            }
+
+            & .chat-input-editor-container {
+                padding: 0 1rem !important;
+            }
+
+            & .chat-input-bottom-controls {
+                height: auto;
+                min-height: 48px;
+            }
+        }
+    }
+    @media (width < 768px), (pointer: coarse) {
+        &.chat-input-main--multiline .chat-input-inner-container {
+            padding: 0.75rem 0 0 !important;
+        }
+
+        &.chat-input-main--multiline .chat-input-editor-container {
+            padding: 0 1rem 0.25rem !important;
+        }
+
+        &.chat-input-main--multiline .chat-input-bottom-controls {
+            height: 3rem;
+        }
     }
 }

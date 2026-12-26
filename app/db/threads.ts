@@ -1,3 +1,5 @@
+import { clearProjectPlacement } from './explorer-placement-lifecycle';
+import { changeMessageFileRefs, notifyFileRefChanges, type FileRefNotification } from './files';
 import { toolResultArtifactPrefix } from '~~/shared/chat/tool-result-artifact';
 /**
  * @module app/db/threads
@@ -17,7 +19,8 @@ import { toolResultArtifactPrefix } from '~~/shared/chat/tool-result-artifact';
 import { preservedProjectEntries, projectEntryIdentity } from '~/utils/projects/normalizeProjectData';
 import { useRuntimeConfig } from '#imports';
 import { getDb, type Or3DB } from './client';
-import { dbTry, dbRequired } from './dbTry';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { resolveRootThreadId } from '../utils/chat/compaction/history';
 import { resolveSidebarFamilyId, pruneRetiredFamilyPreference } from '../utils/sidebar/thread-families';
@@ -227,8 +230,9 @@ function rejectGenericCompactionTransition(next: Thread, existing?: Thread | nul
  */
 export function threadsByProject(projectId: string) {
     const hooks = useHooks();
-    const promise = dbTry(
-        () => getDb().threads.where('project_id').equals(projectId).toArray(),
+    const promise = dbRead(
+        getDb(),
+        db => db.threads.where('project_id').equals(projectId).toArray(),
         { op: 'read', entity: 'threads', action: 'byProject' }
     );
     return promise.then((res) =>
@@ -275,7 +279,7 @@ export function searchThreadsByTitle(term: string) {
  */
 export function getThread(id: string) {
     const hooks = useHooks();
-    return dbTry(() => getDb().threads.get(id), {
+    return dbRead(getDb(), db => db.threads.get(id), {
         op: 'read',
         entity: 'threads',
         action: 'get',
@@ -328,20 +332,20 @@ export async function softDeleteThread(id: string): Promise<void> {
     const db = getDb();
     const existing = await db.threads.get(id);
     if (!existing || existing.deleted) return;
+    const snapshot = JSON.stringify(existing);
     await hooks.doAction('db.threads.delete:action:soft:before', { entity: existing, id, tableName: 'threads' });
     const deleted = await db.transaction(
         'rw',
         getWriteTxTableNames(db, 'threads', { include: ['kv', 'chat_request_recoveries'], includeTombstones: true }),
         async () => {
-        const t = await dbRequired(() => db.threads.get(id), {
+        const current = await dbRequired(() => db.threads.get(id), {
             op: 'read',
             entity: 'threads',
             action: 'get',
         });
-        if (!t) return;
-        if (t.deleted) return;
-        const current = await db.threads.get(id);
         if (!current || current.deleted) return;
+        if (JSON.stringify(current) !== snapshot)
+            throw new Error('Conversation changed. Review the latest version before deleting.');
         const rootId = await resolveSidebarFamilyId(db, current);
         await db.threads.put({
             ...current,
@@ -352,7 +356,7 @@ export async function softDeleteThread(id: string): Promise<void> {
         });
         await db.chat_request_recoveries.delete(id);
         await pruneRetiredFamilyPreference(db, rootId);
-        return t;
+        return current;
         }
     );
     if (deleted) await hooks.doAction('db.threads.delete:action:soft:after', {
@@ -387,11 +391,21 @@ export async function hardDeleteThread(id: string): Promise<void> {
     const source = await db.threads.get(id);
     if (!source) return;
     if (await db.threads.where('parent_thread_id').equals(id).first()) throw new ThreadHasDescendantsError(id);
+    const snapshot = JSON.stringify(source);
+    // Canonical background projections can change content without advancing the
+    // local clock. Compare in index order and retain just one copy of the rows.
+    const before: string[] = [];
+    await db.messages.where('thread_id').equals(id).each(row => {
+        before.push(JSON.stringify(row));
+    });
     await hooks.doAction('db.threads.delete:action:hard:before', { entity: source, id, tableName: 'threads' });
+    const { notifyChatProjectMove } = await import('./project-workspace');
+    const membership: Parameters<typeof notifyChatProjectMove>[0] = { projects: [], threads: [], placements: 0 };
+    let refs: FileRefNotification[] = [];
     const deleted = await db.transaction(
         'rw',
         getWriteTxTableNames(db, 'threads', {
-            include: ['messages', 'kv', 'chat_request_recoveries'],
+            include: ['file_meta', 'messages', 'kv', 'chat_request_recoveries', 'projects', 'posts'],
             includeTombstones: true,
         }),
         async () => {
@@ -401,20 +415,46 @@ export async function hardDeleteThread(id: string): Promise<void> {
             action: 'get',
         });
         if (!existing) return;
-        if (!await db.threads.get(id)) return;
+        if (JSON.stringify(existing) !== snapshot)
+            throw new Error('Conversation changed. Review the latest version before deleting.');
+        const attachments: { file_hashes?: string | null }[] = [];
+        const comparison = { index: 0, changed: false };
+        await db.messages.where('thread_id').equals(id).each(row => {
+            if (!row.deleted && row.file_hashes) attachments.push({ file_hashes: row.file_hashes });
+            if (before[comparison.index++] !== JSON.stringify(row)) comparison.changed = true;
+        });
+        if (comparison.changed || comparison.index !== before.length)
+            throw new Error('Conversation changed. Review the latest messages before deleting.');
         const rootId = await resolveSidebarFamilyId(db, existing);
         // Include soft-deleted children: their retained links still depend on
         // this parent. The same transaction prevents a concurrent local fork.
         if (await db.threads.where('parent_thread_id').equals(id).first()) {
             throw new ThreadHasDescendantsError(id);
         }
+        // A deleted chat cannot be moved. Remove only this member, including
+        // duplicate legacy owners, without moving the rest of its branch family.
+        const owners = await db.projects.where('chat_ids').equals(id).toArray();
+        const placements = new Set(owners.map(project => project.id));
+        if (existing.project_id) placements.add(existing.project_id);
+        for (const project of owners) {
+            const data = preservedProjectEntries(project.data).filter(entry => projectEntryIdentity(entry) !== `chat:${id}`);
+            const next = { ...project, data, updated_at: nowSec(), clock: nextClock(project.clock) };
+            await db.projects.put(next);
+            membership.projects.push(next);
+        }
+        for (const projectId of placements) {
+            membership.placements += await clearProjectPlacement(db, projectId, { kind: 'chat', item_id: id });
+        }
         await db.kv.where('name').startsWith(toolResultArtifactPrefix(id)).delete();
+        refs = await changeMessageFileRefs(db, attachments, -1);
         await db.messages.where('thread_id').equals(id).delete();
         await db.threads.delete(id);
         await db.chat_request_recoveries.delete(id);
         await pruneRetiredFamilyPreference(db, rootId);
         return existing;
     });
+    if (refs.length) await notifyFileRefChanges(refs);
+    if (deleted) await notifyChatProjectMove(membership);
     if (deleted) await hooks.doAction('db.threads.delete:action:hard:after', {
         entity: deleted, id, tableName: 'threads',
     });
@@ -486,7 +526,8 @@ export async function forkThread(
     fork = parseOrThrow(ThreadSchema, fork);
     if (fork.id !== forkId) throw new Error('Invalid ordinary fork identity.');
     let membership!: Awaited<ReturnType<typeof moveChatProjectRows>>;
-    const result = await db.transaction('rw', getWriteTxTableNames(db, ['threads', 'messages', 'projects', 'posts', 'kv']), async () => {
+    let refs: FileRefNotification[] = [];
+    const result = await db.transaction('rw', getWriteTxTableNames(db, ['threads', 'messages', 'projects', 'posts', 'kv', 'file_meta']), async () => {
         scope?.assertCurrent('write');
         const current = await db.threads.get(src.id);
         if (JSON.stringify(current) !== JSON.stringify(src)
@@ -523,7 +564,9 @@ export async function forkThread(
                         action: 'forkCopyMessages',
                     }
                 );
-            const newMessages: Message[] = msgs.map((m) => ({
+            const live = msgs.filter(message => !message.deleted);
+            if (live.some(message => message.pending)) throw new Error('Wait for streaming responses to finish before copying this conversation.');
+            const newMessages: Message[] = live.map((m) => ({
                 ...m,
                 id: newId(),
                 thread_id: forkId,
@@ -537,7 +580,8 @@ export async function forkThread(
                     action: 'forkCopyMessages',
                 }
             );
-            if (msgs.length > 0) {
+            refs = await changeMessageFileRefs(db, newMessages, 1);
+            if (newMessages.length > 0) {
                 await dbRequired(
                     () =>
                         db.threads.put({
@@ -557,6 +601,7 @@ export async function forkThread(
         scope?.assertCurrent('write');
         return fork;
     });
+    if (refs.length) await notifyFileRefChanges(refs);
     await notifyChatProjectMove(membership);
     try { await hooks.doAction('db.threads.fork:action:after', result); }
     catch (error) { console.warn('[threads] Fork committed; notification failed', error); }
@@ -608,7 +653,7 @@ export async function getThreadSystemPrompt(
     threadId: string
 ): Promise<string | null> {
     const hooks = useHooks();
-    const thread = await dbTry(() => getDb().threads.get(threadId), {
+    const thread = await dbRead(getDb(), db => db.threads.get(threadId), {
         op: 'read',
         entity: 'threads',
         action: 'get',

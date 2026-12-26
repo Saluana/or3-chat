@@ -1665,6 +1665,152 @@ describe('backgroundJobs reattach + notifications', () => {
         }
     });
 
+    it('backs off failed SSE upgrades until a healthy frame resets the delay', async () => {
+        const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+        vi.useFakeTimers();
+        subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
+        pollJobStatusMock.mockResolvedValue(makeStatus('streaming'));
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams());
+        mod.subscribeBackgroundJob(tracker, {});
+        try {
+            for (const delay of [1000, 2000, 5000, 15000, 30000, 30000]) {
+                const count = subscribeBackgroundJobStreamMock.mock.calls.length;
+                subscribeBackgroundJobStreamMock.mock.lastCall![0].onError(new Error('blocked'));
+                await vi.advanceTimersByTimeAsync(delay - 1);
+                expect(pollJobStatusMock).toHaveBeenCalled();
+                expect(subscribeBackgroundJobStreamMock).toHaveBeenCalledTimes(count);
+                await vi.advanceTimersByTimeAsync(1);
+                expect(subscribeBackgroundJobStreamMock).toHaveBeenCalledTimes(count + 1);
+            }
+            const stream = subscribeBackgroundJobStreamMock.mock.lastCall![0];
+            stream.onStatus(makeStatus('streaming'));
+            await tracker.streamChain;
+            expect(tracker.sseConsecutiveFailures).toBe(0);
+            expect(tracker.sseRetryNotBefore).toBeUndefined();
+            stream.onError(new Error('lost'));
+            expect(tracker.sseRetryNotBefore).toBe(Date.now() + 1000);
+            await vi.advanceTimersByTimeAsync(0);
+        } finally {
+            mod.stopBackgroundJobTracking(tracker);
+            vi.useRealTimers();
+        }
+    });
+
+    it('delivers live frames during a slow write and drains it before terminal durability', async () => {
+        const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+        subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
+        let release!: () => void, finish!: () => void;
+        dbMock.messages.put
+            .mockReturnValueOnce(new Promise<void>(resolve => { release = resolve; }))
+            .mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams());
+        const onUpdate = vi.fn(), onComplete = vi.fn();
+        mod.subscribeBackgroundJob(tracker, { onUpdate, onComplete });
+        const stream = subscribeBackgroundJobStreamMock.mock.lastCall![0];
+        stream.onStatus(makeStatus('streaming'));
+        await vi.waitFor(() => expect(dbMock.messages.put).toHaveBeenCalledTimes(1));
+        stream.onStatus(makeStatus('streaming', { content: 'partial!', content_length: 8 }));
+        stream.onStatus(makeStatus('complete', { content: 'partial!!', content_length: 9 }));
+        await vi.waitFor(() => expect(onUpdate.mock.lastCall?.[0].content).toBe('partial!'));
+        expect(dbMock.messages.put).toHaveBeenCalledTimes(1);
+        release();
+        await vi.waitFor(() => expect(dbMock.messages.put).toHaveBeenCalledTimes(2));
+        expect(dbMock.messages.put.mock.lastCall?.[0].pending).toBe(false);
+        expect(onComplete).not.toHaveBeenCalled();
+        expect(tracker.terminalStatus).toBeUndefined();
+        finish();
+        await tracker.completion;
+        expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+
+    it('interrupts a superseded streaming projection without aborting the server job', async () => {
+        const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+        subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
+        dbMock.messages.get.mockResolvedValueOnce(undefined);
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams());
+        subscribeBackgroundJobStreamMock.mock.lastCall![0].onStatus(makeStatus('streaming'));
+        await expect(tracker.completion).resolves.toMatchObject({
+            trackingInterruptedKind: 'protocol', error: 'Background response was superseded',
+        });
+        expect(tracker.active).toBe(false);
+        expect(abortBackgroundJobMock).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('paces detached polling with server notifications %s', async preferServerNotifications => {
+        const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+        vi.useFakeTimers();
+        pollJobStatusMock.mockResolvedValue(makeStatus('streaming', { content: '', content_length: 0 }));
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ useSse: false, preferServerNotifications }));
+        try {
+            await vi.advanceTimersByTimeAsync(0);
+            let count = 1;
+            for (const delay of [1000, 2000, 4000, 5000, 5000]) {
+                await vi.advanceTimersByTimeAsync((preferServerNotifications ? delay : 1000) - 1);
+                expect(pollJobStatusMock).toHaveBeenCalledTimes(count);
+                await vi.advanceTimersByTimeAsync(1);
+                expect(pollJobStatusMock).toHaveBeenCalledTimes(++count);
+            }
+            if (preferServerNotifications) {
+                mod.subscribeBackgroundJob(tracker, {});
+                await vi.advanceTimersByTimeAsync(250);
+                expect(pollJobStatusMock).toHaveBeenCalledTimes(count + 2);
+            }
+        } finally {
+            mod.stopBackgroundJobTracking(tracker);
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps detached polling responsive while a client tool is pending', async () => {
+        const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+        vi.useFakeTimers();
+        pollJobStatusMock.mockResolvedValue(makeStatus('streaming', {
+            tool_calls: [{ name: 'browser_tool', runtime: 'client', status: 'pending' }],
+        }));
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ useSse: false, preferServerNotifications: true }));
+        try {
+            await vi.advanceTimersByTimeAsync(6000);
+            expect(pollJobStatusMock).toHaveBeenCalledTimes(7);
+        } finally {
+            mod.stopBackgroundJobTracking(tracker);
+            vi.useRealTimers();
+        }
+    });
+
+    it('stops claim retries for another device and projects its authoritative result', async () => {
+        const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+        vi.useFakeTimers();
+        sessionValue = { user: { id: 'user-1' } };
+        subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
+        claimBackgroundClientToolMock.mockImplementationOnce(async (_job, _call, mismatch) => {
+            mismatch();
+            return null;
+        });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
+        const onUpdate = vi.fn();
+        mod.subscribeBackgroundJob(tracker, { onUpdate });
+        const stream = subscribeBackgroundJobStreamMock.mock.lastCall![0];
+        const call = { id: 'call-1', name: 'client_tool', runtime: 'client', status: 'pending' };
+        try {
+            for (let i = 0; i < 3; i++) {
+                stream.onStatus(makeStatus('streaming', { tool_calls: [call] }));
+                await vi.advanceTimersByTimeAsync(31000);
+                expect(onUpdate.mock.lastCall?.[0].status.tool_calls[0]).toEqual({ ...call, waitingOtherDevice: true });
+            }
+            expect(pollJobStatusMock).not.toHaveBeenCalled();
+            expect(claimBackgroundClientToolMock).toHaveBeenCalledTimes(1);
+            expect(executeToolMock).not.toHaveBeenCalled();
+            const complete = { ...call, status: 'complete', result: 'done' };
+            stream.onStatus(makeStatus('streaming', { tool_calls: [complete] }));
+            await tracker.streamChain;
+            expect(onUpdate.mock.lastCall?.[0].status.tool_calls[0]).toEqual(complete);
+            expect(tracker.clientToolOtherDeviceCalls?.size).toBe(0);
+        } finally {
+            mod.stopBackgroundJobTracking(tracker);
+            vi.useRealTimers();
+        }
+    });
+
     it('replays reconnecting state to reattached viewers and removes connectivity listeners on completion', async () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         let resolvePoll!: (value: ReturnType<typeof makeStatus>) => void;
@@ -1679,9 +1825,11 @@ describe('backgroundJobs reattach + notifications', () => {
         mod.subscribeBackgroundJob(tracker, { onReconnecting: reattached });
         expect(first.mock.calls.map(([value]) => value)).toEqual([false, true]);
         expect(reattached.mock.calls.map(([value]) => value)).toEqual([true]);
-        expect(subscribeBackgroundJobStreamMock).toHaveBeenCalledTimes(2);
-        const resumed = subscribeBackgroundJobStreamMock.mock.calls[1]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
+        expect(subscribeBackgroundJobStreamMock).toHaveBeenCalledTimes(1);
+        window.dispatchEvent(new Event('online'));
         resolvePoll(makeStatus('streaming'));
+        await vi.waitFor(() => expect(subscribeBackgroundJobStreamMock).toHaveBeenCalledTimes(2));
+        const resumed = subscribeBackgroundJobStreamMock.mock.calls[1]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
         resumed.onStatus(makeStatus('complete', { content: 'done', content_length: 4 }));
         await tracker.completion;
         expect(first.mock.calls.map(([value]) => value)).toEqual([false, true, false]);
@@ -1877,6 +2025,48 @@ describe('backgroundJobs reattach + notifications', () => {
         expect(workspaceBDb.messages.put).not.toHaveBeenCalled();
         expect(abortBackgroundJobMock).not.toHaveBeenCalled();
         expect(backgroundJobTrackers.has('job-1')).toBe(false);
+    });
+
+    it('falls back to polling once when an online SSE socket stops delivering heartbeats', async () => {
+        vi.useFakeTimers();
+        const close = vi.fn();
+        let socket!: EventTarget;
+        vi.stubGlobal('EventSource', class extends EventTarget {
+            constructor() { super(); socket = this; }
+            close = close;
+        });
+        try {
+            const { subscribeBackgroundJobStream } = await import('~/utils/chat/background-job-transport');
+            subscribeBackgroundJobStreamMock.mockImplementationOnce(params =>
+                subscribeBackgroundJobStream({ ...params, inactivityTimeoutMs: 100 }));
+            pollJobStatusMock.mockResolvedValueOnce(makeStatus('complete'));
+            const { ensureBackgroundJobTracker } = await import('~/utils/chat/useAi-internal/backgroundJobs');
+            const tracker = ensureBackgroundJobTracker(trackerParams());
+            await vi.advanceTimersByTimeAsync(90);
+            socket.dispatchEvent(new Event('heartbeat'));
+            await vi.advanceTimersByTimeAsync(90);
+            expect(pollJobStatusMock).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(10);
+            await expect(tracker.completion).resolves.toMatchObject({ status: 'complete' });
+            expect(close).toHaveBeenCalledTimes(1);
+            expect(pollJobStatusMock).toHaveBeenCalledTimes(1);
+        } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
+    });
+
+    it.each(['auth', 'protocol'] as const)('explains how to resume after %s tracking stops', async kind => {
+        vi.useFakeTimers();
+        try {
+            pollJobStatusMock.mockRejectedValue(new BackgroundJobPollErrorMock('invalid', kind, kind === 'auth'));
+            const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+            const tracker = mod.ensureBackgroundJobTracker(trackerParams({ useSse: false }));
+            const onTransportError = vi.fn();
+            mod.subscribeBackgroundJob(tracker, { onTransportError });
+            await vi.advanceTimersByTimeAsync(3000);
+            await expect(tracker.completion).resolves.toMatchObject({ trackingInterruptedKind: kind,
+                error: expect.stringMatching(kind === 'auth' ? /Sign in again/ : /connection and reload/) });
+            expect(onTransportError).toHaveBeenCalledTimes(1);
+            expect(pollJobStatusMock).toHaveBeenCalledTimes(kind === 'auth' ? 3 : 1);
+        } finally { vi.useRealTimers(); }
     });
 
     it('stops tracking on a protocol failure without failing the generation', async () => {

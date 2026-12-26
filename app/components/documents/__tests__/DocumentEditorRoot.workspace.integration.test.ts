@@ -137,6 +137,38 @@ describe('mounted document editor workspace lifecycle', () => {
     // A locally durable offline edit can lose sync's LWW comparison before the
     // periodic checkpoint runs. The live document must converge, while History
     // retains the displaced local text instead of silently losing it.
+    it('checkpoints an offline edit on immediate close before the timer fires', async () => {
+        vi.stubGlobal('Blob', NodeBlob);
+        const { dbA, editor } = await mountedWorkspaces();
+        const { listCompleteDocumentRevisions } = await import('~/db/document-revisions');
+        window.dispatchEvent(new Event('offline'));
+        editor.commands.setContent(content('Offline close'), { emitUpdate: true });
+        wrapper!.unmount();
+        wrapper = undefined;
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(async () => {
+            const revisions = await listCompleteDocumentRevisions(documentId, dbA);
+            expect(revisions.map(row => row.snapshot.content)).toEqual([content('Offline close')]);
+        });
+    });
+
+    it('preserves a locally saved title displaced by sync without duplicating it on close', async () => {
+        vi.stubGlobal('Blob', NodeBlob);
+        const { dbA } = await mountedWorkspaces();
+        const { listCompleteDocumentRevisions } = await import('~/db/document-revisions');
+        await wrapper!.getComponent(Title).get('textarea').setValue('Offline title');
+        await flush(documentId, dbA);
+        await dbA.posts.update(documentId, { title: 'Remote title', clock: 999 });
+        await loadDocument(documentId, dbA);
+        await vi.waitFor(() => expect(wrapper!.getComponent(Title).props('modelValue')).toBe('Remote title'));
+        await vi.waitFor(async () => expect((await listCompleteDocumentRevisions(documentId, dbA))
+            .map(row => row.snapshot.title)).toEqual(['Offline title']));
+        wrapper!.unmount();
+        wrapper = undefined;
+        await vi.waitFor(() => expect(useAllDocumentsState().has(documentId)).toBe(false));
+        expect(await listCompleteDocumentRevisions(documentId, dbA)).toHaveLength(1);
+    });
+
     it('preserves a recent local edit in History before accepting a remote document', async () => {
         vi.stubGlobal('Blob', NodeBlob);
         const { dbA, editor } = await mountedWorkspaces();
@@ -237,7 +269,7 @@ describe('mounted document editor workspace lifecycle', () => {
                 expect((await dbA.posts.get(documentId))?.content).toContain('First pane committed body plus the second pane');
                 await vi.waitFor(() => expect(firstEditor.getText()).toBe('First pane committed body plus the second pane'));
             } else {
-                await expect(second.ensureLocalDurability()).rejects.toThrow(/another pane/i);
+                await expect(second.ensureLocalDurability()).rejects.toThrow(/another tab or pane/i);
                 expect(peerEditor.getText()).toBe('A original body with an independent draft');
                 expect((await dbA.posts.get(documentId))?.content).toContain('First pane committed body');
                 expect(peer.get('[role="alert"]').text()).toContain('Save a local copy');
@@ -251,14 +283,14 @@ describe('mounted document editor workspace lifecycle', () => {
                     evictWorkspaceDb(idA);
                     const reopened = setActiveWorkspaceDb(idA);
                     peer = shallowMount(DocumentEditorRoot, {
-                        props: { documentId, paneId: 'restored-peer-pane', tabId: 'peer-tab' },
+                        props: { documentId, paneId: 'restored-peer-pane', tabId: 'new-peer-tab' },
                         global: { directives: { theme: () => {} }, stubs: {
                             UTextarea: Title, USelect: true, UDropdownMenu: true, UFormField: true, USwitch: true,
                         } },
                     });
                     await vi.waitFor(() => expect(peer.emitted('ready')).toEqual([[documentId]]));
                     peerEditor = currentEditor();
-                    second = getDocumentEditorSession({ paneId: 'restored-peer-pane', tabId: 'peer-tab' })!;
+                    second = getDocumentEditorSession({ paneId: 'restored-peer-pane', tabId: 'new-peer-tab' })!;
                     expect(peerEditor.getText()).toBe('A original body with an independent draft');
                     expect(peer.get('[role="alert"]').text()).toContain('Save a local copy');
                     expect((await reopened.posts.get(documentId))?.content).toContain('First pane committed body');
@@ -283,6 +315,42 @@ describe('mounted document editor workspace lifecycle', () => {
         expect((await dbA.posts.get(created.id))?.content).toContain('First typed text');
         expect(wrapper!.find('[role="alert"]').exists()).toBe(false);
         await releaseDocument(created.id, { flush: false });
+    });
+
+    it('keeps a document open and reopenable after a phone link is pasted', async () => {
+        const { dbA, editor } = await mountedWorkspaces();
+        editor.commands.insertContent('<p><a href="tel:+15551234">Call the office</a></p>');
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.posts.get(documentId))?.content).toContain('Call the office');
+        expect(wrapper!.findComponent(Title).exists()).toBe(true);
+        expect(editor.isEditable).toBe(true);
+    });
+
+    it('opens a document an older editor saved with a phone link', async () => {
+        const { dbA, currentEditor } = await mountedWorkspaces();
+        const created = await createDocumentInDb(dbA, { title: 'Contacts', content: { type: 'doc', content: [{ type: 'paragraph',
+            content: [{ type: 'text', text: 'Call the office', marks: [{ type: 'link', attrs: { href: 'tel:+15551234' } }] }] }] } });
+        await wrapper!.setProps({ documentId: created.id });
+        await vi.waitFor(() => expect(wrapper!.emitted('ready')).toContainEqual([created.id]));
+        expect(wrapper!.getComponent(Title).props('modelValue')).toBe('Contacts');
+        expect(currentEditor().getText()).toBe('Call the office');
+        // Opening is not an edit: the saved row stays as it was.
+        expect((await dbA.posts.get(created.id))?.content).toContain('tel:+15551234');
+        await releaseDocument(created.id, { flush: false });
+    });
+
+    it('moves past a replacement that contains the search text', async () => {
+        const { editor } = await mountedWorkspaces();
+        editor.commands.setContent(content('foo and foo'), { emitUpdate: true });
+        const vm = wrapper!.vm as unknown as { findQuery: string; replaceQuery: string; replaceCurrent(): void };
+        vm.findQuery = 'foo';
+        vm.replaceQuery = 'foobar';
+        await flushPromises();
+        vm.replaceCurrent();
+        expect(editor.getText()).toBe('foobar and foo');
+        vm.replaceCurrent();
+        expect(editor.getText()).toBe('foobar and foobar');
     });
 
     // Cold unavailable loads must not become blank editors or block tab-close
@@ -363,7 +431,48 @@ describe('mounted document editor workspace lifecycle', () => {
         const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
         await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
         expect((await dbA.posts.get(documentId))?.file_hashes).toContain(saved.hash);
+        expect((await dbA.file_meta.get(saved.hash))?.ref_count).toBe(1);
+        await input.trigger('change'); await Promise.all(pending); await flushPromises();
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.file_meta.get(saved.hash))?.ref_count).toBe(1);
+        editor.commands.setContent(content('Removed images'), { emitUpdate: true });
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.file_meta.get(saved.hash))?.ref_count).toBe(0);
         expect(await dbA.file_meta.count()).toBe(1); expect(await dbA.file_blobs.count()).toBe(1);
+    });
+
+    it('adds images and tables after a selected image instead of replacing it', async () => {
+        vi.stubGlobal('Blob', NodeBlob); vi.stubGlobal('Image', undefined);
+        vi.stubGlobal('requestAnimationFrame', vi.fn(() => 0));
+        const { dbA, editor } = await mountedWorkspaces(undefined, true);
+        await vi.waitFor(() => expect(editor.isEditable).toBe(true));
+        const image = (name: string, byte: number) => Object.defineProperty(
+            new NodeBlob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,byte])], { type: 'image/png' }),
+            'name', { value: `${name}.png` });
+        const pick = async (...files: unknown[]) => {
+            const input = wrapper!.get('input[type="file"]');
+            Object.defineProperty(input.element, 'files', { value: files, configurable: true });
+            await input.trigger('change');
+        };
+        const blocks = () => editor.getJSON().content!.map(node => node.type === 'or3Image' ? node.attrs!.alt : node.type);
+
+        // Two files picked at once for an empty document: the first is selected when the second arrives.
+        editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: true });
+        await pick(image('first', 1), image('second', 2));
+        await vi.waitFor(() => expect(blocks()).toEqual(['first', 'second', 'paragraph']));
+
+        // Opening a document that starts with an image selects that image.
+        editor.commands.setNodeSelection(0);
+        await pick(image('third', 3));
+        await vi.waitFor(() => expect(blocks()).toEqual(['first', 'third', 'second', 'paragraph']));
+
+        editor.commands.setNodeSelection(0);
+        (wrapper!.vm as unknown as { insertTable(): void }).insertTable();
+        expect(blocks()).toEqual(['first', 'table', 'third', 'second', 'paragraph']);
+
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.file_meta.toArray()).map(file => file.ref_count)).toEqual([1, 1, 1]);
     });
 
     it('still blocks tab-close durability when real unsaved edits fail to persist', async () => {

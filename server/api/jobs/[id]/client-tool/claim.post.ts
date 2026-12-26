@@ -64,6 +64,7 @@ export default defineEventHandler(async (event) => {
         throw createError({
             statusCode: 409,
             statusMessage: 'Tool call belongs to another browser device',
+            data: { code: 'device_mismatch' },
         });
     }
     await requireJobWorkspaceAccess(event, session, workspaceId, 'workspace.write');

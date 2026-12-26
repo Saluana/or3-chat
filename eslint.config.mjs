@@ -17,6 +17,30 @@ const existingProjects = nuxtProjects
     .map((path) => path.replace('./.nuxt/tsconfig.', './tsconfig.eslint.'));
 const lintProject = './tsconfig.eslint.json';
 const auditProject = './tsconfig.eslint.audit.json';
+const hostedBillingProject = './tsconfig.eslint.hosted-billing.json';
+
+// typescript-eslint builds the listed programs in order until one contains the
+// file, and keeps each for the life of the process. Give each folder only the
+// programs that can own its files. The first match wins, so the order matters.
+const appProject = './tsconfig.eslint.app.json';
+const serverProject = './tsconfig.eslint.server.json';
+const sharedProject = './tsconfig.eslint.shared.json';
+const nodeProject = './tsconfig.eslint.node.json';
+const folderProjects = [
+    { files: ['app/**/*.{ts,tsx}'], project: [appProject] },
+    // The app program reaches server and shared files through Nitro route types,
+    // so it stays first to keep resolving them the same way.
+    { files: ['server/**/*.{ts,tsx}'], project: [appProject, serverProject] },
+    { files: ['shared/**/*.{ts,tsx}'], project: [appProject, serverProject, sharedProject] },
+    { files: ['modules/*.ts', 'config.or3.ts', 'config.or3cloud.ts'], project: [nodeProject] },
+    { files: ['packages/plugin-sdk/**/*.{ts,tsx}'], project: [appProject, lintProject] },
+    { files: ['packages/hosted-billing/**/*.{ts,tsx}'], project: [hostedBillingProject, lintProject] },
+    { files: ['packages/{or3-cloud,cloud-waitlist}/**/*.{ts,tsx}'], project: [lintProject] },
+];
+// These need every generated Nuxt config; without them the base list applies.
+const folderConfigs = existingProjects.length === nuxtProjects.length
+    ? folderProjects.map(({ files, project }) => ({ files, languageOptions: { parserOptions: { project } } }))
+    : [];
 
 export default [
     {
@@ -26,7 +50,7 @@ export default [
             parser: tsParser,
             parserOptions: {
                 project: existingProjects.length
-                    ? [...existingProjects, './tsconfig.eslint.hosted-billing.json', lintProject, auditProject]
+                    ? [...existingProjects, hostedBillingProject, lintProject, auditProject]
                     : [lintProject, auditProject],
                 tsconfigRootDir: import.meta.dirname,
             },
@@ -41,6 +65,7 @@ export default [
             '@typescript-eslint/no-unnecessary-condition': 'warn',
         },
     },
+    ...folderConfigs,
     {
         // Audit runners keep Bun types even when another project includes them.
         files: ['audit-evidence/**/*.ts', 'audit-evidence/**/*.tsx'],
@@ -62,7 +87,14 @@ export default [
             'extensions/.store/**',
             'convex/**',
             'node_modules/**',
-            'dist/**',
+            '**/dist/**',
+            'test-results/**',
+            'playwright-report/**',
+            'coverage/**',
+            '.data/**',
+            '.or3/**',
+            '.artifacts/**',
+            '.or3-pack/**',
             'public/**',
             '**/*.test.ts',
             '**/*.test-d.ts',

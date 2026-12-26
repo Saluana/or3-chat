@@ -31,7 +31,7 @@ function tabTitle(tab: WorkspaceTab): string {
 
 function tabSubtitle(tab: WorkspaceTab): string {
     if (tab.resource.kind === 'chat') return 'Chat';
-    if (tab.resource.kind === 'document') return 'Document';
+    if (tab.resource.kind === 'document') return 'Document · Open tab';
     return 'App';
 }
 

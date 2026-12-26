@@ -142,6 +142,108 @@ describe('SystemPromptsModal', () => {
         promptState.prompts[0]!.favorite = false;
     });
 
+    const openEditor = () => mount(PromptEditor, {
+        props: { promptId: 'prompt-1' },
+        global: { stubs: { ...stubs, UTooltip: { template: '<span><slot /></span>' } } },
+    });
+    const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+    it('drains newer prompt edits without replacing the title or instructions from an older save', async () => {
+        const wrapper = openEditor();
+        try {
+            await flushPromises();
+            const title = wrapper.get<HTMLInputElement>('[aria-label="Prompt title"]');
+            let finish!: () => void;
+            updatePrompt.mockImplementationOnce(() => new Promise(resolve => {
+                finish = () => resolve({ ...promptState.prompts[0]!, title: 'first' });
+            })).mockResolvedValueOnce({ ...promptState.prompts[0]!, title: 'second' });
+            await title.setValue('first');
+            expect(unload()).toBe(false);
+            await wrapper.get('[aria-label="Back to list"]').trigger('click');
+            await title.setValue('second');
+            const editor = wrapper.getComponent({ name: 'EditorContent' }).props('editor') as Editor;
+            editor.commands.setContent('<p>new instructions</p>');
+            expect(unload()).toBe(false);
+            finish(); await flushPromises();
+            expect(updatePrompt).toHaveBeenLastCalledWith('prompt-1', { title: 'second', content: editor.getJSON() });
+            expect(editor.getText()).toBe('new instructions');
+            expect(title.element.value).toBe('second');
+            expect(wrapper.emitted('back')).toHaveLength(1);
+            expect(unload()).toBe(true);
+        } finally { wrapper.unmount(); }
+    });
+
+    it('cannot undo past the loaded prompt, into the empty editor or another prompt', async () => {
+        const wrapper = openEditor();
+        try {
+            await flushPromises();
+            const editor = wrapper.getComponent({ name: 'EditorContent' }).props('editor') as Editor;
+            const first = editor.getText();
+            expect(first).not.toBe('');
+            editor.commands.undo();
+            expect(editor.getText()).toBe(first);
+            await wrapper.setProps({ promptId: 'prompt-2' });
+            await flushPromises();
+            expect(editor.getText()).toBe('');
+            editor.commands.undo();
+            expect(editor.getText()).toBe('');
+            // Loading and undoing are not edits, so nothing is pending.
+            expect(unload()).toBe(true);
+            expect(updatePrompt).not.toHaveBeenCalled();
+            editor.commands.insertContent('Typed');
+            expect(unload()).toBe(false);
+            editor.commands.undo();
+            expect(editor.getText()).toBe('');
+        } finally { wrapper.unmount(); }
+    });
+
+    it.each(['Retry', 'Discard'])('stays in the editor on failed Back until %s', async action => {
+        const wrapper = openEditor();
+        try {
+            await flushPromises();
+            updatePrompt.mockResolvedValueOnce(undefined);
+            await wrapper.get('[aria-label="Prompt title"]').setValue('unsaved');
+            await wrapper.get('[aria-label="Back to list"]').trigger('click');
+            await flushPromises();
+            expect(wrapper.emitted('back')).toBeUndefined();
+            expect(unload()).toBe(false);
+            expect(wrapper.get('[role="alert"]').text()).toContain('could not be saved');
+            if (action === 'Retry') updatePrompt.mockResolvedValueOnce({ ...promptState.prompts[0]!, title: 'unsaved' });
+            await wrapper.findAll('button').find(button => button.text() === action)!.trigger('click');
+            await flushPromises();
+            expect(unload()).toBe(true);
+            if (action === 'Retry') expect(wrapper.emitted('saved')).toHaveLength(1);
+            else expect(wrapper.emitted('back')).toHaveLength(1);
+        } finally { wrapper.unmount(); }
+        expect(updatePrompt).toHaveBeenCalledTimes(action === 'Retry' ? 2 : 1);
+    });
+
+    it.each(['Escape', 'close'])('keeps the prompt editor mounted when %s cannot save', async action => {
+        const wrapper = mount(SystemPromptsModal, {
+            props: { showModal: true, mode: 'edit', promptId: 'prompt-1' },
+            global: { stubs: { ...stubs, LazyPromptsPromptEditor: PromptEditor, UTooltip: true } },
+        });
+        try {
+            await flushPromises();
+            const title = wrapper.get<HTMLInputElement>('[aria-label="Prompt title"]');
+            await title.setValue('Keep this draft');
+            updatePrompt.mockResolvedValueOnce(undefined);
+            const leave = async () => {
+                if (action === 'Escape') await title.trigger('keydown', { key: 'Escape' });
+                else wrapper.getComponent({ name: 'AppModal' }).vm.$emit('update:open', false);
+                await flushPromises();
+            };
+            await leave();
+            expect(wrapper.emitted('update:showModal')).toBeUndefined();
+            expect(wrapper.get('[role="alert"]').text()).toContain('could not be saved');
+            expect(title.element.value).toBe('Keep this draft');
+            updatePrompt.mockResolvedValueOnce({ ...promptState.prompts[0]!, title: 'Keep this draft' });
+            await leave();
+            if (action === 'Escape') expect(wrapper.find('[data-test="system-prompts-editor"]').exists()).toBe(false);
+            else expect(wrapper.emitted('update:showModal')).toEqual([[false]]);
+        } finally { wrapper.unmount(); }
+    });
+
     it('destroys the prompt editor even when the user closes it during mount', async () => {
         const attached = vi.spyOn(Editor.prototype, 'mount');
         const open = () => mount(PromptEditor, {
@@ -165,6 +267,34 @@ describe('SystemPromptsModal', () => {
         }
     });
 
+    it.each(['editor', 'detail'])('leaves composition Enter to the IME in the tag %s', async view => {
+        const wrapper = view === 'editor' ? openEditor() : mount(SystemPromptsModal, {
+            props: { showModal: true, mode: 'home', paneId: 'pane-1' }, global: { stubs },
+        });
+        const tags = promptState.prompts[0]!.tags;
+        try {
+            await flushPromises();
+            if (view === 'detail') await wrapper.get('[data-test="system-prompt-row-prompt-1"]').trigger('click');
+            const input = wrapper.get<HTMLInputElement>('[aria-label="Add prompt tag"]');
+            await input.setValue('東京');
+            for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+                const event = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, bubbles: true, ...init });
+                input.element.dispatchEvent(event);
+                await flushPromises();
+                expect(event.defaultPrevented).toBe(false);
+                expect(input.element.value).toBe('東京');
+                expect(updatePrompt).not.toHaveBeenCalled();
+            }
+            await input.trigger('keydown', { key: 'Enter' });
+            await flushPromises();
+            expect(input.element.value).toBe('');
+        } finally {
+            wrapper.unmount();
+            await flushPromises();
+            promptState.prompts[0]!.tags = tags;
+        }
+    });
+
     it('renders the library with tag filters and content previews', async () => {
         const wrapper = mount(SystemPromptsModal, {
             props: { showModal: true, mode: 'home', paneId: 'pane-1' },
@@ -176,6 +306,23 @@ describe('SystemPromptsModal', () => {
         expect(wrapper.text()).toContain('Build an adventure');
         expect(wrapper.text()).toContain('Roleplay');
         expect(wrapper.text()).toContain('Favorites');
+    });
+
+    it('keeps keyboard activation of the star out of prompt detail', async () => {
+        const wrapper = mount(SystemPromptsModal, {
+            props: { showModal: true, mode: 'home', paneId: 'pane-1' }, global: { stubs },
+        });
+        await flushPromises();
+        const star = wrapper.get('[data-test="system-prompt-row-prompt-1"] button[aria-label="Add to favorites"]');
+        await star.trigger('keydown', { key: 'Enter' });
+        expect(wrapper.get('[data-test="system-prompts-detail"]').classes()).toContain('hidden');
+        const { reportError } = await import('~/utils/errors');
+        vi.mocked(reportError).mockReturnValueOnce(new Error('Failed to save prompt changes.') as ReturnType<typeof reportError>);
+        updatePrompt.mockRejectedValueOnce(new Error('Could not persist'));
+        await star.trigger('click');
+        await flushPromises();
+        expect(wrapper.text()).toContain('Failed to save prompt changes.');
+        wrapper.unmount();
     });
 
     it('drills into detail and persists favorite changes', async () => {

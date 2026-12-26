@@ -37,6 +37,8 @@ export function useRuntimeConfig(_event?: unknown): any {
     throw new Error('useRuntimeConfig must be mocked in tests');
 }
 
+export function tryUseNuxtApp() { return undefined; }
+
 export function useNuxtApp(): unknown {
     const resolveNuxtApp = (
         globalThis as typeof globalThis & {

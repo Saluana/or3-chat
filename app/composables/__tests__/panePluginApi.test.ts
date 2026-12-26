@@ -194,6 +194,43 @@ describe('pane plugin api', () => {
         });
     });
 
+    it('patches and snapshots edits that are still waiting to be saved', async () => {
+        setPanes([
+            { id: 'p1', mode: 'doc', documentId: 'd1', validating: false },
+        ]);
+        const saved = {
+            type: 'doc',
+            content: [{ type: 'paragraph', attrs: { id: 'saved' } }],
+        };
+        const unsaved = {
+            type: 'doc',
+            content: [{ type: 'paragraph', attrs: { id: 'unsaved' } }],
+        };
+        const untouched = JSON.stringify([saved, unsaved]);
+        docStates['d1'] = {
+            record: { content: saved },
+            pendingContent: unsaved,
+        };
+        await initPlugin();
+        const api = (globalThis as any).__or3PanePluginApi;
+
+        expect(api.getActivePaneData().contentSnapshot).toEqual(unsaved);
+        api.patchDocumentContent({
+            paneId: 'p1',
+            patch: {
+                content: [{ type: 'paragraph', attrs: { id: 'plugin' } }],
+            },
+            source: 'test',
+        });
+
+        expect(
+            docStates['d1'].record.content.content.map(
+                (node: any) => node.attrs.id
+            )
+        ).toEqual(['unsaved', 'plugin']);
+        expect(JSON.stringify([saved, unsaved])).toBe(untouched);
+    });
+
     it('getActivePaneData returns snapshot for doc', async () => {
         setPanes(
             [{ id: 'p1', mode: 'doc', documentId: 'd1', validating: false }],

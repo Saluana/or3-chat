@@ -245,25 +245,30 @@ async function ensureThread(
     return t.id;
 }
 type DocJson = { type: string; content?: unknown[]; [k: string]: unknown };
+/** Content the user currently has: edits still waiting for their save win. */
+function stagedContent(documentId: string): unknown {
+    const st = useDocumentState(documentId) as
+        | { record?: { content?: unknown }; pendingContent?: unknown }
+        | undefined;
+    return st?.pendingContent !== undefined
+        ? st.pendingContent
+        : st?.record?.content;
+}
+/** Returns a new document; `base` is live store state and stays untouched. */
 function patchDoc(base: unknown, patch: unknown): DocJson {
-    const b: DocJson =
+    const merged: DocJson =
         base && typeof base === 'object'
-            ? (base as DocJson)
+            ? { ...(base as DocJson) }
             : { type: 'doc', content: [] };
-    if (patch && typeof patch === 'object') {
-        const p = patch as DocJson;
-        if (Array.isArray(b.content) && Array.isArray(p.content))
-            b.content = [...b.content, ...p.content];
-        else if (Array.isArray(p.content)) b.content = p.content;
-        for (const k of Object.keys(p)) {
-            if (k !== 'content') {
-                (b as Record<string, unknown>)[k] = (
-                    p as Record<string, unknown>
-                )[k];
-            }
-        }
+    if (!patch || typeof patch !== 'object') return merged;
+    const { content, ...attributes } = patch as Partial<DocJson>;
+    Object.assign(merged, attributes);
+    if (Array.isArray(content)) {
+        merged.content = Array.isArray(merged.content)
+            ? [...merged.content, ...content]
+            : content;
     }
-    return b;
+    return merged;
 }
 const log = (tag: string, meta: unknown) => {
     if (import.meta.dev)
@@ -411,10 +416,7 @@ function makeApi(): PanePluginApi {
             const p = entry.pane;
             if (p.mode !== 'doc') return err('pane_not_doc', 'pane not doc');
             if (!p.documentId) return err('no_document', 'no document');
-            const st = useDocumentState(p.documentId) as {
-                record?: { content?: unknown };
-            };
-            const merged = patchDoc(st?.record?.content, patch);
+            const merged = patchDoc(stagedContent(p.documentId), patch);
             setDocumentContent(
                 p.documentId,
                 merged as unknown as TipTapDocument
@@ -452,10 +454,7 @@ function makeApi(): PanePluginApi {
             if (p.mode === 'doc' && p.documentId) {
                 base.documentId = p.documentId;
                 try {
-                    const st = useDocumentState(p.documentId) as {
-                        record?: { content?: unknown };
-                    };
-                    const c = st.record?.content;
+                    const c = stagedContent(p.documentId);
                     base.contentSnapshot = c
                         ? JSON.parse(JSON.stringify(c))
                         : undefined;

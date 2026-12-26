@@ -4,12 +4,13 @@
  * Purpose:
  * Polls the current state and content of a background job.
  */
-import { readViewerSnapshot } from '../../../utils/background-jobs/viewers';
+import { createHash } from 'node:crypto';
+import { canReusePollTools } from '~~/shared/chat/poll-tools';
+import { getJobLiveState, readViewerSnapshot } from '../../../utils/background-jobs/viewers';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getJobProvider } from '../../../utils/background-jobs/store';
 import { resolveSessionContext } from '../../../auth/session';
 import { isSsrAuthEnabled } from '../../../utils/auth/is-ssr-auth-enabled';
-import { getJobLiveState } from '../../../utils/background-jobs/viewers';
 import { shouldResetBackgroundContent } from '../../../utils/background-jobs/recovery';
 import { projectJobViewWithChildStatus } from '../../../utils/background-jobs/job-view';
 
@@ -80,8 +81,10 @@ export default defineEventHandler(async (event) => {
     const attemptParam =
         typeof query.attempt === 'string' ? Number(query.attempt) : null;
     const view = await projectJobViewWithChildStatus(provider, job, userId, getJobLiveState(jobId));
-    if (view.tool_calls?.some(call => call.delegation?.version === 3))
+    // Child history lookups can outlive the original membership check.
+    if (view.tool_calls?.some(call => call.delegation?.version === 3)) {
         await requireJobWorkspaceAccess(event, session, job.execution?.workspaceId, 'workspace.read');
+    }
     const { attempt: currentAttempt, content: effectiveContent,
         reasoning_text: effectiveReasoning } = view;
     const attemptChanged = shouldResetBackgroundContent(
@@ -115,8 +118,32 @@ export default defineEventHandler(async (event) => {
                 reasoningOffset >= 0
               ? effectiveReasoning.slice(safeReasoningOffset)
               : effectiveReasoning;
+        // Hash only material results, after all viewer projection and access checks.
+        // The digest covers the entire visible array, including same-length edits.
+        const requested = query.tv;
+        let toolValidator: string | undefined;
+        if (view.tool_calls?.length && view.status === 'streaming' && query.attempt === String(currentAttempt) &&
+            Number.isSafeInteger(offset) && offset <= contentLength &&
+            reasoningOffset !== null && Number.isSafeInteger(reasoningOffset) &&
+            reasoningOffset >= 0 && reasoningOffset <= reasoningLength &&
+            typeof requested === 'string' && (requested === '1' || /^[a-f0-9]{64}$/.test(requested)) &&
+            canReusePollTools(view.tool_calls)) {
+            // Avoid JSON-escaping large results on each poll. The header records
+            // each string's length in UTF-16 units, so boundaries are unambiguous.
+            // UTF-16LE also preserves lone surrogates that UTF-8 would replace.
+            const header = view.tool_calls.map(call => typeof call.result === 'string'
+                ? { ...call, result: [call.result.length] } : call);
+            const hash = createHash('sha256').update(JSON.stringify([jobId, currentAttempt, header]));
+            for (const call of view.tool_calls) {
+                if (typeof call.result === 'string') hash.update(call.result, 'utf16le');
+            }
+            toolValidator = hash.digest('hex');
+        }
+        const unchanged = toolValidator !== undefined && requested === toolValidator;
         return {
             ...view,
+            ...(unchanged ? { tool_calls: undefined, tools_unchanged: toolValidator }
+                : toolValidator ? { tool_validator: toolValidator } : {}),
             content_delta: contentDelta,
             content_length: contentLength,
             content_reset: attemptChanged || undefined,

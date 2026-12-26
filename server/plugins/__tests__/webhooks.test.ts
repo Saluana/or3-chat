@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
     validationOnlyMock,
+    canStartWorkMock,
+    trackMock,
     useRuntimeConfigMock,
     isWebhooksEnabledMock,
     resolveConfiguredWebhookStoreMock,
@@ -12,6 +14,8 @@ const {
     setActiveWebhookRuntimeMock,
 } = vi.hoisted(() => ({
     validationOnlyMock: vi.fn(() => false),
+    canStartWorkMock: vi.fn(() => true),
+    trackMock: vi.fn(<T>(work: Promise<T>) => work),
     useRuntimeConfigMock: vi.fn(),
     isWebhooksEnabledMock: vi.fn(),
     resolveConfiguredWebhookStoreMock: vi.fn(),
@@ -21,7 +25,7 @@ const {
     setActiveWebhookRuntimeMock: vi.fn(),
 }));
 
-vi.mock('../../utils/shutdown/runtime', () => ({ getShutdownRuntime: () => ({ controller: { validationOnly: validationOnlyMock } }) }));
+vi.mock('../../utils/shutdown/runtime', () => ({ getShutdownRuntime: () => ({ controller: { validationOnly: validationOnlyMock, canStartWork: canStartWorkMock, track: trackMock } }) }));
 
 vi.mock('#imports', () => ({
     useRuntimeConfig: useRuntimeConfigMock,
@@ -127,10 +131,10 @@ describe('webhook Nitro plugin runtime', () => {
         vi.restoreAllMocks();
     });
 
-    it('starts the runtime when enabled and performs startup recovery', async () => {
+    it('starts the bridge and dispatcher when enabled', async () => {
         const { startWebhookRuntime } = await import('../20.webhooks');
         const nitroApp = createNitroApp();
-        const runtime = await startWebhookRuntime(nitroApp);
+        const runtime = startWebhookRuntime(nitroApp);
 
         expect(runtime).toBeTruthy();
         expect(resolveConfiguredWebhookStoreMock).toHaveBeenCalled();
@@ -146,14 +150,11 @@ describe('webhook Nitro plugin runtime', () => {
             expect.any(String)
         );
 
-        const store = resolveConfiguredWebhookStoreMock.mock.results[0]?.value;
         const dispatcher = createWebhookDispatcherMock.mock.results[0]?.value;
         const bridge = createWebhookEventBridgeMock.mock.results[0]?.value;
 
         expect(bridge.start).toHaveBeenCalledTimes(1);
         expect(dispatcher.start).toHaveBeenCalledTimes(1);
-        expect(store.resetStaleInFlightDeliveries).toHaveBeenCalledWith(300000);
-        expect(dispatcher.claimAndProcess).toHaveBeenCalledTimes(1);
 
         runtime?.stop();
         expect(bridge.stop).toHaveBeenCalledTimes(1);
@@ -164,7 +165,7 @@ describe('webhook Nitro plugin runtime', () => {
         const { startWebhookRuntime } = await import('../20.webhooks');
         isWebhooksEnabledMock.mockReturnValue(false);
 
-        await expect(startWebhookRuntime(createNitroApp())).resolves.toBeNull();
+        expect(startWebhookRuntime(createNitroApp())).toBeNull();
         expect(resolveConfiguredWebhookStoreMock).not.toHaveBeenCalled();
     });
 
@@ -180,23 +181,46 @@ describe('webhook Nitro plugin runtime', () => {
             })
         );
 
-        await expect(startWebhookRuntime(createNitroApp())).resolves.toBeNull();
+        expect(startWebhookRuntime(createNitroApp())).toBeNull();
         expect(warnSpy).toHaveBeenCalledWith(
             expect.stringContaining('no encryption key')
         );
         expect(resolveConfiguredWebhookStoreMock).not.toHaveBeenCalled();
     });
 
-    it('runs the plugin-level stale reaper interval', async () => {
+    it('pauses deliveries while the server drains and lets it wait for a running batch', async () => {
         const { startWebhookRuntime } = await import('../20.webhooks');
-        const runtime = await startWebhookRuntime(createNitroApp());
-        const store = resolveConfiguredWebhookStoreMock.mock.results[0]?.value;
+        const runtime = startWebhookRuntime(createNitroApp());
+        const config = createWebhookDispatcherMock.mock.calls[0]![1];
 
-        store.resetStaleInFlightDeliveries.mockClear();
-        await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
-
-        expect(store.resetStaleInFlightDeliveries).toHaveBeenCalledWith(300000);
+        canStartWorkMock.mockReturnValueOnce(false);
+        expect(config.canStartWork()).toBe(false);
+        const work = Promise.resolve();
+        config.trackWork(work);
+        expect(trackMock).toHaveBeenCalledWith(work);
         runtime?.stop();
+    });
+
+    it('keeps the hourly log cleanup alive after a store failure', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { startWebhookRuntime } = await import('../20.webhooks');
+        const runtime = startWebhookRuntime(createNitroApp());
+        const store = resolveConfiguredWebhookStoreMock.mock.results[0]?.value;
+        store.purgeExpiredLogs.mockRejectedValueOnce(new Error('store unavailable'));
+
+        await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+
+        expect(store.purgeExpiredLogs).toHaveBeenCalledTimes(2);
+        expect(warn).toHaveBeenCalledWith('[webhooks] Log cleanup failed', expect.any(Error));
+        runtime?.stop();
+    });
+
+    it('activates the runtime before Nitro starts serving requests', async () => {
+        // Nitro calls plugins without awaiting them, so anything after an await
+        // would lose the events emitted in the meantime.
+        const plugin = (await import('../20.webhooks')).default as unknown as (nitroApp: unknown) => void;
+        plugin(createNitroApp());
+        expect(setActiveWebhookRuntimeMock).toHaveBeenCalledTimes(1);
     });
 
     it('the Nitro plugin resets previous runtime, installs a close hook, and stores the active runtime', async () => {

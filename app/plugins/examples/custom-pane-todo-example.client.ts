@@ -365,7 +365,6 @@ export default defineNuxtPlugin(async () => {
                         });
                         if (result.ok) {
                             await openTodo(result.id);
-                            await refresh();
                         }
                     } catch (err) {
                         // Handle createTodo failure
@@ -434,7 +433,7 @@ export default defineNuxtPlugin(async () => {
                         ? h(
                               'div',
                               {
-                                  class: 'flex-1 flex items-center justify-center text-sm opacity-70',
+                                  class: 'or3-loading-delay flex-1 flex items-center justify-center text-sm opacity-70',
                               },
                               'Loading...'
                           )

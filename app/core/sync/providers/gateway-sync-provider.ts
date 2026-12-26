@@ -99,6 +99,7 @@ export interface GatewaySyncProviderConfig {
 
 class GatewaySyncRequestError extends Error {
     data?: { code?: string; historyIncarnation?: string; requiresSnapshot?: boolean };
+    statusMessage?: string;
     readonly source = 'sync' as const;
     code: ErrorCode | 'OR3_SYNC_OLDER_SERVER' | 'OR3_SYNC_HISTORY_UNSUPPORTED';
     retryable: boolean;
@@ -265,6 +266,7 @@ async function requestJsonRaw<T>(
             const decoded = JSON.parse(text) as { statusMessage?: unknown; data?: GatewaySyncRequestError['data'] } | null;
             error.data = decoded?.data;
             statusMessage = decoded?.statusMessage;
+            if (statusMessage === 'Workspace session changed') error.statusMessage = statusMessage;
         } catch { /* Opaque intermediary errors prove neither auth loss nor protocol incompatibility. */ }
         if (res.status === 403 && statusMessage === 'Forbidden: Missing mutation intent') {
             error.code = 'OR3_SYNC_OLDER_SERVER';
@@ -356,7 +358,7 @@ export function createGatewaySyncProvider(
         options.signal?.addEventListener('abort', forwardAbort, { once: true });
         const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 30_000);
         if (options.signal?.aborted) controller.abort();
-        // Keep local cursor ownership out of the wire schema. On push, also
+        // Keep local cursor ownership out of the wire schema. Always
         // bind the request to the verified account in case the cookie changes
         // in another tab after the local outbox starts.
         let wireBody = body;
@@ -369,7 +371,7 @@ export function createGatewaySyncProvider(
         }
         if (body && typeof body === 'object' && 'scope' in body) {
             const { principalId, ...scope } = (body as { scope: SyncScope }).scope;
-            if (path === '/api/sync/push' || (fair && path === '/api/sync/update-cursor')) expectedUserId = principalId;
+            expectedUserId = principalId;
             wireBody = { ...body, scope };
         }
         try {
@@ -445,6 +447,7 @@ export function createGatewaySyncProvider(
             const limit = options?.limit ?? pullLimit;
             let timeout: ReturnType<typeof setTimeout> | null = null;
             let running = false;
+            let pendingNudge = false;
             const retry = retryFor(scope);
             const pollAbortController = new AbortController();
             const activity = globalThis as {
@@ -568,12 +571,14 @@ export function createGatewaySyncProvider(
                 }
             };
 
+            const needsAnotherPoll = () => pendingNudge || (notifiedVersion !== undefined && notifiedVersion !== cursor);
             const run = async () => {
                 if (!active || running || !canPoll()) return;
                 if (Date.now() < retry.notBefore) {
                     schedule(retry.notBefore - Date.now());
                     return;
                 }
+                pendingNudge = false;
                 running = true;
                 try {
                     const hint = notifiedVersion;
@@ -583,7 +588,9 @@ export function createGatewaySyncProvider(
                     retry.failures = 0;
                     retry.notBefore = 0;
                 } catch (error) {
-                    if (isAbortLikeError(error)) return;
+                    // A live receipt can abort in IndexedDB even while the
+                    // transport is healthy. Only our own abort means stop.
+                    if (pollAbortController.signal.aborted) return;
                     if (isHistoryProtocolBoundary(error)) {
                         console.error('[gateway-sync] Sync paused at an incompatible history boundary', error);
                         unsubscribe();
@@ -593,6 +600,9 @@ export function createGatewaySyncProvider(
                         (error.status === 401 || error.status === 403) && !error.retryable
                     ) {
                         unsubscribe();
+                        if (error.status === 401 && error.statusMessage === 'Workspace session changed') {
+                            await options?.onError?.(error);
+                        }
                     } else if (
                         error instanceof GatewaySyncRequestError &&
                         error.retryAfterMs !== undefined
@@ -611,7 +621,7 @@ export function createGatewaySyncProvider(
                             pollIntervalMs * 2 ** (retry.failures - 1),
                             Math.max(pollIntervalMs, MAX_OUTAGE_BACKOFF_MS)
                         );
-                        console.error('[gateway-sync] Poll failed:', error);
+                        if (retry.failures === 1 && !isAbortLikeError(error)) console.warn('[gateway-sync] Retrying poll');
                     }
                 } finally {
                     running = false;
@@ -623,7 +633,7 @@ export function createGatewaySyncProvider(
                 schedule(
                     retry.notBefore > Date.now()
                         ? retry.notBefore - Date.now()
-                        : notifiedVersion !== undefined && notifiedVersion !== cursor ? 0
+                        : needsAnotherPoll() ? 0
                         : channelLive ? Math.max(60_000, pollIntervalMs) : pollIntervalMs + jitter
                 );
             };
@@ -651,7 +661,14 @@ export function createGatewaySyncProvider(
             connectChannel();
             subscriptions.add(unsubscribe);
 
-            return unsubscribe;
+            return Object.assign(unsubscribe, {
+                nudge() {
+                    if (!active || !canPoll()) return;
+                    if (running) { pendingNudge = true; return; }
+                    clearScheduledPoll();
+                    void run();
+                },
+            });
         },
 
         async pull(request: PullRequest, options?: SyncRequestOptions): Promise<PullResponse> {

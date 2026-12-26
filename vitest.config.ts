@@ -5,6 +5,17 @@ import vue from '@vitejs/plugin-vue';
 
 const rootDir = import.meta.dirname;
 
+// Coding agents often run tests in several checkouts at once, so each run stays
+// small. `--maxWorkers` and `VITEST_MAX_WORKERS` still override this.
+const isAgentEnv = Boolean(
+    process.env.CLAUDECODE ||
+        process.env.CODEX_THREAD_ID ||
+        process.env.CODEX_SANDBOX ||
+        process.env.AI_AGENT ||
+        process.env.T3_THREAD_ID
+);
+const localMaxWorkers = isAgentEnv ? 4 : '50%';
+
 const pluginCompatibilityTests = [
     'app/composables/__tests__/action-surface-adapters.test.ts',
     'app/composables/__tests__/admin-extensions-surface-adapter.test.ts',
@@ -29,6 +40,7 @@ const pluginCompatibilityTests = [
 const releasePolicyTests = [
     'tests/unit/assets-size.test.ts',
     'tests/unit/dev-wrapper.test.ts',
+    'tests/unit/indexeddb-resilience-guard.test.ts',
     'tests/unit/nuxt-config-cache.test.ts',
     'tests/unit/nuxt-config-static-provider-boundary.test.ts',
     'tests/unit/provider-compatibility-matrix.test.ts',
@@ -45,6 +57,8 @@ export default defineConfig({
         // files are loaded from linked provider packages with their own node_modules.
         dedupe: ['vue', 'nuxt', 'zod'],
         alias: {
+            // Vue transforms static logo URLs into imports during component tests.
+            '/logos': path.resolve(rootDir, 'public/logos'),
             // Resolve `@or3/plugin-sdk` subpaths to the live workspace source so
             // the host re-export shims and direct SDK imports share one module
             // instance under Vitest (the `file:` dependency in node_modules is a
@@ -97,7 +111,9 @@ export default defineConfig({
             '@or3/plugin-sdk/cards': path.resolve(rootDir, 'packages/plugin-sdk/src/cards.ts'),
             '@or3/plugin-sdk': path.resolve(rootDir, 'packages/plugin-sdk/src/index.ts'),
             '#imports': path.resolve(rootDir, 'tests/stubs/nuxt-imports.ts'),
+            '@nuxt/icon/runtime/components/index.js': path.resolve(rootDir, 'tests/stubs/nuxt-icon.ts'),
             '#build/nuxt-icon-client-bundle': path.resolve(rootDir, 'tests/stubs/nuxt-icon-client-bundle.ts'),
+            '#build/or3/theme-icons': path.resolve(rootDir, 'tests/stubs/theme-icons.ts'),
             '#build/or3/bundled-plugin-catalog': path.resolve(
                 rootDir,
                 'tests/stubs/bundled-plugin-catalog.ts'
@@ -127,7 +143,7 @@ export default defineConfig({
                     /\/or3-provider-fs\/dist\/runtime\/server\//,
                     // Keep installed S3 scope checks on host Nuxt aliases;
                     // the canonical fixture supplies a mocked I/O client.
-                    /\/or3-provider-s3\/dist\/runtime\/server\/storage\/s3-storage-gateway-adapter\.js$/,
+                    /\/or3-provider-s3\/dist\/runtime\/server\/storage\/s3-(?:storage-gateway-adapter|generation-gateway)\.js$/,
                     // Exercise the published SQLite provider (the exact pinned
                     // runtime version) against the host's real store/config
                     // aliases: background jobs, sync, auth and admin stores.
@@ -216,11 +232,13 @@ export default defineConfig({
                 test: {
                     name: 'live',
                     environment: 'node',
-                    include: ['**/*.live.test.ts'],
+                    // Named folders keep discovery out of the rest of the checkout.
+                    include: ['{app,server,shared,scripts,tests,packages}/**/*.live.test.ts'],
                 },
             },
         ],
-        exclude: ['node_modules', 'dist', '.nuxt'],
+        exclude: ['**/node_modules/**', '**/dist/**', '**/.nuxt/**', '**/.claude/**'],
+        maxWorkers: process.env.CI ? undefined : localMaxWorkers,
         setupFiles: ['tests/setup.ts'],
         testTimeout: 10000,
         hookTimeout: 10000,

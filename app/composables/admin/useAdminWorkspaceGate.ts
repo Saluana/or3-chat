@@ -2,50 +2,20 @@ import { ref, watch, type Ref } from 'vue';
 import { useAdminSession } from '~/composables/admin/useAdminData';
 import { useAdminWorkspaceContext } from '~/composables/admin/useAdminWorkspaceContext';
 
-interface WorkspaceSelection {
-    id: string;
-    name: string;
-    memberCount: number;
-    ownerEmail?: string;
-}
-
+/** @deprecated The Plugins page derives workspace scope from the session and route. */
 export function useAdminWorkspaceGate(
     refreshWorkspace?: (workspaceId: Ref<string | null>) => void | Promise<void>
 ) {
-    const { hasWorkspace, selectWorkspace, selectedWorkspaceId } =
-        useAdminWorkspaceContext();
+    const { selectWorkspace, selectedWorkspaceId } = useAdminWorkspaceContext();
     const { data: session } = useAdminSession();
     const showWorkspaceSelector = ref(false);
 
-    watch(
-        [hasWorkspace, () => session.value?.kind],
-        ([hasSelectedWorkspace, adminKind]) => {
-            showWorkspaceSelector.value =
-                adminKind === 'super_admin' && !hasSelectedWorkspace;
-        },
-        { immediate: true }
-    );
-
-    function onWorkspaceSelected(workspace: WorkspaceSelection) {
-        selectWorkspace(workspace);
-    }
-
-    watch(selectedWorkspaceId, (newId) => {
-        if (!newId) {
-            if (session.value?.kind === 'super_admin') {
-                showWorkspaceSelector.value = true;
-            }
-            return;
+    watch([selectedWorkspaceId, () => session.value?.kind], ([id, kind], [previousId]) => {
+        showWorkspaceSelector.value = kind === 'super_admin' && !id;
+        if (id && previousId !== undefined && id !== previousId) {
+            void refreshWorkspace?.(selectedWorkspaceId);
         }
-        showWorkspaceSelector.value = false;
-        if (refreshWorkspace) {
-            void refreshWorkspace(selectedWorkspaceId);
-        }
-    });
+    }, { immediate: true });
 
-    return {
-        selectedWorkspaceId,
-        showWorkspaceSelector,
-        onWorkspaceSelected,
-    };
+    return { selectedWorkspaceId, showWorkspaceSelector, onWorkspaceSelected: selectWorkspace };
 }

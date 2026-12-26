@@ -23,7 +23,7 @@
                             <span
                                 v-if="unreadCount > 0"
                                 :key="Math.min(unreadCount, 10)"
-                                class="notification-badge absolute -top-1 -right-1.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none"
+                                class="notification-badge text-(--md-on-primary) bg-(--md-primary) shadow-[0_0_0_2px_var(--md-surface)] absolute -top-1 -right-1.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none"
                                 :aria-label="`${unreadCount} unread notifications`"
                             >
                                 {{ unreadCount > 9 ? '9+' : unreadCount }}
@@ -35,7 +35,7 @@
             </UButton>
         </UTooltip>
         <template #content>
-            <NotificationsNotificationPanel />
+            <LazyNotificationsNotificationPanel />
         </template>
     </UPopover>
 </template>
@@ -56,6 +56,7 @@ const props = withDefaults(
         buttonProps?: Record<string, unknown>;
         buttonClass?: string;
         compact?: boolean;
+        openOnMount?: boolean;
     }>(),
     {
         popoverSide: 'right',
@@ -69,7 +70,7 @@ const props = withDefaults(
 
 const iconBell = useIcon('notification.bell');
 const { unreadCount } = useNotifications();
-const open = ref(false);
+const open = ref(props.openOnMount);
 const route = useRoute();
 const closePopover = () => {
     open.value = false;
@@ -126,13 +127,3 @@ const baseButtonClass = computed(() =>
     props.buttonProps ? 'relative' : 'relative w-[48px] h-[48px] !p-0'
 );
 </script>
-
-<style scoped>
-/* Accent, not error: unread replies are good news. The ring separates the
-   badge from the bell on any button background. */
-.notification-badge {
-    color: var(--md-on-primary);
-    background: var(--md-primary);
-    box-shadow: 0 0 0 2px var(--md-surface);
-}
-</style>

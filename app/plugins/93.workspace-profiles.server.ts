@@ -8,18 +8,29 @@ import {
 } from "~/core/workspace-profiles";
 import { useOr3Config } from "~/composables/useOr3Config";
 import { GENERATED_THEME_METADATA } from "~/theme/_shared/theme-manifest.generated";
-import { resolveSessionContext } from "~~/server/auth/session";
+import { useSessionContext } from "~/composables/auth/useSessionContext";
 
 export default defineNuxtPlugin(async (nuxtApp) => {
   const config = useOr3Config();
   const runtimeConfig = useRuntimeConfig();
   const event = nuxtApp.ssrContext?.event;
+  const cookieHeader = event?.node.req.headers.cookie;
   let workspaceId: string | null = null;
-  if (event && runtimeConfig.public.ssrAuthEnabled === true) {
+  if (
+    event &&
+    runtimeConfig.public.ssrAuthEnabled === true &&
+    cookieHeader?.includes("or3_workspace_profile_v1=")
+  ) {
     try {
-      const session = await resolveSessionContext(event);
+      // Share the render's one session check (the `auth-session` fetch that
+      // hydrates the client) instead of resolving the session a second time.
+      const sessionState = useSessionContext({ autoLoad: false });
+      if (sessionState.pending.value) {
+        await sessionState.refresh({ dedupe: "defer" });
+      }
+      const session = sessionState.data.value?.session;
       workspaceId =
-        session.authenticated && session.workspace?.id
+        session?.authenticated && session.workspace?.id
           ? session.workspace.id
           : null;
     } catch (error) {
@@ -32,7 +43,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     }
   }
 
-  const cookieHeader = event?.node.req.headers.cookie;
   const selectedId = readWorkspaceProfileSelectionCookie(
     cookieHeader,
     workspaceId,

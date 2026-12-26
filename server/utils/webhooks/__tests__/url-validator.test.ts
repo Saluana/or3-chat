@@ -128,4 +128,16 @@ describe('validateWebhookUrl', () => {
 
         expect(parsed.hostname).toBe('example.com');
     });
+
+    // 192.0.0.0/24 and 192.0.2.0/24 are reserved. The rest of 192.0.0.0/16 is
+    // public, including the WordPress.com ranges.
+    it.each(['192.0.78.24', '192.0.66.2'])('allows public hosts beside a reserved range: %s', async (address) => {
+        await expect(validateWebhookUrl('https://example.com/hooks', {
+            blockPrivateIps: true, resolver: async () => [{ address, family: 4 }],
+        })).resolves.toBeInstanceOf(URL);
+    });
+
+    it.each(['192.0.0.8', '192.0.2.1', '198.18.0.1', '224.0.0.1', '240.0.0.1'])('still blocks reserved address %s', async (address) => {
+        await expect(validateWebhookUrl(`http://${address}/hooks`, { blockPrivateIps: true })).rejects.toThrow(/private ip/i);
+    });
 });

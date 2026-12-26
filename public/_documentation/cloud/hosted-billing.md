@@ -23,9 +23,9 @@ SDK requirement or payment checks.
   expires, even in an open tab without waiting for the next status poll.
 - No payment information is collected for the trial, and it never automatically
   charges a card. Its original deadline survives restarts and workspace changes.
-- **Subscribe** opens Stripe Checkout for the current offer (**USD $40/year initially**). Choosing to subscribe
-  charges immediately and starts a paid year; it does not create a second Stripe
-  trial. AI usage is separate, using the customer's own OpenRouter or OpenAI key.
+- **Upgrade to Cloud** opens Stripe Checkout. With both prices configured, customers
+  can choose **USD $50/year** or **USD $5/month**. Annual is selected initially.
+  Either choice starts a paid term immediately, without a second Stripe trial. AI usage is separate, using the customer's own OpenRouter or OpenAI key.
 - The initial storage allowances are **1 GB during trial** and **50 GB when paid**.
   GB means 1,000,000,000 bytes.
 - **Admin → Hosted billing** (`/admin/extensions/hosted-billing`) lets a global
@@ -33,7 +33,7 @@ SDK requirement or payment checks.
   database and apply to subsequent upload requests without rebuilding/restarting.
   Concurrent edits use a revision check. Lowering a limit never deletes files.
 - **Accepted offers** retains historical and retired Stripe prices. New offers
-  validate an existing active, fixed, licensed annual USD price with quantity
+  validate an active, fixed, licensed annual USD price and optional monthly price from the same product with quantity
   one and no quantity transformation (`transform_quantity` must be unset),
   explicit cents/storage/trial terms, an impact preview, reason and revision.
   Existing subscriber terms and trial deadlines remain recognized; unknown or
@@ -206,11 +206,18 @@ managed image, and no image/package publication is performed by enabling it.
 
 Use a separate Stripe sandbox to qualify the payment flow before live mode.
 
-1. Create one OR3 hosted Product and an active recurring USD $40 yearly Price.
-   Set its ID as `OR3_BILLING_STRIPE_PRICE_ID`.
+1. Create one eligible OR3 Cloud product with two active licensed USD prices.
+   Set `OR3_BILLING_STRIPE_PRICE_ID` to the $50 annual ID and
+   `OR3_BILLING_STRIPE_MONTHLY_PRICE_ID` to the $5 monthly ID. A fresh database
+   with just the annual ID retains the legacy $40/year bootstrap.
+   Back up the billing database before upgrading. Schema version 5 adds optional
+   monthly terms and records the interval and merchant mode of pending checkouts.
+   Existing offers are preserved. To replace an existing offer, use **Admin → Hosted
+   billing → Accepted billing offers**, enter both new IDs and 5000/500 cents,
+   validate the preview, and confirm. Never edit accepted IDs in place.
 2. Supply a server-only restricted key as `OR3_BILLING_STRIPE_SECRET_KEY` with
    access to Prices (read), Customers (create/read), Checkout Sessions
-   (create/read), Subscriptions (read), Invoices (read), Charges (read), and
+   (create/read/expire), Subscriptions (read), Invoices (read), Charges (read), and
    customer portal sessions (create). Do not paste real keys into source or chat.
 3. Enable the customer portal, including payment-method updates and cancellation
    at period end. Keep plan switching disabled for this single-plan integration.
@@ -225,10 +232,24 @@ Use a separate Stripe sandbox to qualify the payment flow before live mode.
 5. Test Checkout, webhook delivery, renewal, failed payment, cancellation and
    refund/review behavior using sandbox data. No live charge is necessary.
 
+### Managed Payments
+
+Complete [Stripe's account setup](https://docs.stripe.com/payments/managed-payments/update-checkout)
+and choose an eligible tax code for the Cloud product. Leave unrelated products
+and the account-wide default alone. Set
+`OR3_BILLING_STRIPE_MANAGED_PAYMENTS_ENABLED=true` on the billing server.
+When omitted, legacy installations keep standard Checkout. When enabled, OR3 sets
+`managed_payments.enabled` on each new subscription session and refuses to redirect
+without confirmation from Stripe. Existing subscriptions keep their merchant.
+Do not add automatic tax parameters to Managed Payments sessions. Match webhook
+API versions to the installed SDK. Keep test IDs and credentials separate from live ones.
+
 Stripe Checkout owns the payment form; OR3 never receives card details.
 Customers are mapped through server-owned Stripe IDs to canonical OR3 user IDs,
 never matched by email or trusted from client parameters. Repeated Checkout
-clicks reuse an open session. Retries check its current Stripe state, including
+clicks for the same choice reuse an open session. Changing the interval or
+merchant mode expires the old session before a replacement can be created.
+If expiration races payment, refresh to reconcile the purchase. Retries check its current Stripe state, including
 when the original creation response was lost: an expired session is replaced in
 the same request, and a session that completes during a retry cannot start a
 second subscription. Current subscription state is fetched when handling
@@ -243,7 +264,7 @@ explicit customer refreshes and admin refreshes. A successful reconciliation cle
 an earlier failure indication; accounts without a Stripe customer are not marked
 as reconciled.
 
-Configure applicable sales-tax handling before live payments. This module does
+For standard Checkout, configure applicable sales-tax handling before live payments. This module does
 not turn on Stripe Tax automatically. Enabling automatic tax requires confirmed
 active registrations and appropriate product tax settings; a flag alone does not
 establish registration. See [Stripe's recurring-tax guide](https://docs.stripe.com/billing/taxes/collect-taxes).
@@ -284,7 +305,15 @@ raw signed bytes, invalid/expired signatures, malformed bodies, declared/streame
 size limits, retry after provider failure and duplicate delivery. The ordinary Cloud UI journey remains
 `bun run test:e2e:hosted-billing` and uses disposable local data only.
 
-For actual Stripe test-mode API qualification, run:
+To test both Managed Payments prices without submitting payment, run
+`bun run test:e2e:hosted-billing:stripe --env .env.billing-local --managed-only`.
+This creates a disposable sandbox product, two prices, a customer and sessions.
+It checks the selected price and Stripe's merchant flag, then expires Checkout,
+removes the customer and archives the temporary catalog entries. Use a test key
+with product and price write permissions for this test only. Verify completed
+payments and webhook delivery separately.
+
+For the legacy annual Stripe test-mode API qualification, run:
 
 ```sh
 bun run test:e2e:hosted-billing:stripe --env .env.billing-local
@@ -323,7 +352,7 @@ bun scripts/test/run-workspace-cloud-e2e.ts --billing --watch --stripe-env /path
 
 The profile prints its loopback origin. Forward the documented Stripe events to
 that origin's `/api/billing/webhook` using Stripe CLI. The harness overrides all
-database paths and billing return URLs; it imports only those three Stripe values
+database paths and billing return URLs; it also accepts the optional monthly price ID and Managed Payments setting
 from the private file and refuses live keys. This watch mode can create real
 **test-mode** customers/subscriptions through the UI; remove those fixtures from
 Stripe after testing. Unlike the automated test-clock harness, watch mode does not

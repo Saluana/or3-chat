@@ -1,3 +1,4 @@
+import { registerPortableRuntimeStopper } from '~/utils/plugins/portable-runtime-cleanup';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 /**
  * @module app/composables/plugins/portable-client-runtime
@@ -28,6 +29,7 @@ import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
  * - Trusted-host packages (they run through the existing bundled manager).
  */
 
+import type { PortableChatHomeWidgetMount } from '../../../packages/plugin-sdk/src/portable-runtime';
 import { markRaw, shallowReactive, reactive, readonly } from 'vue';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 import type {
@@ -42,12 +44,12 @@ import {
     PORTABLE_PROFILE_NAME,
     defaultHostAbi,
     detectBrowserEngine,
+    preparePortableWorker,
     startPortableWorker,
 } from '~~/shared/plugins/isolation/portable-bootstrap';
 import { PORTABLE_FRAME_CSP } from '~~/shared/plugins/isolation/containment-policy';
 import {
     PORTABLE_FRAME_SANDBOX,
-    PORTABLE_FRAME_URL,
     type HostFrameElementPort,
 } from '~~/shared/plugins/isolation/portable-frame-transport';
 import {
@@ -56,9 +58,16 @@ import {
     createHttpCapabilityTransport,
     createRemoteCapabilityMethods,
 } from '~~/shared/plugins/isolation/capability-bridge';
+import { preparePortableImageResponse } from './portable-image-response';
+import { clientSources, type PortableClientSource } from './portable-client-sources';
+// Keep direct type imports compatible. Only the declaration in sources is auto-imported.
+export { type PortableClientSource } from './portable-client-sources';
 import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator';
+import { isPluginPauseReason, type PluginPauseReason } from '~~/shared/plugins/access-policy';
 import { resolvePackageDescriptor } from '~~/shared/plugins/descriptor-resolver';
+import { buildPluginPackageAssetUrl } from '~~/shared/plugins/module-v2-loader';
 import { getKvByName, getKvRecordByName, setKvByName, tombstoneKvByName } from '~/db/kv';
+import { getCachedSessionContext, refreshCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
 import { PORTABLE_FILE_GRANTS, PORTABLE_FILE_METHODS } from '@or3/plugin-sdk';
 import type { Kv } from '~/db/schema';
@@ -151,9 +160,22 @@ const activations = reactive(
  */
 const activationEpochs = new Map<string, number>();
 
+// Pane, sidebar and tool discovery can demand the same worker before minting
+// has even created a "starting" entry. Explicit replacements still win.
+const pendingStarts = new Map<string, {
+    workspaceId: string;
+    descriptorKey: string;
+    promise: Promise<PortableActivation>;
+    controller: AbortController;
+}>();
+
 function claimActivationEpoch(pluginId: string): number {
+    const pending = pendingStarts.get(pluginId);
+    pendingStarts.delete(pluginId);
     const next = (activationEpochs.get(pluginId) ?? 0) + 1;
     activationEpochs.set(pluginId, next);
+    // Cleanup can synchronously withdraw contributions. Fence those callbacks first.
+    pending?.controller.abort();
     return next;
 }
 
@@ -165,7 +187,7 @@ function createHiddenFrame(): HostFrameElementPort {
     const frame = document.createElement('iframe');
     // No `allow-same-origin`: the worker inherits the frame's opaque origin.
     frame.setAttribute('sandbox', PORTABLE_FRAME_SANDBOX);
-    frame.setAttribute('src', PORTABLE_FRAME_URL);
+    // The transport sets src once, after installing its message listener.
     frame.setAttribute('aria-hidden', 'true');
     frame.setAttribute('tabindex', '-1');
     frame.style.position = 'fixed';
@@ -318,6 +340,7 @@ export function createPortableSettingsServices(
         deleted: boolean,
         context?: Pick<HostRpcHandlerContext, 'emitEvent' | 'markCommitted'>
     ) {
+        assertNotPaused(pluginId);
         const key = readKey(params, 'settings');
         const url: string = `/api/plugins/${pluginId}/setup-values?slot=current`;
         try {
@@ -407,6 +430,7 @@ export function createPortableSettingsServices(
                 }
             },
             async set(params, context) {
+                assertNotPaused(pluginId);
                 if (context?.signal.aborted) {
                     throw Object.assign(new Error('Storage operation was revoked'), {
                         rpcCode: 'cancelled',
@@ -489,6 +513,7 @@ export function createPortableSettingsServices(
                 };
             },
             async delete(params, context) {
+                assertNotPaused(pluginId);
                 if (context?.signal.aborted) {
                     throw Object.assign(new Error('Storage operation was revoked'), {
                         rpcCode: 'cancelled',
@@ -517,6 +542,24 @@ function readGrants(descriptor: PackageV2PluginDescriptor) {
     };
 }
 
+// A suspended PWA can resume with an expired session cookie. Only retry a
+// rejected startup request, never a plugin action or a permission denial.
+async function requestPluginStartup(
+    request: () => Promise<Response>,
+    workspaceId: string,
+    isCurrent: () => boolean
+): Promise<Response> {
+    const before = getCachedSessionContext();
+    const userId = before?.authenticated && before.workspace?.id === workspaceId ? before.user?.id : null;
+    const response = await request();
+    if (response.status !== 401 || !isCurrent() || !userId) return response;
+    await refreshCachedSessionContext();
+    const after = getCachedSessionContext();
+    if (!isCurrent() || !after?.authenticated || after.user?.id !== userId ||
+        after.workspace?.id !== workspaceId) return response;
+    return request();
+}
+
 /**
  * Ask the server for an activation handle before the sandbox starts. The server
  * re-derives the plugin, workspace, acting user, generation, selected package
@@ -524,13 +567,15 @@ function readGrants(descriptor: PackageV2PluginDescriptor) {
  * letting the sandbox run without a verified identity.
  */
 export async function mintHostActivation(
-    pluginId: string
+    pluginId: string,
+    workspaceId = clientSources.get(pluginId)?.workspaceId ?? '',
+    isCurrent = () => true
 ): Promise<
     | { readonly ok: true; readonly activationId: string; readonly generation: number; readonly packageDigest: string; readonly approvedGrants: readonly string[] }
     | { readonly ok: false; readonly message: string; readonly code: string }
 > {
     try {
-        const response = await fetch('/api/plugins/isolation/activation', {
+        const response = await requestPluginStartup(() => fetch('/api/plugins/isolation/activation', {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
@@ -538,20 +583,26 @@ export async function mintHostActivation(
                 'x-or3-plugin-intent': 'plugin',
             },
             body: JSON.stringify({ pluginId }),
-        });
+        }), workspaceId, isCurrent);
         if (!response.ok) {
-            let message = `The host refused to activate this plugin (${response.status})`;
-            try {
-                const payload = (await response.json()) as {
-                    statusMessage?: unknown;
-                    message?: unknown;
-                };
-                if (typeof payload.statusMessage === 'string') message = payload.statusMessage;
-                else if (typeof payload.message === 'string') message = payload.message;
-            } catch {
-                // A non-JSON refusal keeps the status text.
+            if (response.status === 401) {
+                return { ok: false, code: 'activation-session-required', message: 'Sign in again to open this plugin.' };
             }
-            return { ok: false, message, code: response.status === 408 || response.status === 429 || response.status >= 500 ? 'activation-unavailable' : 'activation-refused' };
+            if (response.status === 403) {
+                const payload: unknown = await response.json().catch(() => null);
+                const data = payload && typeof payload === 'object' && 'data' in payload ? payload.data : null;
+                const reason = data && typeof data === 'object' && 'reason' in data ? data.reason : null;
+                if (reason === 'plan-required') {
+                    return { ok: false, code: 'plan-required', message: 'This plugin requires an active Cloud plan.' };
+                }
+                if (reason === 'shop-unavailable') {
+                    return { ok: false, code: 'activation-unavailable', message: 'Could not check plugin access.' };
+                }
+            }
+            if (response.status === 408 || response.status === 429 || response.status >= 500) {
+                return { ok: false, code: 'activation-unavailable', message: 'The plugin could not connect. Try again.' };
+            }
+            return { ok: false, code: 'activation-refused', message: 'This plugin is unavailable in this workspace.' };
         }
         const payload = (await response.json()) as {
             activation?: { activationId?: unknown; generation?: unknown; packageDigest?: unknown; approvedGrants?: unknown };
@@ -627,8 +678,22 @@ function recordEvent(pluginId: string, epoch: number, event: HostPluginEvent): v
     const current = activations.get(pluginId);
     if (!current || current.epoch !== epoch) return;
     if (event.status === 'rendered') {
+        if (event.viewId) {
+            const mounted = chatHomeWidgetViews.get(event.viewId);
+            if (!mounted || mounted.kind === 'action' || mounted.pluginId !== pluginId || mounted.epoch !== epoch ||
+                !isCurrentChatHomeWidget(mounted)) return;
+            const key = event.key ?? null;
+            const draft = clientDrafts.get(pluginId)?.get(event.viewId);
+            if (draft && draft.viewKey !== undefined && draft.viewKey !== key) {
+                for (const name of Object.keys(draft.values)) delete draft.values[name];
+                draft.dirty.clear();
+            }
+            if (draft) draft.viewKey = key;
+            mounted.view = { key, title: event.title, nodes: event.nodes };
+            return;
+        }
         for (const [surface, draft] of clientDrafts.get(pluginId) ?? []) {
-            if (surface === 'sidebar') continue;
+            if (surface === 'sidebar' || surface.startsWith('chat-home:')) continue;
             const key = event.key ?? null;
             if (draft.viewKey !== undefined && draft.viewKey !== key) {
                 for (const name of Object.keys(draft.values)) delete draft.values[name];
@@ -685,11 +750,25 @@ export interface ActivatePortableInput {
 export async function activatePortableClient(
     input: ActivatePortableInput
 ): Promise<PortableActivation> {
-    const { descriptor, workspaceId } = input;
+    const { id, descriptorKey } = input.descriptor;
+    const epoch = claimActivationEpoch(id);
+    const controller = new AbortController();
+    const promise = startPortableClient(input, epoch, controller.signal);
+    if (holdsActivationEpoch(id, epoch)) {
+        pendingStarts.set(id, { workspaceId: input.workspaceId, descriptorKey, promise, controller });
+    } else controller.abort();
+    try {
+        return await promise;
+    } finally {
+        if (activations.get(id)?.epoch !== epoch || activations.get(id)?.status !== 'active') controller.abort();
+        if (pendingStarts.get(id)?.promise === promise) pendingStarts.delete(id);
+    }
+}
+
+async function startPortableClient(input: ActivatePortableInput, epoch: number, signal: AbortSignal): Promise<PortableActivation> {
+    const { workspaceId } = input;
+    let descriptor = input.descriptor;
     const pluginId = descriptor.id;
-    // This activation claims the plugin's next epoch before any await, so a
-    // replacement started while it is still resolving supersedes it cleanly.
-    const epoch = claimActivationEpoch(pluginId);
     function emptyActivation(): InternalActivation {
         return {
             pluginId,
@@ -755,6 +834,11 @@ export async function activatePortableClient(
         if (resolution.status === 'blocked') {
             return blocked(resolution.failure.code, resolution.failure.message);
         }
+        if (resolution.descriptor.descriptorKey !== descriptor.descriptorKey || resolution.descriptor.trust !== 'isolated-client') {
+            return blocked('descriptor-key-mismatch', 'The isolated plugin selection changed.');
+        }
+        // Only the descriptor that was actually re-hashed may select bytes.
+        descriptor = resolution.descriptor;
     }
 
     const clientEntry = descriptor.artifact.client;
@@ -765,13 +849,47 @@ export async function activatePortableClient(
 
     if (!holdsActivationEpoch(pluginId, epoch)) return superseded();
 
-    /**
-     * The server mints the activation before any sandbox starts: it seals the
-     * plugin, workspace, acting user, generation, selected package digest and
-     * approved grants into an opaque handle. The sandbox never sees or names
-     * those fields, and the capability route resolves the handle on every call.
-     */
-    const minted = await mintHostActivation(pluginId);
+    let moduleUrl: string;
+    try {
+        moduleUrl = buildPluginPackageAssetUrl({ pluginId, packageDigest: descriptor.artifact.packageDigest, entryPath: clientEntry.entry });
+    } catch {
+        return blocked('catalog-artifact-mismatch', 'The selected package has an invalid client entry');
+    }
+    const launch = {
+        release: {
+            releaseId: descriptor.artifact.packageDigest,
+            version: descriptor.version,
+            pluginId,
+            packageTreeSha256: descriptor.artifact.packageDigest,
+            clientEntryDigest: clientEntry.digest,
+            moduleUrl,
+        },
+        profile: {
+            profile: PORTABLE_PROFILE_NAME,
+            minHostAbiVersion: 1,
+            requiredFeatures: [PORTABLE_CLIENT_FEATURE],
+        },
+        abi: defaultHostAbi(),
+        engine: detectBrowserEngine(),
+        workspaceId,
+        loadServedBytes: async (url: string) => {
+            const response = await fetch(url, { credentials: 'same-origin', signal });
+            if (!response.ok) throw new Error(`Package entry request failed (${response.status})`);
+            return { bytes: await response.arrayBuffer(), contentType: response.headers.get('content-type') ?? undefined };
+        },
+        createFrame: createHiddenFrame,
+        addWindowMessageListener,
+        hostOrigin: window.location.origin,
+        csp: PORTABLE_FRAME_CSP,
+    };
+    // Only a verified, digest-addressed manifest can speculate. Legacy
+    // callers still authorize first. Neither path sends bytes until the
+    // minted package and every grant have matched the selected descriptor.
+    const mint = mintHostActivation(pluginId, workspaceId, () => holdsActivationEpoch(pluginId, epoch));
+    const preparation = input.runtimeEntry !== undefined && descriptor.artifact.clientEntry === clientEntry.entry
+        ? preparePortableWorker(launch) : undefined;
+    if (preparation) signal.addEventListener('abort', preparation.cancel, { once: true });
+    const minted = await mint;
     if (!holdsActivationEpoch(pluginId, epoch)) {
         if (minted.ok) void revokeHostActivationHandle(minted.activationId);
         return superseded();
@@ -809,30 +927,19 @@ export async function activatePortableClient(
     activations.set(pluginId, base);
 
     const grants = readGrants(descriptor);
-    const moduleUrl = `/api/plugins/packages/${encodeURIComponent(pluginId)}/${descriptor.artifact.packageDigest}/${clientEntry.entry}`;
-    const transport = createHttpCapabilityTransport();
+    const postCapability = createHttpCapabilityTransport();
     // The activation handle is host-minted and page-side only; the sandbox
     // cannot name a plugin, generation or grant list of its own.
     const activationId = minted.activationId;
 
-    const started = await startPortableWorker({
-        release: {
-            releaseId: descriptor.artifact.packageDigest,
-            pluginId,
-            packageTreeSha256: descriptor.artifact.packageDigest,
-            clientEntryDigest: clientEntry.digest,
-            moduleUrl,
-        },
-        profile: {
-            profile: PORTABLE_PROFILE_NAME,
-            minHostAbiVersion: 1,
-            requiredFeatures: [PORTABLE_CLIENT_FEATURE],
-        },
-        abi: defaultHostAbi(),
-        engine: detectBrowserEngine(),
-        workspaceId,
+    const start: typeof startPortableWorker = preparation?.start ?? startPortableWorker;
+    const started = await start({
+        ...launch,
         generation,
         grants,
+        ...(descriptor.effectiveGrants.includes('ai.images.generate') ? {
+            defaultDeadlineMs: 105_000,
+        } : {}),
         services: {
             ...createPortableSettingsServices(
                 pluginId,
@@ -870,8 +977,16 @@ export async function activatePortableClient(
             },
         },
         methods: createRemoteCapabilityMethods({
-            transport,
-            session: () => ({ activationId }),
+            async transport(call) {
+                const response = await postCapability(call);
+                return call.method === REMOTE_CAPABILITY_METHODS.imageGenerate
+                    ? preparePortableImageResponse(response)
+                    : response;
+            },
+            session: () => {
+                assertNotPaused(pluginId);
+                return { activationId };
+            },
             grants,
             capabilities: Object.values(REMOTE_CAPABILITY_METHODS),
             // A lifecycle refusal means the handle itself is dead: stop the
@@ -882,17 +997,6 @@ export async function activatePortableClient(
                 markPortableClientActivationStale(pluginId, epoch, generation, refusal.code);
             },
         }),
-        loadServedBytes: async (url) => {
-            const response = await fetch(url, { credentials: 'same-origin' });
-            if (!response.ok) {
-                throw new Error(`Package entry request failed (${response.status})`);
-            }
-            return { bytes: await response.arrayBuffer(), contentType: response.headers.get('content-type') ?? undefined };
-        },
-        createFrame: createHiddenFrame,
-        addWindowMessageListener,
-        hostOrigin: window.location.origin,
-        csp: PORTABLE_FRAME_CSP,
         // Session identity is captured for the capability echo below; the
         // sandbox stamps its own copy on every request.
         onEvent: (event) => recordEvent(pluginId, epoch, event),
@@ -931,27 +1035,14 @@ export async function activatePortableClient(
     }
 
     update(pluginId, epoch, {
-        status: 'active',
         // Runtime methods use native private fields; Vue proxies cannot be their receiver.
         runtime: markRaw(started.runtime),
         capabilities: started.runtime.capabilities,
+        // Synchronous watchers can mount views as soon as this status changes.
+        status: 'active',
     });
     return snapshot(pluginId);
 }
-/**
- * Verified manifest sources for demand-driven activation. The manifest sync
- * records what may run; a surface starts its plugin when the user opens it,
- * because a contained activation has a hard wall-clock budget and eagerly
- * starting every plugin would consume it before anyone used the plugin.
- */
-export interface PortableClientSource {
-    readonly descriptor: PackageV2PluginDescriptor;
-    readonly workspaceId: string;
-    readonly runtimeEntry: unknown;
-}
-
-const clientSources = shallowReactive(new Map<string, PortableClientSource>());
-
 /** Host drafts survive surface remounts, but never source removal or workspace teardown. */
 const clientDrafts = new Map<string, Map<string, {
     workspaceId: string;
@@ -959,6 +1050,43 @@ const clientDrafts = new Map<string, Map<string, {
     dirty: Set<string>;
     viewKey?: string | null;
 }>>();
+
+/**
+ * Plugins held open because the person's plan ended, or could not be checked.
+ * The typed text stays and the loaded worker answers one last download. Every
+ * other request is refused here as well as on the server.
+ */
+const clientPauses = shallowReactive(new Map<string, PluginPauseReason>());
+
+export function getPortableClientPause(pluginId: string): PluginPauseReason | null {
+    return clientPauses.get(pluginId) ?? null;
+}
+
+export function pausePortableClient(pluginId: string, reason: PluginPauseReason): void {
+    clientPauses.set(pluginId, reason);
+    cancelPortableClientRecovery(pluginId);
+}
+
+/** Access came back: start again in the same surfaces, with the typed text. */
+export async function resumePortableClient(pluginId: string): Promise<void> {
+    if (!clientPauses.delete(pluginId)) return;
+    const source = clientSources.get(pluginId);
+    if (source) await activatePortableClient(source);
+}
+
+/** The last download is done, so the worker has nothing left to do. */
+export function finishPausedPortableClient(pluginId: string): void {
+    const reason = clientPauses.get(pluginId);
+    if (reason) stopKeepingView(pluginId, reason);
+}
+
+function assertNotPaused(pluginId: string): void {
+    const reason = clientPauses.get(pluginId);
+    if (reason) throw Object.assign(
+        new Error(reason === 'plan-required' ? 'Your plan has ended.' : 'We can\u2019t check access right now.'),
+        { rpcCode: 'policy-denied' },
+    );
+}
 
 export function getPortableClientDraft(pluginId: string, workspaceId: string, surface: string) {
     let surfaces = clientDrafts.get(pluginId);
@@ -968,7 +1096,8 @@ export function getPortableClientDraft(pluginId: string, workspaceId: string, su
     }
     let draft = surfaces.get(surface);
     if (!draft || draft.workspaceId !== workspaceId) {
-        draft = { workspaceId, values: reactive({}), dirty: new Set(), viewKey: activations.get(pluginId)?.view?.key };
+        draft = { workspaceId, values: reactive({}), dirty: new Set(), viewKey: surface.startsWith('chat-home:')
+            ? chatHomeWidgetViews.get(surface)?.view?.key : activations.get(pluginId)?.view?.key };
         surfaces.set(surface, draft);
     }
     return draft;
@@ -985,13 +1114,22 @@ export function setPortableClientSource(source: PortableClientSource): void {
 
 export function removePortableClientSource(pluginId: string, preserveDrafts = false): void {
     clientSources.delete(pluginId);
+    clientPauses.delete(pluginId);
     if (!preserveDrafts) clientDrafts.delete(pluginId);
+    for (const [viewId, view] of chatHomeWidgetViews) {
+        if (view.pluginId === pluginId) {
+            chatHomeWidgetViews.delete(viewId);
+            clientDrafts.get(pluginId)?.delete(viewId);
+        }
+    }
     cancelPortableClientRecovery(pluginId);
 }
 
 export function clearPortableClientSources(): void {
     clientSources.clear();
+    clientPauses.clear();
     clientDrafts.clear();
+    chatHomeWidgetViews.clear();
     for (const key of [...recoveryTimers.keys()]) {
         clearTimeout(recoveryTimers.get(key));
         recoveryTimers.delete(key);
@@ -1008,15 +1146,20 @@ export function listPortableClientSources(): readonly PortableClientSource[] {
 
 /**
  * Demand-driven activation: start (or restart) the plugin from the last
- * verified manifest source. An active or starting activation is returned as is;
+ * verified manifest source. Concurrent callers wait for the same startup;
  * a blocked activation is reported rather than retried in a loop.
  */
 export async function ensurePortableClientActivation(
     pluginId: string
 ): Promise<PortableActivation | null> {
     const current = activations.get(pluginId);
-    if (current && current.status !== 'stopped') return snapshot(pluginId);
     const source = clientSources.get(pluginId);
+    const pending = pendingStarts.get(pluginId);
+    if (pending && source && !clientPauses.has(pluginId) &&
+        pending.workspaceId === source.workspaceId && pending.descriptorKey === source.descriptor.descriptorKey) {
+        return pending.promise;
+    }
+    if (current && (current.status !== 'stopped' || clientPauses.has(pluginId))) return snapshot(pluginId);
     if (!source) return current ? snapshot(pluginId) : null;
     return await activatePortableClient(source);
 }
@@ -1025,7 +1168,11 @@ export async function ensurePortableClientActivation(
 export async function restartPortableClient(pluginId: string): Promise<PortableActivation> {
     const source = clientSources.get(pluginId);
     if (!source) throw new Error('This plugin is unavailable in the current workspace.');
-    const response = await fetch('/api/plugins/runtime-manifest', { credentials: 'same-origin', cache: 'no-store' });
+    const response = await requestPluginStartup(
+        () => fetch('/api/plugins/runtime-manifest?scope=enabled', { credentials: 'same-origin', cache: 'no-store' }),
+        source.workspaceId,
+        () => clientSources.get(pluginId) === source
+    );
     if (!response.ok) throw new Error('The plugin state could not be refreshed. Try again.');
     const manifest = await response.json() as import('~~/shared/plugins/runtime-manifest').PluginRuntimeManifestResponse;
     if (clientSources.get(pluginId) !== source || manifest.workspaceId !== source.workspaceId) {
@@ -1105,7 +1252,7 @@ const recoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 export function schedulePortableClientRecovery(pluginId: string): boolean {
     const current = activations.get(pluginId);
     const source = clientSources.get(pluginId);
-    if (!current || current.status !== 'stopped' || !source) return false;
+    if (!current || current.status !== 'stopped' || !source || clientPauses.has(pluginId)) return false;
     if (!isRecoverablePortableStop(current.blockCode)) return false;
     if (source.workspaceId !== current.workspaceId) return false;
     const key = recoveryKey(pluginId, current.workspaceId);
@@ -1223,6 +1370,14 @@ function markPortableClientActivationStale(
     const current = activations.get(pluginId);
     if (!current || current.epoch !== epoch || current.generation !== generation) return;
     if (current.status !== 'active' && current.status !== 'starting') return;
+    // The server already refuses a paused plugin; its worker stays for the last download.
+    if (clientPauses.has(pluginId)) return;
+    if (isPluginPauseReason(code) && current.view) pausePortableClient(pluginId, code);
+    else stopKeepingView(pluginId, code);
+    requestWorkspacePluginReconcile('manifest-revision-change');
+}
+
+function stopKeepingView(pluginId: string, code: string): void {
     claimActivationEpoch(pluginId);
     const stopped = activations.get(pluginId);
     if (!stopped) return;
@@ -1237,7 +1392,6 @@ function markPortableClientActivationStale(
     });
     runtime?.dispose();
     if (activationId) void revokeHostActivationHandle(activationId);
-    requestWorkspacePluginReconcile('manifest-revision-change');
 }
 
 /**
@@ -1447,6 +1601,7 @@ export async function invokePortableUiEvent(
     payload: Readonly<Record<string, unknown>>,
     expected?: PortableUiEventTarget
 ): Promise<unknown> {
+    assertNotPaused(pluginId);
     const current = activations.get(pluginId);
     if (!current?.runtime) {
         throw new Error('Plugin is not active');
@@ -1467,6 +1622,7 @@ export async function invokePortableUiEvent(
 
 /** Requests from a mounted pane can only reach the worker generation that rendered it. */
 export async function invokePortablePaneEvent(pluginId: string, payload: Record<string,unknown>, target: PortableUiEventTarget): Promise<void> {
+    assertNotPaused(pluginId);
     const current = activations.get(pluginId);
     if (!current?.runtime || current.status !== 'active' || current.workspaceId !== target.workspaceId ||
         current.generation !== target.generation || current.packageDigest !== target.packageDigest) {
@@ -1474,6 +1630,117 @@ export async function invokePortablePaneEvent(pluginId: string, payload: Record<
     }
     const response = await current.runtime.callPlugin('runtime.pane', payload);
     if (!response.ok) throw new Error(response.message);
+}
+
+interface ChatHomeWidgetView {
+    readonly pluginId: string;
+    readonly epoch: number;
+    readonly source: PortableClientSource;
+    readonly kind: 'view' | 'action';
+    readonly workspaceGeneration: number;
+    readonly viewerId: string | undefined;
+    view: PortableRenderedView | null;
+}
+
+const chatHomeWidgetViews = shallowReactive(new Map<string, ChatHomeWidgetView>());
+
+function isCurrentChatHomeWidget(view: ChatHomeWidgetView): boolean {
+    const source = clientSources.get(view.pluginId);
+    const active = activations.get(view.pluginId);
+    return Boolean(source && source.workspaceId === view.source.workspaceId &&
+        source.descriptor.descriptorKey === view.source.descriptor.descriptorKey &&
+        source.workspaceId === (getActiveWorkspaceId() ?? 'local') &&
+        getWorkspaceGeneration() === view.workspaceGeneration &&
+        getCachedSessionContext()?.user?.id === view.viewerId &&
+        active?.status === 'active' && active.epoch === view.epoch);
+}
+
+export function getPortableChatHomeWidgetView(viewId: string): PortableRenderedView | null {
+    const mounted = chatHomeWidgetViews.get(viewId);
+    return mounted && isCurrentChatHomeWidget(mounted) ? mounted.view : null;
+}
+
+export async function mountPortableChatHomeWidget(
+    pluginId: string,
+    mount: PortableChatHomeWidgetMount
+): Promise<void> {
+    const source = clientSources.get(pluginId);
+    const current = activations.get(pluginId);
+    const widget = source?.descriptor.chatHomeWidgets?.find(({ id }) => id === mount.widgetId);
+    if (!source || !widget || !current?.runtime || !source.descriptor.effectiveGrants.includes('ui.pane.register')) {
+        throw new Error('This widget is no longer available.');
+    }
+    const entry = chatHomeWidgetViews.get(mount.viewId) ??
+        shallowReactive({
+            pluginId, source, kind: widget.kind, epoch: current.epoch, view: null,
+            workspaceGeneration: getWorkspaceGeneration(),
+            viewerId: getCachedSessionContext()?.user?.id,
+        });
+    if (!isCurrentChatHomeWidget(entry)) throw new Error('The widget workspace changed.');
+    chatHomeWidgetViews.set(mount.viewId, entry);
+    if (entry.kind === 'action') return;
+    const response = await current.runtime.callPlugin('runtime.chat-home-widget', { ...mount, phase: 'mount' });
+    if (chatHomeWidgetViews.get(mount.viewId) !== entry || !isCurrentChatHomeWidget(entry)) return;
+    if (!response.ok) throw new Error(response.message);
+}
+
+export function unmountPortableChatHomeWidget(mount: PortableChatHomeWidgetMount): void {
+    const entry = chatHomeWidgetViews.get(mount.viewId);
+    if (!entry) return;
+    chatHomeWidgetViews.delete(mount.viewId);
+    clientDrafts.get(entry.pluginId)?.delete(mount.viewId);
+    if (entry.kind === 'action' || !isCurrentChatHomeWidget(entry)) return;
+    void activations.get(entry.pluginId)?.runtime?.callPlugin('runtime.chat-home-widget', {
+        ...mount, phase: 'unmount',
+    }).catch(() => {});
+}
+
+/** Validated `fieldValues` a plugin returns to replace form inputs. */
+export function readFieldReplacement(
+    response: unknown
+): Record<string, string | boolean> | null {
+    if (!response || typeof response !== 'object') return null;
+    const envelope = response as { ok?: unknown; result?: unknown };
+    if (envelope.ok !== true) return null;
+    const result = envelope.result;
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+    const raw = (result as { fieldValues?: unknown }).fieldValues;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const values: Record<string, string | boolean> = {};
+    for (const [id, value] of Object.entries(raw)) {
+        if (!id || id.length > 64) continue;
+        if (typeof value === 'string') {
+            if (new TextEncoder().encode(value).byteLength > 8 * 1024) continue;
+            values[id] = value;
+            continue;
+        }
+        if (typeof value === 'boolean') values[id] = value;
+    }
+    return Object.keys(values).length > 0 ? values : null;
+}
+
+export async function dispatchPortableChatHomeWidget(
+    mount: PortableChatHomeWidgetMount,
+    event?: Readonly<Record<string, unknown>>
+): Promise<{ openPane: boolean; fieldValues: Record<string, string | boolean> | null } | null> {
+    const entry = chatHomeWidgetViews.get(mount.viewId);
+    if (!entry || !isCurrentChatHomeWidget(entry) || (entry.kind === 'view') !== Boolean(event)) return null;
+    const runtime = activations.get(entry.pluginId)?.runtime;
+    if (!runtime) return null;
+    const response = event
+        ? await runtime.callPlugin(PORTABLE_UI_EVENT_REQUEST, { ...event, viewId: mount.viewId })
+        : await runtime.callPlugin('runtime.chat-home-widget', { ...mount, phase: 'action' });
+    if (chatHomeWidgetViews.get(mount.viewId) !== entry || !isCurrentChatHomeWidget(entry)) return null;
+    if (!response.ok) throw new Error(response.message);
+    if (typeof response.result === 'object' && response.result !== null &&
+        'ok' in response.result && response.result.ok === false) {
+        throw new Error('The plugin declined this action.');
+    }
+    return {
+        openPane: typeof response.result === 'object' && response.result !== null &&
+            'openPane' in response.result && response.result.openPane === true,
+        fieldValues: readFieldReplacement(response),
+    };
 }
 
 export function listPortableActivations(): readonly PortableActivation[] {
@@ -1531,6 +1798,7 @@ export function bindPortableFileRequests(
     const workspaceGeneration = getWorkspaceGeneration();
     const requiresConnection = grant === PORTABLE_FILE_GRANTS.workspace || grant === PORTABLE_FILE_GRANTS.save;
     function assertCurrent(discard = false) {
+        if (grant !== PORTABLE_FILE_GRANTS.download) assertNotPaused(pluginId);
         if (requiresConnection && !discard && (getOfflineWorkspace() || navigator.onLine === false)) {
             throw new Error('Connect to use workspace files.');
         }
@@ -1570,12 +1838,25 @@ export async function invokePortableToolRequest(
     method: 'runtime.tools' | 'runtime.tool',
     payload: Readonly<Record<string, unknown>> = {},
 ): Promise<unknown> {
+    assertNotPaused(pluginId);
+    const source = clientSources.get(pluginId);
     const activation = await ensurePortableClientActivation(pluginId);
+    assertNotPaused(pluginId);
+    const latest = clientSources.get(pluginId);
+    if (!source || !latest || source.workspaceId !== latest.workspaceId ||
+        source.descriptor.descriptorKey !== latest.descriptor.descriptorKey) {
+        throw new Error('The workspace or plugin selection changed.');
+    }
     const current = activations.get(pluginId);
-    if (activation?.status !== 'active' || !current?.runtime || !current.approvedGrants.includes('tools.register.client')) {
+    if (activation?.status !== 'active' || !current?.runtime || current.status !== 'active' ||
+        current.generation !== activation.generation || current.workspaceId !== source.workspaceId ||
+        current.descriptorKey !== source.descriptor.descriptorKey || !current.approvedGrants.includes('tools.register.client')) {
         throw new Error('This plugin is not approved to provide chat tools in this workspace.');
     }
     const response = await current.runtime.callPlugin(method, payload);
     if (!response.ok) throw new Error(response.message);
     return response.result;
 }
+
+const unregisterStopper = registerPortableRuntimeStopper(stopAllPortableClientsAndAwait);
+if (import.meta.hot) import.meta.hot.dispose(unregisterStopper);

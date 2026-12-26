@@ -294,15 +294,8 @@ export function createTrustedMediation(options: TrustedMediationOptions = {}): {
             } catch {
                 return denied('files.pick');
             }
-            const listed = await files.list();
-            const refs: PluginFileRef[] = listed.map((file) => ({
-                id: file.id,
-                name: file.name,
-                mimeType: file.mimeType,
-                size: file.size,
-                origin: 'picker',
-            }));
-            return pluginOk(refs);
+            if (ended()) return pluginError('stale-context', 'Activation ended');
+            return pluginError('unsupported', 'The host has no saved-file picker');
         },
         async read(id, readOptions) {
             try {

@@ -40,6 +40,61 @@ attachments apply the same project fences. Plugins without project context
 support use ordinary chats; project chats are refused. `PluginAiOrigin` is
 exported from the SDK root.
 
+## Provider clients
+
+Use the existing host capability bridge for provider calls. Keep credentials,
+base URLs, workspace policy, pricing and spend reservations on the server.
+These clients expose only the methods listed below. They never accept a key,
+custom headers, a transport, or a fallback provider.
+
+```ts
+const catalog = await ctx.openai.models.list()
+if (catalog.ok) {
+    const model = catalog.value.models.find(m => m.priced)
+    if (model) {
+        const result = await ctx.openai.chat.completions.create({
+            model: model.id,
+            messages: [{ role: 'user', content: 'Give this photo a title.' }],
+            max_completion_tokens: 40,
+        })
+        if (result.ok) ctx.logger.info(result.value.choices[0]?.message.content ?? '')
+    }
+}
+```
+
+- `ctx.openrouter` and `ctx.openai` both provide `models.list()` and
+  `chat.completions.create()`. Each lists approved text models for its own
+  route. Direct OpenAI IDs omit the host's `@openai/` prefix. A routed model
+  such as `openai/…` stays on OpenRouter. Supply one user text message. Both
+  calls return `PluginResult`. Trusted hosts require `ai.models` and
+  `ai.provider` respectively. Portable hosts use the existing `network.http`
+  grant. Calls require an authenticated server and a live activation.
+- `ctx.openai.images.generate({ prompt, size, quality, references })` requires
+  the separate `ai.images.generate` grant. Only `prompt` is required. The
+  result contains `value.data[0].b64_json`, a JPEG. Use
+  `PORTABLE_IMAGE_SIZES` and `PORTABLE_IMAGE_QUALITIES` for supported
+  options. Up to three base64 JPEG references are accepted, each at most
+  1024 pixels per edge and 72,000 encoded characters. Portable output may
+  be recompressed to fit the sandbox message limit. The operator must list
+  `@openai/gpt-image-2.6-flare` in `OR3_PLUGIN_ALLOWED_MODELS` and configure
+  its positive `promptPerMillion`, `completionPerMillion` and `maxImageUsd`
+  in `OR3_PLUGIN_MODEL_PRICES`. Set the latter to a conservative upper bound
+  covering every allowed quality, size, prompt and reference combination.
+  Missing prices fail closed. Ambiguous failures retain the reservation.
+- For a managed chat tool, a trusted package uses
+  `ctx.openrouter.images.registerTool(contribution)` or
+  `ctx.openrouter.videos.registerTool(contribution)`. Supply a
+  `PluginProviderTool<'image'>` or `PluginProviderTool<'video'>` with
+  `kind: 'chat.tool.client'` and matching `definition.operation`
+  (`openrouter.image` or `openrouter.video`). Require the corresponding
+  `or3-openrouter-image-v2` or `or3-openrouter-video-v2` feature and request
+  `tools.register.client`, `chat.tool.card`, `ai.provider`, and
+  `jobs.background`. Keep defaults, actions and
+  tool schema in the plugin. These methods use the existing contribution
+  registry and grant checks and return a disposable registration. The host
+  handles execution, reference checks, persistence, and recovery. Do not
+  create another provider endpoint or add a plugin ID to the host.
+
 ## Start building
 
 With Bun 1.3.6 or newer, an OR3 Chat source checkout whose dependencies are
@@ -75,14 +130,15 @@ release integration. Install it from a packed tarball:
 # From an SDK checkout with its build dependencies installed:
 cd <path-to-sdk-checkout>
 mkdir -p /absolute/path/to/external-workspace
-bun pm pack --destination /absolute/path/to/external-workspace
+bun run pack:local --destination /absolute/path/to/external-workspace
 cd /absolute/path/to/external-workspace
 printf '{"private":true,"type":"module"}\n' > package.json
-bun add ./or3-plugin-sdk-2.0.0.tgz
+bun add ./or3-plugin-sdk-*.tgz
 ```
 
 Bun 1.3.6 or newer must be on PATH for the CLI, bundling and starter tests.
-The library also supports Node.js 24.22.1 or newer on the 24.x line. The tarball ships prebuilt ESM + type declarations under
+Vue is an optional peer for Vue integrations. Portable clients do not need
+Vue installed to run. The library also supports Node.js 24.24.0 or newer on the 24.x line. The tarball ships prebuilt ESM + type declarations under
 `dist/`; no TypeScript toolchain is required to consume it. The
 developer-oriented `src/` is included for source inspection.
 
@@ -138,9 +194,19 @@ the method returns a promise). Namespace presence does not establish operation
 support. Check the host's advertised features and grants, and still handle a
 refusal from each call.
 
+Use `createPluginTestHost()` for trusted packages and `createPortableTestHost()`
+for workers. Their default grants follow the host registry by trust mode.
+The trusted harness rejects unavailable grants and returns `unsupported` for
+`files.pick()`. Use `simulateUnqualified: true` only to exercise synthetic
+fixtures, including a file picker or workspace switching.
+
 The lightweight portable test host records `client.emit()` as outbound only.
-Use `host.emitHostEvent(name, payload)` to deliver a host-origin event; it copies
-payloads and does not loop plugin-origin events back into subscriptions.
+Only `host.emitHostEvent('settings.changed', payload)` is supported.
+Portable `workspace.onChange` and generic `events.on` are unavailable. The
+test transport enforces eight concurrent calls. SDK clients queue excess work,
+count queue time toward explicit deadlines, and accept an AbortSignal in call
+options. Network failures map to retryable `network-error` and backpressure to
+retryable `host-unavailable`. Never retry uncertain paid work automatically.
 Raw grant denials use the wire code `grant-denied`, which the SDK maps to
 `permission-denied`. Real-broker conformance covers cancellation, deadlines,
 in-flight limits and replacement across captured databases; the fake does not
@@ -213,7 +279,7 @@ The package installs an `or3-plugin` binary that works with no OR3 checkout and
 no private path aliases:
 
 ```sh
-./node_modules/.bin/or3-plugin create --id or3.example --dir ./example --sdk-source ./or3-plugin-sdk-2.0.0.tgz
+./node_modules/.bin/or3-plugin create --id or3.example --dir ./example --sdk-source ./or3-plugin-sdk-*.tgz
 (cd example && bun install)
 ./node_modules/.bin/or3-plugin validate ./example
 ./node_modules/.bin/or3-plugin test ./example
@@ -222,11 +288,17 @@ no private path aliases:
 ./node_modules/.bin/or3-plugin inspect ./example.or3pkg
 ```
 
-- `create` requires `--sdk-source`, a local tarball or SDK directory. It writes
-  an absolute `file:` development dependency so installation resolves the chosen SDK from
-  the generated directory. Keep that source available; update the dependency
-  when moving the project. The optional peer range records SDK compatibility
-  without fetching the unpublished package from npm. It copies a starter. The default `portable-v1` template is conformant
+- `create` accepts an SDK tarball or local SDK directory. A tarball is copied
+  into `.vendor/or3-plugin-sdk.tgz`. Commit it with `package.json` and
+  `bun.lock` so a clean clone can run `bun install --frozen-lockfile`.
+  The tarball goes into `source.zip` and stays out of the runtime package.
+  Directory sources retain a machine-local path for development.
+  To migrate one, run `or3-plugin vendor-sdk . --sdk-source ../sdk.tgz`
+  from the plugin directory, then run `bun install` and commit the three files.
+  This keeps the SDK compatibility range in `peerDependencies` and installs
+  the archive through `devDependencies`. If you have no compatibility range
+  or two different ranges, resolve that in `package.json` before migrating.
+  The default `portable-v1` template is conformant
   with the `or3-portable-client-v1` profile (isolated-client worker, generated
   `or3.package-policy.json` + `or3.setup.json`, settings schema, client entry and
   a passing test). `minimal-v2` scaffolds the trusted-host V2 shape instead.
@@ -235,6 +307,16 @@ no private path aliases:
   script calls this command.
 - `validate` runs the portable profile rules and the shared import/auto-import
   rules. It reuses the same rule constants and validator as the OR3 reviewer.
+- `marketplace-check .` checks the package offline, lists excluded files and
+  previews the source and runtime inventories. It exits with code 1 and
+  JSON diagnostics for blockers. Choose your own SPDX license expression.
+  In a portable starter, set `license` on `baseManifest` in
+  `.authoring/profile.config.mjs` and run `bun run profile:generate`.
+  Other packages can declare it in `or3.manifest.json`. Add a root `LICENSE`
+  and `THIRD_PARTY_NOTICES` with the bundled dependency notices, or a statement
+  that there are none if that applies. Commit these before checking again.
+  For a linked public repository, also run `or3-marketplace check . --github`
+  in the Marketplace CLI to check Actions requirements and checkout filters.
 - `test` runs the package's own tests: `bun run test` when `package.json` has a
   `test` script, otherwise `bun test` (Bun is the supported runtime).
 - `build` materializes a deterministic build tree and packs it.
@@ -254,17 +336,33 @@ no private path aliases:
   without rebuilding; `--qualify` additionally requires the exact clean
   source commit with matching SDK and dependency inputs, rebuilds, and fails
   unless the bytes compare equal. Dirty snapshots test locally but never
-  qualify. Published versions are immutable: different bytes need an unused
-  version. A package that pins a vendored SDK tarball or a sibling alias
-  records those exact bytes in the receipt; release qualification compares
-  them rather than trusting a version string.
+  qualify. Published versions are immutable.
 
-Marketplace submission works without CI: upload the verified candidate's
-`package.zip` and `source.zip` in Developers > Submissions, then attach
-`receipt.json` to the draft. CI may build and qualify the same immutable
-candidate as an artifact; ordinary pushes do not publish it. The Marketplace
-currently requires an interactive developer session for upload and recent MFA
-to submit it for independent review.
+In Git projects, release candidates include tracked files that pass Git
+ignore rules. `marketplace-check` reports tracked files excluded by ignore
+rules, symlinks, suspected credentials and generated output. Review its
+warnings for source names that may involve credentials. The SDK keeps
+`.or3/` listing metadata and `.or3-dev/` host configuration private.
+Reserve root directories named `dist`, `coverage`, `dist-*` or `pack-*` for
+generated output. Source files like `src/pack-utils.ts` are included.
+Keep imports inside your project or installed dependencies. Qualification
+installs frozen dependencies with lifecycle scripts disabled.
+
+Use `validate . --development`, `build . --development` or
+`candidate . --out ../preview --development` for local work that needs new,
+untracked files. The local watcher uses this mode automatically. Outside Git, snapshots are
+local previews and may include other local files. Use a clean Git checkout
+for a release.
+
+Run `or3-plugin candidate --verify ../candidate --inventory` to review the
+actual paths and byte sizes of both archives after bundling. Check every
+file before uploading. Source becomes public on publication. Filename
+filters cannot detect credentials embedded in ordinary code or data.
+
+For browser submission, upload the verified candidate's `package.zip` and
+`source.zip` in Developers > Submissions, then attach `receipt.json` to
+the draft. See the [publishing guide](../../public/_documentation/plugins/publish.md)
+for the marketplace workflow.
 
 ## Portable profile
 
@@ -279,10 +377,9 @@ OR3 repository for the full rule set.
 
 - The repository checkout exposes `exports` that resolve to `./src/*.ts` so the
   OR3 host can consume the live source.
-- `bun pm pack` runs `scripts/build.mjs` (Bun bundler + `tsc --emitDeclarationOnly`)
-  and `scripts/publish-manifest.mjs`, which rewrites the publish `exports` to
-  `./dist/*` for the tarball only, then restores the repository manifest. The package manager
-  does not apply `publishConfig.exports`, so this prepack rewrite is required.
+- `bun run pack:local --destination <directory>` builds and packs a temporary
+  copy with compiled `./dist/*` exports. The source manifest is never rewritten.
+  Use this command for local SDK tarballs so consumers receive built exports.
 - The published subpaths and the JavaScript build entries live together in
   `scripts/publish-entries.mjs`, and `tests/unit/plugin-sdk-publish-surface.test.ts`
   fails if a published subpath is not built: declarations are emitted for every
@@ -306,3 +403,10 @@ Portable plugins can declare `libraryCategory` in their V2 manifest to group the
 Declare the required feature in the portable profile. `or3-portable-keypad-v1` enables `ui.keypad(options)` with keyboard and touch input. `or3-portable-audio-recorder-v1` enables `ui.audioRecorder()` for a user-initiated microphone capture into workspace Files. Request `media.microphone.record` for the recorder and `recordings.metadata.read` for a tool marked `recordingMetadata: true`. Set `requiresChatOptIn: true` on tools that need an explicit per-chat selection. See [the authoring guide](../../public/_documentation/plugins/add-features.md#keypads-and-microphone-recording).
 
 Require `or3-isolated-pane-v1` to ship a package-owned interface. Use `ui.pane({ id, tree, stylesheet })`, handle `runtime.pane` in the isolated worker, and use semantic theme tokens. The host validates the tree and patches it in a script-disabled frame. Audio capture, playback and metadata each have a separate reviewed permission. See [the working example and media contract](../../public/_documentation/plugins/add-features.md#package-owned-isolated-panes).
+
+## License
+
+The SDK, its CLI and its starter templates are [MIT licensed](LICENSE). That
+license doesn't limit which license you choose for your plugin, free or paid.
+`or3-plugin build` bundles SDK code into portable plugins, so include the SDK's
+`LICENSE` text in your `THIRD_PARTY_NOTICES`. The OR3 Chat app itself is GPL-3.0.

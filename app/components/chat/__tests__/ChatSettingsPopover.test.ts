@@ -243,10 +243,24 @@ describe('ChatSettingsPopover options layout', () => {
         );
     });
 
+    it('labels the selected favorite by exact ID rather than an earlier alias', () => {
+        const { catalog, favoriteModels } = useModelStore();
+        catalog.value = [{ id: 'other/alias', canonical_slug: 'route/model', name: 'Alias' }];
+        favoriteModels.value = [{ id: 'route/model', name: 'Exact model' }];
+        const wrapper = mountPopover({ containerWidth: 360, model: 'route/model:nitro:thinking' });
+        try {
+            expect(wrapper.get('[aria-label="Current model"]').text()).toContain('Exact model');
+        } finally {
+            wrapper.unmount();
+            catalog.value = [];
+            favoriteModels.value = [];
+        }
+    });
+
     it('opens the Models page from the current-model row and returns after a choice', async () => {
         const wrapper = mountPopover({ containerWidth: 360 });
         const trigger = wrapper.find('[aria-label="Current model"]');
-        expect(trigger.text()).toContain('Current model for this chat');
+        expect(trigger.text()).toContain('Also sets the default model');
 
         await trigger.trigger('click');
         expect(wrapper.find('.chat-settings-title').text()).toBe('Models');

@@ -80,6 +80,8 @@ beforeEach(async () => {
     // Direct and routed admission each have separate fixtures in this suite.
     await useAiSettings().set({ defaultToolsEnabled: true, experimentalToolRouting: false });
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+            if (_url === '/api/openrouter/media' && JSON.parse(init?.body as string).catalog === true)
+                return Response.json({ models: [] });
             if (_url === '/api/openrouter/models') return scriptedCloudCatalog();
             if (_url === '/api/openai/models') return Response.json([]);
             if (_url === '/api/openrouter/title') return Response.json({ title: 'Scripted Conversation Title' });
@@ -102,6 +104,60 @@ afterEach(async () => {
     useToolRegistry().unregisterTool('fixture_sibling');
 });
 function chat(threadId?: string) { scope = effectScope(); return scope.run(() => useChat([], threadId))!; }
+
+it.each(['paint_picture', 'render_clip'])('keeps %s out of the short-lived background client claim', async name => {
+    const { registerFixtures } = await import('~~/shared/or-media/__tests__/fixtures');
+    const unregister = registerFixtures();
+    vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
+    external.background = true;
+    const thread = await createThreadInDb(getDb(), { title: 'Media' });
+    const tool = useToolRegistry().registerTool({ type: 'function', function: { name, description: 'Generate media',
+        parameters: { type: 'object', properties: {} } } }, () => 'unused', { runtime: 'client', enabled: true });
+    try {
+        const result = await chat(thread.id).sendMessage('Use media', { model: 'fixture/model' });
+        // The catalog warms in the background. A quick reply can finish first.
+        await vi.waitFor(() => {
+            const catalogs = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/openrouter/media');
+            expect(catalogs.map(([, init]) => JSON.parse(init?.body as string))).toEqual([
+                { workspaceId: workspace, kind: name === 'paint_picture' ? 'image' : 'video', catalog: true, args: {}, refs: {} },
+            ]);
+        }, { timeout: 5000 });
+        expect(external.bodies[0]?.tools).toMatchObject([{ function: { name } }]);
+        expect(external.bodies[0]?._background).toBeFalsy();
+        expect(result.status, JSON.stringify(result)).toBe('complete');
+    } finally { unregister(); tool.dispose(); }
+});
+
+it.each([false, true])('sends private media defaults only on capable workers (routing=%s)', async routed => {
+    const { images, registerFixtures } = await import('~~/shared/or-media/__tests__/fixtures');
+    const unregister = registerFixtures();
+    const files = vi.spyOn(await import('~/utils/chat/workspace-access'), 'workspaceFilesAvailable').mockReturnValue(true);
+    await useAiSettings().set({ experimentalToolRouting: routed });
+    vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
+    external.background = true;
+    const thread = await createThreadInDb(getDb(), { title: 'Durable media' });
+    const tool = useToolRegistry().registerTool({ type: 'function', function: images.tool },
+        () => 'unused', { runtime: 'client', enabled: true });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/openrouter/models') return scriptedCloudCatalog();
+        if (url === '/api/openai/models') return Response.json([]);
+        if (url === '/api/openrouter/title') return Response.json({ title: 'Durable media' });
+        if (url === '/api/openrouter/media' && JSON.parse(init?.body as string).catalog === true)
+            return Response.json({ models: [] });
+        if (url === '/api/jobs/client-tool/capability') return Response.json({ available: true, durableMediaVersion: 1 });
+        external.bodies.push(JSON.parse(init?.body as string));
+        return Response.json({ code: 'context_full', error: 'Scripted refusal before job', retryable: false }, { status: 400 });
+    }));
+    try {
+        const result = await chat(thread.id).sendMessage('Make an image', { model: 'fixture/model' });
+        const body = external.bodies.find(row => row._background);
+        expect(body, JSON.stringify(result)).toMatchObject({ _background: true,
+            _mediaDefaults: { prior: [] }, tools: [{ function: images.tool }] });
+        // Each signed binding carries its own fallback, only send explicit user choices.
+        expect(body?._mediaDefaults).not.toHaveProperty('image');
+        expect(JSON.stringify(body?.messages)).not.toContain('_mediaDefaults');
+    } finally { unregister(); tool.dispose(); files.mockRestore(); }
+});
 
 describe('canonical history presentation at the controller boundary', () => {
     it('keeps unchanged rows idle while applying canonical edits, metadata, ordering and removal', async () => {
@@ -230,6 +286,7 @@ describe('native context admission at the actual durable boundary', () => {
                 }
                 return fallback(url, init);
             });
+            let routedAtPersistence = false;
             const paste = scenario === 'paste only';
             const project = scenario === 'project brief';
             let threadId: string | undefined;
@@ -246,8 +303,10 @@ describe('native context admission at the actual durable boundary', () => {
                 : 'Read the record for private-customer-id.';
             expect(await chat(threadId).sendMessage(paste ? '' : request, {
                 model: 'fixture/model', maxCompletionTokens: 100,
+                onUserPersisted: async () => { routedAtPersistence = decisions.length === 1; },
                 ...(paste ? { extraTextParts: ['private-customer-id ' + 'pasted data '.repeat(700)] } : {}),
             })).toMatchObject({ status: 'complete' });
+            expect(routedAtPersistence).toBe(!paste);
             expect(publicDecisions).toEqual([]);
             expect(decisions).toEqual(paste ? [] : [expect.objectContaining({ key: 'fixture-device-key', body: expect.objectContaining({
                 state: expect.objectContaining({ request: request.replace('private-customer-id', '[redacted]') }),
@@ -679,6 +738,27 @@ describe('native context admission at the actual durable boundary', () => {
 
     // Diagnostics must not block valid provider input, and a prepared receipt
     // must distinguish a held dispatch, successful acceptance and network failure.
+    it('dispatches project round 33 and keeps the newest 32 receipts', async () => {
+        const db = getDb();
+        await db.projects.put({ id: 'project', name: 'Project', data: [], clock: 1, created_at: 1, updated_at: 1, deleted: false });
+        const thread = await createThreadInDb(db, { title: 'Project rounds', project_id: 'project' });
+        db.messages.hook('creating', (_, row) => {
+            if (row.role !== 'assistant') return;
+            row.data = { ...(typeof row.data === 'object' ? row.data : {}), project_context_iterations: Array.from({ length: 32 }, (_, index) => ({
+                request_id: String(index), project_id: 'project', request_state: 'accepted', instructions: false,
+                brief: false, memory_count: 0, source_changes: [], chat_changes: [],
+            })) };
+        });
+        expect(await chat(thread.id).sendMessage('Round 33', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+        const rows = await db.messages.where('thread_id').equals(thread.id).toArray();
+        const data = rows.find(row => row.role === 'assistant')?.data as Record<string, unknown>;
+        expect(data.project_context_iteration_count).toBe(33);
+        const history = data.project_context_iterations as Array<{ request_id: string; request_state: string }>;
+        expect(history).toHaveLength(32);
+        expect(history[0]?.request_id).toBe('1');
+        expect(history.at(-1)?.request_state).toBe('accepted');
+    });
+
     it('bounds large saved memory in provider input and its diagnostic preview budget', async () => {
         const db = getDb();
         await db.projects.put({ id: 'project', name: 'Project', data: [], clock: 1, created_at: 1, updated_at: 1, deleted: false });
@@ -1147,7 +1227,7 @@ describe('native context admission at the actual durable boundary', () => {
             selection.selectedModel.value = 'fixture/explicit';
             selection.modelVariant.value = 'nitro';
             await vi.waitFor(async () => expect((await db.kv.where('name').equals('chat-model:' + thread.id).first())?.value)
-                .toBe(JSON.stringify({ model: 'fixture/explicit', variant: 'nitro' })));
+                .toBe(JSON.stringify({ model: 'fixture/explicit', variant: 'nitro', thinking: true })));
             await moveChatToProject(captureProjectOperation(), thread.id, 'first-project');
             await new Promise(resolve => setTimeout(resolve, 20));
             expect(wrapper.text()).toBe('fixture/explicit');
@@ -1828,6 +1908,25 @@ describe('native context admission at the actual durable boundary', () => {
         expect(await getDb().threads.count()).toBe(0); expect(await getDb().messages.count()).toBe(0);
         expect(external.bodies).toEqual([]);
     });
+    it('cancels an ordinary first send during thread preparation without leaving a conversation', async () => {
+        const owner = chat();
+        const entered = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        useHooks().addAction('db.threads.create:action:before', async () => {
+            entered.resolve();
+            await gate.promise;
+        });
+        const sending = owner.sendMessage('Cancel during thread creation', { model: 'fixture/model' });
+        await entered.promise;
+        const aborting = owner.abort();
+        gate.resolve();
+        await aborting;
+        expect(await sending).toMatchObject({ status: 'aborted' });
+        expect(await getDb().threads.count()).toBe(0);
+        expect(await getDb().messages.count()).toBe(0);
+        expect(external.bodies).toEqual([]);
+    });
+
     it('reports cancellation during model readiness as aborted and leaves the full draft uncommitted', async () => {
         let release!: () => void; let entered!: () => void;
         external.catalogGate = new Promise<void>((resolve) => { release = resolve; });
@@ -2067,6 +2166,25 @@ describe('native context admission at the actual durable boundary', () => {
         expect(await getDb().threads.count()).toBe(0); expect(await getDb().messages.count()).toBe(0);
         expect(external.bodies).toEqual([]); expect(handler).not.toHaveBeenCalled();
     });
+    it('prepares every stored turn even before the pane has supplied full history', async () => {
+        const db = getDb();
+        const thread = await createThreadInDb(db, { title: 'Opening long chat' });
+        const rows = Array.from({ length: 100 }, (_, index) => ({
+            id: crypto.randomUUID(), thread_id: thread.id, index, role: index % 2 ? 'assistant' : 'user',
+            created_at: 1, updated_at: 1, clock: 1, deleted: false, pending: false,
+            data: { content: 'Stored turn ' + index },
+        }));
+        await db.messages.bulkPut(rows);
+        scope = effectScope();
+        const owner = scope.run(() => useChat([], thread.id, undefined, { historyAlreadyLoaded: true }))!;
+        expect(owner.rawMessages.value).toEqual([]);
+        expect(await owner.sendMessage('Keep all turns', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+        const sent = external.bodies[0]?.messages as Array<{ content: Array<{ text?: string }> | string }>;
+        const texts = sent.flatMap(message => typeof message.content === 'string' ? [message.content]
+            : message.content.map(part => part.text));
+        expect(texts.filter(text => text?.startsWith('Stored turn '))).toEqual(rows.map(row => row.data.content));
+    });
+
     it.each([600_000, 3_800_000])('sends every byte of a %i-byte canonical history without a 128k ceiling', async (bytes) => {
         const db = getDb(); const thread = await createThreadInDb(db, { title: 'Large canonical fixture' });
         const chunk = 'x'.repeat(100_000); const total = Math.ceil(bytes / chunk.length);

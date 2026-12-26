@@ -155,20 +155,23 @@ test.describe('local document recovery faults', () => {
 
     test('a destroyed editor cancels an image intake held before file hashing completes', async ({ page }, info) => {
         await expect(page.getByRole('textbox', { name: 'Document body' })).toHaveAttribute('contenteditable', 'true');
-        await page.evaluate(() => {
+        await page.evaluate(image => {
             const original = crypto.subtle.digest.bind(crypto.subtle);
             let release!: () => void;
             const gate = new Promise<void>(resolve => { release = resolve; });
             const probe = { entered: 0, completed: false, release };
             crypto.subtle.digest = async (...args: Parameters<typeof original>) => {
-                if (probe.entered === 0) {
+                // Background workspace operations can hash other payloads before the image.
+                const input = args[1];
+                if (probe.entered === 0 && input instanceof ArrayBuffer && input.byteLength === image.length
+                    && new Uint8Array(input).every((byte, index) => byte === image[index])) {
                     probe.entered++; await gate;
                     const result = await original(...args); probe.completed = true; return result;
                 }
                 return original(...args);
             };
             (window as unknown as { imageIntakeProbe: typeof probe }).imageIntakeProbe = probe;
-        });
+        }, Array.from(intakePng.buffer));
         await page.locator('input[type="file"][accept="image/*"]').setInputFiles(intakePng);
         await expect.poll(() => page.evaluate(() => (window as unknown as { imageIntakeProbe: { entered: number } }).imageIntakeProbe.entered)).toBe(1);
         await page.evaluate(() => {
@@ -414,6 +417,7 @@ test.describe('local document recovery faults', () => {
             }), requestId);
         }, { sessionsURL, id });
         const review = page.locator('.review-bar');
+        await expect(page.locator('.document-ai-status-pill')).toContainText('Read-only until you accept or reject');
         const expectInlineDecisions = async (title: string) => {
             const hunk = body.locator('.document-ai-hunk.is-active');
             await expect(hunk.locator('.document-ai-hunk-title')).toHaveText(title);
@@ -432,6 +436,15 @@ test.describe('local document recovery faults', () => {
         await expectInlineDecisions('Reviewing second');
         await review.getByRole('button', { name: 'Previous', exact: true }).click();
         await expectInlineDecisions('Reviewing first');
+        await expect(review.getByText(/discards unaccepted suggestions/)).toBeVisible();
+        const unload = page.waitForEvent('dialog');
+        const reloading = page.reload();
+        const warning = await unload;
+        await warning.accept();
+        expect(warning.type()).toBe('beforeunload');
+        await reloading;
+        await expect(body.locator('h2')).toHaveText(['First change', 'Second change']);
+        await expect(review).toHaveCount(0);
     });
 
     for (const control of ['inline', 'dock', 'all'] as const) test(`AI review ${control} acceptance saves a recoverable checkpoint and keeps rich formatting`, async ({ page }, info) => {
@@ -707,6 +720,8 @@ test.describe('local document recovery faults', () => {
             await page.getByRole('button', { name: 'Send to document AI', exact: true }).click();
             await expect(status).toBeVisible();
             await expect(stop).toBeVisible();
+            await expect(status).toContainText('Read-only until');
+            await expect(body.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
             await expect(body).toHaveCSS('animation-name', /^document-ai-content-pulse/);
             await expect.poll(() => body.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(0.98);
             const assertLayout = async () => {
@@ -961,7 +976,7 @@ test.describe('local document recovery faults', () => {
             await expect(other.getByTestId('persisted-document-body')).toHaveText('First tab committed content');
             await expect(otherBody).toContainText('Second tab unsaved content');
             await other.getByRole('button', { name: 'Retry document save', exact: true }).click();
-            await expect(other.getByText('Your changes have not been saved locally.', { exact: true })).toBeVisible();
+            await expect(other.getByText(/another tab or pane.*original keeps the latest saved version/)).toBeVisible();
             await expect(page.getByTestId('persisted-document-body')).toHaveText('First tab committed content');
             await other.getByRole('button', { name: 'Save local copy and reload', exact: true }).click();
             await expect(otherBody).toContainText('First tab committed content');
@@ -1145,19 +1160,7 @@ test('document quick action edits persist after leaving the fields and reloading
 });
 
 test('document AI settings share the model picker and keep the phone sheet stable', async ({ page }, info) => {
-    await page.addInitScript(() => {
-        const model = (id: string, name: string, supported_parameters: string[]) => ({
-            id, canonical_slug: id, name, description: name, context_length: 32000, created: 1,
-            default_parameters: null, per_request_limits: {}, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
-            links: {}, supported_parameters, top_provider: { context_length: 32000, max_completion_tokens: 8192, is_moderated: false },
-            architecture: { modality: 'text->text', input_modalities: ['text'], output_modalities: ['text'] },
-            pricing: { prompt: '0', completion: '0' },
-        });
-        localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ fetchedAt: Date.now(), data: [
-            model('fixture/document-tools', 'Document Tools Fixture', ['tools']),
-            model('fixture/no-tools', 'No Tools Fixture', []),
-        ] }));
-    });
+    const storeURL = page.waitForResponse(response => /\/useModelStore\.ts(?:\?|$)/.test(response.url())).then(response => response.url());
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/__or3-document-journey-test');
     await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
@@ -1170,6 +1173,23 @@ test('document AI settings share the model picker and keep the phone sheet stabl
     await settings.getByRole('button', { name: 'Document AI model', exact: true }).click();
     const modelSearch = settings.getByRole('textbox', { name: 'Search models', exact: true });
     await expect(modelSearch).toBeVisible();
+    // Seed the picker in memory. Legacy localStorage catalogs are ignored.
+    const seedPicker = async () => page.evaluate(async url => {
+        const { useModelStore } = await import(url);
+        const model = (id: string, name: string, supported_parameters: string[]) => ({
+            id, canonical_slug: id, name, description: name, context_length: 32000, created: 1,
+            default_parameters: null, per_request_limits: {}, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
+            links: {}, supported_parameters, top_provider: { context_length: 32000, max_completion_tokens: 8192, is_moderated: false },
+            architecture: { modality: 'text->text', input_modalities: ['text'], output_modalities: ['text'] },
+            pricing: { prompt: '0', completion: '0' },
+        });
+        useModelStore().catalog.value = [
+            model('fixture/document-tools', 'Document Tools Fixture', ['tools']),
+            model('fixture/no-tools', 'No Tools Fixture', []),
+        ];
+    }, await storeURL);
+    await seedPicker();
+    await expect(settings.getByText(/Your choice applies to this chat/)).toHaveCount(0);
     await expect(modelSearch).not.toBeFocused();
     await expect(settings.getByRole('button', { name: /No Tools Fixture/ })).toHaveCount(0);
     await modelSearch.fill('Document Tools');
@@ -1189,6 +1209,7 @@ test('document AI settings share the model picker and keep the phone sheet stabl
     await page.reload();
     await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
+    await seedPicker();
     await trigger.click();
     await expect(settings.getByRole('button', { name: 'Document AI model', exact: true })).toContainText('Document Tools Fixture');
     await page.screenshot({ path: info.outputPath('document-settings-desktop.png'), animations: 'disabled' });
@@ -1489,6 +1510,12 @@ test('opening the docked inspector preserves desktop editor typography and spaci
         const composer = getComputedStyle(element.querySelector('.ai-composer-dock')!);
         return { title: title.fontSize, canvas: canvas.paddingTop, byline: byline.marginBottom, composer: composer.bottom };
     });
+    const bottomGap = await pane.evaluate(element => {
+        const dock = element.querySelector('.ai-composer-dock')!;
+        return element.getBoundingClientRect().bottom - dock.getBoundingClientRect().bottom
+            - parseFloat(getComputedStyle(dock).bottom);
+    });
+    expect(Math.abs(bottomGap)).toBeLessThan(2);
     const before = await desktopStyles();
     await toggle.click();
     await expect(editorRoot.getByLabel('Document inspector')).toBeVisible();
@@ -1498,6 +1525,74 @@ test('opening the docked inspector preserves desktop editor typography and spaci
 
 test.describe('touch document controls', () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+    test('table rail scrolls from buttons in both directions without editing cells', async ({ page, browserName }) => {
+        test.skip(browserName !== 'chromium', 'Native touch drags use the Chromium input protocol.');
+        await page.goto('/__or3-document-journey-test');
+        const body = page.getByRole('textbox', { name: 'Document body' });
+        await body.fill('');
+        await body.evaluate(element => {
+            const { editor } = element as HTMLElement & { editor: Editor };
+            editor.commands.setContent('<table><tr><th>The room was empty but the lamp was still lit.</th><th>Next</th><th>LongUnbrokenHeaderText</th></tr><tr><td>LongUnbrokenBodyText</td><td>B</td><td>C</td></tr></table>');
+        });
+        await body.locator('th').first().tap();
+        const rail = page.getByRole('toolbar', { name: 'Table controls' });
+        await expect(rail).toHaveCSS('overflow-x', 'auto');
+        const cells = body.locator('th, td');
+        await expect(cells).toHaveCount(6);
+        expect(await cells.evaluateAll(items => items.every(cell => cell.scrollWidth <= cell.clientWidth + 1))).toBe(true);
+
+        const input = await page.context().newCDPSession(page);
+        async function swipe(direction: -1 | 1) {
+            const start = await rail.evaluate((bar, direction) => {
+                const bounds = bar.getBoundingClientRect();
+                const button = [...bar.querySelectorAll('button')].map(b => b.getBoundingClientRect())
+                    .find(rect => {
+                        const center = rect.left + rect.width / 2;
+                        const inset = direction < 0 ? bounds.right - center : center - bounds.left;
+                        return inset > 20 && inset < 160;
+                    });
+                if (!button) throw Error('No visible button to swipe from');
+                return { x: button.x + button.width / 2, y: button.y + button.height / 2 };
+            }, direction);
+            for (let i = 0; i <= 10; i++) {
+                await input.send('Input.dispatchTouchEvent', {
+                    type: i ? 'touchMove' : 'touchStart',
+                    touchPoints: [{ x: start.x + direction * i * 15, y: start.y }],
+                });
+            }
+            const offset = await rail.evaluate(el => el.scrollLeft);
+            await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            return offset;
+        }
+        expect(await swipe(-1)).toBeGreaterThan(50);
+        const before = await rail.evaluate(el => el.scrollLeft);
+        expect(await swipe(1)).toBeLessThan(before - 30);
+        await expect(cells).toHaveCount(6);
+        await rail.getByRole('button', { name: 'Row below' }).tap();
+        await expect(body.locator('tr')).toHaveCount(3);
+    });
+
+    test('find controls fit phone and narrow desktop panes without truncation', async ({ page }) => {
+        await page.goto('/__or3-document-journey-test');
+        await page.getByRole('button', { name: 'More editor tools' }).click();
+        await page.getByRole('menuitem', { name: 'Find in document' }).click();
+        const search = page.locator('.find-bar');
+        await expect(search).toBeVisible();
+        for (const width of [390, 320, 720, 1200]) {
+            if (width === 320) await page.setViewportSize({ width: 1280, height: 844 });
+            await page.locator('.document-editor-root').evaluate((el, width) => {
+                el.style.width = width + 'px';
+            }, width);
+            await expect.poll(() => search.evaluate(bar => {
+                const bounds = bar.getBoundingClientRect();
+                return [...bar.querySelectorAll('input, button, button span, .find-status')].every(el => {
+                    const rect = el.getBoundingClientRect();
+                    return rect.left >= bounds.left && rect.right <= bounds.right && el.scrollWidth <= el.clientWidth + 1;
+                }) && bar.scrollWidth <= bar.clientWidth;
+            })).toBe(true);
+        }
+    });
 
     test('keeps the caret visible after consecutive phone pane shrinks', async ({ page }) => {
         await page.goto('/__or3-document-journey-test');

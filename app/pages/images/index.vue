@@ -4,7 +4,7 @@ const hoistedImageMultipleIcon = useIcon('image.multiple');
 const hoistedUiWarningIcon = useIcon('ui.warning');
 const hoistedDashboardImagesIcon = useIcon('dashboard.images');
 
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import type { ButtonProps } from '@nuxt/ui';
 import type { FileMeta } from '../../db/schema';
 import { updateFileName } from '../../db/files-select';
@@ -27,7 +27,7 @@ import { useToast, useIcon } from '#imports';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { captureWorkspaceOwner, useImageFileActions } from './image-file-actions';
 import { useImageGallery } from './useImageGallery';
-import type { ImageLibraryView } from './image-library';
+import { imageRestoreFailure, type ImageLibraryView } from './image-library';
 
 const gallery = useImageGallery({
     onWorkspaceChange: () => {
@@ -72,6 +72,23 @@ const toast = useToast();
 const { download: handleDownload, copy: handleCopy } = useImageFileActions();
 const uploadInput = ref<HTMLInputElement | null>(null);
 const uploading = ref(false);
+// A quick page load keeps "Load more" instead of flashing "Loading…" for a frame.
+const LOAD_MORE_BUSY_LABEL_DELAY_MS = 180;
+const showLoadMoreBusyLabel = ref(false);
+let loadMoreBusyLabelTimer: ReturnType<typeof setTimeout> | undefined;
+watch(loading, (busy) => {
+    clearTimeout(loadMoreBusyLabelTimer);
+    loadMoreBusyLabelTimer = undefined;
+    if (!busy) {
+        showLoadMoreBusyLabel.value = false;
+        return;
+    }
+    loadMoreBusyLabelTimer = setTimeout(() => {
+        loadMoreBusyLabelTimer = undefined;
+        showLoadMoreBusyLabel.value = true;
+    }, LOAD_MORE_BUSY_LABEL_DELAY_MS);
+}, { immediate: true });
+onUnmounted(() => clearTimeout(loadMoreBusyLabelTimer));
 let pendingUploadOwner: { assertCurrent(): void } | null = null;
 
 const selectedCount = computed(() => selectedHashes.value.size);
@@ -326,13 +343,13 @@ async function applyImageMutation(mode: keyof typeof imageMutations, attempted: 
         return { changed: changed.length > 0, partial };
     } catch (error) {
         if (restoring) {
-            reportError(error, { code: 'ERR_DB_WRITE_FAILED', message: 'Failed to restore images.', tags: { domain: 'images', action: 'restore' } });
+            reportError(error, { silent: true, code: 'ERR_DB_WRITE_FAILED', message: 'Failed to restore images.', tags: { domain: 'images', action: 'restore' } });
         } else {
             reportError(fileDeleteError(mode === 'hard-delete' ? 'Failed to permanently delete images' : 'Failed to delete images', error));
         }
         toast.add({
             title: operation.failedTitle,
-            description: restoring ? 'We could not restore the selected images.' : 'We could not remove the selected images.',
+            description: restoring ? imageRestoreFailure(error) : 'We could not remove the selected images.',
             color: 'error',
         });
         return { changed: false, partial: true };
@@ -609,6 +626,7 @@ const searchInputProps = computed(() => ({
                 </div>
                 <GalleryGrid
                     :items="items"
+                    :loading="loading && !pageError"
                     :selection-mode="selectionMode"
                     :selected-hashes="selectedHashes"
                     :is-deleting="isMutating"
@@ -646,7 +664,7 @@ const searchInputProps = computed(() => ({
                         :disabled="loading || isMutating"
                         @click="loadMore"
                     >
-                        <span>{{ loading ? 'Loading…' : 'Load more' }}</span>
+                        <span>{{ showLoadMoreBusyLabel ? 'Loading…' : 'Load more' }}</span>
                     </UButton>
                 </div>
             </main>

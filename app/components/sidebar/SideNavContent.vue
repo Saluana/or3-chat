@@ -26,6 +26,10 @@
                 id="nav-scroll-area"
                 class="flex-1 min-h-0 flex flex-col overflow-hidden"
             >
+                <div v-if="readError" role="status" class="px-3 py-2 text-sm">
+                    {{ readError }}
+                    <UButton variant="ghost" size="sm" @click="retryReads?.()">Try again</UButton>
+                </div>
                 <!-- Dynamic page renderer -->
                 <Suspense>
                     <template #default>
@@ -122,7 +126,7 @@ const pageEvents = [
 </script>
 
 <script setup lang="ts">
-import { ref, computed, inject, watch, type Component, type ComputedRef } from 'vue';
+import { ref, computed, inject, onBeforeUnmount, onMounted, watch, type Component, type ComputedRef } from 'vue';
 import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
@@ -148,6 +152,9 @@ type SidebarProject = Omit<Project, 'data'> & { data: ProjectEntry[] };
 const props = defineProps<{
     activeThread?: string;
     items: Thread[];
+    readError?: string;
+    retryReads?: () => void;
+    observeSearchRows?: (kind: 'threads' | 'documents') => void;
     projects: Project[];
     expandedProjects: string[];
     docs: Post[];
@@ -194,6 +201,40 @@ watch(sidebarVisible, (visible) => {
     if (visible) pageActivated.value = true;
 }, { immediate: true });
 
+// On mobile, pre-mount the off-canvas sidebar body during post-boot idle time
+// so the first drawer open slides cleanly at 60fps instead of mounting the full
+// navigation tree on frame 0 of the transform animation.
+if (import.meta.client) {
+    let warmTimer: ReturnType<typeof setTimeout> | undefined;
+    let idleHandle: number | undefined;
+    const cancelWarm = () => {
+        if (warmTimer !== undefined) {
+            clearTimeout(warmTimer);
+            warmTimer = undefined;
+        }
+        if (idleHandle !== undefined && typeof cancelIdleCallback === 'function') {
+            cancelIdleCallback(idleHandle);
+            idleHandle = undefined;
+        }
+    };
+    onMounted(() => {
+        if (pageActivated.value) return;
+        warmTimer = setTimeout(() => {
+            warmTimer = undefined;
+            if (pageActivated.value) return;
+            if (typeof requestIdleCallback === 'function') {
+                idleHandle = requestIdleCallback(() => {
+                    idleHandle = undefined;
+                    pageActivated.value = true;
+                }, { timeout: 1500 });
+            } else {
+                pageActivated.value = true;
+            }
+        }, 2500);
+    });
+    onBeforeUnmount(cancelWarm);
+}
+
 const projectsRef = computed(() => props.projects);
 const threadsRef = computed(() => props.displayThreads);
 const documentsRef = computed(() => props.docs);
@@ -235,8 +276,14 @@ const environment: SidebarEnvironment = {
             }
         ).__or3PanePluginApi || null,
     getProjects: () => projectsRef,
-    getThreads: () => threadsRef,
-    getDocuments: () => documentsRef,
+    getThreads: () => {
+        props.observeSearchRows?.('threads');
+        return threadsRef;
+    },
+    getDocuments: () => {
+        props.observeSearchRows?.('documents');
+        return documentsRef;
+    },
     getSections: () => sectionsRef,
     getSidebarQuery: () => sidebarQueryRef,
     setSidebarQuery: (value: string) => emit('update:sidebar-query', value),
@@ -297,6 +344,7 @@ const activePageProps = computed(() => {
             expandedProjects: props.expandedProjects,
             activeSections: props.activeSections,
             displayProjects: props.displayProjects,
+            sidebarReadFailed: !!props.readError,
             sidebarQuery: props.sidebarQuery,
             activeDocumentIds: props.activeDocumentIds,
             activeThreadIds: props.activeThreadIds,

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, test } from 'vitest';
 import { build } from 'vite';
 import { compactClientChunksPlugin } from '../../plugins/vite-compact-client-chunks';
-import { inspectProductionBuild } from '../performance/production-build.perf';
+import { comparePrecache, inspectProductionBuild } from '../performance/production-build.perf';
 
 const roots: string[] = [];
 
@@ -110,6 +110,39 @@ describe('production build performance inspection', () => {
             missingGzip: [],
             missingBrotli: [],
         });
+    });
+
+    test('reports revision and filename churn with Brotli and raw fallbacks', () => {
+        const previous = fixture();
+        const current = fixture();
+        for (const root of [previous, current]) {
+            const version = root === previous ? 'old' : 'new';
+            writeFileSync(resolve(root, 'public/sw.js'),
+                `self.precacheAndRoute([{url:"200.html",revision:"${version}"},{url:"_nuxt/${version}.mjs",revision:null},{url:"a.css",revision:"same"}],{});`);
+        }
+        writeFileSync(resolve(current, 'public/200.html'), 'shell');
+        writeFileSync(resolve(current, 'public/200.html.br'), 'br');
+        writeFileSync(resolve(current, 'public/_nuxt/new.mjs'), 'worker');
+        writeFileSync(resolve(current, 'public/a.css'), 'body {}');
+        expect(comparePrecache(previous, current)).toEqual({
+            previousFiles: 3, currentFiles: 3, changedFiles: 2, removedFiles: 2,
+            changedRawBytes: 11, changedEncodedBytes: 8,
+        });
+        expect(comparePrecache(current, current).changedFiles).toBe(0);
+        const stats = inspectProductionBuild(current);
+        expect(stats.modules.rawBytes).toBe(6);
+        expect(stats.allCss.files).toBe(1);
+        expect(stats.css.files).toBe(0);
+    });
+
+    test('reads minified Workbox 8 calls and rejects dynamic manifest entries', () => {
+        const root = fixture();
+        const worker = resolve(root, 'public/sw.js');
+        writeFileSync(resolve(root, 'public/200.html'), 'shell');
+        writeFileSync(worker, 'i([{url:`200.html`,revision:`abc`}],{parallel:{enabled:!0,concurrency:8}});');
+        expect(inspectProductionBuild(root).precache).toMatchObject({ files: 1, rawBytes: 5, missing: [] });
+        writeFileSync(worker, 'i([{url:buildUrl(),revision:null}],{});');
+        expect(() => inspectProductionBuild(root)).toThrow('Expected literal precache URL');
     });
 
     test('rejects a missing production output', () => {

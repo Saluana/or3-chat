@@ -6,5 +6,4 @@ dist/
 .or3-pack-validate/
 *.or3pkg
 *.zip
-bun.lock
 package-lock.json

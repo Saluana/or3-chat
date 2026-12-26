@@ -8,7 +8,7 @@
         <UAlert v-else-if="state && !state.available" color="error" title="Pause policy unreadable"
             description="New uploads, background jobs, registrations and purchases are refused until it is replaced. Saving any pause rewrites it." />
         <p role="status" aria-live="polite" class="sr-only">{{ announcement }}</p>
-        <ul v-if="state" class="divide-y divide-[var(--md-outline-variant)]">
+        <ul v-if="state || !loadError" :class="{ invisible: !state }" :aria-busy="!state || saving" :inert="!state || saving || !!loadError" class="divide-y divide-[var(--md-outline-variant)]">
             <li v-for="kind in kinds" :key="kind.kind" class="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
                 <div class="min-w-0">
                     <div class="font-medium">{{ kind.label }}</div>
@@ -81,10 +81,11 @@ const expiresAt = computed(() => indefinite.value || resuming.value ? null : new
 const valid = computed(() => reason.value.trim().length > 0 && reason.value.trim().length <= 500 && (expiresAt.value === null || expiresAt.value > Date.now()));
 
 async function load() {
-    try { state.value = await $fetch<PauseState>('/api/admin/system/pauses', { credentials: 'include' }); loadError.value = ''; }
+    try { state.value = await $fetch<PauseState, '/api/admin/system/pauses'>('/api/admin/system/pauses', { credentials: 'include' }); loadError.value = ''; }
     catch (error) { loadError.value = getMessage(error) || 'Try again.'; }
 }
 function open(kind: Kind) {
+    if (!state.value || saving.value || loadError.value) return;
     selected.value = kind;
     indefinite.value = true;
     const hour = new Date(Date.now() + 3_600_000);
@@ -99,7 +100,7 @@ async function save() {
     saveError.value = '';
     operationId ??= newOperationId();
     try {
-        await $fetch('/api/admin/system/pauses', {
+        await $fetch<void, '/api/admin/system/pauses'>('/api/admin/system/pauses', {
             method: 'POST', credentials: 'include', headers: { 'x-or3-admin-intent': 'admin' },
             body: { operationId, kind: selected.value, active: !resuming.value, expiresAt: expiresAt.value, reason: reason.value.trim(), expectedRevision: state.value.revision },
         });

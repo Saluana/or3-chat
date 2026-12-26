@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, reactive, watch, computed, ref, type Ref } from 'vue';
+import { onBeforeUnmount, reactive, watch, computed, ref, type ComponentPublicInstance, type Ref } from 'vue';
 import type { FileMeta } from '~/db/schema';
 import { getFileBlob } from '~/db/files';
+import { captureImageOwner, readImageOriginal } from '~/utils/files/image-originals';
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
 import { reportError } from '~/utils/errors';
@@ -151,6 +152,14 @@ function onImageLoad(event: Event) {
     state.loaded = true;
 }
 
+/** A cached image is complete as it mounts; show it without the fade-in. */
+function onImageElement(element: Element | ComponentPublicInstance | null) {
+    if (!(element instanceof HTMLImageElement) || state.loaded) return;
+    if (!element.complete || !element.naturalWidth) return;
+    state.naturalSize = [element.naturalWidth, element.naturalHeight];
+    state.loaded = true;
+}
+
 async function load() {
     const token = ++loadToken;
     const generation = getWorkspaceGeneration();
@@ -160,21 +169,31 @@ async function load() {
     if (currentHash.value && currentHash.value !== nextMeta?.hash) {
         cache.releaseOwner(currentHash.value);
     }
+    // Reopening (or a metadata update) for the image already on screen keeps
+    // it there instead of blanking to "Loading…" while the cache answers.
+    const keepShown = Boolean(nextMeta && state.url && currentHash.value === nextMeta.hash);
     if (nextMeta && currentHash.value !== nextMeta.hash) cache.retain(nextMeta.hash);
     currentHash.value = nextMeta?.hash ?? null;
-    state.url = undefined;
     state.failed = false;
-    state.loaded = false;
-    state.naturalSize = undefined;
+    if (!keepShown) {
+        state.url = undefined;
+        state.loaded = false;
+        state.naturalSize = undefined;
+    }
     if (!nextMeta) return;
     try {
         const url = await cache.ensure(nextMeta.hash, async () => {
-            const blob = await getFileBlob(nextMeta.hash);
+            const owner = captureImageOwner();
+            const blob = await readImageOriginal(nextMeta.hash, () => getFileBlob(nextMeta.hash), owner);
             if (!blob) throw new Error('blob missing');
             const url = URL.createObjectURL(blob);
-            return { url, bytes: blob.size };
+            return { url, bytes: blob.size, original: blob, current: owner.current };
         });
         if (isCurrent() && url && props.modelValue && props.meta?.hash === nextMeta.hash) {
+            if (state.url !== url) {
+                state.loaded = false;
+                state.naturalSize = undefined;
+            }
             state.url = url;
         }
     } catch (error) {
@@ -297,13 +316,15 @@ watch(
                 <div v-bind="imageContainerProps" @click.self="close">
                     <img
                         v-if="state.url"
+                        :ref="onImageElement"
                         :src="state.url"
                         :alt="meta?.name"
                         v-bind="imageProps"
                         :class="state.loaded ? 'opacity-100' : 'opacity-0'"
                         @load="onImageLoad"
                     />
-                    <div v-else v-bind="loadingTextProps">
+                    <!-- Quick loads never flash "Loading…"; a failure shows at once. -->
+                    <div v-else v-bind="loadingTextProps" :class="{ 'or3-loading-delay': !state.failed }">
                         {{ state.failed ? 'Preview unavailable' : 'Loading…' }}
                     </div>
                 </div>

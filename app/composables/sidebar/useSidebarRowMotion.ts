@@ -63,8 +63,19 @@ export function useSidebarRowMotion<Row extends { key: string }, Group extends s
         timer = setTimeout(reset, duration + 34);
     });
 
-    const visibleRows = computed(() => {
-        if (!retained.value.length) return rows.value;
+    // Keep targets still under the pointer during recency-only updates.
+    // Additions, removals, filters and disclosure changes always win.
+    const hovering = shallowRef(false);
+    const visibleRows = computed<Row[]>((previous) => {
+        if (!retained.value.length) {
+            const next = rows.value;
+            if (hovering.value && previous?.length === next.length) {
+                const byKey = new Map(next.map(row => [row.key, row]));
+                if (previous.every(row => byKey.has(row.key) && group(row) === group(byKey.get(row.key)!)))
+                    return previous.map(row => byKey.get(row.key)!);
+            }
+            return next;
+        }
         const result = rows.value.slice();
         for (const { row, nextKey } of retained.value) {
             const index = nextKey ? result.findIndex(candidate => candidate.key === nextKey) : -1;
@@ -73,5 +84,5 @@ export function useSidebarRowMotion<Row extends { key: string }, Group extends s
         return result;
     });
 
-    return { visibleRows, entering, leaving };
+    return { visibleRows, entering, leaving, hovering };
 }

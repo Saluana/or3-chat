@@ -9,7 +9,7 @@
  *
  * **Responsibilities**
  * - Accumulate text and reasoning deltas via `append(delta, { kind })`
- * - Batch DOM/reactive writes to ≤1 per animation frame using RAF
+ * - Batch subsequent reactive writes using RAF
  * - Provide `finalize()` with success/error/abort semantics (idempotent)
  * - Expose readonly reactive `StreamingState` for UI consumption
  * - Track version counter for lightweight change detection
@@ -23,12 +23,12 @@
  *
  * **State Lifecycle**
  * - Create: `createStreamAccumulator()` returns fresh accumulator with `isActive: true`
- * - Append: `append(delta, { kind })` buffers deltas and schedules RAF flush
+ * - Append: `append(delta, { kind })` buffers deltas and schedules a flush
  * - Finalize: `finalize({ error?, aborted? })` commits pending, sets `isActive: false`, `finalized: true`
  * - Reset: `reset()` clears state and prepares for new stream (reusable accumulator)
  *
  * **Performance**
- * - RAF batching reduces reactive updates from ~100/sec to ~60/sec (one per frame)
+ * - First reasoning and first answer flush in a microtask. Short replies then wait at least 48 ms between updates.
  * - Expected token rate: 10-100 tokens/sec from LLM (depends on model speed)
  * - Memory: typical message accumulates 1-10KB, warns at 100KB
  * - Version counter: increments on every flush (used by watchers)
@@ -48,23 +48,24 @@
  * **Migration Notes**
  * - Replaces `useTailStream` (deprecated)
  * - `UnifiedStreamingState` type alias is deprecated; use `StreamingState` instead
- */
-
-/**
- * Unified streaming accumulator (Task 1 – Unified Streaming Core)
- * Minimal rAF‑batched token buffer replacing legacy useTailStream + ad hoc refs.
  *
- * Responsibilities:
- *  - Collect incoming text / reasoning deltas via append()
- *  - Batch DOM/reactive writes to ≤1 per animation frame
- *  - Provide finalize() with success / error / abort semantics (idempotent)
- *  - Expose readonly reactive StreamingState for UI consumption
+ * **Public entry points**
+ * - The composables barrel re-exports this module.
+ * - New callers can create an accumulator directly with `createStreamAccumulator()`.
+ * - The existing `useStreamAccumulator()` factory returns a separate instance per call.
+ *
+ * **Reading pending output**
+ * - Reactive text reflects the last flush, which may lag the provider.
+ * - Use getText() and getReasoning() when a checkpoint needs the latest deltas.
+ * - Use hydrate() to replace the displayed prefix when reconnecting.
+ * - Call reset() before reusing a finalized accumulator for a new reply.
  */
 import { reactive } from 'vue';
 import { normalizeStreamingMessage } from '~/utils/chat/messages';
 
 const MEDIUM_STREAM_LENGTH = 20_000;
 const LARGE_STREAM_LENGTH = 60_000;
+const NORMAL_FLUSH_INTERVAL_MS = 48;
 const MEDIUM_FLUSH_INTERVAL_MS = 80;
 const LARGE_FLUSH_INTERVAL_MS = 125;
 
@@ -126,6 +127,7 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
     let pendingReasoning: string[] = [];
     let reasoningReplacement: string | null = null;
     let frame: number | null = null;
+    let frameLead = 8;
     let timeout: ReturnType<typeof setTimeout> | null = null;
     let pendingLength = 0;
     let lastFlush: number | null = null;
@@ -169,45 +171,59 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         state.version++;
     }
 
+    function flushInterval() {
+        const length = state.text.length + state.reasoningText.length + pendingLength;
+        if (length >= LARGE_STREAM_LENGTH) return LARGE_FLUSH_INTERVAL_MS;
+        if (length >= MEDIUM_STREAM_LENGTH) return MEDIUM_FLUSH_INTERVAL_MS;
+        return NORMAL_FLUSH_INTERVAL_MS;
+    }
+
     function schedule() {
         if (microtaskToken != null || _finalized) return;
         if (typeof (globalThis as GlobalWithRAF).requestAnimationFrame === 'function') {
-            const length = state.text.length + state.reasoningText.length + pendingLength;
-            const interval = length >= LARGE_STREAM_LENGTH ? LARGE_FLUSH_INTERVAL_MS
-                : length >= MEDIUM_STREAM_LENGTH ? MEDIUM_FLUSH_INTERVAL_MS : 0;
-            const delay = lastFlush == null ? 0 : Math.max(0, interval - (performance.now() - lastFlush));
-            if (delay > 0) {
-                if (timeout != null) clearTimeout(timeout);
-                if (frame != null) {
-                    getCAF()(frame);
-                    frame = null;
-                }
+            const interval = flushInterval();
+            const delay = lastFlush == null
+                ? 0 : Math.max(0, interval - (performance.now() - lastFlush));
+            if (delay > 16) {
+                if (timeout != null || frame != null) return;
                 timeout = setTimeout(() => {
                     timeout = null;
                     frame = getRAF()(flushWhenDue);
-                }, Math.ceil(delay));
+                }, Math.max(0, Math.ceil(delay - frameLead)));
             } else if (frame == null) {
                 if (timeout != null) clearTimeout(timeout);
                 timeout = null;
-                frame = getRAF()(flushWhenDue);
+                if (lastFlush == null) {
+                    // Normally the first token flushes in a microtask. When
+                    // resuming on a frame, allow for its observed latency.
+                    const requestedAt = performance.now();
+                    frame = getRAF()(() => {
+                        frameLead = Math.min(16, Math.max(8, performance.now() - requestedAt));
+                        flushWhenDue();
+                    });
+                } else {
+                    frame = getRAF()(flushWhenDue);
+                }
             }
             return;
         }
+        flushInMicrotask();
+    }
+
+    function flushInMicrotask() {
+        if (microtaskToken != null) return;
         const token = {};
         microtaskToken = token;
         queueMicrotask(() => {
             if (microtaskToken !== token) return;
-            microtaskToken = null;
+            cancelScheduled();
             flush();
         });
     }
 
     function flushWhenDue() {
         frame = null;
-        const length = state.text.length + state.reasoningText.length + pendingLength;
-        const interval = length >= LARGE_STREAM_LENGTH ? LARGE_FLUSH_INTERVAL_MS
-            : length >= MEDIUM_STREAM_LENGTH ? MEDIUM_FLUSH_INTERVAL_MS : 0;
-        if (lastFlush != null && performance.now() - lastFlush < interval) {
+        if (lastFlush != null && performance.now() - lastFlush < flushInterval()) {
             schedule();
             return;
         }
@@ -251,6 +267,9 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         if (kind === 'reasoning') pendingReasoning.push(delta);
         else pendingMain.push(delta);
         schedule();
+        // Coalesce synchronous chunks, but let the first thought and first
+        // visible answer beat the frame (including a pending reasoning timer).
+        if (!state.text && (!state.reasoningText || pendingMain.length)) flushInMicrotask();
     }
 
     function finalize(opts?: { error?: Error; aborted?: boolean }) {
@@ -273,6 +292,7 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         cancelScheduled();
         pendingLength = 0;
         lastFlush = null;
+        frameLead = 8;
         pendingMain = [];
         pendingReasoning = [];
         reasoningReplacement = null;
@@ -289,6 +309,7 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         cancelScheduled();
         pendingLength = 0;
         lastFlush = null;
+        frameLead = 8;
         pendingMain = [];
         pendingReasoning = [];
         reasoningReplacement = null;
@@ -306,11 +327,14 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
 
     const getReasoning = () => (reasoningReplacement ?? state.reasoningText) + pendingReasoning.join('');
     function replaceReasoning(text: string) {
-        if (!ensureNotFinalized('replaceReasoning') || text === getReasoning()) return;
-        pendingLength += text.length - (reasoningReplacement?.length ?? state.reasoningText.length) - pendingReasoning.reduce((sum, part) => sum + part.length, 0);
+        if (!ensureNotFinalized('replaceReasoning')) return;
+        const previous = getReasoning();
+        if (text === previous) return;
+        pendingLength = Math.max(0, pendingLength + text.length - previous.length);
         reasoningReplacement = text;
         pendingReasoning = [];
         schedule();
+        if (text && !state.text && !state.reasoningText) flushInMicrotask();
     }
     return { state, append, getText: () => state.text + pendingMain.join(''), getReasoning, replaceReasoning, hydrate, finalize, reset };
 }

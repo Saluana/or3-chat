@@ -2,7 +2,10 @@ import 'fake-indexeddb/auto';
 import { Blob as NodeBlob } from 'node:buffer';
 import Dexie, { type Table } from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as localSession from '~/composables/auth/useLocalWorkspaceSession';
+import * as bridge from '~/core/sync/hook-bridge';
 import { Or3DB, logicalStoreName } from '~/db/client';
+import { getHookBridge, cleanupHookBridge } from '~/core/sync/hook-bridge';
 import { computeHashHex } from '~/utils/hash';
 import { STATIC_FILE_CEILING } from '~~/shared/storage/file-policy';
 import {
@@ -209,6 +212,7 @@ describe('workspace backup export reliability', () => {
         const db = new Or3DB(name);
         databases.push(db);
         await db.open();
+        const hash = 'sha256:' + await computeHashHex(createBlob(['Before']), 'sha256');
         const stamp = { created_at: 1, updated_at: 1, clock: 1, deleted: false };
         await db.projects.put({ ...stamp, id: 'project', name: 'Before', data: {} });
         await db.threads.put({
@@ -239,7 +243,7 @@ describe('workspace backup export reliability', () => {
         });
         await db.file_meta.put({
             ...stamp,
-            hash: 'file',
+            hash,
             name: 'file.txt',
             kind: 'file',
             mime_type: 'text/plain',
@@ -247,7 +251,7 @@ describe('workspace backup export reliability', () => {
             ref_count: 1,
         });
         await db.file_blobs.put({
-            hash: 'file',
+            hash,
             blob: createBlob(['Before'], { type: 'text/plain' }),
         });
         const expected = new Map(
@@ -281,7 +285,7 @@ describe('workspace backup export reliability', () => {
         for (const [table, rows] of expected)
             expect(await restored.table(table).toArray()).toEqual(logicalStoreName(table) === 'sync_state'
                 ? rows.map(row => ({ ...row, firstBindEligible: false })) : rows);
-        const blob = await restored.file_blobs.get('file');
+        const blob = await restored.file_blobs.get(hash);
         expect(await blob?.blob.text()).toBe('Before');
         expect(blob?.blob.type).toBe('text/plain');
     });
@@ -307,6 +311,7 @@ describe('workspace backup export reliability', () => {
             let aborted = false;
             let sawEnd = false;
             let changed = false;
+            let lastPortableTable: string | undefined;
             const chunks: Uint8Array[] = [];
             await expect(
                 streamWorkspaceExportToWritable({
@@ -315,10 +320,11 @@ describe('workspace backup export reliability', () => {
                         async write(chunk) {
                             chunks.push(chunk);
                             const line = JSON.parse(new TextDecoder().decode(chunk));
+                            if (line.type === 'meta') lastPortableTable = line.tables.at(-1)?.name;
                             if (line.type === 'end') sawEnd = true;
                             if (
                                 line.type === 'table-end' &&
-                                line.table === logicalStoreName(db.tables.at(-1)!.name)
+                                line.table === lastPortableTable
                             ) {
                                 await new Promise((resolve) => setTimeout(resolve, 20));
                                 // A sink awaiting a committed writer deadlocks if the
@@ -495,10 +501,92 @@ describe('workspace backup export reliability', () => {
 });
 
 describe('workspace backup replace safety', () => {
+    it('uses one owner for counts and rows and protects foreign rows during restore', async () => {
+        const db = new Or3DB(`owners-${crypto.randomUUID()}`);
+        databases.push(db);
+        await db.open();
+        const session = vi.spyOn(localSession, 'getLocalWorkspaceSession').mockReturnValue({
+            authenticated: true, user: { id: 'A' },
+        } as ReturnType<typeof localSession.getLocalWorkspaceSession>);
+        try {
+            for (const owner of ['A', 'B']) {
+                const draft = { id: owner, account_key: owner, tab_id: 'tab', updated_at: 1,
+                    draft: { version: 1, text: 'private-' + owner, updatedAt: 1, attachments: [], largeTextBlocks: [] } };
+                await db.table('workspace_tab_drafts').put(draft);
+                await db.table('workspace_draft_versions').put({ ...draft, writer_id: 'writer', sequence: 1, kind: 'version' });
+                await db.table('notifications').put({ id: owner, user_id: owner, type: 'info', title: 'private-' + owner,
+                    clock: 1, created_at: 1, updated_at: 1 });
+            }
+            const chunks: Uint8Array[] = [];
+            await streamWorkspaceExportToWritable({ db, chunkSize: 1, writable: new WritableStream<Uint8Array>({
+                write(chunk) { chunks.push(chunk); },
+            }).getWriter() });
+            expect(session).toHaveBeenCalledTimes(1);
+            const text = await createBlob(chunks).text();
+            expect(text).not.toContain('private-B');
+            const lines = text.trim().split('\n').map(line => JSON.parse(line));
+            for (const name of ['notifications', 'workspace_tab_drafts', 'workspace_draft_versions']) {
+                expect(lines[0].tables.find((table: { name: string }) => table.name === name).rowCount).toBe(1);
+                const rows = lines.find(line => line.type === 'rows' && line.table === name).rows;
+                expect(rows).toMatchObject([{ id: 'A' }]);
+                await db.table(name).delete('A');
+            }
+            const notifications = lines.find(line => line.type === 'rows' && line.table === 'notifications').rows;
+            notifications.push({ ...notifications[0], id: 'B', user_id: 'B', title: 'foreign' });
+            lines[0].tables.find((table: { name: string }) => table.name === 'notifications').rowCount++;
+            await importWorkspaceStream({ db, file: backupBlob(lines), clearTables: true, overwriteValues: true });
+            for (const name of ['notifications', 'workspace_tab_drafts', 'workspace_draft_versions']) {
+                expect(await db.table(name).toCollection().primaryKeys()).toEqual(['A', 'B']);
+            }
+            notifications[1].user_id = 'A';
+            await expect(importWorkspaceStream({ db, file: backupBlob(lines), clearTables: true, overwriteValues: true }))
+                .rejects.toThrow(/protected local record/);
+            expect(await db.notifications.get('B')).toMatchObject({ title: 'private-B' });
+        } finally { session.mockRestore(); }
+    });
+
+    it('omits secrets and volatile stores and safely imports older manifests under HookBridge', async () => {
+        const db = new Or3DB(`portable-${crypto.randomUUID()}`);
+        databases.push(db);
+        await db.open();
+        const row = { id: 'setting', name: 'setting', value: 'portable', clock: 1, created_at: 1, updated_at: 1, deleted: false };
+        const secrets = ['openrouter_api_key', 'openai_api_key', 'workspace.manager.cache', 'MODELS_CATALOG', 'plugin.secret'];
+        const blocklist = vi.spyOn(bridge, 'getLocalOnlyKvNames').mockReturnValue(new Set(secrets));
+        await db.kv.bulkPut([row, ...secrets.map(name => ({ ...row, id: 'kv:' + name, name, value: 'device-secret' }))]);
+        const chunks: Uint8Array[] = [];
+        await streamWorkspaceExportToWritable({ db, chunkSize: 1, writable: new WritableStream<Uint8Array>({
+            write(chunk) { chunks.push(chunk); },
+        }).getWriter() });
+        const text = await createBlob(chunks).text();
+        expect(text).not.toMatch(/device-secret|api_key|manager.cache|MODELS_CATALOG|sync_state|pending_ops|tombstones|sync_runs|snapshot_staging|sync_quarantine|file_transfers|chat_request_recoveries/);
+        const lines = text.trim().split('\n').map(line => JSON.parse(line));
+        const kv = lines[0].tables.find((table: { name: string }) => table.name === 'kv');
+        expect(kv.rowCount).toBe(1);
+        getHookBridge(db).start();
+        try {
+            await importWorkspaceStream({ db, file: createBlob(chunks), clearTables: true, overwriteValues: true });
+            kv.rowCount += 2;
+            lines.find(line => line.type === 'rows' && line.table === 'kv').rows.push({
+                ...row, id: 'kv:openai_api_key', name: 'openai_api_key', value: 'foreign',
+            }, { ...row, id: 'kv:plugin.secret', name: 'plugin.secret', value: 'foreign',
+            });
+            lines[0].tables.push({ name: 'pending_ops', rowCount: 1, inbound: true });
+            lines.splice(-1, 0, { type: 'table-start', table: 'pending_ops' },
+                { type: 'rows', table: 'pending_ops', rows: [{ id: 'foreign' }] }, { type: 'table-end', table: 'pending_ops' });
+            await importWorkspaceStream({ db, file: backupBlob(lines), clearTables: false, overwriteValues: true });
+            expect((await db.kv.get('kv:plugin.secret'))?.value).toBe('device-secret');
+            expect((await db.kv.get('kv:openai_api_key'))?.value).toBe('device-secret');
+            expect(await db.pending_ops.count()).toBe(0);
+            lines.find(line => line.type === 'rows' && line.table === 'kv').rows[0].name = 42;
+            await expect(importWorkspaceStream({ db, file: backupBlob(lines), clearTables: true, overwriteValues: true })).rejects.toThrow(/Invalid row/);
+            expect(await db.kv.get('setting')).toMatchObject(row);
+        } finally { blocklist.mockRestore(); cleanupHookBridge(db.name); }
+    });
+
     it('restores UTF-8 and CRLF split across reads, including an unterminated final record', async () => {
         const db = createDb();
         await db.open();
-        const row = { id: 'split', value: '🌲' };
+        const row = { id: 'split', thread_id: 'thread', role: 'user', index: 0, clock: 1, created_at: 1, updated_at: 1, value: '🌲' };
         const lines = [
             header(db, [{ name: 'messages', rowCount: 1, inbound: true }]),
             { type: 'table-start', table: 'messages' },
@@ -527,7 +615,7 @@ describe('workspace backup replace safety', () => {
     it.each([false, true])('rejects duplicate source IDs across batches=%s and restores every cleared table', async (split) => {
         const db = createDb();
         await seed(db);
-        const rows = [{ id: 'duplicate', value: 'first' }, { id: 'duplicate', value: 'second' }];
+        const rows = [{ id: 'duplicate', thread_id: 'thread', role: 'user', index: 0, clock: 1, created_at: 1, updated_at: 1, value: 'first' }, { id: 'duplicate', thread_id: 'thread', role: 'user', index: 0, clock: 1, created_at: 1, updated_at: 1, value: 'second' }];
         const file = backupBlob([
             header(db, [{ name: 'messages', rowCount: 2, inbound: true }, { name: 'projects', rowCount: 0, inbound: true }]),
             { type: 'table-start', table: 'messages' },
@@ -613,7 +701,7 @@ describe('workspace backup replace safety', () => {
             {
                 type: 'rows',
                 table: 'messages',
-                rows: [{ id: 'message-imported', value: 'do-not-keep' }],
+                rows: [{ id: 'message-imported', thread_id: 'thread', role: 'user', index: 0, clock: 1, created_at: 1, updated_at: 1, value: 'do-not-keep' }],
             },
             { type: 'table-end', table: 'messages' },
         ]);
@@ -673,14 +761,14 @@ describe('workspace backup replace safety', () => {
             {
                 type: 'rows',
                 table: 'messages',
-                rows: [{ id: 'message-restored', value: 'older-backup' }],
+                rows: [{ id: 'message-restored', thread_id: 'thread', role: 'user', index: 0, clock: 1, created_at: 1, updated_at: 1, value: 'older-backup' }],
             },
             { type: 'table-end', table: 'messages' },
             { type: 'table-start', table: 'projects' },
             {
                 type: 'rows',
                 table: 'projects',
-                rows: [{ id: 'project-restored', value: 'older-backup' }],
+                rows: [{ id: 'project-restored', name: 'Restored', data: {}, clock: 1, created_at: 1, updated_at: 1, value: 'older-backup' }],
             },
             { type: 'table-end', table: 'projects' },
             { type: 'end' },
@@ -694,10 +782,10 @@ describe('workspace backup replace safety', () => {
         });
 
         await expect(db.messages.toArray()).resolves.toEqual([
-            { id: 'message-restored', value: 'older-backup' },
+            { id: 'message-restored', thread_id: 'thread', role: 'user', index: 0, clock: 1, created_at: 1, updated_at: 1, value: 'older-backup' },
         ]);
         await expect(db.projects.toArray()).resolves.toEqual([
-            { id: 'project-restored', value: 'older-backup' },
+            { id: 'project-restored', name: 'Restored', data: {}, clock: 1, created_at: 1, updated_at: 1, value: 'older-backup' },
         ]);
     });
 
@@ -756,7 +844,7 @@ describe('workspace backup replace safety', () => {
             {
                 type: 'rows',
                 table: 'messages',
-                rows: [{ id: 'smuggled', value: 'ignored-before-fix' }],
+                rows: [{ id: 'smuggled', thread_id: 'thread', role: 'user', index: 0, clock: 1, created_at: 1, updated_at: 1, value: 'ignored-before-fix' }],
             },
         ]);
 

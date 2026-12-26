@@ -3,33 +3,39 @@ import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createCloudBackupStreamCheck, readCloudBackupRows, scanCloudBackup } from '~~/shared/storage/workspace-archive';
 import type { PendingOp } from '~~/shared/sync/types';
-import { restoreCloudWorkspace } from '../cloud-workspace-backup';
+import { exportCloudWorkspace, restoreCloudWorkspace } from '../cloud-workspace-backup';
 
 const context = vi.hoisted(() => ({
     workspaceId: 'source',
-    db: { syncHistoryAtOpen: 'history-I', sync_state: { get: async () => ({ phase: 'ready', historyIncarnation: 'history-I' }) } },
+    generation: 1,
+    create: vi.fn(async () => ({ id: 'destination' })),
+    db: {
+        pending_ops: { filter: () => ({ count: async () => 0 }) },
+        file_transfers: { filter: () => ({ count: async () => 0 }) },
+        syncHistoryAtOpen: 'history-I', sync_state: { get: async () => ({ phase: 'ready', historyIncarnation: 'history-I' }) } },
     update: vi.fn(),
 }));
-vi.mock('~/db/client', () => ({ getActiveWorkspaceId: () => context.workspaceId, getDb: () => context.db }));
+vi.mock('~/db/client', () => ({ getWorkspaceGeneration: () => context.generation, getActiveWorkspaceId: () => context.workspaceId, getDb: () => context.db }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
     getCachedSessionContext: () => ({ authenticated: true, user: { id: 'owner' }, workspace: { id: context.workspaceId } }),
 }));
 vi.mock('~/core/workspace/gateway-workspace-api', () => ({
     createGatewayWorkspaceApi: () => ({
-        create: async () => ({ id: 'destination' }),
+        create: context.create,
         setActive: async ({ id }: { id: string }) => { context.workspaceId = id; },
         update: context.update,
     }),
 }));
 vi.mock('~/core/storage/transfer-queue', () => ({
     getStorageTransferQueue: () => ({
+        hasDirectUploads: () => false,
         getWorkspaceId: () => context.workspaceId,
         uploadDirect: async (row: object) => ({ ...row, storage_id: 'destination-object' }),
     }),
 }));
 vi.mock('~/core/storage/provider-registry', () => ({ getActiveStorageProvider: () => ({ commitUpload: true }) }));
 vi.mock('~/core/storage/file-policy', () => ({ loadFilePolicy: async () => ({ maxUploadBytes: 1024 }) }));
-afterEach(() => { vi.unstubAllGlobals(); context.workspaceId = 'source'; context.update.mockReset(); });
+afterEach(() => { vi.unstubAllGlobals(); context.workspaceId = 'source'; context.generation = 1; context.create.mockClear(); context.update.mockReset(); });
 
 // Failure inventory: truncation, altered bytes, missing originals, duplicate file
 // identities, and device secrets must all fail before creating a destination.
@@ -60,6 +66,15 @@ function archive(options: { corrupt?: boolean; omitFile?: boolean; truncate?: bo
     if (options.corrupt) chunks[chunks.length - 2] = new TextEncoder().encode('corrupt!');
     return new NodeBlob(chunks) as unknown as Blob;
 }
+const emptySetting = { id: 'setting-0', name: 'setting-0', value: '', clock: 1, created_at: 1, updated_at: 1, deleted: false };
+const maxSetting = 'x'.repeat(256 * 1024 - JSON.stringify(emptySetting).length);
+
+it('fails before destination creation when a payload exceeds 256 KiB by one byte', async () => {
+    const session = { refresh: vi.fn() } as unknown as Parameters<typeof restoreCloudWorkspace>[1];
+    await expect(restoreCloudWorkspace(archive({ extraRows: 1, settingValue: maxSetting + 'x' }), session, vi.fn())).rejects.toThrow(/byte ceiling/);
+    expect(context.create).not.toHaveBeenCalled();
+});
+
 it('validates and replays large Unicode records and preserves the original file slice', async () => {
     const setting = 'résumé 📋'.repeat(8_000);
     const original = 'source bytes'.repeat(90_000);
@@ -98,9 +113,9 @@ it('rejects a truncated download whose original imitates a terminal marker', asy
 
 // Real archive restore + gateway transport: discovery, paged identity binding,
 // rate-limit retry and partial-batch failure were absent from archive-only tests.
-it.each(['stable', 'snapshot-reset', 'push-reset', 'snapshot-response-reset', 'push-response-reset'] as const)(
+it.each(['stable', 'exact-limit', 'snapshot-reset', 'push-reset', 'snapshot-response-reset', 'push-response-reset'] as const)(
     'restores only within one gateway history (%s)', async mode => {
-        const file = archive({ extraRows: 50 });
+        const file = mode === 'exact-limit' ? archive({ extraRows: 1, settingValue: maxSetting }) : archive({ extraRows: 50 });
         const saved: PendingOp[] = [];
         const requests: Array<{ path: string; historyIncarnation?: string | null }> = [];
         let history = 'history-I';
@@ -112,6 +127,7 @@ it.each(['stable', 'snapshot-reset', 'push-reset', 'snapshot-response-reset', 'p
             const body = JSON.parse(String(init.body));
             requests.push({ path, historyIncarnation: body.historyIncarnation });
             expect(body.scope.workspaceId).toBe('destination');
+            expect(new Headers(init.headers).get('x-or3-account-id')).toBe('owner');
             expect(body.historyIncarnationCapability).toBe('incarnation-v1');
             if (path.endsWith('/snapshot')) {
                 snapshotPages++;
@@ -139,11 +155,16 @@ it.each(['stable', 'snapshot-reset', 'push-reset', 'snapshot-response-reset', 'p
         });
         const session = { refresh: async () => {} } as Parameters<typeof restoreCloudWorkspace>[1];
         const progress = vi.fn();
-        if (mode === 'stable') {
+        if (mode === 'exact-limit') {
+            await restoreCloudWorkspace(file, session, progress);
+            expect(JSON.stringify(saved[1]?.payload).length).toBe(256 * 1024);
+            expect(JSON.stringify(saved[1]).length).toBeGreaterThan(256 * 1024);
+        } else if (mode === 'stable') {
             await restoreCloudWorkspace(file, session, progress);
             expect(saved).toHaveLength(51);
             expect(saved[0]?.payload).toMatchObject({ storage_id: 'destination-object', clock: 9 });
             expect(context.workspaceId).toBe('destination');
+            expect(context.create).toHaveBeenCalledWith(expect.objectContaining({ restore: true }));
             expect(context.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Original workspace (restored)' }));
             expect(progress).toHaveBeenLastCalledWith(100);
             expect(pushAttempts).toBe(3);
@@ -159,3 +180,43 @@ it.each(['stable', 'snapshot-reset', 'push-reset', 'snapshot-response-reset', 'p
         expect(await file.text()).toContain('source-object');
     }
 );
+
+it('rejects an export started before an away-and-back workspace switch', async () => {
+    context.generation += 2;
+    const writer = vi.fn();
+    await expect(exportCloudWorkspace(writer, 1)).rejects.toThrow(/workspace changed/i);
+    expect(writer).not.toHaveBeenCalled();
+});
+
+it.each(['rejection', 'reselection'])('explains incomplete restore on destination creation %s', async mode => {
+    context.create.mockImplementationOnce(async () => {
+        if (mode === 'rejection') throw new Error('offline');
+        context.generation += 2;
+        return { id: 'destination' };
+    });
+    const session = { refresh: vi.fn() } as unknown as Parameters<typeof restoreCloudWorkspace>[1];
+    await expect(restoreCloudWorkspace(archive(), session, vi.fn(), 1)).rejects.toThrow(/restore did not finish.*incomplete/i);
+    expect(context.workspaceId).toBe('source');
+    expect(session.refresh).not.toHaveBeenCalled();
+});
+
+it('aborts an open export when the same cached workspace returns during a write', async () => {
+    vi.stubGlobal('fetch', async () => new Response(await archive().arrayBuffer()));
+    const writer = { write: async () => { context.generation += 2; }, close: vi.fn(), abort: vi.fn(async () => {}) };
+    await expect(exportCloudWorkspace(async () => writer)).rejects.toThrow(/workspace changed/i);
+    expect(writer.abort).toHaveBeenCalledOnce();
+    expect(writer.close).not.toHaveBeenCalled();
+});
+
+it('does not push or redirect after the destination was reselected during restore', async () => {
+    const session = { refresh: vi.fn() } as unknown as Parameters<typeof restoreCloudWorkspace>[1];
+    const fetch = vi.fn(async () => {
+        context.generation += 2;
+        return Response.json({ historyIncarnation: 'history-I', workspaceId: 'destination', snapshotId: 'snapshot-I', highWatermark: 1, items: [], nextPageToken: null });
+    });
+    vi.stubGlobal('fetch', fetch);
+    await expect(restoreCloudWorkspace(archive(), session, vi.fn())).rejects.toThrow(/incomplete.*workspace changed/i);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(context.workspaceId).toBe('destination');
+    expect(context.update).not.toHaveBeenCalled();
+});

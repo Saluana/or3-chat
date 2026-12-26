@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import TemplateColorField from './TemplateColorField.vue';
-import { templateSwatchesKey } from './template-inventory';
+import { templateSwatchesKey } from './template-swatches';
 import { sectionMeta, type TemplatePage } from '~~/shared/workspace-templates/schema';
 const page = defineModel<TemplatePage>({ required: true });
 const swatches = inject(templateSwatchesKey, ref([]));

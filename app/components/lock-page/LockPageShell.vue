@@ -8,16 +8,26 @@
             <img
                 :src="logoUrl"
                 :alt="siteName"
+                width="344"
+                height="76"
                 class="lock-mobile-logo absolute h-8 w-auto object-contain object-left"
             />
-            <img
-                src="/lock-page/cloud-nest.webp"
-                width="900"
-                height="900"
-                alt=""
-                decoding="async"
-                class="lock-mobile-birds pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 select-none"
-            />
+            <picture class="contents">
+                <source
+                    type="image/avif"
+                    :srcset="cloudNestAvifSrcset"
+                    sizes="(width < 80rem) min(100vw, 45svh), 27.5rem"
+                />
+                <img
+                    :src="cloudNest"
+                    width="900"
+                    height="900"
+                    alt=""
+                    decoding="async"
+                    fetchpriority="high"
+                    class="lock-mobile-birds pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 select-none"
+                />
+            </picture>
             <p class="lock-mobile-note">No cage<br />required.</p>
             <svg class="lock-mobile-trail" viewBox="0 0 100 110" fill="none" aria-hidden="true">
                 <path d="M55 5C93 39 81 92 36 103M31 63C57 75 87 66 91 45" />
@@ -35,14 +45,21 @@
             <div
                 class="lock-app-preview absolute inset-x-[3.8%] top-[7.7%] bottom-[10.8%] overflow-hidden rounded-[1.25rem] bg-white shadow-[0_24px_60px_-20px_rgb(20_60_20/0.28),0_2px_10px_rgb(20_60_20/0.08)]"
             />
-            <img
-                src="/lock-page/cloud-nest.webp"
-                width="900"
-                height="900"
-                alt=""
-                decoding="async"
-                class="pointer-events-none absolute -bottom-6 left-[1%] w-[41%] max-w-[27.5rem] select-none"
-            />
+            <picture class="contents">
+                <source
+                    type="image/avif"
+                    :srcset="cloudNestAvifSrcset"
+                    sizes="(width < 80rem) min(100vw, 45svh), 27.5rem"
+                />
+                <img
+                    :src="cloudNest"
+                    width="900"
+                    height="900"
+                    alt=""
+                    decoding="async"
+                    class="pointer-events-none absolute -bottom-6 left-[1%] w-[41%] max-w-[27.5rem] select-none"
+                />
+            </picture>
             <div class="lock-desktop-note">
                 <svg viewBox="0 0 80 55" fill="none"><path d="M74 20C44 2 49 52 16 32m0 0 9 1m-9-1 4 9" /></svg>
                 <span>No cage required.</span>
@@ -66,6 +83,8 @@
                 <img
                     :src="logoUrl"
                     :alt="siteName"
+                    width="344"
+                    height="76"
                     class="hidden h-10 w-auto xl:block"
                 />
                 <h1
@@ -97,12 +116,13 @@
                 <nav class="lock-links" aria-label="About OR3">
                     <svg class="lock-links-chirp" viewBox="0 0 20 30" fill="none" aria-hidden="true"><path d="m4 4 9 6M2 17h9M6 28l8-6" /></svg>
                     <a href="https://or3.net" target="_blank" rel="noopener noreferrer">
-                        <UIcon name="i-lucide-arrow-up-right" class="lock-links-icon" aria-hidden="true" />
-                        <span>Learn more</span>
+                        <!-- Inline Lucide icons: the sign-in page never loads the icon runtime. -->
+                        <svg class="lock-links-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10M7 17L17 7" /></svg>
+                        <span>About OR3</span>
                     </a>
                     <span class="lock-links-separator" aria-hidden="true">·</span>
                     <a href="https://github.com/Saluana/or3-chat" target="_blank" rel="noopener noreferrer">
-                        <UIcon name="i-lucide-github" class="lock-links-icon" aria-hidden="true" />
+                        <svg class="lock-links-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5c.08-1.25-.27-2.48-1-3.5c.28-1.15.28-2.35 0-3.5c0 0-1 0-3 1.5c-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5c-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4" /><path d="M9 18c-4.51 2-5-2-7-2" /></svg>
                         <span>GitHub</span>
                     </a>
                     <svg class="lock-links-chirp" viewBox="0 0 20 30" fill="none" aria-hidden="true"><path d="m16 4-9 6m11 7H9m5 11-8-6" /></svg>
@@ -113,16 +133,23 @@
 </template>
 
 <script setup lang="ts">
+import defaultLogo from '../../../public/logos/logo-svg.svg?url';
+import cloudNest from '../../../public/lock-page/cloud-nest.webp?url';
+import cloudNest480 from '../../../public/lock-page/cloud-nest-480.avif?url';
+import cloudNest664 from '../../../public/lock-page/cloud-nest-664.avif?url';
+import cloudNest900 from '../../../public/lock-page/cloud-nest-900.avif?url';
+import handFont from '../../../public/lock-page/caveat-latin.woff2?url';
 import { computed } from 'vue';
 import { useHead, useRuntimeConfig } from '#imports';
 
+const cloudNestAvifSrcset = `${cloudNest480} 480w, ${cloudNest664} 664w, ${cloudNest900} 900w`;
 const runtimeConfig = useRuntimeConfig();
 
 useHead({
     link: [{
         key: 'or3-lock-hand-font',
         rel: 'preload',
-        href: '/lock-page/caveat-latin.woff2',
+        href: handFont,
         as: 'font',
         type: 'font/woff2',
         crossorigin: 'anonymous',
@@ -136,7 +163,7 @@ const siteName = computed(
         'OR3'
 );
 const logoUrl = computed(
-    () => runtimeConfig.public?.branding?.logoUrl || '/logos/logo-svg.svg'
+    () => runtimeConfig.public?.branding?.logoUrl || defaultLogo
 );
 </script>
 

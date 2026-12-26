@@ -25,7 +25,9 @@ export type HostRpcMethodGrant =
     | 'settings.read'
     | 'settings.write'
     | 'network.http'
+    | 'ai.models'
     | 'ai.provider'
+    | 'ai.images.generate'
     | 'ui.dashboard.register'
     | 'ui.command-palette.register'
     | 'documents.read'
@@ -64,7 +66,7 @@ export interface HostRpcBudgetPort {
     };
     releaseCall(): void;
     /** Clamp a plugin-requested deadline to the host ceiling. */
-    clampDeadlineMs(requestedMs: number | undefined): number;
+    clampDeadlineMs(requestedMs: number | undefined, method: string, params: Readonly<Record<string, unknown>>): number;
     /** Called when an admitted call must end the activation. */
     onTerminalBreach?(input: {
         readonly kind: string;
@@ -380,7 +382,7 @@ export class HostRpcBroker {
             return { status: 'rejected', code: 'budget-exceeded', message };
         }
 
-        const deadlineMs = this.#clampDeadline(request.deadlineMs);
+        const deadlineMs = this.#clampDeadline(request.deadlineMs, request.method, request.params);
         let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
         if (deadlineMs > 0) {
             deadlineTimer = setTimeout(() => {
@@ -459,8 +461,6 @@ export class HostRpcBroker {
                 );
                 return { status: 'rejected', code: reason, message: reason };
             }
-            const message =
-                error instanceof Error ? error.message : 'Internal RPC handler error';
             // The wire vocabulary is authoritative (see `isRpcErrorCode`): a
             // handler-raised code outside it degrades to `internal`, while a
             // supported code — including SDK-domain errors like `conflict` or
@@ -472,12 +472,14 @@ export class HostRpcBroker {
                 isRpcErrorCode((error as { rpcCode: unknown }).rpcCode)
                     ? (error as { rpcCode: RpcErrorCode }).rpcCode
                     : 'internal';
+            const message = rpcCode === 'internal' || !(error instanceof Error)
+                ? 'Internal RPC handler error' : error.message;
             const rawDetails =
                 typeof error === 'object' && error !== null && 'details' in error
                     ? (error as { details: unknown }).details
                     : undefined;
             const details =
-                typeof rawDetails === 'object' &&
+                rpcCode !== 'internal' && typeof rawDetails === 'object' &&
                 rawDetails !== null &&
                 !Array.isArray(rawDetails)
                     ? (rawDetails as Readonly<Record<string, unknown>>)
@@ -498,13 +500,13 @@ export class HostRpcBroker {
         }
     }
 
-    #clampDeadline(requestedMs: number | undefined): number {
+    #clampDeadline(requestedMs: number | undefined, method: string, params: Readonly<Record<string, unknown>>): number {
         const requested =
             typeof requestedMs === 'number' && Number.isFinite(requestedMs) && requestedMs > 0
                 ? requestedMs
                 : undefined;
         if (!this.#budget) return requested ?? 0;
-        return this.#budget.clampDeadlineMs(requested);
+        return this.#budget.clampDeadlineMs(requested, method, params);
     }
 }
 

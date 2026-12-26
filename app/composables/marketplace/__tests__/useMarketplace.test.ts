@@ -129,7 +129,7 @@ describe('marketplace mutations reconcile the plugin runtime', () => {
                         lifecycleCoverage: 'managed-v2',
                         descriptorStatus: 'ready',
                         loadAllowed: true,
-                        descriptor: { manifestVersion: 2, version: '0.2.0', artifact: { kind: 'package-v2', packageDigest: digest } },
+                        descriptor: { manifestVersion: 2, name: 'My tasks', iconName: 'lucide:list', version: '0.2.0', artifact: { kind: 'package-v2', packageDigest: digest } },
                     },
                 },
             });
@@ -137,7 +137,7 @@ describe('marketplace mutations reconcile the plugin runtime', () => {
         const installed = useMarketplaceInstalled();
         expect(await installed.load('ws-1')).toBe(true);
         expect(installed.error.value).toBeNull();
-        expect(installed.packages.value[0]?.display).toMatchObject({ version: '0.2.0', selectedDigest: digest, canOpen: true });
+        expect(installed.packages.value[0]?.display).toMatchObject({ name: 'My tasks', iconName: 'lucide:list', version: '0.2.0', selectedDigest: digest, canOpen: true });
         expect(installed.canManageWorkspacePlugins.value).toBe(false);
         await expect(installed.setEnabled('or3sal.tasks', false)).rejects.toThrow('administrator');
         expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -195,6 +195,26 @@ describe('marketplace mutations reconcile the plugin runtime', () => {
         expect(rollbackRequest?.[1].body).not.toHaveProperty('expectedWorkspaceId');
     });
 
+    it('forwards the reviewed site access and rejects a start response without its proof', async () => {
+        const access = { kind: 'site-pro' as const, releaseId: 'rel_1', siteId: 'site_1', linkRevision: 'revision',
+            acquisitionId: 'pa_1', envelopeDigest: 'digest', reviewProof: 'proof' };
+        const expectedRelease = { releaseId: access.releaseId, packageTreeSha256: `sha256-${'ab'.repeat(32)}` as const };
+        const input = { pluginId: 'sample.plugin', version: '1.0.0', installOnly: true as const, access, expectedRelease };
+        fetchMock.mockResolvedValue({ operation: statusView({ installOnly: true, release: expectedRelease }) });
+        const install = useMarketplaceInstall();
+        expect(await install.start(input)).toBeNull();
+        expect(fetchMock).toHaveBeenCalledWith('/api/admin/plugins/acquisitions', expect.objectContaining({ body: input }));
+        expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it('checks the fresh operation before issuing a retry for a reviewed version', async () => {
+        fetchMock.mockResolvedValue({ operation: statusView({ status: 'paused', retryable: true }) });
+        const install = useMarketplaceInstall();
+        expect(await install.adopt('sample.plugin', 'op-1', view => view.access?.reviewProof === 'proof')).toBeNull();
+        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(install.error.value).toContain('Review');
+    });
+
     it('signals when an install operation completes', async () => {
         const operation = statusView();
         fetchMock.mockImplementation((url: string) => {
@@ -213,6 +233,22 @@ describe('marketplace mutations reconcile the plugin runtime', () => {
 });
 
 describe('durable operations are recovered', () => {
+    it('does not repeat a successful browser check when the server still reports pending', async () => {
+        const operation = statusView({
+            stage: 'candidate-recorded', status: 'failed', retryable: true,
+            failure: { code: 'client-canary-pending', retryable: true },
+        });
+        fetchMock.mockImplementation(async (url: string) =>
+            url.endsWith('/canary') ? { ok: true } : { ok: true, operation }
+        );
+        const install = useMarketplaceInstall();
+        const result = await install.start({ pluginId: 'sample.plugin' });
+        expect(result?.status).toBe('failed');
+        expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/canary'))).toHaveLength(1);
+        expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/retry'))).toHaveLength(1);
+        expect(reconcileReasons()).toEqual([]);
+    });
+
     it('targets the recorded workspace when a resumed operation needs a browser canary', async () => {
         const operation = statusView({
             workspaceId: 'approved-workspace',

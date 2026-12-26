@@ -10,21 +10,17 @@ publisher lane — official identity bypasses no rule.
 | [`or3-prompt-workbench`](./or3-prompt-workbench) | `or3.prompt-workbench` | Reusable prompt variables → preview → run → versioned presets | Preview and presets work without a model |
 | [`or3-document-utilities`](./or3-document-utilities) | `or3.document-utilities` | Selected content → transform → preview → approved write | Deterministic offline outline |
 
-Each package is standalone: its own manifest/policy/setup descriptors, tests,
+Each candidate has its own manifest, policy, setup descriptors, tests,
 fixtures, license and notices, and an `.authoring/` generator that regenerates
 the descriptors deterministically (`--check` fails on drift).
 
-## Publishing
+## Offline candidate checks
 
-```sh
-bun packages/plugin-sdk/bin/or3-plugin.mjs validate official-plugins/<name>
-bun packages/plugin-sdk/bin/or3-plugin.mjs test     official-plugins/<name>
-bun packages/plugin-sdk/bin/or3-plugin.mjs pack     official-plugins/<name> --archive /tmp/<name>.or3pkg
-bun packages/plugin-sdk/bin/or3-plugin.mjs inspect  /tmp/<name>.or3pkg
-```
-
-The packed `.or3pkg` archives are what the publisher lane uploads; the digests
-recorded in `docs/phase-9-official-products-evidence.md` are the review identity.
-
+From a prepared Chat checkout run
+`bun --no-install scripts/test/pro-official-candidates.mjs --development`.
+The verifier supplies Chat’s local SDK as a build peer and tests the bundled
+clients. See the [candidate report](../docs/pro-official-candidates.md) for
+the exact inputs, clean checkout check and gaps before distribution. Earlier
+archive digests apply only to their original bytes.
 
 Plugin screens describe model availability and local processing in plain language. Model identifiers, configuration controls, and permission requirements remain available where needed for setup.

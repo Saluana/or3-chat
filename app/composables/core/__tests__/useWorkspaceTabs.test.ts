@@ -231,6 +231,20 @@ describe('useWorkspaceTabs', () => {
         } finally { await vi.runOnlyPendingTimersAsync(); vi.useRealTimers(); }
     });
 
+    it('ignores close on the only new chat without saving or replacing it', async () => {
+        const captureOutgoing = vi.fn();
+        const tabs = createTabs(createHost(), { captureOutgoing });
+        const original = tabs.tabs.value;
+
+        expect(await tabs.closeTab(tabs.activeTabId.value)).toBe(false);
+        expect(captureOutgoing).not.toHaveBeenCalled();
+        expect(tabs.tabs.value).toBe(original);
+
+        await tabs.newTab();
+        expect(await tabs.closeTab(tabs.activeTabId.value)).toBe(true);
+        expect(tabs.tabs.value.map((tab) => tab.id)).toEqual([original[0]!.id]);
+    });
+
     it('creates a distinct blank tab for every explicit New tab command', async () => {
         const fake = createHost();
         const tabs = useWorkspaceTabs({
@@ -651,6 +665,106 @@ function workspaceBStorage() {
 }
 
 describe('tab restoration lookup ownership', () => {
+    function savedChats(ids: string[], active: string, visible = [active]) {
+        return JSON.stringify({
+            schemaVersion: 1,
+            tabs: ids.map(id => ({ id, resource: { kind: 'chat', threadId: id }, cachedTitle: id,
+                createdAt: 1, lastActivatedAt: 1, ephemeral: false })),
+            activeTabId: active, visibleTabIds: visible, activeVisibleIndex: visible.indexOf(active), savedAt: 1,
+        });
+    }
+
+    function recordBinds(fake: ReturnType<typeof createHost>) {
+        const bound: Array<[string, WorkspaceResource]> = [];
+        const original = fake.host.bindResourceToPane;
+        fake.host.bindResourceToPane = async (paneId, resource, activation) => {
+            bound.push([paneId, resource]);
+            return original(paneId, resource, activation);
+        };
+        return bound;
+    }
+
+    it.each([
+        ['saved', 'saved'],
+        ['stale', 'linked'],
+    ] as const)('honors reload selection %s only when it matches the saved active tab', async (reloadTabId, expected) => {
+        const fake = createHost();
+        const bound = recordBinds(fake);
+        const storage = { getItem: () => savedChats(['saved', 'linked', 'stale'], 'saved'), setItem() {} };
+        const tabs = createTabs(fake, { storage });
+        await tabs.restore({ reloadTabId, linked: async () => ({ kind: 'chat', threadId: 'linked' }) });
+        expect(tabs.activeTabId.value).toBe(expected);
+        expect(bound).toEqual([['pane-a', { kind: 'chat', threadId: expected }]]);
+    });
+
+    it('binds a linked record in place of the saved active tab, which never binds', async () => {
+        const fake = createHost();
+        const bound = recordBinds(fake);
+        const tabs = createTabs(fake, { storage: { getItem: () => savedChats(['saved'], 'saved'), setItem() {} } });
+        const onCommitted = vi.fn();
+        await expect(tabs.restore({
+            linked: async () => ({ kind: 'chat', threadId: 'linked' }),
+            onCommitted,
+        })).resolves.toBe(true);
+        expect(onCommitted).toHaveBeenCalledOnce();
+        expect(tabs.tabs.value.map(tab => tab.resource)).toEqual([
+            { kind: 'chat', threadId: 'saved' },
+            { kind: 'chat', threadId: 'linked' },
+        ]);
+        expect(tabs.activeTabId.value).toBe(tabIdFor(tabs, 'linked'));
+        expect(bound).toEqual([['pane-a', { kind: 'chat', threadId: 'linked' }]]);
+    });
+
+    it('reuses a saved tab for the linked record and restores unchanged without a link', async () => {
+        const fake = createHost();
+        const bound = recordBinds(fake);
+        const storage = { getItem: () => savedChats(['saved', 'linked'], 'saved'), setItem() {} };
+        const tabs = createTabs(fake, { storage });
+        await tabs.restore({ linked: async () => ({ kind: 'chat', threadId: 'linked' }) });
+        expect(tabs.tabs.value.map(tab => tab.id)).toEqual(['saved', 'linked']);
+        expect(tabs.activeTabId.value).toBe('linked');
+        expect(bound).toEqual([['pane-a', { kind: 'chat', threadId: 'linked' }]]);
+
+        const other = createHost();
+        const otherBound = recordBinds(other);
+        const unchanged = createTabs(other, { storage });
+        // A missing or stale link resolves to null: the saved layout restores as before.
+        await unchanged.restore({ linked: async () => null });
+        expect(unchanged.activeTabId.value).toBe('saved');
+        expect(otherBound).toEqual([['pane-a', { kind: 'chat', threadId: 'saved' }]]);
+    });
+
+    it('binds the focused split first, then the other splits together', async () => {
+        const fake = createHost();
+        const started: string[] = [];
+        const gate = deferred();
+        const heldSplit = deferred();
+        const original = fake.host.bindResourceToPane;
+        fake.host.bindResourceToPane = async (paneId, resource, activation) => {
+            started.push(paneId);
+            if (paneId === 'pane-c') await gate.promise;
+            if (paneId === 'pane-a') await heldSplit.promise;
+            return original(paneId, resource, activation);
+        };
+        const tabs = createTabs(fake, {
+            storage: { getItem: () => savedChats(['a', 'b', 'c'], 'c', ['a', 'b', 'c']), setItem() {} },
+        });
+        const restoring = tabs.restore();
+        await flush();
+        // The focused split is bound alone first.
+        expect(started).toEqual(['pane-c']);
+        gate.resolve();
+        await flush();
+        // pane-b starts while pane-a is still loading.
+        expect(started).toEqual(['pane-c', 'pane-a', 'pane-b']);
+        expect(fake.bindings.get('pane-b')).toEqual({ kind: 'chat', threadId: 'b' });
+        heldSplit.resolve();
+        await expect(restoring).resolves.toBe(true);
+        expect(fake.bindings.get('pane-a')).toEqual({ kind: 'chat', threadId: 'a' });
+        expect(fake.bindings.get('pane-b')).toEqual({ kind: 'chat', threadId: 'b' });
+        expect(fake.bindings.get('pane-c')).toEqual({ kind: 'chat', threadId: 'c' });
+    });
+
     it('keeps focus on the same saved tab when an earlier visible resource is deleted', async () => {
         const fake = createHost();
         const snapshot = { schemaVersion: 1, tabs: ['gone', 'active', 'other'].map(id => ({

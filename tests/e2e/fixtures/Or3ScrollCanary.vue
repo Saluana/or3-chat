@@ -22,6 +22,7 @@
             :maintain-bottom="maintainBottom"
             :bottom-threshold="5"
             :padding-top="28"
+            :padding-bottom="bottomPadding"
             class="canary-scroll"
             @scroll="sample"
             @prefetch-range="onPrefetchRange"
@@ -80,6 +81,7 @@ type Snapshot = {
 const scroller = ref<ScrollApi | null>(null);
 const threadId = ref('canary-thread-a');
 const renderOverscan = ref(5500);
+const bottomPadding = ref(0);
 const prefetchOverscan = ref(5500);
 const maintainBottom = ref(true);
 const mutationMode = ref<'append-prepend' | 'arbitrary'>('arbitrary');
@@ -305,6 +307,10 @@ const api = {
     getSnapshot: () => {
         sample();
         return { ...snapshot.value };
+    },
+    setBottomPadding: async (pixels: number) => {
+        bottomPadding.value = pixels;
+        await nextTick();
     },
     setOverscan: async (render: number, prefetch: number) => {
         renderOverscan.value = render;

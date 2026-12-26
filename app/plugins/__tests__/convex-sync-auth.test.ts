@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nextTick, reactive } from 'vue';
+import { nextTick, reactive, ref } from 'vue';
 import type { SyncScope, SyncState } from '~~/shared/sync/types';
 
 type SessionRecord = {
+    cloudAccess?: { enabled: boolean; expiresAt: number };
     session: null | {
         user?: { id: string };
         authenticated?: boolean;
@@ -29,6 +30,7 @@ type OutboxInstance = {
     flush: ReturnType<typeof vi.fn>;
     retryFailed: ReturnType<typeof vi.fn>;
     quarantineCorruptOps: ReturnType<typeof vi.fn>;
+    exportQuarantined: ReturnType<typeof vi.fn>;
 };
 
 type SubscriptionInstance = {
@@ -62,25 +64,14 @@ function createProvider(id = 'convex', mode: 'gateway' | 'direct' = 'gateway'): 
     };
 }
 
-const sessionState = reactive<{ value: SessionRecord }>({
-    value: {
-        session: {
-            authenticated: true,
-            workspace: { id: 'ws-1' },
-        },
-    },
-});
-
-const workspaceState = reactive<{ value: string | null }>({
-    value: 'ws-1',
-});
+const sessionState = ref<SessionRecord>({ session: null });
 
 const routeState = reactive({
     value: { path: '/chat' },
 });
 
 const watcherStops: Array<() => void> = [];
-const nuxtAppMock = { provide: vi.fn(), vueApp: { onUnmount: (cleanup: () => void) => { watcherStops.push(cleanup); } } };
+const nuxtAppMock = { runWithContext: (fn: () => unknown) => fn(), provide: vi.fn(), vueApp: { onUnmount: (cleanup: () => void) => { watcherStops.push(cleanup); } } };
 
 const pluginControl = vi.hoisted(() => {
     let release: () => void = () => undefined;
@@ -162,7 +153,7 @@ const authTokenBrokerMock = {
 };
 
 vi.mock('~/composables/auth/useSessionContext', () => ({
-    useSessionContext: () => ({ data: sessionState }),
+    useSessionContext: () => ({ data: sessionState, refresh: async () => sessionState.value }),
     getCachedSessionContext: () => sessionState.value.session,
 }));
 
@@ -190,6 +181,7 @@ vi.mock('~/core/sync/outbox-manager', () => ({
             stop: vi.fn(),
             flush: vi.fn(async () => true),
             retryFailed: vi.fn(async () => undefined),
+            exportQuarantined: vi.fn(async () => 'export'),
             quarantineCorruptOps: vi.fn(async () => ({ quarantined: 0, repaired: 0 })),
         };
         outboxInstances.push(instance);
@@ -226,15 +218,27 @@ vi.mock('~/core/sync/cursor-manager', () => ({
     cleanupCursorManager: vi.fn(),
 }));
 
+const subscribeActiveWorkspaceDb = vi.fn<typeof import('~/db/client').subscribeActiveWorkspaceDb>(() => vi.fn());
 vi.mock('~/db/client', () => ({
-    getActiveWorkspaceId: () => workspaceState.value,
+    subscribeActiveWorkspaceDb,
+    getActiveWorkspaceId: () => sessionState.value.session?.workspace?.id ?? null,
     createWorkspaceDb,
     setActiveWorkspaceDb,
 }));
 
-vi.mock('~/composables/workspace/useWorkspaceManager', () => ({
-    useWorkspaceManager: () => ({ activeWorkspaceId: workspaceState }),
+const confirmDeparture = vi.fn<() => Promise<boolean>>();
+vi.mock('~/composables/workspace/shouldClearWorkspaceForNullSession', () => ({
+    shouldClearWorkspaceForNullSession: confirmDeparture,
 }));
+vi.mock('~/utils/chat/useAi-internal/backgroundJobs', () => ({
+    abortBackgroundClientToolDispatchesForWorkspace: vi.fn(),
+}));
+vi.mock('~/utils/logout-cleanup', () => ({
+    logoutCleanup: vi.fn(), clearDevicePluginSecrets: vi.fn(), cleanupConfirmedLogout: vi.fn(),
+}));
+vi.mock('~/composables/plugins/workspace-plugin-coordinator', () => ({ stopWorkspacePluginsAndAwait: vi.fn() }));
+vi.mock('~/core/auth/useUserApiKey', () => ({ clearPersistedUserApiKey: vi.fn() }));
+vi.mock('~/utils/workspace-db-logout', () => ({ rememberWorkspaceCacheAccount: vi.fn(), resumePendingWorkspaceLogout: vi.fn() }));
 
 vi.mock('vue', async () => {
     const actual = await vi.importActual<typeof import('vue')>('vue');
@@ -276,6 +280,16 @@ type NuxtTestGlobals = typeof globalThis & {
     };
 };
 
+/**
+ * Runs the plugin, then waits for the engine setup it starts without holding
+ * up mount, the way awaiting the plugin used to.
+ */
+async function startSyncPlugin(): Promise<void> {
+    await (await import('~/plugins/convex-sync.client')).default;
+    await import('~/core/sync/client-sync-engine');
+    for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+}
+
 async function flushPluginAsyncWork(): Promise<void> {
     await nextTick();
     await vi.runOnlyPendingTimersAsync();
@@ -299,7 +313,6 @@ describe('sync engine plugin', () => {
                 workspace: { id: 'ws-1' },
             },
         };
-        workspaceState.value = 'ws-1';
         routeState.value = { path: '/chat' };
 
         providerRegistryState.active = createProvider('convex');
@@ -349,7 +362,7 @@ describe('sync engine plugin', () => {
             });
         });
         vi.stubGlobal('navigator', { locks: { request }, onLine: true });
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(subscriptionInstances[0]?.start).not.toHaveBeenCalled();
@@ -362,8 +375,124 @@ describe('sync engine plugin', () => {
         expect(subscriptionInstances[0]?.start).not.toHaveBeenCalled();
     });
 
+    it('binds each workspace once across DB bootstrap and sync, then releases the binding on unmount', async () => {
+        const unmount: Array<() => void> = [];
+        const register = vi.spyOn(nuxtAppMock.vueApp, 'onUnmount').mockImplementation(callback => unmount.push(callback));
+        try {
+            await (await import('~/plugins/00-workspace-db.client')).default;
+            await startSyncPlugin();
+            await flushPluginAsyncWork();
+            sessionState.value.session!.workspace = { id: 'ws-2' };
+            await flushPluginAsyncWork();
+            expect(setActiveWorkspaceDb.mock.calls).toEqual([['ws-1'], ['ws-2']]);
+            expect(subscriptionInstances.map(instance => instance.scope.workspaceId)).toEqual(['ws-1', 'ws-2']);
+            for (const dispose of unmount.splice(0)) dispose();
+            sessionState.value.session!.workspace = { id: 'ws-3' };
+            await flushPluginAsyncWork();
+            expect(setActiveWorkspaceDb).toHaveBeenCalledTimes(2);
+            expect(subscriptionInstances).toHaveLength(2);
+        } finally {
+            for (const dispose of unmount) dispose();
+            register.mockRestore();
+        }
+    });
+
+    it('keeps capture during a transient null session and tears down only on database departure', async () => {
+        const { cleanupHookBridge } = await import('~/core/sync/hook-bridge');
+        vi.mocked(cleanupHookBridge).mockClear();
+        confirmDeparture.mockResolvedValueOnce(false);
+        await (await import('~/plugins/00-workspace-db.client')).default;
+        const listener = subscribeActiveWorkspaceDb.mock.calls.at(-1)![0];
+        sessionState.value.session!.workspace = undefined;
+        await flushPluginAsyncWork();
+        expect(setActiveWorkspaceDb.mock.calls).toEqual([['ws-1']]);
+        expect(cleanupHookBridge).not.toHaveBeenCalled();
+        listener({ oldWorkspaceId: 'ws-1', newWorkspaceId: 'ws-1', generation: 2 });
+        expect(cleanupHookBridge).not.toHaveBeenCalled();
+        listener({ oldWorkspaceId: 'ws-1', newWorkspaceId: null, generation: 3 });
+        expect(cleanupHookBridge).toHaveBeenCalledExactlyOnceWith('or3-db-ws-1');
+    });
+
+    it('keeps Free Local capture configured while other consumers read the same workspace', async () => {
+        sessionState.value.cloudAccess = { enabled: false, expiresAt: 0 };
+        await (await import('~/plugins/00-workspace-db.client')).default;
+        await startSyncPlugin();
+        await flushPluginAsyncWork();
+        expect(hookBridgeMock.start).toHaveBeenLastCalledWith({ coalesceUnsent: true });
+        hookBridgeMock.start.mockClear();
+        const { useWorkspaceManager } = await import('~/composables/workspace/useWorkspaceManager');
+        expect(useWorkspaceManager().activeWorkspaceId.value).toBe('ws-1');
+        expect(hookBridgeMock.start).not.toHaveBeenCalled();
+        expect(setActiveWorkspaceDb).toHaveBeenCalledOnce();
+        expect(subscriptionInstances).toHaveLength(0);
+    });
+
+    it.each(['unmount', 'replacement'])('discards a late null-workspace check after %s', async transition => {
+        let finish!: (confirmed: boolean) => void;
+        confirmDeparture.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        const { useWorkspaceManager } = await import('~/composables/workspace/useWorkspaceManager');
+        const stop = useWorkspaceManager().bindWorkspaceDb();
+        sessionState.value.session!.workspace = undefined;
+        await nextTick();
+        if (transition === 'unmount') stop();
+        else sessionState.value.session!.workspace = { id: 'ws-2' };
+        finish(true);
+        await flushPluginAsyncWork();
+        expect(setActiveWorkspaceDb.mock.calls).toEqual(transition === 'unmount' ? [['ws-1']] : [['ws-1'], ['ws-2']]);
+    });
+
+    it.each(['mounted', 'disposed'])('recovers an interrupted engine download only while %s', async lifecycle => {
+        const setupSyncEngine = vi.fn(async () => {});
+        const interrupted = vi.fn(() => { throw new TypeError('Network interrupted'); });
+        vi.doMock('~/core/sync/client-sync-engine', interrupted);
+        try {
+            await (await import('~/plugins/convex-sync.client')).default;
+            await vi.dynamicImportSettled();
+            expect(interrupted).toHaveBeenCalledOnce();
+            expect(vi.getTimerCount()).toBe(1);
+            if (lifecycle === 'disposed') for (const stop of watcherStops.splice(0)) stop();
+            vi.doMock('~/core/sync/client-sync-engine', () => ({ setupSyncEngine }));
+            await vi.advanceTimersByTimeAsync(500);
+            await vi.dynamicImportSettled();
+            expect(setupSyncEngine).toHaveBeenCalledTimes(lifecycle === 'mounted' ? 1 : 0);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally { vi.doUnmock('~/core/sync/client-sync-engine'); }
+    });
+
+    it('retries an interrupted initial history read without waiting for another session event', async () => {
+        const db = createWorkspaceDb('ws-1');
+        const attempt = vi.spyOn(db.sync_state, 'get').mockRejectedValueOnce(
+            new DOMException('Connection to indexed database server lost', 'UnknownError'));
+        await startSyncPlugin();
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(499);
+        expect(attempt).toHaveBeenCalled();
+        expect(subscriptionInstances).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(subscriptionInstances).toHaveLength(1);
+        expect(outboxInstances[0]?.start).toHaveBeenCalledOnce();
+    });
+
+    it('does not return an in-flight support export to the next account in the same workspace', async () => {
+        sessionState.value = { session: { authenticated: true, user: { id: 'a' }, workspace: { id: 'ws-1' } } };
+        await startSyncPlugin();
+        await flushPluginAsyncWork();
+        const control = nuxtAppMock.provide.mock.calls.find(([key]) => key === 'syncEngine')![1] as
+            { exportQuarantined(): Promise<string | null> };
+        await expect(control.exportQuarantined()).resolves.toBe('export');
+        let finish!: (value: string) => void;
+        outboxInstances[0]!.exportQuarantined.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+        const pending = control.exportQuarantined();
+        sessionState.value = { session: { authenticated: true, user: { id: 'b' }, workspace: { id: 'ws-1' } } };
+        const stale = control.exportQuarantined();
+        finish('private evidence');
+        await expect(pending).resolves.toBeNull();
+        await expect(stale).resolves.toBeNull();
+        expect(outboxInstances[0]!.exportQuarantined).toHaveBeenCalledTimes(2);
+    });
+
     it('starts sync engine when provider and workspace are available', async () => {
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(outboxInstances).toHaveLength(1);
@@ -382,7 +511,7 @@ describe('sync engine plugin', () => {
             },
         };
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(outboxInstances).toHaveLength(0);
@@ -398,7 +527,7 @@ describe('sync engine plugin', () => {
             },
         };
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
 
         providerRegistryState.active = null;
         sessionState.value = {
@@ -429,7 +558,7 @@ describe('sync engine plugin', () => {
             .mockResolvedValueOnce(null)
             .mockResolvedValue('token');
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await Promise.resolve();
 
         expect(outboxInstances).toHaveLength(0);
@@ -453,7 +582,7 @@ describe('sync engine plugin', () => {
             },
         };
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
 
         providerRegistryState.active = null;
         sessionState.value = {
@@ -479,12 +608,11 @@ describe('sync engine plugin', () => {
     });
 
     it('stops current engine and starts a new one when workspace changes', async () => {
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         const firstProvider = providerRegistryState.active;
         sessionState.value.session!.workspace = { id: 'ws-2' };
-        workspaceState.value = 'ws-2';
         await nextTick();
         await flushPluginAsyncWork();
 
@@ -497,7 +625,7 @@ describe('sync engine plugin', () => {
     });
 
     it('stops sync without clobbering active workspace DB on admin route transitions', async () => {
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         routeState.value = { path: '/admin/extensions' };
@@ -513,7 +641,7 @@ describe('sync engine plugin', () => {
 
     it('starts OutboxManager only after subscription bootstrap resolves', async () => {
         pluginControl.blockStart();
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await vi.waitFor(() => expect(subscriptionInstances).toHaveLength(1));
 
         expect(subscriptionInstances[0]?.start).toHaveBeenCalledTimes(1);
@@ -530,10 +658,11 @@ describe('sync engine plugin', () => {
         pluginControl.runtime.ssrAuthEnabled = false;
         providerRegistryState.active = createProvider('convex', 'direct');
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(createGatewaySyncProvider).not.toHaveBeenCalled();
+        expect(setActiveWorkspaceDb.mock.calls).toEqual([['ws-1']]);
         expect(outboxInstances).toHaveLength(1);
         expect(subscriptionInstances).toHaveLength(1);
     });
@@ -545,7 +674,7 @@ describe('sync engine plugin', () => {
         providerRegistryState.active = provider;
         const error = vi.spyOn(console, 'error').mockImplementation(() => {});
         try {
-            await (await import('~/plugins/convex-sync.client')).default;
+            await startSyncPlugin();
             await flushPluginAsyncWork();
             const engine = nuxtAppMock.provide.mock.calls.find(([key]) => key === 'syncEngine')?.[1] as
                 { start(workspaceId: string): Promise<void>; isRunning(): boolean };
@@ -562,7 +691,7 @@ describe('sync engine plugin', () => {
         pluginControl.runtime.ssrAuthEnabled = false;
         providerRegistryState.active = null;
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(outboxInstances).toHaveLength(0);
@@ -570,13 +699,11 @@ describe('sync engine plugin', () => {
     });
     it('cancels superseded starts and runs only the latest workspace after an A/B/C race', async () => {
         pluginControl.blockStart();
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await Promise.resolve();
         sessionState.value.session!.workspace = { id: 'ws-2' };
-        workspaceState.value = 'ws-2';
         await nextTick();
         sessionState.value.session!.workspace = { id: 'ws-3' };
-        workspaceState.value = 'ws-3';
         await nextTick();
         pluginControl.releaseStart();
         await flushPluginAsyncWork();
@@ -595,7 +722,7 @@ describe('sync engine plugin', () => {
 
     it('restarts visibility coverage when the principal changes within one workspace', async () => {
         sessionState.value.session!.user = { id: 'alice' };
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
         sessionState.value.session!.user = { id: 'bob' };
         await nextTick();

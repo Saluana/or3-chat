@@ -5,30 +5,10 @@ import { openChatUpstream, resolveChatCredential } from '../../utils/ai/chat-rou
 import { readChatLimits } from '../../utils/chat/chat-limits';
 import { publicErrorEnvelope, parseRetryAfter } from '~~/shared/errors';
 /**
- * @module server/api/openrouter/stream.post
- *
- * Purpose:
- * Proxies chat completion requests to OpenRouter, supporting both direct SSE streaming
- * and background job offloading for long-running tasks.
- *
- * Responsibilities:
- * - Validates API keys (Server-side env vs. Client-provided header).
- * - Enforces Rate Limits (via `checkAndRecordLlmRequest`).
- * - Forking Logic:
- *   - Direct Streaming: Pipes upstream SSE to client.
- *   - Background Job: Offloads via `startBackgroundStream` if requested or required.
- * - Error Handling: Translates upstream errors to 4xx/5xx responses.
- *
- * Behavior:
- * - Checks `x-or3-background`: If true (and available), spawns background job + returns 202.
- * - Checks Rate Limits ($Limit/User & $Limit/IP).
- * - Forwards headers (Referer, X-Title) for OpenRouter rankings.
- * - Aborts upstream request if client disconnects.
- *
- * Security:
- * - Key Precedence: User Key (if allowed) > Server Key.
- * - Rate Limiting: Strict token bucket enforcement.
- * - Logs: Never logs API keys.
+ * Authorized OpenRouter/OpenAI chat proxy. Apply per-minute and rolling
+ * daily provider limits. Body _background requests durable admission and
+ * a JSON acknowledgement. Foreground requests stream SSE until disconnect.
+ * Only the selected provider credential is forwarded upstream.
  */
 import { getRequestIP, setResponseHeader } from 'h3';
 import {
@@ -123,6 +103,8 @@ export default defineEventHandler(async (event) => {
         return { error: 'Fallback model lists are not accepted in chat requests.', code: 'unsupported_model_routing' };
     }
     const backgroundRequested = isBackgroundModeRequest(body);
+    const mediaDefaults = body._mediaDefaults;
+    delete body._mediaDefaults;
     const toolRoundLimit = ToolRoundLimitSchema.safeParse(body._maxToolRounds ?? null);
     if (!toolRoundLimit.success || (!backgroundRequested && body._maxToolRounds !== undefined)) {
         setResponseStatus(event, 400);
@@ -158,7 +140,7 @@ export default defineEventHandler(async (event) => {
         if (!isSsrAuthEnabled(event)) return null;
         return cachedSession ??= await resolveSessionContext(event);
     };
-    if (isSsrAuthEnabled(event)) requireCloudMutation(event);
+    if (backgroundRequested || isSsrAuthEnabled(event)) requireCloudMutation(event);
     const modelSession = await getSession();
     if (hasDeviceConnectorTools(body.tools) && (backgroundRequested || !await canUseDeviceConnectors(event, modelSession))) {
         setResponseStatus(event, 403);
@@ -180,10 +162,40 @@ export default defineEventHandler(async (event) => {
     // Credential guidance names the router that owns the selected model.
     const router = isOpenAiModel(body.model) ? 'openai' as const : undefined;
     const apiKey = selected.apiKey;
-    if (backgroundRequested) requireCloudMutation(event);
     if (!apiKey) {
         setResponseStatus(event, 400);
         return publicErrorEnvelope({ code: 'ERR_AUTH', status: 400, source: 'provider', credentialSource: selected.source, router, retryable: false });
+    }
+
+    if (backgroundRequested && !isBackgroundStreamingAvailable()) {
+        // A request that asked for durable background execution must never
+        // silently fall through to a client-bound foreground SSE response: the
+        // client would retry admission and the foreground requests would bypass
+        // background admission deduplication. Return a structured, non-retryable
+        // capability error instead.
+
+        setResponseStatus(event, 503);
+        return {
+            error: 'Background streaming is not enabled on this server',
+            code: 'background_streaming_disabled',
+        };
+    }
+
+    let background;
+    if (backgroundRequested) {
+        const userId = modelSession?.user?.id;
+        const workspaceId = modelSession?.workspace?.id;
+        if (!modelSession?.authenticated || !userId || !workspaceId) {
+            setResponseStatus(event, 401);
+            return { error: 'Authentication required for background streaming' };
+        }
+        requireCan(modelSession, 'workspace.write', { kind: 'workspace', id: workspaceId });
+        const validation = validateBackgroundParams(body);
+        if (!validation.valid) {
+            setResponseStatus(event, 400);
+            return { error: validation.error };
+        }
+        background = { userId, workspaceId, validation };
     }
 
     const limits = config.limits;
@@ -239,84 +251,37 @@ export default defineEventHandler(async (event) => {
         }
     }
 
-    // Check maxMessagesPerDay limit (24-hour rolling window)
-    // Uses pluggable provider with atomic check-and-record
-    // We'll check daily limit and record atomically
-    const provider = dailyConfig ? getRateLimitProvider() : null;
-    let dailyLimitResult: { allowed: boolean; remaining: number; retryAfterMs?: number } | null = null;
+    // A client-supplied turn ID or round label is never proof of a previous charge.
+    // Defer accounting until the final dispatch boundary after payload validation.
+    async function chargeDaily() {
+        if (!dailyConfig) return;
+        const provider = getRateLimitProvider();
+        const result = await provider.checkAndRecord(`daily:${rateKey}`, dailyConfig);
+        setResponseHeader(event, 'X-DailyLimit-Limit', String(dailyConfig.maxRequests));
+        setResponseHeader(event, 'X-DailyLimit-Remaining', String(result.remaining));
+        if (result.allowed) return;
+        setResponseHeader(event, 'Retry-After', Math.ceil((result.retryAfterMs ?? 1000) / 1000));
+        setResponseStatus(event, 429);
+        return publicErrorEnvelope({ code: 'ERR_DAILY_LIMIT', status: 429,
+            retryAfterMs: result.retryAfterMs, retryable: false });
+    }
 
-    if (dailyConfig && provider) {
-        const dailyKey = `daily:${rateKey}`;
-        // Atomic check-and-record to prevent race conditions
-        dailyLimitResult = await provider.checkAndRecord(dailyKey, dailyConfig);
-        if (!dailyLimitResult.allowed) {
-            const retryAfterSec = Math.ceil(
-                (dailyLimitResult.retryAfterMs ?? 1000) / 1000
-            );
-            setResponseHeader(event, 'Retry-After', retryAfterSec);
-            setResponseHeader(
-                event,
-                'X-DailyLimit-Limit',
-                String(dailyConfig.maxRequests)
-            );
-            setResponseHeader(
-                event,
-                'X-DailyLimit-Remaining',
-                String(dailyLimitResult.remaining)
-            );
-            setResponseStatus(event, 429);
-            return `Daily message limit reached (${dailyConfig.maxRequests}). Try again tomorrow.`;
-        }
+    const requestId = crypto.randomUUID();
+    function dispatchFailure(status: number, error: unknown) {
+        // Name and code identify the cause. Its message can hold hosts or keys.
+        const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+        const { name: errorName, code: errorCode } = (cause ?? {}) as { name?: unknown; code?: unknown };
+        console.error({ event: 'chat.dispatch.failed', status, provider: router ?? 'openrouter', requestId,
+            background: backgroundRequested, errorName, errorCode });
+        setResponseHeader(event, 'X-Request-Id', requestId);
+        setResponseStatus(event, status);
+        return publicErrorEnvelope({ status, source: 'provider', router, retryable: true });
     }
 
     await resolveCloudAttachments(event, modelSession, body);
 
-    // =============================
-    // BACKGROUND MODE HANDLING
-    // =============================
-    // If background mode is requested and enabled, start a background job
-    // and return immediately with the job ID.
-    if (backgroundRequested && isBackgroundStreamingAvailable()) {
-
-        // Resolve user ID for authorization
-        let userId: string | null = null;
-        let workspaceId: string | null = null;
-        const session = await getSession();
-        if (session) {
-            if (session.authenticated && session.user?.id && session.workspace?.id) {
-                userId = session.user.id;
-                workspaceId = session.workspace.id;
-            }
-            if (!userId || !workspaceId) {
-                if (process.env.NODE_ENV !== 'production') {
-                    console.warn('[openrouter][stream][bg] session missing for background request', {
-                        authenticated: session.authenticated,
-                        hasUser: Boolean(session.user?.id),
-                        hasWorkspace: Boolean(session.workspace?.id),
-                    });
-                }
-
-            }
-        }
-
-        if (!userId || !workspaceId) {
-
-            setResponseStatus(event, 401);
-            return { error: 'Authentication required for background streaming' };
-        }
-
-        requireCan(session, 'workspace.write', {
-            kind: 'workspace',
-            id: workspaceId,
-        });
-
-        const validation = validateBackgroundParams(body);
-        if (!validation.valid) {
-
-            setResponseStatus(event, 400);
-            return { error: validation.error };
-        }
-
+    if (background) {
+        const { userId, workspaceId, validation } = background;
         const host = getHeader(event, 'host') || 'localhost';
         const proto = getProxyRequestProtocol(
             event,
@@ -324,16 +289,30 @@ export default defineEventHandler(async (event) => {
         ) ?? (normalizeHost(host) === 'localhost' ? 'http' : 'https');
 
         try {
-            const contextPolicy = await resolveServerContextPolicy(body, apiKey, config.openrouterBaseUrl);
-            body = await admitBackgroundProviderBody(body, contextPolicy);
-            if (contextPolicy) body._context = captureContextEnvelope(contextPolicy);
-
-            const chatLimits = (await readChatLimits(event, workspaceId)).effective;
+            // Only overlap reads after authorization and per-minute rate accounting. Report failures in admission order.
+            const [admission, limitsResult, modelsResult] = await Promise.allSettled([
+                (async () => {
+                    const contextPolicy = await resolveServerContextPolicy(body, apiKey, config.openrouterBaseUrl);
+                    const admitted: Record<string, unknown> = await admitBackgroundProviderBody(body, contextPolicy);
+                    if (contextPolicy) admitted._context = captureContextEnvelope(contextPolicy);
+                    return { body: admitted, contextPolicy };
+                })(),
+                readChatLimits(event, workspaceId),
+                readWorkspaceModels(event, workspaceId),
+            ]);
+            if (admission.status === 'rejected') throw admission.reason;
+            if (limitsResult.status === 'rejected') throw limitsResult.reason;
+            if (modelsResult.status === 'rejected') throw modelsResult.reason;
+            const chatLimits = limitsResult.value.effective;
+            const media = mediaDefaults === undefined ? undefined :
+                await (await import('../../utils/or-media/admission')).admitMedia(event, modelSession, body.tools, mediaDefaults);
+            const rejection = await chargeDaily();
+            if (rejection) return rejection;
             const result = await startBackgroundStream({
-                body,
-                contextPolicy,
+                ...(media && { media }),
+                ...admission.value, bodyAdmitted: true,
                 chatLimits: { ...chatLimits, toolIterations: effectiveToolRoundLimit(chatLimits.toolIterations, toolRoundLimit.data) },
-                workspaceModels: await readWorkspaceModels(event, workspaceId),
+                workspaceModels: modelsResult.value,
                 apiKey,
                 credentialSource: selected.source,
                 userId,
@@ -395,31 +374,15 @@ export default defineEventHandler(async (event) => {
                 setResponseStatus(event, 429);
                 return { code: 'background_capacity_exceeded', error: err.message };
             }
-            setResponseStatus(event, 500);
-            return { error: err instanceof Error ? err.message : 'Background stream failed' };
+            return dispatchFailure(500, err);
         }
     }
-    if (backgroundRequested && !isBackgroundStreamingAvailable()) {
-        // A request that asked for durable background execution must never
-        // silently fall through to a client-bound foreground SSE response: the
-        // client would retry admission and the foreground requests would bypass
-        // background admission deduplication. Return a structured, non-retryable
-        // capability error instead.
-
-        setResponseStatus(event, 503);
-        return {
-            error: 'Background streaming is not enabled on this server',
-            code: 'background_streaming_disabled',
-        };
-    }
-
     // =============================
     // FOREGROUND STREAMING (existing behavior)
     // =============================
 
     // These fields are routing metadata for OR3, not OpenRouter request
-    // fields. A background request can reach this fallback when the durable
-    // worker is unavailable; never leak its internal identifiers upstream.
+    // fields. Never leak internal identifiers upstream.
     const {
         _background: _backgroundRequest,
         _threadId: _backgroundThreadId,
@@ -478,6 +441,8 @@ export default defineEventHandler(async (event) => {
             throw error;
         }
 
+        const rejection = await chargeDaily();
+        if (rejection) return rejection;
         // Req 2: Proxy POST to OpenRouter with Accept: text/event-stream
         let upstream: Response;
         let upstreamErrorText: string | undefined;
@@ -501,15 +466,7 @@ export default defineEventHandler(async (event) => {
 
                 return;
             }
-            if (e instanceof OpenRouterTimeoutError) {
-
-                setResponseStatus(event, 504);
-                return e.message;
-            }
-            // Other network error
-
-            setResponseStatus(event, 502);
-            return publicErrorEnvelope({ status: 502, source: 'provider', retryable: true });
+            return dispatchFailure(e instanceof OpenRouterTimeoutError ? 504 : 502, e);
         }
 
         // Handle upstream non-OK responses
@@ -544,21 +501,6 @@ export default defineEventHandler(async (event) => {
                 event,
                 'X-RateLimit-Remaining',
                 String(minuteResult.remaining)
-            );
-        }
-
-        // Daily limit already recorded atomically in checkAndRecord
-        // Add daily limit headers for successful requests
-        if (dailyConfig && dailyLimitResult) {
-            setResponseHeader(
-                event,
-                'X-DailyLimit-Limit',
-                String(dailyConfig.maxRequests)
-            );
-            setResponseHeader(
-                event,
-                'X-DailyLimit-Remaining',
-                String(dailyLimitResult.remaining)
             );
         }
 

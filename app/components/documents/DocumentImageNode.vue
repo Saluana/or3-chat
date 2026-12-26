@@ -5,17 +5,18 @@
         :style="{ '--image-width': `${imageWidth}%` }"
         :data-align="alignment"
     >
-        <div class="image-frame" data-drag-handle>
-            <div v-if="loading" class="image-placeholder">Loading image…</div>
+        <div class="image-frame" data-drag-handle :aria-busy="loading" :inert="loading && !!objectUrl">
+            <div v-if="loading && !objectUrl" class="image-placeholder or3-loading-delay" :style="{ aspectRatio }">Loading image…</div>
             <img
                 v-else-if="objectUrl"
                 :src="objectUrl"
                 :alt="node.attrs.alt || ''"
                 draggable="false"
+                @mousedown.left="focusSelectedImage"
             />
             <div v-else class="image-placeholder image-error">Image unavailable</div>
         </div>
-        <div v-if="selected" class="image-controls" contenteditable="false">
+        <div v-if="selected" :inert="loading" class="image-controls" contenteditable="false">
             <label class="image-description">
                 <span class="sr-only">Image alt text</span>
                 <UInput
@@ -54,15 +55,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/vue-3';
 import { getFileBlob } from '~/db/files';
+import { imagePreview } from '~/utils/files/image-previews';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useIcon } from '~/composables/useIcon';
 
 const props = defineProps<NodeViewProps>();
 const objectUrl = ref('');
+const aspectRatio = ref<string>();
 const loading = ref(false);
 const resizeIcon = useIcon('editor.image.resize');
 const alignLeftIcon = useIcon('editor.image.align-left');
@@ -82,7 +85,11 @@ function releaseUrl() {
 // A node belongs to the document/editor scope in which it was mounted.
 const ownerDb = getDb();
 const ownerGeneration = getWorkspaceGeneration();
-const ownerAccount = getLocalWorkspaceSession()?.user?.id ?? null;
+function identity() {
+    const session = getLocalWorkspaceSession();
+    return JSON.stringify([session?.user?.id, session?.workspace?.id, session?.role, session?.authorizationRevision]);
+}
+const ownerAccount = identity();
 let requestRevision = 0;
 let scopeValid = true;
 let disposed = false;
@@ -90,11 +97,12 @@ let disposed = false;
 function hasOwnerScope() {
     return scopeValid && !disposed && getDb() === ownerDb &&
         getWorkspaceGeneration() === ownerGeneration &&
-        (getLocalWorkspaceSession()?.user?.id ?? null) === ownerAccount;
+        identity() === ownerAccount;
 }
 
 function invalidateOwner() {
     scopeValid = false;
+    aspectRatio.value = undefined;
     requestRevision++;
     releaseUrl();
     loading.value = false;
@@ -102,30 +110,62 @@ function invalidateOwner() {
 
 async function loadImage(hash: string) {
     const revision = ++requestRevision;
-    releaseUrl();
-    loading.value = false;
-    if (!hash || !hasOwnerScope()) return;
+    if (!hash || !hasOwnerScope()) {
+        releaseUrl();
+        loading.value = false;
+        return;
+    }
     loading.value = true;
+    aspectRatio.value = undefined;
     const current = () => revision === requestRevision && hasOwnerScope() &&
         String(props.node.attrs.hash || '') === hash;
+    let next = '';
+    let committed = false;
     try {
-        const blob = await getFileBlob(hash, ownerDb);
-        if (blob && current()) objectUrl.value = URL.createObjectURL(blob);
+        // Metadata is a layout hint. It must not block an otherwise readable
+        // original or start a second read in a replacement workspace.
+        void ownerDb.file_meta?.get(hash).then(meta => {
+            if (current() && meta?.width && meta.height) aspectRatio.value = meta.width + ' / ' + meta.height;
+        }).catch(() => {});
+        const blob = await imagePreview(hash, 960, () => getFileBlob(hash, ownerDb), { db: ownerDb, current });
+        if (!blob || !current()) return;
+        next = URL.createObjectURL(blob);
+        const image = new Image();
+        image.src = next;
+        await image.decode?.();
+        if (!current()) return;
+        const previous = objectUrl.value;
+        objectUrl.value = next;
+        committed = true;
+        next = '';
+        if (previous) void nextTick(() => URL.revokeObjectURL(previous));
     } catch {
-        // The unavailable placeholder is also the local read failure state.
+        // A failed replacement must not masquerade as the previous image.
     } finally {
-        if (current()) loading.value = false;
+        if (next) URL.revokeObjectURL(next);
+        if (current()) {
+            if (!committed) releaseUrl();
+            loading.value = false;
+        }
     }
 }
 
 const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(invalidateOwner);
-watch(() => getLocalWorkspaceSession()?.user?.id ?? null, invalidateOwner, { flush: 'sync' });
+watch(identity, invalidateOwner, { flush: 'sync' });
 watch(() => String(props.node.attrs.hash || ''), loadImage, { immediate: true });
 onBeforeUnmount(() => {
     disposed = true;
     stopWorkspaceSubscription();
     invalidateOwner();
 });
+
+// The first block can already be selected on reload. Focus through the
+// editor so the browser caret doesn't move into the following paragraph.
+function focusSelectedImage() {
+    if (props.selected && props.editor.isEditable && hasOwnerScope() && !props.editor.view.hasFocus()) {
+        props.editor.view.focus();
+    }
+}
 
 function setAlt(event: Event) {
     if (!props.editor.isEditable || !hasOwnerScope()) return;

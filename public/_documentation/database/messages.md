@@ -42,7 +42,7 @@ Thread message CRUD utilities with hook integration, sparse indexing, and attach
 | `prepareMessageAppend(input)` | Runs append preparation hooks and returns a validated value plus its `afterCommit` notification. |
 | `appendMessageRows(db, value)` | Hook-free append and timestamp update within the caller's captured write transaction. |
 | `moveMessage(messageId, toThreadId)`              | Moves a message to another live thread, retains referenced tool-result bytes, and reindexes. |
-| `copyMessage(messageId, toThreadId)`              | Duplicates a message into another live thread with a new ID and retains referenced tool-result bytes. |
+| `copyMessage(messageId, toThreadId)`              | Duplicates a message into another live thread with a new ID and retains referenced tool-result bytes and attachment references in the same transaction. |
 | `insertMessageAfter(afterId, input)`              | Inserts between two messages, normalizing indexes as needed.                                |
 | `normalizeThreadIndexes(threadId, start?, step?)` | Reassigns sequential indexes (default 1000 spacing).                                        |
 | `compareMessageOrder(a, b)`                       | Orders by `index`, then `order_key`, then `id`; used by `messagesByThread`.                 |

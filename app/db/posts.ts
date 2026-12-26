@@ -14,7 +14,8 @@
  */
 import { getDb, type Or3DB } from './client';
 
-import { dbTry, dbRequired } from './dbTry';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { nowSec, parseOrThrow, nextClock, getWriteTxTableNames } from './util';
 import {
@@ -214,8 +215,13 @@ export async function upsertPost(value: Post, scope?: PostWriteScope): Promise<v
         mutable.meta = normalizeMeta(mutable.meta);
     }
     scope?.assertCurrent();
-    await db.transaction('rw', getWriteTxTableNames(db, 'posts'), async () => {
-        const validated = parseOrThrow(PostSchema, filtered);
+    const validated = parseOrThrow(PostSchema, filtered);
+    await hooks.doAction('db.posts.upsert:action:before', {
+        entity: toPostEntity(validated),
+        tableName: 'posts',
+    });
+    const saved = await db.transaction('rw', getWriteTxTableNames(db, 'posts'), async () => {
+        scope?.assertCurrent();
         const existing = await dbRequired(() => db.posts.get(validated.id), {
             op: 'read',
             entity: 'posts',
@@ -225,18 +231,15 @@ export async function upsertPost(value: Post, scope?: PostWriteScope): Promise<v
             ...validated,
             clock: nextClock(existing?.clock ?? validated.clock),
         };
-        await hooks.doAction('db.posts.upsert:action:before', {
-            entity: toPostEntity(next),
-            tableName: 'posts',
-        });
         await dbRequired(
             () => { scope?.assertCurrent(); return db.posts.put(next); },
             { op: 'write', entity: 'posts', action: 'upsert' }
         );
-        await hooks.doAction('db.posts.upsert:action:after', {
-            entity: toPostEntity(next),
-            tableName: 'posts',
-        });
+        return next;
+    });
+    await hooks.doAction('db.posts.upsert:action:after', {
+        entity: toPostEntity(saved),
+        tableName: 'posts',
     });
 }
 
@@ -255,7 +258,7 @@ export async function upsertPost(value: Post, scope?: PostWriteScope): Promise<v
  */
 export function getPost(id: string) {
     const hooks = useHooks();
-    return dbTry(() => getDb().posts.get(id), {
+    return dbRead(getDb(), db => db.posts.get(id), {
         op: 'read',
         entity: 'posts',
         action: 'get',
@@ -281,7 +284,7 @@ export function getPost(id: string) {
  */
 export function allPosts() {
     const hooks = useHooks();
-    return dbTry(() => getDb().posts.filter(isPublicPost).toArray(), {
+    return dbRead(getDb(), db => db.posts.filter(isPublicPost).toArray(), {
         op: 'read',
         entity: 'posts',
         action: 'all',
@@ -306,9 +309,10 @@ export function allPosts() {
 export function searchPosts(term: string) {
     const q = term.toLowerCase();
     const hooks = useHooks();
-    return dbTry(
-        () =>
-            getDb().posts
+    return dbRead(
+        getDb(),
+        db =>
+            db.posts
                 .filter(
                     (p) =>
                         isPublicPost(p) && p.title.toLowerCase().includes(q)
@@ -337,36 +341,17 @@ export async function softDeletePost(id: string, scope?: PostWriteScope): Promis
     const db = scope?.db ?? getDb();
     scope?.assertCurrent();
     const hooks = useHooks();
-    await db.transaction(
-        'rw',
-        getWriteTxTableNames(db, 'posts', { includeTombstones: true }),
-        async () => {
-        const p = await dbRequired(() => db.posts.get(id), {
-            op: 'read',
-            entity: 'posts',
-            action: 'get',
-        });
-        if (!p) return;
-        if (p.deleted) return;
-        await hooks.doAction('db.posts.delete:action:soft:before', {
-            entity: toPostEntity(p),
-            id: p.id,
-            tableName: 'posts',
-        });
+    const existing = await dbRequired(() => db.posts.get(id), { op: 'read', entity: 'posts', action: 'get' });
+    if (!existing || existing.deleted) return;
+    const payload = { entity: toPostEntity(existing), id, tableName: 'posts' };
+    await hooks.doAction('db.posts.delete:action:soft:before', payload);
+    await db.transaction('rw', getWriteTxTableNames(db, 'posts', { includeTombstones: true }), async () => {
+        if (JSON.stringify(await db.posts.get(id)) !== JSON.stringify(existing))
+            throw new Error('Post changed before deletion.');
         scope?.assertCurrent();
-        await db.posts.put({
-            ...p,
-            deleted: true,
-            updated_at: nowSec(),
-            clock: nextClock(p.clock),
-        });
-        await hooks.doAction('db.posts.delete:action:soft:after', {
-            entity: toPostEntity(p),
-            id: p.id,
-            tableName: 'posts',
-        });
-        }
-    );
+        await db.posts.put({ ...existing, deleted: true, updated_at: nowSec(), clock: nextClock(existing.clock) });
+    });
+    await hooks.doAction('db.posts.delete:action:soft:after', payload);
 }
 
 /**
@@ -385,28 +370,14 @@ export async function softDeletePost(id: string, scope?: PostWriteScope): Promis
 export async function hardDeletePost(id: string): Promise<void> {
     const hooks = useHooks();
     const db = getDb();
-    await db.transaction(
-        'rw',
-        getWriteTxTableNames(db, 'posts', { includeTombstones: true }),
-        async () => {
-        const existing = await dbRequired(() => db.posts.get(id), {
-            op: 'read',
-            entity: 'posts',
-            action: 'get',
-        });
-        if (!existing) return;
-
-        await hooks.doAction('db.posts.delete:action:hard:before', {
-            entity: toPostEntity(existing),
-            id,
-            tableName: 'posts',
-        });
+    const existing = await dbRequired(() => db.posts.get(id), { op: 'read', entity: 'posts', action: 'get' });
+    if (!existing) return;
+    const payload = { entity: toPostEntity(existing), id, tableName: 'posts' };
+    await hooks.doAction('db.posts.delete:action:hard:before', payload);
+    await db.transaction('rw', getWriteTxTableNames(db, 'posts', { includeTombstones: true }), async () => {
+        if (JSON.stringify(await db.posts.get(id)) !== JSON.stringify(existing))
+            throw new Error('Post changed before deletion.');
         await db.posts.delete(id);
-        await hooks.doAction('db.posts.delete:action:hard:after', {
-            entity: toPostEntity(existing),
-            id,
-            tableName: 'posts',
-        });
-        }
-    );
+    });
+    await hooks.doAction('db.posts.delete:action:hard:after', payload);
 }

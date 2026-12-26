@@ -144,4 +144,63 @@ describe('workspace plugin coordination', () => {
         expect(stop).toHaveBeenCalledTimes(1);
         expect(reconcile).not.toHaveBeenCalled();
     });
+
+    it('withholds plugins whose plan ended when an online check fails, and checks again', async () => {
+        vi.useFakeTimers();
+        const response = snapshot('one');
+        const base = { version: '1.0.0', pluginApiVersion: '1', policyRevision: 'p', grantsRevision: 'g', resolvedDependencyKeys: [], descriptorKey: 'sha256-a' as const };
+        for (const [id, planEndsAt] of [['plan', Date.now() + 10_000], ['later', Date.now() + 86_400_000], ['free', undefined]] as const) {
+            response.enabledPluginIds.push(id);
+            response.runtime[id] = { descriptorStatus: 'ready', loadAllowed: true, hasServerRoutes: false, lifecycleCoverage: 'legacy-global-possible', planEndsAt,
+                descriptor: { ...base, id, workspaceId: 'one', manifestVersion: 1, source: 'extension', trust: 'trusted-host', artifact: { kind: 'bundled-v1', hostBuildId: 'build', moduleKey: id, rebuildRequired: true } } };
+        }
+        let answer: () => Promise<unknown> = async () => response;
+        const coordinator = new WorkspacePluginCoordinator({ fetchManifest: () => answer(), onError: vi.fn() });
+        const running: string[][] = [];
+        const paused: (string | undefined)[] = [];
+        coordinator.register({ name: 'trusted', stop: async () => {}, reconcile: async (manifest) => { running.push(manifest.enabledPluginIds); } });
+        coordinator.register({ name: 'portable', stop: async () => {}, reconcile: async () => { paused.push(undefined); },
+            pause: async (manifest) => { paused.push(manifest.runtime.plan?.loadDeniedReason); } });
+        const context = { workspaceId: 'one', sessionKey: 'alice' };
+        try {
+            await coordinator.refresh(context);
+            // A failed check before the plan ends changes nothing.
+            answer = async () => { throw new Error('unavailable'); };
+            await coordinator.refresh(context);
+            expect(running).toEqual([['plan', 'later', 'free']]);
+            // It does not postpone the check at the end either.
+            await vi.advanceTimersByTimeAsync(11_000);
+            expect(running.at(-1)).toEqual(['later', 'free']);
+            answer = async () => response;
+            response.runtime.plan!.planEndsAt = Date.now() + 10_000;
+            await coordinator.refresh(context);
+            running.length = paused.length = 0;
+            answer = async () => { throw new Error('unavailable'); };
+
+            // Offline, an open plugin carries on past the end.
+            vi.stubGlobal('navigator', { onLine: false });
+            await vi.advanceTimersByTimeAsync(60_000);
+            await coordinator.refresh(context);
+            expect(running).toEqual([]);
+
+            // Reconnecting to a site that never answers must not leave it running.
+            vi.stubGlobal('navigator', { onLine: true });
+            answer = () => new Promise(() => {});
+            void coordinator.refresh(context);
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(running.at(-1)).toEqual(['later', 'free']);
+            expect(paused).toEqual(['shop-unavailable']);
+
+            // It asks again by itself, and a good answer restores everything.
+            response.runtime.plan!.planEndsAt = Date.now() + 86_400_000;
+            answer = async () => response;
+            await vi.advanceTimersByTimeAsync(31_000);
+            expect(running.at(-1)).toEqual(['plan', 'later', 'free']);
+            expect(paused.at(-1)).toBeUndefined();
+        } finally {
+            await coordinator.dispose();
+            vi.unstubAllGlobals();
+            vi.useRealTimers();
+        }
+    });
 });

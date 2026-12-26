@@ -19,8 +19,8 @@ FROM docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87
 # depend on the snapshot service; verify their checksums before extraction.
 # Package extraction runs natively; the tiny cleanup uses the target BusyBox
 # through BuildKit emulation when cross-building an image.
-FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS operator-base
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS patched-zlib
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS operator-base
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS patched-zlib
 ARG TARGETARCH
 COPY scripts/docker/vendor/zlib/ /zlib/
 COPY --from=operator-base /var/lib/dpkg/status /zlib/operator-status
@@ -40,16 +40,20 @@ RUN node --input-type=module -e 'import fs from "node:fs"; const blocks=fs.readF
 # version instead of inheriting whichever npm happens to ship in a refreshed
 # Node base image. npm is architecture-independent, so prepare it once on the
 # native BuildKit platform and copy it into each operator architecture.
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS operator-npm
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS operator-npm
 RUN npm install --global npm@11.6.2
 
 # This protocol runtime intentionally contains Node/npm plus the Docker client,
 # but none of the OR3 application output or runtime data. It is published as a
 # separately digest-pinned image and only the narrow operator service uses it.
-FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS dashboard-operator
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS dashboard-operator
 RUN --mount=from=runtime-tools,source=/bin/busybox,target=/busybox ["/busybox", "rm", "-f", "/usr/lib/x86_64-linux-gnu/libz.so.1.2.13", "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1", "/usr/lib/aarch64-linux-gnu/libz.so.1.2.13", "/usr/lib/aarch64-linux-gnu/libz.so.1.3.1"]
 COPY --from=patched-zlib /zlib/root/ /
 COPY --from=patched-zlib /zlib/operator/ /
+# Both Node 24.24.0 architectures include the Bookworm glibc fix.
+RUN for pkg in libc6 libc-bin; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$pkg")" ge '2.36-9+deb12u15' || exit 1; \
+    done
 COPY --from=operator-npm /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 COPY --from=docker-client /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-client /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
@@ -60,7 +64,7 @@ WORKDIR /operator
 # install manifests remain byte-identical when dependencies do not change, so
 # BuildKit can reuse npm ci across Cloud patch releases while the application
 # build below still receives the real release version from COPY . . .
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS dependency-manifests
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS dependency-manifests
 WORKDIR /app
 ARG OR3_DOCKER_PROFILE=basic-sqlite-fs
 ENV OR3_DOCKER_PROFILE=$OR3_DOCKER_PROFILE
@@ -77,7 +81,7 @@ RUN node scripts/docker/prepare-manifest.mjs package.json && \
 # The Nuxt output is architecture-neutral and better-sqlite3 ships both Linux
 # runtime bindings in its package. Build it once on the native CI platform;
 # only the runtime and static operator tools vary across output architectures.
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS build
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /app
 ARG OR3_DOCKER_PROFILE=basic-sqlite-fs
 ENV OR3_DOCKER_PROFILE=$OR3_DOCKER_PROFILE \
@@ -165,6 +169,13 @@ RUN if [ "$OR3_DOCKER_PROFILE" = clerk-sqlite-s3 ]; then \
     OR3_STORAGE_FS_ROOT=/tmp/or3-build/storage \
     OR3_STORAGE_FS_TOKEN_SECRET=or3-build-only-storage-token-not-for-runtime \
     npm run build
+# Trim what the runtime never reads. Server source maps need --enable-source-maps,
+# which OR3 does not set, and the glibc Linux runtime cannot load the macOS,
+# Windows or musl SQLite bindings. Both Linux architectures must remain.
+RUN find .output/server -type f -name '*.map' -delete && \
+    prebuilds=.output/server/node_modules/better-sqlite3/prebuilds && \
+    rm -f "$prebuilds"/darwin-*.node "$prebuilds"/win32-*.node "$prebuilds"/linuxmusl-*.node && \
+    test -s "$prebuilds/linux-x64.node" && test -s "$prebuilds/linux-arm64.node"
 
 # The separately mounted vault uses the same immutable release image. Only its
 # container receives database/master/operator volumes. No target-platform build.
@@ -173,8 +184,8 @@ FROM oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf100
 # Node supplies its own TLS. Start the application with Distroless base-nossl
 # and add the Node distribution and Debian native libraries from the matching
 # upstream image, including their licenses and package inventory.
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:78f07ef1b5ea71ad7c055df15d0dd8997f2d288f9158623c4d4ae3d765b7d50d AS node-distribution
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS node-libraries
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe AS node-distribution
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node-libraries
 ARG TARGETARCH
 COPY scripts/docker/vendor/libzstd/ /zstd/
 RUN --mount=from=node-distribution,target=/source \
@@ -196,7 +207,10 @@ RUN echo '23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75  /zst
     cp /zstd/control/control /runtime/var/lib/dpkg/status.d/libzstd1 && \
     cp /zstd/control/md5sums /runtime/var/lib/dpkg/status.d/libzstd1.md5sums
 
-FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5 AS runtime
+# Static, multi-architecture video tools. No shell or package manager in runtime.
+FROM mwader/static-ffmpeg:8.1.2@sha256:33f770f812cbfc3de96c547157fc9faf8bd95a36481753439ffa761045167585 AS video-tools
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b AS runtime
+COPY --from=video-tools /ffmpeg /ffprobe /usr/local/bin/
 COPY --from=node-distribution /nodejs /nodejs
 COPY --from=node-libraries /runtime/ /
 COPY --from=patched-zlib /zlib/root/ /

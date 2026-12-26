@@ -17,7 +17,7 @@ const styles = read('styles.css');
 const sources = [
     ['styles.css', styles],
     ['theme.ts', read('theme.ts')],
-    ['components/ChatInput.vue', read('components/ChatInput.vue')],
+    ['composer-shell-base.css', read('../_shared/composer-shell-base.css')],
     ...readdirSync(resolve(root, 'styles'))
         .filter((file) => file.endsWith('.ts'))
         .map((file) => [`styles/${file}`, read(`styles/${file}`)] as const),
@@ -43,9 +43,14 @@ const g100Tokens = block(styles, 'html[data-theme="carbon"].dark');
 // What the theme compiler emits for theme.ts, per mode.
 const generated = generateThemeCssVariables(carbonTheme);
 const generatedLight = declarations(block(generated, 'html[data-theme="carbon"]'));
+const darkSelector = [
+    'html[data-theme="carbon"].dark', '.dark html[data-theme="carbon"]',
+    'html.dark-high-contrast[data-theme="carbon"]', '.dark-high-contrast html[data-theme="carbon"]',
+    'html.dark-medium-contrast[data-theme="carbon"]', '.dark-medium-contrast html[data-theme="carbon"]',
+].join(', ');
 const generatedDark = new Map([
     ...generatedLight,
-    ...declarations(block(generated, 'html[data-theme="carbon"].dark, .dark html[data-theme="carbon"]')),
+    ...declarations(block(generated, darkSelector)),
 ]);
 
 describe('carbon theme conformance', () => {

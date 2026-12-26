@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
     computeTimeGroup,
+    createTimeDisplayFormatter,
     getTimeGroupLabel,
     formatTimeDisplay,
 } from '../sidebarTimeUtils';
@@ -57,6 +58,35 @@ describe('sidebarTimeUtils', () => {
     });
 
     describe('formatTimeDisplay', () => {
+        it('matches local Date labels across repeated groups and invalid dates', () => {
+            const format = createTimeDisplayFormatter();
+            for (const ms of [
+                new Date(2024, 2, 10, 1, 59).getTime(),
+                new Date(2024, 2, 10, 3).getTime(),
+                new Date(2024, 10, 3, 0).getTime(),
+                NaN, Infinity, -Infinity, 8.65e15,
+            ]) {
+                const date = new Date(ms);
+                const ts = ms / 1000;
+                const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                const weekday = date.toLocaleDateString([], { weekday: 'long' });
+                const day = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                expect(format(ts, 'today')).toBe(time);
+                expect(format(ts, 'yesterday')).toBe(time);
+                expect(format(ts, 'earlierThisWeek')).toBe(weekday);
+                expect(format(ts, 'thisMonth')).toBe(day);
+                expect(format(ts, 'older')).toBe(day);
+            }
+        });
+
+        it('reclassifies the previous day at local midnight', () => {
+            const ts = new Date(2024, 0, 19, 23, 59).getTime() / 1000;
+            vi.setSystemTime(ts * 1000);
+            expect(computeTimeGroup(ts)).toBe('today');
+            vi.setSystemTime(new Date(2024, 0, 20));
+            expect(computeTimeGroup(ts)).toBe('yesterday');
+        });
+
         it('formats today as time', () => {
             const ts = new Date('2024-01-15T08:30:00Z').getTime() / 1000;
             expect(formatTimeDisplay(ts, 'today')).toMatch(

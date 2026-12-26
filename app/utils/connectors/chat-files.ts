@@ -2,6 +2,7 @@ import { getDb, getWorkspaceGeneration, type Or3DB } from '~/db/client';
 import { createOrRefFile, getFileBlob, getFileMeta } from '~/db/files';
 import { parseFileHashes } from '~/db/files-util';
 import { MAX_CONNECTOR_UPLOAD_BYTES } from '~~/shared/chat/cloud-connectors';
+import { bytesToBase64 } from '../bytes-to-base64';
 import { decodeBase64, sha256Hash, type ConnectorImage } from './connector-result';
 
 /** Files in a chat, newest first: the last file of the latest message is 1. */
@@ -30,13 +31,6 @@ export async function chatFileDetails(threadId: string, position = 1, scope = ca
     return meta && !meta.deleted ? { hash, name: meta.name, mime: meta.mime_type, size: meta.size_bytes } : undefined;
 }
 
-function toBase64(bytes: Uint8Array) {
-    let binary = '';
-    for (let index = 0; index < bytes.length; index += 0x8000)
-        binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-    return btoa(binary);
-}
-
 /** Read the chat file a connector upload names, ready to send. */
 export async function readChatFile(threadId: string, position = 1) {
     const scope = captureChatFiles();
@@ -50,7 +44,7 @@ export async function readChatFile(threadId: string, position = 1) {
     if (bytes.byteLength > MAX_CONNECTOR_UPLOAD_BYTES) throw new Error(`This file exceeds the connector upload limit of ${MAX_CONNECTOR_UPLOAD_BYTES / (1024 * 1024)} MiB.`);
     const sha256 = await sha256Hash(bytes);
     scope.assertCurrent();
-    return { ...details, sha256, data: toBase64(bytes) };
+    return { ...details, sha256, data: bytesToBase64(bytes) };
 }
 
 /** Save images a connector returned so its tool card can show them. A failed save only hides that image. */

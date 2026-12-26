@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import crossSpawn from 'cross-spawn';
+import { spawn as crossSpawn } from 'cross-spawn';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultAnswers } from '../../../shared/cloud/wizard/catalog';
 import { createDependencyInstallPlan, executeDependencyInstallPlan } from '../../../shared/cloud/wizard/install-plan';
@@ -10,7 +10,7 @@ import { runWizardDeploy, useWebWizardApi } from '../index';
 
 // Exercise real planning, applying and deployment with process execution blocked.
 vi.mock('cross-spawn', () => ({
-    default: vi.fn(() => {
+    spawn: vi.fn(() => {
         const child = Object.assign(new EventEmitter(), {
             stdout: new EventEmitter(), stderr: new EventEmitter(),
         });
@@ -38,12 +38,12 @@ describe('wizard deployment provider contracts', () => {
 
     it.each([
         ['stale', '0.0.8', true],
-        ['matching', '0.0.19', false],
+        ['matching', '0.0.20', false],
     ] as const)('repairs a %s installed artifact under an exact manifest pin', async (_label, installedVersion, shouldInstall) => {
         const packageDir = resolve(instanceDir, 'node_modules/or3-provider-fs');
         await mkdir(packageDir, { recursive: true });
         await writeFile(resolve(instanceDir, 'package.json'), JSON.stringify({
-            dependencies: { 'or3-provider-fs': '0.0.19' },
+            dependencies: { 'or3-provider-fs': '0.0.20' },
         }));
         await writeFile(resolve(packageDir, 'package.json'), JSON.stringify({
             name: 'or3-provider-fs', version: installedVersion,
@@ -52,7 +52,7 @@ describe('wizard deployment provider contracts', () => {
         const plan = { ...createDependencyInstallPlan(answers), packages: ['or3-provider-fs'] };
         await executeDependencyInstallPlan(answers, plan, { enabled: true, packageManager: 'bun' });
         if (shouldInstall) {
-            expect(crossSpawn).toHaveBeenCalledWith('bun', ['add', 'or3-provider-fs@0.0.19'], expect.objectContaining({ cwd: instanceDir }));
+            expect(crossSpawn).toHaveBeenCalledWith('bun', ['add', 'or3-provider-fs@0.0.20'], expect.objectContaining({ cwd: instanceDir }));
         } else {
             expect(crossSpawn).not.toHaveBeenCalled();
         }

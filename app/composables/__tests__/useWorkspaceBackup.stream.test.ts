@@ -49,7 +49,7 @@ async function importFixture(format: 'stream' | 'dexie', conflict = false) {
     await db.table('messages').put({ id: 'existing', text: 'Keep this message' });
     await db.table('sync_state').put({ id: 'sync_history', firstBindEligible: true });
     backupContext.db = db;
-    const rows = [{ id: conflict ? 'existing' : 'imported', text: 'Backup message' }];
+    const rows = [{ id: conflict ? 'existing' : 'imported', text: 'Backup message', role: 'user', thread_id: 'thread', index: 0, clock: 1, created_at: 1, updated_at: 1 }];
     const data = format === 'stream'
         ? [
             { type: 'meta', format: 'or3-backup-stream', version: 1, databaseName: db.name,
@@ -261,7 +261,7 @@ describe('useWorkspaceBackup stream export', () => {
         expect(await db.table('sync_state').get('sync_history')).toMatchObject({ firstBindEligible: false });
         expect(await db.table('messages').toArray()).toEqual([
             { id: 'existing', text: 'Keep this message' },
-            { id: 'imported', text: 'Backup message' },
+            { id: 'imported', text: 'Backup message', role: 'user', thread_id: 'thread', index: 0, clock: 1, created_at: 1, updated_at: 1 },
         ]);
     });
 
@@ -378,6 +378,44 @@ describe('useWorkspaceBackup stream export', () => {
         expect(await db.table('sync_state').get('sync_history')).toMatchObject({ firstBindEligible: true });
     });
 
+    it.each(['invalid', 'count', 'missing', 'truncated', 'duplicate'])('rejects %s legacy replacement before clearing', async problem => {
+        const { db, file } = await importFixture('dexie');
+        const archive = JSON.parse(await file.text());
+        const data = archive.data;
+        if (problem === 'invalid') data.data[0].rows[0].role = 1;
+        if (problem === 'count') data.tables[0].rowCount++;
+        if (problem === 'missing') { data.tables = []; data.data = []; }
+        if (problem === 'duplicate') { data.tables[0].rowCount++; data.data[0].rows.push(data.data[0].rows[0]); }
+        const bytes = JSON.stringify(archive);
+        const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+        const backup = useWorkspaceBackup();
+        backup.state.importMode.value = 'replace';
+        const clear = vi.spyOn(db.table('messages'), 'clear');
+        await backup.importWorkspace(new Blob([problem === 'truncated' ? bytes.slice(0, -1) : bytes]));
+        expect(backup.state.currentStep.value).toBe('error');
+        expect(clear).not.toHaveBeenCalled();
+        expect(await db.table('messages').toArray()).toEqual([{ id: 'existing', text: 'Keep this message' }]);
+        expect(await db.table('sync_state').get('sync_history')).toMatchObject({ firstBindEligible: true });
+    });
+
+    it('validates decoded legacy file bytes against their declared digest before replacement', async () => {
+        const db = new Dexie(`backup-digest-${crypto.randomUUID()}`);
+        db.version(1).stores({ file_blobs: 'hash', sync_state: 'id' });
+        importDatabases.push(db);
+        backupContext.db = db;
+        await db.table('file_blobs').put({ hash: 'sha256:' + 'a'.repeat(64), blob: new NodeBlob(['bad']) });
+        const { exportDB } = await import('dexie-export-import');
+        const file = await exportDB(db);
+        await db.table('file_blobs').clear();
+        await db.table('file_blobs').put({ hash: 'existing', blob: new NodeBlob(['keep']) });
+        const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+        const backup = useWorkspaceBackup();
+        backup.state.importMode.value = 'replace';
+        await backup.importWorkspace(file);
+        expect(backup.state.error.value?.message).toMatch(/hash check/);
+        expect(await db.table('file_blobs').toCollection().primaryKeys()).toEqual(['existing']);
+    });
+
     it.each(['file_blobs', 'current_file_blobs'])('rejects oversized originals from Dexie table %s without replacing data', async table => {
         const db = new Dexie(`backup-blob-limit-${crypto.randomUUID()}`);
         db.version(1).stores({ [table]: 'hash', sync_state: 'id' });
@@ -425,7 +463,7 @@ describe('useWorkspaceBackup stream export', () => {
         const first = backup.importWorkspace(file);
         try {
             await within(entered.promise);
-            expect(await db.table('messages').get('imported')).toMatchObject({ text: 'Backup message' });
+            expect(await db.table('messages').get('imported')).toMatchObject({ text: 'Backup message', role: 'user', thread_id: 'thread', index: 0, clock: 1, created_at: 1, updated_at: 1 });
             await within(first);
             expect(backup.state.isImporting.value).toBe(false);
             expect(backup.state.currentStep.value).toBe('done');

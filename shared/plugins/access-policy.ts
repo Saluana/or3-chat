@@ -22,7 +22,15 @@ export type PluginGateDenyReason =
     | 'unauthenticated'
     | 'missing-entitlement'
     | 'insufficient-role'
-    | 'invalid-policy';
+    | 'invalid-policy'
+    /** Shop refusals. The Shop can only add a refusal, never lift one above. */
+    | 'plan-required'
+    | 'shop-unavailable';
+
+/** Refusals that can lift by themselves, so an open plugin is paused instead of closed. */
+export type PluginPauseReason = Extract<PluginGateDenyReason, 'plan-required' | 'shop-unavailable'>;
+export const isPluginPauseReason = (reason: unknown): reason is PluginPauseReason =>
+    reason === 'plan-required' || reason === 'shop-unavailable';
 
 export interface PluginGatePolicyNormalized {
     authRequired: boolean;

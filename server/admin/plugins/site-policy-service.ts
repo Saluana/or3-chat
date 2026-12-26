@@ -43,7 +43,8 @@ async function displayFromDetail(pluginId: string, entry: unknown): Promise<Appr
     };
 }
 
-export async function signedRelease(pluginId: string, version: string) {
+/** The verified signed document, with what is needed to download exactly that release. */
+export async function resolveSignedRelease(pluginId: string, version: string) {
     const stateStore = new RegistryStateStore();
     const state = await stateStore.read();
     const client = registryClientFor(acquisitionConfig(), state.acceptedAdvisorySequence, stateStore, state.acceptedAdvisoryCheckpoint);
@@ -54,13 +55,17 @@ export async function signedRelease(pluginId: string, version: string) {
         error.retryable = result.failure.retryable;
         throw error;
     }
-    return result.value.document;
+    return { client, resolved: result.value };
 }
 
-export async function verifiedReleaseForSite(pluginId: string, version: string): Promise<ApprovedSiteRelease> {
-    const document = await signedRelease(pluginId, version);
-    const detail = await readCatalogEntry(pluginId);
+export const signedRelease = async (pluginId: string, version: string) => (await resolveSignedRelease(pluginId, version)).resolved.document;
+
+export async function verifiedReleaseForSite(pluginId: string, version: string,
+    reviewed?: Awaited<ReturnType<typeof signedRelease>>): Promise<ApprovedSiteRelease> {
+    const document = reviewed ?? await signedRelease(pluginId, version);
+    const detail = reviewed ? { name: pluginId, publisher: { displayName: 'OR3' } } : await readCatalogEntry(pluginId);
     return {
+        ...(reviewed ? { distribution: 'site-pro' as const } : {}),
         releaseId: document.releaseId,
         version: document.version,
         packageTreeSha256: document.packageTreeSha256,
@@ -98,9 +103,9 @@ export async function ensureSitePolicyMigrated(store = new SitePluginPolicyStore
 }
 
 /** Current decision and signed exact release; a newer registry version cannot replace it. */
-export async function approvedSiteRelease(pluginId: string, version?: string, store = new SitePluginPolicyStore()): Promise<SitePluginPolicy | null> {
+export async function approvedSiteRelease(pluginId: string, version?: string, store = new SitePluginPolicyStore(), forAcquisition = false): Promise<SitePluginPolicy | null> {
     await ensureSitePolicyMigrated(store);
-    const policy = await store.read(pluginId);
+    const policy = await store.read(pluginId, forAcquisition);
     if (!policy?.catalogVisible || (version !== undefined && version !== policy.approvedRelease.version)) return null;
     const signed = await signedRelease(pluginId, policy.approvedRelease.version);
     if (signed.releaseId !== policy.approvedRelease.releaseId ||
@@ -115,7 +120,7 @@ export async function isSiteReleaseStillApproved(
     release: Pick<ApprovedSiteRelease, 'version' | 'packageTreeSha256'> & Partial<Pick<ApprovedSiteRelease, 'releaseId' | 'authoritySha256'>>,
     store = new SitePluginPolicyStore()
 ): Promise<boolean> {
-    const policy = await store.read(pluginId);
+    const policy = await store.read(pluginId, true);
     return Boolean(policy?.catalogVisible &&
         policy.approvedRelease.version === release.version &&
         policy.approvedRelease.packageTreeSha256 === release.packageTreeSha256 &&
@@ -130,13 +135,11 @@ export async function approvedCatalogPage(store: SitePluginPolicyStore, query: U
     const tag = text(query.get('tag'), 64);
     const page = Math.max(1, Math.min(10_000, Number(query.get('page')) || 1));
     const pageSize = Math.max(1, Math.min(48, Number(query.get('pageSize')) || 24));
-    const visible = (await store.list())
-        .filter((record) => record.catalogVisible)
+    const visible = (await store.listVisibleForCatalog())
         .filter((record) => !category || (normalizePluginLibraryCategory(record.approvedRelease.display.category) ?? 'other') === category)
         .filter((record) => !tag || record.approvedRelease.display.tags.includes(tag))
         .filter((record) => !search || [record.pluginId, record.approvedRelease.display.name, record.approvedRelease.display.summary, record.approvedRelease.display.publisherName, ...record.approvedRelease.display.tags]
-            .some((value) => value.toLocaleLowerCase().includes(search)))
-        .sort((a, b) => b.updatedAt - a.updatedAt || a.pluginId.localeCompare(b.pluginId));
+            .some((value) => value.toLocaleLowerCase().includes(search)));
     return {
         total: visible.length,
         page,

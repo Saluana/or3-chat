@@ -74,6 +74,12 @@ server checks current membership, canonical live metadata, object identity,
 size and SHA-256 before reconstructing the same model input. Uncommitted files,
 unsupported providers and older servers keep the existing inline transfer.
 
+Filesystem, S3 and Convex adapters can support this path when the installed
+adapter implements `readChatAttachment`. The client checks support and access
+for the current request. Eligible tool continuations can send an identity
+without first opening the original in the browser. Recovery checkpoints and
+transformed attachments still use the bytes required by the request.
+
 After this workspace's file settings have loaded in the current app session,
 small originals can be saved locally while offline using those verified
 settings. Connect once first if settings have not loaded. Reconnecting refreshes
@@ -103,6 +109,16 @@ In **Admin → Workspaces → select workspace → Cloud files and browser cache
 Defaults: 10 MiB per cached file, 250 MiB reusable cache across this browser origin, and 14 days since a verified copy was cached. The initial upload limit comes from `OR3_MAX_CLOUD_FILE_SIZE_BYTES` (100 MiB by default); a saved admin setting overrides it, up to 1 GiB. Provider limits and workspace/server storage quotas still apply. A workspace’s budget counts cache bytes in other workspaces too, but cleanup only touches authorized copies in the active workspace.
 
 Cleanup runs in bounded passes at startup and after transfers. Each pass advances past protected or unavailable entries so they cannot permanently block later expired copies; the scan wraps after reaching the end. It considers old or over-budget copies, proves that a current matching original exists in the same workspace and provider, then rechecks eligibility atomically before removing **only local blob bytes**. It never deletes remote files, metadata, or references. Reading an existing copy never rewrites its blob row. An unreadable cached copy can be downloaded and verified again without deleting the original. IndexedDB quota failures do not discard protected data. If cross-tab locks or origin inventory are unavailable, downloads skip cache admission.
+
+When a verified download would exceed the budget, the viewer can display it
+while the app checks older copies. Within a bounded batch, expired copies
+come first, then less recently used copies. The app rechecks available space,
+active workspace, remote proof and protected references before swapping any
+rows in one transaction. If it cannot prove enough copies are disposable, it
+returns the download without storing it. A verified download can also repair
+an unreadable, unchanged cache row. Frequent use does not extend the maximum
+retention period. [Image previews](/documentation/database/files) have a
+separate, smaller workspace budget and can survive eviction of an original.
 
 Concurrent cleanup requests share one pass per workspace database. Dexie v30
 adds a metadata-only cache-size index, so budgeting avoids loading every Blob;
@@ -134,6 +150,19 @@ The `FileTransferQueue` (`core/storage/transfer-queue.ts`) manages all network a
     expiring lease, heartbeat, persisted retry time, and stale-running recovery.
     A claim is transactional, so tabs cannot execute the same transfer concurrently.
 
+A queued transfer records the initiating account in `FileTransfer.account_id`.
+The queue passes this account as `expectedUserId` on storage control requests.
+The same-origin gateway sends `x-or3-account-id` on presign, commit and delete.
+A mismatch with the authenticated user returns HTTP 401 before the storage
+provider runs. The header is optional for older clients and grants no access on
+its own. A presigned object-store request never carries this account header.
+
+When a different editor signs in, earlier transfers stay with their owner.
+Unattributed legacy transfers remain held. An interrupted claim or presign
+can resume automatically. A file moved to Trash before its first upload finishes
+keeps its original. The queue verifies the link and sends the metadata before
+the delete so a later backup or restore can still find the bytes.
+
 ### Upload Flow
 1.  **Drafting**: File is computed locally, hash generated, blob stored in `file_blobs`.
 2.  **Queueing**: A `file_transfer` record is created (status: `queued`).
@@ -152,6 +181,12 @@ The `FileTransferQueue` (`core/storage/transfer-queue.ts`) manages all network a
     failed commit-marker write within the original authorization lifetime. After
     expiry, transfer retries obtain a fresh presign and reservation; changed
     subjects, metadata, or storage IDs fail.
+
+If a filesystem, S3 or Convex gateway loses the commit response, the client
+can retry the same unexpired intent once without uploading the file again.
+It checks the active transfer, workspace and file first. Rate limits and
+explicit backoff still apply. Versioned storage reconciles through a fresh
+reservation. Other failures can still require another upload.
 
 ### Download Flow
 1.  **Request**: UI components use `useObjectUrl(hash)` or explicit `queue.download(hash)`.

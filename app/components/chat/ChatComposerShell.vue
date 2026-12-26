@@ -4,7 +4,7 @@
     ref="rootElement"
     v-bind="attrs"
     :class="[
-      'chat-composer-shell chat-input-main relative z-10 mx-2 flex cursor-text flex-col items-stretch bg-[var(--md-surface)] transition-[border-color,box-shadow,transform] duration-[var(--app-motion-duration-slow,300ms)] ease-[var(--app-motion-easing-standard,ease)] md:mx-0',
+      'chat-composer-shell chat-input-main relative z-10 mx-2 flex cursor-text flex-col items-stretch bg-[var(--md-surface)] transition-[border-color,box-shadow,transform,opacity] duration-[var(--app-motion-duration-slow,300ms)] ease-[var(--app-motion-easing-standard,ease)] md:mx-0',
       `chat-composer-shell--${size}`,
     ]"
     :data-composer-size="size"

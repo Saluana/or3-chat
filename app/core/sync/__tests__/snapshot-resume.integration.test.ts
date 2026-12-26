@@ -70,6 +70,19 @@ describe('durable first-sync save point', () => {
         return manager;
     }
 
+    it.each(['snapshot', 'pull', 'updateCursor'] as const)('fences a stale generation on %s account mismatch', async method => {
+        const transport = provider();
+        transport[method].mockRejectedValue(Object.assign(new Error('Workspace session changed'), { status: 401 }));
+        const manager = createManager(transport);
+        const reconnect = vi.spyOn(manager as unknown as { scheduleReconnect(generation: number): void }, 'scheduleReconnect');
+        await manager.start();
+        await vi.waitFor(() => expect(manager.getStatus()).toBe('disconnected'));
+        expect(reconnect).not.toHaveBeenCalled();
+        expect(transport[method]).toHaveBeenCalledTimes(1);
+        if (method !== 'updateCursor') expect(transport.updateCursor).not.toHaveBeenCalled();
+        if (method === 'snapshot') expect(await db.kv.count()).toBe(0);
+    });
+
     it('retains a prefix across independent manager lifecycles and never downloads a committed page twice', async () => {
         const initial = provider();
         initial.snapshot.mockImplementationOnce(async () => page([item('a')], next))
@@ -84,9 +97,17 @@ describe('durable first-sync save point', () => {
         const pending = { id: 'a', name: 'a', value: 'unsent edit', deleted: false, clock: 8,
             hlc: '8:0:local', op_id: testUuid('unsent'), created_at: 1, updated_at: 8 };
         await db.kv.put(pending);
-        await db.pending_ops.put({ id: pending.op_id, pk: pending.id, tableName: 'kv', operation: 'put',
+        await db.pending_ops.put({ accountId: scope.principalId, id: pending.op_id, pk: pending.id, tableName: 'kv', operation: 'put',
             payload: pending, status: 'pending', attempts: 0, createdAt: Date.now(),
             stamp: { opId: pending.op_id, clock: pending.clock, hlc: pending.hlc, deviceId: 'local' } });
+        const owned = (await db.pending_ops.get(pending.op_id))!;
+        await db.kv.put({ ...pending, id: 'b', name: 'b', op_id: testUuid('legacy') });
+        for (const accountId of ['other', undefined]) {
+            const id = testUuid(accountId ?? 'legacy');
+            await db.pending_ops.put({ ...owned, accountId, id, pk: 'b',
+                payload: { ...pending, id: 'b', name: 'b', op_id: id },
+                stamp: { ...owned.stamp, opId: id } });
+        }
         const resumed = provider();
         const second = createManager(resumed);
         await second.start();
@@ -94,6 +115,13 @@ describe('durable first-sync save point', () => {
         expect(resumed.pull.mock.calls.map(([request]) => request.cursor)).toEqual([10]);
         expect(await db.kv.orderBy('id').primaryKeys()).toEqual(['a', 'b']);
         expect(await db.kv.get('a')).toMatchObject({ value: 'unsent edit', clock: 8 });
+        expect(await db.kv.get('b')).toMatchObject({ value: 'b', clock: 1 });
+        expect(await db.pending_ops.count()).toBe(2);
+        expect(await db.pending_ops.get(testUuid('legacy'))).toBeUndefined();
+        expect(await db.sync_quarantine.toArray()).toMatchObject([{
+            accountId: undefined, status: 'quarantined', op: { id: testUuid('legacy') },
+            localRow: { id: 'b', value: 'unsent edit' },
+        }]);
         expect(await db.pending_ops.get(pending.op_id)).toMatchObject({ status: 'pending' });
         expect(await db.sync_state.get(getSyncStateId(scope))).toMatchObject({ cursor: 10 });
         expect(await readSnapshotBootstrapProgress(db, scope)).toBeNull();

@@ -102,6 +102,14 @@ async function expectStatus(promise: Promise<unknown>, statusCode: number): Prom
 }
 
 describe('POST /api/plugins/isolation/activation', () => {
+    it('rate limits across plugins for one user before resolving the package', async () => {
+        resolveSessionContextMock.mockResolvedValue({ authenticated: true, user: { id: 'noisy' }, workspace: { id: 'ws_1' } });
+        readBodyMock.mockResolvedValue({});
+        for (let i = 0; i < 120; i++) await expectStatus(handler(makeEvent()), 400);
+        await expectStatus(handler(makeEvent()), 429);
+        expect(resolvePluginPackageMock).not.toHaveBeenCalled();
+    });
+
     beforeEach(() => {
         clearHostActivationsForTests();
         mutationMock.mockReset();
@@ -166,6 +174,15 @@ describe('POST /api/plugins/isolation/activation', () => {
         });
         await expectStatus(handler(makeEvent()), 403);
         expect(readBodyMock).not.toHaveBeenCalled();
+    });
+
+    it('reports a plan denial separately from a missing session', async () => {
+        checkPluginAccessMock.mockResolvedValueOnce({
+            decision: { allowed: false, reasons: ['plan-required'] },
+        });
+        await expect(handler(makeEvent())).rejects.toMatchObject({
+            statusCode: 403, data: { reason: 'plan-required' },
+        });
     });
 
     it('requires an authenticated workspace session', async () => {

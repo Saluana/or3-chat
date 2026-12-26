@@ -2,6 +2,22 @@
 
 This guide starts from an OR3 instance already open in your browser. To run one yourself, follow [Cloud setup](/documentation/cloud/setup) or [source development setup](/documentation/start/development-setup).
 
+If you start on the OR3 website, type a question and press **Enter** or the blue arrow. OR3 Chat opens the question as an editable draft in a new tab. Review it and choose a model before sending. Your existing drafts stay in their tabs.
+
+With workspace tabs enabled, `/chat#or3-draft-SGVsbG8gdGhlcmU` opens “Hello there” as a draft. The fragment contains up to 2,000 characters of single-line plain text encoded as unpadded Base64url (UTF-8). The link never sends a message automatically. Anyone who can see the link can read the draft, so keep sensitive details out of it.
+
+To close the sidebar on a phone, swipe left from the right edge. Drag back toward the edge before lifting your finger to keep the sidebar open.
+
+On phones with multiple workspace tabs open, swipe left for the next tab or right for the previous one. Swipe across the tab title if you're editing text, scrolling sideways, or using an embedded app. A short, slow drag snaps back. The first and last tabs stay at the ends.
+
+Switching tabs on mobile updates the current browser history entry. You can still use the browser's navigation buttons to visit earlier pages.
+
+On phones, the navigation bar below the composer hides while you type. You can still tap **Settings** or attach a file without dismissing the keyboard first. Your draft stays in the composer.
+
+Tap **Chat** in the navigation bar to return to the start screen, **Search** to open the [command palette](/documentation/start/command-palette), **Plugins** to browse installed plugins, or **Dashboard** to manage your workspace. Plugins and Dashboard only appear when available.
+
+If you use an input method editor for Japanese, Chinese or Korean, press **Enter** to confirm the word. Press **Enter** again to choose a mention, add a prompt tag or insert the first matching home widget.
+
 ## 1. Connect a model provider
 
 OR3 supports OpenRouter and, when an OR3 server is available, direct OpenAI models. Model usage may cost money; check pricing with the chosen provider before chatting.
@@ -32,6 +48,8 @@ and connectors independently or choose individual tools. Your individual choices
 kept when you suspend a group. Change the defaults for future chats in **Dashboard → Settings → AI Settings**.
 The connector default is also available in **Dashboard → Connectors**.
 
+If the selected model cannot use an enabled plugin or connector, the composer warns you, including in saved local chats. You can switch to a compatible model or continue without those tools.
+
 Choose a model with the capabilities your request needs. For an image or file, use the attachment control and select a compatible model. Wait for **Send message** to become available while OR3 prepares your attachments. A text-only model cannot be assumed to understand an image. If an attachment cannot be prepared, remove it or reattach the original file and try again. Sent attachments keep their selected filenames, even when two selections share the same file contents.
 
 ## 3. Check that your work is saved
@@ -40,9 +58,11 @@ After the response completes, reload the page and reopen the chat from the sideb
 
 Use the stop control to cancel an active response. Server background behavior depends on the instance's configuration; do not assume that closing the browser always stops generation.
 
+**Retry** and **Continue** use the current model, thinking switch and reasoning effort. OR3 remembers your choices for the chat. When pasting both plain text and an image, the composer prefers editable text. An image without plain text attaches normally.
+
 A failed response keeps its error in the conversation after reload. Use **Retry message** to retry the saved turn, or continue with a new message. A stopped response keeps any accepted partial text.
 
-Use **Edit message** to update a saved message. Press **Escape** to cancel and return focus to **Edit message**, or **Ctrl+Enter** (**⌘+Enter** on Mac) to save.
+Use **Edit message** to update a saved message. Press **Escape** to cancel and return focus to **Edit message**, or **Ctrl+Enter** (**⌘+Enter** on Mac) to save. Tables, task lists and images stay in the message. While you edit, an image appears as a labeled placeholder.
 
 ## Pin chats and documents
 
@@ -56,6 +76,7 @@ Open the **...** menu on a chat or document in the sidebar and choose **Pin** (o
 | Sign-in is requested | Sign in to OR3 Cloud before connecting or sending. |
 | A model request fails | Read the error, check connectivity and provider account access, and try a model available to your account. |
 | An attachment fails | Reattach it and check that the selected model supports its input type. |
+| Saved drafts are full or an older draft prevents file deletion | Open **Settings → Saved drafts** in the chat. Expand a copy to review its text and attachment names. **Restore** copies it into this tab without sending it. OR3 saves the current draft first. Some copies may still be in use in another browser tab. Copy anything you need, then choose **Discard copy** and **Confirm discard**. Retry the save or deletion. |
 | Saved work seems missing | Check the browser profile, site address, and active workspace before changing storage. |
 
 Before clearing browser data, export the active workspace from **Workspace Backup**. Clearing site data can remove chats, documents, files, and your locally stored key.

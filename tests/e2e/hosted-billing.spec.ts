@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Response } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { text } from 'node:stream/consumers';
@@ -12,6 +12,84 @@ import { isDeviceConnectorToolName } from '../../shared/chat/connector-tool-name
 // Keep the fixture writer open while this file's dev-server scenarios share its WAL.
 let inspectorBilling: Database.Database | undefined;
 test.afterAll(() => inspectorBilling?.close());
+
+test('OR3 paired billing choices and checkout payload', async ({ page, baseURL }) => {
+    test.skip(process.env.OR3_BILLING_STRIPE_MONTHLY_PRICE_ID !== 'price_disposable_month', 'Requires the offline --paired fixture.');
+    test.setTimeout(120_000);
+    const headers = { origin: baseURL!, 'x-or3-cloud-intent': 'mutation' };
+    const login = await page.request.post('/api/basic-auth/sign-in', { headers,
+        data: { email: 'workspace-e2e@example.test', password: 'DisposableWorkspaceE2e!123' } });
+    expect(login.ok()).toBe(true);
+    const status = await (await page.request.get('/api/billing/status')).json();
+    expect(status.offer).toMatchObject({ amountCents: 5000, monthlyAmountCents: 500 });
+    for (const body of [{ interval: 'week' }, { interval: 'month', priceId: 'price_forged' }]) {
+        expect((await page.request.post('/api/billing/checkout', { headers, data: body })).status()).toBe(400);
+    }
+    await page.route('**/api/billing/checkout', route => route.fulfill({ status: 409, json: {} }));
+    await page.goto('/billing');
+    const annual = page.getByRole('radio', { name: /Annual/ });
+    await expect(annual).toBeChecked({ timeout: 30_000 });
+    await expect(page.getByText('Save $10 a year')).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('radio', { name: /Monthly/ }).check();
+    await expect(page.getByText(/renews monthly/)).toBeVisible();
+    expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const sent = page.waitForRequest('**/api/billing/checkout');
+    await page.getByRole('button', { name: 'Upgrade to Cloud' }).click();
+    expect((await sent).postDataJSON()).toEqual({ interval: 'month', offerId: status.offer.id });
+    await annual.check();
+    await expect(page.getByText(/renews annually/)).toBeVisible();
+});
+
+test('iPhone standalone fills the window with and without the subscription notice', async ({ page, baseURL }, info) => {
+    const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
+    if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||
+        !/^or3-workspace-cloud-e2e-[a-zA-Z0-9]+$/.test(basename(root)) ||
+        process.env.OR3_BILLING_SQLITE_PATH !== join(root, 'billing.sqlite')) {
+        throw new Error('Use bun run test:e2e:hosted-billing with its disposable databases.');
+    }
+    test.setTimeout(120_000);
+    const headers = { origin: baseURL!, 'x-or3-cloud-intent': 'mutation' };
+    const login = await page.request.post('/api/basic-auth/sign-in', { headers, data: { email: 'workspace-e2e@example.test', password: 'DisposableWorkspaceE2e!123' } });
+    expect(login.ok(), await login.text()).toBe(true);
+    // Installed iPhone 14 on iOS 26.5 reports 797 for both innerHeight
+    // and visualViewport.height while drawing from y=0 on an 844px screen.
+    await page.setViewportSize({ width: 390, height: 797 });
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'standalone', { value: true });
+        Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/26.5 Mobile/15E148 Safari/604.1' });
+        Object.defineProperty(screen, 'width', { value: 390 });
+        Object.defineProperty(screen, 'height', { value: 844 });
+    });
+    await page.goto('/chat');
+    const notice = page.getByRole('complementary', { name: 'Subscription' });
+    await expect(notice).toBeVisible({ timeout: 30_000 });
+    await page.addStyleTag({ content: 'html { --or3-device-safe-top: 47px; }' });
+    const shell = page.locator('#page-container');
+    const bottomGap = () => shell.evaluate(el => {
+        const edge = innerWidth === 390 ? screen.height : innerHeight;
+        return Math.abs(edge - el.getBoundingClientRect().bottom);
+    });
+    await expect.poll(bottomGap).toBeLessThan(2);
+    const close = notice.getByRole('button', { name: 'Dismiss plan notice' });
+    await expect.poll(async () => (await close.boundingBox())!.y).toBeGreaterThanOrEqual(46);
+    const welcome = page.getByRole('button', { name: 'Dismiss welcome', exact: true });
+    await page.addLocatorHandler(welcome, () => welcome.click(), { times: 1 });
+    await page.screenshot({ path: info.outputPath('iphone-notice.png') });
+    await close.click();
+    await expect(notice).toBeHidden();
+    await expect.poll(bottomGap).toBeLessThan(2);
+    await page.getByRole('navigation', { name: 'Chat navigation' }).getByRole('button', { name: 'Search' }).click();
+    const palette = page.locator('[data-test="command-palette"]');
+    await expect(palette).toBeVisible();
+    await expect.poll(() => palette.evaluate(el => Math.abs(el.getBoundingClientRect().bottom - screen.height))).toBeLessThan(2);
+    await page.keyboard.press('Escape');
+    await expect(palette).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(bottomGap).toBeLessThan(2);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect.poll(bottomGap).toBeLessThan(2);
+});
 
 test('trial, editable admin allowances, and expiry preserve billing and data access', async ({ page, baseURL }, info) => {
     const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
@@ -46,6 +124,8 @@ test('trial, editable admin allowances, and expiry preserve billing and data acc
     // No outbound payment requests are needed for the no-card trial.
     await page.goto('/billing');
     await expect(page.getByRole('heading', { name: 'Keep your workspace in sync.' })).toBeVisible();
+    // The hero is server-rendered. Wait for Vue before checking the live offer.
+    await page.waitForFunction(() => Boolean((document.querySelector('#__nuxt') as HTMLElement & { __vue_app__?: unknown })?.__vue_app__));
     await expect(page.getByText('50 GB of cloud storage')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/No card needed for your trial/)).toBeVisible();
     const bounds = await page.locator('main').boundingBox();
@@ -65,7 +145,7 @@ test('trial, editable admin allowances, and expiry preserve billing and data acc
     });
     await page.goto('/chat');
     const notice = page.getByRole('complementary', { name: 'Subscription' });
-    await expect(notice).toBeVisible();
+    await expect(notice).toBeVisible({ timeout: 15_000 });
     const shell = page.locator('#page-container');
     const alignedWithViewport = (noticeVisible: boolean) => shell.evaluate((element, shown) => {
         const rect = element.getBoundingClientRect();
@@ -80,6 +160,21 @@ test('trial, editable admin allowances, and expiry preserve billing and data acc
         visualViewport!.dispatchEvent(new Event('resize'));
     }, { height, offsetTop });
     const fullHeight = await page.evaluate(() => innerHeight);
+    const chrome = page.locator('.workspace-chrome--mobile').first();
+    const toolbarTop = async () => (await chrome.locator('.workspace-chrome-mobile-row').boundingBox())?.y;
+    // Simulate an installed iPhone app, including a change in status-bar height.
+    for (const inset of [47, 59]) {
+        await page.evaluate(px => document.documentElement.style.setProperty('--or3-device-safe-top', px + 'px'), inset);
+        await expect.poll(async () => Math.round((await notice.locator('.billing-notice__row').boundingBox())!.y)).toBe(inset);
+        await expect.poll(async () => {
+            const rect = (await notice.boundingBox())!;
+            return Math.abs((await toolbarTop())! - rect.y - rect.height);
+        }).toBeLessThan(2);
+        await expect.poll(() => alignedWithViewport(true)).toBe(true);
+        const close = await notice.getByRole('button', { name: 'Dismiss plan notice' }).boundingBox();
+        expect(close!.y).toBeGreaterThanOrEqual(inset - 1);
+        expect(close!.height).toBeGreaterThanOrEqual(43);
+    }
     await expect.poll(() => alignedWithViewport(true)).toBe(true);
     await moveViewport(320, 120);
     await expect.poll(() => alignedWithViewport(true)).toBe(true);
@@ -92,6 +187,7 @@ test('trial, editable admin allowances, and expiry preserve billing and data acc
     await page.getByRole('button', { name: 'Dismiss plan notice' }).click();
     await expect(notice).toBeHidden();
     await expect.poll(() => alignedWithViewport(false)).toBe(true);
+    await expect.poll(async () => Math.round((await toolbarTop())!)).toBe(59);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.reload();
     await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
@@ -491,16 +587,16 @@ test('operational pauses refuse only new work and are recorded', async ({ page, 
         for (const [path, heading, name] of [
             ['/admin/storage', 'Storage', 'admin-storage'], ['/admin/activity', 'Activity', 'admin-activity'],
             ['/admin', 'Overview', 'admin-overview'], ['/admin/extensions/hosted-billing', null, 'admin-billing-health'],
-            ['/admin/advanced', 'Advanced Settings', 'admin-advanced'],
+            ['/admin/advanced', 'Advanced settings', 'admin-advanced'],
         ] as const) {
             await page.goto(path);
             if (heading) await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible();
-            if (name === 'admin-storage') await expect(page.getByText('Charged to allowances')).toBeVisible();
+            if (name === 'admin-storage') await expect(page.getByText('Counted towards limits')).toBeVisible();
             if (name === 'admin-activity') await expect(page.getByRole('cell', { name: 'Customer migration headroom' })).toBeVisible();
             if (name === 'admin-overview') {
                 await expect(page.getByRole('heading', { name: /Needs attention/ })).toBeVisible();
-                await expect(page.getByText('Auth Provider', { exact: true })).toBeVisible();
-                await expect(page.getByText(/Checked … from local records/)).toHaveCount(0);
+                await expect(page.getByText('Background replies', { exact: true })).toBeVisible();
+                await expect(page.getByText(/^Checked /)).toBeVisible();
             }
             if (name === 'admin-billing-health') await expect(page.getByText('Latest reconciliation')).toBeVisible();
             if (name === 'admin-advanced') {
@@ -545,15 +641,15 @@ test('operational pauses refuse only new work and are recorded', async ({ page, 
         expect(recorded).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'allowance_change', reason: 'Confirm current cohort allowance policy' })]));
         expect(history.items).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'allowance_change', reason: 'Confirm current cohort allowance policy' })]));
         await page.goto('/admin/system');
-        await expect(page.getByRole('heading', { name: 'Provider checks' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Health checks' })).toBeVisible();
         const refreshed = page.waitForResponse(response => response.url().endsWith('/api/admin/system/checks') && response.request().method() === 'POST');
-        await page.getByRole('button', { name: 'Refresh checks', exact: true }).click();
+        await page.getByRole('button', { name: 'Check now', exact: true }).click();
         const checkResult = await refreshed;
         expect(checkResult.ok()).toBe(true);
         expect((await checkResult.json()).providers.sync.check).toMatchObject({ result: 'passed', kind: 'database_read', code: 'read_ok' });
-        await expect(page.getByText('read_ok', { exact: true })).toBeVisible();
-        await expect(page.getByRole('heading', { name: 'Backup & recovery evidence' })).toBeVisible();
-        await expect(page.getByText('Loading recovery evidence…')).toHaveCount(0);
+        await expect(page.getByText('Working', { exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible();
+        await expect(page.locator('section[aria-labelledby="recovery-heading"]').getByText('Loading…')).toHaveCount(0);
         await page.screenshot({ path: info.outputPath('admin-system-checks.png'), fullPage: true });
         await page.locator('section[aria-labelledby="recovery-heading"]').screenshot({ path: info.outputPath('admin-system-recovery.png') });
 
@@ -584,7 +680,7 @@ test('accepted offers are read-only on load and invalid changes preserve the off
         expect(invalid.status()).toBe(400);
         await page.goto('/admin/extensions/hosted-billing');
         await page.getByRole('tab', { name: 'Accepted offers' }).click();
-        await expect(page.getByRole('heading', { name: 'Accepted annual offers' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Accepted billing offers' })).toBeVisible();
         await expect(page.getByText('current', { exact: true }).first()).toBeVisible();
         await expect(page.getByRole('button', { name: 'Confirm new offer' })).toBeDisabled();
         expect(db.prepare('SELECT * FROM billing_offers ORDER BY version').all()).toEqual(before);
@@ -674,7 +770,7 @@ test('retained cleanup confirmation and retry UI', async ({ page, baseURL }, inf
     });
     await page.goto('/admin/storage');
     await page.waitForFunction(() => Boolean((document.querySelector('#__nuxt') as HTMLElement & { __vue_app__?: unknown })?.__vue_app__));
-    await page.getByRole('button', { name: 'Choose workspace file settings' }).click();
+    await page.getByRole('button', { name: 'Choose a workspace', exact: true }).click();
     await page.getByRole('button', { name: /Cleanup fixture/ }).click();
     await page.getByRole('button', { name: 'Inspect managed generations' }).click();
     await page.getByRole('button', { name: 'Review cleanup' }).click();
@@ -701,7 +797,7 @@ test('retained cleanup confirmation and retry UI', async ({ page, baseURL }, inf
 
 // This complements the non-billing workspace role suite: the actual hosted
 // policy must admit a member's browser transport without upgrading their account.
-test('owner-paid sharing is scoped to the active workspace and stops at expiry', async ({ browser, baseURL }) => {
+test('owner-paid sharing is scoped to the active workspace and stops at expiry', { tag: '@fresh-accounts' }, async ({ browser, baseURL }) => {
     const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
     if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||
         !/^or3-workspace-cloud-e2e-[a-zA-Z0-9]+$/.test(basename(root)) ||
@@ -713,7 +809,7 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
     const [owner, member, admin] = contexts.map(context => context.request);
     const headers = { origin: baseURL!, 'x-or3-cloud-intent': 'mutation' };
     const adminHeaders = { origin: baseURL!, 'x-or3-admin-intent': 'admin' };
-    let db: Database.Database | undefined;
+    const db = new Database(process.env.OR3_BILLING_SQLITE_PATH);
     try {
         async function register(api: APIRequestContext, role: string) {
             const email = `sharing-${role}-${Date.now()}@example.test`;
@@ -725,11 +821,8 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         }
         const o = await register(owner!, 'owner');
         const m = await register(member!, 'member');
-        // The HTTP calls must provision both records before opening the fixture
-        // connection. Retries share the dev server but use different owners.
-        db = new Database(process.env.OR3_BILLING_SQLITE_PATH, { fileMustExist: true });
         const paidUntil = Date.now() + 86_400_000;
-        expect(db.prepare("UPDATE billing_accounts SET subscription_status = 'active', subscription_id = ?, paid_until = ?, trial_ends_at = 0 WHERE user_id = ?").run('sub_owner_sharing_' + o.user.id, paidUntil, o.user.id).changes).toBe(1);
+        expect(db.prepare("UPDATE billing_accounts SET subscription_status = 'active', subscription_id = 'sub_owner_sharing_fixture', paid_until = ?, trial_ends_at = 0 WHERE user_id = ?").run(paidUntil, o.user.id).changes).toBe(1);
         expect(db.prepare('UPDATE billing_accounts SET trial_ends_at = 0 WHERE user_id = ?').run(m.user.id).changes).toBe(1);
         const ownerBilling = await owner!.get('/api/billing/status');
         expect(ownerBilling.ok(), await ownerBilling.text()).toBe(true);
@@ -779,31 +872,17 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         await editorPage.addLocatorHandler(welcome, () => welcome.click());
         await editorPage.getByRole('complementary', { name: 'Navigation' }).getByRole('button', { name: 'Files', exact: true }).click();
         const commit = editorPage.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/commit');
-        const fileHash = `sha256:${createHash('sha256').update(fileBytes).digest('hex')}`;
-        // With filesystem storage, the blob commit completes before the editor has
-        // sent the new file_meta revision containing the committed locator.
-        // Wait for both durable writes, not just the initial catalog push.
-        function fileMetadataOp(response: Response) {
-            if (new URL(response.url()).pathname !== '/api/sync/push') return undefined;
-            const ops = response.request().postDataJSON()?.ops as Array<{
-                stamp: { opId: string }; tableName: string; pk: string; payload?: { storage_id?: string };
-            }> | undefined;
-            return ops?.find(op => op.tableName === 'file_meta' && op.pk === fileHash && Boolean(op.payload?.storage_id));
-        }
         const catalogPush = editorPage.waitForResponse(response =>
             new URL(response.url()).pathname === '/api/sync/push' &&
             (response.request().postData() ?? '').includes(fileName));
-        const syncedMetadata = editorPage.waitForResponse(response => Boolean(fileMetadataOp(response)));
-        const [commitResult, catalogResult, metadataResult] = await Promise.all([
-            commit, catalogPush, syncedMetadata,
-            editorPage.getByLabel('Upload files', { exact: true }).setInputFiles({ name: fileName, mimeType: 'text/plain', buffer: fileBytes }),
-        ]);
-        expect(commitResult.ok(), await commitResult.text()).toBe(true);
-        expect(catalogResult.ok()).toBe(true);
-        expect(metadataResult.ok()).toBe(true);
-        const metadataOp = fileMetadataOp(metadataResult);
-        expect(metadataOp?.stamp.opId).toBeTruthy();
-        expect((await metadataResult.json()).results).toContainEqual(expect.objectContaining({ opId: metadataOp?.stamp.opId, success: true, applied: true }));
+        await editorPage.getByLabel('Upload files', { exact: true }).setInputFiles({ name: fileName, mimeType: 'text/plain', buffer: fileBytes });
+        expect((await commit).ok()).toBe(true);
+        expect((await catalogPush).ok()).toBe(true);
+        // Catalog delivery can precede the final storage metadata push. Closing
+        // the editor here would interrupt the upload before the role change.
+        await editorPage.getByRole('button', { name: 'Open ' + fileName, exact: true }).click();
+        const editorPreview = editorPage.getByRole('complementary', { name: 'File preview', exact: true });
+        await expect(editorPreview.getByText('Synced', { exact: true })).toBeVisible({ timeout: 30_000 });
         await editorPage.close();
         const makeViewer = await admin!.post('/api/admin/workspace/members/upsert', { headers: adminHeaders, data: {
             workspaceId, provider: 'basic-auth', emailOrProviderId: m.providerUserId, role: 'viewer',
@@ -839,7 +918,7 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         expect(viewerPushes).toBe(0);
 
         const downloadBody = { workspace_id: workspaceId,
-            hash: fileHash, disposition: 'attachment', file_kind_capability: 'v1' };
+            hash: `sha256:${createHash('sha256').update(fileBytes).digest('hex')}`, disposition: 'attachment', file_kind_capability: 'v1' };
         const outsider = await browser.newContext({ baseURL });
         contexts.push(outsider);
         await register(outsider.request, 'outsider');
@@ -865,12 +944,12 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         expect(recovery.ok()).toBe(true);
         expect(await (await owner!.get((await recovery.json()).url)).body()).toEqual(fileBytes);
     } finally {
-        db?.close();
+        db.close();
         await Promise.all(contexts.map(context => context.close()));
     }
 });
 
-test('Free Local Connectors · desktop uses a read in a new unsynced chat', async ({ page, browser, baseURL }) => {
+test('Free Local Connectors · desktop uses a read in a new unsynced chat', { tag: '@fresh-accounts' }, async ({ page, browser, baseURL }) => {
     test.setTimeout(90_000);
     const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
     if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||

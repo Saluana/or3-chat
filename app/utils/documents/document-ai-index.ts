@@ -195,8 +195,3 @@ export function summarizeOutlineForPrompt(entries: readonly DocumentAiOutlineEnt
         return `${indent}- ${entry.ref} [H${entry.level || '-'}] ${entry.title} (${entry.wordCount} words, blocks ${entry.blockStart + 1}–${entry.blockEnd})`;
     }).join('\n');
 }
-
-export function nodePlainText(node: JSONContent): string {
-    if (typeof node.text === 'string') return node.text;
-    return (node.content ?? []).map(nodePlainText).join(node.type === 'paragraph' ? '' : ' ');
-}

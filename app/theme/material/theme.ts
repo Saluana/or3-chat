@@ -11,8 +11,7 @@
  * variables below, so Theme Studio customizations flow through every
  * component.
  *
- * Forked from the Blank theme; Blank's layout fixes and mobile scale are kept,
- * its ChatGPT visual language is replaced.
+ * Adapted from Blank's layout with Material sizing on desktop and touch screens.
  */
 
 import { defineTheme } from '../_shared/define-theme';
@@ -27,6 +26,11 @@ import { m3SwitchRecipe } from './styles/switch';
 // M3 text fields keep a 16px horizontal inset (12px beside an icon).
 const fieldInset = { base: 'px-4', leading: 'ps-3', trailing: 'pe-3' };
 const fieldSizes = { sm: fieldInset, md: fieldInset };
+const inputSize = {
+    ...fieldInset,
+    base: 'h-[var(--app-control-height-large,56px)] px-4! text-[length:var(--md-sys-typescale-body-large-size)]! leading-[var(--md-sys-typescale-body-large-line-height)] tracking-[var(--md-sys-typescale-body-large-tracking)]',
+};
+const inputSizes = { sm: inputSize, md: inputSize, lg: inputSize };
 
 // Shared M3 recipes, written once and reused by several Nuxt UI components.
 const outlinedField =
@@ -53,7 +57,7 @@ export default defineTheme({
     borderRadiusSmall: '8px',
     borderRadius: '12px',
     borderRadiusLarge: '16px',
-    // md.sys.shape.corner.full: chips, badges and pill buttons.
+    // md.sys.shape.corner.full: badges and pill buttons.
     borderRadiusPill: '9999px',
     density: {
         // M3 chips 32, buttons and icon buttons 40, list items and text fields 56.
@@ -104,9 +108,6 @@ export default defineTheme({
         labelSmall: { fontSize: '11px', lineHeight: '16px', fontWeight: 500, letterSpacing: '0.5px' },
     },
     stylesheets: ['~/theme/material/styles.css'],
-    customComponents: {
-        'chat-input': './components/ChatInput.vue',
-    },
     // Pointer-origin ripple (see behavior.ts and "State layers and ripple" in styles.css).
     behavior: './behavior.ts',
     componentContractVersion: 1,
@@ -161,8 +162,11 @@ export default defineTheme({
         surfaceContainerHigh: '#E4EDF4',
         surfaceContainerHighest: '#DDE7EF',
         // on-surface state layers over surface: 8% hover, 10% pressed.
-        surfaceHover: 'color-mix(in srgb, var(--md-on-surface) 8%, var(--md-surface))',
-        surfaceActive: 'color-mix(in srgb, var(--md-on-surface) 10%, var(--md-surface))',
+        // M3 state layers: translucent so they tint whatever container they sit on
+        // (an opaque mix over the page surface read as flat gray on tinted containers).
+        // on-surface-variant keeps the layer in the palette's blue-gray hue.
+        surfaceHover: 'color-mix(in srgb, var(--md-on-surface-variant) 8%, transparent)',
+        surfaceActive: 'color-mix(in srgb, var(--md-on-surface-variant) 10%, transparent)',
         inverseSurface: '#2E3135',
         inverseOnSurface: '#EFF2F6',
         menuSurface: '#EEF3F8',
@@ -260,11 +264,7 @@ export default defineTheme({
                     variant: {
                         outline: outlinedField,
                     },
-                    size: {
-                        sm: { base: 'h-[40px] text-[14px]! max-md:min-h-[40px]! max-md:text-[16px]!' },
-                        md: { base: 'h-[48px] text-[16px]! max-md:min-h-[48px]! max-md:text-[16px]!' },
-                        lg: { base: 'h-[56px] text-[16px]!' },
-                    },
+                    size: inputSizes,
                 },
             },
         },
@@ -321,7 +321,7 @@ export default defineTheme({
                 link: 'h-[var(--app-control-height-large,56px)] px-4 rounded-full text-[length:var(--md-sys-typescale-label-large-size)]! font-medium hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] data-[selected]:bg-[var(--md-sys-color-secondary-container)] data-[selected]:text-[var(--md-sys-color-on-secondary-container)] max-md:min-h-[48px]! max-md:text-[16px]!',
             },
         },
-        // Basic dialog: surface-container-high, extra-large corners, no dividers.
+        // Basic dialog: surface-container-high, extra-large corners, no dividers, emphasized headline.
         modal: {
             slots: {
                 overlay: 'fixed inset-0 bg-[var(--md-sys-color-scrim)]/32',
@@ -329,7 +329,7 @@ export default defineTheme({
                     'border-0 rounded-[var(--md-sys-shape-corner-extra-large)] ring-0 fixed divide-y-0 flex flex-col focus:outline-none shadow-[var(--md-sys-elevation-level3)] overflow-hidden bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]',
                 body: 'px-6 py-4',
                 header: 'relative flex shrink-0 items-center justify-between gap-4 px-6 pt-6 pb-4 border-0 bg-transparent text-[var(--md-sys-color-on-surface)]',
-                title: 'text-[var(--md-sys-color-on-surface)] font-normal text-[length:var(--md-sys-typescale-headline-small-size)]! leading-[var(--md-sys-typescale-headline-small-line-height)]',
+                title: 'text-[var(--md-sys-color-on-surface)] font-medium text-[length:var(--md-sys-typescale-headline-small-size)]! leading-[var(--md-sys-typescale-headline-small-line-height)]',
                 description: 'hidden',
                 footer: 'px-6 pb-6 pt-2 flex justify-end gap-2 border-0',
                 close: 'relative! top-auto! end-auto! flex items-center justify-center leading-none size-[40px] p-0 rounded-full bg-transparent! text-[var(--md-sys-color-on-surface-variant)]!',
@@ -358,7 +358,7 @@ export default defineTheme({
                 variant: {
                     // App-specific variants mapped onto M3 roles.
                     light: 'theme-btn flex items-center justify-center bg-transparent text-[var(--md-sys-color-on-surface-variant)]',
-                    subtle: 'border-none! shadow-none! bg-transparent! ring-0!',
+                    subtle: 'border-none ring-0!',
                     basic: 'border-0 shadow-none! bg-transparent text-[var(--md-sys-color-on-surface)]',
                     popover:
                         'flex items-center! justify-start! border-0 rounded-none! bg-transparent text-[var(--md-sys-color-on-surface)]',
@@ -414,7 +414,7 @@ export default defineTheme({
             compoundVariants: [
                 // Containerless buttons stay containerless when disabled.
                 {
-                    variant: ['ghost', 'link', 'outline', 'light', 'basic', 'subtle', 'popover'],
+                    variant: ['ghost', 'link', 'outline', 'light', 'basic', 'popover'],
                     class: 'disabled:bg-transparent! aria-disabled:bg-transparent!',
                 },
                 // Filled button.
@@ -481,7 +481,7 @@ export default defineTheme({
                 {
                     color: ['primary', 'neutral'],
                     variant: 'subtle',
-                    class: 'text-[var(--md-sys-color-primary)]',
+                    class: 'text-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-surface-container-low)] shadow-[var(--md-sys-elevation-level1)] hover:bg-[var(--md-sys-color-surface-container-low)] hover:shadow-[var(--md-sys-elevation-level2)] active:bg-[var(--md-sys-color-surface-container-low)] active:shadow-[var(--md-sys-elevation-level1)]',
                 },
             ],
         },
@@ -493,10 +493,7 @@ export default defineTheme({
                 variant: { modal: modalField },
                 leading: { true: 'ps-11!' },
                 trailing: { true: 'pe-11!' },
-                size: {
-                    sm: { base: 'h-[40px] px-4! text-[length:var(--md-sys-typescale-body-medium-size)] max-md:min-h-[40px]! max-md:text-[16px]!', leading: 'ps-3', trailing: 'pe-3' },
-                    md: { base: 'h-[48px] px-4! text-[length:var(--md-sys-typescale-body-large-size)] max-md:min-h-[48px]! max-md:text-[16px]!', leading: 'ps-3', trailing: 'pe-3' },
-                },
+                size: inputSizes,
             },
         },
         select: {

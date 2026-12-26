@@ -4,6 +4,7 @@ import type { NativeSendMessageParams } from '~/utils/chat/native-recovery';
 import { hasDurableSendAcceptance } from '~/utils/chat/types';
 import { storedMessagesToCanonicalTranscript, projectTranscriptForOpenRouter } from '~/utils/chat/transcript';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
+import { captureRetryRevision } from '~/db/retry-revision';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { compareMessageOrder, latestRetryUser, messagesByThread } from '~/db/messages';
 import { parseFileHashes } from '~/db/files-util';
@@ -40,7 +41,7 @@ const extractUserText = (originalText: unknown): string => {
 export async function retryMessageImpl(
     ctx: RetryMessageContext,
     messageId: string,
-    modelOverride?: string
+    modelOverride?: string, options?: import('~/utils/chat/types').ChatReasoningOptions
 ): Promise<SendResult | undefined> {
     if (ctx.loading.value || !ctx.threadIdRef.value) return undefined;
 
@@ -122,13 +123,14 @@ export async function retryMessageImpl(
         const retryHistory = projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(retainedRows));
 
         const result = await ctx.sendMessage(extractUserText(originalTextRaw), {
+            ...options,
             model: modelOverride || ctx.defaultModelId,
             file_hashes: hashes,
             files: [],
             online: false,
             historyOverride: retryHistory,
             retryExcludedMessageIds: [...selectedIds],
-            retryReplacement: selectedTurn.map(row => ({ id: row.id, clock: row.clock, hlc: row.hlc })),
+            retryReplacement: selectedTurn.map(captureRetryRevision),
             ...(uncertain.length ? { retryReadOnly: true } : {}),
         });
         const supersededIds = hasDurableSendAcceptance(result) ? [...selectedIds] : [];

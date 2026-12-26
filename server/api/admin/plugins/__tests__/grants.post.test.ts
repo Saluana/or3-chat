@@ -234,6 +234,20 @@ describe('grant consent route', () => {
         expect(setReviewMock.mock.calls.map(call => call[1])).toEqual(['ws-1', 'ws-2']);
     });
 
+    it('uses only the enabled workspace for a private console update', async () => {
+        body = { ...body, deploymentWide: true, version: '1.0.0', updateWorkspaceId: 'ws-2',
+            expectedEnabledWorkspaceSha256: `sha256-${createHash('sha256').update(JSON.stringify(['ws-2'])).digest('hex')}` };
+        await callRoute();
+        expect(setReviewMock.mock.calls.map(call => call[1])).toEqual(['ws-2']);
+    });
+
+    it('rejects a workspace outside the reviewed deployment', async () => {
+        body = { ...body, deploymentWide: true, version: '1.0.0', updateWorkspaceId: 'ws-3',
+            expectedEnabledWorkspaceSha256: `sha256-${createHash('sha256').update(JSON.stringify(['ws-2'])).digest('hex')}` };
+        await expect(callRoute()).rejects.toMatchObject({ statusCode: 409 });
+        expect(setReviewMock).not.toHaveBeenCalled();
+    });
+
     it('names a partial deployment approval so the same release can be retried', async () => {
         enabledMock.mockResolvedValue(['or3.sample-utility']);
         body = { ...body, deploymentWide: true, version: '1.0.0', expectedEnabledWorkspaceSha256: `sha256-${createHash('sha256').update(JSON.stringify(['ws-1', 'ws-2', 'ws-3'])).digest('hex')}` };

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { effectScope, type EffectScope } from 'vue';
+import { effectScope, nextTick, shallowRef, type EffectScope } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evictWorkspaceDb, setActiveWorkspaceDb, type Or3DB } from '~/db/client';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
@@ -41,6 +41,58 @@ async function fixture(label: string) {
 // into B's persisted title; a failed B lookup must not reinstate A; ABA must
 // invalidate an earlier generation even when the same database is active again.
 describe('workspace tab metadata with real workspace databases', () => {
+    it('reads a renamed thread once and keeps custom app titles independent of the DB observer', async () => {
+        const db = await fixture('Original');
+        const app: WorkspaceTab = { ...tab('Project board'), id: 'app', resource: {
+            kind: 'app', appId: 'board', instanceKey: 'primary',
+        } };
+        const tabs = shallowRef([tab('Pending'), app]);
+        const reads = vi.spyOn(db.threads, 'bulkGet');
+        const write = vi.fn((id: string, title: string) => {
+            tabs.value = tabs.value.map(row => row.id === id ? { ...row, cachedTitle: title } : row);
+        });
+        scope = effectScope();
+        const metadata = scope.run(() => useWorkspaceTabMetadata({ tabs: () => tabs.value, updateCachedTitle: write }))!;
+        await vi.waitFor(() => expect(tabs.value[0]!.cachedTitle).toBe('Original stored title'));
+        expect(reads).toHaveBeenCalledTimes(1);
+        reads.mockClear();
+        write.mockClear();
+
+        await db.threads.update('identical-thread', { title: 'Renamed' });
+        await vi.waitFor(() => expect(tabs.value[0]!.cachedTitle).toBe('Renamed'));
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(reads).toHaveBeenCalledTimes(1);
+        tabs.value = [{ ...app, cachedTitle: 'My board' }, tabs.value[0]!];
+        await nextTick();
+        expect(metadata.metadata.get('app')?.title).toBe('My board');
+        await db.threads.put({ ...(await db.threads.get('identical-thread'))!, id: 'unrelated' });
+        await new Promise(resolve => setTimeout(resolve, 30));
+        expect(reads).toHaveBeenCalledTimes(1);
+        expect(write).toHaveBeenCalledTimes(1);
+    });
+
+    it('rebinds when a tab changes resource or the same IDs appear in another workspace', async () => {
+        const dbB = await fixture('B');
+        const dbA = await fixture('A');
+        await dbA.threads.put({ ...(await dbA.threads.get('identical-thread'))!, id: 'another', title: 'Another' });
+        const tabs = shallowRef([tab('Fallback')]);
+        scope = effectScope();
+        const metadata = scope.run(() => useWorkspaceTabMetadata({
+            tabs: () => tabs.value,
+            updateCachedTitle: (_, title) => { tabs.value = [{ ...tabs.value[0]!, cachedTitle: title }]; },
+        }))!;
+        await vi.waitFor(() => expect(tabs.value[0]!.cachedTitle).toBe('A stored title'));
+        tabs.value = [{ ...tab('Pending'), resource: { kind: 'chat', threadId: 'another' } }];
+        expect(metadata.titleFor(tabs.value[0]!).title).toBe('Pending');
+        await vi.waitFor(() => expect(tabs.value[0]!.cachedTitle).toBe('Another'));
+        tabs.value = [tab('Fallback')];
+        await vi.waitFor(() => expect(tabs.value[0]!.cachedTitle).toBe('A stored title'));
+        setActiveWorkspaceDb(dbB.name.slice('or3-db-'.length));
+        tabs.value = [tab('B fallback')];
+        expect(metadata.titleFor(tabs.value[0]!).title).toBe('B fallback');
+        await vi.waitFor(() => expect(tabs.value[0]!.cachedTitle).toBe('B stored title'));
+    });
+
     it.each(['success', 'failure'] as const)('clears old cached titles while the destination lookup is held (%s)', async outcome => {
         const dbA = await fixture('A');
         const dbB = await fixture('B');

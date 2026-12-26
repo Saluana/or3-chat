@@ -157,7 +157,7 @@ Migration 036 (or next unallocated) initializes `sync_history` once, invalidates
 old device/snapshot state, and preserves unavailable evidence. Managed offline
 reset uses `/app/scripts/docker/sync-history-reset.mjs`: one transaction rotates
 the existing singleton and deletes all device cursors/snapshot headers/items.
-The Basic image generator verifies pinned published SQLite 0.0.31 and its complete
+The Basic image generator verifies pinned published SQLite 0.0.39 and its complete
 installed migration list before writing `historyIncarnation:'v1'`, exact
 `historyMigrations` and `healthValidation:'health-only-v1'`. This enables mandatory
 candidate qualification; metadata alone does not certify the native image,
@@ -302,6 +302,15 @@ connection before it can report connected. A later history J still requires the 
 snapshot/hold transition regardless of numeric catch-up. Old responses and
 connection handles stay fenced, including the in-place history rebind.
 
+The order of the two local commits decides what happens to a push already
+on the wire. An acknowledgement can settle first only for the current
+account, history and unexpired claim. If the protocol pause commits first,
+even a valid acknowledgement leaves the operation pending. Retry-all
+preserves the original failure details during the pause. After a checked
+reconnect, the sender reuses the frozen payload and operation ID so the
+server can return its original receipt without applying the change twice.
+A different history always follows the snapshot and recovery procedure.
+
 When the server is known to be older, the browser says:
 
 > The server is running an older version, so sync in this tab is paused. Your local changes are still saved. The older app uses separate local stores and may not show these changes. Do not clear browser data. Export important work, or review saved changes after the server is upgraded again. Changes saved by an older tab can be inspected separately; they are never merged automatically.
@@ -325,3 +334,11 @@ checked reconnect, deliberate supported recovery still validates current
 parents, permissions and history and creates a fresh action. Unsupported kinds
 and deletes remain exportable for manual review. Old bundles using their legacy
 stores have legacy behavior during rollback, not incarnation-certified holding.
+
+## Handling local interruptions
+
+A transport can advance only after a page receipt commits. Losing the IndexedDB connection or receiving an unexpected abort while the subscription is live retries from the durable cursor. A failed snapshot write retains the last committed prefix and its pending page. Owner, history and cursor checks still apply on resume. A real permission failure, expired identity, quota error or incompatible protocol keeps its existing separate recovery path.
+
+For evidence capture and export, check device-only KV names against the key, local row, remote payload and queued intent. A notification needs an identified owner. The reviewed row, tombstone, evidence and account authorization must still match when an explicit recovery commits. Only the new operation captured in that transaction can resolve the evidence.
+
+Queued transfers keep their account through admission, lease and completion. Old unowned transfers cannot be claimed as another editor's work. New upload metadata and notification creates must be acknowledged before a dependent delete. Full workflow output survives a compact snapshot only at the same revision. New oversized message deletes use a small tombstone payload. Frozen wire requests are never rewritten.

@@ -154,3 +154,12 @@ test('restores workspace tabs without adding blank tabs when profiles change', a
     await expect.poll(() => tabs.allTextContents()).toEqual(originalTabs);
     await expect(page.getByRole('textbox', { name: 'Message input' }).first()).toContainText('Keep this draft through profile changes');
 });
+
+test('hydration preserves the local theme preference when the SSR cookie is absent', async ({ page }, testInfo) => {
+    await page.addInitScript(() => localStorage.setItem('activeTheme', 'retro'));
+    await page.goto('/chat');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'retro', { timeout: 30_000 });
+    const path = testInfo.outputPath('reconciled-theme.png');
+    await page.screenshot({ path });
+    await testInfo.attach('reconciled-theme', { path, contentType: 'image/png' });
+});

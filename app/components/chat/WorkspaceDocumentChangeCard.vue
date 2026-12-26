@@ -27,13 +27,16 @@ let stop: (() => void) | undefined;
 let subscription: { unsubscribe: () => void } | undefined;
 let disposed = false;
 let refreshGeneration = 0;
+const LOADING_CHANGE_STATUS = 'Loading document change…';
 const status = computed(() => !available.value ? 'Document or originating workspace unavailable'
     : requestPrepared.value ? 'Fresh-read request added to your draft · Send it to prepare a new proposal'
     : stale.value ? change.value?.status === 'applied' ? 'Document changed · View history to preserve later edits' : 'Document changed · Update proposal from a new read'
     : change.value?.status === 'applied' ? 'Changes saved locally'
     : change.value?.status === 'undone' ? 'Change undone locally'
     : change.value?.status === 'discarded' ? 'Changes discarded'
-    : pending.value ? 'Review changes before saving' : 'Loading document change…');
+    : pending.value ? 'Review changes before saving' : LOADING_CHANGE_STATUS);
+// Hold the initial loading copy back briefly so a fast read never flashes it.
+const statusLoading = computed(() => status.value === LOADING_CHANGE_STATUS);
 
 function captureOrigin() {
     return captureWorkspaceOperation({ subject: null, workspaceId: props.receipt.workspaceId,
@@ -75,7 +78,7 @@ async function refresh(review = false) {
     } catch (caught) {
         if (disposed || generation !== refreshGeneration) return;
         error.value = presentError(caught, { fallbackMessage: 'This change is unavailable.' }).message;
-        stale.value = /document changed|proposal.*new read/iu.test(caught instanceof Error ? caught.message : "");
+        stale.value = caught instanceof Error && 'code' in caught && caught.code === 'stale_document_change';
         if (!stale.value) available.value = false;
         emit('resize');
     }
@@ -110,7 +113,7 @@ async function act(action: 'apply' | 'undo' | 'discard') {
         open.value = false;
     } catch (caught) {
         error.value = presentError(caught, { fallbackMessage: 'This change could not be saved.' }).message;
-        stale.value = /changed|later/iu.test(caught instanceof Error ? caught.message : "");
+        stale.value = caught instanceof Error && 'code' in caught && caught.code === 'stale_document_change';
         // Re-read host state: a post-commit notification/navigation failure cannot claim unsaved content.
         await refresh();
     } finally { busy.value = false; emit('resize'); }
@@ -142,8 +145,9 @@ async function updateProposal() {
         if (!api || index < 0) throw new Error('Return to the originating chat and retry.');
         const pane = api.panes.value[index]!;
         api.setActive(index);
-        const result = programmaticInsertReference(pane.id, { id: latest.source.id, source: 'document', label: latest.source.title },
+        const result = await programmaticInsertReference(pane.id, { id: latest.source.id, source: 'document', label: latest.source.title },
             'Read the latest version of this document and prepare a new proposal for the requested changes. Do not apply it.');
+        origin.assertCurrent();
         if (result.status !== 'ready') throw new Error('Enable document mentions in this chat and retry.');
         requestPrepared.value = true;
         open.value = false;
@@ -157,26 +161,39 @@ onMounted(async () => {
         subscription?.unsubscribe();
         emit('resize');
     });
-    const module = await import('~/utils/chat/workspace-document-change');
+    await connect();
+});
+async function connect() {
+    const generation = ++refreshGeneration;
+    error.value = '';
+    subscription?.unsubscribe();
     try {
+        const module = await import('~/utils/chat/workspace-document-change');
         const { scope } = await module.loadWorkspaceDocumentChange(props.receipt);
-        if (disposed) return;
+        if (disposed || generation !== refreshGeneration) return;
+        scope.assertCurrent();
         subscription = liveQuery(async () => {
             await scope.db.messages.get(props.receipt.messageId);
             await scope.db.posts.get(props.receipt.documentId);
             return true;
         }).subscribe({ next: () => { if (!busy.value) void refresh(open.value); }, error: () => { available.value = false; } });
         await refresh();
-    } catch { available.value = false; }
-});
+    } catch {
+        if (disposed || generation !== refreshGeneration) return;
+        available.value = false;
+        error.value = 'Could not load this document change.';
+        emit('resize');
+    }
+}
 onBeforeUnmount(() => { disposed = true; refreshGeneration += 1; stop?.(); subscription?.unsubscribe(); });
 </script>
 
 <template>
     <section class="mt-2 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-3 text-sm" aria-label="Document changes">
         <p class="font-medium text-[var(--md-on-surface)]">{{ receipt.source.title }}</p>
-        <p role="status" class="mt-1 text-xs text-[var(--md-on-surface-variant)]">{{ status }}</p>
+        <p role="status" class="mt-1 text-xs text-[var(--md-on-surface-variant)]" :class="{ 'or3-loading-delay': statusLoading }">{{ status }}</p>
         <div class="mt-2 flex flex-wrap gap-2">
+            <UButton size="touch" v-if="!available && error" label="Retry" color="neutral" variant="outline" class="min-h-11" @click="connect" />
             <UButton size="touch" v-if="pending" label="Review changes" color="neutral" variant="outline" class="min-h-11" :disabled="busy || !available || stale" @click="review" />
             <UButton size="touch" v-if="pending && stale" label="Update proposal" color="neutral" variant="outline" :disabled="busy || !available || requestPrepared" @click="updateProposal" />
             <UButton size="touch" v-if="pending" label="Discard" color="neutral" variant="ghost" class="min-h-11" :disabled="busy || !available" @click="act('discard')" />

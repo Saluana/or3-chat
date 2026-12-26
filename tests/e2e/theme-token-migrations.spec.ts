@@ -1,9 +1,89 @@
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { expect, test, webkit, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, webkit, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 type ThemeName = 'blank' | 'retro' | 'cyberpunk';
+const draftPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
 const phoneKeyboardTest = test.extend({ hasTouch: true });
+// WebKit's ephemeral contexts reject IndexedDB Blob writes. Exercise local
+// attachment persistence with an isolated disk profile instead.
+const phoneAttachmentTest = test.extend({
+    page: async ({ browser, browserName, baseURL }, use, info) => {
+        const options = { baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+        const profile = browserName === 'webkit' ? info.outputPath('browser-profile') : null;
+        const context = profile
+            ? await webkit.launchPersistentContext(profile, options)
+            : await browser.newContext(options);
+        try {
+            await use(context.pages()[0] ?? await context.newPage());
+        } finally {
+            await context.close();
+            if (profile) await rm(profile, { recursive: true, force: true });
+        }
+    },
+});
 const themes: ThemeName[] = ['blank', 'retro', 'cyberpunk'];
+const chatThemes = [...themes, 'material', 'liquid-glass', 'carbon'] as const;
+
+for (const theme of ['blank', 'liquid-glass'] as const) {
+    test(`${theme} keeps a wrapped draft clear of controls and outlines Send on Tab`, async ({ page }) => {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await openResponsiveChat(page, theme, 'light');
+        const input = page.getByRole('textbox', { name: 'Message input' });
+        await input.fill('Keep this line clear of the settings and attachment buttons. '.repeat(4));
+        const settings = page.getByRole('button', { name: 'Settings', exact: true });
+        await expect(page.locator('.chat-input-main--multiline')).toBeVisible();
+        await expect.poll(async () => {
+            const text = await input.boundingBox();
+            const button = await settings.boundingBox();
+            return !!text && !!button && text.x >= button.x + button.width;
+        }).toBe(true);
+
+        await settings.focus();
+        await page.keyboard.press('Tab');
+        const send = page.getByRole('button', { name: 'Send message' });
+        await expect(send).toBeFocused();
+        await expect(send).toHaveCSS('outline-style', 'solid');
+        await expect.poll(() => send.evaluate(el =>
+            parseFloat(getComputedStyle(el).outlineOffset))).toBeGreaterThan(0);
+    });
+}
+
+test('material keeps the composer flat and shows a ring for Tab navigation', async ({ page }) => {
+    await openResponsiveChat(page, 'material', 'light');
+    const composer = page.locator('.m3-chat-dropper');
+    const editor = page.getByRole('textbox', { name: 'Message input' });
+    const attach = page.getByRole('button', { name: 'Add attachments' });
+    await editor.click();
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveCSS('caret-color', 'rgb(8, 117, 188)');
+    await expect(composer).toHaveCSS('background-color', 'rgb(228, 237, 244)');
+    await expect(composer).toHaveCSS('box-shadow', 'none');
+    await expect(composer).toHaveCSS('outline-style', 'none');
+
+    await attach.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(editor).toBeFocused();
+    await expect(composer).toHaveCSS('outline-style', 'solid');
+    await expect(composer).toHaveCSS('box-shadow', 'none');
+    await page.keyboard.type('Draft');
+    await expect(composer).toHaveCSS('outline-style', 'none');
+    await expect(composer).toHaveCSS('box-shadow', 'none');
+});
+
+test('material elevates the secondary action and applies one Send hover layer', async ({ page }) => {
+    await openResponsiveChat(page, 'material', 'light', false);
+    const secondary = page.getByRole('button', { name: 'Use an existing API key' });
+    await expect(secondary).toHaveCSS('background-color', 'rgb(241, 245, 249)');
+    await expect(secondary).toHaveCSS('box-shadow', /0px 1px 3px 1px/);
+    await expect(page.getByRole('button', { name: 'Dismiss welcome' })).toHaveCSS('box-shadow', 'none');
+    await page.getByRole('button', { name: 'Dismiss welcome' }).click();
+    await page.getByRole('textbox', { name: 'Message input' }).fill('Unsent draft');
+    const send = page.getByRole('button', { name: 'Send message' });
+    await send.hover();
+    await expect.poll(() => send.evaluate(element =>
+        getComputedStyle(element, '::after').backgroundColor)).toContain('0.08');
+    await expect(send).toHaveCSS('background-color', 'rgb(8, 117, 188)');
+});
 
 test('light composer styling remains consistent across OS color preferences', async ({ page }) => {
     await openResponsiveChat(page, 'cyberpunk', 'light');
@@ -22,7 +102,7 @@ test('light composer styling remains consistent across OS color preferences', as
     await expect(page.locator('html')).toHaveClass(/\blight\b/);
 });
 
-for (const theme of themes) test(`UI audit: ${theme} phone model selection works through Settings without a toast`, async ({ page }, info) => {
+for (const theme of chatThemes) test(`UI audit: ${theme} phone model selection works through Settings without a toast`, async ({ page }, info) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.route(/\/models(?:\?|$)/, route => route.fulfill({ json: { data: [{
         id: 'openai/gpt-4o-mini', canonical_slug: 'openai/gpt-4o-mini', name: 'GPT-4o mini', context_length: 128000,
@@ -55,6 +135,163 @@ for (const theme of themes) test(`UI audit: ${theme} phone model selection works
 
 test.describe('mobile overlay touch targets', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    async function checkTarget(control: Locator, radius = 23) {
+        await expect.poll(() => control.evaluate((element, offset) => {
+            const { x, y, width, height } = element.getBoundingClientRect();
+            return [[-offset, 0], [offset, 0], [0, -offset], [0, offset]].every(([dx, dy]) =>
+                element.contains(document.elementFromPoint(x + width / 2 + dx!, y + height / 2 + dy!)));
+        }, radius)).toBe(true);
+    }
+
+    for (const theme of ['blank', 'material', 'liquid-glass', 'carbon'] as const) {
+        test(`${theme} message buttons own both edges of their touch targets`, async ({ page }) => {
+            await openResponsiveChat(page, theme, 'dark', false, true, '/__or3-chat-journey-test?workspace=1&turns=1');
+            const input = page.getByRole('textbox', { name: 'Message input' });
+            await input.fill('Check the message actions');
+            await page.getByRole('button', { name: 'Send message' }).tap();
+            const reply = page.getByText('Reply to Check the message actions', { exact: true });
+            await expect(reply).toBeVisible();
+            const rows = page.getByRole('group', { name: 'Message actions' });
+            await expect(rows).toHaveCount(2);
+            for (const row of await rows.all()) {
+                await row.scrollIntoViewIfNeeded();
+                await expect.poll(() => row.locator('.cm-action-group button').evaluateAll(buttons =>
+                    buttons.length > 1 && buttons.every(button => {
+                        const { left, right, top, height } = button.getBoundingClientRect();
+                        return [left + 2, right - 2].every(x =>
+                            button.contains(document.elementFromPoint(x, top + height / 2)));
+                    }))).toBe(true);
+            }
+            // On a short landscape phone the old gap above the composer
+            // left the controls on screen but pushed the reply above the header.
+            await page.setViewportSize({ width: 568, height: 320 });
+            await page.locator('.chat-message-list').evaluate(el => { el.scrollTop = el.scrollHeight; });
+            await expect(reply).toBeInViewport({ ratio: 1 });
+        });
+
+        phoneAttachmentTest(`${theme} composer actions work on the first tap while typing`, async ({ page }) => {
+            await openResponsiveChat(page, theme, 'light');
+            const draft = 'Keep this draft while I check the model.';
+            const input = page.getByRole('textbox', { name: 'Message input' });
+            const nav = page.getByRole('navigation', { name: 'Chat navigation' });
+            const settings = page.getByRole('button', { name: 'Settings', exact: true });
+            const sheet = page.getByRole('dialog', { name: 'Chat settings' });
+            await input.fill(draft);
+            await expect(input).toBeFocused();
+            await expect(nav).toBeHidden();
+            await settings.tap();
+            await expect(sheet).toBeVisible();
+            await expect.poll(() => sheet.evaluate(el => el.contains(document.activeElement))).toBe(true);
+            if (theme === 'carbon') {
+                await checkTarget(sheet.getByRole('switch', { name: 'Use plugins and connectors in this chat' }), 17);
+            }
+            await sheet.getByRole('button', { name: 'Close chat settings' }).tap();
+            await expect(settings).toBeFocused();
+            await expect(nav).toBeVisible();
+
+            await input.tap();
+            await expect(nav).toBeHidden();
+            const [chooser] = await Promise.all([
+                page.waitForEvent('filechooser', { timeout: 5000 }),
+                page.getByRole('button', { name: 'Add attachments' }).tap(),
+            ]);
+            await chooser.setFiles({
+                name: 'draft.png', mimeType: 'image/png',
+                buffer: draftPng,
+            });
+            const remove = page.getByRole('button', { name: 'Remove image' });
+            await expect(remove).toBeVisible();
+            await expect(page.getByRole('img', { name: 'Uploaded Image 1' })).toHaveJSProperty('naturalWidth', 1);
+            await input.tap();
+            await expect(nav).toBeHidden();
+            await remove.tap();
+            await expect(remove).toBeHidden();
+            await expect(input).toHaveText(draft);
+        });
+    }
+
+    test('carbon opens More actions even at the edge beside New chat', async ({ page }) => {
+        await openResponsiveChat(page, 'carbon', 'light');
+        for (const control of await page.locator('.workspace-chrome-mobile-row button:visible').all()) {
+            await checkTarget(control, 21);
+        }
+        const more = page.getByRole('button', { name: 'More actions', exact: true });
+        const bounds = (await more.boundingBox())!;
+        await page.touchscreen.tap(Math.ceil(bounds.x) + 2, bounds.y + bounds.height / 2);
+        const menu = page.getByRole('menu', { name: 'More actions' });
+        await expect(menu.getByRole('menuitem', { name: '1 open tab' })).toBeVisible();
+    });
+
+    test('material keeps the dark composer flat on touch and uses the primary caret', async ({ page }) => {
+        await openResponsiveChat(page, 'material', 'dark');
+        const composer = page.locator('.m3-chat-dropper');
+        const editor = page.getByRole('textbox', { name: 'Message input' });
+        await editor.tap();
+        await expect(editor).toBeFocused();
+        await expect(composer).toHaveCSS('background-color', 'rgb(39, 42, 46)');
+        await expect(composer).toHaveCSS('box-shadow', 'none');
+        await expect(composer).toHaveCSS('outline-style', 'none');
+        await expect.poll(() => editor.locator('p').first().evaluate(p =>
+            getComputedStyle(p, '::after').backgroundColor)).toBe('rgb(156, 203, 255)');
+        await editor.fill('Draft');
+        await expect(editor).toHaveCSS('caret-color', 'rgb(156, 203, 255)');
+    });
+
+    test('material keeps keyboard focus visible inside phone shortcuts', async ({ page, browserName }) => {
+        await openResponsiveChat(page, 'material', 'light');
+        const shortcuts = page.locator('.home-grid.phone .workspace-chat-home-action');
+        await shortcuts.first().focus();
+        // macOS WebKit uses Option+Tab to include buttons in keyboard navigation.
+        await page.keyboard.press(browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+        const project = shortcuts.nth(1);
+        await expect(project).toBeFocused();
+        await expect(project).toHaveCSS('outline-style', 'solid');
+        // The phone tile scrolls right up to the button's edge.
+        await expect.poll(() => project.evaluate(button => {
+            const style = getComputedStyle(button);
+            return parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+        })).toBeLessThanOrEqual(0);
+    });
+
+    test('material keeps compact shapes inside 48px touch targets', async ({ page }) => {
+        await openResponsiveChat(page, 'material', 'light');
+        const button = (name: string) => page.getByRole('button', { name, exact: true });
+        for (const control of await page.locator('.workspace-chrome-mobile-row button:visible').all()) {
+            await checkTarget(control);
+        }
+        for (const action of ['Add attachments', 'Settings', 'Send message']) {
+            await checkTarget(button(action));
+        }
+        await expect(page.locator('.chat-empty-action').first()).toHaveCSS('border-radius', '12px');
+        await button('Settings').tap();
+        const sheet = page.getByRole('dialog', { name: 'Chat settings' });
+        await expect(sheet).toHaveCSS('border-radius', '28px 28px 0px 0px');
+        await expect(sheet.locator('.chat-settings-sheet-handle > span')).toHaveCSS('width', '32px');
+        const toggle = sheet.getByRole('switch', { name: 'Use plugins and connectors in this chat' });
+        await checkTarget(toggle);
+        await expect(toggle).toHaveCSS('width', '52px');
+        await expect(toggle).toHaveCSS('height', '32px');
+        const thumb = toggle.locator('[data-slot="thumb"]');
+        await expect(thumb).toHaveCSS('width', '24px');
+        await toggle.hover();
+        await page.mouse.down();
+        try {
+            await expect(thumb).toHaveCSS('width', '28px');
+        } finally {
+            await page.mouse.up();
+        }
+        await expect(thumb).toHaveCSS('width', '16px');
+        await button('Current model').tap();
+        const search = sheet.getByRole('textbox', { name: 'Search models' });
+        await expect(search).toHaveCSS('height', '56px');
+        await expect(search).toHaveCSS('font-size', '16px');
+        const chip = button('All');
+        await checkTarget(chip);
+        await expect(chip).toHaveCSS('border-radius', '8px');
+        await expect(chip).toHaveCSS('color', 'rgb(36, 79, 115)');
+        await expect(chip).toHaveCSS('background-color', 'rgb(225, 239, 249)');
+    });
 
     test('Chat Settings ignores off-page root pointer events but still dismisses normally', async ({ page }) => {
         await openResponsiveChat(page, 'blank', 'dark');
@@ -155,6 +392,14 @@ test('UI audit: blank tabs have distinct names and retain independent drafts aft
     await input.fill('Second unsent draft');
     await expect(page.getByRole('tab', { name: 'New chat 1', exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'New chat 2', exact: true })).toBeVisible();
+    // Fractional overflow can hide the distinguishing digit without changing
+    // the tab's accessible name or its integer scrollWidth.
+    await expect.poll(() => page.locator('.workspace-tab-title').evaluateAll(titles =>
+        titles.length === 2 && titles.every(title => {
+            const range = document.createRange();
+            range.selectNodeContents(title);
+            return range.getBoundingClientRect().width <= title.getBoundingClientRect().width;
+        }))).toBe(true);
     await page.getByRole('tab', { name: 'New chat 1', exact: true }).click();
     await expect(input).toHaveText('First unsent draft');
     await page.reload();
@@ -197,7 +442,10 @@ test('closing a split preserves a blank chat with a selected system prompt', asy
     await page.getByRole('button', { name: 'New split', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
     await page.getByRole('button', { name: 'System prompt for this chat', exact: true }).click();
-    await page.getByRole('option', { name: /Disabled Send no system prompt/ }).click();
+    const disabled = page.getByRole('button', { name: /Disabled Send no system prompt/ });
+    await disabled.click();
+    await page.getByRole('button', { name: 'Switch to no system prompt', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'System prompt for this chat', exact: true })).toContainText('Disabled');
     await page.getByRole('button', { name: 'Close chat settings', exact: true }).click();
     await page.getByRole('button', { name: 'Close split', exact: true }).last().click();
     await expect(page.getByRole('tab', { name: 'New chat 2', exact: true })).toBeVisible();
@@ -205,7 +453,7 @@ test('closing a split preserves a blank chat with a selected system prompt', asy
     await page.getByRole('tab', { name: 'New chat 2', exact: true }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'System prompt for this chat', exact: true }).click();
-    await expect(page.getByRole('option', { name: /Disabled Send no system prompt/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(disabled).toHaveAttribute('aria-current', 'true');
 });
 
 test('the documents landing route is distinct and protected', async ({ page }) => {
@@ -287,10 +535,11 @@ const chatViewports = [
 
 async function openResponsiveChat(
     page: Page,
-    theme: ThemeName,
+    theme: (typeof chatThemes)[number],
     mode: ColorMode,
     dismissWelcome = true,
     mockCatalog = true,
+    path = '/chat',
 ): Promise<void> {
     // The journey harness uses a synthetic base with no real models endpoint.
     // Tests exercising catalog contents install their own route instead.
@@ -316,11 +565,15 @@ async function openResponsiveChat(
         localStorage.setItem('activeTheme', theme);
         localStorage.setItem('theme', mode);
     }, { theme, mode });
-    await page.goto('/chat');
+    await page.goto(path);
     await expect(page.getByRole('textbox', { name: 'Message input' }).first())
         .toBeVisible({ timeout: 30_000 });
-    const dismiss = page.getByRole('button', { name: 'Dismiss welcome' });
-    if (dismissWelcome && await dismiss.isVisible()) await dismiss.click();
+    if (dismissWelcome) {
+        // A fresh profile always gets the first-run card, after an async storage
+        // read. Wait for it so it cannot open over later layout checks.
+        await page.getByRole('button', { name: 'Dismiss welcome' }).click();
+        await expect(page.locator('[data-welcome-backdrop]')).toHaveCount(0);
+    }
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 }
 
@@ -550,6 +803,11 @@ test.describe('responsive modal layouts', () => {
         await openResponsiveChat(page, theme, 'light', false);
         const welcome = page.locator('[data-welcome-card]');
         await expect(welcome).toBeVisible();
+        await expect(welcome.locator('.welcome-handle')).toBeVisible();
+        await expect.poll(() => welcome.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return Math.abs(r.bottom - innerHeight) <= 1 && Math.abs(r.width - innerWidth) <= 1;
+        })).toBe(true);
         const dismiss = welcome.getByRole('button', { name: 'Dismiss welcome' });
         expect((await dismiss.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         expect((await dismiss.boundingBox())!.width).toBeGreaterThanOrEqual(44);
@@ -561,7 +819,9 @@ test.describe('responsive modal layouts', () => {
         });
         await expect.poll(() => welcome.evaluate(el => {
             const r = el.getBoundingClientRect();
-            return r.top >= 73 && r.bottom <= 395 && r.left >= 16 && r.right <= innerWidth - 16;
+            // The sheet follows the bottom edge of Safari's visible frame.
+            return r.top >= 73 && Math.abs(r.bottom - 394) <= 1 &&
+                Math.abs(r.left) <= 1 && Math.abs(r.right - innerWidth) <= 1;
         })).toBe(true);
         const save = welcome.getByRole('button', { name: 'Save', exact: true });
         const keyInput = welcome.getByLabel('OpenRouter API key', { exact: true });
@@ -612,7 +872,33 @@ test.describe('responsive modal layouts', () => {
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
         await page.keyboard.press('ControlOrMeta+k');
         await setFrame(320, 74);
-        await expect.poll(() => fitsFrame('Command palette')).toBe(true);
+        // Phone search stays full height (the keyboard covers the end of the
+        // results), but follows the visible frame and keeps its controls and
+        // first choices above the keyboard.
+        const search = page.getByRole('dialog', { name: 'Command palette', exact: true });
+        await expect.poll(() => search.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return Math.abs(r.top - 74) <= 1 && r.bottom >= innerHeight - 1;
+        })).toBe(true);
+        for (const control of [
+            search.getByRole('combobox'),
+            search.getByRole('button', { name: 'Close search', exact: true }),
+            search.getByRole('option').nth(0),
+            search.getByRole('option').nth(1),
+        ]) {
+            await expect.poll(() => control.evaluate(el => {
+                const r = el.getBoundingClientRect();
+                const viewport = window.visualViewport!;
+                return r.top >= viewport.offsetTop - 1 && r.bottom <= viewport.offsetTop + viewport.height + 1;
+            })).toBe(true);
+        }
+        // The results reserve the covered height, so the last row can scroll clear.
+        await expect.poll(() => search.locator('.or3-palette-results').evaluate(el => {
+            const viewport = window.visualViewport!;
+            const covered = el.getBoundingClientRect().bottom - (viewport.offsetTop + viewport.height);
+            const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+            return Number.parseFloat(getComputedStyle(el).paddingBottom) * zoom >= covered - 1;
+        })).toBe(true);
         await expect(page.locator('.or3-palette-preview')).toBeHidden();
         await expectSearchChoicesVisible(page);
         await captureChat(page, info, `modal-${theme}-light-390x844-keyboard-search`);
@@ -871,6 +1157,9 @@ test.describe('responsive modal layouts', () => {
                 });
                 const trigger = page.getByRole('button', { name: 'View Responsive preview.png', exact: true }).first();
                 await expect(trigger).toBeVisible({ timeout: 15_000 });
+                // The card swaps its loading button for the image button, so
+                // wait for the control that focus has to return to.
+                await expect(trigger.getByRole('img')).toBeVisible();
                 await trigger.focus();
                 await trigger.click();
                 const preview = page.getByRole('dialog', { name: 'Image preview', exact: true });
@@ -884,6 +1173,9 @@ test.describe('responsive modal layouts', () => {
                 }
                 await page.setViewportSize({ width: 390, height: 320 });
                 await expectDialogFocusLoop(page, 'Image preview');
+                // Tabbing quickly leaves toolbar tooltips animating out, and a
+                // leaving tooltip is still the layer that receives Escape.
+                await expect(page.getByRole('tooltip')).toHaveCount(0);
                 await page.keyboard.press('Escape');
                 await expect(preview).toBeHidden();
                 await expect(trigger).toBeFocused();
@@ -942,28 +1234,25 @@ async function openThemeStudio(page: Page, isMobile: boolean, path = '/chat'): P
         localStorage.removeItem('or3:user-theme-overrides:dark');
         localStorage.removeItem('or3:user-theme-accessibility');
     });
+    // The first-run card opens after an async storage read, so it can cover the
+    // page at any later step. Dismiss it whenever it first blocks an action.
+    const dismissWelcome = page.getByRole('button', { name: 'Dismiss welcome' });
+    await page.addLocatorHandler(dismissWelcome, () => dismissWelcome.click(), { times: 1 });
     await page.goto(path);
 
     const readyInput = path.startsWith('/docs/') ? 'Document title' : 'Message input';
     await expect(page.getByRole('textbox', { name: readyInput, exact: true }).first())
         .toBeVisible({ timeout: 30_000 });
-    const dismissWelcome = page.getByRole('button', { name: 'Dismiss welcome' });
-    if (await dismissWelcome.isVisible()) await dismissWelcome.click();
 
-    const dashboard = page.getByRole('button', {
+    // Phones open the dashboard from the navigation below the composer; the
+    // desktop rail keeps its own button.
+    const dashboardScope = isMobile
+        ? page.getByRole('navigation', { name: 'Chat navigation', exact: true })
+        : page;
+    const dashboard = dashboardScope.getByRole('button', {
         name: 'Dashboard',
         exact: true,
     });
-    if (isMobile) {
-        const openSidebar = page.getByRole('button', {
-            name: 'Open sidebar',
-            exact: true,
-        });
-        await expect(openSidebar).toBeVisible({ timeout: 30_000 });
-        await openSidebar.click();
-        await expect.poll(async () => (await dashboard.boundingBox())?.x ?? -1)
-            .toBeGreaterThanOrEqual(0);
-    }
     await expect(dashboard).toBeVisible({ timeout: 30_000 });
     await dashboard.click();
 
@@ -1146,7 +1435,7 @@ test.describe('chat responsive layout', () => {
         }
     });
 
-    async function openChatWithMockKeyboard(page: Page, theme: ThemeName) {
+    async function openChatWithMockKeyboard(page: Page, theme: (typeof chatThemes)[number]) {
         await page.setViewportSize({ width: 390, height: 844 });
         await page.addInitScript(() => {
             const viewport = Object.assign(new EventTarget(), {
@@ -1176,9 +1465,13 @@ test.describe('chat responsive layout', () => {
         return { setVisualFrame, fitsVisualFrame };
     }
 
-    for (const theme of themes) phoneKeyboardTest(`${theme} mobile draft grows to show four lines with the keyboard open`, async ({ page }) => {
+    for (const theme of chatThemes) phoneKeyboardTest(`${theme} mobile draft grows to show four lines with the keyboard open`, async ({ page }) => {
         const { setVisualFrame, fitsVisualFrame } = await openChatWithMockKeyboard(page, theme);
         const editor = page.getByRole('textbox', { name: 'Message input' }).first();
+        // The phone shell only follows a software keyboard for a focused
+        // field. Synthetic clipboard events also need the rich editor.
+        await editor.focus();
+        await expect(editor).toHaveClass(/\bProseMirror-focused\b/);
         await setVisualFrame(360, 74);
         await expect.poll(fitsVisualFrame).toBe(true);
         await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(360, 0);
@@ -1218,7 +1511,7 @@ test.describe('chat responsive layout', () => {
         })).toBe(true);
     });
 
-    for (const theme of themes) phoneKeyboardTest(`${theme} composer follows the visible viewport when Safari opens its keyboard`, async ({ page }, info) => {
+    for (const theme of chatThemes) phoneKeyboardTest(`${theme} composer follows the visible viewport when Safari opens its keyboard`, async ({ page }, info) => {
         const { setVisualFrame, fitsVisualFrame } = await openChatWithMockKeyboard(page, theme);
         const editor = page.getByRole('textbox', { name: 'Message input' }).first();
         await editor.fill('Safari keyboard draft '.repeat(60));
@@ -1254,7 +1547,7 @@ test.describe('chat responsive layout', () => {
         await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(844, 0);
     });
 
-    for (const theme of themes) {
+    for (const theme of chatThemes) {
         for (const mode of modes) {
             test(`${theme} ${mode} keeps drafts and split-pane controls usable at every size`, async ({ page }, info) => {
                 await openResponsiveChat(page, theme, mode);
@@ -1291,98 +1584,106 @@ test.describe('chat responsive layout', () => {
             });
         }
 
-        test(`${theme} touch attachments and settings remain reachable`, async ({ browser, browserName }, info) => {
-            const options = {
-                viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
-            };
-            // WebKit's ephemeral contexts reject IndexedDB Blob writes. Exercise
-            // local attachment persistence with an isolated disk profile instead.
-            const profile = browserName === 'webkit' ? info.outputPath('browser-profile') : null;
-            const context = profile
-                ? await webkit.launchPersistentContext(profile, options)
-                : await browser.newContext(options);
-            const page = await context.newPage();
-            try {
-                await openResponsiveChat(page, theme, 'light');
-                const controls = page.locator('.chat-input-main')
-                    .getByRole('button', { name: /^(Add attachments|Settings|Send message)$/ });
-                await expect(controls).toHaveCount(3);
-                for (const button of await controls.all()) {
-                    const touch = await button.evaluate(element => {
-                        const bounds = element.getBoundingClientRect();
-                        const x = bounds.left + bounds.width / 2;
-                        const y = bounds.top + bounds.height / 2;
-                        const disabled = (element as HTMLButtonElement).disabled;
-                        return { paintedWidth: bounds.width, paintedHeight: bounds.height,
-                            logicalWidth: element.offsetWidth, logicalHeight: element.offsetHeight,
-                            zoom: Number.parseFloat(getComputedStyle(element).getPropertyValue('--app-ui-zoom')) || 1,
-                            disabled,
-                            // Check the compact painted controls, whose corners
-                            // are clipped by their round shape.
-                            extentsHitButton: [[-15, 0], [15, 0], [0, -15], [0, 15]].every(([dx, dy]) =>
-                                element.contains(document.elementFromPoint(x + dx!, y + dy!))) };
-                    });
-                    // Controls remain square and their painted size follows the active scale.
-                    expect(Math.abs(touch.paintedWidth - touch.paintedHeight)).toBeLessThan(1);
-                    expect(touch.paintedWidth).toBeCloseTo(touch.logicalWidth * touch.zoom, 1);
-                    expect(touch.paintedHeight).toBeCloseTo(touch.logicalHeight * touch.zoom, 1);
-                    if (!touch.disabled) {
-                        expect(touch.extentsHitButton).toBe(true);
-                        await button.focus();
-                        await expect(button).toBeFocused();
-                    }
+        phoneAttachmentTest(`${theme} touch attachments and settings remain reachable`, async ({ page }, info) => {
+            await openResponsiveChat(page, theme, 'light');
+            const controls = page.locator('.chat-input-main')
+                .getByRole('button', { name: /^(Add attachments|Settings|Send message)$/ });
+            await expect(controls).toHaveCount(3);
+            for (const button of await controls.all()) {
+                const touch = await button.evaluate(element => {
+                    if (!(element instanceof HTMLButtonElement)) throw new Error('Missing composer button');
+                    const bounds = element.getBoundingClientRect();
+                    const x = bounds.left + bounds.width / 2;
+                    const y = bounds.top + bounds.height / 2;
+                    return { paintedWidth: bounds.width, paintedHeight: bounds.height,
+                        logicalWidth: element.offsetWidth, logicalHeight: element.offsetHeight,
+                        zoom: Number.parseFloat(getComputedStyle(element).getPropertyValue('--app-ui-zoom')) || 1,
+                        disabled: element.disabled,
+                        // Check the compact painted controls, whose corners
+                        // are clipped by their round shape.
+                        extentsHitButton: [[-15, 0], [15, 0], [0, -15], [0, 15]].every(([dx, dy]) =>
+                            element.contains(document.elementFromPoint(x + dx!, y + dy!))) };
+                });
+                // Controls remain square and their painted size follows the active scale.
+                expect(Math.abs(touch.paintedWidth - touch.paintedHeight)).toBeLessThan(1);
+                expect(touch.paintedWidth).toBeCloseTo(touch.logicalWidth * touch.zoom, 1);
+                expect(touch.paintedHeight).toBeCloseTo(touch.logicalHeight * touch.zoom, 1);
+                if (!touch.disabled) {
+                    expect(touch.extentsHitButton).toBe(true);
+                    await button.focus();
+                    await expect(button).toBeFocused();
                 }
-
-                const chooser = page.waitForEvent('filechooser');
-                const attachmentBounds = (await page.getByRole('button', { name: 'Add attachments' }).boundingBox())!;
-                // Exercise the edge of the compact attachment control.
-                await page.mouse.click(attachmentBounds.x + attachmentBounds.width / 2 - 15,
-                    attachmentBounds.y + attachmentBounds.height / 2);
-                await (await chooser).setFiles(Array.from({ length: 8 }, (_, index) => ({
-                    name: `attachment-${index}.png`, mimeType: 'image/png',
-                    // Distinct source bytes keep attachment identities independent.
-                    buffer: Buffer.concat([
-                        Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
-                        Buffer.from([index]),
-                    ]),
-                })));
-                const remove = page.getByRole('button', { name: 'Remove image', exact: true });
-                await expect(remove).toHaveCount(8);
-                await expect(remove.first()).toHaveCSS('opacity', '1');
-                await expectComposerFits(page);
-                await captureChat(page, info, 'touch-attachments');
-                const input = page.getByRole('textbox', { name: 'Message input' });
-                await input.fill('A draft with attachments.\n'.repeat(30));
-                for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 320 }]) {
-                    await page.setViewportSize(viewport);
-                    await expectComposerFits(page);
-                    await captureChat(page, info, `attachments-draft-${viewport.width}x${viewport.height}`);
-                }
-                await input.fill('');
-                await page.setViewportSize({ width: 390, height: 844 });
-                for (let index = 8; index > 0; index--) {
-                    await remove.first().click();
-                    await expect(remove).toHaveCount(index - 1);
-                }
-
-                await page.setViewportSize({ width: 430, height: 932 });
-                await page.getByRole('button', { name: 'Settings', exact: true }).click();
-                const settings = page.locator('.chat-settings-popover');
-                await expect(settings).toBeInViewport({ ratio: 1 });
-                await expect(page.getByRole('button', { name: 'Current model', exact: true })).toBeVisible();
-                await page.getByRole('button', { name: 'Close chat settings' }).click();
-                await page.setViewportSize({ width: 844, height: 390 });
-                await page.getByRole('button', { name: 'Settings', exact: true }).click();
-                await expect(settings).toBeInViewport({ ratio: 1 });
-                await captureChat(page, info, 'landscape-settings');
-                await page.getByRole('button', { name: 'Close chat settings' }).click();
-                await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeFocused();
-            } finally {
-                await context.close();
-                if (profile) await rm(profile, { recursive: true, force: true });
             }
+
+            const chooser = page.waitForEvent('filechooser');
+            const attachmentBounds = (await page.getByRole('button', { name: 'Add attachments' }).boundingBox())!;
+            // Exercise the edge of the compact attachment control.
+            await page.mouse.click(attachmentBounds.x + attachmentBounds.width / 2 - 15,
+                attachmentBounds.y + attachmentBounds.height / 2);
+            await (await chooser).setFiles(Array.from({ length: 8 }, (_, index) => ({
+                name: `attachment-${index}.png`, mimeType: 'image/png',
+                // Distinct source bytes keep attachment identities independent.
+                buffer: Buffer.concat([
+                    draftPng,
+                    Buffer.from([index]),
+                ]),
+            })));
+            const remove = page.getByRole('button', { name: 'Remove image', exact: true });
+            await expect(remove).toHaveCount(8);
+            await expect(remove.first()).toHaveCSS('opacity', '1');
+            await expectComposerFits(page);
+            await captureChat(page, info, 'touch-attachments');
+            const input = page.getByRole('textbox', { name: 'Message input' });
+            await input.fill('A draft with attachments.\n'.repeat(30));
+            for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 320 }]) {
+                await page.setViewportSize(viewport);
+                await expectComposerFits(page);
+                await captureChat(page, info, `attachments-draft-${viewport.width}x${viewport.height}`);
+            }
+            await input.fill('');
+            await page.setViewportSize({ width: 390, height: 844 });
+            for (let index = 8; index > 0; index--) {
+                await remove.first().click();
+                await expect(remove).toHaveCount(index - 1);
+            }
+
+            await page.setViewportSize({ width: 430, height: 932 });
+            await page.getByRole('button', { name: 'Settings', exact: true }).click();
+            const settings = page.locator('.chat-settings-popover');
+            await expect(settings).toBeInViewport({ ratio: 1 });
+            await expect(page.getByRole('button', { name: 'Current model', exact: true })).toBeVisible();
+            await page.getByRole('button', { name: 'Close chat settings' }).click();
+            await page.setViewportSize({ width: 844, height: 390 });
+            await page.getByRole('button', { name: 'Settings', exact: true }).click();
+            await expect(settings).toBeInViewport({ ratio: 1 });
+            await captureChat(page, info, 'landscape-settings');
+            await page.getByRole('button', { name: 'Close chat settings' }).click();
+            await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeFocused();
         });
     }
+
+    test('opening mobile navigation preserves a search started in the first frame', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await openResponsiveChat(page, 'blank', 'light');
+        const sidebar = page.getByTestId('sidebar');
+        await expect(sidebar).toHaveAttribute('inert', '');
+        // Focus search as soon as the drawer becomes interactive, before its
+        // scheduled initial focus runs. A separate Playwright click can miss this frame.
+        await sidebar.evaluate(root => {
+            const observer = new MutationObserver(() => {
+                if (root.hasAttribute('inert')) return;
+                observer.disconnect();
+                root.querySelector<HTMLInputElement>('input[aria-label="Filter sidebar by title"]')?.focus();
+            });
+            observer.observe(root, { attributeFilter: ['inert'] });
+        });
+        await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+        await expect(sidebar).not.toHaveAttribute('inert', '');
+        await page.evaluate(() => new Promise<void>(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await page.keyboard.type('Garden');
+        await expect(sidebar.getByRole('textbox', { name: 'Filter sidebar by title' })).toHaveValue('Garden');
+    });
 
     test('mobile navigation contains focus and closes when the desktop becomes narrow', async ({ page }, info) => {
         await page.setViewportSize({ width: 1280, height: 900 });
@@ -1547,7 +1848,7 @@ for (const theme of themes) {
                         if (!viewport.mobile) {
                             await page
                                 .getByRole('button', {
-                                    name: 'Close',
+                                    name: 'Close dashboard',
                                     exact: true,
                                 })
                                 .click();
@@ -1717,18 +2018,34 @@ for (const mode of modes) test('empty chat: Blank ' + mode + ' cards fit continu
             // Card constraints are CSS pixels; rectangles include the app's zoom.
             const scale = bounds.width / pane.clientWidth;
             const violations: string[] = [];
+            // Phones keep three square shortcuts in a row. The desktop grid keeps
+            // its row until the cards would drop under their 130px minimum.
+            const phone = innerWidth < 768;
+            const home = pane.querySelector<HTMLElement>('.workspace-chat-home')!;
+            const rows = !phone && home.clientWidth < 414;
+            // Home scrolls above the composer when it cannot fit: short windows,
+            // and wide phones whose square shortcuts grow with the width. Ordinary
+            // sizes must show the shortcuts (its last row) without scrolling.
+            const scroller = pane.querySelector<HTMLElement>('.home-mobile-scroll, .home-desktop-scroll');
+            if (scroller) scroller.scrollTop = pane.clientHeight < 600 || phone && innerWidth > 440
+                ? scroller.scrollHeight : 0;
             if (cards.length !== 3 || wrapper.scrollHeight > wrapper.clientHeight + 1) violations.push(`pane ${paneIndex}: card count or wrapper scroll`);
             cards.forEach((card, i) => {
                 const r = card.getBoundingClientRect();
                 const copy = card.querySelector('.chat-empty-action-copy')!.getBoundingClientRect();
                 const previous = cards[i - 1]?.getBoundingClientRect();
-                const rows = pane.clientWidth < 900 && pane.clientHeight > 420;
+                // Under 400px tall (a phone keyboard's height, without the
+                // keyboard) a square shortcut can exceed the space left for
+                // Home. Its label must still be fully visible and tappable.
+                const visible = phone && innerHeight < 400 ? copy : r;
                 if (!(r.height >= 44 * scale - 0.5 && r.left >= bounds.left && r.right <= bounds.right &&
-                    r.top >= bounds.top && r.bottom <= composer.top - 6 * scale &&
+                    visible.top >= bounds.top && visible.bottom <= composer.top - 6 * scale &&
                     copy.top >= r.top + 6 * scale && copy.bottom <= r.bottom - 6 * scale &&
                     copy.left >= r.left + 6 * scale && copy.right <= r.right - 6 * scale &&
                     (!rows || (r.height <= 110 * scale + 0.5 && (!previous ||
-                        (Math.abs(r.x - previous.x) < 1 && r.y >= previous.bottom)))))) {
+                        (Math.abs(r.x - previous.x) < 1 && r.y >= previous.bottom)))) &&
+                    (rows || !previous ||
+                        (Math.abs(r.y - previous.y) < 1 && r.x >= previous.right)))) {
                     violations.push(JSON.stringify({ paneIndex, i, rows, paneWidth: pane.clientWidth, paneHeight: pane.clientHeight, card: r.toJSON(), copy: copy.toJSON(), composer: composer.toJSON(), bounds: bounds.toJSON(), previous: previous?.toJSON() }));
                 }
             });
@@ -1813,19 +2130,45 @@ for (const mode of modes) test('empty chat: Blank ' + mode + ' artwork, focus, a
         { width: 390, height: 320 },
     ]) {
         await page.setViewportSize(viewport); await expectComposerFits(page);
-        for (const button of await state.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+        // On phones the start actions make way while the composer is focused.
+        // Check that, then leave the composer to lay out the actions themselves.
+        if (await input.evaluate(el => el.contains(document.activeElement))) {
+            await expect(state.getByRole('button', { name: 'Start a chat', exact: true })).toBeHidden();
+            await input.blur();
+        }
+        await expect(state.locator('[data-empty-chat-action]:visible')).toHaveCount(3);
+        const home = page.locator('.home-mobile-scroll:visible, .home-desktop-scroll:visible');
+        await home.evaluate(el => { el.scrollTop = 0; });
         if (viewport.width <= 440 && viewport.height >= 568) {
-            for (const description of await state.locator('.chat-empty-action-description').all()) await expect(description).toBeVisible();
-            await expect(state.locator('.chat-empty-action-chevron:visible')).toHaveCount(3);
-            const rows = await state.getByRole('button').evaluateAll(elements => elements.map(element => {
+            await expect(state.locator('.chat-empty-hero:visible')).toBeInViewport({ ratio: 1 });
+        }
+        // Only short windows may need Home scrolled to reach the shortcuts.
+        if (viewport.height < 600) await home.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        for (const button of await state.getByRole('button').all()) {
+            // At keyboard-like heights the square can exceed Home's space;
+            // its label must still be completely visible.
+            const target = viewport.width <= 440 && viewport.height < 400
+                ? button.locator('.chat-empty-action-copy') : button;
+            await expect(target, `${viewport.width}x${viewport.height}`).toBeInViewport({ ratio: 1 });
+        }
+        if (viewport.width <= 440 && viewport.height >= 568) {
+            // Phones show three square shortcuts with short labels; the
+            // descriptions stay available to assistive technology only.
+            for (const description of await state.locator('.chat-empty-action-description').all()) await expect(description).toBeHidden();
+            await expect(state.locator('.chat-empty-action-chevron:visible')).toHaveCount(0);
+            for (const button of await state.locator('[data-empty-chat-action]').all()) {
+                await expect(button).toHaveAttribute('aria-description', /\S/);
+            }
+            const rows = await state.locator('[data-empty-chat-action]').evaluateAll(elements => elements.map(element => {
                 const r = element.getBoundingClientRect();
                 const copy = element.querySelector('.chat-empty-action-copy')!.getBoundingClientRect();
-                return { x: r.x, y: r.y, right: r.right, bottom: r.bottom,
-                    containsCopy: copy.top >= r.top + 6 && copy.bottom <= r.bottom - 6 && copy.right <= r.right - 20 };
+                return { y: r.y, x: r.x, right: r.right, width: r.width, height: r.height,
+                    containsCopy: copy.width > 0 && copy.top >= r.top && copy.bottom <= r.bottom &&
+                        copy.left >= r.left && copy.right <= r.right };
             }));
-            expect(rows.every(row => row.containsCopy), 'Every mobile card contains its complete title and description').toBe(true);
-            expect(rows.every((row, i) => i === 0 || (Math.abs(row.x - rows[0]!.x) < 1 && row.y >= rows[i - 1]!.bottom))).toBe(true);
-            await expect(state.locator('.chat-empty-hero:visible')).toBeInViewport({ ratio: 1 });
+            expect(rows.every(row => row.containsCopy), 'Every mobile shortcut contains its complete label').toBe(true);
+            expect(rows.every((row, i) => row.height >= 44 && (i === 0 ||
+                (Math.abs(row.y - rows[0]!.y) < 1 && row.x >= rows[i - 1]!.right)))).toBe(true);
         }
         await expect(input).toHaveText(draft);
         await captureChat(page, info, 'empty-chat-' + mode + '-' + viewport.width + 'x' + viewport.height);
@@ -1849,7 +2192,7 @@ test('empty chat: creation keeps the original draft and persists new resources',
     await input.fill('Retain this draft while creating resources');
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
-    await (await chooser).setFiles({ name: 'draft.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=', 'base64') });
+    await (await chooser).setFiles({ name: 'draft.png', mimeType: 'image/png', buffer: draftPng });
     await expect(page.getByRole('button', { name: 'Remove image', exact: true })).toHaveCount(1);
     await state.getByRole('button', { name: 'Start a chat', exact: true }).click();
     await expect(input).toBeFocused();
@@ -1876,23 +2219,28 @@ test('empty chat: creation keeps the original draft and persists new resources',
     await captureChat(page, info, 'empty-chat-created-resources-draft');
 });
 
-for (const originalsAvailable of [true, false]) test(
-    originalsAvailable ? 'empty chat: missing responsive artwork falls back to originals'
+for (const installedAvailable of [true, false]) test(
+    installedAvailable ? 'empty chat: missing responsive artwork falls back to the installed copies'
         : 'empty chat: missing decoration keeps actions usable',
     async ({ page }, info) => {
-        await page.route('**/chat-artwork/**', route => route.abort());
-        if (!originalsAvailable) await page.route('**/bird-on-cloud.webp', route => route.abort());
+        // The smallest WebP copies are precached with the app; every other
+        // variant and the full originals are optional.
+        const installed = /\/chat-artwork\/(?:bird-on-cloud-480|blank-chat-background-768)\.webp$/;
+        await page.route('**/chat-artwork/**', route => installedAvailable && installed.test(route.request().url())
+            ? route.continue() : route.abort());
+        await page.route('**/bird-on-cloud.webp', route => route.abort());
         await openResponsiveChat(page, 'blank', 'light');
         await expect(page.locator('.chat-empty-state').getByRole('button', { name: 'Start a chat', exact: true })).toBeVisible();
         const hero = page.locator('.chat-empty-hero:visible');
-        if (originalsAvailable) {
+        if (installedAvailable) {
             await expect(hero).toBeVisible();
-            await expect.poll(() => hero.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(1536);
-            expect(await hero.evaluate(image => new URL((image as HTMLImageElement).currentSrc).pathname)).toBe('/bird-on-cloud.webp');
+            await expect.poll(() => hero.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(480);
+            expect(await hero.evaluate(image => new URL((image as HTMLImageElement).currentSrc).pathname))
+                .toBe('/chat-artwork/bird-on-cloud-480.webp');
             const background = page.locator('.chat-empty-background-image:visible');
-            await expect.poll(() => background.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(1448);
+            await expect.poll(() => background.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(768);
         } else await expect(hero).toHaveCount(0);
-        await captureChat(page, info, originalsAvailable ? 'empty-chat-original-fallback' : 'empty-chat-missing-hero');
+        await captureChat(page, info, installedAvailable ? 'empty-chat-installed-fallback' : 'empty-chat-missing-hero');
     },
 );
 

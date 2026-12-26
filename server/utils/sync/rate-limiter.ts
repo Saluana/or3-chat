@@ -50,10 +50,16 @@ export const SYNC_RATE_LIMITS: Record<string, RateLimitConfig> = {
  * Rate limits for storage operations.
  */
 export const STORAGE_RATE_LIMITS: Record<string, RateLimitConfig> = {
+    'storage:delete': { windowMs: 60_000, maxRequests: 50 },
     'storage:upload': { windowMs: 60_000, maxRequests: 50 },
     'storage:download': { windowMs: 60_000, maxRequests: 100 },
     // Storage commit: 30 per minute per user
     'storage:commit': { windowMs: 60_000, maxRequests: 30 },
+    'workspace:create': { windowMs: 60_000, maxRequests: 10 },
+    'workspace:template:view': { windowMs: 60_000, maxRequests: 30 },
+    'workspace:home:write': { windowMs: 60_000, maxRequests: 20 },
+    'workspace:home:source': { windowMs: 60_000, maxRequests: 20 },
+    'workspace:home:media': { windowMs: 60_000, maxRequests: 300 },
 };
 
 /**
@@ -175,6 +181,15 @@ function getRateLimitKey(subjectKey: string, operation: string): string {
  * - Sliding window is computed in-process only.
  */
 export function checkSyncRateLimit(subjectKey: string, operation: string): RateLimitResult {
+    return admitRequest(subjectKey, operation, false);
+}
+
+/** Reserve a slot before any asynchronous policy or provider work. */
+export function checkAndRecordSyncRateLimit(subjectKey: string, operation: string): RateLimitResult {
+    return admitRequest(subjectKey, operation, true);
+}
+
+function admitRequest(subjectKey: string, operation: string, record: boolean): RateLimitResult {
     if (isRateLimitingDisabled()) {
         return { allowed: true, remaining: Infinity };
     }
@@ -185,7 +200,8 @@ export function checkSyncRateLimit(subjectKey: string, operation: string): RateL
         return { allowed: true, remaining: Infinity };
     }
 
-    return rateLimitStore.check(getRateLimitKey(subjectKey, operation), config);
+    const key = getRateLimitKey(subjectKey, operation);
+    return record ? rateLimitStore.checkAndRecord(key, config) : rateLimitStore.check(key, config);
 }
 
 /**

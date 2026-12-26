@@ -1,9 +1,15 @@
 // @vitest-environment node
+import { access, mkdtemp } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import type { Readable } from 'node:stream';
 import { scanCloudBackup } from '~~/shared/storage/workspace-archive';
+
+vi.mock('node:fs/promises', async load => {
+    const fs = await load<typeof import('node:fs/promises')>();
+    return { ...fs, mkdtemp: vi.fn(fs.mkdtemp) };
+});
 
 vi.mock('h3', async (importOriginal) => ({
     ...await importOriginal<typeof import('h3')>(),
@@ -63,6 +69,25 @@ describe('GET /api/workspaces/backup message ordering', () => {
         return rows;
     }
 
+    it('rejects an unavailable record on the second page with its evidence reference', async () => {
+        const page = { workspaceId: 'ws-audit', snapshotId: 'snapshot-audit', highWatermark: 2, items: [] };
+        const marker = { tableName: 'messages', pk: 'missing', originalKind: 'row',
+            snapshotId: page.snapshotId, highWatermark: 2, evidenceRef: 'evidence-1', reason: 'invalid' };
+        backupSnapshot.mockResolvedValueOnce({ ...page, nextPageToken: 'next' })
+            .mockResolvedValueOnce({ ...page, nextPageToken: null, unavailable: [marker] });
+        await expect(exportRows()).rejects.toMatchObject({ statusCode: 409, data: { unavailable: [marker] } });
+        expect(backupSnapshot).toHaveBeenCalledTimes(2);
+    });
+
+    it('removes the spool when the response is destroyed before the first read', async () => {
+        const handler = (await import('../backup.get')).default;
+        const stream = await handler({ context: {} } as H3Event) as unknown as Readable;
+        const directory = await vi.mocked(mkdtemp).mock.results.at(-1)!.value;
+        await access(directory);
+        stream.destroy();
+        await vi.waitFor(async () => expect(access(directory)).rejects.toMatchObject({ code: 'ENOENT' }));
+    });
+
     it.each(['viewer', 'editor'])('denies a current %s before capturing any archive rows', async role => {
         listUserWorkspaces.mockResolvedValue([{ id: 'ws-audit', name: 'Audit', role }]);
         await expect(exportRows()).rejects.toMatchObject({ statusCode: 403 });
@@ -112,6 +137,33 @@ describe('GET /api/workspaces/backup message ordering', () => {
         expect(received[0]?.headers.get('authorization')).toBe(internal ? 'Bearer fixture' : null);
         expect(received[0]?.headers.get('x-grant')).toBe('fixture-grant');
         expect(received[0]?.redirect).toBe('error');
+    });
+
+    it('completes a checksummed export when the original takes over two minutes with steady progress', async () => {
+        const hash = 'sha256:' + createHash('sha256').update('ab').digest('hex');
+        const row = { hash, storage_id: 'slow', storage_provider_id: 'fixture', size_bytes: 2,
+            created_at: 1, updated_at: 2, clock: 2, deleted: false };
+        backupSnapshot.mockResolvedValue({ workspaceId: 'ws-audit', snapshotId: 'snapshot-audit', highWatermark: 2,
+            nextPageToken: null, items: [{ kind: 'row', tableName: 'file_meta', pk: hash, payload: row,
+                revision: { clock: 2, hlc, opId: 'op-file' } }] });
+        presignDownload.mockResolvedValue({ url: 'https://files.example.test/slow' });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            vi.stubGlobal('fetch', async (_url: URL, { signal }: RequestInit) => {
+                let n = 0;
+                return new Response(new ReadableStream({
+                    async pull(controller) {
+                        await vi.advanceTimersByTimeAsync(90_000);
+                        expect(signal?.aborted).toBe(false);
+                        controller.enqueue(Uint8Array.of(97 + n++));
+                        if (n === 2) controller.close();
+                    },
+                }, { highWaterMark: 0 }));
+            });
+            expect(await exportRows()).toMatchObject([{ hash }]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('still rejects malformed message payloads', async () => {

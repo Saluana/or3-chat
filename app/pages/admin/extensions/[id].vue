@@ -1,19 +1,10 @@
 <template>
-    <div class="space-y-4">
-        <UCard v-if="pageDef">
-            <template #header>
-                <h2 class="text-lg font-semibold">{{ pageDef.label }}</h2>
-            </template>
-            <component :is="resolvedComponent" v-if="resolvedComponent" />
-            <div v-else class="text-sm opacity-70">Loading…</div>
-        </UCard>
-        <UCard v-else>
-            <template #header>
-                <h2 class="text-lg font-semibold">Admin Extension</h2>
-            </template>
-            <div class="text-sm opacity-70">Extension page not found.</div>
-        </UCard>
+    <div v-if="pageDef" class="space-y-6">
+        <header><h1 class="text-2xl font-semibold">{{ pageDef.label }}</h1></header>
+        <component :is="resolvedComponent" v-if="resolvedComponent" />
+        <p v-else role="status" class="or3-loading-delay text-sm opacity-70">Loading…</p>
     </div>
+    <p v-else class="text-sm opacity-70">This page is not available.</p>
 </template>
 
 <script setup lang="ts">

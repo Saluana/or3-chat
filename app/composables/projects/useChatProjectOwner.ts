@@ -8,7 +8,7 @@ import {
     type InjectionKey,
     type Ref,
 } from 'vue';
-import { liveQuery, type Subscription } from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
 import {
     getDb,
     getWorkspaceGeneration,
@@ -35,7 +35,7 @@ function observeChat<T>(
     read: (db: Or3DB, id: string) => Promise<T>,
 ): Ref<T> {
     const value = ref(initial) as Ref<T>;
-    let subscription: Subscription | undefined;
+    let subscription: { unsubscribe(): void } | undefined;
     let revision = 0;
     function bind() {
         subscription?.unsubscribe();
@@ -45,14 +45,19 @@ function observeChat<T>(
         if (!id) return;
         const db = getDb();
         const generation = getWorkspaceGeneration();
-        subscription = liveQuery(() => read(db, id)).subscribe((next) => {
-            if (
-                revision === currentRevision &&
-                db === getDb() &&
-                generation === getWorkspaceGeneration() &&
-                threadId() === id
-            )
+        const current = () =>
+            revision === currentRevision &&
+            db === getDb() &&
+            generation === getWorkspaceGeneration() &&
+            threadId() === id;
+        subscription = retryLiveQuery(() => read(db, id), db, current).subscribe({
+            next: (next) => {
                 value.value = next;
+            },
+            error: (cause) => {
+                // The read keeps its last value; the next chat or workspace change rebinds.
+                console.warn('[chat-project] Chat project watch failed:', cause);
+            },
         });
     }
     watch(threadId, bind, { immediate: true });

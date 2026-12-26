@@ -135,8 +135,9 @@ the currently selected version.
 Client packages require exact-package browser evidence before promotion.
 Portable checks activate the candidate in the contained runtime. Trusted-host
 checks verify entry bytes, the host Vue ABI and import mapping, then run `setup`
-with live host services denied. A limited command-registration check is allowed;
-other host operations during setup block qualification. This runs trusted code in
+with live host services denied. The check validates commands, client tools,
+dashboard cards, sidebar sections and panes without invoking handlers or
+mounting components. Other host operations during setup block qualification. This runs trusted code in
 the host browser and is not a sandbox. Normal activation runs `setup` again after
 promotion and enablement. A server check alone does not prove client startup.
 See [trusted-host browser checks](/documentation/plugins/install-and-manage#trusted-host-browser-checks)
@@ -147,7 +148,7 @@ the host import map. It runs under the managed production CSP without `blob:`
 scripts or `unsafe-eval`.
 
 The managed release browser smoke runs through the candidate package's actual
-Caddy configuration. In Chromium it verifies a portable module's frame/worker
+Caddy configuration. In Chromium and mobile WebKit it verifies a portable module's frame/worker
 message roundtrip and opaque origin; it also checks that the proxy retains the
 containment policy and ordinary-page framing denial. Screenshots, traces and
 the JSON receipt are retained with candidate evidence. This transport check
@@ -158,9 +159,11 @@ checks the exact package digest, not just a version string. An activation check
 never proves a paid feature or workflow succeeded. Portable code starts when its
 surface is needed rather than starting every worker during manifest refresh.
 
-Portable execution is currently qualified for Chromium only. Containment probes
-exist for other engines, but probe measurements do not establish lifecycle
-qualification. Static hosts cannot run mediated package capabilities.
+Portable plugins support Chromium and WebKit, including iPhone Home Screen
+apps. Workspace installation carries across devices. Each browser still checks
+compatibility and starts its own isolated worker. Test containment, startup,
+contributions and teardown on each supported engine before shipping changes.
+Static hosts cannot run mediated package capabilities.
 
 ## Containment and budgets
 
@@ -175,11 +178,19 @@ These are application runtime bounds, not OS CPU/memory isolation.
 | Message | 256 KiB; depth 32; 20,000 values |
 | Single result / total activation output | 1 MiB / 4 MiB |
 | Calls / concurrent calls per activation | 1000 / 8 |
-| Per-call deadline | 10 seconds |
-| Activation wall clock | 120 seconds |
+| Worker events | 200 per second, 10,000 per activation, 32 simultaneous contributions |
+| Default capability deadline | 10 seconds |
+| Paid completion | 10 seconds plus 25 ms per requested output token, up to 105 seconds |
+| Image generation | Up to 105 seconds |
+| Activation wall clock | 120 seconds plus bounded time for an in-flight paid call |
 | UI depth / nodes / text / items | 12 / 1000 / 64 KiB / 12000 |
 | AI output per call | 4096 tokens |
 | AI spend per acting user/workspace/plugin budget window | $1.00 |
+
+At expiry, a worker with an outstanding paid request refuses new calls while
+the request finishes. It has at most 106 additional seconds, including one
+second for the last render. Revocation and explicit cancellation still apply.
+A host action waiting on a worker with paid capabilities can wait up to 106 seconds.
 
 Ordinary wall-clock expiry can replace a visible activation automatically while
 preserving its last view and typed fields. Terminal policy, containment, or quota
@@ -190,6 +201,10 @@ restart; in-memory plugin state does not.
 The server mints an activation handle bound to the user, workspace, generation,
 package digest, and approved grants, then revalidates live authority on requests.
 Disable, workspace switching, updates, and teardown revoke the relevant handles.
+The host admits 120 activation requests per user per minute and keeps up to
+32 active handles per user and 4,096 overall. Capacity pressure can replace
+the caller's oldest handle. A new user gets a busy response if all slots
+belong to others.
 Current handle/admission state is process-local; use the qualified single-process
 host topology. Replica routing does not provide a shared activation store.
 
@@ -198,6 +213,7 @@ Restarting a worker cannot reset spent budget. A lost response or timeout is an
 uncertain outcome; the host does not automatically replay a completion or
 external write. Only a host UI action can mint approval for a protected write,
 purchase, credential change, or access change. Plugin/model output cannot approve it.
+No production UI currently issues those generic connection approvals.
 
 ## Recovery and safe mode
 
@@ -281,6 +297,10 @@ See [Publish](/documentation/plugins/publish) to exercise a frozen candidate.
 | Setup, first action, sample | `/api/plugins/<pluginId>/setup-plan`, `/first-action`, `/sample` |
 | Portable activation and capability bridge | `/api/plugins/isolation/` |
 | Redacted support diagnostics | `/api/plugins/diagnostics` |
+
+Plugin-defined V1 and V2 mutation routes require a same-origin browser
+`Origin` or `Referer` under the configured proxy policy. This dispatcher has no
+cross-origin or webhook exemption. Keep calls on the host origin.
 
 Admin mutations require their authenticated authority and normal same-origin
 intent checks; route families are not a shortcut around permissions.

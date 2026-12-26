@@ -12,7 +12,7 @@ function validProviderId(value: unknown): value is string {
     return typeof value === 'string' && value.length > 0 && value === value.trim();
 }
 
-/** Qualification for explicitly constructed dormant factories. This performs
+/** Qualification for explicitly paired factories. This performs
  * no registration, runtime selection or lifecycle operation. Passing it is not
  * authentication, authorization, verified upload evidence or cleanup consent.
  * The original generation trait alone never qualifies as upload coordination.

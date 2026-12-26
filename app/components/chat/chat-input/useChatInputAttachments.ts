@@ -10,6 +10,7 @@ import { useDropZone, useFileDialog } from '@vueuse/core';
 import { useToast } from '#imports';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { err, reportError } from '~/utils/errors';
+import { disclosureMotionDuration } from '~/utils/motion';
 import {
     getMaxFileBytes,
     validateFile,
@@ -19,6 +20,7 @@ import {
 } from '~/components/chat/file-upload-utils';
 import type { LargeTextBlock, UploadedImage } from './types';
 import type { AttachmentIntakeOwner, StoredAttachment, StoredAttachmentSource } from '../file-upload-utils';
+import { primeSentAttachmentThumbnails } from '~/composables/chat/useMessageThumbnails';
 
 const LARGE_TEXT_WORD_THRESHOLD = policyNumber('workspaceDefaults.composer.largePasteThresholdWords', 600);
 
@@ -34,7 +36,7 @@ function makePreviewUrl(file: File): string {
     }
 }
 
-function releaseAttachment(attachment: UploadedImage) {
+export function releaseAttachment(attachment: UploadedImage) {
     try {
         if (attachment.url && attachment.url.startsWith('blob:')) {
             URL.revokeObjectURL(attachment.url);
@@ -43,6 +45,10 @@ function releaseAttachment(attachment: UploadedImage) {
         // noop
     }
 }
+
+// Revoke a removed preview only after its thumbnail has faded out; a fallback
+// covers leaves that never report back (hidden composer, interrupted motion).
+const DEFERRED_RELEASE_SLACK_MS = 500;
 
 interface UseChatInputAttachmentsOptions {
     maxFiles: number;
@@ -71,11 +77,38 @@ export function useChatInputAttachments(
         pendingTextImports.value = 0;
         intakeController = new AbortController();
     }
+    // Removed thumbnails keep their image while they fade out, so their blob
+    // URLs are revoked after the leave (releaseLeftPreviews), on a fallback
+    // timer, or at once on disposal and workspace changes.
+    const deferredReleases = new Set<UploadedImage>();
+    let deferredReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+    function releaseLeftPreviews() {
+        if (deferredReleaseTimer !== undefined) clearTimeout(deferredReleaseTimer);
+        deferredReleaseTimer = undefined;
+        for (const attachment of deferredReleases) releaseAttachment(attachment);
+        deferredReleases.clear();
+    }
+    function releaseAfterLeave(attachment: UploadedImage) {
+        if (disposed || !attachment.url.startsWith('blob:')) {
+            releaseAttachment(attachment);
+            return;
+        }
+        deferredReleases.add(attachment);
+        if (deferredReleaseTimer !== undefined) clearTimeout(deferredReleaseTimer);
+        deferredReleaseTimer = setTimeout(
+            releaseLeftPreviews,
+            disclosureMotionDuration() + DEFERRED_RELEASE_SLACK_MS
+        );
+    }
     function dispose() {
         disposed = true;
         invalidateIntake();
+        releaseLeftPreviews();
     }
-    const unsubscribeWorkspace = subscribeActiveWorkspaceDb(invalidateIntake);
+    const unsubscribeWorkspace = subscribeActiveWorkspaceDb(() => {
+        invalidateIntake();
+        releaseLeftPreviews();
+    });
     if (options.ownerKey)
         watch(options.ownerKey, invalidateIntake, { flush: 'sync' });
     onScopeDispose(() => {
@@ -115,7 +148,8 @@ export function useChatInputAttachments(
         file: File,
         name?: string,
         owner = captureIntake(),
-        stored?: StoredAttachment
+        stored?: StoredAttachment,
+        enqueue: (run: () => Promise<void>, ordered?: boolean) => Promise<void> = run => run()
     ) {
         try {
             owner.assertCurrent();
@@ -133,7 +167,11 @@ export function useChatInputAttachments(
             try {
                 if (file.size > getMaxFileBytes())
                     throw err('ERR_FILE_TOO_LARGE', 'File exceeds the configured upload limit.', { source: 'storage' });
-                await options.onTextFile(file, owner);
+                const importText = options.onTextFile;
+                await enqueue(async () => {
+                    owner.assertCurrent();
+                    await importText(file, owner);
+                }, true);
             } catch (error) {
                 if (owner.signal.aborted) return;
                 reportError(error, {
@@ -176,10 +214,16 @@ export function useChatInputAttachments(
             kind: validation.kind,
         });
 
-        attachments.value.push(attachment);
-        options.onImageAdd(attachment);
         const controller = new AbortController();
         attachmentControllers.set(attachment, controller);
+        // The draft retains this object even after disposal. Settle it immediately,
+        // including when persistence is still waiting to start.
+        const cancelPending = () => {
+            if (attachment.status !== 'pending') return;
+            attachment.error = 'Upload cancelled. Remove this file and attach it again.';
+            attachment.status = 'error';
+        };
+        controller.signal.addEventListener('abort', cancelPending, { once: true });
         const abort = () => controller.abort();
         owner.signal.addEventListener('abort', abort, { once: true });
         const attachmentOwner: AttachmentIntakeOwner = {
@@ -190,13 +234,23 @@ export function useChatInputAttachments(
             },
         };
         try {
-            await persistAttachment(attachment, attachmentOwner, stored);
+            attachments.value.push(attachment);
+            options.onImageAdd(attachment);
+            await enqueue(async () => {
+                attachmentOwner.assertCurrent();
+                await persistAttachment(attachment, attachmentOwner, stored);
+            });
             attachmentOwner.assertCurrent();
+            if (attachment.status === 'ready' && attachment.kind === 'image') {
+                primeSentAttachmentThumbnails([attachment]);
+            }
             return attachment;
         } catch (error) {
+            cancelPending();
             if (!controller.signal.aborted) throw error;
         } finally {
             owner.signal.removeEventListener('abort', abort);
+            controller.signal.removeEventListener('abort', cancelPending);
         }
     }
 
@@ -213,6 +267,10 @@ export function useChatInputAttachments(
         // is live, so capture every selected file before the first await.
         const selected = Array.from(files);
         const owner = captureIntake();
+        // Reserve every placeholder synchronously. Keep at most three writes in flight.
+        const lanes = Array.from({ length: 3 }, () => Promise.resolve());
+        const pending: Promise<unknown>[] = [];
+        let index = 0;
         for (const file of selected) {
             try {
                 owner.assertCurrent();
@@ -227,15 +285,22 @@ export function useChatInputAttachments(
                 });
                 break;
             }
-            await processAttachment(file, undefined, owner);
+            pending.push(processAttachment(file, undefined, owner, undefined, (run, ordered) => {
+                // Text references modify the same editor. Keep their selection order.
+                const lane = ordered ? 0 : index++ % lanes.length;
+                const next = lanes[lane]!.then(run);
+                lanes[lane] = next.catch(() => {});
+                return next;
+            }));
         }
+        await Promise.all(pending);
     }
 
     function removeImage(index: number) {
         const [removed] = attachments.value.splice(index, 1);
         if (removed) {
             attachmentControllers.get(removed)?.abort();
-            releaseAttachment(removed);
+            releaseAfterLeave(removed);
         }
         options.onImageRemove(index);
     }
@@ -246,13 +311,14 @@ export function useChatInputAttachments(
 
     function clearAll() {
         invalidateIntake();
-        attachments.value.forEach(releaseAttachment);
+        attachments.value.forEach(releaseAfterLeave);
         attachments.value = [];
         largeTextBlocks.value = [];
     }
 
     function releaseAll() {
         invalidateIntake();
+        releaseLeftPreviews();
         attachments.value.forEach(releaseAttachment);
     }
 
@@ -270,10 +336,20 @@ export function useChatInputAttachments(
         const cd = event.clipboardData;
         if (!cd) return;
 
-        const items = Array.from(cd.items, (item) => ({
+        const text = cd.getData('text/plain');
+        const clipboardItems = Array.from(cd.items, (item) => ({
             type: item.type,
             file: item.getAsFile(),
         }));
+        // Prefer editable text over a rendered picture of it. A file copied
+        // from a file manager also carries its name as text, which is a label.
+        const names = new Set(
+            clipboardItems.map((item) => item.file?.name.normalize())
+        );
+        const onlyNames = text
+            .split(/[\r\n]+/)
+            .every((line) => !line.trim() || names.has(line.trim().normalize()));
+        const items = onlyNames ? clipboardItems : [];
         const owner = captureIntake();
         let handled = false;
         for (let i = 0; i < items.length; i++) {
@@ -300,7 +376,6 @@ export function useChatInputAttachments(
         }
         if (handled) return;
 
-        const text = cd.getData('text/plain');
         if (!text) return;
 
         const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
@@ -373,11 +448,13 @@ export function useChatInputAttachments(
         dropZoneRef,
         isDragging,
         processAttachment,
+        processFiles,
         processStoredAttachment,
         removeImage,
         removeTextBlock,
         clearAll,
         releaseAll,
+        releaseLeftPreviews,
         dispose,
         replaceDraft,
         handlePaste,

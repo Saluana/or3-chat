@@ -3,7 +3,7 @@ import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { isAbsolute, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import crossSpawn from 'cross-spawn';
+import { spawn as crossSpawn } from 'cross-spawn';
 import { fileURLToPath } from 'node:url';
 import { Or3CloudWizardApi } from '../../shared/cloud/wizard/api';
 import {

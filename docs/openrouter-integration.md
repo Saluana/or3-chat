@@ -66,7 +66,7 @@ stored under the original `ai.title_generation_model` key) names chats and
 documents, drives editor autocomplete and extracts project memories. Its router
 also runs memory classification and experimental tool selection. The user
 can pick a shared OpenRouter decision model in AI Settings, which defaults to
-`~perplexity/pplx-decider-latest`. A direct OpenAI fast model uses [OpenAI Decisions](../shared/openai/decisions.ts)
+`~typesafe/jev-latest`. A direct OpenAI fast model uses [OpenAI Decisions](../shared/openai/decisions.ts)
 (`POST /v1/decisions`, `gpt-6-luna`). With an OpenAI fast model, OR3 needs no
 OpenRouter key; local installs send OpenAI memory inference through the server
 with the device key, so it always reaches `OR3_OPENAI_BASE_URL`. Static tool

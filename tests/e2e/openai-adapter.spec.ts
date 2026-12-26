@@ -17,11 +17,18 @@ async function openAiSettings(page: Page, view: 'openai' | 'fast') {
 }
 
 async function chooseModel(page: Page, name: string) {
-    await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
-    await page.getByRole('button', { name: 'Current model' }).click();
+    const settings = page.getByRole('button', { name: 'Settings', exact: true }).last();
+    const model = page.getByRole('button', { name: 'Current model', exact: true });
+    // A cold Vite dependency reload can close the popover after the first click.
+    await expect(async () => {
+        if (!await model.isVisible()) await settings.click({ timeout: 5000 });
+        await expect(model).toBeVisible({ timeout: 5000 });
+    }).toPass({ timeout: 30_000 });
+    await model.click();
     await page.getByRole('button', { name: 'Open full catalog', exact: true }).click();
     const catalog = page.getByRole('dialog', { name: 'Model catalog', exact: true });
     await catalog.getByRole('listitem').filter({ hasText: name.replace(' (OpenAI key)', '') }).getByRole('button', { name: 'Use model', exact: true }).click();
+    await expect(catalog).toBeHidden();
 }
 
 async function openChatWithHooks(page: Page) {
@@ -34,14 +41,18 @@ async function openChatWithHooks(page: Page) {
 }
 
 function routerReplies(page: Page) {
-    return page.getByRole('tabpanel').getByText('OpenRouter fixture reply', { exact: true });
+    return page.getByRole('tabpanel').getByText('OpenRouter fixture reply', { exact: true }).filter({ visible: true });
 }
 
 async function send(page: Page, text: string, diagnose = false) {
     await expect(page.getByRole('button', { name: 'Stop generation', exact: true })).toHaveCount(0, { timeout: 45_000 });
     const input = page.getByRole('textbox', { name: 'Message input' });
+    // The idle upgrade swaps the editable fallback for ProseMirror. Let it
+    // finish before Playwright selects the contents and dispatches input.
     await input.click();
+    await expect(input).toHaveAttribute('translate', 'no', { timeout: 30_000 });
     await input.fill(text);
+    await expect(input).toHaveText(text);
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled({ timeout: 45_000 });
     // Keep this failure evidence bounded and
     // record state and request categories, never editor content or credentials.
@@ -505,6 +516,8 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
     expect((await page.request.post('/api/admin/auth/login', { headers: adminHeaders, data: {
         username: 'openai-adapter-admin', password: process.env.OR3_OPENAI_E2E_ADMIN_PASSWORD,
     } })).ok()).toBe(true);
+    const marketplace = '/api/admin/auth/marketplace';
+    expect(await (await page.request.get(marketplace)).json()).toEqual({ canInstall: true });
     const account = (await (await page.request.get('/api/auth/session')).json()).session as { user: { id: string }; providerUserId: string; workspace: { id: string } };
     const workspaceId = account.workspace.id;
     const instanceSettings = await page.request.get(`/api/admin/chat-limits?workspaceId=${encodeURIComponent(workspaceId)}`);
@@ -514,13 +527,22 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
     } })).ok()).toBe(true);
     expect(await (await page.request.get('/api/admin/admin-users')).json()).toMatchObject({ grantsEnforced: true });
     const member = await browser.newContext({ baseURL: origin });
+    let grantActive = false;
+    const revokeGrant = async () => {
+        const response = await page.request.post('/api/admin/admin-users/revoke', { headers: adminHeaders, data: { userId: account.user.id } });
+        expect(response.ok()).toBe(true);
+        grantActive = false;
+    };
     try {
         expect((await member.request.post('/api/basic-auth/sign-in', { headers: cloudHeaders, data: credentials })).ok()).toBe(true);
+        expect(await (await member.request.get(marketplace)).json()).toEqual({ canInstall: false });
         expect((await member.request.get('/api/admin/auth/session')).status()).toBe(401);
         expect((await member.request.post('/api/admin/workspace/models', { headers: adminHeaders, data: { workspaceId, policy: { hidden: [], pinned: [], defaultModel: null } } })).status()).toBe(401);
         expect((await page.request.post('/api/admin/admin-users/grant', { headers: adminHeaders, data: { userId: account.user.id } })).ok()).toBe(true);
+        grantActive = true;
         const adminSession = await member.request.get('/api/admin/auth/session');
         expect(await adminSession.json()).toMatchObject({ authenticated: true, kind: 'workspace_admin', workspace: { id: workspaceId } });
+        expect(await (await member.request.get(marketplace)).json()).toEqual({ canInstall: false });
         const settingsPage = await member.newPage();
         settingsPage.setDefaultTimeout(10_000);
         await settingsPage.goto('/admin/workspace');
@@ -560,6 +582,8 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
         await expect(saveModels).toBeVisible();
         await settingsPage.getByLabel('Workspace default model', { exact: true }).click();
         await settingsPage.getByRole('option', { name: 'Use personal preference', exact: true }).click();
+        // Wait for the closing menu to unmount before reopening the same selector.
+        await expect(settingsPage.getByRole('listbox', { includeHidden: true })).toHaveCount(0);
         await saveModels.click();
         await expect(settingsPage.getByText('Workspace models saved.', { exact: true })).toBeVisible();
         expect(await (await member.request.get('/api/workspaces/models')).json()).toEqual({ ...policy, defaultModel: null });
@@ -623,14 +647,19 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
             expect((await member.request.post('/api/workspaces/active', { headers: cloudHeaders, data: { id: workspaceId } })).ok()).toBe(true);
             expect((await member.request.get('/api/admin/auth/session')).status()).toBe(200);
         } finally { await other.close(); }
-        expect((await page.request.post('/api/admin/admin-users/revoke', { headers: adminHeaders, data: { userId: account.user.id } })).ok()).toBe(true);
+        await revokeGrant();
         expect((await member.request.get('/api/admin/auth/session')).status()).toBe(401);
         expect((await member.request.get('/api/admin/workspace/model-catalog')).status()).toBe(401);
         expect((await member.request.post(endpoint, { headers: adminHeaders, data: { scope: 'workspace', workspaceId, limits: { toolIterations: 1, generatedImages: 0 } } })).status()).toBe(401);
         expect((await (await page.request.get(`${endpoint}?workspaceId=${encodeURIComponent(workspaceId)}`)).json()).workspace)
             .toEqual({ toolIterations: 3, generatedImages: 2 });
         await writeFile(resolve(process.env.OR3_OPENAI_E2E_OUTPUT!, 'sqlite-admin-grants-receipt.json'), JSON.stringify({ workspaceId, grant: 'allowed', unavailableStore: 'denied', crossProcessRevocation: 'denied', crossProcessGrant: 'allowed', crossWorkspace: 'denied', viewer: 'denied', editor: 'denied', ungranted: 'denied', instance: 'denied', csrf: 'denied', revoke: 'denied' }, null, 2));
-    } finally { await member.close(); }
+    } finally {
+        // The next test signs in with the same fixture account.
+        try {
+            if (grantActive) await revokeGrant();
+        } finally { await member.close(); }
+    }
 });
 
 test('an admin-only browser can curate models and recover catalog failures', async ({ page, browser }, info) => {
@@ -751,7 +780,8 @@ test('switching tabs while a saved turn is preparing does not lose its reply', a
     await expect(routerReplies(page)).toHaveCount(1, { timeout: 30_000 });
     await page.evaluate(() => (window as any).releaseSwitchPreparation());
     await page.locator(`[id="${originalTabId}"]`).click();
-    await expect(page.getByRole('tabpanel').getByText('separate conversation', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('tabpanel').getByText('switch-before-admission', { exact: true })).toBeVisible();
+    await expect(page.getByRole('tabpanel').getByText('separate conversation', { exact: true })).toBeHidden();
     await expect(routerReplies(page)).toHaveCount(2, { timeout: 30_000 });
     await expect(page).toHaveURL(originalChatUrl);
     await page.reload();
@@ -791,7 +821,7 @@ test('switching tabs before a send is saved still sends the original message', a
     await page.locator('.workspace-tab-new').click();
     const otherTabId = await page.getByRole('tab', { selected: true }).getAttribute('id');
     await page.evaluate(() => (window as any).releaseUnpersistedSend());
-    await expect(page.getByRole('region', { name: 'New chat' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('region', { name: 'Workspace start screen' })).toBeVisible({ timeout: 30_000 });
     await page.getByRole('textbox', { name: 'Message input' }).fill('other tab draft');
     await page.locator(`[id="${originalTabId}"]`).click();
     await expect(page.locator('.chat-message-container').getByText('switch-before-save', { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -838,7 +868,7 @@ test('switching away during the first send keeps the new conversation', async ({
     await expect.poll(async () => ((await (await page.request.get(`${fixture}/__capture`)).json()).requests as Captured[])
         .filter(request => request.path === '/api/v1/chat/completions' && request.stream === true).length,
         { timeout: 30_000 }).toBe(before + 1);
-    await expect(page.getByRole('region', { name: 'New chat' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspace start screen' })).toBeVisible();
     await expect(page.getByRole('tab', { selected: true }).locator('.workspace-tab-status.is-streaming')).toHaveCount(0);
     await expect(page.locator(`[id="${originalTabId}"] .workspace-tab-status.is-streaming`)).toHaveCount(0, { timeout: 30_000 });
     await page.locator(`[id="${originalTabId}"]`).click();
@@ -879,10 +909,16 @@ test('catalog publishes platforms independently and keeps saved models during an
     stage = 2;
     await catalog.getByRole('button', { name: 'Refresh model catalog' }).click();
     await expect(catalog.locator('[data-model-id="openai/gpt-6-luna"]')).toBeVisible();
-    await expect(catalog.getByText('OpenAI: Models unavailable. Refresh to try again.')).toBeVisible();
+    // The first response saved the direct model. Its failed refresh must
+    // preserve that row alongside the newly available routed model.
+    const savedOpenAi = catalog.getByText('OpenAI: Showing saved models. Refresh to try again.');
+    await expect(savedOpenAi).toBeVisible();
+    await expect(catalog.locator('[data-model-id="@openai/gpt-6-luna"]')).toBeVisible();
     stage = 3;
     await catalog.getByRole('button', { name: 'Refresh model catalog' }).click();
     await expect(catalog.getByText('OpenRouter: Showing saved models. Refresh to try again.')).toBeVisible();
+    await expect(savedOpenAi).toBeVisible();
+    await expect(catalog.locator('[data-model-id="@openai/gpt-6-luna"]')).toBeVisible();
     await expect(catalog.locator('[data-model-id="openai/gpt-6-luna"]')).toBeVisible();
     await page.screenshot({ path: resolve(process.env.OR3_OPENAI_E2E_OUTPUT!, 'catalog-platform-recovery.png') });
     await info.attach('catalog-platform-recovery', { contentType: 'application/json', body: JSON.stringify({ fastPlatformVisibleWhileOtherHeld: true, failuresIsolatedBothWays: true, staleCatalogPreserved: true }) });

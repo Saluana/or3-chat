@@ -5,7 +5,7 @@ import ResizableSidebarLayout from '../../ResizableSidebarLayout.vue';
 import SideNavContent from '../SideNavContent.vue';
 import SidebarHomePage from '../SidebarHomePage.vue';
 import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
-import { __resetActiveSidebarPageForTests } from '~/composables/sidebar/useActiveSidebarPage';
+import { __resetActiveSidebarPageForTests, setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import {
     DEFAULT_WORKSPACE_PROFILE_INVENTORY,
     resolveWorkspaceProfile,
@@ -24,10 +24,13 @@ vi.mock('@vueuse/core', async (importOriginal) => {
     };
 });
 
+const historyPending = ref(false);
 vi.mock('~/composables/sidebar/usePaginatedSidebarItems', () => ({
     usePaginatedSidebarItems: () => ({
         items: ref([]),
-        loading: ref(false),
+        loading: historyPending,
+        loaded: ref(true),
+        readFailed: ref(false),
         reset: vi.fn(),
     }),
 }));
@@ -86,7 +89,8 @@ function registerPages(): Array<() => void> {
             label: 'Home',
             icon: 'pixelarticons:home',
             order: 10,
-            component: SidebarHomePage,
+            component: async () => SidebarHomePage,
+            keepAlive: true,
             usesDefaultHeader: true,
         }),
         registerSidebarPage({
@@ -170,6 +174,64 @@ describe('workspace profile mobile expanded sidebar', () => {
         vi.unstubAllGlobals();
     });
 
+    it('only dismisses on a deliberate left swipe from the mobile right edge', async () => {
+        isMobile.value = true;
+        const wrapper = mountRealExpandedSidebar();
+        await nextTick();
+        const drawer = wrapper.get('aside').element as HTMLElement;
+        vi.spyOn(drawer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, window.innerWidth, 800));
+        const input = document.createElement('input');
+        drawer.append(input);
+        function touch(type: string, distance: number, time: number, y = 100, target = drawer, count = 1) {
+            const event = new Event('touch' + type, { bubbles: true, cancelable: true });
+            const point = { clientX: window.innerWidth - distance, clientY: y, identifier: 1 };
+            Object.defineProperties(event, {
+                timeStamp: { value: time }, changedTouches: { value: [point] },
+                touches: { value: type === 'end' ? [] : Array(count).fill(point) },
+            });
+            target.dispatchEvent(event);
+            return event.defaultPrevented;
+        }
+        const far = window.innerWidth / 2;
+        for (const target of [input, drawer]) {
+            touch('start', target === drawer ? 130 : 10, 0, 100, target);
+            expect(touch('move', far, 90, 100, target)).toBe(false);
+            touch('end', far, 110, 100, target);
+        }
+        touch('start', 10, 0);
+        expect(touch('move', 15, 20, 145)).toBe(false);
+        touch('move', far, 100);
+        touch('end', far, 150);
+        touch('start', 10, 0);
+        expect(touch('move', far, 420)).toBe(false);
+        touch('end', far, 450);
+        touch('start', 10, 0);
+        touch('move', 55, 100);
+        touch('end', 55, 170);
+        for (const reason of ['cancel', 'multitouch', 'resize', 'reverse']) {
+            touch('start', 10, 0);
+            expect(touch('move', far, 100)).toBe(true);
+            expect(drawer.style.translate).toContain('%');
+            if (reason === 'resize') window.dispatchEvent(new Event('resize'));
+            if (reason === 'cancel') touch('cancel', far, 120);
+            if (reason === 'multitouch') touch('move', far, 120, 100, drawer, 2);
+            if (reason === 'reverse') touch('move', far * 0.8, 120);
+            touch('end', far * 0.8, 140);
+            expect(drawer.style.translate).toBe('');
+            expect(drawer.style.transitionProperty).toBe('');
+        }
+        expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+        touch('start', 20, 0);
+        touch('move', far, 200);
+        expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+        touch('end', far, 320);
+        expect(wrapper.emitted('update:modelValue')).toEqual([[false]]);
+        await wrapper.setProps({ modelValue: false });
+        touch('start', 10, 0);
+        expect(touch('move', far, 90)).toBe(false);
+        wrapper.unmount();
+    });
+
     it('keeps the initially closed mobile drawer off-canvas', () => {
         isMobile.value = true;
         const wrapper = mountRealExpandedSidebar(false);
@@ -217,6 +279,29 @@ describe('workspace profile mobile expanded sidebar', () => {
             wrapper.find('[data-testid="mobile-chats-page"]').exists()
         ).toBe(false);
         wrapper.unmount();
+    });
+
+    it('keeps Home mounted without painting over the drawer while history refreshes', async () => {
+        isMobile.value = true;
+        const wrapper = mountRealExpandedSidebar();
+        try {
+            await flushPromises();
+            const home = wrapper.get('.sidebar-home-page').element;
+            await setActiveSidebarPage('sidebar-chats');
+            await flushPromises();
+            expect(wrapper.find('[data-testid="mobile-chats-page"]').exists()).toBe(true);
+            historyPending.value = true;
+            await setActiveSidebarPage('sidebar-home');
+            await flushPromises();
+            expect(wrapper.get('.sidebar-home-page').element).toBe(home);
+            expect(wrapper.find('#page-loading-fallback').exists()).toBe(false);
+            expect(wrapper.find('sidebar-list-skeleton-stub').exists()).toBe(false);
+            expect(wrapper.text()).toContain('Loading history');
+            expect(wrapper.text()).not.toContain('Nothing here yet');
+        } finally {
+            historyPending.value = false;
+            wrapper.unmount();
+        }
     });
 
     it('uses mobile bottom navigation inside SidebarHomePage', async () => {

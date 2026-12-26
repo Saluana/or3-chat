@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { nextTick, onMounted, ref, watch } from 'vue';
+
 // Plain text on the public page; an in-place text field in the visual editor.
 const props = withDefaults(
     defineProps<{

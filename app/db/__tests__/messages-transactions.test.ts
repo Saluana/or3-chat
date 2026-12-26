@@ -26,6 +26,8 @@ vi.mock('../../core/hooks/useHooks', () => ({
     }),
 }));
 
+import { captureRetryRevision } from '../retry-revision';
+import { hardDeleteThread, softDeleteThread } from '../threads';
 import { Or3DB, setActiveWorkspaceDb, evictWorkspaceDb } from '../client';
 import { ref, defineComponent, h } from 'vue';
 import { mount } from '@vue/test-utils';
@@ -41,9 +43,13 @@ import { pluginOk } from '@or3/plugin-sdk';
 import { makeAssistantPersister, startForegroundGenerationHeartbeat } from '~/utils/chat/useAi-internal/persistence';
 import {
     appendMessage,
+    appendMessageToDb,
+    softDeleteMessage,
+    hardDeleteMessage,
     upsertMessage,
     copyMessage,
     insertMessageAfter,
+    latestRetryUser,
     messagesByThread,
     moveMessage,
     normalizeThreadIndexes,
@@ -97,6 +103,38 @@ function makeMessage(
 }
 
 describe('message transaction and ordering contracts', () => {
+    it('reads a bounded retry tail, respecting canonical ties, tombstones and thread boundaries', async () => {
+        const db = testState.db!;
+        await db.messages.bulkPut([
+            ...Array.from({ length: 100 }, (_, i) => makeMessage('older-' + i, 't', i)),
+            makeMessage('z', 't', 101, { order_key: 'a' }),
+            makeMessage('a', 't', 101, { order_key: 'z' }),
+            makeMessage('answer', 't', 102, { role: 'assistant' }),
+            makeMessage('result', 't', 103, { role: 'tool' }),
+            makeMessage('deleted', 't', 104, { deleted: true }),
+            makeMessage('foreign', 'other', 105),
+        ]);
+        const read = vi.fn((row: Message) => row);
+        db.messages.hook('reading', read);
+        try {
+            expect((await latestRetryUser(db, 't'))?.id).toBe('a');
+            expect(read.mock.calls.length).toBeLessThanOrEqual(8);
+        } finally {
+            db.messages.hook('reading').unsubscribe(read);
+        }
+    });
+
+    it('uses the full selection when a retry tail cuts through a tie or ends on a superseded prompt', async () => {
+        const db = testState.db!;
+        await db.messages.bulkPut([
+            makeMessage('a', 't', 5, { order_key: 'z' }),
+            ...Array.from({ length: 12 }, (_, i) => makeMessage('b' + i, 't', 5, { order_key: 'a' })),
+        ]);
+        expect((await latestRetryUser(db, 't'))?.id).toBe('a');
+        await db.messages.put(makeMessage('archived', 't', 6, { data: { superseded_by: 'a' } }));
+        expect((await latestRetryUser(db, 't'))?.id).toBe('a');
+    });
+
     beforeEach(async () => {
         vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network request in synthetic message test'); }));
         vi.useFakeTimers({ toNotFake: ['setImmediate', 'clearImmediate'] });
@@ -116,6 +154,43 @@ describe('message transaction and ordering contracts', () => {
             db.close();
             await db.delete();
         }
+    });
+
+    it.each([softDeleteThread, hardDeleteThread])('protects a concurrent rename during %s', async remove => {
+        const db = testState.db!;
+        await db.threads.put(makeThread('t'));
+        testState.doAction.mockImplementationOnce(async () => {
+            await db.threads.update('t', { title: 'Renamed' });
+        });
+        await expect(remove('t')).rejects.toThrow(/changed/);
+        expect(await db.threads.get('t')).toMatchObject({ title: 'Renamed', deleted: false });
+    });
+
+    it.each([softDeleteMessage, hardDeleteMessage])('protects a same-clock projection during %s', async remove => {
+        const db = testState.db!;
+        await db.messages.put(makeMessage('m', 't', 1));
+        testState.doAction.mockImplementationOnce(async () => {
+            await db.messages.update('m', { data: { content: 'new projection' } });
+        });
+        await expect(remove('m')).rejects.toThrow(/changed/);
+        expect(await db.messages.get('m')).toMatchObject({ data: { content: 'new projection' }, deleted: false });
+    });
+
+    it.each(['soft', 'hard', 'thread edit', 'thread append'])('preserves concurrent changes during %s deletion', async kind => {
+        const db = testState.db!;
+        await db.threads.put(makeThread('t'));
+        await db.messages.put(makeMessage('m', 't', 1));
+        testState.doAction.mockImplementationOnce(async () => {
+            if (kind === 'thread append') await db.messages.put(makeMessage('new', 't', 2));
+            else await db.messages.update('m', { clock: 1, data: { content: 'updated' } });
+        });
+        const deleting = kind === 'soft' ? softDeleteMessage('m')
+            : kind === 'hard' ? hardDeleteMessage('m') : hardDeleteThread('t');
+        await expect(deleting).rejects.toThrow(/changed/);
+        expect(await db.threads.get('t')).toBeDefined();
+        expect((await db.messages.get('m'))?.deleted).toBe(false);
+        expect(await db.messages.count()).toBe(kind === 'thread append' ? 2 : 1);
+        expect(testState.doAction).toHaveBeenCalledTimes(1);
     });
 
     it('aborts an upsert when the authoritative transaction read fails', async () => {
@@ -822,6 +897,58 @@ describe('message transaction and ordering contracts', () => {
         await write;
         expect(await db.messages.get(initial.id)).toEqual(latest);
     });
+
+    it.each(['before', 'during', 'edited', 'new generation', 'changed tool', 'deleted', 'later revision'] as const)(
+        'retries only the same background answer when sync finishes %s', async phase => {
+            const db = testState.db!;
+            await db.threads.put(makeThread('t'));
+            const prompt = makeMessage('prompt', 't', 0);
+            const content = {
+                content: 'same answer', generation_id: 'generation', generation_mode: 'background',
+                background_history_version: 1, generation_state: 'complete', background_job_status: 'complete',
+                tool_calls: [{ id: 'call', result: 'original' }],
+            };
+            const projected = makeMessage('answer', 't', 1, {
+                role: 'assistant', clock: 2, hlc: 'admission', op_id: 'admission-id', pending: false,
+                data: { ...content, background_job_id: 'job', background_job_attempt: 1 },
+            });
+            const synced = {
+                ...projected, clock: phase === 'later revision' ? 4 : 3, hlc: 'final', op_id: 'final-id',
+                order_key: 'final-order', updated_at: 101, deleted: phase === 'deleted',
+                data: { ...content,
+                    ...(phase === 'edited' ? { content: 'edited' } : {}),
+                    ...(phase === 'new generation' ? { generation_id: 'another' } : {}),
+                    ...(phase === 'changed tool' ? { tool_calls: [{ id: 'call', result: 'different' }] } : {}),
+                },
+            };
+            await db.messages.bulkPut([prompt, projected]);
+            const replace = [prompt, projected].map(captureRetryRevision);
+            expect(Object.keys(replace[1]!).sort()).toEqual(['clock', 'hlc', 'id']);
+            if (phase === 'before') await db.messages.put(synced);
+            else {
+                let changed = false;
+                testState.doAction.mockImplementation(async (name: string) => {
+                    if (name !== 'db.messages.upsert:action:before' || changed) return;
+                    changed = true;
+                    await db.messages.put(synced);
+                });
+            }
+            const attempt = appendMessageToDb(db, { id: 'retry', role: 'user', thread_id: 't' }, { replace });
+            if (phase === 'before' || phase === 'during') {
+                await expect(attempt).resolves.toMatchObject({ id: 'retry' });
+                const archived = await db.messages.get('answer');
+                expect(archived).toMatchObject({ clock: 4, order_key: 'final-order',
+                    data: { ...content, superseded_by: 'retry' } });
+                expect(archived?.data).not.toHaveProperty('background_job_id');
+                expect(archived?.data).not.toHaveProperty('background_job_attempt');
+            } else {
+                await expect(attempt).rejects.toThrow(/Retry target changed/);
+                expect(await db.messages.get('answer')).toEqual(synced);
+                expect(await db.messages.get('prompt')).toEqual(prompt);
+                expect(await db.messages.get('retry')).toBeUndefined();
+            }
+        }
+    );
 
     // Failure inventory: asynchronous before-hooks must finish before the write;
     // after-hook failures must not turn an already committed append into retry.

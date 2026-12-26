@@ -47,7 +47,7 @@ describe('buildThemeHead', () => {
                 {
                     key: 'or3-theme-css-retro',
                     rel: 'stylesheet',
-                    href: '/themes/retro.css',
+                    href: '/themes/selectors/retro.css',
                     tagPriority: 'critical',
                     'data-theme-css': 'retro',
                 },

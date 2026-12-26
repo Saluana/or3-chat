@@ -5,6 +5,8 @@ import type {
     LibraryLinkStatusView,
 } from '../../../../admin/library/link-service';
 
+const siteAdmin = vi.hoisted(() => vi.fn());
+vi.mock('../../../../admin/api', () => ({ requireAdminApiContext: siteAdmin }));
 vi.mock('h3', async (importOriginal) => ({
     // Real h3 readers are kept so proxy/host resolution behaves as in production;
     // only the request-scoped writers and the error factory are observable.
@@ -66,6 +68,14 @@ const SESSION = {
     workspace: { id: 'ws-1', name: 'Workspace' },
     role: 'owner' as const,
 };
+
+it('refuses Marketplace pairing for a workspace owner without site admin access', async () => {
+    resolveSessionContextMock.mockResolvedValue(SESSION);
+    siteAdmin.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { statusCode: 403 }));
+    await expect(startRoute(event())).rejects.toMatchObject({ statusCode: 403 });
+    expect(siteAdmin).toHaveBeenCalledWith(expect.anything(), { superAdminOnly: true });
+    expect(startMock).not.toHaveBeenCalled();
+});
 
 function event(): H3Event {
     return {

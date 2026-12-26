@@ -4,10 +4,12 @@
  * Purpose:
  * Lists workspaces available to the current user.
  */
+import { setNoCacheHeaders } from '../../utils/headers';
 import { defineEventHandler, createError } from 'h3';
 import { requireWorkspaceSession, resolveWorkspaceStore } from './_helpers';
 
 export default defineEventHandler(async (event) => {
+    setNoCacheHeaders(event);
     const session = await requireWorkspaceSession(event);
     const store = resolveWorkspaceStore(event);
 
@@ -29,5 +31,5 @@ export default defineEventHandler(async (event) => {
 
     normalized.sort((a, b) => b.createdAt - a.createdAt);
 
-    return { workspaces: normalized };
+    return { accountId: session.user.id, workspaces: normalized };
 });

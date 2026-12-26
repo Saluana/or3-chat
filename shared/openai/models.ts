@@ -14,7 +14,7 @@ export function openAiApiModel(model: string): string {
     return isOpenAiModel(model) ? model.slice(OPENAI_MODEL_PREFIX.length) : model;
 }
 
-export function openAiApiUrl(baseUrl: unknown, path: 'chat/completions' | 'responses' | 'models' | 'decisions'): string {
+export function openAiApiUrl(baseUrl: unknown, path: 'chat/completions' | 'responses' | 'models' | 'decisions' | 'images/edits' | 'images/generations'): string {
     const base = typeof baseUrl === 'string' && baseUrl.trim() ? baseUrl.trim() : DEFAULT_OPENAI_BASE_URL;
     return `${base.replace(/\/+$/, '')}/${path}`;
 }

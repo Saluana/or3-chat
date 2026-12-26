@@ -1,3 +1,5 @@
+export type { PluginImageRequest, PluginChatRequest, PluginProviderClients, PluginProviderTool } from './providers';
+export * from './portable-image-options';
 export type { PaneMediaOperations, PaneCaptureStatus, PanePlaybackStatus } from './pane-media';
 export type { PluginToolCallActionMap, PluginToolCallOrigin, PluginWorkspaceActionMap, PluginLifecycleActionMap, PluginTurnToolScope } from './contracts';
 export type { PortableAudioCaptureMetadata, PortableCaptureQuery, PortableMediaClient } from './portable-media';
@@ -61,6 +63,8 @@ export type {
     PluginModelCatalog,
     PluginModelInfo,
     PluginNetworkClient,
+    PluginChatHomeWidgetDefinition,
+    PluginChatHomeWidgetProps,
     PluginPaneDefinition,
     PluginPaneOpenInput,
     PluginPaneRef,
@@ -105,6 +109,7 @@ export type {
     PluginRegistrationHandle,
 } from './contracts';
 export type {
+    PluginChatHomeWidget,
     PluginClientIsolation,
     PluginDependencyV2,
     PluginGrant,
@@ -193,10 +198,13 @@ export type {
     PortableBootstrapPayload,
     PortablePluginDefinition,
     PortablePluginContext,
+    PortableSetupContext,
+    PortableChatHomeWidgetMount,
     PortablePluginHandle,
 } from './portable-runtime';
 export type {
     PortableClient,
+    PortableCallOptions,
     PortableHostEvent,
     PortableHostResult,
 } from './portable';

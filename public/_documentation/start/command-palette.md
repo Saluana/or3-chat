@@ -5,18 +5,23 @@ workspace — chats, documents, projects, system prompts, images, saved files,
 dashboard pages, installed plugins, and plugin records — and runs commands without leaving the
 keyboard. Saved-file text coverage is bounded and shown in the results.
 
+When you ask chat to search just after opening the workspace, it waits for the
+search sources to register before looking for matches.
+
 ## Opening it
 
 - Press **Cmd+K** (macOS) or **Ctrl+K** (Windows/Linux) anywhere in the
   workspace.
+- On a phone, tap **Search** below the chat composer. Tap outside the message field first if you’re typing.
 - Click the **⌘K** badge in the sidebar search field.
 
 Pressing the shortcut while the palette is already open reselects the query
 instead of stacking a second overlay. Closing the palette restores focus to
 wherever you were before.
 
-The sidebar search field is unchanged: it still filters the sidebar list only.
-The palette is the global search.
+The sidebar filters titles by any part of the text, ignoring case. On Home, a
+project can also match the title of a chat or document linked to it. Use the
+command palette to search across the workspace, including saved file excerpts.
 
 ## Searching
 
@@ -129,9 +134,8 @@ To launch a plugin, search for its name and press **Enter** on its result under
 **Plugins**. Any plugin available in the library can be launched here, even when
 unpinned. A tool with one destination opens its tab or focuses that tab if
 already open. Plugins with their own sidebar open it so you can pick a destination.
-On mobile, **More → Plugins** opens the library even when the workspace profile
-lists just a few pages in its bottom navigation. More omits the library and any
-pinned plugins that the workspace profile hides.
+On mobile, tap **Plugins** below the composer or in the sidebar to open the library.
+The workspace profile controls which plugins are visible.
 
 If an action fails, the palette stays open, keeps your active result, and shows
 a recoverable error message so you can retry or pick something else. If you

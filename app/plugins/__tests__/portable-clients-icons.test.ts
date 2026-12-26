@@ -1,4 +1,6 @@
+import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 import { WorkspacePluginCoordinator } from '~~/shared/plugins/workspace-plugin-coordinator';
 import { installWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
@@ -103,6 +105,126 @@ it('lists portable apps in the dashboard only while their workspace grants dashb
     }
 });
 
+it('keeps an open plugin in place when its plan ends and access cannot be checked, then resumes it', async () => {
+    vi.stubGlobal('process', { ...process, client: true });
+    const open = { ...descriptor(), effectiveGrants: ['ui.dashboard.register'] };
+    const closed = { ...open, id: 'closed.plugin' };
+    let planEndsAt = Date.now() - 1;
+    let reachable = true;
+    const coordinator = new WorkspacePluginCoordinator({
+        fetchManifest: async () => {
+            if (!reachable) throw new Error('unavailable');
+            return {
+                workspaceId: open.workspaceId, enabledPluginIds: [open.id, closed.id], installedPluginIds: [open.id, closed.id], revision: '1',
+                runtime: Object.fromEntries([open, closed].map(plugin => [plugin.id, { descriptorStatus: 'ready', loadAllowed: true, planEndsAt, descriptor: plugin }])),
+            };
+        },
+        onError: () => {},
+    });
+    const refresh = () => coordinator.refresh({ workspaceId: open.workspaceId, sessionKey: 'user' });
+    const dashboardIds = () => useDashboardPlugins().value.map(item => item.id);
+    installWorkspacePluginCoordinator(coordinator);
+    vi.spyOn(portableRuntime, 'getPortableActivation').mockImplementation(id => id === open.id ? { view: { title: null, nodes: [] } } as never : null);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+    try {
+        await ((await import('../portable-clients.client')).default as unknown as () => Promise<void>)();
+        await refresh();
+        const draft = portableRuntime.getPortableClientDraft(open.id, open.workspaceId, 'pane');
+        draft.values.body = 'Still typing';
+
+        reachable = false;
+        await refresh();
+        expect(portableRuntime.getPortableClientPause(open.id)).toBe('shop-unavailable');
+        expect(dashboardIds()).toContain('portable:' + open.id);
+        expect(dashboardIds()).not.toContain('portable:' + closed.id);
+
+        reachable = true;
+        planEndsAt = Date.now() + 86_400_000;
+        await refresh();
+        expect(portableRuntime.getPortableClientPause(open.id)).toBeNull();
+        expect(portableRuntime.getPortableClientDraft(open.id, open.workspaceId, 'pane').values.body).toBe('Still typing');
+        expect(dashboardIds()).toContain('portable:' + closed.id);
+    } finally {
+        await coordinator.dispose();
+        installWorkspacePluginCoordinator(null);
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('keeps a loaded file worker through repeated offline refreshes and pauses it on reconnect', async () => {
+    vi.stubGlobal('process', { ...process, client: true });
+    const files = [PORTABLE_FILE_GRANTS.local, PORTABLE_FILE_GRANTS.download];
+    const open = { ...descriptor(), effectiveGrants: files };
+    const remote = { ...open, id: 'remote.plugin', effectiveGrants: [...files, 'network.http'] };
+    const plugins = [open, remote];
+    const context = { workspaceId: open.workspaceId, sessionKey: 'user' };
+    let expired = false;
+    const fetchManifest = vi.fn(async () => ({
+        workspaceId: open.workspaceId, revision: '1', installedPluginIds: plugins.map(plugin => plugin.id),
+        enabledPluginIds: expired ? [] : plugins.map(plugin => plugin.id),
+        runtime: Object.fromEntries(plugins.map(plugin => [plugin.id, expired
+            ? { loadAllowed: false, loadDeniedReason: 'plan-required', descriptorStatus: 'blocked' }
+            : { loadAllowed: true, descriptorStatus: 'ready', descriptor: plugin }])),
+    }));
+    const coordinator = new WorkspacePluginCoordinator({ fetchManifest, onError: error => { throw error; } });
+    installWorkspacePluginCoordinator(coordinator);
+    try {
+        const active = plugins.map<portableRuntime.PortableActivation>((plugin, index) => ({
+            pluginId: plugin.id,
+            version: plugin.version,
+            packageDigest: plugin.artifact.packageDigest,
+            workspaceId: plugin.workspaceId,
+            generation: index + 1,
+            descriptorKey: plugin.descriptorKey,
+            status: 'active',
+            blockCode: null,
+            blockMessage: null,
+            view: { title: null, nodes: [] },
+            contributions: [],
+            capabilities: [],
+            approvedGrants: plugin.effectiveGrants,
+            contributionReadiness: { pane: 'ready', sidebar: 'ready', tools: 'not-required' },
+            degradedContributions: [],
+            logs: [],
+            crashed: false,
+            startedAt: Date.now(),
+        }));
+        const list = vi.spyOn(portableRuntime, 'listPortableActivations');
+        vi.spyOn(portableRuntime, 'getPortableActivation').mockImplementation(id => active.find(item => item.pluginId === id) ?? null);
+        const stop = vi.spyOn(portableRuntime, 'deactivatePortableClient');
+        await ((await import('../portable-clients.client')).default as unknown as () => Promise<void>)();
+        await coordinator.refresh(context);
+        stop.mockClear();
+        list.mockReturnValue(active);
+        const draft = () => portableRuntime.getPortableClientDraft(open.id, open.workspaceId, 'pane');
+        const before = draft();
+        before.values.body = 'Still typing';
+        const offline = { ...context, offline: true };
+        await Promise.all([coordinator.refresh(offline), coordinator.refresh(offline)]);
+        expect(fetchManifest).toHaveBeenCalledTimes(1);
+        expect(stop).toHaveBeenCalledExactlyOnceWith(remote.id);
+        expect(portableRuntime.getPortableClientSource(open.id)).not.toBeNull();
+        expect(portableRuntime.getPortableClientPause(open.id)).toBeNull();
+        expect(draft()).toBe(before);
+        draft().values.body = 'Written offline';
+
+        expired = true;
+        await coordinator.refresh(context);
+        expect(portableRuntime.getPortableClientPause(open.id)).toBe('plan-required');
+        expect(draft().values.body).toBe('Written offline');
+        await coordinator.refresh({ ...offline, sessionKey: 'another-user' });
+        expect(stop).toHaveBeenCalledWith(open.id);
+        expect(portableRuntime.getPortableClientSource(open.id)).toBeNull();
+        expect(draft().values.body).toBeUndefined();
+    } finally {
+        await coordinator.dispose();
+        installWorkspacePluginCoordinator(null);
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    }
+});
+
 it('honors a newer sidebar selection while a portable plugin is starting', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('process', { ...process, client: true });
@@ -143,4 +265,16 @@ it('honors a newer sidebar selection while a portable plugin is starting', async
         vi.unstubAllGlobals();
         vi.useRealTimers();
     }
+});
+
+it('only skips the sidebar for a plain pane shortcut', () => {
+    const link = { type: 'item', id: 'main', label: 'Open', action: 'navigation.open:main' } as const;
+    expect(isPaneShortcut([link])).toBe(true);
+    expect(isPaneShortcut([])).toBe(false);
+    expect(isPaneShortcut([link, link])).toBe(false);
+    expect(isPaneShortcut([{ ...link, deleteAction: 'remove' }])).toBe(false);
+    expect(isPaneShortcut([{ ...link, children: [link] }])).toBe(false);
+    expect(isPaneShortcut([{ type: 'stack', direction: 'row', children: [
+        { type: 'button', id: 'add', label: 'New list', action: 'tasks.toggle-new-list' },
+    ] }])).toBe(false);
 });

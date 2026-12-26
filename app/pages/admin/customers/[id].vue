@@ -39,6 +39,12 @@
             <!-- Hosted billing projection -->
             <template v-if="billingEnabled">
                 <UAlert v-if="billingError" color="error" title="Billing details unavailable" :description="billingError" />
+                <div v-else-if="!billing" role="status" aria-label="Loading billing details" class="or3-loading-delay space-y-4">
+                    <USkeleton class="h-24" />
+                    <div class="grid gap-4 lg:grid-cols-3">
+                        <USkeleton v-for="i in 3" :key="i" class="h-52" />
+                    </div>
+                </div>
                 <section v-else-if="billing" aria-labelledby="access-heading" class="space-y-4">
                     <div class="flex flex-col gap-3 rounded-[var(--md-border-radius)] border p-4 sm:flex-row sm:items-center sm:justify-between"
                         :class="billing.access.allowed ? 'border-[var(--md-outline-variant)]' : 'border-[var(--md-error)] bg-[var(--md-error-container)]/30'">
@@ -243,7 +249,13 @@
                 </UFormField>
                 <template v-if="needsExpiry">
                     <UCheckbox v-if="expiryOptional" v-model="actionIndefinite" label="No expiry" :disabled="submitting" />
-                    <UFormField v-if="!actionIndefinite || !expiryOptional" label="Ends" required>
+                    <UFormField
+                        v-if="!actionIndefinite || !expiryOptional"
+                        label="Ends"
+                        required
+                        :description="`Choose a time within ${supportExpiryDays(actionKind)} days, in your local time zone.`"
+                        :error="expiryError"
+                    >
                         <UInput v-model="actionExpires" type="datetime-local" :disabled="submitting" />
                     </UFormField>
                 </template>
@@ -264,6 +276,7 @@
 </template>
 
 <script setup lang="ts">
+import { supportExpiryDays, supportExpiryError } from '~~/shared/admin/support-expiry';
 import AppModal from '~/components/ui/AppModal.vue';
 import { actionLabels, blockerLabels, formatBytes, formatTime, newOperationId, reviewLabels, sourceLabels } from '~/utils/admin/customer-display';
 
@@ -338,35 +351,45 @@ const sync = ref<Section<SyncObservation[]> | null>(null);
 const lastSyncSuccess = computed(() => sync.value?.status === 'available' ? sync.value.value.filter(row => row.lastSuccessAt).sort((a, b) => b.lastSuccessAt! - a.lastSuccessAt!)[0] : null);
 const lastSyncFailure = computed(() => sync.value?.status === 'available' ? sync.value.value.filter(row => row.lastFailureAt).sort((a, b) => b.lastFailureAt! - a.lastFailureAt!)[0] : null);
 
+let billingRevision = 0;
 async function loadBilling() {
+    const request = ++billingRevision;
+    const owner = userId.value;
     if (!billingEnabled) return;
     try {
-        billing.value = await $fetch<Billing>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        const result = await $fetch<Billing, `/api/admin/hosted-billing/accounts/${string}`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        if (request !== billingRevision || owner !== userId.value) return;
+        billing.value = result;
         billingError.value = '';
     } catch (error) {
+        if (request !== billingRevision || owner !== userId.value) return;
         billingError.value = getMessage(error) || 'Try again.';
     }
 }
 
 async function load() {
+    const owner = userId.value;
+    const billingRead = loadBilling();
     loadError.value = '';
     try {
-        const result = await $fetch<{ customer: Customer; workspaces: Section<Workspace[]>; sync: Section<SyncObservation[]> }>(`/api/admin/customers/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        const result = await $fetch<{ customer: Customer; workspaces: Section<Workspace[]>; sync: Section<SyncObservation[]> }, `/api/admin/customers/${string}`>(`/api/admin/customers/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        if (owner !== userId.value) return;
         customer.value = result.customer;
         workspaces.value = result.workspaces;
         sync.value = result.sync;
     } catch (error) {
+        if (owner !== userId.value) return;
         loadError.value = getMessage(error) || 'Try again.';
         return;
     }
-    await loadBilling();
+    await billingRead;
 }
 
 async function refresh() {
     refreshing.value = true;
     notice.value = null;
     try {
-        const result = await $fetch<{ outcome: string }>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/refresh`, {
+        const result = await $fetch<{ outcome: string }, `/api/admin/hosted-billing/accounts/${string}/refresh`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/refresh`, {
             method: 'POST', headers: adminHeaders, credentials: 'include', body: { operationId: newOperationId() },
         });
         const messages: Record<string, Notice> = {
@@ -404,7 +427,7 @@ async function resolveReview() {
     const operationId = pendingOperation.value ?? newOperationId();
     pendingOperation.value = operationId;
     try {
-        await $fetch(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/review`, {
+        await $fetch<void, `/api/admin/hosted-billing/accounts/${string}/review`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/review`, {
             method: 'POST', headers: adminHeaders, credentials: 'include', timeout: 30_000,
             body: { operationId, reason: reviewReason.value.trim(), expectedRevision: billing.value.revision, reviewIds: billing.value.openReviewIds },
         });
@@ -486,10 +509,15 @@ const expiresAt = computed(() => {
     const time = actionExpires.value ? new Date(actionExpires.value).getTime() : NaN;
     return Number.isFinite(time) ? time : NaN;
 });
+const expiryCheckedAt = ref(Date.now());
+const expiryError = computed(() => {
+    if (!needsExpiry.value || expiresAt.value === null) return undefined;
+    return supportExpiryError(actionKind.value, expiresAt.value, Math.max(expiryCheckedAt.value, Date.now()));
+});
 const actionValid = computed(() => {
     const reason = actionReason.value.trim();
     if (!reason || reason.length > 500) return false;
-    if (needsExpiry.value && expiresAt.value !== null && !(Number(expiresAt.value) > Date.now())) return false;
+    if (expiryError.value) return false;
     if (actionKind.value === 'grant') return Number.isFinite(actionGb.value) && actionGb.value >= 1;
     if (actionKind.value === 'storage_bonus') return Number.isFinite(actionGb.value) && actionGb.value >= 0;
     return true;
@@ -510,7 +538,8 @@ const actionEffect = computed(() => ({
 function openAction(kind: ActionKind) {
     actionKind.value = kind;
     actionGb.value = kind === 'grant' ? Math.max(1, Math.round((billing.value?.access.nominalStorageLimitBytes || 50e9) / 1e9)) : kind === 'storage_bonus' ? Math.round((support.value?.bonusBytes ?? 0) / 1e9) : 0;
-    const week = new Date(Date.now() + 7 * 86_400_000);
+    expiryCheckedAt.value = Date.now();
+    const week = new Date(expiryCheckedAt.value + 7 * 86_400_000);
     actionExpires.value = new Date(week.getTime() - week.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
     actionIndefinite.value = kind !== 'storage_bonus';
     dialogError.value = null;
@@ -533,13 +562,14 @@ function buildCommand() {
 }
 
 async function submitAction() {
-    if (!billing.value) return;
+    expiryCheckedAt.value = Date.now();
+    if (!billing.value || !actionValid.value || submitting.value || dialogError.value?.stale) return;
     submitting.value = true;
     dialogError.value = null;
     const operationId = pendingOperation.value ?? newOperationId();
     pendingOperation.value = operationId;
     try {
-        await $fetch(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/support`, {
+        await $fetch<void, `/api/admin/hosted-billing/accounts/${string}/support`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/support`, {
             method: 'POST', headers: adminHeaders, credentials: 'include', timeout: 30_000,
             body: { operationId, reason: actionReason.value.trim(), expectedRevision: billing.value.revision, command: buildCommand() },
         });
@@ -556,7 +586,11 @@ async function submitAction() {
             dialogError.value = { title: 'Not applied', description: `${getMessage(error)} Your reason is kept.`, stale: (error as { data?: { data?: { code?: string } } }).data?.data?.code === 'stale_revision' };
         } else if (status && status < 500) {
             pendingOperation.value = null;
-            dialogError.value = { title: 'Not applied', description: getMessage(error) };
+            const code = (error as { data?: { data?: { code?: string } } }).data?.data?.code;
+            const fallback = code === 'invalid_command' && needsExpiry.value
+                ? `Check the allowance and end time. Any end time must be within the next ${supportExpiryDays(actionKind.value)} days.`
+                : undefined;
+            dialogError.value = { title: 'Not applied', description: getMessage(error, fallback) };
         } else {
             dialogError.value = { title: 'The result is not confirmed', description: `${getMessage(error) || 'The request did not finish.'} Submit again to check the same operation.` };
         }
@@ -569,7 +603,7 @@ async function submitAction() {
 async function loadStorage() {
     if (!billingEnabled || !billing.value?.account) return;
     try {
-        storage.value = await $fetch<NonNullable<typeof storage.value>>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/storage`, { credentials: 'include' });
+        storage.value = await $fetch<NonNullable<typeof storage.value>, `/api/admin/hosted-billing/accounts/${string}/storage`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/storage`, { credentials: 'include' });
         storageError.value = '';
         diagnoseWorkspace.value ||= storage.value?.breakdown.workspaces.find(item => !item.deleted)?.workspaceId ?? '';
     } catch (error) { storageError.value = getMessage(error) || 'Try again.'; }
@@ -577,7 +611,7 @@ async function loadStorage() {
 
 async function diagnose() {
     try {
-        const result = await $fetch<{ explanation: typeof explanation.value }>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/storage`, {
+        const result = await $fetch<{ explanation: typeof explanation.value }, `/api/admin/hosted-billing/accounts/${string}/storage`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/storage`, {
             credentials: 'include', query: { workspaceId: diagnoseWorkspace.value, sizeBytes: Math.max(0, Math.round((diagnoseMb.value || 0) * 1e6)) || undefined },
         });
         explanation.value = result.explanation;

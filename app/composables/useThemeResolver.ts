@@ -28,21 +28,17 @@
 import { computed, getCurrentInstance, unref } from 'vue';
 import { useNuxtApp } from '#app';
 import type { ComputedRef, ComponentPublicInstance } from 'vue';
-import type { ResolveParams } from '../theme/_shared/runtime-resolver';
+import { sameConfigValue } from '../theme/_shared/theme-core';
+import { EMPTY_PROPS, type ResolveParams } from '../theme/_shared/runtime-resolver';
 import type { ResolvedOverrideProps } from '../theme/_shared/types';
 
 /** Resolved theme override props - can contain any component props */
 export type OverrideProps = ResolvedOverrideProps;
 
-interface ComponentOverrideCache {
-    theme: string;
-    entries: Map<string, OverrideProps>;
-}
-
-// Resolution cache using WeakMap to prevent memory leaks
+// Replaced resolvers and unmounted components can both be collected.
 const componentOverrideCache = new WeakMap<
     ComponentPublicInstance,
-    ComponentOverrideCache
+    WeakMap<object, Map<string, OverrideProps>>
 >();
 
 const MAX_CACHE_ENTRIES = 50;
@@ -108,6 +104,7 @@ export function useThemeResolver(): UseThemeResolverReturn {
     const activeTheme = computed(() => theme.activeTheme.value);
 
     const resolveOverrides = (params: ResolveParams): OverrideProps => {
+        void theme.resolversVersion.value;
         const currentTheme = theme.activeTheme.value;
         const resolver = theme.getResolver(currentTheme);
 
@@ -117,7 +114,7 @@ export function useThemeResolver(): UseThemeResolverReturn {
                     `[useThemeResolver] No resolver found for theme "${currentTheme}"`
                 );
             }
-            return {};
+            return EMPTY_PROPS;
         }
 
         const resolved = resolver.resolve(params);
@@ -164,48 +161,36 @@ export function useThemeResolver(): UseThemeResolverReturn {
 export function useThemeOverrides(
     params: ResolveParams | ComputedRef<ResolveParams>
 ): ComputedRef<OverrideProps> {
-    const { resolveOverrides, activeTheme } = useThemeResolver();
-    const instance = getCurrentInstance();
+    const theme = useNuxtApp().$theme;
+    const proxy = getCurrentInstance()?.proxy;
 
-    return computed(() => {
-        // Trigger recomputation when theme changes by reading the value
-        void activeTheme.value;
-
-        // Get params (unwrap if computed)
-        const resolveParams = unref(params);
-
-        // Use cache if available
-        if (instance?.proxy) {
-            const proxy = instance.proxy;
-            const cacheKey = createThemeOverrideCacheKey(resolveParams);
-
-            if (cacheKey) {
-                const currentTheme = activeTheme.value;
-
-                let cache = componentOverrideCache.get(proxy);
-                if (!cache || cache.theme !== currentTheme) {
-                    cache = {
-                        theme: currentTheme,
-                        entries: new Map(),
-                    };
-                    componentOverrideCache.set(proxy, cache);
-                }
-
-                const cached = cache.entries.get(cacheKey);
-                if (cached) return cached;
-
-                const result = resolveOverrides(resolveParams);
-                if (cache.entries.size >= MAX_CACHE_ENTRIES) {
-                    const firstKey = cache.entries.keys().next().value;
-                    if (firstKey) {
-                        cache.entries.delete(firstKey);
-                    }
-                }
-                cache.entries.set(cacheKey, result);
-                return result;
+    return computed<OverrideProps>((previous) => {
+        void theme.resolversVersion.value;
+        const resolver = theme.getResolver(theme.activeTheme.value);
+        if (!resolver) return EMPTY_PROPS;
+        const input = unref(params);
+        const key = createThemeOverrideCacheKey(input);
+        let cache: Map<string, OverrideProps> | undefined;
+        if (proxy && key) {
+            let byResolver = componentOverrideCache.get(proxy);
+            if (!byResolver) {
+                byResolver = new WeakMap();
+                componentOverrideCache.set(proxy, byResolver);
+            }
+            cache = byResolver.get(resolver);
+            if (!cache) {
+                cache = new Map();
+                byResolver.set(resolver, cache);
             }
         }
 
-        return resolveOverrides(resolveParams);
+        const cached = key && cache?.get(key);
+        const props = cached || resolver.resolve(input).props;
+        const stable = previous && sameConfigValue(previous, props) ? previous : props;
+        if (cache && key && !cached) {
+            if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
+            cache.set(key, stable);
+        }
+        return stable;
     });
 }

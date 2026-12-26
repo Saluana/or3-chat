@@ -25,6 +25,15 @@ Open tabs are restored separately for each workspace and layout profile. If you 
 
 Tab title caches also reset when the workspace changes. Tabs with the same identifiers in different workspaces use their own saved titles while fresh metadata loads; late lookups from an earlier workspace cannot replace them.
 
+Closing a chat tab with a draft asks you to confirm discarding it. Choose **Cancel**
+to keep the draft open. The last blank chat stays open without a prompt.
+In **All tabs**, use the arrow keys, Home or End to move and Enter to switch.
+
+Long pastes appear as text cards. Position the cursor in your draft and choose
+**Show in text field** to edit the pasted text there. If a response stops partway
+through, **Continue** picks up from the partial reply and **Retry** starts a new answer
+when available.
+
 When several unsent chats are open, their tabs are numbered in creation order
 so you can distinguish drafts. A restored app keeps its app identity while its
 plugin loads; an unavailable app shows an explanation instead of a chat composer.
@@ -40,6 +49,14 @@ closed panel. Other workspace URL parameters are preserved.
 In **Files**, use **Trash** to view deleted items and **Back to files** to return.
 Restore is available on each deleted item;
 creation and upload controls belong to the active Files view.
+
+## Use the installed app offline
+
+After opening OR3 online, you can reopen the installed app and browse locally available work where your workspace permits offline access. The app keeps a limited set of recently read documentation pages and image previews. A visible thumbnail does not guarantee that the full file is on this device. Reconnect to open or download a missing original.
+
+If **Plugins** or **Dashboard** can’t open on your phone, your chat stays visible. OR3 tries again when the connection returns. Choose **Retry** to try sooner or dismiss the notice to stay in the chat.
+
+If OR3 finds a newer version while opening a view, it offers **Reload**. Save your work first. An app update normally waits for the open tabs and installed windows to close. Save your work, close all OR3 windows and reopen the app to use a downloaded update.
 
 ## Keep a backup
 

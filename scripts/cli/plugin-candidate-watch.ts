@@ -24,7 +24,7 @@ export type PluginWatchStatus = {
 const MAX_DISPOSABLE_BYTES = 512 * 1024 * 1024;
 
 function snapshotHash(root: string): string {
-    const snapshot = collectSourceSnapshot(root);
+    const snapshot = collectSourceSnapshot(root, [], { development: true });
     return hashSourceSnapshot(root, snapshot.files);
 }
 
@@ -128,7 +128,7 @@ export function watchPluginCandidate(pluginRoot: string, profileRoot: string): (
                 throw new Error('Watch artifacts exceed 512 MiB. Remove unused files from this local profile, then save again.');
             }
             const cli = resolve(root, 'node_modules/.bin/or3-plugin');
-            await runBun([cli, 'candidate', root, '--out', destination], root, abort.signal);
+            await runBun([cli, 'candidate', root, '--out', destination, '--development'], root, abort.signal);
             // An edit during build cannot publish a mixed source/package generation.
             const after = snapshotHash(root);
             if (before !== after) {

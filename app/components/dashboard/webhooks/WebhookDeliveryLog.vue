@@ -1,16 +1,17 @@
 <template>
     <AppModal
         v-model:open="isOpen"
+        @after:leave="!isOpen && resetLogs()"
         size="md"
         :title="admin ? 'Admin Webhook Logs' : 'Webhook Delivery Logs'"
-        :description="'Recent deliveries from the last 72 hours'"
+        description="Up to 100 recent deliveries, newest first"
         :ui="{
             overlay: 'z-[60]',
             content: 'webhook-dialog z-[70]',
         }"
     >
         <template #default>
-            <div class="space-y-4">
+            <div class="space-y-4" :aria-busy="pending" :inert="!isOpen">
                 <div class="flex items-center justify-between gap-3">
                     <div class="text-xs text-[var(--md-on-surface)] opacity-60">
                         Full request and response payloads are shown for diagnostics.
@@ -33,7 +34,7 @@
                     :description="errorMessage"
                 />
 
-                <div v-else-if="pending" class="space-y-2">
+                <div v-else-if="pending && !resolved" class="or3-loading-delay space-y-2">
                     <div
                         v-for="item in 3"
                         :key="item"
@@ -48,7 +49,7 @@
                     No deliveries yet
                 </div>
 
-                <div v-else class="space-y-2">
+                <div v-else class="space-y-2" :inert="pending">
                     <div
                         v-for="log in logs"
                         :key="log.id"
@@ -66,7 +67,7 @@
                             </UBadge>
                             <UBadge
                                 v-if="log.http_status !== null"
-                                :color="log.http_status >= 400 ? 'error' : 'success'"
+                                :color="log.http_status >= 300 ? 'error' : 'success'"
                                 variant="soft"
                             >
                                 HTTP {{ log.http_status }}
@@ -127,6 +128,8 @@
 </template>
 
 <script setup lang="ts">
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
 import AppModal from '~/components/ui/AppModal.vue';
 import type { ManagedWebhookLog } from './types';
 
@@ -143,7 +146,8 @@ const pending = ref(false);
 const errorMessage = ref<string | null>(null);
 const expandedLogId = ref<string | null>(null);
 
-const endpoint = computed(() => {
+type LogsEndpoint = `/api/${'admin/' | ''}webhooks/${string}/logs`;
+const endpoint = computed<LogsEndpoint | null>(() => {
     if (!props.webhookId) {
         return null;
     }
@@ -184,45 +188,56 @@ function toggleExpanded(logId: string) {
     expandedLogId.value = expandedLogId.value === logId ? null : logId;
 }
 
+const resolved = ref(false);
+let revision = 0;
+function resetLogs() {
+    revision++;
+    logs.value = [];
+    pending.value = false;
+    resolved.value = false;
+    errorMessage.value = null;
+    expandedLogId.value = null;
+}
 async function refreshLogs() {
-    if (!endpoint.value) {
-        logs.value = [];
-        return;
-    }
-
+    const path = endpoint.value;
+    if (!path || !isOpen.value) return;
+    const request = ++revision;
+    const current = () => request === revision && isOpen.value && path === endpoint.value;
     pending.value = true;
     errorMessage.value = null;
-
     try {
-        const response = await $fetch<{ logs: ManagedWebhookLog[] }>(
-            endpoint.value,
-            {
-                credentials: 'include',
-            }
+        const response = await $fetch<{ logs: ManagedWebhookLog[] }, LogsEndpoint>(
+            path, { credentials: 'include' }
         );
+        if (!current()) return;
         logs.value = response.logs ?? [];
+        resolved.value = true;
     } catch (error: unknown) {
+        if (!current()) return;
         logs.value = [];
+        resolved.value = false;
+        expandedLogId.value = null;
         errorMessage.value = getMessage(error, 'Unable to load delivery logs');
     } finally {
-        pending.value = false;
+        if (current()) pending.value = false;
     }
 }
 
-watch(
-    [isOpen, endpoint],
-    ([open, nextEndpoint]) => {
-        if (!open) {
-            expandedLogId.value = null;
-            return;
-        }
-
-        if (!nextEndpoint) {
-            logs.value = [];
-            return;
-        }
-
-        void refreshLogs();
-    }
-);
+const { data: session } = useSessionContext({ autoLoad: false });
+function invalidateScope() {
+    resetLogs();
+    isOpen.value = false;
+}
+const stopReset = subscribePrivateCacheReset(invalidateScope);
+watch(() => {
+    const owner = session.value?.session;
+    return JSON.stringify([owner?.user?.id, owner?.workspace?.id, owner?.role, owner?.authorizationRevision,
+        owner?.authenticated, owner?.deploymentAdmin, session.value?.appAccessAllowed]);
+}, invalidateScope, { flush: 'sync' });
+watch(endpoint, resetLogs, { flush: 'sync' });
+watch([isOpen, endpoint], ([open, path]) => {
+    revision++;
+    if (open && path) void refreshLogs();
+}, { immediate: true });
+onBeforeUnmount(() => { revision++; stopReset(); });
 </script>

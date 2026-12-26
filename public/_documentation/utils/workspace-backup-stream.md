@@ -15,7 +15,13 @@ Export streams rows instead of collecting the whole database in memory. The
 default batch size is 500 rows. `file_blobs` batches contain at most 20 rows
 and flush at about 256 KiB of serialized blob data; a single large blob can
 make a line exceed that threshold. Blob bytes are encoded as base64 with their
-MIME type. Tables without inline keys are exported as explicit key/value
+MIME type. Export excludes sync/transport-internal tables (`pending_ops`,
+`tombstones`, `sync_state`, `sync_runs`, `snapshot_staging`, `file_transfers`,
+`sync_quarantine`) and device-local KV credentials (including keys registered
+via `sync.kv:blocklist`), and scopes private account tables (`notifications`,
+`workspace_tab_drafts`, `workspace_draft_versions`) to the exporting principal
+when ownership is established (excluding private rows whose owner cannot be
+verified). Tables without inline keys are exported as explicit key/value
 tuples, but import rejects these unsupported custom tables before clearing data.
 Current OR3 workspace tables use inline key paths.
 
@@ -52,17 +58,23 @@ than the running database, invalid or unknown table declarations, and
 row-count/marker mismatches. Replace mode requires metadata for every current
 table before clearing any rows.
 
-Import runs in one Dexie read/write transaction. It requires every declared
-table to finish with the declared row count and a terminal marker; it rejects
-truncated streams, unsupported line types, and records after the terminal
-marker. A transaction failure rolls back its table changes. Duplicate source primary keys fail across batches in every mode. The importer
-uses the actual table key path, including compound keys, and tracks source
-identities for the current table. Missing or invalid primary keys also fail;
-transaction rollback preserves destination rows. Restore checks the original file bytes
-against recognized content hashes before accepting the blob. A mismatch rolls back
-the whole local import, including an in-progress Replace. In append mode, destination
-key conflicts fail unless overwrite is enabled. Overwrite uses record-level
-`bulkPut`; it is not a field-by-field merge.
+Import runs in one Dexie read/write transaction with sync outbox capture
+suppressed (`HookBridge.markSyncTransaction`). It validates every imported row
+against its table schema, excludes sync-internal tables and device-local KV
+credentials, and preserves existing local-only KV entries across Replace mode.
+It requires every declared table to finish with the declared row count and a
+terminal marker; it rejects truncated streams, unsupported line types, and
+records after the terminal marker. A transaction failure rolls back its table
+changes. Duplicate source primary keys fail across batches in every mode. The
+importer uses the actual table key path, including compound keys, and tracks
+source identities for the current table. Missing or invalid primary keys also
+fail; transaction rollback preserves destination rows. Restore checks the
+original file bytes against recognized content hashes before accepting the blob.
+A mismatch rolls back the whole local import, including an in-progress Replace.
+Supported older Dexie archives run the same per-table row and blob-identity
+validation before clearing destination tables in Replace mode. In append mode,
+destination key conflicts fail unless overwrite is enabled. Overwrite uses
+record-level `bulkPut`; it is not a field-by-field merge.
 
 This codec is not an unrelated-schema migration format and does not encrypt
 its contents. Workspace backups can contain private conversations, files,
@@ -73,6 +85,8 @@ those files use this stream format or these stream-import guarantees.
 
 Cloud uses a separate binary format (`.or3cloud`), not base64 JSONL. `shared/storage/workspace-archive.ts` owns version 1: `OR3CLOUD1\n`, a metadata frame, bounded JSON row frames, original-file frames, and a terminal checksum/count frame. Each frame has one bounded JSON header ending in a newline followed by exactly its declared number of body bytes. The archive digest covers every pre-terminal header/body after the magic. Original file hashes independently verify each binary body. Missing originals, duplicate identities, dangling attachment references, trailing bytes, private device KV, and checksum/size mismatches are rejected.
 
-`GET /api/workspaces/backup?workspaceId=…` uses an authorized consistent paged snapshot. It spools metadata to a private temporary server file, streams originals with backpressure, and removes the spool afterward. No archive-sized buffer or base64 file body is created. A storage failure truncates the stream; the client checks frame boundaries, counts, and the terminal frame before closing the destination successfully. Original-file content cannot imitate that terminal frame. An incomplete file must be discarded.
+The host passes an `AbortSignal` to `readBackupFile`. Forward it to the storage request. The host cancels on disconnect, after 120 seconds waiting for headers or after 120 seconds waiting for a nonempty read. Each chunk resets the read deadline. The timer pauses while the archive consumer applies backpressure.
 
-The browser validates the entire immutable backup File before creating a fresh workspace, hashing 1 MiB slices and yielding during validation to keep the UI responsive. It reuses slices for direct upload and re-reads bounded row bodies for authorized sync writes. It does not restore transport state or replace an existing Cloud workspace. See [backup and restore](/documentation/database/backup).
+`GET /api/workspaces/backup?workspaceId=…` uses an authorized consistent paged snapshot. If any snapshot page reports unavailable records, export fails closed (`409` / `UNAVAILABLE_RECORDS`) instead of omitting them. It spools metadata to a private temporary server file, streams originals with backpressure, and removes the spool afterward (including if the response stream is destroyed before the first read). No archive-sized buffer or base64 file body is created. A storage failure truncates the stream; the client checks frame boundaries, counts, and the terminal frame before closing the destination successfully. Original-file content cannot imitate that terminal frame. An incomplete file must be discarded.
+
+The browser validates the entire immutable backup File—including sync wire-envelope size limits—before creating a fresh workspace, binding all restore requests to the restoring account, hashing 1 MiB slices, and yielding during validation to keep the UI responsive. It reuses slices for direct upload and re-reads bounded row bodies for authorized sync writes. It does not restore transport state or replace an existing Cloud workspace. See [backup and restore](/documentation/database/backup).

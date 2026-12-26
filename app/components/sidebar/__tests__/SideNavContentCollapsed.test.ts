@@ -1,6 +1,8 @@
+import { renderToString } from 'vue/server-renderer';
+import { hydrateInNextTask } from '~/utils/hydrate-in-next-task';
 import { mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ref, type Component } from 'vue';
+import { createSSRApp, h, ref, type Component } from 'vue';
 import SideNavContentCollapsed from '../SideNavContentCollapsed.vue';
 import {
     DEFAULT_WORKSPACE_PROFILE_INVENTORY,
@@ -38,10 +40,13 @@ const mockListSidebarPages = ref(defaultMockPages.map((page) => ({ ...page })));
 const mockActivePageId = ref('sidebar-home');
 const mockSetActivePage = vi.fn().mockResolvedValue(true);
 const mockToastAdd = vi.fn();
+const mockPrefetch = vi.fn();
+const mockHydrated = vi.fn();
 
 vi.mock('~/composables/sidebar/useSidebarPages', () => ({
     useSidebarPages: () => ({
         listSidebarPages: mockListSidebarPages,
+        prefetchSidebarPage: mockPrefetch,
     }),
 }));
 
@@ -56,6 +61,7 @@ vi.mock('#imports', async (importOriginal) => {
     const actual = await importOriginal<typeof import('#imports')>();
     return {
         ...actual,
+        tryUseNuxtApp: () => ({ isHydrating: true, deferHydration: () => mockHydrated }),
         useRuntimeConfig: () => ({
             public: {
                 features: {},
@@ -110,6 +116,57 @@ describe('SideNavContentCollapsed', () => {
         );
     });
 
+    it('skips client-only rail items until the viewport expands', async () => {
+        const media = Object.assign(new EventTarget(), { matches: true });
+        const match = vi.fn(() => media);
+        vi.stubGlobal('matchMedia', match);
+        const wrapper = mountRail();
+        try {
+            expect(match).toHaveBeenCalledWith('(max-width: 767.98px)');
+            expect(wrapper.findAll('#nav-pages-section, #bottom-nav')).toHaveLength(0);
+            media.matches = false;
+            media.dispatchEvent(new Event('change'));
+            await wrapper.vm.$nextTick();
+            expect(wrapper.findAll('#nav-pages-section, #bottom-nav')).toHaveLength(2);
+        } finally {
+            wrapper.unmount();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('hydrates the collapsed rail in place without markup warnings', async () => {
+        const createApp = () => {
+            const app = createSSRApp({ setup() {
+                const rail = hydrateInNextTask(SideNavContentCollapsed);
+                return () => h(rail);
+            } });
+            app.component('ClientOnly', () => h('span'));
+            app.component('UButton', { template: '<button />' });
+            for (const name of ['UPopover', 'UTooltip', 'UIcon']) {
+                app.component(name, { template: '<div><slot /></div>' });
+            }
+            return app;
+        };
+        const host = document.createElement('div');
+        host.innerHTML = await renderToString(createApp());
+        const button = host.querySelector('#btn-create');
+        expect(button).toBeTruthy();
+        const app = createApp();
+        const warn = vi.spyOn(console, 'warn');
+        const error = vi.spyOn(console, 'error');
+        try {
+            app.mount(host);
+            await vi.waitFor(() => expect(mockHydrated).toHaveBeenCalledOnce());
+            expect(host.querySelector('#btn-create')).toBe(button);
+            expect(warn).not.toHaveBeenCalled();
+            expect(error).not.toHaveBeenCalled();
+        } finally {
+            app.unmount();
+            warn.mockRestore();
+            error.mockRestore();
+        }
+    });
+
     it('renders built-in controls', async () => {
         const wrapper = mountRail({
             UIcon: { template: '<span><slot /></span>' },
@@ -133,6 +190,18 @@ describe('SideNavContentCollapsed', () => {
         // Dashboard now sits with Home at the top of the rail.
         await wrapper.find('#btn-dashboard').trigger('click');
         expect(wrapper.emitted('toggle-dashboard')).toHaveLength(1);
+    });
+
+    it('warms a page on hover, focus and press without selecting it', async () => {
+        const wrapper = mountRail();
+        const button = wrapper.get('#btn-page-test-page-1');
+        for (const event of ['pointerenter', 'focus', 'pointerdown']) {
+            await button.trigger(event);
+            expect(mockPrefetch).toHaveBeenCalledWith('test-page-1');
+            mockPrefetch.mockClear();
+        }
+        expect(mockSetActivePage).not.toHaveBeenCalled();
+        wrapper.unmount();
     });
 
     it('handles page selection with canActivate success', async () => {

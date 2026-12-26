@@ -3,22 +3,6 @@ import { normalizeError, presentError, type ErrorSource, type CredentialSource, 
 // Centralized error handling for OpenRouter SDK
 // Maps SDK errors to user-friendly normalized errors
 
-import {
-    BadRequestResponseError,
-    UnauthorizedResponseError,
-    PaymentRequiredResponseError,
-    ForbiddenResponseError,
-    NotFoundResponseError,
-    TooManyRequestsResponseError,
-    RequestTimeoutResponseError,
-    InternalServerResponseError,
-    BadGatewayResponseError,
-    ServiceUnavailableResponseError,
-    EdgeNetworkTimeoutResponseError,
-    ProviderOverloadedResponseError,
-    UnprocessableEntityResponseError,
-} from '@openrouter/sdk/models/errors';
-
 export type { ErrorCode } from '../errors';
 import type { ErrorCode } from '../errors';
 
@@ -160,13 +144,26 @@ export function normalizeProviderResponseError(text: string, status: number, con
     return normalizeError({ data, status, providerCode: status }, { ...context, source: 'provider', ...(quota ? { code: 'ERR_CREDITS' as const } : {}) });
 }
 
+function sdkErrorName(error: unknown): string | undefined {
+    if (!error || typeof error !== 'object') return undefined;
+    const name = (error as { name?: unknown }).name;
+    return typeof name === 'string' ? name : undefined;
+}
+
+function sdkErrorNestedMessage(error: unknown): string | undefined {
+    if (!error || typeof error !== 'object') return undefined;
+    const nested = (error as { error?: { message?: unknown } }).error;
+    return typeof nested?.message === 'string' ? nested.message : undefined;
+}
+
 /**
- * Map SDK error classes to normalized error objects.
- * This enables consistent error handling across all SDK calls.
+ * Map SDK error classes to normalized error objects by class name so
+ * client bundles do not pull `@openrouter/sdk` error schemas at startup.
  */
 function classifySDKError(error: unknown): NormalizedError {
-    // SDK typed errors
-    if (error instanceof UnauthorizedResponseError) {
+    const errorName = sdkErrorName(error);
+
+    if (errorName === 'UnauthorizedResponseError') {
         return {
             code: 'ERR_AUTH',
             message: 'Invalid or expired API key. Please re-authenticate.',
@@ -176,7 +173,7 @@ function classifySDKError(error: unknown): NormalizedError {
         };
     }
 
-    if (error instanceof PaymentRequiredResponseError) {
+    if (errorName === 'PaymentRequiredResponseError') {
         return {
             code: 'ERR_CREDITS',
             message:
@@ -187,7 +184,7 @@ function classifySDKError(error: unknown): NormalizedError {
         };
     }
 
-    if (error instanceof ForbiddenResponseError) {
+    if (errorName === 'ForbiddenResponseError') {
         return {
             code: 'ERR_FORBIDDEN',
             message:
@@ -198,7 +195,7 @@ function classifySDKError(error: unknown): NormalizedError {
         };
     }
 
-    if (error instanceof TooManyRequestsResponseError) {
+    if (errorName === 'TooManyRequestsResponseError') {
         return {
             code: 'ERR_RATE_LIMIT',
             message: 'Rate limit exceeded. Please try again in a moment.',
@@ -208,18 +205,17 @@ function classifySDKError(error: unknown): NormalizedError {
         };
     }
 
-    if (error instanceof BadRequestResponseError) {
-        const errData = error.error;
+    if (errorName === 'BadRequestResponseError') {
         return {
             code: 'ERR_BAD_REQUEST',
-            message: errData.message || 'Invalid request parameters.',
+            message: sdkErrorNestedMessage(error) || 'Invalid request parameters.',
             status: 400,
             retryable: false,
             raw: error,
         };
     }
 
-    if (error instanceof NotFoundResponseError) {
+    if (errorName === 'NotFoundResponseError') {
         return {
             code: 'ERR_NOT_FOUND',
             message: 'Requested resource not found.',
@@ -230,19 +226,19 @@ function classifySDKError(error: unknown): NormalizedError {
     }
 
     if (
-        error instanceof RequestTimeoutResponseError ||
-        error instanceof EdgeNetworkTimeoutResponseError
+        errorName === 'RequestTimeoutResponseError' ||
+        errorName === 'EdgeNetworkTimeoutResponseError'
     ) {
         return {
             code: 'ERR_TIMEOUT',
             message: 'Request timed out. Please try again.',
-            status: error instanceof RequestTimeoutResponseError ? 408 : 524,
+            status: errorName === 'RequestTimeoutResponseError' ? 408 : 524,
             retryable: true,
             raw: error,
         };
     }
 
-    if (error instanceof InternalServerResponseError) {
+    if (errorName === 'InternalServerResponseError') {
         return {
             code: 'ERR_SERVER',
             message: 'OpenRouter service error. Please try again later.',
@@ -253,19 +249,19 @@ function classifySDKError(error: unknown): NormalizedError {
     }
 
     if (
-        error instanceof BadGatewayResponseError ||
-        error instanceof ServiceUnavailableResponseError
+        errorName === 'BadGatewayResponseError' ||
+        errorName === 'ServiceUnavailableResponseError'
     ) {
         return {
             code: 'ERR_PROVIDER',
             message: 'AI provider temporarily unavailable. Please try again.',
-            status: error instanceof BadGatewayResponseError ? 502 : 503,
+            status: errorName === 'BadGatewayResponseError' ? 502 : 503,
             retryable: true,
             raw: error,
         };
     }
 
-    if (error instanceof ProviderOverloadedResponseError) {
+    if (errorName === 'ProviderOverloadedResponseError') {
         return {
             code: 'ERR_OVERLOADED',
             message: 'AI provider is overloaded. Please try again in a moment.',
@@ -275,11 +271,10 @@ function classifySDKError(error: unknown): NormalizedError {
         };
     }
 
-    if (error instanceof UnprocessableEntityResponseError) {
-        const errData = error.error;
+    if (errorName === 'UnprocessableEntityResponseError') {
         return {
             code: 'ERR_BAD_REQUEST',
-            message: errData.message || 'Invalid request parameters.',
+            message: sdkErrorNestedMessage(error) || 'Invalid request parameters.',
             status: 422,
             retryable: false,
             raw: error,

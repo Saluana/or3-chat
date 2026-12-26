@@ -36,9 +36,11 @@ describe('storage transfer plugin', () => {
             public: { ...testRuntimeConfig.value.public, ssrAuthEnabled: true, storage: { enabled: true, provider: 'gateway' } },
         }));
         const plugin = (await import('../storage-transfer.client')).default as unknown as
-            (app: { vueApp: { onUnmount(fn: () => void): void } }) => Promise<void>;
+            (app: { vueApp: { onUnmount(fn: () => void): void }; runWithContext<T>(fn: () => T): T }) => Promise<void>;
         let dispose: (() => void) | undefined;
-        await plugin({ vueApp: { onUnmount: fn => { dispose = fn; } } });
+        await plugin({ vueApp: { onUnmount: fn => { dispose = fn; } }, runWithContext: fn => fn() });
+        // Transfers start without holding up mount.
+        await vi.waitFor(() => expect(queue.uploadToggles.length).toBeGreaterThan(0));
         try {
             // Billing deployments learn the workspace and Cloud access together.
             session.value = { session: { authenticated: true, user: { id: 'account-a' }, workspace: { id: 'ws-1' } } };

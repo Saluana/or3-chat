@@ -2,7 +2,6 @@
     <AdminConfigEditor
         title="UI & Branding"
         description="Shape how OR3 looks and feels to your users."
-        icon="i-heroicons-paint-brush"
         :groups="['UI & Branding']"
     />
 </template>

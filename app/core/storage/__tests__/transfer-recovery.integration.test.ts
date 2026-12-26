@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import 'fake-indexeddb/auto';
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,14 +9,16 @@ import type { FileTransfer } from '~~/shared/storage/types';
 import { DEFAULT_FILE_POLICY } from '~~/shared/storage/file-policy';
 import { createOrRefFile, softDeleteFile } from '~/db/files';
 import * as queues from '../transfer-queue';
+import { createGatewayStorageProvider } from '../providers/gateway-storage-provider';
 import type { ObjectStorageProvider, PresignedUrlResult } from '../types';
 import { deferred, installFaultClock } from './fixtures/transfer-faults';
 
-const policy = vi.hoisted(() => ({ cloud: false, configured: false, cacheBytes: 10 * 1024 * 1024 }));
+const policy = vi.hoisted(() => ({ cloud: false, configured: false, totalBytes: 250 * 1024 * 1024, cacheBytes: 10 * 1024 * 1024 }));
 vi.mock('../file-policy', () => ({
+    isCurrentCachePolicy: () => true,
     isCloudFileStorageEnabled: () => policy.cloud,
     isCloudFileStorageConfigured: () => policy.configured || policy.cloud,
-    loadFilePolicy: async () => ({ maxCachedFileBytes: policy.cacheBytes, maxCacheBytes: 250 * 1024 * 1024,
+    loadFilePolicy: async () => ({ maxCachedFileBytes: policy.cacheBytes, maxCacheBytes: policy.totalBytes,
         retentionDays: 14, maxUploadBytes: 100 * 1024 * 1024 }),
 }));
 vi.mock('~/core/hooks/useHooks', () => ({ useHooks: () => ({
@@ -69,6 +72,7 @@ function job(overrides: Partial<FileTransfer> = {}): FileTransfer {
 beforeEach(() => {
     vi.stubGlobal('Blob', NodeBlob);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('hello', { headers: { 'content-type': 'text/plain' } })));
+    policy.totalBytes = DEFAULT_FILE_POLICY.maxCacheBytes;
     policy.cloud = false;
     policy.configured = false;
     policy.cacheBytes = DEFAULT_FILE_POLICY.maxCachedFileBytes;
@@ -82,6 +86,88 @@ afterEach(async () => {
 });
 
 describe('durable storage recovery contracts', () => {
+    it('hands verified bytes to the preview while durable readers wait for cache admission', async () => {
+        policy.cloud = true;
+        const gate = deferred<void>();
+        const db = await database();
+        await db.file_meta.put({ ...meta(), storage_id: 'original', storage_provider_id: 'recovery-provider' });
+        const executor = queue(db);
+        const body = deferred<Response>();
+        vi.stubGlobal('fetch', vi.fn(() => body.promise));
+        vi.stubGlobal('navigator', { onLine: true, locks: { request: async (_: string, run: () => unknown) => {
+            await gate.promise;
+            return run();
+        } } });
+        executor.setWorkspaceId('ws');
+        try {
+            const preview = executor.ensureDownloadedBlob(hash, undefined, { returnBeforeCache: true });
+            let done = false;
+            const durable = executor.ensureDownloadedBlob(hash).then(blob => { done = true; return blob; });
+            await until(() => vi.mocked(fetch).mock.calls.length === 1);
+            body.resolve(new Response('hello'));
+            expect(await (await preview)?.text()).toBe('hello');
+            expect(done).toBe(false);
+            expect(await db.file_blobs.get(hash)).toBeUndefined();
+            gate.resolve();
+            expect(await (await durable)?.text()).toBe('hello');
+            expect(fetch).toHaveBeenCalledOnce();
+        } finally { gate.resolve(); }
+    });
+
+    it.each(['fs', 's3', 'convex'])('replays only the exact %s commit after a lost response', async id => {
+        const db = await database();
+        const executor = queue(db, createGatewayStorageProvider({ id }), { concurrency: 0 });
+        executor.setWorkspaceId('ws', 'account');
+        const commits: string[] = [];
+        const put = vi.fn(async () => Response.json({ storageId: 'verified' }));
+        vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+            if (url === '/api/storage/presign-upload') return Response.json({
+                url: '/upload', intentId: 'intent-one', expiresAt: Date.now() + 60_000,
+                ...(id === 'convex' ? {} : { storageId: 'verified' }),
+            });
+            if (url === '/upload') return put();
+            if (url === '/api/storage/commit') {
+                commits.push(String(options.body));
+                if (commits.length === 1) throw new TypeError('response lost');
+                return Response.json({ ok: true });
+            }
+            throw new Error('unexpected request');
+        }));
+        await expect(executor.uploadDirect(meta(), new NodeBlob(['hello']) as unknown as Blob,
+            { db, workspaceId: 'ws' }, () => {})).resolves.toMatchObject({ storage_id: 'verified' });
+        expect(put).toHaveBeenCalledOnce();
+        expect(commits).toHaveLength(2);
+        expect(commits[0]).toBe(commits[1]);
+        expect(JSON.parse(commits[0]!)).toMatchObject({
+            intent_id: 'intent-one', storage_id: 'verified', workspace_id: 'ws', hash,
+        });
+        expect(await db.file_blobs.count()).toBe(0);
+    });
+
+    it.each(['unsupported', 'no-intent', 'expired', 'denied', 'backoff', 'replaced', 'switched', 'twice'] as const)(
+        'never retries an invalid commit or loops on failure (%s)', async reason => {
+            const db = await database();
+            const storage = provider();
+            storage.supports.replayUploadCommit = reason !== 'unsupported';
+            storage.getPresignedUploadUrl = vi.fn(async () => ({
+                url: '/upload', storageId: 'original', intentId: reason === 'no-intent' ? undefined : 'i',
+                expiresAt: Date.now() + (reason === 'expired' ? -1 : 60_000),
+            }));
+            const executor = queue(db, storage, { concurrency: 0 });
+            executor.setWorkspaceId('ws', 'one');
+            storage.commitUpload = vi.fn(async () => {
+                if (reason === 'replaced') await db.file_meta.put({ ...meta(), clock: 10 });
+                if (reason === 'switched') executor.setWorkspaceId('ws', 'two');
+                if (reason === 'denied') throw Object.assign(new Error('Denied'), { status: 403 });
+                if (reason === 'backoff') throw Object.assign(new Error('Busy'), { status: 503, retryAfterMs: 1000 });
+                throw new TypeError('response lost');
+            });
+            await expect(executor.uploadDirect(meta(), new NodeBlob(['hello']) as unknown as Blob,
+                { db, workspaceId: 'ws' }, () => {})).rejects.toThrow();
+            expect(storage.commitUpload).toHaveBeenCalledTimes(reason === 'twice' ? 2 : 1);
+            expect(fetch).toHaveBeenCalledOnce();
+        });
+
     it('invalidates first-bind proof before an unfenced upload commit whose response is lost', async () => {
         const db = await database(); const storage = provider();
         const executor = queue(db, storage, { concurrency: 0 }); executor.setWorkspaceId('ws');
@@ -97,15 +183,72 @@ describe('durable storage recovery contracts', () => {
         expect((await db.sync_state.get('sync_history'))?.firstBindEligible).toBe(false);
     });
 
-    it('recovers an unreadable cached blob from its authenticated, verified original', async () => {
+    it.each(['active', 'other', 'switched'] as const)('displays a 3 MB download before proof and only replaces safe rows in the active workspace (%s)', async scope => {
+        policy.cloud = true;
+        policy.totalBytes = 10 * 1024 * 1024;
+        vi.stubGlobal('navigator', { onLine: true, locks: { request: (_name: string, run: () => unknown) => run() } });
+        const db = await database('or3-db-pressure-' + crypto.randomUUID());
+        const seed = scope === 'other' ? await database('or3-db-other-' + crypto.randomUUID()) : db;
+        const prior = new Uint8Array(8 * 1024 * 1024);
+        const incoming = new Uint8Array(3_000_000);
+        const digest = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+        const oldHash = digest(prior);
+        const nextHash = digest(incoming);
+        const storage = provider();
+        await seed.file_meta.put({ ...meta(), hash: oldHash, storage_id: 'old', storage_provider_id: storage.id, size_bytes: prior.length });
+        await seed.file_blobs.put({ hash: oldHash, blob: new NodeBlob([prior]) as unknown as Blob, cache_accessed_at: Date.now(),
+            cache_workspace_id: scope === 'other' ? 'other' : 'ws', cache_provider_id: storage.id,
+            cache_storage_id: 'old', cache_bytes: prior.length });
+        await db.file_meta.put({ ...meta(), hash: nextHash, storage_id: 'new', storage_provider_id: storage.id, size_bytes: incoming.length });
+        const proof = deferred<void>();
+        const proofReturned = deferred<void>();
+        storage.getPresignedDownloadUrl = vi.fn(async ({ storageId, verifyContent }) => {
+            if (verifyContent) {
+                await proof.promise;
+                proofReturned.resolve();
+            }
+            return {
+                url: 'https://storage.example/' + storageId, expiresAt: Date.now() + 60000, storageId,
+                ...(verifyContent && storageId === 'old' && { verifiedContent: { hash: oldHash, sizeBytes: prior.length } }),
+            };
+        });
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(incoming)));
+        const opens = vi.spyOn(indexedDB, 'open');
+        try {
+            const executor = queue(db, storage);
+            executor.setWorkspaceId('ws', 'account');
+            expect((await executor.ensureDownloadedBlob(nextHash))?.size).toBe(incoming.length);
+            if (scope !== 'other') {
+                await until(() => vi.mocked(storage.getPresignedDownloadUrl).mock.calls.length === 2);
+                // The viewer can borrow verified bytes without blocking on another
+                // file's proof. Neither persistent row may be changed yet.
+                expect((await executor.ensureDownloadedBlob(nextHash))?.size).toBe(incoming.length);
+                expect(await db.file_blobs.get(nextHash)).toBeUndefined();
+                expect(await db.file_blobs.get(oldHash)).toBeDefined();
+                if (scope === 'switched') executor.setWorkspaceId('ws', 'second-account');
+                proof.resolve();
+                await proofReturned.promise;
+                if (scope === 'active') await until(async () => Boolean(await db.file_blobs.get(nextHash)));
+            }
+            expect(fetch).toHaveBeenCalledOnce();
+            expect(opens.mock.calls.filter(([name]) => name === db.name)).toHaveLength(1);
+            expect(storage.getPresignedDownloadUrl).toHaveBeenCalledTimes(scope === 'other' ? 1 : 2);
+            expect(Boolean(await seed.file_blobs.get(oldHash))).toBe(scope !== 'active');
+            expect(Boolean(await db.file_blobs.get(nextHash))).toBe(scope === 'active');
+        } finally { proof.resolve(); opens.mockRestore(); }
+    });
+
+    it.each(['repair', 'draft', 'changed', 'readable'] as const)('shares verified recovery and only repairs unchanged unreadable copies (%s)', async reason => {
+        policy.configured = true;
+        vi.stubGlobal('navigator', { onLine: true, locks: { request: (_name: string, run: () => unknown) => run() } });
         const db = await database();
-        await db.file_meta.put({ ...meta(), storage_id: 'original' });
-        const cachedAt = Date.now();
+        await db.file_meta.put({ ...meta(), storage_id: 'original', storage_provider_id: 'recovery-provider' });
+        const cachedAt = Date.now() - 10000;
         await db.file_blobs.put({ hash, blob: new NodeBlob(['hello']) as unknown as Blob,
-            cache_accessed_at: cachedAt, cache_workspace_id: 'ws', cache_provider_id: 'fs',
+            cache_accessed_at: cachedAt, cache_workspace_id: 'ws', cache_provider_id: 'recovery-provider',
             cache_storage_id: 'original', cache_bytes: 5 });
         const failRead = (row: FileBlobRow | undefined) => {
-            if (row) {
+            if (row?.cache_accessed_at === cachedAt) {
                 const slice = row.blob.slice.bind(row.blob);
                 row.blob.slice = (...args) => {
                     const part = slice(...args);
@@ -121,8 +264,18 @@ describe('durable storage recovery contracts', () => {
         const storage = provider();
         const executor = queue(db, storage);
         executor.setWorkspaceId('ws', 'account');
-        vi.stubGlobal('fetch', vi.fn(async () => new Response('hello')));
-        await expect((await executor.ensureDownloadedBlob(hash))?.text()).resolves.toBe('hello');
+        const writes = vi.spyOn(db.file_blobs, 'put');
+        vi.stubGlobal('fetch', vi.fn(async () => {
+            if (reason === 'draft') await db.workspace_tab_drafts.put({ id: 'draft', draft: { attachments: [{ hash }] } } as any);
+            if (reason === 'changed') await db.file_blobs.bulkPut([{ ...(await db.file_blobs.get(hash))!, cache_accessed_at: cachedAt + 1 }]);
+            if (reason === 'readable') db.file_blobs.hook('reading').unsubscribe(failRead);
+            return new Response('hello');
+        }));
+        const reads = await Promise.all(Array.from({ length: 4 }, () => executor.ensureDownloadedBlob(hash)));
+        for (const blob of reads) await expect(blob?.text()).resolves.toBe('hello');
+        expect(writes).toHaveBeenCalledTimes(reason === 'repair' ? 1 : 0);
+        if (reason === 'repair') await expect((await executor.ensureDownloadedBlob(hash))?.text()).resolves.toBe('hello');
+        expect(fetch).toHaveBeenCalledOnce();
         expect(storage.getPresignedDownloadUrl).toHaveBeenCalledWith(expect.objectContaining({
             hash, workspaceId: 'ws', storageId: 'original',
         }));
@@ -208,7 +361,10 @@ describe('durable storage recovery contracts', () => {
         const transfer = await executor.enqueue(hash, 'download');
         await until(async () => (await db.file_transfers.get(transfer!.id))?.attempts === 1);
         executor.setWorkspaceId('ws', 'account-b');
-        await until(async () => (await db.file_transfers.get(transfer!.id))?.state === 'done');
+        const second = await executor.enqueue(hash, 'download');
+        expect(second?.id).not.toBe(transfer!.id);
+        await until(async () => (await db.file_transfers.get(second!.id))?.state === 'done');
+        expect(await db.file_transfers.get(transfer!.id)).toMatchObject({ account_id: 'account-a', state: 'queued' });
         expect(ranges).toEqual([null, null]);
     });
 
@@ -526,6 +682,17 @@ describe('durable storage recovery contracts', () => {
         expect(upload).toHaveBeenCalledTimes(2);
     });
 
+    it('retries within five minutes when storage asks for a much longer wait', async () => {
+        const db = await database(); await original(db);
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+        const clock = installFaultClock(Date.now());
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 429, headers: { 'Retry-After': '86400' } })));
+        const executor = queue(db, provider()); executor.setWorkspaceId('ws');
+        const transfer = await executor.enqueue(hash, 'upload');
+        await until(async () => Boolean((await db.file_transfers.get(transfer!.id))?.last_error));
+        expect((await db.file_transfers.get(transfer!.id))!.retry_at! - clock.now()).toBeLessThanOrEqual(300_000);
+    });
+
     it('fences a delayed former owner before network, metadata, progress and settlement', async () => {
         const db = await database(); await original(db);
         const presign = deferred<PresignedUrlResult>();
@@ -560,7 +727,7 @@ describe('durable storage recovery contracts', () => {
         expect(await db.file_transfers.get(transfer!.id)).toMatchObject({ state: 'running', lease_owner: 'replacement', bytes_done: 2 });
     });
 
-    it('does not commit an upload when its local file was deleted while bytes were in flight', async () => {
+    it.each(['trash', 'purge'])('preserves only retained originals when %s wins while uploading', async action => {
         const db = setActiveWorkspaceDb(`delete-during-upload-${crypto.randomUUID()}`);
         databases.push(db); await db.open(); await original(db);
         const bytes = deferred<Response>(); vi.stubGlobal('fetch', vi.fn(() => bytes.promise));
@@ -568,14 +735,23 @@ describe('durable storage recovery contracts', () => {
         const transfer = await executor.enqueue(hash, 'upload');
         await until(() => vi.mocked(fetch).mock.calls.length === 1);
 
-        await softDeleteFile(hash);
+        if (action === 'trash') await softDeleteFile(hash);
+        else await db.transaction('rw', getWriteTxTableNames(db, 'file_meta', { include: ['file_blobs'] }), async () => {
+            await db.file_meta.delete(hash);
+            await db.file_blobs.delete(hash);
+        });
         bytes.resolve(new Response('', { status: 200 }));
         await until(async () => ['done', 'failed'].includes((await db.file_transfers.get(transfer!.id))?.state ?? ''));
 
-        expect(storage.commitUpload).not.toHaveBeenCalled();
-        expect(await db.file_meta.get(hash)).toMatchObject({ deleted: true });
-        expect((await db.file_meta.get(hash))?.storage_id).toBeUndefined();
-        expect((await db.file_blobs.get(hash))?.blob.size).toBe(5);
+        if (action === 'purge') {
+            expect(storage.commitUpload).not.toHaveBeenCalled();
+            expect(await db.file_meta.get(hash)).toBeUndefined();
+            expect(await db.file_blobs.get(hash)).toBeUndefined();
+        } else {
+            expect(storage.commitUpload).toHaveBeenCalledOnce();
+            expect(await db.file_meta.get(hash)).toMatchObject({ deleted: true, storage_id: 'verified-original' });
+            expect((await db.file_blobs.get(hash))?.blob.size).toBe(5);
+        }
     });
 
     it('aborts an outstanding request when lease renewal discovers replacement ownership', async () => {
@@ -640,7 +816,11 @@ describe('durable storage recovery contracts', () => {
         await original(nextDb);
         let activeDb = previousDb;
         const storage = provider();
-        const executor = queue(previousDb, storage, { dbResolver: () => activeDb });
+        // An orphan must be attributable without relying on the active session.
+        await nextDb.pending_ops.put({ id: crypto.randomUUID(), accountId: 'account', tableName: 'file_meta', pk: hash,
+            operation: 'put', payload: meta(), attempts: 0, status: 'pending', createdAt: 1,
+            stamp: { opId: crypto.randomUUID(), deviceId: 'local', clock: 1, hlc: '1:0:local' } });
+        const executor = queue(previousDb, storage, { dbResolver: () => activeDb, requireSyncHistory: false });
         // Complete the real IndexedDB read after changing the queue's binding.
         previousDb.file_meta.hook('reading', row => {
             activeDb = nextDb;

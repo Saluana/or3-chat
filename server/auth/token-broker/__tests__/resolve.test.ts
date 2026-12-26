@@ -170,6 +170,34 @@ describe('resolveProviderToken', () => {
         expect(_getProviderTokenCacheKeysForTest()).toEqual([]);
     });
 
+    it('keeps cached, in-flight and cookieless access fenced with paused deletion intake', async () => {
+        const { registerDeletionService } = await import('../../../utils/account-deletion/registry');
+        let closed = false;
+        const release = registerDeletionService({
+            accepting: false,
+            isClosed: () => closed,
+            identityClosed: () => closed,
+            preview: () => { throw new Error('unexpected preview'); },
+            confirm: async () => { throw new Error('unexpected confirmation'); },
+        });
+        try {
+            const request = { providerId: 'convex' };
+            const event = makeEvent({ cookie: 'session=abcd' });
+            await expect(resolveProviderToken(event, request)).resolves.toBe('token-1');
+            closed = true;
+            await expect(resolveProviderToken(event, request)).rejects.toMatchObject({ statusCode: 401 });
+            closed = false;
+            getProviderTokenMock.mockImplementationOnce(async () => {
+                closed = true;
+                return 'token-2';
+            });
+            await expect(resolveProviderToken(makeEvent(), request)).rejects.toMatchObject({ statusCode: 401 });
+            resolveSessionContextMock.mockResolvedValueOnce({ authenticated: false });
+            await expect(resolveProviderToken(makeEvent(), request)).resolves.toBeNull();
+            expect(getProviderTokenMock).toHaveBeenCalledTimes(2);
+        } finally { release(); }
+    });
+
     it('expires cached tokens after ttl', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));

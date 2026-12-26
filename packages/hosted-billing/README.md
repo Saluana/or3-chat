@@ -9,6 +9,11 @@ to install that dependency.
 See [Hosted billing setup](../../public/_documentation/cloud/hosted-billing.md)
 for activation, Stripe configuration, storage accounting and operational limits.
 
+A declared server action from an installed Shop plugin uses the user's Shop
+entitlement and the dispatcher's workspace authorization. Free and kept access
+therefore covers these actions after Cloud plan expiry. Cloud storage, sync
+and other hosted endpoints continue to enforce the applicable hosted access rules.
+
 ```sh
 bun install --cwd packages/hosted-billing --frozen-lockfile
 bun run test:hosted-billing
@@ -72,3 +77,9 @@ change a live price or replace release/deployment verification.
 Current-cohort allowance saves require an impact preview in the form, a reason,
 operation ID and settings revision. The server commits allowance/offer revisions
 and the audit record atomically; an audit write failure rolls back the change.
+
+## Account deletion
+
+Keep the original billing database, Stripe account, API key and trial hash key available throughout deletion. The job pins a digest of the configuration. A changed binding requires restoring the original configuration or operator reconciliation before retrying. Keep the monthly, annual and historical OR3 price IDs configured. The Stripe key needs permission to list, retrieve and expire Checkout Sessions and list, retrieve and update subscriptions.
+
+Account closure fences new checkouts and expires open OR3 sessions. It [stops renewal at period end](https://docs.stripe.com/billing/subscriptions/cancel) and verifies the subscription again. It preserves invoices and payment records and issues no automatic refunds. Unrelated products on a shared customer stay untouched. Mixed subscriptions, inconsistent ownership and unknown prices require an operator to review the customer and local billing records. Resolve those discrepancies and let the worker retry. An interrupted Checkout creation can defer verification for up to 25 hours to cover [Checkout expiry](https://docs.stripe.com/api/checkout/sessions/create). Keep webhook processing active for late events.

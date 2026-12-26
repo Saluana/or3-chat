@@ -18,7 +18,7 @@ async function inspect(cursor?: string) {
     const workspaceId = props.workspaceId;
     busy.value = true; error.value = '';
     try {
-        const result = await $fetch<{ available: true; page: StorageGenerationCandidatePage; cleanupAvailable: boolean } | { available: false; reason: string }>('/api/admin/storage/candidates', { query: { workspaceId, cursor }, retry: 0 });
+        const result = await $fetch<{ available: true; page: StorageGenerationCandidatePage; cleanupAvailable: boolean } | { available: false; reason: string }, '/api/admin/storage/candidates'>('/api/admin/storage/candidates', { query: { workspaceId, cursor }, retry: 0 });
         if (workspaceId !== props.workspaceId) return;
         if (result.available) { page.value = result.page; cleanupAvailable.value = result.cleanupAvailable; pageCursor.value = cursor; progress.value = null; }
         else { page.value = null; cleanupAvailable.value = false; error.value = result.reason; }
@@ -30,7 +30,7 @@ async function cleanup() {
     busy.value = true; cleaning.value = true; error.value = ''; reviewOpen.value = false;
     try {
         const generationIds = page.value?.items.filter(item => item.status === 'eligible' || item.status === 'claimed').map(item => item.generation.generationId) ?? [];
-        const result = await $fetch<StorageReclamationProgress>('/api/admin/storage/cleanup', { method: 'POST', headers: { 'x-or3-admin-intent': 'admin' }, body: { workspaceId, cursor: pageCursor.value, generationIds }, retry: 0 });
+        const result = await $fetch<StorageReclamationProgress, '/api/admin/storage/cleanup'>('/api/admin/storage/cleanup', { method: 'POST', headers: { 'x-or3-admin-intent': 'admin' }, body: { workspaceId, cursor: pageCursor.value, generationIds }, retry: 0 });
         if (workspaceId === props.workspaceId) progress.value = result;
     } catch {
         if (workspaceId === props.workspaceId) error.value = 'Cleanup did not finish. Some files may already have been removed; inspect and retry this page to resume safely.';
@@ -40,13 +40,13 @@ async function cleanup() {
 <template>
     <section class="space-y-3 border-t border-[var(--md-outline-variant)] pt-4" aria-labelledby="generation-preview-heading">
         <h3 id="generation-preview-heading" class="font-medium">Retained-file dry run</h3>
-        <p class="text-sm opacity-70">Only explicitly enrolled immutable generations in this workspace are inspected, with a seven-day retention cutoff. Mutable legacy objects are excluded. This inspection does not scan physical storage or authorize deletion.</p>
+        <p class="text-sm opacity-70">This preview checks only enrolled file versions in this workspace. It excludes legacy files and does not authorize deletion.</p>
         <UButton color="neutral" variant="soft" :loading="busy" @click="inspect()">Inspect managed generations</UButton>
         <UButton :to="`/admin/activity?targetId=${encodeURIComponent(workspaceId)}`" color="neutral" variant="soft">Cleanup history and interrupted actions</UButton>
         <p v-if="cleaning" role="status" class="text-sm">Cleanup batch is running. Its result will appear here; an interrupted action remains visible in history.</p>
         <p v-if="error" role="status" class="text-sm">{{ error }}</p>
         <template v-if="page">
-            <p role="status" class="text-sm">Observed {{ new Date(page.observedAt * 1000).toLocaleString() }}. This page: {{ page.items.length }} generations; {{ page.estimatedLogicalBytes === null ? 'unknown' : formatBytes(page.estimatedLogicalBytes) }} potentially eligible logical bytes. Freed disk space is unknown.</p>
+            <p role="status" class="text-sm">Retention cutoff is {{ page.retentionSeconds / 86_400 }} days. Observed {{ new Date(page.observedAt * 1000).toLocaleString() }}. This page: {{ page.items.length }} generations; {{ page.estimatedLogicalBytes === null ? 'unknown' : formatBytes(page.estimatedLogicalBytes) }} potentially eligible logical bytes. Freed disk space is unknown.</p>
             <div class="overflow-x-auto"><table class="w-full text-sm text-left"><thead><tr><th scope="col" class="p-2">Exact identity</th><th scope="col" class="p-2">Logical size</th><th scope="col" class="p-2">Advisory result</th></tr></thead><tbody>
                 <tr v-for="item in page.items" :key="item.generation.generationId" class="border-t border-[var(--md-outline-variant)]">
                     <td class="p-2 font-mono text-xs break-all">{{ item.generation.generationId }}<div>{{ item.generation.hash }}</div><div>{{ item.generation.storageId }}</div></td>
@@ -60,8 +60,8 @@ async function cleanup() {
             <AppModal v-model:open="reviewOpen" title="Review retained-file cleanup" description="Current preview page">
                 <div class="space-y-4">
                     <p class="text-sm">{{ eligibleCount }} generations on this page are eligible or already claimed for retry. The estimate for newly eligible generations is {{ page.estimatedLogicalBytes === null ? 'unknown' : formatBytes(page.estimatedLogicalBytes) }} of logical storage; actual freed disk space may differ.</p>
-                    <p class="text-sm">This preview covers only this page and excludes legacy files. Eligibility must be checked again before deletion.</p>
-                    <UAlert v-if="!cleanupAvailable" color="neutral" variant="soft" title="Cleanup unavailable" description="This storage provider pairing has not completed the safety qualification. Manual and automatic cleanup are unavailable for this pairing." />
+                    <p class="text-sm">Only the versions shown on this page are selected. The server rechecks the {{ page.retentionSeconds / 86_400 }}-day retention period and active references before claiming a version.</p>
+                    <UAlert v-if="!cleanupAvailable" color="neutral" variant="soft" title="Cleanup unavailable" description="Cleanup requires a qualified provider pairing and operator approval for this workspace." />
                     <div class="flex flex-wrap gap-2"><UButton color="neutral" variant="soft" @click="reviewOpen = false">Close</UButton><UButton :disabled="!cleanupAvailable || busy" @click="cleanup">Confirm cleanup</UButton></div>
                 </div>
             </AppModal>

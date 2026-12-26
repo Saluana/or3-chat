@@ -110,3 +110,7 @@ Use the [source wizard commands](/documentation/cloud/or3-cloud-wizard#commands)
 Changing auth or sync backends does not transfer existing identities, memberships, records, or blobs. Before any backend migration, retain verified backups, define the identity/data mapping, and prove the migration against an isolated copy. Keep the original backend available until verification is complete.
 
 For permission behavior see [accounts and access](/documentation/cloud/auth-system); for provider selection see [Choose and wire providers](/documentation/cloud/providers).
+
+## Shop storefront
+
+`OR3_SHOP_ENABLED` defaults to off on signed-in server sites. Change **Shop** in **Admin → Features** to persist the switch and apply it on subsequent requests without a restart. The switch controls storefront visibility and new acquisitions. Users can reach **My plugins** with the storefront closed. See [OR3 Shop](/documentation/plugins/shop).

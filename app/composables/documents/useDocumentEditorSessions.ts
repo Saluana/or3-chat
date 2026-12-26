@@ -214,23 +214,23 @@ export async function captureDocumentEditor(documentId: string): Promise<void> {
     await Promise.all(pending);
 }
 
+// Capture-only registrations never participate in durability checks or external writes.
+function localEditors(documentId: string, db: Or3DB) {
+    return [...(activeSessions.get(documentId) ?? [])].filter(
+        (session): session is ActiveDocumentEditorSession =>
+            isActiveDocumentEditorSession(session) && sessionOrigins.get(session) === db
+    );
+}
+
 export async function ensureDocumentEditorLocalDurability(
     documentId: string
 ): Promise<void> {
-    const sessions = activeSessions.get(documentId);
-    if (!sessions?.size) return;
-    const db = getDb();
-    await Promise.all(
-        [...sessions]
-            .filter((session): session is ActiveDocumentEditorSession => isActiveDocumentEditorSession(session) && sessionOrigins.get(session) === db)
-            .map((session) => session.ensureLocalDurability())
-    );
+    await Promise.all(localEditors(documentId, getDb()).map(session => session.ensureLocalDurability()));
 }
 
 /** Settle only the originating workspace's buffers, refusing disagreement before any save. */
 export async function settleWorkspaceDocumentEditors(documentId: string, db: Or3DB): Promise<void> {
-    const sessions = [...(activeSessions.get(documentId) ?? [])]
-        .filter((session): session is ActiveDocumentEditorSession => isActiveDocumentEditorSession(session) && sessionOrigins.get(session) === db);
+    const sessions = localEditors(documentId, db);
     const snapshots = sessions.map((session) => session.getDocumentSnapshot?.()).filter((snapshot) => snapshot !== undefined);
     const expected = snapshots[0] ? JSON.stringify(snapshots[0]) : undefined;
     if (snapshots.some((snapshot) => JSON.stringify(snapshot) !== expected)) {
@@ -284,9 +284,7 @@ export function leaseWorkspaceDocumentEditors(documentId: string, db: Or3DB,
     };
     writes.set(documentId, lease);
     try {
-        for (const session of activeSessions.get(documentId) ?? []) {
-            if (isActiveDocumentEditorSession(session) && sessionOrigins.get(session) === db) lease.join(session);
-        }
+        for (const session of localEditors(documentId, db)) lease.join(session);
     } catch (error) { release(); throw error; }
     return lease.acquire();
 }
@@ -305,9 +303,5 @@ export function getActiveDocumentEditorSession(
         sessionOrigins.get(session) === db && session.documentId === documentId && (!tabId || session.tabId === tabId)
     );
     if (mounted || tabId) return mounted;
-    const sessions = activeSessions.get(documentId);
-    if (!sessions) return undefined;
-    return [...sessions].find((session): session is ActiveDocumentEditorSession =>
-        isActiveDocumentEditorSession(session) && sessionOrigins.get(session) === db
-    );
+    return localEditors(documentId, db)[0];
 }

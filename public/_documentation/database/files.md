@@ -13,6 +13,17 @@ File storage layer that deduplicates blobs by hash, keeps metadata in Dexie, and
 
 ---
 
+## Display previews
+
+Dexie version 35 adds two empty, local tables to each workspace. Existing originals stay in place. Neither table participates in sync or portable backup.
+
+- `image_previews` stores resized images by content hash and target width (160, 480 or 960 pixels). A larger saved size can serve a smaller view. A smaller preview can remain visible offline when the full file is missing. Trash, deletion and replacement invalidate previews. The app checks file identity, media type, version and expiry again on read.
+- `file_cache_access` records recent use of replaceable Cloud originals at most once per day. Reading an image leaves its Blob row and original retention deadline intact.
+
+Each workspace can store up to 256 previews, with a maximum of 1 MiB per entry and 16 MiB in total. The effective limits also respect the maximum cached file size, one eighth of the configured cache budget and the retention period. Cloud previews require verified settings before writing. A new local file can reclaim space from these previews. See [Cloud storage](/documentation/cloud/storage-layer) for original-file limits and protection rules.
+
+Use `imagePreview` only for display. Downloads, exports, copies and model input use original bytes. Unsupported and animated images can still require an original to render.
+
 ## Data structures
 
 | Field            | Description                                                     |

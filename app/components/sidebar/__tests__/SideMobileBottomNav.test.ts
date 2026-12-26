@@ -19,8 +19,8 @@ const defaultMockPages: Array<{
     component: ReturnType<typeof vi.fn>;
 }> = [
     {
-        id: 'test-page-1',
-        label: 'Test Page 1',
+        id: 'sidebar-files',
+        label: 'Files',
         icon: 'pixelarticons:test',
         order: 100,
         component: vi.fn(),
@@ -128,10 +128,10 @@ function useMobileProjectionProfile() {
                 id: 'mobile-projection',
                 label: 'Mobile projection',
                 navigation: {
-                    order: ['sidebar-home', 'test-page-1', 'test-page-2'],
+                    order: ['sidebar-home', 'sidebar-files', 'test-page-2'],
                 },
                 mobile: {
-                    bottomNavigation: ['sidebar-home', 'test-page-1'],
+                    bottomNavigation: ['sidebar-home', 'sidebar-files'],
                     defaultPageId: 'sidebar-home',
                 },
             },
@@ -139,7 +139,7 @@ function useMobileProjectionProfile() {
                 ...DEFAULT_WORKSPACE_PROFILE_INVENTORY,
                 navigation: [
                     { id: 'sidebar-home' },
-                    { id: 'test-page-1' },
+                    { id: 'sidebar-files' },
                     { id: 'test-page-2' },
                 ],
             },
@@ -243,7 +243,7 @@ describe('SideMobileBottomNav', () => {
     });
 
     it('navigates home and activates the home page', async () => {
-        mockActivePageId.value = 'test-page-1';
+        mockActivePageId.value = 'sidebar-files';
         const wrapper = mountComponent();
 
         await wrapper.find('#mobile-nav-home').trigger('click');
@@ -257,13 +257,13 @@ describe('SideMobileBottomNav', () => {
 
         const wrapper = mountComponent();
         expect(
-            wrapper.find('#mobile-bottom-nav > #mobile-nav-page-test-page-1')
+            wrapper.find('#mobile-bottom-nav > #mobile-nav-page-sidebar-files')
                 .exists()
         ).toBe(false);
 
         await openMoreSheet(wrapper);
 
-        expect(wrapper.find('#mobile-nav-page-test-page-1').exists()).toBe(
+        expect(wrapper.find('#mobile-nav-page-sidebar-files').exists()).toBe(
             true
         );
         expect(wrapper.find('#mobile-nav-page-test-page-2').exists()).toBe(
@@ -271,7 +271,7 @@ describe('SideMobileBottomNav', () => {
         );
         expect(
             wrapper
-                .find('.mobile-nav-more-panel #mobile-nav-page-test-page-1')
+                .find('.mobile-nav-more-panel #mobile-nav-page-sidebar-files')
                 .exists()
         ).toBe(true);
     });
@@ -281,8 +281,8 @@ describe('SideMobileBottomNav', () => {
         const wrapper = mountComponent();
 
         await openMoreSheet(wrapper);
-        await wrapper.find('#mobile-nav-page-test-page-1').trigger('click');
-        expect(mockSetActivePage).toHaveBeenCalledWith('test-page-1');
+        await wrapper.find('#mobile-nav-page-sidebar-files').trigger('click');
+        expect(mockSetActivePage).toHaveBeenCalledWith('sidebar-files');
     });
 
     it('shows a toast when page activation is vetoed', async () => {
@@ -291,26 +291,26 @@ describe('SideMobileBottomNav', () => {
         const wrapper = mountComponent();
 
         await openMoreSheet(wrapper);
-        await wrapper.find('#mobile-nav-page-test-page-1').trigger('click');
+        await wrapper.find('#mobile-nav-page-sidebar-files').trigger('click');
 
         expect(mockToastAdd).toHaveBeenCalledWith({
             title: 'Cannot switch page',
-            description: 'Unable to activate "Test Page 1"',
+            description: 'Unable to activate "Files"',
             color: 'neutral',
         });
     });
 
-    it('puts Dashboard in the tab bar and keeps the drawer open on tap', async () => {
+    it('opens Plugins from the bar and limits More to Files and Dashboard', async () => {
+        useMobileProjectionProfile();
+        const id = 'sidebar-plugin-library';
+        mockListSidebarPages.value.push({ ...defaultMockPages[0]!, id, label: 'Plugins' });
         const wrapper = mountComponent();
-
-        const dashboard = wrapper.find('#mobile-nav-dashboard');
-        expect(dashboard.exists()).toBe(true);
-        expect(
-            wrapper.find('.mobile-nav-more-panel #mobile-nav-dashboard').exists()
-        ).toBe(false);
-
-        await dashboard.trigger('click');
-
+        expect(wrapper.find('#mobile-nav-dashboard').exists()).toBe(false);
+        await wrapper.get('#mobile-nav-plugins').trigger('click');
+        expect(mockSetActivePage).toHaveBeenCalledWith(id);
+        await openMoreSheet(wrapper);
+        expect(wrapper.findAll('.more-tile').map(tile => tile.text())).toEqual(['Files', 'Dashboard']);
+        await wrapper.get('#mobile-nav-dashboard').trigger('click');
         expect(wrapper.emitted('toggle-dashboard')).toBeTruthy();
         expect(mockCloseSidebarIfMobile).not.toHaveBeenCalled();
     });
@@ -367,7 +367,7 @@ describe('SideMobileBottomNav', () => {
 
         expect(wrapper.find('#mobile-nav-more-sheet').exists()).toBe(true);
         expect(wrapper.find('.more-sheet-panel').exists()).toBe(true);
-        expect(wrapper.find('.more-tile-desc').exists()).toBe(true);
+        expect(wrapper.find('.more-tile-label').exists()).toBe(true);
         expect(wrapper.find('.more-section-label').text()).toContain(
             'Workspace'
         );
@@ -380,15 +380,15 @@ describe('SideMobileBottomNav', () => {
                     schemaVersion: 1,
                     id: 'no-home',
                     label: 'No home',
-                    navigation: { order: ['test-page-1'] },
+                    navigation: { order: ['sidebar-files'] },
                     mobile: {
-                        bottomNavigation: ['test-page-1'],
-                        defaultPageId: 'test-page-1',
+                        bottomNavigation: ['sidebar-files'],
+                        defaultPageId: 'sidebar-files',
                     },
                 },
                 {
                     ...DEFAULT_WORKSPACE_PROFILE_INVENTORY,
-                    navigation: [{ id: 'test-page-1' }],
+                    navigation: [{ id: 'sidebar-files' }],
                 },
                 { maxDesktopPanes: 3, mobilePolicy: 'single-pane' }
             )
@@ -398,7 +398,7 @@ describe('SideMobileBottomNav', () => {
         expect(wrapper.find('#mobile-nav-home').exists()).toBe(false);
 
         await openMoreSheet(wrapper);
-        expect(wrapper.find('#mobile-nav-page-test-page-1').exists()).toBe(
+        expect(wrapper.find('#mobile-nav-page-sidebar-files').exists()).toBe(
             true
         );
     });
@@ -413,7 +413,7 @@ describe('SideMobileBottomNav', () => {
             {
                 schemaVersion: 1, id: 'restricted-menu', label: 'Restricted menu',
                 navigation: { hidden: [hiddenId, libraryId] },
-                mobile: { bottomNavigation: ['test-page-1'] },
+                mobile: { bottomNavigation: ['sidebar-files'] },
             },
             { ...DEFAULT_WORKSPACE_PROFILE_INVENTORY, navigation: mockListSidebarPages.value },
             { maxDesktopPanes: 3, mobilePolicy: 'single-pane' },
@@ -427,7 +427,8 @@ describe('SideMobileBottomNav', () => {
             await openMoreSheet(wrapper);
             expect(wrapper.find('#mobile-nav-page-' + hiddenId).exists()).toBe(false);
             expect(wrapper.find('#mobile-nav-page-' + libraryId).exists()).toBe(false);
-            expect(wrapper.get('#mobile-nav-page-' + visible.id).text()).toContain('Visible tool');
+            expect(wrapper.find('#mobile-nav-page-' + visible.id).exists()).toBe(false);
+            expect(wrapper.find('#mobile-nav-plugins').exists()).toBe(false);
         } finally {
             wrapper.unmount();
             rail.unpin(hiddenId);

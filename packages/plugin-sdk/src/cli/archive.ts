@@ -80,6 +80,7 @@ export interface PackageZipReadResult {
     /** Digest of the extracted tree, identical to `verifyPackageTree(root).digest`. */
     readonly digest: VerifiedPackageTree['digest'];
     readonly entries: number;
+    readonly files: readonly { readonly path: string; readonly bytes: number }[];
     /** The extracted root when `extractDirectory` was supplied, otherwise null. */
     readonly extractedRoot: string | null;
 }
@@ -435,6 +436,10 @@ function parseCentralDirectory(
             throw new PackageTreeValidationError('length-invalid', 'Package archive contains an entry with no name');
         }
         const isDirectory = rawName.endsWith('/');
+        const unixType = view.getUint16(offset + 40, true) & 0xf000;
+        if (unixType === 0xa000) {
+            throw new PackageTreeValidationError('symlink', 'ZIP symlinks are forbidden', rawName);
+        }
         const path = isDirectory ? rawName.slice(0, -1) : rawName;
         entries.push({
             path,
@@ -578,11 +583,10 @@ function readEntryData(
     if (dataEnd > view.byteLength) {
         throw new PackageTreeValidationError('length-invalid', `Package entry data is truncated: ${entry.path}`, entry.path);
     }
-    if (entry.isDirectory) {
-        if (entry.uncompressedSize !== 0 || entry.compressedSize !== 0) {
-            throw new PackageTreeValidationError('length-invalid', `Package directory entry carries data: ${entry.path}`, entry.path);
-        }
-        return new Uint8Array(0);
+    // Some ZIP writers deflate an empty directory. Verify its bytes and CRC
+    // using the same bounded decoder as files.
+    if (entry.isDirectory && entry.uncompressedSize !== 0) {
+        throw new PackageTreeValidationError('length-invalid', `Package directory entry carries data: ${entry.path}`, entry.path);
     }
     // Bound before allocating: reject a declared size that already exceeds a limit,
     // so a decompression bomb cannot be inflated into memory first.
@@ -599,7 +603,7 @@ function readEntryData(
     } else if (entry.method === 8) {
         // Cap the inflater's own output so a lying size declaration cannot exceed
         // the file limit or the remaining package budget.
-        const maxOutputLength = Math.min(limits.maximumFileBytes, remainingPackageBytes);
+        const maxOutputLength = Math.max(1, entry.uncompressedSize);
         try {
             data = inflateRawSync(compressed, { maxOutputLength });
         } catch {
@@ -644,7 +648,8 @@ function decodeZip(bytes: Uint8Array, limits: PackageTreeLimits): PackageTreeEnt
                 entry.path
             );
         }
-        const data = readEntryData(bytes, view, entry, limits, limits.maximumPackageBytes - totalBytes);
+        const data = entry === manifestEntry ? manifestBytes
+            : readEntryData(bytes, view, entry, limits, limits.maximumPackageBytes - totalBytes);
         totalBytes += data.byteLength;
         if (totalBytes > limits.maximumPackageBytes) {
             throw new PackageTreeValidationError('package-too-large', 'Package tree exceeds the total byte limit');
@@ -776,6 +781,9 @@ export async function readPackageZip(
         return {
             digest: verification.digest,
             entries: verification.entryCount,
+            files: entries
+                .filter((entry) => entry.kind === 'file')
+                .map((entry) => ({ path: entry.path, bytes: entry.bytes?.byteLength ?? 0 })),
             extractedRoot: ownsDirectory ? null : target,
         };
     } finally {

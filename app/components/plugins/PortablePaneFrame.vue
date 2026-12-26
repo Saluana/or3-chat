@@ -6,13 +6,14 @@ import type { PaneMediaEvent, PortablePane } from "@or3/plugin-sdk/ui";
 import { getActiveWorkspaceId } from "~/db/client";
 import {
   getPortableActivation,
+  getPortableClientPause,
   getPortableClientSource,
   invokePortablePaneEvent,
   type PortableUiEventTarget,
 } from "~/composables/plugins/portable-client-runtime";
 import { createPaneMedia } from "~/composables/plugins/portable-pane-media";
 import { createPaneDom } from "~/utils/plugins/pane-dom";
-import { readToolCardTheme } from "~/utils/chat/tool-card-theme";
+import { observeRootTheme, type RootThemeSnapshot } from "~/core/theme/root-theme-observer";
 
 const props = defineProps<{
   pluginId: string;
@@ -29,7 +30,7 @@ const shell =
 let disposed = false;
 let doc: Document | undefined;
 let dom: ReturnType<typeof createPaneDom> | undefined;
-let observer: MutationObserver | undefined;
+let stopTheme: (() => void) | undefined;
 let confirmed = false;
 const pending = new WeakMap<HTMLInputElement, number>();
 const timers = new Map<
@@ -100,6 +101,7 @@ const prompts: Record<string, string> = {
 };
 async function runMedia(spec: PaneMediaEvent, trusted: boolean) {
   assertCurrent();
+  if (getPortableClientPause(props.pluginId)) return;
   const { fields, selections } = values();
   const payload = { ...spec.payload };
   for (const [key, name] of Object.entries(spec.fields ?? {}))
@@ -215,33 +217,22 @@ async function interact(event: Event) {
     return;
   }
 }
-function theme() {
-  if (!doc || !frame.value) return;
-  const outer = getComputedStyle(frame.value);
-  const snapshot = readToolCardTheme(frame.value);
+const applied = new Map<string, string>();
+function theme({ card: snapshot, ui }: RootThemeSnapshot) {
+  if (!doc || disposed) return;
   const root = doc.documentElement;
-  root.style.colorScheme = snapshot.mode;
+  const tokens: Record<string, string> = { ...snapshot.tokens, ...ui };
+  if (root.style.colorScheme !== snapshot.mode) root.style.colorScheme = snapshot.mode;
   root.classList.toggle("dark", snapshot.mode === "dark");
-  for (const [k, v] of Object.entries(snapshot.tokens))
-    root.style.setProperty(k, v);
-  for (const k of [
-    "bg",
-    "bg-muted",
-    "bg-elevated",
-    "bg-accented",
-    "text",
-    "text-muted",
-    "text-dimmed",
-    "text-highlighted",
-    "text-inverted",
-    "border",
-    "primary",
-    "error",
-    "success",
-    "warning",
-  ]) {
-    const name = "--ui-" + k;
-    root.style.setProperty(name, outer.getPropertyValue(name).trim());
+  for (const name of applied.keys()) {
+    if (name in tokens) continue;
+    root.style.removeProperty(name);
+    applied.delete(name);
+  }
+  for (const [name, value] of Object.entries(tokens)) {
+    if (applied.get(name) === value) continue;
+    root.style.setProperty(name, value);
+    applied.set(name, value);
   }
 }
 function render() {
@@ -260,17 +251,18 @@ function load() {
   dom = createPaneDom(doc, (input) => Boolean(pending.get(input)));
   for (const name of ["click", "keydown", "input"])
     doc.addEventListener(name, interact);
-  observer = new MutationObserver(theme);
-  observer.observe(document.documentElement, { attributes: true });
-  observer.observe(document.body, { attributes: true });
-  theme();
+  stopTheme = observeRootTheme(theme);
   render();
 }
 watch(() => props.node, render);
+watch(
+  () => getPortableClientPause(props.pluginId),
+  (paused) => paused && media.finish(),
+);
 onBeforeUnmount(() => {
   disposed = true;
   for (const entry of timers.values()) clearInterval(entry.timer);
-  observer?.disconnect();
+  stopTheme?.();
   media.dispose();
   for (const name of ["click", "keydown", "input"])
     doc?.removeEventListener(name, interact);

@@ -66,7 +66,7 @@ export function useWorkspaceManagerSession(
             }
         }
 
-        return latestWorkspaceId;
+        throw new Error('Workspace deleted. Reload to refresh the active workspace.');
     }
 
     async function refreshSessionForActiveWorkspaceRevision(
@@ -100,40 +100,31 @@ export function useWorkspaceManagerSession(
         staleRevision: ActiveWorkspaceRevision,
         setActiveWorkspace: (workspaceId: string) => Promise<void>
     ): Promise<ActiveWorkspaceRevision> {
-        const winner = revisionCoordinator.current();
-        if (!winner || revisionCoordinator.isCurrent(staleRevision)) {
-            return staleRevision;
-        }
+        for (;;) {
+            const winner = revisionCoordinator.current();
+            if (!winner || revisionCoordinator.isCurrent(staleRevision)) return staleRevision;
+            if (winner.phase === 'rejected' || !winner.workspaceId) {
+                await sessionContext.refresh();
+                if (!revisionCoordinator.isCurrent(winner)) continue;
+                return winner;
+            }
 
-        if (winner.phase !== 'rejected' && winner.workspaceId) {
-            await setActiveWorkspace(winner.workspaceId);
+            try {
+                await setActiveWorkspace(winner.workspaceId);
+            } catch (error) {
+                if (!revisionCoordinator.isCurrent(winner)) continue;
+                throw error;
+            }
             const confirmed = await refreshSessionUntilWorkspace(
                 winner.workspaceId,
                 () => revisionCoordinator.isCurrent(winner)
-            );
-            if (!revisionCoordinator.isCurrent(winner)) {
-                return revisionCoordinator.current() ?? winner;
-            }
-            if (!confirmed) {
-                return (
-                    revisionCoordinator.updatePhase(
-                        winner,
-                        'rejected',
-                        currentAuthorizationRevision()
-                    ) ?? winner
-                );
-            }
-            return (
-                revisionCoordinator.updatePhase(
-                    winner,
-                    'committed',
-                    currentAuthorizationRevision()
-                ) ?? winner
-            );
+            ).catch(() => false);
+            // A late repair can itself overwrite a third switch.
+            if (!revisionCoordinator.isCurrent(winner)) continue;
+            return revisionCoordinator.updatePhase(
+                winner, confirmed ? 'committed' : 'rejected', currentAuthorizationRevision()
+            ) ?? winner;
         }
-
-        await sessionContext.refresh();
-        return winner;
     }
 
     /**
@@ -174,10 +165,12 @@ export function useWorkspaceManagerSession(
             return { committed: false, revision: repaired };
         }
 
+        // A failed read after a successful write must also settle the intent.
+        // A newer selection still takes precedence and needs the usual repair.
         const matched = await refreshSessionUntilWorkspace(
             workspaceId,
             () => revisionCoordinator.isCurrent(revision)
-        );
+        ).catch(() => false);
         if (!revisionCoordinator.isCurrent(revision)) {
             const repaired = await repairSupersededWorkspaceChange(
                 revision,
@@ -191,7 +184,7 @@ export function useWorkspaceManagerSession(
                 'rejected',
                 currentAuthorizationRevision()
             );
-            throw new Error('Server did not confirm the active workspace switch');
+            throw new Error('Active workspace changed on the server. Reload to refresh your session.');
         }
 
         const committed =

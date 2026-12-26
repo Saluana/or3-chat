@@ -43,6 +43,7 @@ vi.mock('~/composables/workspace/useWorkspaceManagerSession', () => ({
 
 describe('auth session cross-tab workspace refresh', () => {
     let scope: EffectScope;
+    let renew: () => Promise<void> | undefined;
     let listeners: Array<[EventTarget, string, EventListenerOrEventListenerObject]>;
     afterEach(() => {
         scope.stop();
@@ -81,7 +82,9 @@ describe('auth session cross-tab workspace refresh', () => {
             workspace: { id: 'workspace-a' },
             authorizationRevision: 1,
         };
-        (globalThis as any).defineNuxtPlugin = (plugin: (app: unknown) => unknown) => scope.run(() => plugin({}));
+        (globalThis as any).defineNuxtPlugin = (plugin: (app: unknown) => unknown) => scope.run(() => plugin({
+            vueApp: { provide: (_: unknown, value: typeof renew) => { renew = value; }, onUnmount: vi.fn() },
+        }));
         (globalThis as any).useRuntimeConfig = () => ({
             public: { ssrAuthEnabled: true },
         });
@@ -250,6 +253,26 @@ describe('auth session cross-tab workspace refresh', () => {
         window.dispatchEvent(new Event('focus'));
         await Promise.resolve();
         expect(sessionRefreshMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('joins expired Files and media reads to one renewal and skips fresh sessions', async () => {
+        vi.useFakeTimers();
+        sessionState.value.session!.expiresAt = new Date(Date.now() + 500).toISOString();
+        const check = Promise.withResolvers<void>();
+        sessionRefreshMock.mockReturnValueOnce(check.promise);
+        await import('../11.auth-session-refresh.client');
+        expect(renew()).toBeUndefined();
+        vi.setSystemTime(Date.now() + 1_000);
+        const loading = renew();
+        expect(loading).toBeDefined();
+        expect(renew()).toBe(loading);
+        window.dispatchEvent(new Event('online'));
+        expect(sessionRefreshMock).toHaveBeenCalledTimes(1);
+        sessionState.value.session!.expiresAt = new Date(Date.now() + 60_000).toISOString();
+        check.resolve();
+        await loading;
+        expect(renew()).toBeUndefined();
+        expect(reloadNuxtAppMock).not.toHaveBeenCalled();
     });
 
     it('does not loop when the server returns an unchanged expiry', async () => {

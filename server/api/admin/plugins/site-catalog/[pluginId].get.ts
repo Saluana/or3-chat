@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
     const [release, entry, policy] = await Promise.all([
         signedRelease(pluginId, version),
         readCatalogEntry(pluginId),
-        new SitePluginPolicyStore().read(pluginId),
+        new SitePluginPolicyStore().read(pluginId, getQuery(event).update === '1'),
     ]);
     return {
         pluginId,

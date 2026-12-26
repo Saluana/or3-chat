@@ -1,3 +1,4 @@
+import { createNormalizedStreamState } from '~~/shared/chat/normalized-stream-reducer';
 import { readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import { useRuntimeConfig } from '#imports';
 import { registerAuthWorkspaceStore } from '../../../auth/store/registry';
@@ -9,9 +10,10 @@ import {
     consumeBackgroundStream,
     consumeBackgroundStreamWithTools,
     executeBackgroundJob,
+    startBackgroundStream,
 } from '../stream-handler';
 import { clearAllJobs, memoryJobProvider } from '../providers/memory';
-import { reconcileBackgroundJobHistory } from '../history';
+import { reconcileBackgroundJobHistory, reconcilePendingBackgroundHistory } from '../history';
 import { registerSyncGatewayAdapter } from '../../../sync/gateway/registry';
 import type { SyncGatewayAdapter } from '../../../sync/gateway/types';
 import type { CanonicalGenerationSnapshot, ChatGenerationAdmissionEnvelope, CanonicalHistoryActor } from '~~/shared/chat/background-history';
@@ -258,7 +260,42 @@ describe('consumeBackgroundStreamWithTools', () => {
         resetJobViewersForTests();
     });
 
-    it('searches the job catalog as a server tool and returns results to the model', async () => {
+    it.each(['chat', 'tools'])('sanitizes %s notification and webhook errors', async mode => {
+        const secret = 'connect ECONNREFUSED 10.0.3.17:8443 (internal-gateway)';
+        const registry = await import('../../notifications/registry');
+        const hooks = await import('../../webhooks/hook-emissions');
+        const { provider } = createProvider();
+        const notify = vi.fn(async () => null);
+        const webhook = vi.spyOn(hooks, 'emitBackgroundJobWebhookEvent').mockResolvedValue(undefined);
+        registry.registerNotificationEmitter(provider.name, {
+            emitBackgroundJobComplete: vi.fn(), emitBackgroundJobError: notify,
+        });
+        try {
+            if (mode === 'chat') {
+                const stream = new ReadableStream({ start(c) { c.error(new Error(secret)); } });
+                await consumeBackgroundStream({
+                    jobId: 'job-1', stream, provider, context: streamContext(), shouldNotify: () => true,
+                }).catch(() => {});
+            } else {
+                vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error(secret)));
+                await toolStream({
+                    body: { model: 'test-model', messages: [], tools: [toolDef] },
+                    provider, shouldNotify: () => true,
+                }).catch(() => {});
+            }
+            expect(notify).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+                expect.anything(), expect.anything(), expect.any(String));
+            expect(JSON.stringify(notify.mock.calls)).not.toContain(secret);
+            const failure = webhook.mock.calls.at(-1)?.[0].error;
+            expect(failure).not.toContain(secret);
+            expect(JSON.parse(String(failure))).toHaveProperty('error.code');
+        } finally {
+            registry.resetNotificationEmitters();
+            webhook.mockRestore();
+        }
+    });
+
+    it.each([false, true])('searches the job catalog with workspace restriction %s', async restricted => {
         registerServerTool({ ...modelSearchDefinition, runtime: 'server' }, () => {
             throw new Error('No host catalog service');
         }, { runtime: 'server', override: true });
@@ -272,13 +309,14 @@ describe('consumeBackgroundStreamWithTools', () => {
             apiKey: 'fixture-key',
             provider,
             toolRuntime: { search_models: 'server' },
-            context: streamContext({ apiKey: 'fixture-key' }),
+            context: streamContext({ apiKey: 'fixture-key', workspaceModels: restricted
+                ? { hidden: ['test-model'], pinned: [], defaultModel: null } : undefined }),
         });
         expect(completeJob).toHaveBeenCalledWith('job-1', 'found it');
         expect(contextCatalog.apiKey).toBe('fixture-key');
         const request = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
         const result = request.messages.find((message: { role: string }) => message.role === 'tool');
-        expect(JSON.parse(result.content[0].text)).toMatchObject({ models: [{ id: 'test-model', name: 'Test' }], truncated: false });
+        expect(JSON.parse(result.content[0].text)).toMatchObject({ models: restricted ? [] : [{ id: 'test-model', name: 'Test' }], truncated: false });
     });
 
     it('reports an unavailable server catalog without exposing provider errors', async () => {
@@ -303,6 +341,28 @@ describe('consumeBackgroundStreamWithTools', () => {
         expect(result.content[0].text).not.toContain('fixture credential');
     });
 
+    it.each([['plain', consumeBackgroundStream], ['tools', consumeBackgroundStreamWithTools]] as const)(
+        'persists and emits first reasoning and text before the %s batching timer', async (_kind, consume) => {
+            const { provider, updateJob } = createProvider();
+            let controller!: ReadableStreamDefaultController<Uint8Array>;
+            const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+            vi.stubGlobal('fetch', vi.fn(async () => new Response(stream)));
+            vi.useFakeTimers();
+            try {
+                const running = consume({ jobId: 'job-1', stream, body: { model: 'test-model', messages: [], tools: [] },
+                    apiKey: 'key', referer: 'http://localhost:3000', provider, context: streamContext() });
+                for (const field of ['reasoning', 'content'] as const) {
+                    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { [field]: 'first' } }] })}\n\n`));
+                    await vi.waitFor(() => expect(getJobLiveState('job-1')?.[field]).toBe('first'), { interval: 5, timeout: 150 });
+                    expect(updateJob).toHaveBeenCalledWith('job-1', expect.objectContaining({ [field + 'Chunk']: 'first' }));
+                }
+                controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+                controller.close();
+                await running;
+            } finally { vi.useRealTimers(); }
+        },
+    );
+
     it.each([['plain', consumeBackgroundStream], ['tools', consumeBackgroundStreamWithTools]] as const)('coalesces 500 tiny %s updates without losing terminal content', async (_kind, consume) => {
         const { provider, updateJob, completeJob } = createProvider();
         vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(makeManyTextResponse(500)));
@@ -320,6 +380,99 @@ describe('consumeBackgroundStreamWithTools', () => {
             .map((call) => (call[1] as { contentChunk?: string }).contentChunk ?? '')
             .join('');
         expect(persisted).toBe('x'.repeat(500));
+    });
+
+    it('continues from the saved chunk count and removes the echoed continuation prefix', async () => {
+        const { provider, updateJob, completeJob } = createProvider();
+        const body = { model: 'test-model', messages: [], tools: [toolDef] };
+        const initialJob = (await provider.getJob('job-1', 'user-1'))!;
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeTextResponse('>>hello world')));
+        await toolStream({ body, provider, initialJob: { ...initialJob, chunksReceived: 12, content: 'hello' },
+            context: streamContext({ body, execution: {
+                version: 1, body, workspaceId: 'ws-1', referer: 'http://localhost', apiKeyCiphertext: 'fixture',
+                contentBase: 'hello', continuation: { prefix: '>>' },
+            } }),
+        });
+        expect(updateJob).toHaveBeenCalledWith('job-1', expect.objectContaining({ chunksReceived: 13, contentChunk: ' world' }));
+        expect(completeJob).toHaveBeenCalledWith('job-1', 'hello world');
+    });
+
+    it('does not reopen a completed checkpoint for another model request', async () => {
+        const { provider, completeJob } = createProvider();
+        const body = { model: 'test-model', messages: [], tools: [toolDef] };
+        const fetch = vi.fn();
+        vi.stubGlobal('fetch', fetch);
+        await toolStream({ body, provider, context: streamContext({ body, execution: {
+            version: 1, body, workspaceId: 'ws-1', referer: 'http://localhost', apiKeyCiphertext: 'fixture',
+            contentBase: 'done', normalizedToolState: { ...createNormalizedStreamState(), iteration: 2, terminal: 'complete' },
+        } }) });
+        expect(fetch).not.toHaveBeenCalled();
+        expect(completeJob).toHaveBeenCalledWith('job-1', 'done');
+    });
+
+    it('checks cancellation at boundaries instead of every token', async () => {
+        const { provider, updateJob } = createProvider();
+        const checkJobAborted = vi.fn(async () => false);
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeManyTextResponse(500)));
+        await toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] },
+            provider: { ...provider, checkJobAborted, progressWritesCheckAbort: true } });
+        expect(checkJobAborted).toHaveBeenCalledTimes(2);
+        for (const [, update] of updateJob.mock.calls) expect(update).not.toHaveProperty('tool_calls');
+    });
+
+    it('retries the unsaved suffix after a transient checkpoint failure', async () => {
+        const { provider, updateJob, failJob } = createProvider();
+        updateJob.mockRejectedValueOnce(new Error('transient write failure'));
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeTextResponse('partial')));
+        await expect(toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider }))
+            .rejects.toThrow('transient write failure');
+        expect(updateJob.mock.calls.map(([, update]) => update.contentChunk)).toEqual(['partial', 'partial']);
+        expect(failJob).toHaveBeenCalledOnce();
+    });
+
+    it.each(['plain', 'tools'])('streams %s deltas while the first checkpoint is blocked', async kind => {
+        const { provider, updateJob, completeJob } = createProvider();
+        let release!: () => void;
+        updateJob.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+        let controller!: ReadableStreamDefaultController<Uint8Array>;
+        const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(stream)));
+        const running = kind === 'tools'
+            ? toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider })
+            : consumeBackgroundStream({ jobId: 'job-1', stream, provider, context: streamContext() });
+        const push = (content: string) => controller.enqueue(new TextEncoder().encode(
+            'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n'));
+        try {
+            push('a');
+            await vi.waitFor(() => expect(updateJob).toHaveBeenCalledOnce());
+            expect(getJobLiveState('job-1')?.content).toBe('a');
+            push('b');
+            push('c');
+            await vi.waitFor(() => expect(getJobLiveState('job-1')?.content).toBe('abc'), { timeout: 350 });
+            expect(updateJob).toHaveBeenCalledOnce();
+            expect(completeJob).not.toHaveBeenCalled();
+        } finally {
+            controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+            controller.close();
+            release?.();
+            await running;
+        }
+        expect(completeJob).toHaveBeenCalledWith('job-1', 'abc');
+    });
+
+    it('continues with an omission notice when a tool returns over 256 KiB', async () => {
+        const registry = await import('../../chat/tool-registry');
+        const execute = vi.spyOn(registry, 'executeServerTool').mockResolvedValueOnce({
+            result: 'x'.repeat(256 * 1024 + 1), timedOut: false, runtime: 'server', toolName: 'server_echo',
+        });
+        const { provider, completeJob } = createProvider();
+        const fetch = vi.fn().mockResolvedValueOnce(makeToolCallResponse()).mockResolvedValueOnce(makeTextResponse('done'));
+        vi.stubGlobal('fetch', fetch);
+        try {
+            await toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider });
+            expect(fetch.mock.calls[1]?.[1].body).toContain('tool result omitted');
+            expect(completeJob).toHaveBeenCalledWith('job-1', 'done');
+        } finally { execute.mockRestore(); }
     });
 
     it('keeps web search enabled while executing registered tools across iterations', async () => {
@@ -401,6 +554,35 @@ describe('consumeBackgroundStreamWithTools', () => {
             expect(failed?.transcript?.status).toBe('error');
         }
     );
+
+    it('runs an admitted durable handler without handing its client tool to a browser', async () => {
+        const { provider, updateJob, updateJobExecution, completeJob } = createProvider();
+        const body = { model: 'test-model', messages: [], tools: [clientToolDef] };
+        const execution: BackgroundJobExecution = {
+            version: 1, body, workspaceId: 'ws-1', referer: 'http://localhost:3000', apiKeyCiphertext: 'ciphertext',
+            history: { workspaceId: 'ws-1' } as ChatGenerationAdmissionEnvelope,
+        };
+        await provider.updateJobExecution('job-1', execution, 'worker-1');
+        const execute = vi.fn(async () => ({ result: 'saved' }));
+        const registry = vi.spyOn(await import('../tool-plugins'), 'createDurableTools').mockResolvedValue(
+            new Map([['client_echo', { definition: clientToolDef, execute }]]));
+        const fetch = vi.fn().mockResolvedValueOnce(makeToolCallResponse('client_echo')).mockResolvedValueOnce(makeTextResponse('done'));
+        vi.stubGlobal('fetch', fetch);
+        try {
+            await toolStream({ body, provider, toolRuntime: { client_echo: 'client' },
+                context: streamContext({ body, execution, leaseOwner: 'worker-1' }) });
+            expect(execute).toHaveBeenCalledTimes(1);
+            const published = updateJob.mock.calls.flatMap(([, patch]) => (patch as JobUpdate).tool_calls ?? [])
+                .filter(call => call.id === 'call-1' && call.status === 'complete');
+            expect(published).toHaveLength(1);
+            expect(published[0]?.transcript).toMatchObject({ callId: 'call-1', status: 'complete' });
+            expect(updateJobExecution.mock.calls.some(([, state]) => state.clientToolCall)).toBe(false);
+            expect(updateJobExecution.mock.calls.some(([, state]) => state.toolReceipts?.[0]?.outcome?.result === 'saved')).toBe(true);
+            expect(fetch.mock.calls[1]?.[1].body).toContain('saved');
+            expect(fetch.mock.calls[1]?.[1].body).not.toContain('toolReceipts');
+            expect(completeJob).toHaveBeenCalledOnce();
+        } finally { registry.mockRestore(); }
+    });
 
     it('parks a client tool call with a restart-safe continuation', async () => {
         const { provider, updateJob, updateJobExecution, completeJob } =
@@ -645,7 +827,7 @@ describe('consumeBackgroundStreamWithTools', () => {
 
         expect(completeJob).not.toHaveBeenCalled();
         expect(failJob).not.toHaveBeenCalled();
-        expect(events).not.toContainEqual(expect.objectContaining({ type: 'delta' }));
+        expect(events).toEqual([expect.objectContaining({ type: 'delta' })]);
         expect(events).not.toContainEqual(
             expect.objectContaining({ type: 'status', status: 'error' })
         );
@@ -674,7 +856,7 @@ describe('consumeBackgroundStreamWithTools', () => {
 
         expect(completeJob).not.toHaveBeenCalled();
         expect(failJob).not.toHaveBeenCalled();
-        expect(events).not.toContainEqual(expect.objectContaining({ type: 'delta' }));
+        expect(events).toEqual([expect.objectContaining({ type: 'delta' })]);
         expect(events).not.toContainEqual(
             expect.objectContaining({ type: 'status', status: 'error' })
         );
@@ -936,10 +1118,37 @@ describe('background usage through terminal history', () => {
         vi.unstubAllGlobals();
     });
 
-    async function admitted(withTools = true, contextEnvelope?: ContextRequestEnvelope, routedSchema?: typeof toolDef) {
+    it('fences project refusal and finalizes the admitted first turn before rejecting', async () => {
+        const policy = await import('../../chat/project-policy');
+        const save = vi.spyOn(memoryJobProvider, 'saveTerminalSnapshot');
+        vi.stubGlobal('useRuntimeConfig', () => ({ backgroundJobs: { encryptionKey: 'fixture' },
+            public: { sync: { provider: 'usage-boundary' } } }));
+        const refusal = new Error('Project execution refused');
+        vi.spyOn(policy, 'assertServerProjectExecutionSupported').mockImplementationOnce(async () => {
+            const now = Date.now();
+            expect(await memoryJobProvider.claimNextJob!('competitor', now, now + 30000)).toBeNull();
+            throw refusal;
+        });
+        const threadId = 'thread', messageId = 'assistant';
+        const history = {
+            version: 1, kind: 'new-turn', admissionId: messageId, generationId: 'generation',
+            workspaceId: 'workspace', threadId, messageId,
+            thread: { id: threadId, clock: 1, status: 'ready', pinned: false, deleted: false, created_at: 1, updated_at: 1 },
+            userMessage: { id: 'user', clock: 1, thread_id: threadId, role: 'user', index: 0, order_key: 'fixture-0', deleted: false, created_at: 1, updated_at: 1 },
+            assistantMessage: { id: messageId, clock: 1, thread_id: threadId, role: 'assistant', index: 1, order_key: 'fixture-1', deleted: false, created_at: 1, updated_at: 1, data: { content: '' } },
+        };
+        await expect(startBackgroundStream(streamContext({ userId: 'owner', workspaceId: 'workspace', threadId, messageId,
+            body: { model: 'test-model', messages: [{ role: 'user', content: 'hello' }], _history: history },
+        }))).rejects.toBe(refusal);
+        expect(save).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ status: 'error' }), expect.any(String));
+        expect(finalize).toHaveBeenCalledOnce();
+        expect(await memoryJobProvider.getJob(save.mock.calls[0]![0], 'owner')).toMatchObject({ historyPhase: 'committed', status: 'error' });
+    });
+
+    async function pendingAdmission(withTools = true, contextEnvelope?: ContextRequestEnvelope, routedSchema?: typeof toolDef, workspaceId = 'workspace') {
         const history: ChatGenerationAdmissionEnvelope = {
             version: 1, kind: 'new-turn', admissionId: 'admission', generationId: 'generation',
-            workspaceId: 'workspace', threadId: 'thread', messageId: 'assistant',
+            workspaceId, threadId: 'thread', messageId: 'assistant',
             thread: { id: 'thread', clock: 1 },
             userMessage: { id: 'user', clock: 1, thread_id: 'thread', role: 'user' },
             assistantMessage: { id: 'assistant', clock: 1, thread_id: 'thread', role: 'assistant' },
@@ -952,7 +1161,7 @@ describe('background usage through terminal history', () => {
             ...(contextEnvelope ? { _context: structuredClone(contextEnvelope) } : {}),
         };
         const execution = {
-            version: 1 as const, body, workspaceId: 'workspace',
+            version: 1 as const, body, workspaceId,
             referer: 'http://localhost', apiKeyCiphertext: 'unused-by-direct-executor', history,
         };
         const jobId = await memoryJobProvider.createJob({
@@ -960,6 +1169,202 @@ describe('background usage through terminal history', () => {
             generationId: 'generation', syncProviderId: 'usage-boundary',
             historyPhase: 'admission_pending', execution,
         });
+        return { jobId, body, execution };
+    }
+
+    it.each([true, false])('finalizes cancellation during admission (atomic provider %s)', async atomic => {
+        const { jobId } = await pendingAdmission(false);
+        const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
+        registerSyncGatewayAdapter({ id: 'usage-boundary', create: () => ({
+            capabilities: { backgroundGenerationHistory: 'v1' },
+            admitChatGeneration: async () => {
+                await memoryJobProvider.abortJob(jobId, 'owner');
+                return { status: 'admitted', replayed: false, serverVersion: 1 };
+            },
+            finalizeChatGeneration: finalize,
+        }) as unknown as SyncGatewayAdapter });
+        const provider = atomic ? memoryJobProvider : { ...memoryJobProvider, completeAdmissionHistoryPhase: undefined };
+        expect(await reconcileBackgroundJobHistory(provider, job)).toBe('committed');
+        expect(delivered).toMatchObject([{ status: 'aborted' }]);
+        expect(await memoryJobProvider.getJob(jobId, 'owner')).toMatchObject({ historyPhase: 'committed' });
+    });
+
+    it('rechecks a legacy provider after cancellation inside the phase update', async () => {
+        const { jobId } = await pendingAdmission(false);
+        const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
+        const provider = {
+            ...memoryJobProvider,
+            completeAdmissionHistoryPhase: undefined,
+            async setHistoryPhase(...args: Parameters<typeof memoryJobProvider.setHistoryPhase>) {
+                if (args[1] === 'ready') await memoryJobProvider.abortJob(jobId, 'owner');
+                return memoryJobProvider.setHistoryPhase(...args);
+            },
+        };
+        expect(await reconcileBackgroundJobHistory(provider, job)).toBe('committed');
+        expect(delivered).toMatchObject([{ status: 'aborted' }]);
+    });
+
+    it('cycles failed history jobs behind fresh work on five-second scans', async () => {
+        const now = Date.now();
+        const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+        try {
+            const oldest = await pendingAdmission(false);
+            const next = async () => (await memoryJobProvider.getPendingHistoryJobs!(1))[0]?.id;
+            await memoryJobProvider.deferHistoryRetry!(oldest.jobId, 'owner');
+            time.mockReturnValue(now + 5_000);
+            expect(await next()).toBeUndefined();
+            const other = await pendingAdmission(false, undefined, undefined, 'other-workspace');
+            time.mockReturnValue(now + 10_000);
+            expect(await next()).toBe(other.jobId);
+            await memoryJobProvider.deferHistoryRetry!(other.jobId, 'owner');
+            time.mockReturnValue(now + 15_000);
+            expect(await next()).toBe(oldest.jobId);
+            await memoryJobProvider.deferHistoryRetry!(oldest.jobId, 'owner');
+            for (const tick of [20_000, 25_000, 30_000]) {
+                time.mockReturnValue(now + tick);
+                expect(await next()).toBe(other.jobId);
+            }
+            await memoryJobProvider.setHistoryPhase(other.jobId, 'committed');
+            expect(await next()).toBeUndefined();
+            time.mockReturnValue(now + 35_000);
+            expect(await next()).toBe(oldest.jobId);
+            // Sustained fresh arrivals after a retry becomes due cannot starve it.
+            time.mockReturnValue(now + 36_000);
+            const lateFresh = await pendingAdmission(false, undefined, undefined, 'third-workspace');
+            expect((await memoryJobProvider.getPendingHistoryJobs!(2)).map(job => job.id)).toEqual([oldest.jobId, lateFresh.jobId]);
+        } finally { time.mockRestore(); }
+    });
+
+    it('reloads transitioned delegation phases before deferring and blocks unroutable canonical history', async () => {
+        const makeDelegationExecution = (workspaceId = 'workspace') => {
+            const history: ChatGenerationAdmissionEnvelope = {
+                version: 1, kind: 'new-turn', admissionId: 'admission', generationId: 'generation',
+                workspaceId, threadId: 'thread', messageId: 'assistant',
+                thread: { id: 'thread', clock: 1 },
+                userMessage: { id: 'user', clock: 1, thread_id: 'thread', role: 'user' },
+                assistantMessage: { id: 'assistant', clock: 1, thread_id: 'thread', role: 'assistant' },
+            };
+            return {
+                version: 1 as const,
+                body: { model: 'test-model', messages: [{ role: 'user', content: 'delegated' }], _background: true, _threadId: 'thread', _messageId: 'assistant', _history: history },
+                workspaceId,
+                referer: 'http://localhost',
+                apiKeyCiphertext: 'unused-by-direct-executor',
+                delegationRecoveryPolicy: 'v1' as const,
+                history,
+            };
+        };
+
+        // 1. Stranded ready delegation job promoted to finalization_pending uses 30s delegation deferral.
+        const readyDelegationId = await memoryJobProvider.createJob({
+            userId: 'owner', threadId: 'thread', messageId: 'assistant-ready-delegation', model: 'test-model',
+            generationId: 'generation', syncProviderId: 'usage-boundary',
+            historyPhase: 'ready', execution: makeDelegationExecution(),
+        });
+        await memoryJobProvider.abortJob(readyDelegationId, 'owner');
+        await memoryJobProvider.setHistoryPhase!(readyDelegationId, 'ready');
+
+        // 2. Cancelled delegation admission whose phase advances during a failed admission retry uses finalization_pending deferral.
+        const cancelledAdmissionId = await memoryJobProvider.createJob({
+            userId: 'owner', threadId: 'thread', messageId: 'assistant-cancelled-delegation', model: 'test-model',
+            generationId: 'generation', syncProviderId: 'usage-boundary',
+            historyPhase: 'admission_pending', execution: makeDelegationExecution(),
+        });
+        await memoryJobProvider.abortJob(cancelledAdmissionId, 'owner');
+
+        const deferDelegationHistory = vi.fn(async () => true);
+        const deferHistoryRetry = vi.fn(async () => {});
+        registerSyncGatewayAdapter({
+            id: 'usage-boundary',
+            create: () => ({
+                capabilities: { backgroundGenerationHistory: 'v1', delegationTerminalHistory: 'v1' },
+                admitChatGeneration: async () => {
+                    await memoryJobProvider.setHistoryPhase!(cancelledAdmissionId, 'finalization_pending', { from: ['admission_pending'] });
+                    throw new Error('temporary admission timeout');
+                },
+                readChatHistory: async () => ({ status: 'unavailable' }),
+                finalizeChatGeneration: finalize,
+            }) as unknown as SyncGatewayAdapter,
+        });
+        const provider = {
+            ...memoryJobProvider,
+            deferDelegationHistory,
+            deferHistoryRetry,
+        };
+        await expect(reconcilePendingBackgroundHistory(provider, 10)).rejects.toThrow('temporary admission timeout');
+        expect(deferHistoryRetry).not.toHaveBeenCalled();
+        expect(deferDelegationHistory).toHaveBeenCalledWith(expect.objectContaining({
+            jobId: readyDelegationId,
+            phase: 'finalization_pending',
+        }));
+        expect(deferDelegationHistory).toHaveBeenCalledWith(expect.objectContaining({
+            jobId: cancelledAdmissionId,
+            phase: 'finalization_pending',
+        }));
+
+        // 3. Memory provider enforces a 30s minimum retry delay for delegationRecoveryPolicy=v1 even without deferDelegationHistory.
+        const memoryDelegatedId = await memoryJobProvider.createJob({
+            userId: 'owner', threadId: 'thread', messageId: 'assistant-memory-delegation', model: 'test-model',
+            generationId: undefined, syncProviderId: 'usage-boundary',
+            historyPhase: 'finalization_pending', execution: makeDelegationExecution(),
+        });
+        await memoryJobProvider.abortJob(memoryDelegatedId, 'owner');
+        const retryStart = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(retryStart);
+        try {
+            await memoryJobProvider.deferHistoryRetry!(memoryDelegatedId, 'owner');
+            clock.mockReturnValue(retryStart + 20_000);
+            expect((await memoryJobProvider.getPendingHistoryJobs!(10)).map(job => job.id)).not.toContain(memoryDelegatedId);
+            clock.mockReturnValue(retryStart + 30_000);
+            expect((await memoryJobProvider.getPendingHistoryJobs!(10)).map(job => job.id)).toContain(memoryDelegatedId);
+        } finally {
+            clock.mockRestore();
+        }
+
+        // 4. Unroutable canonical history missing syncProviderId transitions to retained blocked state.
+        const unroutableId = await memoryJobProvider.createJob({
+            userId: 'owner',
+            threadId: 'thread',
+            messageId: 'assistant-unroutable',
+            model: 'test-model',
+            generationId: 'generation-unroutable',
+            historyPhase: 'ready',
+            execution: makeDelegationExecution(),
+        });
+        await memoryJobProvider.abortJob(unroutableId, 'owner');
+        await memoryJobProvider.setHistoryPhase!(unroutableId, 'ready');
+        const scanned = (await memoryJobProvider.getJob(unroutableId, 'owner'))!;
+        expect(await reconcileBackgroundJobHistory(memoryJobProvider, scanned)).toBe('blocked');
+        expect((await memoryJobProvider.getJob(unroutableId, 'owner'))?.historyPhase).toBe('blocked');
+    });
+
+    it('repairs terminal ready rows and defers failures past the oldest page', async () => {
+        const start = Date.now();
+        const time = vi.spyOn(Date, 'now').mockReturnValue(start);
+        try {
+            const first = await pendingAdmission(false);
+            time.mockReturnValue(start + 1);
+            const second = await pendingAdmission(false);
+            for (const { jobId } of [first, second]) {
+                await memoryJobProvider.abortJob(jobId, 'owner');
+                await memoryJobProvider.setHistoryPhase!(jobId, 'ready');
+            }
+            finalize.mockRejectedValueOnce(new Error('temporary outage'));
+            await expect(reconcilePendingBackgroundHistory(memoryJobProvider, 2)).rejects.toThrow('temporary outage');
+            expect(await memoryJobProvider.getJob(second.jobId, 'owner')).toMatchObject({ historyPhase: 'committed' });
+            time.mockReturnValue(start + 2);
+            const third = await pendingAdmission(false);
+            expect((await memoryJobProvider.getPendingHistoryJobs!(1))[0]?.id).toBe(third.jobId);
+            time.mockReturnValue(start + 10_002);
+            expect((await memoryJobProvider.getPendingHistoryJobs!(1))[0]?.id).toBe(third.jobId);
+            await memoryJobProvider.setHistoryPhase(third.jobId, 'committed');
+            expect(await reconcilePendingBackgroundHistory(memoryJobProvider, 1)).toBe(1);
+            expect(await memoryJobProvider.getJob(first.jobId, 'owner')).toMatchObject({ historyPhase: 'committed' });
+        } finally { time.mockRestore(); }
+    });
+
+    async function admitted(withTools = true, contextEnvelope?: ContextRequestEnvelope, routedSchema?: typeof toolDef) {
+        const { jobId, body, execution } = await pendingAdmission(withTools, contextEnvelope, routedSchema);
         expect(await reconcileBackgroundJobHistory(memoryJobProvider, (await memoryJobProvider.getJob(jobId, 'owner'))!)).toBe('ready');
         const now = Date.now();
         await memoryJobProvider.claimJob!(jobId, 'worker', now, now + 60000);

@@ -73,7 +73,7 @@ async function sendReport() {
     sending.value = true;
     notice.value = '';
     try {
-        const response = await $fetch<{ accepted: true }>(CHAT_REPORT_PATH, {
+        const response = await $fetch<{ accepted: true }, typeof CHAT_REPORT_PATH>(CHAT_REPORT_PATH, {
             method: 'POST',
             body: report,
             headers: { 'x-or3-cloud-intent': CHAT_REPORT_INTENT, 'x-or3-account': scope },

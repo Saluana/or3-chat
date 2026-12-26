@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
-import { describePluginGrant } from '~~/shared/plugins/grant-description';
+import { describeDestinationScopes, describePluginGrant } from '~~/shared/plugins/grant-description';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from '#imports';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
@@ -45,7 +45,7 @@ let activeBatch: Promise<boolean> | null = null;
 
 async function loadWorkspaces() {
     try {
-        const result = await $fetch<{ items: Workspace[]; total: number }>('/api/admin/plugins/rollouts/workspaces', {
+        const result = await $fetch<{ items: Workspace[]; total: number }, '/api/admin/plugins/rollouts/workspaces'>('/api/admin/plugins/rollouts/workspaces', {
             query: { search: search.value.trim(), page: workspacePage.value },
         });
         workspaces.value = result.items;
@@ -60,7 +60,7 @@ function selectWorkspace(id: string, selected: boolean) {
     selectedIds.value = next;
 }
 async function loadOperation(id: string, page = 1) {
-    const response = await $fetch<{ operation: Operation; release: Release | null; mutation?: { processing: boolean; failure: string | null } | null }>(`/api/admin/plugins/rollouts/${encodeURIComponent(id)}`, { query: { page, filter: problemOnly.value ? 'problems' : 'all' } });
+    const response = await $fetch<{ operation: Operation; release: Release | null; mutation?: { processing: boolean; failure: string | null } | null }, `/api/admin/plugins/rollouts/${string}`>(`/api/admin/plugins/rollouts/${encodeURIComponent(id)}`, { query: { page, filter: problemOnly.value ? 'problems' : 'all' } });
     if (response.operation.pluginId !== props.pluginId) throw new Error('This rollout belongs to another plugin.');
     operation.value = response.operation;
     if (response.release) release.value = response.release;
@@ -102,7 +102,7 @@ async function preview() {
     }
     busy.value = true;
     try {
-        const response = await $fetch<{ preview: Operation; release: Release }>('/api/admin/plugins/rollouts', {
+        const response = await $fetch<{ preview: Operation; release: Release }, '/api/admin/plugins/rollouts'>('/api/admin/plugins/rollouts', {
             method: 'POST', headers: ADMIN_HEADERS,
             body: { pluginId: props.pluginId,
                 selection: scope.value === 'selected' ? { kind: 'selected', workspaceIds: [...selectedIds.value] } : { kind: scope.value },
@@ -118,7 +118,7 @@ async function preview() {
 async function mutate(action: 'start' | 'continue' | 'retry' | 'cancel') {
     if (!operation.value) return false;
     const requestedRevision = operation.value.revision;
-    const response = await $fetch<{ operation: Operation; processing?: boolean }>(`/api/admin/plugins/rollouts/${encodeURIComponent(operation.value.id)}/${action}`, {
+    const response = await $fetch<{ operation: Operation; processing?: boolean }, `/api/admin/plugins/rollouts/${string}/${string}`>(`/api/admin/plugins/rollouts/${encodeURIComponent(operation.value.id)}/${action}`, {
         method: 'POST', headers: ADMIN_HEADERS,
         body: { expectedRevision: operation.value.revision },
     });
@@ -236,7 +236,7 @@ onUnmounted(() => { mounted = false; running.value = false; });
                 <p>Permissions: {{ release.requestedGrants.map(describePluginGrant).join('; ') || 'none' }}.</p>
                 <p>Network destinations: {{ release.authority?.destinations?.length ?? 0 }}.</p>
                 <ul v-if="release.authority?.destinations?.length" class="ml-4 list-disc space-y-1 break-words">
-                    <li v-for="(destination, index) in release.authority.destinations" :key="index">{{ destination.host }} · {{ destination.methods.join(', ') || 'any method' }} · {{ destination.pathPrefixes.join(', ') || 'all paths' }}<span v-if="destination.connection"> · connection {{ destination.connection }}</span></li>
+                    <li v-for="(destination, index) in release.authority.destinations" :key="index">{{ destination.host }} · {{ destination.methods.join(', ') || 'any method' }} · {{ describeDestinationScopes(destination.pathPrefixes) }}<span v-if="destination.connection"> · connection {{ destination.connection }}</span></li>
                 </ul>
                 <p>Data scopes: {{ release.authority?.dataScopes?.join(', ') || 'none' }}.</p>
                 <p>Connection scopes: {{ release.authority?.connectionScopes?.join(', ') || 'none' }}.</p>

@@ -39,7 +39,7 @@ import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput } from '~/utils
  * - Relies on hooks system for message filtering
  */
 
-import type { Ref } from 'vue';
+import { toRaw, triggerRef, type Ref } from 'vue';
 import { compareMessageOrder, patchMessageInDb } from '~/db/messages';
 import { projectTranscriptForOpenRouter, storedMessagesToCanonicalTranscript } from '~/utils/chat/transcript';
 import type { ChatMessage, ContentPart } from '~/utils/chat/types';
@@ -48,6 +48,7 @@ import { getDb } from '~/db/client';
 import { newId } from '~/db/util';
 import { parseHashes } from '~/utils/files/attachments';
 import { createOrRefFile } from '~/db/files';
+import { getBuiltinMentionFilter } from '../mention-filter-identity';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
 import {
     shouldKeepAssistantMessage,
@@ -91,7 +92,7 @@ type ChatSettings = {
 /**
  * Minimal hook interface required by continue operations.
  */
-type HooksLike = {
+type HooksLike = Partial<Pick<import('~/core/hooks/typed-hooks').TypedHookEngine, 'hasFilter' | 'hasOnlyFilter' | 'captureFilterChain'>> & {
     applyFilters: (name: string, value: unknown) => Promise<unknown>;
 };
 
@@ -122,6 +123,7 @@ export type ContinueMessageContext = {
     streamAcc: StreamAccumulatorLike;
     streamState: { finalized: boolean };
     hooks: HooksLike;
+    cloudStorage?: import('../attachment-identity').AttachmentStorage;
     effectiveApiKey: Ref<string | null>;
     hasInstanceKey: Ref<boolean>;
     hasUserKey: Ref<boolean>;
@@ -233,7 +235,7 @@ export class ContinuationOwnershipLost extends Error {
 export async function continueMessageImpl(
     ctx: ContinueMessageContext,
     messageId: string,
-    modelOverride?: string
+    modelOverride?: string, options?: import('~/utils/chat/types').ChatReasoningOptions
 ): Promise<void> {
     if (ctx.request.phase.value !== 'admitted' || !ctx.threadIdRef.value)
         return;
@@ -373,8 +375,14 @@ export async function continueMessageImpl(
             });
         });
 
-        const selection = resolveOpenRouterLegacySelection({ model: modelOverride || ctx.defaultModelId });
+        const selection = resolveOpenRouterLegacySelection({ thinking: options?.thinking, model: modelOverride || ctx.defaultModelId });
+        const beforeSend = 'ai.chat.messages:filter:before_send';
+        const builtin = getBuiltinMentionFilter();
+        const unchanged = ctx.hooks.captureFilterChain?.([beforeSend]);
+        const deferOriginals = Boolean(ctx.cloudStorage?.enabled && unchanged && ctx.hooks.hasFilter &&
+            (!ctx.hooks.hasFilter(beforeSend) || (builtin && ctx.hooks.hasOnlyFilter?.(beforeSend, builtin))));
         let orMessages = await buildOpenRouterMessagesForSend({
+            cloudStorage: ctx.cloudStorage, deferOriginals,
             signal: continuationAbortController.signal,
             effectiveMessages: sanitizedEffectiveMessages,
             assistantHashes: [],
@@ -389,6 +397,7 @@ export async function continueMessageImpl(
             acceptsAudioInput: acceptsAudioInput(ctx.catalogModel?.(selection.requestModel)),
         });
 
+        if (deferOriginals && !unchanged?.()) throw new Error('Chat filters changed while preparing attachments. Retry the request.');
         const filteredMessages = await ctx.hooks.applyFilters(
             'ai.chat.messages:filter:before_send',
             { messages: orMessages }
@@ -415,7 +424,7 @@ export async function continueMessageImpl(
             selection.requestModel;
         // As in send, the filtered model's metadata owns the reasoning options.
         const reasoning = selection.thinking
-            ? resolveReasoningConfig({ model: ctx.catalogModel?.(modelId), enabled: true }) : undefined;
+            ? resolveReasoningConfig({ model: ctx.catalogModel?.(modelId), enabled: true, effort: options?.reasoningEffort }) : undefined;
         if (!ownsThread()) return;
         const resolvedPolicy = await ctx.resolveContextPolicy?.(modelId, continuationAbortController.signal);
         if (!resolvedPolicy) throw new ChatContextAdmissionError({ ok: false, code: 'model_metadata_unavailable' });
@@ -520,16 +529,12 @@ export async function continueMessageImpl(
         ctx.streamId.value = newStreamId;
         request.phase.value = 'streaming';
         ctx.aborted.value = false;
-        let existingUiIndex = ctx.messages.value.findIndex((m) => m.id === target.id);
-        let existingUi: UiChatMessage | null = null;
-        if (existingUiIndex >= 0) {
-            existingUi = ctx.messages.value[existingUiIndex] ?? null;
-        }
-
-        const current =
-            (ctx.tailAssistant.value && ctx.tailAssistant.value.id === target.id
-                ? ctx.tailAssistant.value
-                : existingUi) ||
+        // History is deeply reactive. Keep a separate plain snapshot until
+        // terminal projection so token intake never invalidates stable rows.
+        const existingUi = ctx.tailAssistant.value?.id === target.id
+            ? ctx.tailAssistant.value
+            : ctx.messages.value.find(message => message.id === target.id);
+        const current: UiChatMessage = existingUi ? { ...existingUi } :
             ensureUiMessage({
                 role: 'assistant',
                 content: existingText,
@@ -539,12 +544,16 @@ export async function continueMessageImpl(
                 file_hashes: target.file_hashes ?? undefined,
                 error: null,
             });
+        current.stream_id = newStreamId;
         current.text = existingText;
         current.reasoning_text = existingReasoning;
         current.pending = true;
         current.error = null;
         if (existingHashes.length) current.file_hashes = existingHashes;
         ctx.tailAssistant.value = current;
+        function publishMetadata() {
+            if (toRaw(ctx.tailAssistant.value) === current) triggerRef(ctx.tailAssistant);
+        }
         activeCurrent = current;
         request.message = current;
 
@@ -688,8 +697,8 @@ export async function continueMessageImpl(
             projectContext,
             expectedProjectId: initialProjectId,
             onProjectContext: (receipt, iterations) => {
-                if (ctx.tailAssistant.value?.id === target.id) ctx.tailAssistant.value.data = { ...ctx.tailAssistant.value.data,
-                    project_context: receipt, project_context_iterations: iterations };
+                current.data = { ...current.data, project_context: receipt, project_context_iterations: iterations };
+                publishMetadata();
                 const row = ctx.rawMessages.value.find(row => row.id === target.id);
                 if (row) row.data = { ...row.data, project_context: receipt, project_context_iterations: iterations };
             },
@@ -722,6 +731,12 @@ export async function continueMessageImpl(
         // A continuation extends the reply, so its request adds to what was already spent.
         const priorUsageTotals = readRequestUsage((target.data as Record<string, unknown> | null | undefined)?.usage)?.totals;
         const writeCoalescer = createStreamWriteCoalescer({
+            recovery: originDb.name ? {
+                dbName: originDb.name,
+                messageId,
+                generationId: newStreamId,
+                snapshot: () => ({ text: current.text, reasoning: current.reasoning_text ?? null }),
+            } : undefined,
             writeProgress: async () => {
                 await persistAssistant({
                     content: current.text,
@@ -730,7 +745,6 @@ export async function continueMessageImpl(
                     toolCalls: current.toolCalls ?? undefined,
                     requireCurrent: true,
                 });
-                if (assistantFileHashes.length) current.file_hashes = assistantFileHashes;
             },
         });
 
@@ -743,6 +757,7 @@ export async function continueMessageImpl(
         };
 
         innerStreamLifecycleStarted = true;
+        let skippedImages = 0;
         let finalProgressStarted = false;
         try {
             for await (const ev of stream) {
@@ -761,10 +776,16 @@ export async function continueMessageImpl(
                     ctx.streamAcc.append(ev.text, { kind: 'reasoning' });
                     writeCoalescer.markDirty(utf8Bytes(ev.text));
                 } else if (ev.type === 'text') {
-                    if (current.pending) current.pending = false;
+                    if (current.pending) {
+                        current.pending = false;
+                        publishMetadata();
+                    }
                     appendTextDelta(continuationNormalizer.push(ev.text));
                 } else if (ev.type === 'image') {
-                    if (current.pending) current.pending = false;
+                    if (current.pending) {
+                        current.pending = false;
+                        publishMetadata();
+                    }
                     if (assistantFileHashes.length < chatLimits.generatedImages) {
                         imageOwner.assertCurrent();
                         continuationAbortController.signal.throwIfAborted();
@@ -785,9 +806,10 @@ export async function continueMessageImpl(
                         assistantFileHashes.push(meta.hash);
                         const placeholder = `![file-hash:${meta.hash}](${TRANSPARENT_PIXEL_GIF_DATA_URI})`;
                         if (!current.text.includes(placeholder)) appendTextDelta((current.text ? '\n\n' : '') + placeholder);
-                        current.file_hashes = assistantFileHashes;
+                        current.file_hashes = [...assistantFileHashes];
+                        publishMetadata();
                         writeCoalescer.markDirty(placeholder.length);
-                    }
+                    } else skippedImages++;
                 }
 
                 const progress = writeCoalescer.scheduleFlush();
@@ -796,6 +818,11 @@ export async function continueMessageImpl(
 
             stopHeartbeat();
             appendTextDelta(continuationNormalizer.finish());
+            if (skippedImages) {
+                const note = `\n\n${skippedImages} generated ${skippedImages === 1 ? 'image was' : 'images were'} not saved. This workspace allows ${chatLimits.generatedImages} per reply.`;
+                appendTextDelta(note);
+                writeCoalescer.markDirty(note.length);
+            }
             finalProgressStarted = true;
             await writeCoalescer.flush();
 
@@ -853,7 +880,7 @@ export async function continueMessageImpl(
                     toast: true,
                 });
         } finally {
-            await writeCoalescer.dispose();
+            await writeCoalescer.dispose({ clearRecovery: true });
             if (ctx.abortController.value === continuationAbortController) {
                 ctx.abortController.value = null;
             }
@@ -912,6 +939,15 @@ export async function continueMessageImpl(
                 tags: { domain: 'chat', op: 'continueMessage' },
             });
     } finally {
+        // Canonical projection may already have replaced the tail. Only
+        // commit our own settled snapshot while we still own this view.
+        const settled = activeCurrent;
+        if (settled && request.ownsView() && request.terminal &&
+            toRaw(ctx.tailAssistant.value) === settled && !settled.pending) {
+            const index = ctx.messages.value.findIndex(message => message.id === settled.id);
+            if (index >= 0) ctx.messages.value[index] = { ...settled };
+            triggerRef(ctx.tailAssistant);
+        }
         // Covers setup failures that happen before the inner stream finally.
         stopHeartbeat?.();
 

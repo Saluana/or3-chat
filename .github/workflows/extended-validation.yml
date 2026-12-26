@@ -40,17 +40,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  full-tests:
-    name: Selected and browser tests
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'tests' || inputs.suite == 'release'
+  # A scheduled run repeats nothing already proven for its commit. Manual runs
+  # skip this job and run what was asked; any doubt runs everything.
+  schedule-gate:
+    name: Skip validation a scheduled run already did
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+    outputs:
+      skip: ${{ steps.prior.outputs.skip }}
+      core_verified: ${{ steps.prior.outputs.core_verified }}
+    steps:
+      - name: Look for checks that already passed on this commit
+        id: prior
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          passed="$(gh api -X GET "$repo/actions/workflows/extended-validation.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f event=schedule -f status=success -f per_page=1 --jq .total_count)"
+          if [ "$passed" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "A scheduled run already passed on $GITHUB_SHA; nothing new to validate." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if gh api -X GET "$repo/commits/$GITHUB_SHA/check-runs" -f check_name='Core checks' -f filter=latest -f per_page=100 |
+            jq -e '[.check_runs[] | select(.app.slug == "github-actions")]
+              | length > 0 and all(.status == "completed" and .conclusion == "success")' > /dev/null; then
+            echo "core_verified=true" >> "$GITHUB_OUTPUT"
+            echo "Core checks passed on $GITHUB_SHA; the unit run covers the other projects only." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  release-changes:
+    name: Resolve release validation scope
+    if: inputs.suite == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      billing: ${{ steps.changes.outputs.billing }}
+      s3: ${{ steps.changes.outputs.s3 }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Validate the release comparison baseline
-        if: inputs.suite == 'release'
         env:
           BASE_REF: ${{ inputs.base_ref }}
         run: |
@@ -60,7 +98,6 @@ jobs:
           git merge-base --is-ancestor "$BASE_REF" HEAD
       - uses: dorny/paths-filter@v4
         id: changes
-        if: inputs.suite == 'release'
         with:
           base: ${{ inputs.base_ref }}
           filters: |
@@ -79,22 +116,102 @@ jobs:
               - 'server/**'
               - 'shared/**'
               - 'modules/**'
+              - 'packages/versioned-storage/**'
               - 'tests/**'
               - 'scripts/test/**'
               - '.github/fixtures/**'
               - 'nuxt.config.ts'
               - 'or3.providers.generated.json'
               - '*lock*'
+
+  full-unit-tests:
+    name: Full Vitest suite (${{ matrix.shard }}/4)
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'tests')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
-      - run: bun run test:full
-        if: inputs.suite != 'release'
-      - run: bunx playwright install --with-deps chromium
+      # When Core checks already ran core-node, core-app and app-integration on
+      # this exact commit, a scheduled run only needs the other projects.
+      - name: Run full Vitest suite shard ${{ matrix.shard }}/4
+        env:
+          CORE_VERIFIED: ${{ needs.schedule-gate.outputs.core_verified }}
+        run: |
+          set -euo pipefail
+          projects=('--project=!live')
+          if [ "$CORE_VERIFIED" = true ]; then
+            projects=(--project=integration --project=scripts --project=plugin-compatibility --project=release-policy)
+          fi
+          bunx vitest run "${projects[@]}" \
+            --shard=${{ matrix.shard }}/${{ strategy.job-total }} \
+            --reporter=dot --silent=passed-only --hideSkippedTests
+
+  browser-recovery-sync:
+    name: Browser recovery and offline sync
+    needs: [schedule-gate, release-changes]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' && (
+        github.event_name == 'schedule' ||
+        inputs.suite == 'all' ||
+        inputs.suite == 'tests' ||
+        (inputs.suite == 'release' && needs.release-changes.result == 'success')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium
+        id: chromium_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      - name: Install Chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: bunx playwright install --only-shell chromium
+      - name: Install missing Chromium system libraries
+        run: |
+          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            bunx playwright install-deps chromium
+          fi
       - name: Verify workspace backup imports
         run: bun run test:e2e:projects --grep 'pending backup import' --retries=0 --output=test-results/workspace-backup
       - name: Verify offline sync and failed-change recovery
@@ -108,19 +225,200 @@ jobs:
             test-results/workspace-backup/**
             test-results/sync-hardening-cloud/**
           if-no-files-found: warn
+
+  browser-storage-auth:
+    name: Browser storage and admin auth
+    needs: [schedule-gate, release-changes]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' && (
+        github.event_name == 'schedule' ||
+        inputs.suite == 'all' ||
+        inputs.suite == 'tests' ||
+        (inputs.suite == 'release' && needs.release-changes.result == 'success')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium
+        id: chromium_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      - name: Install Chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: bunx playwright install --only-shell chromium
+      - name: Install missing Chromium system libraries
+        run: |
+          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            bunx playwright install-deps chromium
+          fi
       - run: bun run test:e2e:storage
       - run: bun run test:e2e:admin-auth
+
+  hosted-billing:
+    name: Hosted billing validation
+    needs: [schedule-gate, release-changes]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' && (
+        github.event_name == 'schedule' ||
+        inputs.suite == 'all' ||
+        inputs.suite == 'tests' ||
+        (inputs.suite == 'release' && needs.release-changes.result == 'success' && needs.release-changes.outputs.billing == 'true')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
       - name: Install optional billing test dependency
-        if: inputs.suite != 'release' || steps.changes.outputs.billing == 'true'
         run: bun install --cwd packages/hosted-billing --frozen-lockfile
-      - run: bun run type-check:hosted-billing
-        if: inputs.suite != 'release' || steps.changes.outputs.billing == 'true'
-      - run: bun run test:hosted-billing
-        if: inputs.suite != 'release' || steps.changes.outputs.billing == 'true'
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium
+        id: chromium_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      - name: Install Chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: bunx playwright install --only-shell chromium
+      - name: Install missing Chromium system libraries
+        run: |
+          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            bunx playwright install-deps chromium
+          fi
+      - name: Type-check and unit-test hosted billing in parallel
+        run: |
+          set -euo pipefail
+          log_dir="$(mktemp -d)"
+          declare -A names logs
+          started() { logs[$!]="$log_dir/$1"; names[$!]="$2"; }
+
+          ( bun run type-check:hosted-billing ) > "$log_dir/typecheck" 2>&1 &
+          started typecheck "Type-check hosted billing"
+
+          ( bun run test:hosted-billing ) > "$log_dir/unit" 2>&1 &
+          started unit "Unit-test hosted billing"
+
+          failed=0
+          for _ in "${!names[@]}"; do
+            status=0
+            wait -n -p pid || status=$?
+            echo "::group::${names[$pid]} (exit $status)"
+            cat "${logs[$pid]}"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${names[$pid]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - run: bun run test:e2e:hosted-billing
-        if: inputs.suite != 'release' || steps.changes.outputs.billing == 'true'
-      - name: Verify S3 browser parity
-        if: inputs.suite != 'release' || inputs.include_s3 || steps.changes.outputs.s3 == 'true'
+      - name: Save hosted billing browser evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: hosted-billing-browser-evidence
+          path: output/hosted-billing/**
+          if-no-files-found: warn
+
+  browser-s3:
+    name: S3 browser parity (${{ matrix.label }})
+    needs: [schedule-gate, release-changes]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' && (
+        github.event_name == 'schedule' ||
+        inputs.suite == 'all' ||
+        inputs.suite == 'tests' ||
+        (inputs.suite == 'release' && needs.release-changes.result == 'success' && (inputs.include_s3 || needs.release-changes.outputs.s3 == 'true'))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: file-backup-s3
+            label: File backup S3
+            command: bun run test:e2e:file-backup:s3
+            artifact_name: s3-file-backup-browser-evidence
+            artifact_path: test-results/file-backup-cloud-s3/**
+          - suite: workspace-cloud-s3
+            label: Workspace cloud S3
+            command: bun run test:e2e:workspace-cloud --s3
+            artifact_name: s3-workspace-cloud-browser-evidence
+            artifact_path: output/workspace-assistant-files/review-fixes/cloud-sqlite-s3-installed/**
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium
+        id: chromium_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      - name: Install Chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: bunx playwright install --only-shell chromium
+      - name: Install missing Chromium system libraries
+        run: |
+          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            bunx playwright install-deps chromium
+          fi
+      - name: Verify S3 browser parity (${{ matrix.label }})
         env:
           SSR_AUTH_ENABLED: 'false'
           OR3_SYNC_ENABLED: 'false'
@@ -156,17 +454,13 @@ jobs:
           await client.send(new CreateBucketCommand({ Bucket: process.env.OR3_STORAGE_S3_BUCKET }));
           client.destroy();
           JS
-          bun run test:e2e:file-backup:s3
-          bun run test:e2e:workspace-cloud --s3
-      - name: Save billing and storage browser evidence
+          ${{ matrix.command }}
+      - name: Save S3 browser evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: billing-storage-browser-evidence
-          path: |
-            output/hosted-billing/**
-            test-results/file-backup-cloud-s3/**
-            output/workspace-assistant-files/review-fixes/cloud-sqlite-s3-installed/**
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_path }}
           if-no-files-found: warn
       - name: Remove disposable S3 server
         if: always()
@@ -174,17 +468,26 @@ jobs:
 
   lint:
     name: Full-project ESLint
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'tests' || inputs.suite == 'lint'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'tests' || inputs.suite == 'lint')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
       - name: Install optional billing dependency for source lint
         run: bun install --cwd packages/hosted-billing --frozen-lockfile
@@ -194,11 +497,14 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
 
-  performance:
-    name: Strict performance budgets
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'performance'
+  performance-browser:
+    name: Strict performance budgets (benchmarks & browser)
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'performance')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     # Match the managed release image instead of inheriting source defaults.
     env:
       SSR_AUTH_ENABLED: 'true'
@@ -225,10 +531,16 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: mkdir -p /tmp/or3-performance/storage
       - run: bun install --frozen-lockfile
       - run: bun run command-palette:benchmarks:check
@@ -236,44 +548,31 @@ jobs:
       # Match the existing deep-release gate: absolute budgets first, then
       # reject >10% regression if the base also fails on this same runner.
       - run: bun run scripts/performance/compare-populated-workspace.ts
-      - run: bunx playwright install --with-deps chromium
-      # Development-only geometry checks still need Vite's request graph. Use
-      # the optimized app for release timing, with the same assertions and caps.
-      - run: bun run performance:browser:check --grep-invert 'browser Core Web Vitals stay inside release budgets'
-      - name: Verify browser release timing on the optimized app
-        env:
-          SSR_AUTH_ENABLED: 'false'
-          OR3_SYNC_ENABLED: 'false'
-          OR3_CLOUD_SYNC_ENABLED: 'false'
-          OR3_STORAGE_ENABLED: 'false'
-          OR3_CLOUD_STORAGE_ENABLED: 'false'
-          OR3_BACKGROUND_STREAMING_ENABLED: 'false'
-          OR3_E2E_PERFORMANCE: 'true'
-          PW_SKIP_WEB_SERVER: 'true'
-          PW_PORT: '3112'
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium
+        id: chromium_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      - name: Install Chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: bunx playwright install --only-shell chromium
+      - name: Install missing Chromium system libraries
         run: |
-          set -euo pipefail
-          scratch="$(mktemp -d "$RUNNER_TEMP/or3-vitals.XXXXXX")"
-          export OR3_ADMIN_DATA_DIR="$scratch/admin" OR3_EXTENSIONS_ROOT="$scratch/extensions"
-          mkdir -p "$OR3_ADMIN_DATA_DIR" "$OR3_EXTENSIONS_ROOT"
-          bun run build
-          HOST=127.0.0.1 PORT="$PW_PORT" node .output/server/index.mjs &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          for attempt in {1..30}; do
-            kill -0 "$server"
-            if curl --noproxy '*' --fail --silent --output /dev/null "http://127.0.0.1:$PW_PORT/api/health"; then break; fi
-            sleep 1
-          done
-          curl --noproxy '*' --fail --silent --output /dev/null "http://127.0.0.1:$PW_PORT/api/health"
-          bunx playwright test tests/e2e/performance-budgets.e2e.ts --grep 'browser Core Web Vitals stay inside release budgets' --workers=1 --reporter=line
-      - run: bun run build
-      - run: bun run performance:production-build:check
-      - name: Upload performance trends
+          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            bunx playwright install-deps chromium
+          fi
+      - run: bun run performance:browser:check
+      - name: Upload browser performance trends
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: performance-${{ github.sha }}
+          name: performance-browser-${{ github.sha }}
           path: |
             output/performance/*.json
             output/playwright/*.json
@@ -281,19 +580,82 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  plugin-runtime:
-    name: Full plugin compatibility
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'plugin-runtime'
+  performance-build:
+    name: Strict performance budgets (production build)
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'performance')
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
+    env:
+      SSR_AUTH_ENABLED: 'true'
+      AUTH_PROVIDER: basic-auth
+      OR3_AUTH_PROVIDER: basic-auth
+      OR3_GUEST_ACCESS_ENABLED: 'false'
+      OR3_AUTH_REGISTRATION_MODE: invite_only
+      OR3_AUTH_AUTO_PROVISION: 'false'
+      OR3_SYNC_ENABLED: 'true'
+      OR3_CLOUD_SYNC_ENABLED: 'true'
+      OR3_SYNC_PROVIDER: sqlite
+      OR3_STORAGE_ENABLED: 'true'
+      OR3_CLOUD_STORAGE_ENABLED: 'true'
+      NUXT_PUBLIC_STORAGE_PROVIDER: fs
+      OR3_BASIC_AUTH_DB_PATH: /tmp/or3-performance/auth.sqlite
+      OR3_BASIC_AUTH_JWT_SECRET: or3-build-only-jwt-secret-not-for-runtime
+      OR3_BASIC_AUTH_REFRESH_SECRET: or3-build-only-refresh-secret-not-for-runtime
+      OR3_SQLITE_DB_PATH: /tmp/or3-performance/sync.sqlite
+      OR3_STORAGE_FS_ROOT: /tmp/or3-performance/storage
+      OR3_STORAGE_FS_TOKEN_SECRET: or3-build-only-storage-token-not-for-runtime
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: mkdir -p /tmp/or3-performance/storage
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run performance:production-build:check
+      - name: Upload build performance trends
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-build-${{ github.sha }}
+          path: output/performance/*.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  plugin-runtime:
+    name: Full plugin compatibility (contracts & fixtures)
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'plugin-runtime')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
       - run: bunx nuxt prepare
       - run: bun run plugin-runtime:compatibility:check
@@ -306,26 +668,99 @@ jobs:
       - name: Run snapshot contract test for standalone suite
         if: github.event_name == 'workflow_dispatch' && inputs.suite == 'plugin-runtime'
         run: bunx vitest run scripts/__tests__/plugin-runtime-compatibility-snapshots.test.ts
-      - run: bun run plugin-runtime:examples:check
-      - run: bun run plugin-runtime:external-v1:check
-      - run: bun run build
-      - run: bun run generate:static
+      - name: Compile V1/V2 and external plugin fixtures in parallel
+        run: |
+          set -euo pipefail
+          log_dir="$(mktemp -d)"
+          declare -A names logs
+          started() { logs[$!]="$log_dir/$1"; names[$!]="$2"; }
 
-  fixed-cloud-image:
-    name: Complete Cloud deployment lifecycle
-    # Historical vault/adoption/failure matrix; the candidate owns the exact-release lifecycle.
-    if: github.event_name == 'schedule' || inputs.suite == 'deployment'
+          ( bun run plugin-runtime:examples:check ) > "$log_dir/examples" 2>&1 &
+          started examples "Compile V1/V2 example fixtures"
+
+          ( bun run plugin-runtime:external-v1:check ) > "$log_dir/external-v1" 2>&1 &
+          started external-v1 "Compile external V1 fixtures"
+
+          failed=0
+          for _ in "${!names[@]}"; do
+            status=0
+            wait -n -p pid || status=$?
+            echo "::group::${names[$pid]} (exit $status)"
+            cat "${logs[$pid]}"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${names[$pid]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  plugin-runtime-builds:
+    name: Full plugin compatibility (${{ matrix.label }})
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'plugin-runtime')
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: SSR build
+            command: bun run build
+          - label: Static generation
+            command: bun run generate:static
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      - run: ${{ matrix.command }}
+
+  fixed-cloud-image:
+    name: Complete Cloud deployment lifecycle
+    # Historical vault/adoption/failure matrix; the candidate owns the exact-release lifecycle.
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'deployment')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
           package-manager-cache: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - run: npm install --global npm@11.6.2
       - run: bun install --frozen-lockfile
       - run: bun run release:cloud:check
@@ -335,7 +770,8 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           image="ghcr.io/saluana/or3-chat:$version"
           source="$(git rev-parse HEAD)"
-          docker build \
+          docker buildx build --load \
+            --cache-from "type=registry,ref=ghcr.io/saluana/or3-chat:buildcache-dev" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=$source" \
             --label "org.opencontainers.image.version=$version" \
@@ -624,14 +1060,17 @@ jobs:
 
   dashboard-fault-injection:
     name: Scheduled dashboard interruption recovery
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'dashboard-recovery'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'dashboard-recovery')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
       - name: Verify the published dashboard source and target artifacts
         run: |

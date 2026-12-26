@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
+import { computed, effectScope, ref } from 'vue';
+import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
+import { useContextPreview } from '../useContextPreview';
+import { useAiSettings } from '../useAiSettings';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { kv } from '~/db';
 import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 
+import { modelCatalogIdentity, catalogConnectionChanged } from '~/core/auth/catalog-identity';
 import { persistUserApiKey } from '~/core/auth/useUserApiKey';
 import { testRuntimeConfig } from '../../../../tests/setup';
 const { list, configure } = vi.hoisted(() => ({ list: vi.fn(), configure: vi.fn() }));
@@ -46,6 +51,7 @@ afterEach(async () => {
     testRuntimeConfig.value.public.ssrAuthEnabled = true;
     const name = getDb().name;
     setActiveWorkspaceDb(null);
+    await useAiSettings().ensureLoaded();
     evictWorkspaceDb(workspace);
     await Dexie.delete(name);
     setHookEngine(null);
@@ -99,11 +105,13 @@ describe('existing catalog context readiness', () => {
             release(); hooks.removeFilter('db.kv.getByName:filter:output', hold);
         }
     });
-    it('publishes a cached OpenRouter catalog while OpenAI discovery is still pending', async () => {
+    it('publishes the Cloud OpenRouter response while OpenAI is pending and ignores an unowned catalog', async () => {
         testRuntimeConfig.value.public.ssrAuthEnabled = true;
-        browserCache(Date.now());
+        browserCache(Date.now(), sdkModel(32_000, 'unowned/model'));
         let release!: (response: Response) => void;
-        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { release = resolve; })));
+        vi.stubGlobal('fetch', vi.fn((url: string) => url === '/api/openrouter/models'
+            ? Promise.resolve(Response.json([sdkModelToLocal(sdkModel())]))
+            : new Promise<Response>(resolve => { release = resolve; })));
         try {
             const pending = service.fetchModelCatalog();
             const outcome = await Promise.race([pending.then(() => 'ready'), new Promise<string>(resolve => setTimeout(() => resolve('blocked'), 250))]);
@@ -119,10 +127,12 @@ describe('existing catalog context readiness', () => {
     });
     it('makes model choosers wait for the slower platform instead of using the partial catalog', async () => {
         testRuntimeConfig.value.public.ssrAuthEnabled = true;
-        browserCache(Date.now());
+        browserCache(Date.now(), sdkModel(32_000, 'unowned/model'));
         const direct = sdkModelToLocal(sdkModel(32_000, '@openai/gpt-5.4-mini'));
         let release!: (response: Response) => void;
-        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { release = resolve; })));
+        vi.stubGlobal('fetch', vi.fn((url: string) => url === '/api/openrouter/models'
+            ? Promise.resolve(Response.json([sdkModelToLocal(sdkModel())]))
+            : new Promise<Response>(resolve => { release = resolve; })));
         try {
             const store = useModelStore();
             // The picker still publishes the first platform immediately.
@@ -155,10 +165,56 @@ describe('existing catalog context readiness', () => {
         }
     });
 
+    it('keeps a published provider catalog through a failed refresh before the cache write finishes', async () => {
+        testRuntimeConfig.value.public.ssrAuthEnabled = true;
+        const direct = sdkModelToLocal(sdkModel(32_000, '@openai/gpt-5.4-mini'));
+        const routed = sdkModelToLocal(sdkModel(64_000, 'catalog/model'));
+        let refreshing = false;
+        let releaseWrite!: () => void;
+        let writing!: () => void;
+        const writeGate = new Promise<void>(resolve => { releaseWrite = resolve; });
+        const writeStarted = new Promise<void>(resolve => { writing = resolve; });
+        const originalSet = kv.set;
+        const set = vi.spyOn(kv, 'set').mockImplementation(async (...args) => {
+            if (args[0] === MODELS_CACHE_KEY) { writing(); await writeGate; }
+            return originalSet(...args);
+        });
+        const failed = () => new Response('', { status: 503 });
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/openai/models'
+            ? (refreshing ? failed() : Response.json([direct]))
+            : (refreshing ? Response.json([routed]) : failed())));
+        try {
+            const store = useModelStore();
+            await store.fetchModels({ force: true });
+            await writeStarted;
+            expect(await kv.get(MODELS_CACHE_KEY)).toBeUndefined();
+            const original = await store.resolveContextModel(direct.id);
+            expect(original).toMatchObject({ ok: true, source: 'openai-live' });
+
+            refreshing = true;
+            await store.fetchModels({ force: true });
+            await vi.waitFor(() => {
+                expect(store.catalog.value.map(row => row.id).sort()).toEqual([direct.id, routed.id].sort());
+                expect(store.platformStatus.value).toMatchObject({ openai: 'stale', openrouter: 'ready' });
+            });
+            expect(await store.resolveContextModel(direct.id)).toMatchObject({
+                ok: true, source: 'openai-cache', fetchedAt: original.ok ? original.fetchedAt : null,
+            });
+        } finally {
+            releaseWrite();
+            await Promise.allSettled(set.mock.results.map(result => result.value));
+            set.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('preserves each platform timestamp through a slow stale merge and cache reload', async () => {
         testRuntimeConfig.value.public.ssrAuthEnabled = true;
         const fetchedAt = Date.now() - 3_600_001;
-        browserCache(fetchedAt);
+        await kv.set(MODELS_CACHE_KEY, JSON.stringify({
+            version: 1, owner: await modelCatalogIdentity().persistent(),
+            data: [sdkModelToLocal(sdkModel())], fetchedAt,
+        }));
         const direct = sdkModelToLocal(sdkModel(32_000, '@openai/gpt-5.4-mini'));
         let release!: (response: Response) => void;
         const held = new Promise<Response>(resolve => { release = resolve; });
@@ -187,6 +243,28 @@ describe('existing catalog context readiness', () => {
         } finally { release(new Response('', { status: 503 })); vi.unstubAllGlobals(); }
     });
 
+    it('persists a single workspace copy and refetches after a connection change', async () => {
+        const store = useModelStore();
+        list.mockImplementationOnce(async () => pages(sdkModel(32_000, 'first/model')))
+            .mockImplementationOnce(async () => pages(sdkModel(64_000, 'second/model')));
+        expect((await store.fetchModels())[0]?.id).toBe('first/model');
+        await vi.waitFor(async () => expect((await kv.get(MODELS_CACHE_KEY))?.value).toContain('first/model'));
+        expect(localStorage.getItem('openrouter_model_catalog_v1')).toBeNull();
+        expect((await store.fetchModels())[0]?.id).toBe('first/model');
+        catalogConnectionChanged();
+        expect((await store.fetchModels())[0]?.id).toBe('second/model');
+        expect(list).toHaveBeenCalledTimes(2);
+    });
+    it('migrates only a compatible local legacy list after a successful workspace write', async () => {
+        const fetchedAt = Date.now() - 1000;
+        browserCache(fetchedAt);
+        const store = useModelStore();
+        expect((await store.fetchModels())[0]?.id).toBe('catalog/model');
+        await vi.waitFor(() => expect(localStorage.getItem('openrouter_model_catalog_v1')).toBeNull());
+        const saved = await kv.get(MODELS_CACHE_KEY);
+        expect(JSON.parse(saved!.value as string)).toMatchObject({ fetchedAt, owner: await modelCatalogIdentity().persistent() });
+        expect(list).not.toHaveBeenCalled();
+    });
     it('does not renew expired metadata merely by rewriting its KV record', async () => {
         const fetchedAt = Date.now() - 3 * 24 * 60 * 60 * 1000;
         await kv.set(MODELS_CACHE_KEY, JSON.stringify({ version: 1, data: [sdkModelToLocal(sdkModel(32_000))], fetchedAt }));
@@ -234,6 +312,47 @@ describe('existing catalog context readiness', () => {
         useModelStore().catalog.value[0]!.context_length = 99;
         expect(result.metadata.context_length).toBe(1_000_000);
         expect(Object.isFrozen(result.metadata)).toBe(true);
+    });
+
+    it('finishes the preview without a saved AI settings row', async () => {
+        const store = useModelStore();
+        await store.addFavoriteModel(sdkModelToLocal(sdkModel()));
+        const scope = effectScope();
+        try {
+            const preview = scope.run(() => useContextPreview({
+                threadId: undefined, model: 'catalog/model', text: 'hello',
+            }))!;
+            await vi.waitFor(() => expect(preview.state.value).toMatchObject({
+                pending: false, admission: { ok: true },
+            }), { timeout: 3000 });
+            expect(list).not.toHaveBeenCalled();
+        } finally { scope.stop(); }
+    });
+
+    it('settles when reloading incomplete model metadata recreates the same reasoning config', async () => {
+        await kv.set('ai_settings', JSON.stringify({ version: 1 }));
+        const invalid = sdkModel(0);
+        invalid.topProvider.contextLength = 0;
+        invalid.supportedParameters = ['reasoning'];
+        list.mockImplementation(async () => pages(invalid));
+        const store = useModelStore();
+        await store.addFavoriteModel(sdkModelToLocal(invalid));
+        const scope = effectScope();
+        const effort = ref('low');
+        try {
+            const preview = scope.run(() => useContextPreview({
+                threadId: undefined, model: invalid.id, text: 'hello',
+                reasoning: computed(() => resolveReasoningConfig({
+                    model: store.resolveKnownModel(invalid.id).model, enabled: true, effort: effort.value,
+                })),
+            }))!;
+            await vi.waitFor(() => expect(preview.state.value).toMatchObject({
+                pending: false, admission: { ok: false, code: 'model_metadata_unavailable' },
+            }), { timeout: 3000 });
+            list.mockImplementation(async () => pages());
+            effort.value = 'high';
+            await vi.waitFor(() => expect(preview.state.value.admission?.ok).toBe(true), { timeout: 3000 });
+        } finally { scope.stop(); }
     });
 
     it('keeps invalid capacity recoverable through a later explicit refresh', async () => {

@@ -22,9 +22,10 @@
                 type="button"
                 :title="`Search everything (${shortcutLabel})`"
                 aria-label="Open command palette"
+                aria-keyshortcuts="Meta+K Control+K"
                 @click="commandPalette.open()"
             >
-                {{ shortcutLabel }}
+                <span aria-hidden="true">{{ shortcutLabel }}</span>
             </button>
         </template>
     </UInput>

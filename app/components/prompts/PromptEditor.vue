@@ -1,5 +1,6 @@
 <template>
     <div
+        :aria-busy="loading"
         class="prompt-editor-shell flex h-full w-full flex-col bg-[var(--md-surface)]"
     >
         <div
@@ -14,6 +15,7 @@
             <UInput
                 ref="titleInput"
                 v-model="titleDraft"
+                :disabled="!editable"
                 v-bind="promptTitleInputProps"
                 aria-label="Prompt title"
                 class="prompt-editor-title-input flex-1"
@@ -21,6 +23,7 @@
             />
             <UButton
                 v-if="record"
+                :disabled="!editable"
                 v-bind="favoriteButtonProps"
                 :icon="
                     record.favorite
@@ -44,10 +47,15 @@
                 </UTooltip>
             </div>
         </div>
+        <div v-if="status === 'error' && pending" role="alert" class="flex items-center gap-2 p-3 text-sm">
+            Changes could not be saved. Retry or discard your unsaved changes.
+            <UButton @click="retrySave">Retry</UButton>
+            <UButton color="neutral" variant="outline" @click="discard">Discard</UButton>
+        </div>
         <div class="prompt-editor-body flex-1 min-h-0 overflow-y-auto">
             <div
-                v-if="loading"
-                class="prompt-editor-loading p-6 text-sm text-neutral-500"
+                v-if="loading && !record"
+                class="or3-loading-delay prompt-editor-loading p-6 text-sm text-neutral-500"
             >
                 Loading…
             </div>
@@ -59,6 +67,7 @@
             </div>
             <div
                 v-else
+                :inert="!editable"
                 class="prompt-editor-body-shell mx-auto w-full max-w-[900px] p-4 pb-24 sm:p-8"
             >
                 <div
@@ -98,7 +107,7 @@
                             class="min-w-0 flex-1"
                             placeholder="Add a tag"
                             aria-label="Add prompt tag"
-                            @keydown.enter.prevent="addTag"
+                            @keydown.enter="acceptEnter($event) && addTag()"
                         />
                         <UButton
                             size="sm"
@@ -121,6 +130,7 @@
 </template>
 
 <script setup lang="ts">
+import { acceptEnter } from '~/utils/keyboard-composition';
 const hoistedShellBackIcon = useIcon('shell.back');
 const hoistedCatalogStarFilledIcon = useIcon('catalog.star.filled');
 const hoistedCatalogStarIcon = useIcon('catalog.star');
@@ -128,6 +138,7 @@ const hoistedUiCloseIcon = useIcon('ui.close');
 
 import {
     ref,
+    shallowRef,
     onMounted,
     onBeforeUnmount,
     watch,
@@ -135,6 +146,7 @@ import {
     nextTick,
 } from 'vue';
 import { Editor, EditorContent } from '@tiptap/vue-3';
+import type { JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Placeholder } from '@tiptap/extensions/placeholder';
 import { useDebounceFn } from '@vueuse/core';
@@ -147,7 +159,11 @@ import {
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
 import { buildThemeOverrideProps } from '~/composables/ui/themeOverrideProps';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
+import { getWorkspaceGeneration } from '~/db/client';
 import { isBrowser } from '~/utils/env';
+import { replaceEditorDocument } from '~/utils/editor/replace-editor-document';
 
 // selectTitle: a just-created prompt's fallback title is selected, so typing names it.
 const props = defineProps<{ promptId: string; selectTitle?: boolean }>();
@@ -156,137 +172,202 @@ const emit = defineEmits<{
     (e: 'saved', prompt: PromptRecord): void;
 }>();
 
+const workspace = getWorkspaceGeneration();
+let disposed = false;
 const titleInput = ref<{ $el?: HTMLElement } | null>(null);
 const record = ref<PromptRecord | null>(null);
 const loading = ref(true);
 const titleDraft = ref('');
 const editor = ref<Editor | null>(null);
-const pendingTitle = ref<string | undefined>();
-const pendingContent = ref<any | undefined>();
+const pending = shallowRef<UpdatePromptPatch>();
+let saving: Promise<boolean> | undefined;
 const tagDraft = ref('');
 const status = ref<'idle' | 'saving' | 'error' | 'loading'>('loading');
 
+const editable = computed(() => !loading.value && record.value?.id === props.promptId);
+let revision = 0;
+let scopeValid = true;
+function invalidateOwner() {
+    scopeValid = false;
+    ++revision;
+    scheduleSave.cancel();
+    record.value = null;
+    pending.value = undefined;
+    titleDraft.value = tagDraft.value = '';
+    editor.value?.destroy();
+    editor.value = null;
+    loading.value = false;
+    status.value = 'error';
+}
+const stopReset = subscribePrivateCacheReset(invalidateOwner);
+watch(() => {
+    const owner = getLocalWorkspaceSession();
+    return JSON.stringify([owner?.user?.id, owner?.workspace?.id, owner?.role, owner?.authorizationRevision]);
+}, invalidateOwner, { flush: 'sync' });
+
 async function load(id: string) {
+    if (!scopeValid || disposed || workspace !== getWorkspaceGeneration()) return;
+    const request = ++revision;
+    const current = () => !disposed && request === revision && id === props.promptId
+        && workspace === getWorkspaceGeneration();
     loading.value = true;
+    if (pending.value || saving) {
+        const saved = await flush();
+        if (!current()) return;
+        if (!saved) {
+            loading.value = false;
+            return;
+        }
+    }
+    tagDraft.value = '';
     status.value = 'loading';
     try {
         const rec = await getPrompt(id);
+        if (!current()) return;
         record.value = rec || null;
+        titleDraft.value = rec?.title ?? '';
         if (rec) {
-            titleDraft.value = rec.title;
+            ensureEditor(rec.content);
             status.value = 'idle';
         } else {
             status.value = 'error';
         }
     } catch (e) {
+        if (!current()) return;
+        record.value = null;
+        titleDraft.value = '';
         status.value = 'error';
         console.warn('[PromptEditor] load failed', e);
     } finally {
-        loading.value = false;
+        if (current()) loading.value = false;
     }
+    if (!current() || !props.selectTitle || !record.value) return;
+    await nextTick();
+    if (!current() || !editable.value) return;
+    const input = titleInput.value?.$el?.querySelector('input');
+    input?.focus({ preventScroll: true });
+    input?.select();
 }
 
 const scheduleSave = useDebounceFn(() => {
     void flush();
 }, 600);
 
-async function flush() {
-    if (!record.value) return;
-    if (pendingTitle.value === undefined && pendingContent.value === undefined)
-        return;
+function guardUnload(event: BeforeUnloadEvent) {
+    if (!pending.value && !saving) return;
+    event.preventDefault();
+    event.returnValue = '';
+}
+
+function flush(): Promise<boolean> {
+    scheduleSave.cancel();
+    if (saving) return saving;
+    if (!record.value || !pending.value) return Promise.resolve(true);
+    saving = savePending(record.value.id).finally(() => { saving = undefined; });
+    return saving;
+}
+
+defineExpose({ flush });
+
+async function savePending(id: string) {
     status.value = 'saving';
     try {
-        const patch: UpdatePromptPatch = {};
-        if (pendingTitle.value !== undefined) patch.title = pendingTitle.value;
-        if (pendingContent.value !== undefined)
-            patch.content = pendingContent.value;
-        const updated = await updatePrompt(record.value.id, patch);
-        if (updated) {
+        while (pending.value) {
+            if (workspace !== getWorkspaceGeneration()) throw new Error('Workspace changed');
+            const patch = pending.value;
+            const updated = await updatePrompt(id, patch);
+            if (!updated || record.value?.id !== id || workspace !== getWorkspaceGeneration()) throw new Error('Prompt unavailable');
             record.value = updated;
-            titleDraft.value = updated.title;
-            status.value = 'idle';
+            // Clear only fields still matching the snapshot that just committed.
+            const remaining = { ...pending.value };
+            for (const field of Object.keys(patch) as (keyof UpdatePromptPatch)[]) {
+                if (remaining[field] === patch[field]) delete remaining[field];
+            }
+            pending.value = Object.keys(remaining).length ? remaining : undefined;
+            if (remaining.title === undefined) titleDraft.value = updated.title;
             emit('saved', updated);
-        } else {
-            status.value = 'error';
         }
-    } catch (e) {
+        status.value = 'idle';
+        return true;
+    } catch (error) {
+        if (!scopeValid) return false;
+        scheduleSave.cancel();
         status.value = 'error';
-        console.warn('[PromptEditor] save failed', e);
-    } finally {
-        pendingTitle.value = undefined;
-        pendingContent.value = undefined;
+        console.warn('[PromptEditor] save failed', error);
+        return false;
     }
 }
 
-async function updateMetadata(patch: UpdatePromptPatch) {
-    if (!record.value) return;
-    status.value = 'saving';
-    try {
-        const updated = await updatePrompt(record.value.id, patch);
-        if (!updated) {
-            status.value = 'error';
-            return;
-        }
-        record.value = updated;
-        status.value = 'idle';
-        emit('saved', updated);
-    } catch (error) {
-        status.value = 'error';
-        console.warn('[PromptEditor] metadata save failed', error);
+function updateMetadata(patch: UpdatePromptPatch) {
+    pending.value = { ...pending.value, ...patch };
+    return flush();
+}
+
+async function retrySave() {
+    const request = revision;
+    if (await flush() && request === revision && scopeValid && !disposed && record.value?.id !== props.promptId) {
+        await load(props.promptId);
     }
+}
+
+function discard() {
+    if (saving) return;
+    scheduleSave.cancel();
+    pending.value = undefined;
+    emit('back');
 }
 
 function toggleFavorite() {
-    if (!record.value) return;
-    void updateMetadata({ favorite: !record.value.favorite });
+    if (!editable.value || !record.value) return;
+    const currentFavorite = pending.value?.favorite ?? record.value.favorite;
+    void updateMetadata({ favorite: !currentFavorite });
 }
 
 function addTag() {
-    if (!record.value) return;
+    if (!editable.value || !record.value) return;
     const tag = tagDraft.value.trim();
     if (!tag) return;
     tagDraft.value = '';
-    void updateMetadata({ tags: [...record.value.tags, tag] });
+    const currentTags = pending.value?.tags ?? record.value.tags;
+    void updateMetadata({ tags: [...currentTags, tag] });
 }
 
 function removeTag(tagToRemove: string) {
-    if (!record.value) return;
+    if (!editable.value || !record.value) return;
     const key = tagToRemove.toLocaleLowerCase();
+    const currentTags = pending.value?.tags ?? record.value.tags;
     void updateMetadata({
-        tags: record.value.tags.filter(
+        tags: currentTags.filter(
             (tag) => tag.toLocaleLowerCase() !== key
         ),
     });
 }
 
 async function handleBack() {
-    const cancel = (scheduleSave as unknown as { cancel?: () => void }).cancel;
-    cancel?.();
-    await flush();
-    emit('back');
+    const request = revision;
+    if (await flush() && request === revision && !disposed && scopeValid) emit('back');
 }
 
 function onTitleChange() {
-    pendingTitle.value = titleDraft.value;
+    if (!editable.value) return;
+    pending.value = { ...pending.value, title: titleDraft.value };
     scheduleSave();
 }
 
 function emitContent() {
-    if (!editor.value || editor.value.isDestroyed) return;
-    pendingContent.value = editor.value.getJSON();
+    if (!editable.value || !editor.value || editor.value.isDestroyed) return;
+    pending.value = { ...pending.value, content: editor.value.getJSON() as UpdatePromptPatch['content'] };
     scheduleSave();
 }
 
 const defaultContent = { type: 'doc', content: [] };
 
-function ensureEditor(content?: any) {
+function ensureEditor(content: JSONContent | null) {
     if (!isBrowser()) return;
     if (editor.value) {
-        if (content) {
-            editor.value.commands.setContent(content || defaultContent, {
-                emitUpdate: false,
-            });
-        }
+        // Undo must not cross into the empty editor or the previous prompt:
+        // either would be autosaved over this one.
+        replaceEditorDocument(editor.value as Editor, content);
         return;
     }
     try {
@@ -297,7 +378,7 @@ function ensureEditor(content?: any) {
                     placeholder: 'Type your system instructions…',
                 }),
             ],
-            content: content || defaultContent,
+            content,
             editorProps: {
                 attributes: {
                     role: 'textbox',
@@ -313,41 +394,22 @@ function ensureEditor(content?: any) {
     }
 }
 
-watch(
-    record,
-    (rec) => {
-        if (!rec) return;
-        ensureEditor(rec.content || defaultContent);
-    },
-    { immediate: true }
-);
-
-async function selectNewTitle() {
-    if (!props.selectTitle || !record.value) return;
-    await nextTick();
-    const input = titleInput.value?.$el?.querySelector('input');
-    input?.focus();
-    input?.select();
-}
-
 onMounted(async () => {
+    window.addEventListener('beforeunload', guardUnload);
     ensureEditor(defaultContent);
     await load(props.promptId);
-    await selectNewTitle();
 });
 
 watch(
     () => props.promptId,
-    async (id) => {
-        await load(id);
-        await selectNewTitle();
-    }
+    (id) => void load(id),
+    { flush: 'sync' }
 );
 
 onBeforeUnmount(() => {
-    // vueuse's useDebounceFn returns a callable with a cancel() method
-    const cancel = (scheduleSave as unknown as { cancel?: () => void }).cancel;
-    cancel?.();
+    disposed = true;
+    stopReset();
+    window.removeEventListener('beforeunload', guardUnload);
     void flush();
     editor.value?.destroy();
 });
@@ -424,9 +486,6 @@ const statusText = computed(() => {
 </script>
 
 <style scoped>
-.prose :where(h1, h2) {
-    font-family: 'Press Start 2P', monospace;
-}
 .prosemirror-host :deep(.ProseMirror) {
     outline: none;
     white-space: pre-wrap;

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createError, getHeader, getQuery, getRouterParam, setResponseHeader, setResponseStatus, type H3Event } from 'h3';
 import { getActiveStorageGatewayAdapter } from '../storage/gateway/registry';
 import { templateSlug } from '../../shared/workspace-templates/schema';
+import { readBounded } from '../../shared/files/read-bounded';
 import { requireTemplateHost } from './access';
 import { published, unavailable, type MediaRef, type PublicationRecord } from './store';
 import type { PublicTemplatePage, TemplatePage } from '../../shared/workspace-templates/schema';
@@ -72,11 +73,17 @@ export async function discardMedia(refs: MediaRef[]) {
     }
 }
 export async function editorMedia(page: TemplatePage, record: PublicationRecord) {
-    const data = new Map<string, string>();
-    for (const [digest, ref] of Object.entries(record.media)) {
+    const needed = new Set<string>();
+    mapTemplateMedia(page, (_, digest) => {
+        needed.add(digest);
+        return digest;
+    });
+    const data = new Map(await readBounded([...needed], async digest => {
+        const ref = Object.hasOwn(record.media, digest) && record.media[digest];
+        if (!ref) unavailable();
         const bytes = await mediaStorage().read(ref.id);
-        data.set(digest, 'data:' + ref.mime + ';base64,' + Buffer.from(bytes).toString('base64'));
-    }
+        return [digest, 'data:' + ref.mime + ';base64,' + Buffer.from(bytes).toString('base64')] as const;
+    }));
     return mapTemplateMedia(page, (_, digest) => data.get(digest)!);
 }
 

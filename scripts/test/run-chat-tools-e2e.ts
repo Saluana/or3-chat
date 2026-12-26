@@ -1,12 +1,24 @@
+import { availableParallelism } from 'node:os';
+
 function git(...args: string[]) {
     const result = Bun.spawnSync(['git', ...args], { stdout: 'pipe', stderr: 'pipe' });
     if (result.exitCode !== 0) throw new Error(`Cannot identify test source: ${result.stderr.toString()}`);
     return result.stdout.toString().trim();
 }
 
-const child = Bun.spawn(['bunx', 'playwright', 'test', 'tests/e2e/chat-tools.spec.ts', '--workers=1',
+const extraArgs = process.argv.slice(2);
+const hasExplicitWorkers = extraArgs.some(arg => arg === '--workers' || arg.startsWith('--workers=') || arg === '-j' || /^-j\d/.test(arg));
+// Every test in chat-tools.spec.ts runs in its own browser context and IndexedDB
+// with per-page route interception against the stateless harness server, so CI
+// runs up to 2 Playwright workers and leaves a core for the Nuxt dev server.
+// Local runs use one browser unless OR3_CHAT_TOOLS_WORKERS asks for more.
+const defaultWorkers = process.env.OR3_CHAT_TOOLS_WORKERS
+    ?? String(process.env.CI === 'true' ? Math.max(1, Math.min(2, availableParallelism() - 1)) : 1);
+const workerArgs = hasExplicitWorkers ? [] : [`--workers=${defaultWorkers}`];
+
+const child = Bun.spawn(['bunx', 'playwright', 'test', 'tests/e2e/chat-tools.spec.ts', ...workerArgs,
     '--reporter=line,./scripts/test/chat-tools-reporter.ts', '--output=test-results/chat-tools/browser',
-    ...process.argv.slice(2)], {
+    ...extraArgs], {
     stdout: 'inherit', stderr: 'inherit', env: { ...process.env,
         OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '', NUXT_OPENROUTER_API_KEY: '',
         OR3_CHAT_TOOLS_TEST_HARNESS: 'true', SSR_AUTH_ENABLED: 'false',

@@ -1,10 +1,14 @@
 import { filterTurnCatalog } from '~/core/hooks/workspace-actions';
+import { workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { prepareUploadHints } from '~/utils/chat/upload-hints';
+import { mediaAttachmentPlan, retryMediaFiles } from '~/utils/or-media/composer';
+import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import type { Ref } from 'vue';
 import type { useToast } from '#imports';
 import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
 import { consumeChatSendHandled, isChatSendHandled } from '~/utils/chat/send-interception';
-import type { ChatSettings, ModelInfo, ExtendedSendMessageParams } from '~~/types/chat-internal';
+import type { ExtendedSendMessageParams } from '~~/types/chat-internal';
 import type { ChatMessage, ContentPart, SendMessageParams, SendResult, ToolDefinition } from '~/utils/chat/types';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { prepareLossyRequest, confirmLossyRequest } from '~/utils/chat/lossy-request';
@@ -27,11 +31,14 @@ import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { inferMimeFromUrl } from '~/utils/chat/files';
 import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput, unsupportedImageInputMessage } from '~/utils/modelCatalog';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
+import { captureTurnReads } from './turnReads';
+import { startToolDecision } from '~/utils/chat/tool-routing';
 import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 import { missingConnectorKeys, withDefaultDraftConnectorGrants } from '~/composables/connectors/useConnectors';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { useModelStore } from '~/composables/chat/useModelStore';
-import { resolveDefaultModel } from '~/core/auth/models-service';
+import { LAST_MODEL_KEY, resolveChatDefault } from '~/utils/chat/default-model';
+import { getCachedWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { DEFAULT_PROMPT_SELECTION } from '~/utils/chat/prompt-utils';
 import { selectFirstMessagePrompt } from '~/utils/chat/prompt-routing';
 import { presentError } from '~~/shared/errors';
@@ -66,6 +73,7 @@ export function createTurnPreparation(ports: {
     guestAccessEnabled: Readonly<Ref<boolean>>;
     backgroundStreamingAllowed: Readonly<Ref<boolean>>;
     ssrAuthEnabled: () => boolean;
+    cloudStorage?: import('../attachment-identity').AttachmentStorage;
     startLogin: () => void;
     taskPrompt: () => unknown;
     enforceClientLimits: (isNewThread: boolean) => Promise<boolean>;
@@ -88,7 +96,7 @@ export function createTurnPreparation(ports: {
             content = contentOrParams;
             sendMessagesParams = maybeParams || {
                 files: [],
-                model: ports.defaultModel,
+                model: requestScope.threadId ? ports.defaultModel : undefined,
                 file_hashes: [],
                 online: false,
                 context_hashes: [],
@@ -125,8 +133,19 @@ export function createTurnPreparation(ports: {
         const ownsPreparation = () => !isRequestCancelled(requestScope) && !preparationSignal.aborted
             && requestScope.ownsView() && getDb() === requestScope.originDb
             && getWorkspaceGeneration() === workspaceGeneration;
+        const aiSettings = useAiSettings();
         const { resolveChatProject, readProjectWorkspace, moveChatToProject } = await import('~/db/project-workspace');
-        const initialProjectId = requestScope.threadId ? await resolveChatProject(requestScope.originDb, requestScope.threadId) : null;
+        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        const reads = captureTurnReads();
+        const waits = { externalWait: false };
+        const markExternalWait = () => { waits.externalWait = true; };
+        const [initialProjectId, capturedPreference, recovery] = await Promise.all([
+            requestScope.threadId ? resolveChatProject(requestScope.originDb, requestScope.threadId) : null,
+            aiSettings.captureContextPreference(),
+            requestScope.threadId && !sendMessagesParams.historyOverride
+                ? requestScope.originDb.chat_request_recoveries.get(requestScope.threadId) : undefined,
+        ]);
+        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
         requestScope.expectedProjectId = initialProjectId;
         // Project intake is tied to the active pane. A pending navigation must
         // not allow that intake to write after the pane has changed.
@@ -148,13 +167,29 @@ export function createTurnPreparation(ports: {
                 await moveChatToProject(scope, requestScope.threadId, initialProjectId, { family: false });
         }
         const projectState = initialProjectId ? await readProjectWorkspace(requestScope.originDb, initialProjectId) : undefined;
-        const capturedPreference = await useAiSettings().captureContextPreference();
         if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
-        const masterPrompt = useAiSettings().settings.value.masterSystemPrompt;
+        const settings = aiSettings.settings.value;
+        const masterPrompt = settings.masterSystemPrompt;
+        const modelStore = useModelStore();
+        const hasOpenRouterKey = (allowUserOverride.value && connected.value) || Boolean(effectiveApiKey.value) || hasInstanceKey.value;
+        let fallbackModel: string | undefined;
+        if (!requestScope.threadId && !sendMessagesParams.model) {
+            let lastSelected: string | null = null;
+            try { lastSelected = localStorage.getItem(LAST_MODEL_KEY); } catch { /* Storage may be disabled. */ }
+            const choice = resolveChatDefault({
+                settings, policy: getCachedWorkspaceModels(), store: modelStore,
+                lastSelected, recommended: ports.defaultModel,
+                isConnected: id => isOpenAiModel(id) || hasOpenRouterKey,
+            });
+            if (!choice.id) return early({ status: 'rejected', requestId, reason: 'unavailable',
+                error: 'Choose an available model in chat settings before sending.' });
+            sendMessagesParams.model = choice.id;
+            if (choice.fellBackFromFixed) fallbackModel = choice.id;
+        }
 
         // OpenAI models use the server's OpenAI credential, which the stream route checks.
-        const hasKey = isOpenAiModel(sendMessagesParams.model || ports.defaultModel)
-            || (allowUserOverride.value && connected.value) || Boolean(effectiveApiKey.value) || hasInstanceKey.value;
+        const hasKey = isOpenAiModel(sendMessagesParams.model || projectState?.settings.default_model || ports.defaultModel)
+            || hasOpenRouterKey;
         if (!hasKey) {
             if (allowUserOverride.value && guestAccessEnabled.value) {
                 // Guest access enabled - trigger OpenRouter login
@@ -193,7 +228,6 @@ export function createTurnPreparation(ports: {
             });
         }
 
-        const modelStore = useModelStore();
         const checkConnectorKeys = (preferences: Awaited<ReturnType<typeof readChatToolPreferences>>) => {
             const missing = missingConnectorKeys(preferences);
             if (missing.length) return early({ status: 'rejected', requestId, reason: 'missing_credentials',
@@ -202,7 +236,6 @@ export function createTurnPreparation(ports: {
         // Reuse the already filtered native payload, never request/delegation hooks.
         const requiredRecoveryId = sendMessagesParams.retryRecoveryRequestId;
         if (requestScope.threadId && !sendMessagesParams.historyOverride) {
-            const recovery = await requestScope.originDb.chat_request_recoveries.get(requestScope.threadId);
             if (recovery && (!requiredRecoveryId || recovery.request_id === requiredRecoveryId)
                 && recovery.input_fingerprint === await recoveryInputFingerprint(content, sendMessagesParams)
                 && !await discardStaleRecovery(requestScope.originDb, recovery)) {
@@ -265,66 +298,23 @@ export function createTurnPreparation(ports: {
             return early({ status: 'aborted', requestId, reason: 'aborted' });
         }
 
-        const canSend = await enforceClientLimits(!requestScope.threadId);
+        const preparationThreadId = requestScope.threadId;
+        const localReads = !initialProjectId && !hadPreparationFilter
+            && !hooks.hasFilter('db.kv.getByName:filter:output') && !hooks.hasFilter('db.threads.getSystemPrompt:filter:output');
+        const readPreferences = () => readChatToolPreferenceSnapshot(requestScope.originDb, preparationThreadId, toolDraftId);
+        const [canSend, historyRead, promptRead, preferenceRead] = await Promise.all([
+            enforceClientLimits(!preparationThreadId),
+            preparationThreadId && localReads
+                ? resolveThreadProjection(preparationThreadId, requestScope.originDb)
+                    .then(projection => ({ projection }), (error: unknown) => ({ error })) : undefined,
+            localReads && !capturedPreference.experimentalPromptSelection
+                ? buildSystemPromptMessage({ threadId: preparationThreadId, promptSelection: newPromptSelection,
+                    activePromptContent: taskPrompt, masterPrompt }) : undefined,
+            localReads ? readPreferences() : undefined,
+        ]);
         if (!canSend)
             return early({ status: 'rejected', requestId, reason: 'client_limit' });
 
-        if (!requestScope.threadId) {
-            try {
-                const { settings } = useAiSettings();
-                const settingsValue = settings.value as
-                    | ChatSettings
-                    | undefined;
-                const { catalog } = useModelStore();
-                let lastSelected: string | null = null;
-                const defaultModelMode: 'lastSelected' | 'fixed' =
-                    settingsValue?.defaultModelMode === 'fixed'
-                        ? 'fixed'
-                        : 'lastSelected';
-                try {
-                    if (typeof window !== 'undefined')
-                        lastSelected = localStorage.getItem(
-                            'last_selected_model'
-                        );
-                } catch {
-                    /* intentionally empty */
-                }
-                const chosen = resolveDefaultModel(
-                    {
-                        defaultModelMode,
-                        fixedModelId: settingsValue?.fixedModelId ?? null,
-                    },
-                    {
-                        isAvailable: (id: string) =>
-                            catalog.value.some((m: ModelInfo) => m.id === id),
-                        lastSelectedModelId: () => lastSelected,
-                        recommendedDefault: () => ports.defaultModel,
-                    }
-                );
-                if (!sendMessagesParams.model) {
-                    sendMessagesParams.model = chosen.id;
-                }
-                if (
-                    settingsValue?.defaultModelMode === 'fixed' &&
-                    chosen.reason !== 'fixed'
-                ) {
-                    try {
-                        toast.add({
-                            title: 'Model fallback in effect',
-                            description:
-                                'Your fixed model was not used. Falling back to last selected or default.',
-                            duration: 3500,
-                        });
-                    } catch {
-                        /* intentionally empty */
-                    }
-                }
-            } catch {
-                /* intentionally empty */
-            }
-        } // END create-new-thread block
-
-        const preparationThreadId = requestScope.threadId;
         // Reserve the actual new-thread ID, reused by the existing creator
         // after admission. No assistant IDs or saved-row hooks run here.
         // Blank panes use either undefined or the empty string. Neither is a
@@ -333,7 +323,9 @@ export function createTurnPreparation(ports: {
 
         ports.flushForSend();
 
-        const prevAssistantRaw = [...rawMessages.value]
+        // A retry already carries the original message's ordered hashes. The
+        // superseded assistant's generated files are not inputs to that message.
+        const prevAssistantRaw = sendMessagesParams.retryReplacement ? undefined : [...rawMessages.value]
             .reverse()
             .find((m) => m.role === 'assistant');
         const prevAssistant = prevAssistantRaw
@@ -408,22 +400,30 @@ export function createTurnPreparation(ports: {
                 (t): t is string => typeof t === 'string' && t.trim() !== ''
             )
             .join('\n\n');
+        let uploadHistory: import('~/db').Message[] = [];
         let canonicalHistory = sendMessagesParams.historyOverride ?? rawMessages.value.slice();
         let measuredUsage: unknown;
         let sourceFingerprint: string | undefined;
+        let priorUserMessages: import('~/db').Message[] | undefined;
         let firstTurnCanSelectPrompt = !preparationThreadId && newPromptSelection === DEFAULT_PROMPT_SELECTION;
         if (preparationThreadId) {
             try {
-                let projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
+                if (historyRead && 'error' in historyRead) throw historyRead.error;
+                let projection = historyRead?.projection ?? await resolveThreadProjection(preparationThreadId, requestScope.originDb);
                 const asHistory = (rows: typeof projection.messages) => projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(rows));
                 const history = asHistory(projection.messages);
                 const reread = await waitForTranscriptToolResultSync(history, requestScope.originDb, preparationSignal);
                 if (reread) {
+                    markExternalWait();
                     if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
                     projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
                 }
                 sourceFingerprint = requestHistoryFingerprint(projection);
+                uploadHistory = projection.messages;
                 const segment = projection.segments.at(-1);
+                // Use only this thread's raw rows, matching the routing query even on reference branches.
+                if (capturedPreference.experimentalToolRouting)
+                    priorUserMessages = segment?.rows.filter(row => row.role === 'user' && !row.deleted);
                 firstTurnCanSelectPrompt = !!segment && !segment.rows.length && !segment.thread.parent_thread_id
                     && !segment.thread.forked && (!segment.thread.system_prompt_id || segment.thread.system_prompt_id === DEFAULT_PROMPT_SELECTION);
                 for (let i = projection.messages.length - 1; i >= 0; i--) {
@@ -451,7 +451,7 @@ export function createTurnPreparation(ports: {
         requestScope.diagnosticCheckpoint = 'check_model';
         recordPreparationFilter('ai.chat.model:filter:select');
         const modelId = await hooks.applyFilters('ai.chat.model:filter:select', model);
-        const readiness = await modelStore.resolveContextModel(modelId, { signal: preparationSignal });
+        const readiness = await modelStore.resolveContextModel(modelId, { signal: preparationSignal, onCatalogWait: markExternalWait });
         if (!readiness.ok) throw new ChatContextAdmissionError(readiness);
         requestScope.diagnosticCheckpoint = 'prepare_model_request';
         const budgetModelMeta = readiness.model;
@@ -461,16 +461,7 @@ export function createTurnPreparation(ports: {
             ? resolveReasoningConfig({ model: budgetModelMeta, enabled: true, effort: reasoningEffort })
             : undefined;
         const imageInput = acceptsImageInput(budgetModelMeta);
-        // Refuse before any write: silently dropping an image the user just
-        // attached would answer a question about content the model never saw.
-        if (!imageInput && parts.some((part) => part.type === 'image'))
-            return early({ status: 'rejected', requestId, reason: 'unsupported_input',
-                error: unsupportedImageInputMessage(budgetModelMeta.name) });
         const videoInput = acceptsVideoInput(budgetModelMeta);
-        if (!videoInput && parts.some(part => part.type === 'file' && part.mediaType.startsWith('video/'))) {
-            return early({ status: 'rejected', requestId, reason: 'unsupported_input',
-                error: `${budgetModelMeta.name} cannot read video. Choose a video-input model or remove the video.` });
-        }
         const audioInput = acceptsAudioInput(budgetModelMeta);
         if (!audioInput && parts.some(part => part.type === 'file' && part.mediaType.startsWith('audio/'))) {
             return early({ status: 'rejected', requestId, reason: 'unsupported_input',
@@ -495,6 +486,7 @@ export function createTurnPreparation(ports: {
             try {
                 const selection = preparationThreadId ? await getThreadSystemPrompt(preparationThreadId) : newPromptSelection;
                 if (!selection || selection === DEFAULT_PROMPT_SELECTION) {
+                    markExternalWait();
                     firstTurnPromptId = await selectFirstMessagePrompt({ request: persistedUserText, masterPrompt,
                         apiKey: effectiveApiKey.value, workspaceId: requestScope.workspaceId, preference: capturedPreference,
                         signal: preparationSignal, isCurrent: ownsPreparation });
@@ -502,7 +494,7 @@ export function createTurnPreparation(ports: {
             } catch { /* An unavailable decision leaves the default selection in place. */ }
             if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
         }
-        const systemMessage = await buildSystemPromptMessage({ threadId: firstTurnPromptId ? undefined : preparationThreadId,
+        const systemMessage = promptRead !== undefined ? promptRead : await buildSystemPromptMessage({ threadId: firstTurnPromptId ? undefined : preparationThreadId,
             promptSelection: firstTurnPromptId ?? newPromptSelection, activePromptContent: taskPrompt,
             masterPrompt });
         const candidateUser: ChatMessage = { role: 'user', content: parts,
@@ -513,7 +505,54 @@ export function createTurnPreparation(ports: {
         recordPreparationFilter('ai.chat.messages:filter:input');
         const effectiveMessages = await hooks.applyFilters('ai.chat.messages:filter:input', messagesWithSystemRaw);
         const sanitizedEffectiveMessages = (Array.isArray(effectiveMessages) ? effectiveMessages : []).filter(shouldKeepAssistantMessage);
+        const readOnlyRetry = sendMessagesParams.retryReadOnly === true;
+        const modalities = getChatModalities(readiness.metadata);
+        const toolRegistry = useToolRegistry();
+        const modelSupportsTools = openRouterToolCapability(budgetModelMeta) !== 'unsupported';
+        const { settings: projectSettings } = requestScope.projectContext ?? {};
+        const getTurnTools = (preferences: Awaited<ReturnType<typeof readChatToolPreferences>>, keepTool = (_tool: ToolDefinition) => true) =>
+            modelSupportsTools ? filterTurnTools(toolRegistry.getEnabledDefinitions({
+                workspaceId: requestScope.workspaceId, threadId: admissionThreadId,
+            }, preferences).filter(tool => keepTool(tool) && (!readOnlyRetry || isReadOnlyTool(tool)) &&
+                !options.excludedTools?.includes(tool.function.name)),
+            readiness.modelId, { project: projectSettings, cloud: ports.ssrAuthEnabled() }) : [];
+        const snapshot = preferenceRead ?? await readPreferences();
+        const { preferences: savedToolPreferences, revision: reviewedToolRevision } = snapshot;
+        const draftDefaults = !preparationThreadId && !initialProjectId;
+        const chatToolPreferences = draftDefaults ? withDefaultDraftConnectorGrants(savedToolPreferences) : savedToolPreferences;
+        const connectorDraft = !preparationThreadId && hasConnectorGrant(chatToolPreferences);
+        const missingBeforeAdvertisement = connectorDraft ? undefined : checkConnectorKeys(chatToolPreferences);
+        if (missingBeforeAdvertisement) return missingBeforeAdvertisement;
+        const eligibleTools = JSON.parse(JSON.stringify(getTurnTools(chatToolPreferences))) as ToolDefinition[];
+        recordPreparationFilter('ai.tool.catalog:filter:turn');
+        const advertisedToolDefs = await filterTurnCatalog(eligibleTools, {
+            workspaceId: requestScope.workspaceId, threadId: admissionThreadId, requestId,
+        });
+        const connectorForeground = (ports.ssrAuthEnabled() || capturedPreference.experimentalToolRouting) &&
+            advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
+        const forceForeground = readOnlyRetry || connectorForeground || options.forceForeground;
+        let enabledToolDefs = await placeHistoryTools(advertisedToolDefs, { background: !forceForeground && backgroundStreamingAllowed.value,
+            threadId: preparationThreadId, signal: preparationSignal, onNetwork: markExternalWait });
+        const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
+        const browserToolCapability = forceForeground || !hasBrowserTools || !backgroundStreamingAllowed.value
+            ? undefined : await getBackgroundClientToolCapability(preparationSignal, { onNetwork: markExternalWait });
+        const browserToolBridgeAvailable = (!browserToolCapability || browserToolCapability.available) &&
+            (!hasMediaGeneration(advertisedToolDefs) || (browserToolCapability?.durableMedia === true && workspaceFilesAvailable()));
+        const allowBackgroundStreaming = !forceForeground && !requestScope.projectContext && backgroundStreamingAllowed.value && browserToolBridgeAvailable
+            && modalities.length === 1 && modalities[0] === 'text';
+        enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
+        const foregroundToolDefs = filterTurnTools(enabledToolDefs, readiness.modelId, { foreground: true });
+        const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
+        const includeHints = executionTools.length > 0;
+        const excludedRows = sendMessagesParams.retryExcludedMessageIds;
+        if (includeHints && excludedRows?.length) uploadHistory = uploadHistory.filter(row => !excludedRows.includes(row.id));
+        const uploads = await prepareUploadHints(admissionThreadId, requestScope.originDb, uploadHistory, file_hashes, includeHints);
+        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
         let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
+            uploadHint: !includeHints ? undefined : message => message.id ? uploads.hints.get(message.id)
+                : message.file_hashes === candidateUser.file_hashes && message === sanitizedEffectiveMessages.at(-1)
+                    ? uploads.hint : undefined,
+            cloudStorage: ports.cloudStorage,
             assistantHashes, prevAssistantId: prevAssistant?.id, contextHashes: context_hashes,
             fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all',
             acceptsImageInput: imageInput, acceptsAudioInput: audioInput, acceptsVideoInput: videoInput, signal: preparationSignal,
@@ -539,7 +578,6 @@ export function createTurnPreparation(ports: {
         if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
         if (!ownsFilterChain() || preparationHookNames.some((name, index) => (hooks._diagnostics.errors[name] ?? 0) > preparationErrors[index]!))
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request filters changed or failed during preparation. Retry the request.' });
-        const readOnlyRetry = sendMessagesParams.retryReadOnly === true;
         if (prepared.delegation && readOnlyRetry) return early({ status: 'rejected', requestId, reason: 'unavailable',
             error: 'A retry of an interrupted lookup can only use read-only tools.' });
         if (prepared.delegation && requestScope.projectContext) return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This workflow has not declared a project context boundary. Use a normal project chat.' });
@@ -551,42 +589,24 @@ export function createTurnPreparation(ports: {
         orMessages = JSON.parse(JSON.stringify(prepared.messages)) as OpenRouterMessage[];
         if (!prepared.delegation && !orMessages.length)
             return early({ status: 'rejected', requestId, reason: 'empty_context', error: 'No model input remained after preparation.' });
-        const modalities = getChatModalities(readiness.metadata);
-        const toolRegistry = useToolRegistry();
-        const modelSupportsTools = openRouterToolCapability(budgetModelMeta) !== 'unsupported';
-        const { settings: projectSettings } = requestScope.projectContext ?? {};
-        const getTurnTools = (preferences: Awaited<ReturnType<typeof readChatToolPreferences>>, keepTool = (_tool: ToolDefinition) => true) =>
-            modelSupportsTools ? filterTurnTools(toolRegistry.getEnabledDefinitions({
-                workspaceId: requestScope.workspaceId, threadId: admissionThreadId,
-            }, preferences).filter(tool => keepTool(tool) && (!readOnlyRetry || isReadOnlyTool(tool)) &&
-                !options.excludedTools?.includes(tool.function.name)),
-            readiness.modelId, { project: projectSettings, cloud: ports.ssrAuthEnabled() }) : [];
-        const { preferences: savedToolPreferences, revision: reviewedToolRevision } = await readChatToolPreferenceSnapshot(
-            requestScope.originDb, preparationThreadId, toolDraftId);
-        const draftDefaults = !preparationThreadId && !initialProjectId;
-        const chatToolPreferences = draftDefaults ? withDefaultDraftConnectorGrants(savedToolPreferences) : savedToolPreferences;
-        const connectorDraft = !preparationThreadId && hasConnectorGrant(chatToolPreferences);
-        const missingBeforeAdvertisement = connectorDraft ? undefined : checkConnectorKeys(chatToolPreferences);
-        if (missingBeforeAdvertisement) return missingBeforeAdvertisement;
-        const eligibleTools = JSON.parse(JSON.stringify(getTurnTools(chatToolPreferences))) as ToolDefinition[];
-        recordPreparationFilter('ai.tool.catalog:filter:turn');
-        const advertisedToolDefs = await filterTurnCatalog(eligibleTools, {
-            workspaceId: requestScope.workspaceId, threadId: admissionThreadId, requestId,
-        });
-        const connectorForeground = (ports.ssrAuthEnabled() || capturedPreference.experimentalToolRouting) &&
-            advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
-        const forceForeground = readOnlyRetry || connectorForeground || options.forceForeground;
-        let enabledToolDefs = await placeHistoryTools(advertisedToolDefs, { background: !forceForeground && backgroundStreamingAllowed.value,
-            threadId: preparationThreadId, signal: preparationSignal });
-        const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
-        const browserToolCapability = forceForeground || !hasBrowserTools || !backgroundStreamingAllowed.value
-            ? undefined : await getBackgroundClientToolCapability(preparationSignal);
-        const browserToolBridgeAvailable = !browserToolCapability || browserToolCapability.available;
-        const allowBackgroundStreaming = !forceForeground && !requestScope.projectContext && backgroundStreamingAllowed.value && browserToolBridgeAvailable
-            && modalities.length === 1 && modalities[0] === 'text';
-        enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
-        const foregroundToolDefs = filterTurnTools(enabledToolDefs, readiness.modelId, { foreground: true });
-        const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
+        // Check the final execution set after model, project, retry and plugin filters.
+        // The request builder already omits bytes the chat model cannot read.
+        const referenceTools = !prepared.delegation && hasMediaGeneration(executionTools) && workspaceFilesAvailable()
+            ? executionTools : [];
+        let referenceFiles = hydratedFiles;
+        if (sendMessagesParams.retryReplacement && !referenceFiles.length && file_hashes.length) {
+            // Retry only carries hashes. Check the originals even when tools were disabled.
+            const metadata = await requestScope.originDb.file_meta.bulkGet(file_hashes);
+            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+            const originals = retryMediaFiles(file_hashes, metadata);
+            if (!originals) return early({ status: 'rejected', requestId, reason: 'unavailable',
+                error: 'An original attachment is unavailable. Restore it before retrying this message.' });
+            referenceFiles = originals;
+        }
+        const media = mediaAttachmentPlan(referenceFiles, file_hashes, referenceTools, { image: imageInput, video: videoInput });
+        if (media.blocked) return early({ status: 'rejected', requestId, reason: 'unsupported_input',
+            error: media.blocked === 'image' ? unsupportedImageInputMessage(budgetModelMeta.name)
+                : `${budgetModelMeta.name} cannot read video. Choose a video-input model or remove the video.` });
         const providerTools = capturedPreference.experimentalToolRouting ? toolsWithToolRouting(executionTools) : executionTools;
         const providerPreparation = { projectContext: requestScope.projectContext, model: modelId, orMessages, modalities, reasoning,
             tools: providerTools.length ? providerTools : undefined,
@@ -596,60 +616,107 @@ export function createTurnPreparation(ports: {
         let lossyPreview: Awaited<ReturnType<typeof prepareLossyRequest>> | undefined;
         let contextOmission: Awaited<ReturnType<typeof confirmLossyRequest>>['omission'] | undefined;
         let reviewedLossyMessages: string | undefined;
-        if (sendMessagesParams.inspectLossyRequest || sendMessagesParams.lossyConfirmation) {
-            const { prepareLossyRequest, confirmLossyRequest, LossyRequestUnavailableError } = await import('~/utils/chat/lossy-request');
-            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
-            if (prepared.delegation) return early({ status: 'rejected', requestId, reason: 'unavailable',
-                error: 'Delegated requests cannot omit native history. Edit the request or compact the conversation.' });
-            if (sendMessagesParams.inspectLossyRequest) {
-                try { lossyPreview = await prepareLossyRequest(providerPreparation, lossyScope); }
-                catch (error) {
-                    if (!(error instanceof LossyRequestUnavailableError)) throw error;
-                    return early({ status: 'rejected', requestId, reason: 'context_full', error: error.message });
-                }
-            } else {
-                const confirmed = await confirmLossyRequest(sendMessagesParams.lossyConfirmation!, providerPreparation, lossyScope);
-                orMessages = confirmed.messages as OpenRouterMessage[]; contextOmission = confirmed.omission;
-                reviewedLossyMessages = JSON.stringify(orMessages);
-            }
-        } else if (!prepared.delegation) await prepareOpenRouterRequest(providerPreparation);
-        if (requestScope.threadId && await resolveChatProject(requestScope.originDb, requestScope.threadId) !== initialProjectId)
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This chat changed projects during preparation. Retry the request.' });
-        if (sourceFingerprint && requestHistoryFingerprint(await resolveThreadProjection(preparationThreadId!, requestScope.originDb)) !== sourceFingerprint)
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Conversation changed during preparation. Retry the request.' });
-        const current = await readChatToolPreferenceSnapshot(requestScope.originDb, preparationThreadId, toolDraftId);
-        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
-        const draftConsumed = connectorDraft && current.cleared && current.revision === reviewedToolRevision + 1;
-        const keepTool = (tool: ToolDefinition) => !draftConsumed || !isConnectorToolName(tool.function.name);
-        const preferencesForComparison = draftConsumed ? chatToolPreferences
-            : draftDefaults ? withDefaultDraftConnectorGrants(current.preferences) : current.preferences;
-        if (!draftConsumed) {
-            const missingBeforeAcceptance = checkConnectorKeys(current.preferences);
-            if (missingBeforeAcceptance) return missingBeforeAcceptance;
-        }
-        if (JSON.stringify(preferencesForComparison) !== JSON.stringify(chatToolPreferences)
-            || !ownsFilterChain() || useAiSettings().settings.value.masterSystemPrompt !== masterPrompt
-            || (!preparationThreadId && !requestScope.navigationPendingBeforeSave && (pendingPromptIdRef.value || DEFAULT_PROMPT_SELECTION) !== newPromptSelection)
-            || JSON.stringify(getTurnTools(preferencesForComparison, keepTool)) !== JSON.stringify(eligibleTools.filter(keepTool)))
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED });
-        if (!preparationThreadId && !requestScope.navigationPendingBeforeSave && options.toolDraftId?.() !== toolDraftId)
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'The active draft changed. Retry the request.' });
-        if (lossyPreview) return early({ status: 'rejected', requestId, reason: 'context_full', lossyPreview,
-            error: 'Review the listed omissions before sending this one request.' });
-        return { done: false as const,
-            turn: { requestId, content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
-                ownsPreparation, newPromptSelection, firstTurnPromptId, outgoing, admissionThreadId, files, file_hashes, parts,
-                persistedUserText, contextOmission },
-            project: { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope },
-            hookState: { preparationHookNames, ownsFilterChain, preparationErrors, recordPreparationFilter,
-                captureAction: () => { hadPreparationAction ||= typeof hooks.hasAction === 'function' && Boolean(hooks.hasAction('ai.chat.send:action:before')); },
-                hadAction: () => hadPreparationAction, hadFilter: () => hadPreparationFilter,
-                markFilter: () => { hadPreparationFilter = true; }, clearRetryClaim },
-            model: { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, orMessages, capturedPreference,
-                prepared, modalities, chatToolPreferences, automaticConnectorDraft: connectorDraft && !hasConnectorGrant(savedToolPreferences),
-                advertisedToolDefs: advertisedToolDefs.filter(keepTool),
-                enabledToolDefs: enabledToolDefs.filter(keepTool), browserToolCapability, allowBackgroundStreaming,
-                foregroundToolDefs: foregroundToolDefs.filter(keepTool), reviewedLossyMessages, routingSource },
+        const localAdmission = localReads && !hadPreparationFilter && !waits.externalWait && !prepared.delegation
+            && !sendMessagesParams.inspectLossyRequest && !sendMessagesParams.lossyConfirmation
+            && !files?.length && !file_hashes.length && !context_hashes?.length
+            && !canonicalHistory.some(message => message.file_hashes?.length)
+            && reads.unchanged() && ownsPreparation() && ownsFilterChain();
+        const speculate = (tools: ToolDefinition[]) => {
+            if (!routingSource?.message || prepared.delegation || reviewedLossyMessages || isChatSendHandled()
+                || hooks.hasAction('ai.chat.send:action:before')
+                || hasUnsafeDelegationFilter(hooks, 'ai.chat.messages:filter:before_send')
+                || JSON.stringify(sendMessagesParams.editorDoc ?? null).includes('"mention"')
+                || JSON.stringify(routingSource.message) !== JSON.stringify(orMessages.findLast(message => message.role === 'user')))
+                return;
+            return startToolDecision({ preference: capturedPreference, workspaceId: requestScope.workspaceId,
+                apiKey: effectiveApiKey.value, signal: preparationSignal, ownsPreparation, messages: orMessages,
+                tools, request: routingSource.excerpt });
         };
+        // Only overlap admission for a local, filter-free turn. The slower path
+        // waits for revalidation before disclosing the filtered composer excerpt.
+        let pendingDecision = localAdmission ? speculate(executionTools) : undefined;
+        let handedOff = false;
+        try {
+            if (sendMessagesParams.inspectLossyRequest || sendMessagesParams.lossyConfirmation) {
+                const { prepareLossyRequest, confirmLossyRequest, LossyRequestUnavailableError } = await import('~/utils/chat/lossy-request');
+                if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+                if (prepared.delegation) return early({ status: 'rejected', requestId, reason: 'unavailable',
+                    error: 'Delegated requests cannot omit native history. Edit the request or compact the conversation.' });
+                if (sendMessagesParams.inspectLossyRequest) {
+                    try { lossyPreview = await prepareLossyRequest(providerPreparation, lossyScope); }
+                    catch (error) {
+                        if (!(error instanceof LossyRequestUnavailableError)) throw error;
+                        return early({ status: 'rejected', requestId, reason: 'context_full', error: error.message });
+                    }
+                } else {
+                    const confirmed = await confirmLossyRequest(sendMessagesParams.lossyConfirmation!, providerPreparation, lossyScope);
+                    orMessages = confirmed.messages as OpenRouterMessage[]; contextOmission = confirmed.omission;
+                    reviewedLossyMessages = JSON.stringify(orMessages);
+                }
+            } else if (!prepared.delegation) await prepareOpenRouterRequest(providerPreparation);
+            // Re-read after admission: history, project membership and tool grants
+            // can each change while model metadata and filters are pending.
+            const canReuse = localAdmission && !pendingDecision && reads.unchanged() && ownsPreparation();
+            const routingReads = canReuse ? reads : captureTurnReads();
+            const [currentProject, currentProjection, current] = canReuse ? [initialProjectId, undefined, snapshot] as const : await Promise.all([
+                preparationThreadId ? resolveChatProject(requestScope.originDb, preparationThreadId) : null,
+                sourceFingerprint ? resolveThreadProjection(preparationThreadId!, requestScope.originDb) : undefined,
+                readPreferences(),
+            ]);
+            if (currentProject !== initialProjectId)
+                return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This chat changed projects during preparation. Retry the request.' });
+            if (currentProjection && requestHistoryFingerprint(currentProjection) !== sourceFingerprint)
+                return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Conversation changed during preparation. Retry the request.' });
+            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+            const draftConsumed = connectorDraft && current.cleared && current.revision === reviewedToolRevision + 1;
+            const keepTool = (tool: ToolDefinition) => !draftConsumed || !isConnectorToolName(tool.function.name);
+            const preferencesForComparison = draftConsumed ? chatToolPreferences
+                : draftDefaults ? withDefaultDraftConnectorGrants(current.preferences) : current.preferences;
+            if (!draftConsumed) {
+                const missingBeforeAcceptance = checkConnectorKeys(current.preferences);
+                if (missingBeforeAcceptance) return missingBeforeAcceptance;
+            }
+            if (JSON.stringify(preferencesForComparison) !== JSON.stringify(chatToolPreferences)
+                || !ownsFilterChain() || aiSettings.settings.value.masterSystemPrompt !== masterPrompt
+                || (!preparationThreadId && !requestScope.navigationPendingBeforeSave && (pendingPromptIdRef.value || DEFAULT_PROMPT_SELECTION) !== newPromptSelection)
+                || JSON.stringify(getTurnTools(preferencesForComparison, keepTool)) !== JSON.stringify(eligibleTools.filter(keepTool)))
+                return early({ status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED });
+            if (!preparationThreadId && !requestScope.navigationPendingBeforeSave && options.toolDraftId?.() !== toolDraftId)
+                return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'The active draft changed. Retry the request.' });
+            if (lossyPreview) return early({ status: 'rejected', requestId, reason: 'context_full', lossyPreview,
+                error: 'Review the listed omissions before sending this one request.' });
+            if (fallbackModel && modelId === model && !prepared.delegation) {
+                toast.add({
+                    title: 'Your fixed model is unavailable',
+                    description: `Using ${readiness.model.name || fallbackModel} for this chat.`,
+                    duration: 3500,
+                });
+            }
+            if (!localAdmission) pendingDecision = speculate(executionTools.filter(keepTool));
+            const result = { done: false as const,
+                turn: { requestId, content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
+                    ownsPreparation, newPromptSelection, firstTurnPromptId, outgoing, admissionThreadId, files, file_hashes, parts,
+                    persistedUserText, contextOmission, uploadInfo: uploads.current },
+                project: { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope },
+                hookState: { preparationHookNames, ownsFilterChain, preparationErrors, recordPreparationFilter,
+                    captureAction: () => { hadPreparationAction ||= typeof hooks.hasAction === 'function' && Boolean(hooks.hasAction('ai.chat.send:action:before')); },
+                    hadAction: () => hadPreparationAction, hadFilter: () => hadPreparationFilter,
+                    markFilter: () => { hadPreparationFilter = true; }, clearRetryClaim },
+                model: { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, orMessages, capturedPreference,
+                    hasSavedThreadToolPreferences: current.hasSavedThreadToolPreferences && routingReads.preferencesCurrent(),
+                    routingSnapshot: preparationThreadId && current.hasSavedThreadToolPreferences && !hooks.hasFilter('db.kv.getByName:filter:output')
+                        ? { initialPreferences: current.preferences, preferencesCurrent: routingReads.preferencesCurrent,
+                            priorUserMessages: canReuse ? priorUserMessages : currentProjection?.segments.at(-1)?.rows.filter(row => row.role === 'user' && !row.deleted),
+                            priorMessagesCurrent: routingReads.priorMessagesCurrent } : undefined,
+                    prepared, modalities, chatToolPreferences, automaticConnectorDraft: connectorDraft && !hasConnectorGrant(savedToolPreferences),
+                    advertisedToolDefs: advertisedToolDefs.filter(keepTool),
+                    enabledToolDefs: enabledToolDefs.filter(keepTool), browserToolCapability, allowBackgroundStreaming,
+                    foregroundToolDefs: foregroundToolDefs.filter(keepTool), reviewedLossyMessages, routingSource, pendingDecision },
+            };
+            handedOff = true;
+            return result;
+        } finally {
+            if (!handedOff) pendingDecision?.abort();
+        }
     };
 }

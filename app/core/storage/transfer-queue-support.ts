@@ -22,6 +22,8 @@ export function transferDeadlineMs(bytes: number): number {
 }
 
 export interface FileTransferQueueConfig {
+    /** Storage-only deployments have no history handshake. */
+    requireSyncHistory?: boolean;
     concurrency?: number;
     maxAttempts?: number;
     backoffBaseMs?: number;
@@ -33,6 +35,7 @@ export interface FileTransferQueueConfig {
 }
 
 export type TransferWaiter = {
+    verified?: (blob: Blob) => void;
     resolve: () => void;
     reject: (error: Error) => void;
     timeout: ReturnType<typeof setTimeout>;
@@ -42,6 +45,7 @@ export type TransferWaiter = {
 export type TransferExecutionContext = {
     workspaceId: string;
     dbName: string;
+    scopeGeneration?: number;
     db: Or3DB;
 };
 

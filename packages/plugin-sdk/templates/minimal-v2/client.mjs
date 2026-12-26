@@ -30,10 +30,8 @@ export const exampleManifest = Object.freeze({
 export default defineOr3Plugin({
     manifest: exampleManifest,
     async setup(context) {
-        context.hooks.onAction('ui:ready', () => {
-            context.logger.info('example plugin ready', {
-                generation: context.generation,
-            });
+        context.hooks.onAction('workflow.execution:action:complete', () => {
+            context.logger.info('Workflow completed', { generation: context.generation });
         });
         context.onCleanup(() => {
             context.logger.info('example plugin cleanup');

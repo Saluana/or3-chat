@@ -26,6 +26,14 @@ import type {
     ResolvedOverrideProps,
 } from './types';
 
+export const EMPTY_PROPS: ResolvedOverrideProps = Object.freeze({});
+const EMPTY_RESULT: ResolvedOverride = Object.freeze({ props: EMPTY_PROPS });
+
+function compareOverrides(a: CompiledOverride, b: CompiledOverride) {
+    return b.specificity - a.specificity ||
+        (b.sourceOrder ?? 0) - (a.sourceOrder ?? 0);
+}
+
 export type { ResolveParams, ResolvedOverride } from './types';
 
 /**
@@ -96,11 +104,10 @@ export class RuntimeResolver {
         // Build index by component type for fast lookup
         // Overrides should already be sorted by specificity in the compiled theme
         // but retain sorting as a defensive fallback.
-        const overrides = [...compiledTheme.overrides].sort(
-            (a, b) =>
-                b.specificity - a.specificity ||
-                (b.sourceOrder ?? 0) - (a.sourceOrder ?? 0)
-        );
+        const source = compiledTheme.overrides;
+        const overrides = source.some((item, i) =>
+            i > 0 && compareOverrides(source[i - 1]!, item) > 0
+        ) ? [...source].sort(compareOverrides) : source;
 
         this.overrideIndex = new Map();
         this.componentsWithAttributes = new Set();
@@ -176,6 +183,12 @@ export class RuntimeResolver {
                 }
             }
 
+            // Development still attaches selector diagnostics even for a miss.
+            if (!matching.length && !import.meta.dev) {
+                if (cacheKey) this.cache.set(cacheKey, EMPTY_RESULT);
+                return EMPTY_RESULT;
+            }
+
             // Merge matching overrides by specificity
             const merged = this.merge(matching);
 
@@ -231,7 +244,8 @@ export class RuntimeResolver {
             } else {
                 result = merged;
             }
-            this.deepFreeze(result.props);
+            if (Object.keys(result.props).length === 0) result = EMPTY_RESULT;
+            else this.deepFreeze(result.props);
 
             // Cache the result
             if (canCache && cacheKey) {
@@ -253,7 +267,7 @@ export class RuntimeResolver {
             }
 
             // Return empty props - component uses defaults
-            return { props: {} };
+            return EMPTY_RESULT;
         }
     }
 
@@ -345,7 +359,8 @@ export class RuntimeResolver {
         }
 
         if (attrValue === null) return false;
-        if (!matcher.value) return false;
+        if (matcher.value === undefined) return false;
+        if (matcher.value === '' && matcher.operator !== '=' && matcher.operator !== '|=') return false;
 
         switch (matcher.operator) {
             case '=': // [attr="value"] - exact match

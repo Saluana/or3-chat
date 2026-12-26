@@ -167,6 +167,7 @@ const defaultTestConfig = {
     limits: { enabled: false, requestsPerMinute: 20, maxConversations: 0, maxMessagesPerDay: 0, storageProvider: 'memory', operationRateLimits: {} },
     public: { 
         ssrAuthEnabled: true,
+        features: { shop: { enabled: false } },
         openRouter: {
             allowUserOverride: true,
             hasInstanceKey: false,

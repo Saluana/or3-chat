@@ -48,6 +48,32 @@ describe('PaletteSourceIndex', () => {
         vi.resetModules();
     });
 
+    it.each(['abort', 'failure'])('rebuilds all chunks after %s between real Orama batches', async mode => {
+        vi.doUnmock('~/core/search/orama');
+        const orama = await import('~/core/search/orama');
+        const insert = orama.insertDocumentsBatched;
+        const controller = new AbortController();
+        const batches = vi.spyOn(orama, 'insertDocumentsBatched').mockImplementationOnce(
+            (db, docs, options) => insert(db, docs, { ...options, onBatchComplete: () => {
+                if (mode === 'failure') throw new Error('Interrupted batch');
+                controller.abort();
+            } })
+        );
+        const { PaletteSourceIndex } = await import('../source-index');
+        const index = new PaletteSourceIndex('chat');
+        const resource = { ...resources[0]!, content: 'prefixword '.repeat(30000) + 'finalneedle' };
+        try {
+            await expect(index.upsertResource(resource, { signal: controller.signal })).rejects.toMatchObject({ name: mode === 'abort' ? 'AbortError' : 'Error' });
+            expect(batches.mock.calls[0]![1].length).toBeGreaterThan(50);
+            expect(index.resourceCount).toBe(0);
+            await index.reconcileAll([resource]);
+            expect(batches).toHaveBeenCalledTimes(2);
+            const result = await index.search({ term: 'finalneedle' });
+            expect(result.usingFallback).toBe(false);
+            expect(result.results[0]?.key).toBe(resource.key);
+        } finally { batches.mockRestore(); index.dispose(); }
+    });
+
     it('uses real Orama to return distinct resources without paging through a large conversation', async () => {
         vi.doUnmock('~/core/search/orama');
         const orama = await import('~/core/search/orama');
@@ -66,6 +92,30 @@ describe('PaletteSourceIndex', () => {
             const scoped = await index.search({ term: 'commonword', limit: 1,
                 accepts: resource => resource.recordId === '8' });
             expect(scoped.results.map(hit => hit.recordId)).toEqual(['8']);
+        } finally { search.mockRestore(); index.dispose(); }
+    });
+
+    it('batches sparse scope retries but ranks ties only through the filling page', async () => {
+        vi.doUnmock('~/core/search/orama');
+        const orama = await import('~/core/search/orama');
+        const search = vi.spyOn(orama, 'searchWithIndex');
+        const { PaletteSourceIndex } = await import('../source-index');
+        const index = new PaletteSourceIndex('chat');
+        try {
+            await index.replaceAll(Array.from({ length: 120 }, (_, i) => ({
+                ...resources[0]!, key: `chat:${i}`, recordId: String(i), updatedAt: i,
+            })));
+            // Orama breaks ties in insertion order. Page three (48–71)
+            // fills both slots, including a newer hit at its very end.
+            const result = await index.search({
+                term: 'alpha', limit: 2,
+                accepts: item => Number(item.recordId) >= 69,
+            });
+            expect(result.usingFallback).toBe(false);
+            expect(result.results.map(hit => hit.recordId)).toEqual(['71', '70']);
+            expect([...result.snapshots.keys()]).toEqual(['chat:71', 'chat:70']);
+            expect(search).toHaveBeenCalledTimes(2);
+            expect(search.mock.calls[0]?.[2]).toBe(24);
         } finally { search.mockRestore(); index.dispose(); }
     });
 

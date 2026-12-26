@@ -49,6 +49,9 @@ lifecycle live in **Extended validation**, which runs on weekday schedules and
 on demand (`tests`, `release`, `lint`, `performance`, `plugin-runtime`,
 `deployment`, `dashboard-recovery`, or `all`). The extra historical deployment
 matrix runs nightly or with `deployment`, rather than as part of `all`.
+A scheduled run is skipped when an earlier scheduled run already passed on the
+same commit. When **Core checks** passed on that commit, its unit shards run only
+the other Vitest projects. Manual runs always run what was asked.
 Its unique pre-vault upgrade, adoption/failure cases and public Caddy overlay
 remain covered there. The candidate lifecycle owns the one actual release-build
 upgrade, authenticated backup, rollback, restart and persistence qualification.
@@ -269,9 +272,9 @@ in `packages/create-or3-chat/first-party-versions.json` are already available
 on npm:
 
 ```bash
-npm view or3-provider-basic-auth@0.0.22 version
-npm view or3-provider-sqlite@0.0.34 version
-npm view or3-provider-fs@0.0.19 version
+npm view or3-provider-basic-auth@0.0.23 version
+npm view or3-provider-sqlite@0.0.39 version
+npm view or3-provider-fs@0.0.20 version
 ```
 
 Run the relevant provider qualification in its own repository before tagging.
@@ -453,7 +456,7 @@ checks the old mutation-intent fence, kills the exact validation-only candidate,
 requires automatic authenticated source recovery, tests explicit exposed
 recovery and rollback, then records distinct pre-rollback/re-upgrade tokens and
 a managed restart. Missing qualification capability is release-blocking.
-The exact published SQLite 0.0.31 Basic profile advertises testable runtime
+The exact published SQLite 0.0.39 Basic profile advertises testable runtime
 capabilities so this workflow can exercise them; its metadata alone does not
 qualify a release. Mandatory native image and browser proofs must all pass
 before promotion. SQLite 0.0.30 continues to refuse incarnation replacement.
@@ -462,5 +465,5 @@ safety snapshot and explicit destructive recovery; quiet logs/unchanged counters
 never waive consent. Record source/candidate/provider SHAs and exact registry
 integrities, image/operator digests/platforms, tarball hash, DB/sidecar/asset/file
 hashes, admission transitions, pins and browser evidence in the release receipt.
-The host pins published SQLite 0.0.31. Profile generation verifies its exact
+The host pins published SQLite 0.0.39. Profile generation verifies its exact
 pinned version and complete installed migration list before advertising this contract.

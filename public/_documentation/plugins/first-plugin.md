@@ -7,7 +7,7 @@ account is needed.
 
 ## Before you start
 
-Use Node.js 24.22.1 or newer on the 24.x line, Bun 1.3.6 or newer,
+Use Node.js 24.24.0 or newer on the 24.x line, Bun 1.3.6 or newer,
 an OR3 Chat source checkout with dependencies installed, and the sibling
 `or3-provider-basic-auth` checkout used by the local host. Use a Chromium browser. This is the source developer workflow; ordinary users install
 plugins through [Marketplace](/documentation/plugins/install-and-manage).

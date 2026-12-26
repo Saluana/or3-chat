@@ -192,9 +192,11 @@
 <script setup lang="ts">
 import { isValidHex, expandHex, hexToRgb, contrastingTextColor, resolveCssColorVariable } from '~/utils/theme-colors';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { getWorkspaceGeneration } from '~/db/client';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
-import { useClipboard, useMutationObserver } from '@vueuse/core';
+import { useClipboard } from '@vueuse/core';
+import { observeRootTheme } from '~/core/theme/root-theme-observer';
 import { isBrowser } from '~/utils/env';
 import { APPEARANCE_SETTING_DESCRIPTIONS } from '~/core/theme/appearance-setting-descriptions';
 import type { ColorKey } from './types';
@@ -532,12 +534,12 @@ const themeColor = ref('');
 function readThemeColor() {
     themeColor.value = getCurrentTokenColor(activeColorKey.value);
 }
-onMounted(readThemeColor);
-watch(activeColorKey, readThemeColor);
-useMutationObserver(() => isBrowser() ? document.documentElement : null, readThemeColor, {
-    attributes: true,
-    attributeFilter: ['class', 'style', 'data-theme'],
+let stopRootTheme: (() => void) | undefined;
+onMounted(() => {
+    stopRootTheme = observeRootTheme(readThemeColor);
 });
+onUnmounted(() => stopRootTheme?.());
+watch(activeColorKey, readThemeColor);
 
 const activeColorValue = computed(() => {
     const saved = overrides.value.colors?.[activeColorKey.value];
@@ -574,7 +576,7 @@ function ensureHash(v: string) {
 }
 
 
-function setColor(control: PaletteColorControl, color: string) {
+function setColor(control: PaletteColorControl, color: string, mode = themeApi.activeMode.value) {
     const colors: Partial<Record<ColorKey, string>> = {
         [control.key]: color,
     };
@@ -586,35 +588,42 @@ function setColor(control: PaletteColorControl, color: string) {
             colors[control.contrastKey] = contrastingTextColor(color);
         }
     }
-    set({ colors });
+    themeApi.setForMode(mode, { colors });
 }
 
-function setActiveColorValue(color?: string) {
+function setActiveColorValue(color?: string, mode = themeApi.activeMode.value) {
     if (!color || !colorsEnabled.value) return;
     const normalized = ensureHash(color).toLowerCase();
     if (!isValidHex(normalized)) return;
     const next = activeAlpha.value
         ? expandHex(normalized).slice(0, 7) + activeAlphaHex.value
         : normalized;
-    setColor(activeColor.value, next);
+    setColor(activeColor.value, next, mode);
 }
 
 // Nuxt UI's picker echoes rounded HSL values after programmatic changes.
 // Accept those updates only while a user is actually dragging the picker.
-let pickerInteracting = false;
+let pickerInteraction: { mode: 'light' | 'dark'; generation: number } | undefined;
 let pickerReleaseTimer: ReturnType<typeof setTimeout> | undefined;
-watch(activeColorKey, () => { pickerInteracting = false; });
+watch([activeColorKey, themeApi.activeMode, themeApi.scope], () => {
+    clearTimeout(pickerReleaseTimer);
+    pickerInteraction = undefined;
+    hexDraft.value = null;
+}, { flush: 'sync' });
 function startPickerInteraction() {
     clearTimeout(pickerReleaseTimer);
-    pickerInteracting = true;
+    pickerInteraction = { mode: themeApi.activeMode.value, generation: getWorkspaceGeneration() };
 }
 function endPickerInteraction() {
-    if (!pickerInteracting) return;
+    if (!pickerInteraction) return;
+    clearTimeout(pickerReleaseTimer);
     // The picker throttles its final update by 50ms after pointer release.
-    pickerReleaseTimer = setTimeout(() => { pickerInteracting = false; }, 150);
+    pickerReleaseTimer = setTimeout(() => { pickerInteraction = undefined; }, 150);
 }
 function updateFromPicker(color?: string) {
-    if (pickerInteracting) setActiveColorValue(color);
+    if (pickerInteraction?.generation === getWorkspaceGeneration()) {
+        setActiveColorValue(color, pickerInteraction.mode);
+    }
 }
 onMounted(() => {
     window.addEventListener('pointerup', endPickerInteraction);

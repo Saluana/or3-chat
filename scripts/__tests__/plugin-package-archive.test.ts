@@ -80,6 +80,15 @@ function buildRawZip(entries: ReadonlyArray<{ name: string; data?: Uint8Array }>
         output.set(chunk, offset);
         offset += chunk.byteLength;
     }
+    // fflate 0.8.4 sets the data-descriptor bit only in streaming local
+    // headers. Keep the fixture valid except for the field under test.
+    const view = new DataView(output.buffer);
+    let central = view.getUint32(output.length - 6, true);
+    for (const { name } of entries) {
+        expect(view.getUint32(central, true)).toBe(0x02014b50);
+        output[central + 8] |= 0x08;
+        central += 46 + Buffer.byteLength(name);
+    }
     return output;
 }
 
@@ -289,7 +298,7 @@ describe('deterministic package archive', () => {
             { name: 'or3.manifest.json', data: manifestBytes },
             { name: 'a.txt', data: new TextEncoder().encode('hi') },
         ]);
-        await expect(() => readPackageZip(streaming)).not.toThrow();
+        await readPackageZip(streaming);
         const descriptorTampered = Buffer.from(streaming);
         const centralOffset = descriptorTampered.readUInt32LE(
             (() => {

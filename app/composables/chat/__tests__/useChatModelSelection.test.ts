@@ -7,6 +7,7 @@ import { getDb } from '~/db/client';
 import { setKvByName } from '~/db/kv';
 import { emptyWorkspaceModels } from '~~/shared/ai/workspace-models';
 import { useChatModelSelection } from '../useChatModelSelection';
+import { useModelStore } from '../useModelStore';
 
 const modelStore = vi.hoisted(() => ({
     catalog: undefined as ReturnType<typeof ref<OpenRouterModel[]>> | undefined,
@@ -15,26 +16,29 @@ const modelStore = vi.hoisted(() => ({
         | undefined,
     policy: undefined as Ref<ReturnType<typeof emptyWorkspaceModels>> | undefined,
     stored: undefined as Ref<string | null | undefined> | undefined,
+    fixedId: null as string | null,
     fetchModels: vi.fn(),
     getFavoriteModels: vi.fn(),
 }));
 
-vi.mock('../useModelStore', () => ({
-    useModelStore: () => ({
-        catalog: modelStore.catalog,
-        favoriteModels: modelStore.favoriteModels,
-        fetchModels: modelStore.fetchModels,
-        getFavoriteModels: modelStore.getFavoriteModels,
-    }),
-}));
+vi.mock('../useModelStore', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../useModelStore')>();
+    return {
+        useModelStore: () => ({
+            ...actual.useModelStore(),
+            fetchModels: modelStore.fetchModels,
+            getFavoriteModels: modelStore.getFavoriteModels,
+        }),
+    };
+});
 
 vi.mock('../useWorkspaceModels', () => ({ useWorkspaceModels: () => ({ policy: modelStore.policy, load: async () => {} }) }));
 
 vi.mock('../useAiSettings', () => ({
     useAiSettings: () => ({
         settings: ref({
-            defaultModelMode: 'last-used',
-            fixedModelId: null,
+            defaultModelMode: modelStore.fixedId ? 'fixed' : 'lastSelected',
+            fixedModelId: modelStore.fixedId,
         }),
     }),
 }));
@@ -79,9 +83,14 @@ function mountModelSelection(onChange = vi.fn(), isConnected?: (id: string) => b
 
 beforeEach(() => {
     modelStore.stored = undefined;
+    modelStore.fixedId = null;
     modelStore.policy = ref(emptyWorkspaceModels());
-    modelStore.catalog = ref([]);
-    modelStore.favoriteModels = ref([]);
+    const store = useModelStore();
+    store.platformStatus.value = {};
+    modelStore.catalog = store.catalog;
+    modelStore.favoriteModels = store.favoriteModels;
+    modelStore.catalog.value = [];
+    modelStore.favoriteModels.value = [];
     modelStore.fetchModels.mockReset().mockResolvedValue([]);
     modelStore.getFavoriteModels.mockReset().mockResolvedValue([]);
 });
@@ -136,6 +145,32 @@ describe('useChatModelSelection', () => {
         await nextTick();
         expect(selection.selectedModel.value).toBe('');
         wrapper.unmount();
+    });
+
+    it('keeps a fixed preference while its platform loads, then honors an available last selection', async () => {
+        modelStore.fixedId = 'provider/unavailable';
+        modelStore.stored = ref('provider/last');
+        modelStore.catalog!.value = [model({ id: 'provider/last' })];
+        const { selection, wrapper } = mountModelSelection();
+        try {
+            await selection.useInheritedModel();
+            expect(selection.selectedModel.value).toBe('provider/unavailable');
+            useModelStore().platformStatus.value = { openrouter: 'ready' };
+            await nextTick();
+            expect(selection.selectedModel.value).toBe('provider/last');
+        } finally { wrapper.unmount(); }
+    });
+
+    it('keeps a curated pin ahead of unrelated models if the fixed model cannot connect', async () => {
+        modelStore.fixedId = '@openai/disconnected';
+        modelStore.policy!.value = { hidden: [], defaultModel: null, pinned: ['provider/pin'],
+            selection: { platforms: ['openai', 'openrouter'], makers: [], models: [] } };
+        modelStore.catalog!.value = [model({ id: 'provider/other' }), model({ id: 'provider/pin' }), model({ id: '@openai/disconnected' })];
+        const { selection, wrapper } = mountModelSelection(vi.fn(), id => !id.startsWith('@openai/'));
+        try {
+            await selection.useInheritedModel();
+            expect(selection.selectedModel.value).toBe('provider/pin');
+        } finally { wrapper.unmount(); }
     });
 
     it('hydrates the model catalog so capability metadata is available', async () => {
@@ -241,6 +276,22 @@ describe('useChatModelSelection', () => {
         expect(selection.reasoningEffort.value).toBe('xhigh');
     });
 
+    it.each(['catalog', 'favorite'])('uses the exact %s for reasoning even when an earlier alias supports thinking', async source => {
+        const alias = model({ id: 'alias/model', canonical_slug: 'route/model', reasoning: { supports_max_tokens: true } });
+        const exact = model({ id: 'route/model' });
+        modelStore.catalog!.value = source === 'catalog' ? [alias, exact] : [alias];
+        modelStore.favoriteModels!.value = source === 'favorite' ? [exact] : [];
+        const { selection, wrapper } = mountModelSelection();
+        try {
+            selection.selectedModel.value = 'route/model:nitro:thinking';
+            await nextTick();
+            expect(selection.modelSupportsThinking.value).toBe(false);
+            modelStore.catalog!.value = [exact, alias];
+            await nextTick();
+            expect(selection.modelSupportsThinking.value).toBe(false);
+        } finally { wrapper.unmount(); }
+    });
+
     it('matches capability metadata by canonical model slug', async () => {
         modelStore.favoriteModels!.value = [
             model({
@@ -311,8 +362,99 @@ describe('new-chat model choice', () => {
         expect(selection.modelVariant.value).toBe('online');
         await vi.waitFor(async () => {
             const row = await db.kv.where('name').equals('chat-model:fresh-chat').first();
-            expect(JSON.parse(row!.value as string)).toEqual({ model: 'provider/explicit', variant: 'online' });
+            expect(JSON.parse(row!.value as string)).toEqual({ model: 'provider/explicit', variant: 'online', thinking: true });
         });
+        wrapper.unmount();
+    });
+
+    it('restores explicit thinking and effort, resetting both for a legacy choice', async () => {
+        modelStore.favoriteModels!.value = [model({ id: 'provider/r', reasoning: {
+            default_effort: 'low', supported_efforts: ['low', 'medium', 'high'],
+        } })];
+        await db.threads.bulkPut([thread('a', 1), thread('b', 1)]);
+        for (const id of ['a', 'b']) await setKvByName('chat-model:' + id,
+            JSON.stringify({ model: 'provider/r', variant: 'off' }), db, { isValid: () => true });
+        const { selection, threadId, wrapper } = mountWithThread();
+        threadId.value = 'a';
+        await vi.waitFor(() => expect(selection.selectedModel.value).toBe('provider/r'));
+        selection.reasoningEffort.value = 'high';
+        selection.thinkingEnabled.value = false;
+        threadId.value = 'b';
+        await vi.waitFor(() => {
+            expect(selection.selectedModel.value).toBe('provider/r');
+            expect(selection.thinkingEnabled.value).toBe(true);
+            expect(selection.reasoningEffort.value).toBe('medium');
+        });
+        threadId.value = 'a';
+        await vi.waitFor(() => {
+            expect(selection.thinkingEnabled.value).toBe(false);
+            expect(selection.reasoningEffort.value).toBe('high');
+        });
+        wrapper.unmount();
+    });
+
+    const savedChoice = async (id: string) => {
+        const row = await db.kv.where('name').equals('chat-model:' + id).first();
+        return JSON.parse((row?.value as string | undefined) ?? 'null') as Record<string, unknown> | null;
+    };
+
+    it('remembers thinking without pinning the default model', async () => {
+        await db.threads.put(thread('inherits', 1));
+        const { selection, threadId, wrapper } = mountWithThread();
+        threadId.value = 'inherits';
+        await flushPromises();
+        selection.thinkingEnabled.value = false;
+        await vi.waitFor(async () => expect(await savedChoice('inherits')).toEqual({ thinking: false }));
+        expect(selection.modelInherited.value).toBe(true);
+        threadId.value = undefined;
+        await vi.waitFor(() => expect(selection.thinkingEnabled.value).toBe(true));
+        threadId.value = 'inherits';
+        await vi.waitFor(() => expect(selection.thinkingEnabled.value).toBe(false));
+        expect(selection.modelInherited.value).toBe(true);
+        wrapper.unmount();
+    });
+
+    it('carries thinking into the chat its first send creates', async () => {
+        const { selection, threadId, wrapper } = mountWithThread();
+        await flushPromises();
+        selection.thinkingEnabled.value = false;
+        selection.armNewChatSelection();
+        await db.threads.put(thread('quiet-chat', Math.floor(Date.now() / 1000)));
+        threadId.value = 'quiet-chat';
+        await vi.waitFor(async () => expect(await savedChoice('quiet-chat')).toEqual({ thinking: false }));
+        expect(selection.thinkingEnabled.value).toBe(false);
+        expect(selection.modelInherited.value).toBe(true);
+        wrapper.unmount();
+    });
+
+    it('keeps thinking off when the chat returns to the default model', async () => {
+        await setKvByName('chat-model:reset', JSON.stringify({ model: 'provider/saved', variant: 'off', thinking: false }), db, { isValid: () => true });
+        await db.threads.put(thread('reset', 1));
+        const { selection, threadId, wrapper } = mountWithThread();
+        threadId.value = 'reset';
+        await vi.waitFor(() => expect(selection.selectedModel.value).toBe('provider/saved'));
+        await selection.useInheritedModel();
+        await vi.waitFor(() => expect(selection.modelInherited.value).toBe(true));
+        await flushPromises();
+        expect(selection.thinkingEnabled.value).toBe(false);
+        expect(await savedChoice('reset')).toEqual({ thinking: false });
+        wrapper.unmount();
+    });
+
+    it('sends the effort picked last when it matches the first fallback', async () => {
+        modelStore.favoriteModels!.value = [model({ id: 'provider/two', reasoning: {
+            default_effort: 'low', supported_efforts: ['low', 'high'],
+        } })];
+        const { selection, threadId, wrapper } = mountWithThread();
+        await flushPromises();
+        selection.selectedModel.value = 'provider/two';
+        await vi.waitFor(() => expect(selection.reasoningEffort.value).toBe('low'));
+        selection.reasoningEffort.value = 'high';
+        selection.reasoningEffort.value = 'low';
+        selection.armNewChatSelection();
+        await db.threads.put(thread('effort', Math.floor(Date.now() / 1000)));
+        threadId.value = 'effort';
+        await vi.waitFor(async () => expect(await savedChoice('effort')).toMatchObject({ reasoningEffort: 'low' }));
         wrapper.unmount();
     });
 

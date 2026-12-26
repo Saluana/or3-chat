@@ -1,4 +1,5 @@
-import { resizePreview } from '~/utils/files/resizePreview';
+import { imagePreview } from '~/utils/files/image-previews';
+import { MIB } from '~~/shared/storage/file-policy';
 import { subscribeActiveWorkspaceDb } from '~/db/client';
 import { getFileBlob, getFileMeta } from '~/db/files';
 import { parseHashes } from '~/utils/files/attachments';
@@ -22,6 +23,8 @@ export interface MessageMediaPrefetchOptions {
               mime_type?: string;
               width?: number;
               height?: number;
+              size_bytes?: number;
+              deleted?: boolean;
           }
         | undefined
     >;
@@ -39,7 +42,9 @@ export function createMessageMediaPrefetchController(
     const concurrency = Math.max(1, Math.floor(options.concurrency ?? 4));
     const cache = options.cache ?? useThumbnailUrlCache({ graceMs: 30_000 });
     const loadMeta = options.loadMeta ?? getFileMeta;
-    const loadBlob = options.loadBlob ?? getFileBlob;
+    // Scrolling alone must never download an original. The mounted row owns
+    // any network request, even when a speculative lookup just missed.
+    const loadBlob = options.loadBlob ?? ((hash: string) => getFileBlob(hash, undefined, { localOnly: true }));
     let epoch = 0;
     let activeLoads = 0;
     let disposed = false;
@@ -57,7 +62,7 @@ export function createMessageMediaPrefetchController(
     };
 
     const isImageMeta = (meta: Awaited<ReturnType<typeof loadMeta>>) => {
-        if (!meta) return false;
+        if (!meta || meta.deleted) return false;
         if (meta.kind) {
             return (
                 meta.kind === 'image' &&
@@ -90,11 +95,18 @@ export function createMessageMediaPrefetchController(
             }
             return;
         }
+        const connection = typeof navigator !== 'undefined'
+            ? (navigator as Navigator & { connection?: { saveData?: boolean } }).connection : undefined;
+        const savedOnly = !!connection?.saveData || (meta?.size_bytes ?? 0) > MIB;
+        if (!thumbnail && savedOnly) return;
+        const active = () => !disposed && taskEpoch === epoch && tasks.get(key) === task && desiredHashes.has(key);
+        const loadLocal = async (current: () => boolean, signal?: AbortSignal) =>
+            thumbnail ? imagePreview(hash, 160, () => loadBlob(hash), { current, signal, savedOnly }) : loadBlob(hash);
         cache.setIntrinsicSize(key, meta?.width, meta?.height);
-        await cache.ensure(key, async (current, signal) => {
-            const blob = await loadBlob(hash);
-            return blob && thumbnail ? resizePreview(blob, 160, current, undefined, signal) : blob;
-        });
+        // A speculative miss must not shadow a real request that starts while
+        // IndexedDB is busy. Publish only known available bytes to the cache.
+        const blob = await loadLocal(active).catch(() => undefined);
+        if (blob && active()) await cache.ensure(key, async () => blob);
     };
 
     const pump = () => {
@@ -134,11 +146,12 @@ export function createMessageMediaPrefetchController(
             Math.max(start - 1, Math.floor(range.endIndex))
         );
         const next = new Set<string>();
-        for (let index = start; index <= end; index++) {
+        for (let index = start; index <= end && next.size < 16; index++) {
             const message = messages[index];
             const hashes = parseHashes(message?.file_hashes);
             for (const hash of message?.role === 'assistant' ? hashes : hashes.slice(0, 4)) {
                 next.add(message?.role === 'assistant' ? hash : `attachment-thumb:${hash}`);
+                if (next.size >= 16) break;
             }
         }
 

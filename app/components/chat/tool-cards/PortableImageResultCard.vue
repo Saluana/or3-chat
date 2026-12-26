@@ -5,9 +5,10 @@ import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { useToolCardChatBridge } from '~/composables/chat/tool-card-chat-bridge';
 import { openFilesTab, useFilesExplorerReveal } from '~/composables/explorer/useExplorerReveal';
 import { readPortableWorkspaceFile } from '~/composables/plugins/portable-workspace-files';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getFileBlob } from '~/db/files';
+import { imagePreview } from '~/utils/files/image-previews';
 import { resultRecord } from '~/utils/chat/portable-result-card';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { hasSupportedRasterBlobSignature, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
@@ -29,6 +30,9 @@ const reference = computed(() => {
 const scope = shallowRef<ReturnType<typeof captureWorkspaceOperation>>();
 const file = shallowRef<Awaited<ReturnType<typeof readPortableWorkspaceFile>>>(null);
 const preview = ref('');
+// The object URL this card owns, kept until a replacement is decoded.
+let previewUrl = '';
+const previewPending = ref(false);
 const loading = ref(false);
 const opening = ref(false);
 const error = ref('');
@@ -66,22 +70,70 @@ watch(reference, (current, _, onCleanup) => {
     }
 }, { immediate: true });
 
-watch([() => file.value?.hash, scope], async ([hash, origin], _, onCleanup) => {
-    preview.value = '';
+// Reserve the image's box from its stored dimensions while its preview loads.
+const previewBox = computed(() => {
+    const value = file.value;
+    return value?.width && value.height && value.width > 0 && value.height > 0
+        ? { aspectRatio: `${value.width} / ${value.height}` }
+        : undefined;
+});
+
+/** Show `next` and release the URL it replaces. */
+function setPreview(next: string) {
+    const previous = previewUrl;
+    previewUrl = next;
+    preview.value = next;
+    if (previous && previous !== next) URL.revokeObjectURL(previous);
+}
+
+/** Best effort: the <img> still reports a source that cannot load. */
+function decodePreview(url: string): Promise<void> | undefined {
+    if (typeof Image === 'undefined') return undefined;
+    const image = new Image();
+    if (typeof image.decode !== 'function') return undefined;
+    image.src = url;
+    return image.decode().catch(() => {});
+}
+
+watch([() => file.value?.hash, scope], async ([hash, origin], [, previousOrigin], onCleanup) => {
+    previewPending.value = false;
+    // Within one workspace operation the current image stays until its
+    // replacement is decoded. Another operation, or no file, clears it now.
+    if (!hash || !origin || !file.value || origin !== previousOrigin) setPreview('');
     if (!hash || !origin || !file.value) return;
     const { mimeType } = file.value;
     let current = true;
-    let url = '';
-    onCleanup(() => { current = false; if (url) URL.revokeObjectURL(url); });
+    onCleanup(() => { current = false; });
+    previewPending.value = true;
     try {
-        const blob = await getFileBlob(hash, origin.db);
-        if (!blob || !await hasSupportedRasterBlobSignature(blob, mimeType)) return;
+        const blob = await imagePreview(hash, 960, async () => {
+            const original = await getFileBlob(hash, origin.db);
+            if (!original || !await hasSupportedRasterBlobSignature(original, mimeType)) return;
+            return original.slice(0, original.size, mimeType);
+        }, { db: origin.db, current: () => current });
+        if (!current) return;
+        if (!blob) {
+            setPreview('');
+            return;
+        }
         origin.assertCurrent();
-        if (current) preview.value = url = URL.createObjectURL(blob.slice(0, blob.size, mimeType));
+        const url = URL.createObjectURL(blob);
+        const decoding = decodePreview(url);
+        if (decoding) await decoding;
+        if (!current) {
+            URL.revokeObjectURL(url);
+            return;
+        }
+        origin.assertCurrent();
+        setPreview(url);
     } catch {
         // The catalog entry can still be opened while its original is unavailable.
+        if (current) setPreview('');
+    } finally {
+        if (current) previewPending.value = false;
     }
 });
+onScopeDispose(() => setPreview(''));
 
 async function openInFiles() {
     const origin = scope.value;
@@ -90,7 +142,7 @@ async function openInFiles() {
     opening.value = true;
     error.value = '';
     try {
-        const host = getPaletteHostContext();
+        const host = await ensurePaletteHostContext();
         if (!host || !await readPortableWorkspaceFile(origin, id)) throw new Error();
         const result = await openFilesTab(host);
         origin.assertCurrent();
@@ -104,9 +156,11 @@ async function openInFiles() {
 
 <template>
     <div class="max-w-xl space-y-2">
-        <p v-if="loading" class="text-sm text-muted" role="status">Loading image…</p>
+        <p v-if="loading" class="or3-loading-delay text-sm text-muted" role="status">Loading image…</p>
         <template v-else-if="file">
-            <img v-if="preview" :src="preview" :alt="file.name" class="max-h-72 w-full rounded object-contain object-left" @error="preview = ''" />
+            <img v-if="preview" :src="preview" :alt="file.name" :width="file.width" :height="file.height"
+                class="max-h-72 w-full rounded object-contain object-left" :style="previewBox" @error="preview = ''" />
+            <div v-else-if="previewPending && previewBox" class="max-h-72 w-full" :style="previewBox" aria-hidden="true" />
             <p class="break-words text-sm font-semibold">{{ file.name }}</p>
             <p class="break-words text-xs text-muted">{{ detail }}<template v-if="reference?.summary"> · {{ reference.summary }}</template></p>
             <UButton size="sm" variant="outline" color="neutral" :loading="opening" @click="openInFiles">Open in Files</UButton>

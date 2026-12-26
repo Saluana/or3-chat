@@ -1,0 +1,192 @@
+/* Keep the specificity of the former scoped attribute on each shell and dropper. */
+:is(
+    :where(html)[data-theme='blank'] .blank2-chat-shell,
+    :where(html)[data-theme='carbon'] .carbon-chat-shell,
+    :where(html)[data-theme='material'] .m3-chat-shell,
+    :where(html)[data-theme='liquid-glass'] .liquid-glass2-chat-shell
+) {
+    container-type: inline-size;
+    width: 100%;
+    margin: 0 auto;
+    padding: 0 1rem;
+}
+
+:is(
+    :where(html)[data-theme='blank'] .blank2-chat-dropper,
+    :where(html)[data-theme='carbon'] .carbon-chat-dropper,
+    :where(html)[data-theme='material'] .m3-chat-dropper,
+    :where(html)[data-theme='liquid-glass'] .liquid-glass2-chat-dropper
+) {
+    &.chat-input-main {
+        overflow: visible;
+    }
+    & .chat-input-inner-container {
+        margin: 0 !important;
+        gap: 0 !important;
+    }
+    & .chat-input-composer-actions,
+    & .chat-input-model-select,
+    & .chat-input-bottom-controls-left > span {
+        display: none !important;
+    }
+    & .chat-input-bottom-controls {
+        position: absolute !important;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        flex-wrap: nowrap !important;
+        gap: 0 !important;
+        pointer-events: none;
+    }
+
+    & .chat-input-bottom-controls-left,
+    & .chat-input-bottom-controls-right {
+        position: absolute !important;
+        bottom: 0;
+        top: 0;
+        flex: none !important;
+        min-width: 0 !important;
+        pointer-events: auto;
+    }
+    & .chat-input-editor-container {
+        max-height: var(--chat-input-mobile-max-height, min(10rem, 30cqh)) !important;
+    }
+
+    &.chat-input-main--has-attachments .chat-input-editor-container {
+        max-height: var(--chat-input-mobile-max-height, min(10rem, 20cqh)) !important;
+    }
+
+    @container chat-pane (height <= 500px) {
+        &.chat-input-main--has-attachments .chat-input-editor-container {
+            max-height: var(--chat-input-mobile-max-height, 12cqh) !important;
+        }
+    }
+
+    & .chat-input-editor {
+        display: flex;
+        align-items: center;
+    }
+
+    /* Keep the placeholder on the caret baseline without adding a line box. */
+    & .ProseMirror p.is-editor-empty:first-child::before {
+        position: static;
+        float: left;
+        margin-block-end: -1lh;
+        max-inline-size: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        inset: auto;
+    }
+    & .chat-input-attachment-btn button,
+    & .chat-input-settings-btn button {
+        border: 0;
+    }
+    & .chat-input-send-btn,
+    & .chat-input-stop-btn {
+        padding: 0 !important;
+    }
+    & .chat-input-attachments {
+        order: -1;
+        z-index: 1;
+        gap: 0.5rem;
+    }
+    @media (width < 768px), (pointer: coarse) {
+        & .ProseMirror,
+        & .ProseMirror p {
+            line-height: 1.25 !important;
+        }
+        /* iOS first paints the caret against the editor root. Draw it on the
+           placeholder line until ProseMirror removes the empty paragraph class. */
+        & .ProseMirror:focus:has(p.is-editor-empty:first-child) {
+            caret-color: transparent;
+        }
+
+        & .ProseMirror:focus p.is-editor-empty:first-child::after {
+            content: '';
+            position: absolute;
+            inset-inline-start: -2px;
+            inset-block-start: 50%;
+            width: 2px;
+            height: 1rem;
+            transform: translateY(-50%);
+            pointer-events: none;
+            animation: or3-composer-mobile-caret-blink 1.05s steps(1, end) infinite;
+        }
+        & .chat-input-attachment-btn,
+        & .chat-input-settings-btn,
+        & .chat-input-bottom-controls-right {
+            min-width: 0;
+        }
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button::before,
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before {
+            content: '';
+            position: absolute;
+            width: auto;
+            transform: none;
+        }
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn::before,
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-stop-btn::before {
+            content: '';
+            position: absolute;
+            width: auto;
+            transform: none;
+        }
+    }
+    @media (min-width: 768px) {
+        @container (max-width: 480px) {
+            & .chat-input-inner-container {
+                gap: 0.5rem !important;
+            }
+
+            & .chat-input-bottom-controls {
+                position: static !important;
+                pointer-events: auto;
+            }
+
+            & .chat-input-bottom-controls-left,
+            & .chat-input-bottom-controls-right {
+                position: static !important;
+            }
+
+            & .chat-input-bottom-controls-left {
+                flex: 1 !important;
+            }
+        }
+    }
+
+    &.chat-input-main--has-compat .chat-input-editor-container {
+        padding-right: 6rem !important;
+    }
+    @media (width < 768px), (pointer: coarse) {
+
+        &.chat-input-main--multiline .chat-input-bottom-controls {
+            position: static !important;
+            pointer-events: auto;
+        }
+
+        &.chat-input-main--multiline .chat-input-bottom-controls-left,
+        &.chat-input-main--multiline .chat-input-bottom-controls-right {
+            position: static !important;
+        }
+
+        &.chat-input-main--multiline .chat-input-bottom-controls-left {
+            flex: 1 !important;
+        }
+    }
+    &.chat-input-main--has-quote:not(.chat-input-main--multiline) .chat-input-editor-container {
+        padding-inline-end: 6rem !important;
+    }
+}
+
+@keyframes or3-composer-mobile-caret-blink {
+    0%,
+    45% {
+        opacity: 1;
+    }
+
+    50%,
+    100% {
+        opacity: 0;
+    }
+}

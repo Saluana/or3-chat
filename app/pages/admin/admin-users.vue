@@ -7,7 +7,7 @@
 
             <!-- Grant Admin Form -->
             <div class="p-6 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
-                <h2 class="text-lg font-medium mb-1">Grant Admin Access</h2>
+                <h2 class="text-lg font-medium mb-1">Add an administrator</h2>
                 <UAlert
                     v-if="grantsEnforced === false"
                     color="warning"
@@ -56,6 +56,7 @@
                         <UButton
                             v-if="!user.isAdmin"
                             @click="() => grantAdmin(user.userId, user.email)"
+                            :disabled="pending || !!revokingUserId || !!grantingUserId"
                             :loading="grantingUserId === user.userId"
                             color="primary"
                             size="sm"
@@ -73,7 +74,7 @@
             <!-- Current Admins -->
             <div class="p-6 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
                 <div class="flex items-center justify-between mb-4">
-                    <h2 class="text-lg font-medium">Current Admins</h2>
+                    <h2 class="text-lg font-medium">Current administrators</h2>
                     <UButton
                         @click="() => refreshAdmins()"
                         variant="ghost"
@@ -85,7 +86,7 @@
                     </UButton>
                 </div>
 
-                <div class="or3-view-stack">
+                <div class="or3-view-stack" :aria-busy="pending" :inert="pending && hasLoadedAdmins">
                 <Transition name="or3-reveal" @before-leave="makeLeavingInert">
                 <div v-if="showSkeleton" class="or3-loading-delay space-y-2">
                     <div v-for="i in 3" :key="i" class="h-12 bg-[var(--md-surface-container-highest)] rounded animate-pulse" />
@@ -118,6 +119,7 @@
                         
                         <UButton
                             @click="() => revokeAdmin(admin.userId, admin.email)"
+                            :disabled="pending || !!grantingUserId || !!revokingUserId"
                             :loading="revokingUserId === admin.userId"
                             color="error"
                             variant="soft"
@@ -186,23 +188,29 @@ const error = ref<Error | null>(null);
 const hasLoadedAdmins = ref(false);
 
 const showSkeleton = computed(() =>
-    pending.value || (!hasLoadedAdmins.value && !error.value)
+    !hasLoadedAdmins.value && !error.value
 );
 
+let revision = 0;
+onBeforeUnmount(() => { revision++; });
 async function refreshAdmins() {
+    const request = ++revision;
     pending.value = true;
     error.value = null;
     try {
-        const response = await $fetch<{ admins: Admin[]; grantsEnforced?: boolean }>('/api/admin/admin-users', {
+        const response = await $fetch<{ admins: Admin[]; grantsEnforced?: boolean }, '/api/admin/admin-users'>('/api/admin/admin-users', {
             credentials: 'include',
         });
+        if (request !== revision) return;
         admins.value = response.admins ?? [];
         grantsEnforced.value = response.grantsEnforced ?? null;
     } catch (err: unknown) {
+        if (request !== revision) return;
         admins.value = [];
         error.value =
             new Error(getMessage(err, 'Unable to load admins'));
     } finally {
+        if (request !== revision) return;
         hasLoadedAdmins.value = true;
         pending.value = false;
     }
@@ -242,7 +250,7 @@ watch(debouncedQuery, (query) => {
 
 async function grantAdmin(userId: string, email?: string) {
     const confirmed = await confirm({
-        title: 'Grant Admin Access',
+        title: 'Add an administrator?',
         message: grantsEnforced.value === false
             ? `Record ${email || userId} as an administrator? This deployment doesn't use grants, so it won't give them access.`
             : `Grant administrator access to ${email || userId}? They'll be able to open Plugins and File settings in this panel. Other admin pages still need the server's admin sign-in.`,
@@ -253,7 +261,7 @@ async function grantAdmin(userId: string, email?: string) {
     
     grantingUserId.value = userId;
     try {
-        await $fetch('/api/admin/admin-users/grant', {
+        await $fetch<void, '/api/admin/admin-users/grant'>('/api/admin/admin-users/grant', {
             method: 'POST',
             credentials: 'include',
             headers: ADMIN_HEADERS,
@@ -291,7 +299,7 @@ async function revokeAdmin(userId: string, email?: string) {
 
     revokingUserId.value = userId;
     try {
-        await $fetch('/api/admin/admin-users/revoke', {
+        await $fetch<void, '/api/admin/admin-users/revoke'>('/api/admin/admin-users/revoke', {
             method: 'POST',
             credentials: 'include',
             headers: ADMIN_HEADERS,

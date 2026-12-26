@@ -29,8 +29,11 @@ textarea::-webkit-scrollbar-thumb:hover {
     opacity: 1;
 }
 
-/* Smooth transitions */
-* {
+button,
+a,
+input,
+textarea,
+[role='button'] {
     transition-property: color, background-color, border-color, opacity,
         transform;
     transition-timing-function: var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1));
@@ -101,12 +104,12 @@ textarea::-webkit-scrollbar-thumb:hover {
         black 1rem, black calc(100% - 1rem), var(--attachment-right-alpha, black));
 }
 
-.chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
+.chat-input-main.chat-input-main--has-attachments .chat-input-editor-container {
     max-height: var(--chat-input-mobile-max-height, min(16rem, 20cqh));
 }
 
 @container chat-pane (height <= 500px) {
-    .chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
+    .chat-input-main.chat-input-main--has-attachments .chat-input-editor-container {
         max-height: var(--chat-input-mobile-max-height, 12cqh);
     }
 
@@ -123,7 +126,7 @@ textarea::-webkit-scrollbar-thumb:hover {
             --chat-input-mobile-max-height: 7rem;
         }
 
-        .chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
+        .chat-input-main.chat-input-main--has-attachments .chat-input-editor-container {
             --chat-input-mobile-max-height: 5rem;
         }
     }
@@ -191,14 +194,12 @@ textarea::-webkit-scrollbar-thumb:hover {
         opacity: 1;
     }
 
+    /* Expand the corner hit target outward without reaching the center of the
+       thumbnail, where tapping an image must not accidentally delete it. */
     .chat-input-attachment-remove-btn::before {
         content: '';
         position: absolute;
-        top: 50%;
-        left: 50%;
-        width: 44px;
-        height: 44px;
-        transform: translate(-50%, -50%);
+        inset: -6px -6px -4px -4px;
     }
 
     .chat-input-attachment-image-name {
@@ -218,6 +219,18 @@ textarea::-webkit-scrollbar-thumb:hover {
     position: absolute;
     inset-inline-start: 0;
     inset-block-start: 0;
+}
+
+/* A floated placeholder can move the empty line past its text at fractional
+   zoom. Keep touch themes' WebKit caret workaround on phones. */
+@media (pointer: fine) {
+    .chat-input-editor.prosemirror-host :deep(.ProseMirror p.is-editor-empty:first-child::before) {
+        position: absolute;
+        float: none;
+        inset-inline-start: 0;
+        inset-block-start: 0;
+        margin: 0;
+    }
 }
 
 /* Mention token styling inside the TipTap editor */
@@ -259,7 +272,8 @@ textarea::-webkit-scrollbar-thumb:hover {
 /* Keep a text line and three touch actions usable in Safari's smallest
    landscape keyboard viewport, rather than spending it on optional chrome. */
 @container app-viewport (height < 140px) {
-    .chat-input-main.chat-composer-shell .chat-input-inner-container {
+    /* The tiny keyboard viewport must win over each theme's multiline inset. */
+    [data-chat-input].chat-composer-shell .chat-input-inner-container {
         display: grid !important;
         grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;

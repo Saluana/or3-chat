@@ -85,6 +85,7 @@ export function useRailDrag(options: RailDragOptions) {
     let ghostScale = 1;
     let longPress: ReturnType<typeof setTimeout> | null = null;
     let scrollFrame: number | null = null;
+    let pointer: { x: number; y: number } | null = null;
 
     /**
      * Screen pixels per CSS pixel. The app shell renders under CSS zoom
@@ -207,8 +208,10 @@ export function useRailDrag(options: RailDragOptions) {
     /** Where the dragged item will land, relative to the rail, for the drop marker. */
     function dropSlot(): { top: number; left: number; size: number; radius: string } | null {
         const s = state.value;
+        // Measure only while a drag is under way; this runs on every rail render.
+        if (!s || s.phase !== 'dragging' || s.destination === null) return null;
         const rail = options.rail()?.getBoundingClientRect();
-        if (!s || s.phase !== 'dragging' || s.destination === null || !rail) return null;
+        if (!rail) return null;
         const all = options.keys();
         const list = preview(s);
         const spacer = all.indexOf(RAIL_SPACER);
@@ -318,6 +321,7 @@ export function useRailDrag(options: RailDragOptions) {
         window.addEventListener('pointercancel', onCancel);
         window.addEventListener('keydown', onKey, true);
         window.addEventListener('blur', cancelDrag);
+        window.addEventListener('resize', cancelDrag);
         if (state.value.touch) {
             longPress = setTimeout(() => {
                 longPress = null;
@@ -363,20 +367,21 @@ export function useRailDrag(options: RailDragOptions) {
     function onMove(event: PointerEvent): void {
         const s = state.value;
         if (!s || event.pointerId !== s.pointerId) return;
+        if (s.phase === 'dragging') {
+            pointer = { x: event.clientX, y: event.clientY };
+            event.preventDefault();
+            return;
+        }
         s.x = event.clientX;
         s.y = event.clientY;
-        if (s.phase === 'pending') {
-            const travel = Math.hypot(s.x - s.startX, s.y - s.startY);
-            if (s.touch) {
-                if (travel > TOUCH_SLOP) cancelDrag();
-                return;
-            }
-            if (travel < MOUSE_THRESHOLD) return;
-            startDragging(s);
+        const travel = Math.hypot(s.x - s.startX, s.y - s.startY);
+        if (s.touch) {
+            if (travel > TOUCH_SLOP) cancelDrag();
+            return;
         }
+        if (travel < MOUSE_THRESHOLD) return;
+        startDragging(s);
         event.preventDefault();
-        s.destination = destinationFor(s);
-        moveGhost(s);
     }
 
     function onUp(event: PointerEvent): void {
@@ -388,6 +393,7 @@ export function useRailDrag(options: RailDragOptions) {
         }
         s.x = event.clientX;
         s.y = event.clientY;
+        syncScroll(s);
         const destination = destinationFor(s);
         if (destination === null) {
             cancelDrag();
@@ -444,6 +450,7 @@ export function useRailDrag(options: RailDragOptions) {
         longPress = null;
         if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
         scrollFrame = null;
+        pointer = null;
         if (s) {
             try {
                 s.owner.releasePointerCapture(s.pointerId);
@@ -457,6 +464,7 @@ export function useRailDrag(options: RailDragOptions) {
         window.removeEventListener('pointercancel', onCancel);
         window.removeEventListener('keydown', onKey, true);
         window.removeEventListener('blur', cancelDrag);
+        window.removeEventListener('resize', cancelDrag);
         window.removeEventListener('touchmove', blockTouchScroll);
     }
 
@@ -477,19 +485,22 @@ export function useRailDrag(options: RailDragOptions) {
         stop();
         void nextTick(() => {
             const animate = !prefersReducedMotion();
+            const scale = railScale();
+            const animations: Array<() => void> = [];
             for (const key of options.keys()) {
                 const element = options.element(key);
                 const from = before.get(key);
                 if (!element || !from || !animate) continue;
                 const to = element.getBoundingClientRect();
-                const dx = (from.left - to.left) / railScale();
-                const dy = (from.top - to.top) / railScale();
+                const dx = (from.left - to.left) / scale;
+                const dy = (from.top - to.top) / scale;
                 if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-                element.animate(
+                animations.push(() => element.animate(
                     [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }],
                     { duration: SETTLE_MS, easing: SETTLE_EASING }
-                );
+                ));
             }
+            for (const animateItem of animations) animateItem();
             if (!flying) return;
             if (landing || !animate) {
                 flying.remove();
@@ -499,14 +510,35 @@ export function useRailDrag(options: RailDragOptions) {
         });
     }
 
+    function syncScroll(s: DragState) {
+        const offset = ((options.topScroll()?.scrollTop ?? 0) - s.scrollStart) * s.scale;
+        const footerOffset = ((options.footerScroll()?.scrollTop ?? 0) - s.footerScrollStart) * s.scale;
+        if (offset === s.scrollOffset && footerOffset === s.footerScrollOffset) return false;
+        s.scrollOffset = offset;
+        s.footerScrollOffset = footerOffset;
+        return true;
+    }
+
     function startAutoScroll(): void {
         const frame = () => {
             const s = state.value;
+            if (!s || s.phase !== 'dragging') {
+                scrollFrame = null;
+                return;
+            }
+            const moved = pointer;
+            pointer = null;
+            if (moved) {
+                s.x = moved.x;
+                s.y = moved.y;
+            }
+            if (syncScroll(s) || moved) s.destination = destinationFor(s);
             const top = options.topScroll();
             const footer = options.footerScroll();
-            const scroll = footer && s && s.y >= footer.getBoundingClientRect().top ? footer : top;
-            if (!s || s.phase !== 'dragging' || !scroll) {
-                scrollFrame = null;
+            const scroll = footer && s.y >= footer.getBoundingClientRect().top ? footer : top;
+            if (!scroll) {
+                if (moved) moveGhost(s);
+                scrollFrame = requestAnimationFrame(frame);
                 return;
             }
             const rect = scroll.getBoundingClientRect();
@@ -516,14 +548,9 @@ export function useRailDrag(options: RailDragOptions) {
             const down = s.y - (rect.bottom - edge);
             const velocity = !inside ? 0 : up > 0 && s.y >= rect.top - edge ? -14 * Math.min(1, up / edge) ** 2
                 : down > 0 && s.y <= rect.bottom + edge ? 14 * Math.min(1, down / edge) ** 2 : 0;
-            if (velocity) scroll.scrollTop += velocity;
-            const offset = ((top?.scrollTop ?? 0) - s.scrollStart) * s.scale;
-            const footerOffset = ((footer?.scrollTop ?? 0) - s.footerScrollStart) * s.scale;
-            if (offset !== s.scrollOffset || footerOffset !== s.footerScrollOffset) {
-                s.scrollOffset = offset;
-                s.footerScrollOffset = footerOffset;
-                s.destination = destinationFor(s);
-            }
+            const nextScroll = velocity ? scroll.scrollTop + velocity : undefined;
+            if (moved) moveGhost(s);
+            if (nextScroll !== undefined) scroll.scrollTop = nextScroll;
             scrollFrame = requestAnimationFrame(frame);
         };
         scrollFrame ??= requestAnimationFrame(frame);

@@ -30,8 +30,8 @@
                     <label for="signup-expiry" class="block text-sm mb-1">Expires after</label>
                     <USelect id="signup-expiry" v-model="form.hours" :items="expiryOptions" class="w-48" />
                 </div>
-                <p class="text-sm opacity-70">OR3 doesn't send emails. After you create the invite, copy the link or code and send it to the recipient yourself. It only works with the email address above.</p>
-                <UButton type="submit" :loading="creating" :disabled="creating">Create invite</UButton>
+                <p class="text-sm opacity-70">If invite email is enabled, OR3 will try to send the invitation. You can also share the link or code privately. It only works with the email address above.</p>
+                <UButton type="submit" :loading="creating" :disabled="creating || loading || !!revoking">Create invite</UButton>
             </UForm>
             <UAlert v-if="inviteSetupRequired" role="alert" color="warning" variant="soft" title="Invitations need one-time setup" class="mt-3">
                 <template #description>
@@ -45,7 +45,7 @@
             </UAlert>
             <p v-else-if="message" role="alert" class="mt-3 text-sm">{{ message }}</p>
             <div v-if="created" class="mt-4 space-y-3">
-                <p class="text-sm">Send this to <strong class="break-all">{{ created.email }}</strong>. It only works with that email address and expires {{ formatDateTime(created.expiresAt) }}. Copy it now; it cannot be shown again.</p>
+                <p class="text-sm">If needed, share privately with <strong class="break-all">{{ created.email }}</strong>. It only works with that email address and expires {{ formatDateTime(created.expiresAt) }}. Copy it now. It cannot be shown again.</p>
                 <div class="flex flex-wrap items-end gap-3">
                     <div>
                         <label for="signup-code" class="mb-1 block text-sm">Invite code</label>
@@ -63,12 +63,12 @@
         <UCard>
             <div class="flex justify-between items-center gap-3 mb-3">
                 <h2 class="text-lg font-medium">Invitation history</h2>
-                <UButton color="neutral" variant="soft" :loading="loading" @click="refreshHistory">Refresh</UButton>
+                <UButton color="neutral" variant="soft" :loading="loading" :disabled="creating || !!revoking" @click="refreshHistory">Refresh</UButton>
             </div>
             <p v-if="listError" role="alert" class="text-sm">{{ listError }}</p>
-            <p v-else-if="!hasLoaded" class="text-sm opacity-70">Loading invitations…</p>
+            <p v-else-if="!hasLoaded" class="or3-loading-delay text-sm opacity-70">Loading invitations…</p>
             <p v-else-if="!invites.length" class="text-sm opacity-70">No invitations yet.</p>
-            <ul class="space-y-3">
+            <ul class="space-y-3" :aria-busy="loading" :inert="loading">
                 <li v-for="invite in invites" :key="invite.id" class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--md-outline-variant)] pb-3">
                     <div class="min-w-0 text-sm">
                         <p class="flex flex-wrap items-center gap-2">
@@ -78,7 +78,7 @@
                         <p>{{ statusDetail(invite) }}</p>
                         <p class="opacity-70">Invited {{ formatDateTime(invite.created_at) }} by {{ invite.created_by_admin }}</p>
                     </div>
-                    <UButton v-if="invite.status === 'pending'" color="error" variant="soft" :loading="revoking === invite.id" :disabled="!!revoking" @click="revoke(invite)">Revoke</UButton>
+                    <UButton v-if="invite.status === 'pending'" color="error" variant="soft" :loading="revoking === invite.id" :disabled="!!revoking || loading || creating" @click="revoke(invite)">Revoke</UButton>
                 </li>
             </ul>
             <div class="mt-3 flex gap-2">
@@ -138,22 +138,36 @@ function statusDetail(invite: SignupInviteSummary) {
     return `Expires ${formatDateTime(invite.expires_at)}`;
 }
 
+let listRevision = 0;
+onBeforeUnmount(() => { listRevision++; });
 async function load(target?: string) {
+    const request = ++listRevision;
     loading.value = true;
     listError.value = '';
-    registrationMode.value = null;
     try {
-        const result = await $fetch<{ invites: SignupInviteSummary[]; next_cursor: string | null; registrationMode: RegistrationMode }>('/api/admin/signup-invites/list', { query: { limit: 50, cursor: target } });
+        const result = await $fetch<{ invites: SignupInviteSummary[]; next_cursor: string | null; registrationMode: RegistrationMode }, '/api/admin/signup-invites/list'>('/api/admin/signup-invites/list', { query: { limit: 50, cursor: target } });
+        if (request !== listRevision) return;
         registrationMode.value = result.registrationMode;
         invites.value = result.invites;
         nextCursor.value = result.next_cursor;
         cursor.value = target;
-    } catch (error) { listError.value = parseErrorMessage(error, 'Unable to load invitations.'); }
-    finally { loading.value = false; hasLoaded.value = true; }
+    } catch (error) {
+        if (request !== listRevision) return;
+        registrationMode.value = null;
+        invites.value = [];
+        cursor.value = undefined;
+        nextCursor.value = null;
+        listError.value = parseErrorMessage(error, 'Unable to load invitations.');
+    } finally {
+        if (request === listRevision) {
+            loading.value = false;
+            hasLoaded.value = true;
+        }
+    }
 }
 function refreshHistory() { return load(); }
 async function createInvite() {
-    if (creating.value) return;
+    if (creating.value || loading.value || revoking.value) return;
     creating.value = true;
     message.value = '';
     copyError.value = '';
@@ -161,7 +175,7 @@ async function createInvite() {
     inviteSetupRequired.value = false;
     created.value = null;
     try {
-        const result = await $fetch<{ invite: { id: string; email: string; expires_at: number; token: string; inviteUrl: string } }>('/api/admin/signup-invites/create', {
+        const result = await $fetch<{ invite: { id: string; email: string; expires_at: number; token: string; inviteUrl: string } }, '/api/admin/signup-invites/create'>('/api/admin/signup-invites/create', {
             method: 'POST', headers: ADMIN_HEADERS, body: { email: form.email.trim(), expiresInSeconds: Number(form.hours) * 3600 },
         });
         created.value = {
@@ -193,7 +207,7 @@ async function revoke(invite: SignupInviteSummary) {
     message.value = '';
     inviteSetupRequired.value = false;
     try {
-        await $fetch('/api/admin/signup-invites/revoke', { method: 'POST', headers: ADMIN_HEADERS, body: { id: invite.id } });
+        await $fetch<void, '/api/admin/signup-invites/revoke'>('/api/admin/signup-invites/revoke', { method: 'POST', headers: ADMIN_HEADERS, body: { id: invite.id } });
         if (created.value?.id === invite.id) created.value = null;
         toast.add({ title: 'Invitation revoked', description: invite.email, color: 'success' });
         await load(cursor.value);

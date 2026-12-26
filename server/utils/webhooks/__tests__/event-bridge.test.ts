@@ -251,6 +251,7 @@ describe('webhook event bridge', () => {
             harness.nitroApp
         );
 
+        harness.setActiveCustomHooks(['custom:action:hook']);
         harness.byCustomHook.set('custom:action:hook', [
             activeWebhook({ id: 'wh_fallback', user_id: null, workspace_id: null }),
         ]);
@@ -321,4 +322,82 @@ describe('webhook event bridge', () => {
 
         expect(harness.enqueue).not.toHaveBeenCalled();
     });
+});
+
+describe('document events', () => {
+    it.each([
+        ['doc', 1], ['prompt', 0], ['or3:document-revision', 0], ['or3:document-revision-chunk', 0],
+        ['or3:file', 0], ['or3:plugin-private:vault', 0],
+    ])('treats a %s record as %i document event(s)', async (postType, count) => {
+        const h = createTestHarness();
+        h.byEvent.set('user:document.updated', [activeWebhook({ events: ['document.updated'] })]);
+        const bridge = createWebhookEventBridge(h.store, h.dispatcher, h.nitroApp);
+        bridge.start();
+        await h.nitroApp.hooks.callHook('db.documents.update:action:after', {
+            id: 'post-1', workspace_id: 'ws-1', title: 'Title', post_type: postType,
+        });
+        expect(h.enqueue).toHaveBeenCalledTimes(count);
+        bridge.stop();
+    });
+});
+
+describe('custom hook listeners', () => {
+    it('notices a hook registered on another instance within five seconds', async () => {
+        vi.useFakeTimers();
+        const h = createTestHarness();
+        const bridge = createWebhookEventBridge(h.store, h.dispatcher, h.nitroApp);
+        bridge.start();
+        await bridge.refreshCustomHookListeners();
+        h.setActiveCustomHooks(['custom:action:hook']);
+        h.byCustomHook.set('custom:action:hook', [activeWebhook({ user_id: null, workspace_id: null })]);
+
+        vi.advanceTimersByTime(5_000);
+        await h.nitroApp.hooks.callHook('custom:action:hook', { id: '1' });
+        await h.nitroApp.hooks.callHook('custom:action:hook', { id: '2' });
+
+        expect(h.enqueue).toHaveBeenCalledTimes(2);
+        bridge.stop();
+        vi.useRealTimers();
+    });
+
+    it('never fails the operation that emitted the hook', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const h = createTestHarness();
+        h.setActiveCustomHooks(['custom:action:hook']);
+        (h.store.listWebhooksByCustomHook as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('store unavailable'));
+        const bridge = createWebhookEventBridge(h.store, h.dispatcher, h.nitroApp);
+        bridge.start();
+        await bridge.refreshCustomHookListeners();
+        await expect(h.nitroApp.hooks.callHook('custom:action:hook', { id: '1' })).resolves.toBeUndefined();
+        expect(warn).toHaveBeenCalled();
+        bridge.stop();
+        warn.mockRestore();
+    });
+
+    it('does not query the store for every hook when no webhook uses custom hooks', async () => {
+        const h = createTestHarness();
+        const bridge = createWebhookEventBridge(h.store, h.dispatcher, h.nitroApp);
+        bridge.start();
+        await bridge.refreshCustomHookListeners();
+        h.listCustomHooks.mockClear();
+        for (let i = 0; i < 50; i++) await h.nitroApp.hooks.callHook('db.kv.update:action:after', { workspace_id: 'ws-1' });
+        expect(h.store.listWebhooksByCustomHook).not.toHaveBeenCalled();
+        expect(h.listCustomHooks).not.toHaveBeenCalled();
+        bridge.stop();
+    });
+});
+
+it('does not forward private invitations through a legacy registration or fallback', async () => {
+    const h = createTestHarness();
+    const name = 'auth.invite:action:created';
+    h.byCustomHook.set(name, [activeWebhook({ scope: 'admin' })]);
+    h.setActiveCustomHooks([name]);
+    const bridge = createWebhookEventBridge(h.store, h.dispatcher, h.nitroApp);
+    bridge.start();
+    await bridge.refreshCustomHookListeners();
+    await h.nitroApp.hooks.callHookParallel(name, { workspaceId: 'ws-1' });
+    await h.nitroApp.hooks.callHook(name, { workspaceId: 'ws-1' });
+    expect(h.store.listWebhooksByCustomHook).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+    bridge.stop();
 });

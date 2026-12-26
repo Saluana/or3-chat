@@ -55,3 +55,21 @@ it('reports allowlisted codes instead of raw exception text',()=>{
  expect(toolDiscoveryCode('weird')).toBe('discovery-failed');
  for(const code of TOOL_DISCOVERY_CODES) expect(typeof code).toBe('string');
 });
+
+it('retains the plugin revision and prevents automatic attachment or recording tools and unconfirmed writes', async () => {
+    const widget = { mode: 'read', outputSchema: { 'lists[].title': 'string' } };
+    const catalog = [
+        { ...definition, widget },
+        { ...definition, widget, requiresChatOptIn: true },
+        { ...definition, widget: { mode: 'interactive' } },
+    ];
+    mocks.call.mockResolvedValue(catalog.map((item, index) => ({
+        ...item, function: { ...definition.function, name: definition.function.name + index },
+    })));
+    const dispose = await registerPortableTools('or3sal.tasks');
+    expect(mocks.register.mock.calls[0]![0].widget).toEqual(widget);
+    expect(mocks.register.mock.calls[0]![2]).toMatchObject({ widgetRevision: 'v1', ownerPluginId: 'or3sal.tasks', manualWidget: true });
+    expect(mocks.register.mock.calls[1]![0].widget).toBeUndefined();
+    expect(mocks.register.mock.calls[2]![0].widget).toEqual({ mode: 'confirm' });
+    dispose();
+});

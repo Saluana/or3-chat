@@ -25,6 +25,21 @@ describe('Workspace DB Cache LRU', () => {
         vi.restoreAllMocks();
     });
 
+    it('detaches the active handle before logout deletion and never reopens it', async () => {
+        const { clearWorkspaceDbsOnLogout } = await import('~/utils/workspace-db-logout');
+        const { getDb, getDefaultDb } = await import('~/db/client');
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        await db.open();
+        vi.spyOn(await import('~/db/kv'), 'getKvByName').mockResolvedValue(undefined);
+        vi.spyOn(Dexie, 'getDatabaseNames').mockResolvedValue([db.name]);
+        await clearWorkspaceDbsOnLogout(() => true, 'clear');
+        expect(getDb()).toBe(getDefaultDb());
+        expect(db.isOpen()).toBe(false);
+        expect(getWorkspaceDbCacheStats().keys).not.toContain(id);
+        expect(await Dexie.exists(db.name)).toBe(false);
+    });
+
     it('keeps SSR workspace listeners out of the browser subscription registry', () => {
         const rendered = vi.fn();
         vi.stubGlobal('window', undefined);

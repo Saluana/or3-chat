@@ -1,0 +1,84 @@
+{
+  "date": "2026-12-13",
+  "node": "24.22.1",
+  "packages": [
+    {
+      "name": "or3-provider-basic-auth",
+      "previousVersion": "0.0.22",
+      "version": "0.0.23",
+      "sourceCommit": "bc0dd345d1a35b01f47f2ac82b9c5e9de5592e41",
+      "tag": "v0.0.23",
+      "workflow": "https://github.com/Saluana/or3-provider-basic-auth/actions/runs/49080948133",
+      "workflowConclusion": "success",
+      "integrity": "sha512-DcJJnhPvDD5fT654jjnXSNgry2AVXBCQz0rI71Qt3nvMzwPHSpGVo9cgvXJokQNjyAf5k8ZLFXsMe3BYfxxAvg==",
+      "shasum": "396e2a8d6e8b01ea1499d2190b54a8f60bd27caa",
+      "tarball": "https://registry.npmjs.org/or3-provider-basic-auth/-/or3-provider-basic-auth-0.0.23.tgz",
+      "registryVerifiedAt": "2026-12-13T07:19:35.719Z"
+    },
+    {
+      "name": "or3-provider-clerk",
+      "previousVersion": "0.0.12",
+      "version": "0.0.13",
+      "sourceCommit": "e8c919dd91db31fbaad940b31a1dfb708ed51fe6",
+      "tag": "v0.0.13",
+      "workflow": "https://github.com/Saluana/or3-provider-clerk/actions/runs/49080951676",
+      "workflowConclusion": "success",
+      "integrity": "sha512-w7Xl5MBwWCDaCJdXlh6sxniFe9NmR6Teq7rkJHVqjWesSq1A+NLxPEtR5XaFZ/1LQmbN2UsxhwnoJV6NSZutPQ==",
+      "shasum": "fdf230a809176b77c48158cf68d448de9c48c785",
+      "tarball": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.13.tgz",
+      "registryVerifiedAt": "2026-12-13T07:19:36.168Z"
+    },
+    {
+      "name": "or3-provider-convex",
+      "previousVersion": "0.0.30",
+      "version": "0.0.31",
+      "sourceCommit": "f48562f836f3462af69d5a59fd86f13ad2bbb35a",
+      "tag": "v0.0.31",
+      "workflow": "https://github.com/Saluana/or3-provider-convex/actions/runs/49081714978",
+      "workflowConclusion": "success",
+      "integrity": "sha512-ZGPugmrTQ9mYNtkaPdf6xRxwrf90EX3z8QdGxSJjelva79gwD06Q1z/EFEQhNK+zbLCiAG/+AnSeNEkMloltAw==",
+      "shasum": "1ee341879c4045a857c5d87c7c5b0e39a9e4f178",
+      "tarball": "https://registry.npmjs.org/or3-provider-convex/-/or3-provider-convex-0.0.31.tgz",
+      "registryVerifiedAt": "2026-12-13T07:36:00.927Z"
+    },
+    {
+      "name": "or3-provider-fs",
+      "previousVersion": "0.0.19",
+      "version": "0.0.20",
+      "sourceCommit": "4d518f0687772372a8d6277320da6f0e8bafc92d",
+      "tag": "v0.0.20",
+      "workflow": "https://github.com/Saluana/or3-provider-fs/actions/runs/49081162811",
+      "workflowConclusion": "success",
+      "integrity": "sha512-7cT/nkZnlID89XdL01mUlx6BTkHnUxtnglDs4ulU5xQXOZqZnxVixOIt5foNxFFCddKUR65erw93IM1Se/O/pg==",
+      "shasum": "8647cc5146bbb6b7fc17092bbb627189123925e4",
+      "tarball": "https://registry.npmjs.org/or3-provider-fs/-/or3-provider-fs-0.0.20.tgz",
+      "registryVerifiedAt": "2026-12-13T07:23:28.101Z"
+    },
+    {
+      "name": "or3-provider-s3",
+      "previousVersion": "0.0.17",
+      "version": "0.0.18",
+      "sourceCommit": "917fcd9f254a6e8e4179dc1148191144e0cca301",
+      "tag": "v0.0.18",
+      "workflow": "https://github.com/Saluana/or3-provider-s3/actions/runs/49081221904",
+      "workflowConclusion": "success",
+      "integrity": "sha512-JWguehx3QV41pm5up9wD14GE80hRrImsvHWWlmbcV+w7e4lUOGX6yCpLAeSVKZh9X0Ipl6VA2nP7UouQpuNSGQ==",
+      "shasum": "d9d2d06d0d961d76fad39543c0cbb36411aa086a",
+      "tarball": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.18.tgz",
+      "registryVerifiedAt": "2026-12-13T07:26:48.226Z"
+    },
+    {
+      "name": "or3-provider-sqlite",
+      "previousVersion": "0.0.34",
+      "version": "0.0.35",
+      "sourceCommit": "6649e048ad11206b8fd9d47780487c9aa64a41fe",
+      "tag": "v0.0.35",
+      "workflow": "https://github.com/Saluana/or3-provider-sqlite/actions/runs/49081047246",
+      "workflowConclusion": "success",
+      "integrity": "sha512-MVyIS8suy7aInOxtQY7GT05IoMIEKRKeLpqaKvqgcJ445AXKg16ttP8lSWgeWQ/XGRM6N0eFu/P/xliqaeXANw==",
+      "shasum": "44112434f3bac868763afe96c95735a5c27f6a58",
+      "tarball": "https://registry.npmjs.org/or3-provider-sqlite/-/or3-provider-sqlite-0.0.35.tgz",
+      "registryVerifiedAt": "2026-12-13T07:23:06.002Z"
+    }
+  ]
+}

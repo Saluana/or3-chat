@@ -473,6 +473,6 @@ async function exportVerification(): Promise<void> {    if (!admitted.value) ret
                 </div>
             </div>
         </div>
-        <p v-else class="mt-2 text-sm opacity-70">Checking this instance…</p>
+        <p v-else class="or3-loading-delay mt-2 text-sm opacity-70">Checking this instance…</p>
     </div>
 </template>

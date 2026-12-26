@@ -8,6 +8,7 @@ import { testRuntimeConfig } from '../../../../tests/setup';
 import { _resetSharedSessionCache, invalidateSharedSessionCacheForIdentity } from '../../../auth/session';
 
 const fixture = vi.hoisted(() => ({
+    versioned: false,
     role: 'owner' as 'owner' | 'editor' | 'viewer' | null,
     query: vi.fn(), sign: vi.fn(), usage: vi.fn(), list: vi.fn(), storeAvailable: true, mutate: vi.fn(),
 }));
@@ -22,7 +23,10 @@ vi.mock('../../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => fi
     listUserWorkspaces: fixture.list,
 }) : undefined }));
 vi.mock('../../../sync/gateway/registry', () => ({ getActiveSyncGatewayAdapter: () => ({ queryCanonicalStorage: fixture.query }) }));
-vi.mock('../../../storage/gateway/registry', () => ({ getActiveStorageGatewayAdapter: () => ({ presignDownload: fixture.sign, presignUpload: fixture.sign }) }));
+vi.mock('../../../storage/gateway/registry', () => ({ getActiveStorageGatewayAdapter: () => ({
+    presignDownload: fixture.sign, presignUpload: fixture.sign,
+    ...(fixture.versioned ? { externalStorageGenerations: { version: 1 } } : {}),
+}) }));
 
 // This fixture isolates the already-authorized admin route mutation/invalidation path.
 // Admin authentication itself is covered by its canonical route-policy suites.
@@ -46,6 +50,7 @@ describe('storage signing membership continuation with real session caching', ()
     beforeEach(() => {
         _resetSharedSessionCache();
         vi.stubGlobal('useRuntimeConfig', () => testRuntimeConfig.value);
+        fixture.versioned = false;
         fixture.role = 'owner';
         fixture.mutate.mockReset().mockImplementation(async (input: { role?: 'owner' | 'editor' | 'viewer' }) => { fixture.role = input.role ?? null; });
         fixture.storeAvailable = true;
@@ -60,6 +65,25 @@ describe('storage signing membership continuation with real session caching', ()
         };
     });
     afterEach(() => { vi.unstubAllGlobals(); _resetSharedSessionCache(); });
+    it('forwards exact-generation restore admission and rejects replacement upload credentials', async () => {
+        fixture.versioned = true;
+        const storageId = 'or3-generations-v1/namespace/ws/generation/digest';
+        const request = toWebHandler(createApp().use(uploadHandler));
+        const input = () => new Request('http://synthetic.test/presign', { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ workspace_id: 'synthetic-workspace', hash, mime_type: 'image/png',
+                size_bytes: 123, expected_storage_id: storageId }) });
+        fixture.sign.mockResolvedValueOnce({ reused: true, url: '', storageId });
+        const result = await request(input());
+        expect(result.status).toBe(200);
+        expect(await result.json()).toMatchObject({ reused: true, url: '', storageId });
+        expect(fixture.sign).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ expectedStorageId: storageId }));
+        fixture.sign.mockResolvedValueOnce({ url: '/never-expose', storageId });
+        expect((await request(input())).status).toBe(409);
+        fixture.versioned = false;
+        expect((await request(input())).status).toBe(409);
+        expect(fixture.sign).toHaveBeenCalledTimes(2);
+    });
+
     it.each(['unavailable', 'failed-read', 'foreign-only'] as const)('fails closed and recovers after membership provider %s', async fault => {
         let resume!: () => void;
         let entered!: () => void;

@@ -22,6 +22,7 @@ export function usePaneResizeController(options: {
     let previousX = 0;
     let pendingFrame: number | null = null;
     let pendingDelta = 0;
+    let scale: number | undefined;
     let disposed = false;
 
     const recalculate = useDebounceFn((width: number) => {
@@ -32,6 +33,7 @@ export function usePaneResizeController(options: {
     if (import.meta.client) {
         useResizeObserver(paneContainerRef, (entries) => {
             const entry = entries[0];
+            scale = undefined;
             if (entry) recalculate(entry.contentRect.width);
         });
     }
@@ -55,7 +57,12 @@ export function usePaneResizeController(options: {
 
     function flushPendingResize(): void {
         if (paneIndex !== null && pendingDelta !== 0) {
-            options.resize(paneIndex, pendingDelta, false);
+            const container = paneContainerRef.value;
+            if (scale === undefined) {
+                const width = container?.clientWidth;
+                scale = container && width ? container.getBoundingClientRect().width / width : 1;
+            }
+            options.resize(paneIndex, pendingDelta / (scale > 0 ? scale : 1), false);
             pendingDelta = 0;
         }
     }
@@ -92,13 +99,8 @@ export function usePaneResizeController(options: {
 
     function onPaneResizeMove(event: PointerEvent): void {
         if (paneIndex === null || pointerId !== event.pointerId) return;
-        // Pointer coordinates are in viewport pixels, while pane widths are
-        // measured in the container's CSS units and can inherit interface zoom.
-        const container = paneContainerRef.value;
-        const scale = container?.clientWidth
-            ? container.getBoundingClientRect().width / container.clientWidth
-            : 1;
-        pendingDelta += (event.clientX - previousX) / (scale > 0 ? scale : 1);
+        // Coalesce viewport pixels before converting to CSS units.
+        pendingDelta += event.clientX - previousX;
         previousX = event.clientX;
         if (pendingFrame !== null) return;
         pendingFrame = requestAnimationFrame(() => {
@@ -109,6 +111,9 @@ export function usePaneResizeController(options: {
 
     function onPaneResizeEnd(event: PointerEvent): void {
         if (pointerId !== event.pointerId) return;
+        if (event.type === 'pointerup' && Number.isFinite(event.clientX)) {
+            pendingDelta += event.clientX - previousX;
+        }
         flushPendingResize();
         cancelResize();
         options.persist();
@@ -128,6 +133,7 @@ export function usePaneResizeController(options: {
         ) {
             pointerCaptureTarget.releasePointerCapture(pointerId);
         }
+        scale = undefined;
         pointerCaptureTarget = null;
         pointerId = null;
         paneIndex = null;
@@ -144,6 +150,7 @@ export function usePaneResizeController(options: {
     // in fast drags; the handlers themselves are no-ops unless a matching
     // pointer owns an active resize.
     if (typeof window !== 'undefined') {
+        useEventListener(window, 'resize', () => { scale = undefined; });
         useEventListener(window, 'pointermove', onPaneResizeMove);
         useEventListener(window, 'pointerup', onPaneResizeEnd);
         useEventListener(window, 'pointercancel', onPaneResizeEnd);

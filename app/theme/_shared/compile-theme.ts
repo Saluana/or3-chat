@@ -16,11 +16,20 @@ export function hasThemeStyleSelectors(definition: ThemeDefinition): boolean {
     );
 }
 
+// Only immutable production artifacts are shared across server requests.
+const compiledThemes = new WeakMap<ThemeDefinition, Map<string, CompiledTheme>>();
+
 export function compileThemeDefinition(
     definition: ThemeDefinition,
     assets: ResolvedThemeAssets = {}
 ): CompiledTheme {
-    return deepFreeze({
+    const key = import.meta.dev ? undefined : JSON.stringify([
+        assets.isDefault, assets.stylesheets, assets.hasStyleSelectors, assets.icons,
+    ]);
+    const variants = compiledThemes.get(definition);
+    const cached = key && variants?.get(key);
+    if (cached) return cached;
+    const compiled: CompiledTheme = deepFreeze({
         name: definition.name,
         isDefault: assets.isDefault ?? Boolean(definition.isDefault),
         stylesheets: assets.stylesheets ?? definition.stylesheets ?? [],
@@ -44,6 +53,13 @@ export function compileThemeDefinition(
         recommendedWorkspaceProfileId:
             definition.recommendedWorkspaceProfileId,
     });
+    if (key) {
+        const cache = variants ?? new Map<string, CompiledTheme>();
+        if (cache.size >= 16) cache.delete(cache.keys().next().value!);
+        cache.set(key, compiled);
+        compiledThemes.set(definition, cache);
+    }
+    return compiled;
 }
 
 function deepFreeze<T>(value: T): T {

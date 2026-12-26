@@ -53,7 +53,7 @@ The exact first-action input and output are committed as a fixture:
 ## Requirements
 
 - [Bun](https://bun.sh) 1.3.6 or newer (the utility's tests run with `bun test`).
-- Node.js 24 or newer for the `or3-plugin` CLI.
+- Bun 1.3.6 or newer for the `or3-plugin` CLI.
 - `@or3/plugin-sdk` 2.0.0 or newer.
 
 ## External developer workflow
@@ -62,8 +62,8 @@ From a scratch directory outside the OR3 checkout, as an outside developer:
 
 ```sh
 # 1. Install the SDK from a packed tarball (the SDK is not yet published on npm).
-npm pack <path-to-sdk>              # e.g. npm pack ../../../packages/plugin-sdk
-npm install ./or3-plugin-sdk-2.0.0.tgz
+bun --cwd <path-to-sdk> run pack:local --destination "$PWD"
+npm install ./or3-plugin-sdk-*.tgz
 
 # 2. Scaffold a starter (or copy this package).
 npx or3-plugin create --id or3.selected-document-utility --dir selected-document-utility

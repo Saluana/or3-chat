@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as inspector from '../../../scripts/docker/backup-inspect.mjs';
 import { incomingRecordDefect } from '../../../shared/sync/incoming-records';
-import { TABLE_PAYLOAD_SCHEMAS, ChangeStampSchema, SnapshotRevisionSchema, PullResponseSchema } from '../../../shared/sync/schemas';
+import { MAX_SYNC_CLOCK, TABLE_PAYLOAD_SCHEMAS, ChangeStampSchema, SnapshotRevisionSchema, PullResponseSchema } from '../../../shared/sync/schemas';
 
 beforeAll(() => {
   const prepared = Bun.spawnSync(['node', 'scripts/docker/prepare-backup-inspection.mjs'], { cwd: new URL('../../../', import.meta.url).pathname });
@@ -76,6 +76,7 @@ async function fixture(sql = '', through?: number) {
 }
 
 test.each([
+  ['missing log head', 'UPDATE server_version_counter SET value=2', 'server_version_counter', 'missing_log_head'],
   ['invalid UUID', "UPDATE change_log SET op_id='not-a-uuid'", 'change_log', 'invalid_op_id'],
   ['legacy incident UUID', `UPDATE change_log SET op_id='background-tool:${'a'.repeat(64)}'`, 'change_log', 'invalid_op_id'],
   ...(['s_kv', 'tombstones', 'sync_snapshot_items'] as const).map(table => [
@@ -86,6 +87,7 @@ test.each([
   ]),
   ['invalid JSON', "UPDATE change_log SET payload_json='{PRIVATE-CONTENT'", 'change_log', 'invalid_json'],
   ['invalid payload', "UPDATE change_log SET payload_json='{}'", 'change_log', 'invalid_payload'],
+  ['clock without increment headroom', 'UPDATE change_log SET clock=9007199254740991', 'change_log', 'invalid_clock'],
   ['overflow clock', 'UPDATE change_log SET clock=9007199254740992', 'change_log', 'invalid_clock'],
   ['long HLC', "UPDATE change_log SET hlc=replace(hex(zeroblob(257)),'0','a')", 'change_log', 'invalid_hlc'],
   ['empty HLC', "UPDATE change_log SET hlc=''", 'change_log', 'invalid_hlc'],
@@ -109,6 +111,15 @@ test.each([
   expect(createHash('sha256').update(await readFile(f.archive)).digest('hex')).toBe(f.checksum);
 });
 
+test('a gap inside retained history identifies the first discontinuous row without exposing its content', async () => {
+  const f = await fixture(`INSERT INTO change_log(id,workspace_id,server_version,table_name,pk,op,clock,hlc,device_id,op_id)
+      VALUES('third','workspace',3,'kv','k','delete',3,'h','d','12345678-1234-4234-8234-123456789abd');
+      UPDATE server_version_counter SET value=3`);
+  expect(f.audit()).toMatchObject({ healthy: false, complete: true, degraded: false,
+    faults: [{ table: 'change_log', rowid: '2', serverVersion: '3', reason: 'missing_server_version' }] });
+  expect(f.nodeAudit()).toEqual(f.audit());
+});
+
 test('clean backup and legitimate historical snapshot revisions pass; audit never mutates bytes', async () => {
   const f = await fixture('', 32);
   const before = await readFile(f.path);
@@ -116,7 +127,7 @@ test('clean backup and legitimate historical snapshot revisions pass; audit neve
   expect(await readFile(f.path)).toEqual(before);
   const db = new Database(f.path);
   // Snapshot items are immutable historical captures, not today's winner.
-  db.exec("UPDATE s_kv SET clock=2; UPDATE server_version_counter SET value=2; UPDATE sync_snapshot_items SET op_id='legacy:kv:private-key:1',hlc='legacy:0'");
+  db.exec("UPDATE s_kv SET clock=2; UPDATE server_version_counter SET value=2; UPDATE change_log SET server_version=2; UPDATE sync_snapshot_items SET op_id='legacy:kv:private-key:1',hlc='legacy:0'");
   db.close();
   expect(f.audit()).toMatchObject({ healthy: true, complete: true, faults: [] });
 });
@@ -162,9 +173,12 @@ test.each([
   ['posts', 'titleSource', 'generated', true],
   ['messages', 'hlc', '', true],
   ['notifications', 'actions', [null, { arbitrary: true }], true],
-  ['kv', 'clock', -1, true],
-  ['kv', 'clock', 0.5, true],
-  ['kv', 'clock', 1e20, true],
+  ['kv', 'clock', 0, true],
+  ['kv', 'clock', MAX_SYNC_CLOCK, true],
+  ['kv', 'clock', -1, false],
+  ['kv', 'clock', 0.5, false],
+  ['kv', 'clock', MAX_SYNC_CLOCK + 1, false],
+  ['kv', 'clock', 1e20, false],
 ] as const)('offline payload agrees with reader for %s.%s=%j', async (table, field, value, accepted) => {
   const record = { ...readerPayload, [field]: value };
   expect(TABLE_PAYLOAD_SCHEMAS[table]!.safeParse(record).success).toBe(accepted);
@@ -178,10 +192,10 @@ test.each([
 test('offline revisions preserve exact incremental and legacy reader rules', async () => {
   const f = await fixture('', 32);
   const hlc = 'opaque '.repeat(73).slice(0, 512);
-  expect(ChangeStampSchema.safeParse({ deviceId: ' device ', opId, hlc, clock: Number.MAX_SAFE_INTEGER }).success).toBe(true);
+  expect(ChangeStampSchema.safeParse({ deviceId: ' device ', opId, hlc, clock: MAX_SYNC_CLOCK }).success).toBe(true);
   expect(SnapshotRevisionSchema.safeParse({ opId: 'legacy:kv:key:1', hlc: hlc + 'x', clock: 1 }).success).toBe(true);
   const db = new Database(f.path);
-  db.query('UPDATE change_log SET hlc=?,clock=?,device_id=?').run(hlc, Number.MAX_SAFE_INTEGER, ' device ');
+  db.query('UPDATE change_log SET hlc=?,clock=?,device_id=?').run(hlc, MAX_SYNC_CLOCK, ' device ');
   db.query('UPDATE sync_snapshot_items SET hlc=?,op_id=?').run(hlc + 'x', 'legacy:kv:key:1');
   db.exec("UPDATE s_kv SET hlc='',op_id=''; UPDATE tombstones SET hlc='',op_id=''");
   db.close();
@@ -283,10 +297,12 @@ test('RB-11 incarnation certification refuses a 033 ledger with a singleton', as
   expect(() => inspector.inspectSyncSemantics(OfflineDatabase, f.path, { requireHistoryIncarnation:true })).toThrow(/ledger/);
 });
 
-test('incarnation certification requires migration 037 but still inspects the published 036 ledger', async () => {
-  const before = await fixture('', 36);
-  expect(before.audit()).toMatchObject({ complete: true });
-  expect(() => inspector.inspectSyncSemantics(OfflineDatabase, before.path, { requireHistoryIncarnation: true })).toThrow(/ledger/);
+test('incarnation certification requires migration 039 but still inspects published 036–038 ledgers', async () => {
+  for (const through of [36, 37, 38]) {
+    const before = await fixture('', through);
+    expect(before.audit()).toMatchObject({ complete: true });
+    expect(() => inspector.inspectSyncSemantics(OfflineDatabase, before.path, { requireHistoryIncarnation: true })).toThrow(/ledger/);
+  }
 
   const current = await fixture();
   expect(inspector.inspectSyncSemantics(OfflineDatabase, current.path, { requireHistoryIncarnation: true })).toMatchObject({ complete: true });

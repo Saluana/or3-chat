@@ -41,54 +41,57 @@
                             @new-folder="createRootFolder(project.id)"
                         />
 
-                        <SidebarProjectExplorer v-if="explorerEnabled && !collapsed && expandedProjectsSet.has(project.id)"
-                            :key="project.id" ref="projectExplorers" :project-id="project.id" :project-name="project.name"
-                            :documents-enabled="or3Config.features.documents.enabled" compact class="px-1 pb-1"
-                            @create="(kind, folder) => emit('create-in-project-folder', { kind, projectId: project.id, folder })" />
-                        <div
-                            v-else-if="
-                                !collapsed &&
-                                expandedProjectsSet.has(project.id) &&
-                                children[project.id]
-                            "
-                        >
-                            <div class="overflow-hidden min-h-0">
-                                <p
-                                    v-if="!children[project.id]!.length"
-                                    class="project-children-empty h-8 flex items-center ps-[42px] mx-1 mb-1 text-[13px] text-[color:var(--md-on-surface-variant)]"
-                                >
-                                    No chats or docs yet
-                                </p>
-                                <div
-                                    v-else
-                                    class="project-children pb-1"
-                                >
-                                    <SidebarProjectChild
-                                        v-for="child in children[project.id]"
-                                        :key="`${project.id}:${child.id}`"
-                                        :child="child"
-                                        :active="isProjectChildActive(child)"
-                                        @select="
-                                            () => onProjectChildSelect(child)
-                                        "
-                                        @rename="
-                                            emit('rename-entry', {
-                                                projectId: project.id,
-                                                entryId: child.id,
-                                                kind: child.kind,
-                                            })
-                                        "
-                                        @remove="
-                                            emit('remove-from-project', {
-                                                projectId: project.id,
-                                                entryId: child.id,
-                                                kind: child.kind,
-                                            })
-                                        "
+                        <Transition name="shortcut" @before-leave="disableShortcut">
+                            <div
+                                v-if="!collapsed && expandedProjectsSet.has(project.id) && (explorerEnabled || children[project.id])"
+                                class="shortcut-panel"
+                            >
+                                <div class="overflow-clip min-h-0">
+                                    <SidebarProjectExplorer
+                                        v-if="explorerEnabled"
+                                        :key="project.id" :ref="el => setExplorer(project.id, el)" :project-id="project.id" :project-name="project.name"
+                                        :documents-enabled="or3Config.features.documents.enabled" compact class="px-1 pb-1"
+                                        @create="(kind, folder) => emit('create-in-project-folder', { kind, projectId: project.id, folder })"
                                     />
+                                    <template v-else>
+                                        <p
+                                            v-if="!children[project.id]!.length"
+                                            class="project-children-empty h-8 flex items-center ps-[42px] mx-1 mb-1 text-[13px] text-[color:var(--md-on-surface-variant)]"
+                                        >
+                                            No chats or docs yet
+                                        </p>
+                                        <div
+                                            v-else
+                                            class="project-children pb-1"
+                                        >
+                                            <SidebarProjectChild
+                                                v-for="child in children[project.id]"
+                                                :key="`${project.id}:${child.id}`"
+                                                :child="child"
+                                                :active="isProjectChildActive(child)"
+                                                @select="
+                                                    () => onProjectChildSelect(child)
+                                                "
+                                                @rename="
+                                                    emit('rename-entry', {
+                                                        projectId: project.id,
+                                                        entryId: child.id,
+                                                        kind: child.kind,
+                                                    })
+                                                "
+                                                @remove="
+                                                    emit('remove-from-project', {
+                                                        projectId: project.id,
+                                                        entryId: child.id,
+                                                        kind: child.kind,
+                                                    })
+                                                "
+                                            />
+                                        </div>
+                                    </template>
                                 </div>
                             </div>
-                        </div>
+                        </Transition>
                     </div>
                 </div>
                 <UButton
@@ -115,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowReactive, watch, watchEffect } from 'vue';
 import { liveQuery } from 'dexie';
 import {
     getDb,
@@ -132,7 +135,6 @@ import type {
 import SidebarProjectRoot from './SidebarProjectRoot.vue';
 import SidebarProjectChild from './SidebarProjectChild.vue';
 import SidebarGroupHeader from './SidebarGroupHeader.vue';
-import SidebarProjectExplorer from './SidebarProjectExplorer.vue';
 import type { ExplorerFolderRow } from '~~/shared/explorer/tree';
 import { useOr3Config } from '~/composables/useOr3Config';
 import { useExplorerAvailable } from '~/composables/explorer/explorer-availability';
@@ -173,7 +175,13 @@ const emit = defineEmits<{
 const explorerEnabled = useExplorerAvailable();
 const viewOnly = useViewOnlyAccess();
 const or3Config = useOr3Config();
-const projectExplorers = useTemplateRef<InstanceType<typeof SidebarProjectExplorer>[]>('projectExplorers');
+const SidebarProjectExplorer = defineAsyncComponent(() => import('./SidebarProjectExplorer.vue'));
+type Explorer = InstanceType<typeof SidebarProjectExplorer>;
+const projectExplorers = shallowReactive(new Map<string, Explorer>());
+function setExplorer(id: string, instance: unknown) {
+    if (instance) projectExplorers.set(id, instance as Explorer);
+    else projectExplorers.delete(id);
+}
 
 const expandedProjectsSet = computed(() => new Set(props.expandedProjects));
 const children = ref<Record<string, ProjectEntry[]>>({});
@@ -181,13 +189,16 @@ const childError = ref('');
 let childSubscription: { unsubscribe(): void } | undefined;
 function bindChildren() {
     childSubscription?.unsubscribe();
-    children.value = {};
     childError.value = '';
     const expanded = props.collapsed
         ? []
         : props.projects.filter((project) =>
               expandedProjectsSet.value.has(project.id),
           );
+    // Keep unaffected shortcuts mounted while the replacement query starts.
+    children.value = explorerEnabled.value ? {} : Object.fromEntries(
+        Object.entries(children.value).filter(([id]) => expanded.some(project => project.id === id)),
+    );
     if (explorerEnabled.value || !expanded.length) return;
     const db = getDb();
     const generation = getWorkspaceGeneration();
@@ -242,7 +253,9 @@ watch(
     bindChildren,
     { immediate: true },
 );
+const pendingFolder = ref<string | null>(null);
 const stopWorkspace = subscribeActiveWorkspaceDb(() => {
+    pendingFolder.value = null;
     childSubscription?.unsubscribe();
     children.value = {};
     childError.value = '';
@@ -251,6 +264,10 @@ onBeforeUnmount(() => {
     stopWorkspace();
     childSubscription?.unsubscribe();
 });
+
+function disableShortcut(element: Element) {
+    element.setAttribute('inert', '');
+}
 
 function toggleProjectExpand(id: string) {
     const next = new Set(props.expandedProjects);
@@ -262,14 +279,31 @@ function toggleProjectExpand(id: string) {
     emit('update:expandedProjects', Array.from(next));
 }
 
-async function createRootFolder(id: string) {
+function createRootFolder(id: string) {
     if (!explorerEnabled.value || viewOnly.value) return;
-    const generation = getWorkspaceGeneration();
     if (!expandedProjectsSet.value.has(id)) toggleProjectExpand(id);
-    await nextTick();
-    if (generation !== getWorkspaceGeneration()) return;
-    projectExplorers.value?.find(explorer => explorer.projectId === id)?.openRootFolderDialog();
+    pendingFolder.value = id;
 }
+
+// Vue sets the exposed ref only after the explorer chunk resolves. A post-flush
+// effect also lets the parent apply the expansion before we check visibility.
+watchEffect((onCleanup) => {
+    const id = pendingFolder.value;
+    if (!id) return;
+    if (props.collapsed || !expandedProjectsSet.value.has(id) || !explorerEnabled.value ||
+        viewOnly.value || !props.projects.some(project => project.id === id)) {
+        pendingFolder.value = null;
+        return;
+    }
+    const explorer = projectExplorers.get(id);
+    if (explorer) {
+        pendingFolder.value = null;
+        explorer.openRootFolderDialog();
+        return;
+    }
+    const timeout = setTimeout(() => { pendingFolder.value = null; }, 5000);
+    onCleanup(() => clearTimeout(timeout));
+}, { flush: 'post' });
 
 function isProjectChildActive(child: ProjectEntry) {
     if (child.kind === 'chat') {
@@ -286,3 +320,20 @@ function onProjectChildSelect(child: ProjectEntry) {
     }
 }
 </script>
+
+<style scoped>
+.shortcut-panel {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease);
+}
+/* The two live queries may finish after Vue's enter transition starts. */
+.shortcut-panel:has(.project-explorer[aria-busy="true"]),
+.shortcut-enter-from,
+.shortcut-leave-to {
+    grid-template-rows: 0fr;
+}
+@media (prefers-reduced-motion: reduce) {
+    .shortcut-panel { transition: none; }
+}
+</style>

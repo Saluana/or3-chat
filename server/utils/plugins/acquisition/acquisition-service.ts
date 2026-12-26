@@ -111,6 +111,9 @@ export interface StartAcquisitionInput {
     readonly workspaceId: string;
     readonly requesterUserId: string;
     readonly setupOwnerUserId?: string;
+    readonly installOnly?: true;
+    readonly expectedRelease?: Pick<PluginAcquisitionOperation['release'], 'releaseId' | 'packageTreeSha256'>;
+    readonly access?: PluginAcquisitionOperation['access'];
     readonly libraryGrant?: PluginAcquisitionOperation['libraryGrant'];
     readonly instanceId: string;
 }
@@ -141,6 +144,7 @@ export interface AcquisitionServiceDeps {
     readonly config: AcquisitionConfig;
     readonly store: PluginAcquisitionOperationStore;
     readonly registry: RegistryClient;
+    readonly siteAccess?: ReturnType<typeof import('../../../admin/pro/releases').siteAccessFor>;
     readonly services: PluginPackageServices;
     readonly routeCatalog: PluginPackageRouteCatalog;
     /** Recheck exact approval under the package lease before promotion or first enablement. */
@@ -264,12 +268,14 @@ export class PluginAcquisitionService {
         const refused = this.#refuseStart(input);
         if (refused) return { ok: false, failure: refused };
 
-        const resolved = await this.#deps.registry.resolveRelease({
-            expectation: {
-                pluginId: input.pluginId,
-                ...(input.version === undefined ? {} : { version: input.version }),
-            },
-        });
+        const resolved = input.access
+            ? await this.#deps.siteAccess!.resolve(input.access, input.pluginId, input.version!)
+            : await this.#deps.registry.resolveRelease({
+                  expectation: {
+                      pluginId: input.pluginId,
+                      ...(input.version === undefined ? {} : { version: input.version }),
+                  },
+              });
         // Persist the authenticated checkpoint before applying the resolve
         // outcome, including release-specific refusals such as a revoked key or
         // an advisory. Persisting only on success would let a host observe a
@@ -295,6 +301,12 @@ export class PluginAcquisitionService {
         }
 
         const document = resolved.value.document;
+        if (input.expectedRelease && (
+            document.releaseId !== input.expectedRelease.releaseId ||
+            document.packageTreeSha256 !== input.expectedRelease.packageTreeSha256
+        )) {
+            return { ok: false, failure: restFailure('resolved', 'release-not-found', 'The signed release changed. Review it again.', false) };
+        }
         if (input.libraryGrant && (document.releaseId !== input.libraryGrant.releaseId ||
             document.archiveSha256 !== input.libraryGrant.archiveSha256)) {
             return { ok: false, failure: restFailure('resolved', 'release-not-found', 'The requested release changed. Ask the buyer for a new install request.', false) };
@@ -307,6 +319,8 @@ export class PluginAcquisitionService {
                 workspaceId: input.workspaceId,
                 requesterUserId: input.requesterUserId,
                 ...(input.setupOwnerUserId ? { setupOwnerUserId: input.setupOwnerUserId } : {}),
+                ...(input.installOnly ? { installOnly: true as const } : {}),
+                ...(input.access ? { access: input.access } : {}),
                 ...(input.libraryGrant ? { libraryGrant: input.libraryGrant } : {}),
                 instanceId: input.instanceId,
                 stage: 'resolved',
@@ -639,6 +653,10 @@ export class PluginAcquisitionService {
     }
 
     #refuseStart(input: StartAcquisitionInput): PluginAcquisitionFailure | null {
+        if (input.access && (!this.#deps.siteAccess || !this.#deps.verifySiteApproval || !input.version ||
+            !input.installOnly || input.libraryGrant || input.expectedRelease?.releaseId !== input.access.releaseId)) {
+            return restFailure('resolved', 'release-identity-mismatch', 'Review this saved site release before installing.', false);
+        }
         if (!PLUGIN_ID_PATTERN.test(input.pluginId) || input.pluginId.includes('..')) {
             return restFailure('resolved', 'internal-error', 'Invalid plugin id.', false);
         }
@@ -805,13 +823,15 @@ export class PluginAcquisitionService {
         | { readonly ok: true; readonly record: PluginAcquisitionOperation }
         | { readonly ok: false; readonly failure: PluginAcquisitionFailure }
     > {
-        const resolved = await this.#deps.registry.resolveRelease({
-            expectation: {
-                pluginId: record.pluginId,
-                version: record.version,
-                releaseId: record.release.releaseId,
-            },
-        });
+        const resolved = record.access
+            ? await this.#deps.siteAccess!.resolve(record.access, record.pluginId, record.version)
+            : await this.#deps.registry.resolveRelease({
+                  expectation: {
+                      pluginId: record.pluginId,
+                      version: record.version,
+                      releaseId: record.release.releaseId,
+                  },
+              });
         const verifiedCheckpoint = resolved.ok
             ? resolved.value.advisoryCheckpoint
             : resolved.failure.checkpoint;
@@ -960,13 +980,15 @@ export class PluginAcquisitionService {
         // The registry addresses releases by plugin id and version; the recorded
         // release id is then checked against what the registry serves, so a
         // re-resolution cannot swap the operation onto another release.
-        const resolved = await this.#deps.registry.resolveRelease({
-            expectation: {
-                pluginId: record.pluginId,
-                version: record.version,
-                releaseId: release.releaseId,
-            },
-        });
+        const resolved = record.access
+            ? await this.#deps.siteAccess!.resolve(record.access, record.pluginId, record.version)
+            : await this.#deps.registry.resolveRelease({
+                  expectation: {
+                      pluginId: record.pluginId,
+                      version: record.version,
+                      releaseId: release.releaseId,
+                  },
+              });
         if (!resolved.ok) {
             return await this.#fail(
                 record,
@@ -991,12 +1013,14 @@ export class PluginAcquisitionService {
         let acquisitionSource: PluginAcquisitionOperation['acquisitionSource'] =
             record.acquisitionSource ?? 'public';
         let acquisitionReceipt = record.acquisitionReceipt ?? null;
-        let download = await this.#deps.registry.downloadArtifact({
-            resolved: resolved.value,
-            stagingPath: artifactPath,
-            resumeFromBytes: staged > 0 ? staged : 0,
-        });
-        if (!download.ok && download.failure.code === 'coverage-required') {
+        let download = record.access
+            ? await this.#deps.siteAccess!.download(record.access, resolved.value, artifactPath, staged)
+            : await this.#deps.registry.downloadArtifact({
+                  resolved: resolved.value,
+                  stagingPath: artifactPath,
+                  resumeFromBytes: staged > 0 ? staged : 0,
+              });
+        if (!record.access && !download.ok && download.failure.code === 'coverage-required') {
             // A paid release is never on the public path. Fall back once to the
             // acting user's own Library link; the entitlement is recorded
             // idempotently, so retrying after a partial download is safe.
@@ -1265,9 +1289,9 @@ export class PluginAcquisitionService {
         // A package that declares setup waits for the user when the host's own
         // readiness rules say it is not usable yet, for a first install and for
         // an upgrade that adds a requirement.
-        const readiness = await this.#setupReadiness(record, result.stored.digest);
+        const readiness = await this.#setupReadiness(next, result.stored.digest);
         if (readiness.status === 'blocked') {
-            return await this.#fail(record, 'package-policy-mismatch', readiness.message, false);
+            return await this.#fail(next, 'package-policy-mismatch', readiness.message, false);
         }
         if (readiness.status === 'needs-setup') {
             return {
@@ -1376,10 +1400,14 @@ export class PluginAcquisitionService {
             clientHiddenPrepare: (context) => this.#clientCanary(record, context),
         });
         if (canary.status !== 'passed') {
-            // A pending browser check is its own code: the marketplace UI runs
-            // the hidden activation and retries the same operation.
+            // A cached browser failure must still require a pass, but the next
+            // attempt needs a fresh ticket to prove that the host was repaired.
             const code =
-                canary.stage === 'client-canary' && canary.code === 'client-canary-pending'
+                canary.stage === 'client-canary' && (
+                    canary.code === 'client-canary-pending' ||
+                    canary.code === 'trusted-host-ui-abi-unproven' ||
+                    canary.code === 'bootstrap-failed'
+                )
                     ? 'client-canary-pending'
                     : 'health-check-failed';
             return await this.#fail(
@@ -1452,6 +1480,15 @@ export class PluginAcquisitionService {
             workspaceId: record.workspaceId,
             expectedCandidateDigest: record.candidateDigest,
             preflightWorkspaces: candidate.preflightWorkspaces,
+            ...(record.access ? {
+                commitAcquisition: (writePointer: () => Promise<void>) =>
+                    this.#deps.siteAccess!.commit(record.access!, writePointer),
+                verifyAcquisition: async () => {
+                    const checked = await this.#deps.siteAccess!.resolve(record.access!, record.pluginId, record.version);
+                    return checked.ok && releaseIdentitiesEqual(record.release, releaseIdentity(checked.value.document)) &&
+                        await this.#deps.verifySiteApproval!(record.release);
+                },
+            } : {}),
             ...(this.#deps.verifySiteApproval ? {
                 verifySiteApproval: () => this.#deps.verifySiteApproval!(record.release),
             } : {}),
@@ -1560,7 +1597,7 @@ export class PluginAcquisitionService {
         record: PluginAcquisitionOperation,
         wasInstalled: boolean
     ): Promise<{ readonly ok: true } | { readonly ok: false; readonly code: 'internal-error' | 'package-policy-mismatch'; readonly message: string }> {
-        if (wasInstalled) return { ok: true };
+        if (wasInstalled || record.installOnly) return { ok: true };
         try {
             const approved = await this.#deps.services.packages.runPluginOperation(record.pluginId, async () => {
                 if (this.#deps.verifySiteApproval && !await this.#deps.verifySiteApproval(record.release)) return false;

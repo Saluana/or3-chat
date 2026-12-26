@@ -5,7 +5,7 @@ import { useCommandPalette } from '~/composables/search/useCommandPalette';
 import { readVisibleWorkspaceProjectEntries, updateWorkspaceProject } from './workspace-projects';
 import { useToolRegistry } from './tool-registry';
 import type { ToolDefinition, ToolExecutionContext } from './types';
-import { captureWorkspaceOperation, workspaceToolsAvailable } from './workspace-access';
+import { captureWorkspaceOperation, homeOrChatToolsAvailable, workspaceToolsAvailable } from './workspace-access';
 import { readWorkspaceItem, workspaceRead, type WorkspaceItemKind, type WorkspaceItemRef } from './workspace-items';
 
 const kinds = ['chat', 'document', 'project', 'file'] as const;
@@ -164,16 +164,22 @@ async function searchWorkspace(args: Record<string, unknown>, context: ToolExecu
 export function registerWorkspaceChatTools(): () => void {
     const registry = useToolRegistry();
     const handles = [
-        registry.registerTool(searchDefinition, searchWorkspace, { runtime: 'client', available: workspaceToolsAvailable }),
+        registry.registerTool({
+            ...searchDefinition,
+            widget: { mode: 'read', outputSchema: {
+                query: 'string', 'results[].source.title': 'string', 'results[].source.kind': 'string',
+                'results[].excerpt': 'string', partial: 'boolean',
+            } },
+        }, searchWorkspace, { runtime: 'client', available: homeOrChatToolsAvailable }),
         registry.registerTool(readDefinition, async (args, context) => JSON.stringify(await workspaceRead(
             captureWorkspaceOperation(context), args.item as WorkspaceItemRef,
             typeof args.continuation === 'string' ? args.continuation : undefined,
             context,
         )), { runtime: 'client', available: workspaceToolsAvailable }),
-        registry.registerTool(createDefinition, async (args, context) => {
+        registry.registerTool({ ...createDefinition, widget: { mode: 'confirm' } }, async (args, context) => {
             const { createWorkspaceDocument } = await import('./workspace-document-create');
             return createWorkspaceDocument(args, context);
-        }, { runtime: 'client', available: workspaceToolsAvailable }),
+        }, { runtime: 'client', available: homeOrChatToolsAvailable }),
         registry.registerTool(projectDefinition, async (args, context) => {
             return updateWorkspaceProject(args, context);
         }, { runtime: 'client', available: workspaceToolsAvailable }),

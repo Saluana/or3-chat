@@ -72,4 +72,32 @@ describe('theme behavior host', () => {
     it('discovers the source themes that ship behavior.ts', () => {
         expect(Object.keys(sourceThemeBehaviorModules)).toContain('../material/behavior.ts');
     });
+
+    it.each([true, false])('restarts a Material ripple only while its second press is active (released: %s)', async (released) => {
+        const host = createThemeBehaviorHost(sourceThemeBehaviorModules);
+        const button = document.createElement('button');
+        button.className = 'workspace-tab';
+        document.body.append(button);
+        let frame: FrameRequestCallback | undefined;
+        const requestFrame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => {
+            frame = callback;
+            return 1;
+        });
+        const pointer = (type: string, pointerId: number) => new PointerEvent(type, { bubbles: true, pointerId });
+        try {
+            await host.activate('material', 'material', './behavior.ts');
+            button.dispatchEvent(pointer('pointerdown', 1));
+            window.dispatchEvent(pointer('pointerup', 1));
+            button.dispatchEvent(pointer('pointerdown', 2));
+            expect(frame).toBeTypeOf('function');
+            if (released) window.dispatchEvent(pointer('pointerup', 2));
+
+            frame?.(performance.now());
+            expect(button.hasAttribute('data-m3-pressed')).toBe(!released);
+        } finally {
+            host.deactivate();
+            requestFrame.mockRestore();
+            button.remove();
+        }
+    });
 });

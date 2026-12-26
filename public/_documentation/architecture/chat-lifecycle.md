@@ -41,7 +41,7 @@ not modify an existing chat or deploy the change.
 
 ## Quoting assistant passages
 
-Select text within an assistant reply. On desktop, choose **Quote**, optionally add a comment and choose **Add to draft**. On touch screens, tap the quotation-mark button to queue the passage without sending. Send stays visible while selecting. If you’ve typed a reply, **Send** includes the selected passage without a separate tap. Repeat to collect more passages. Scroll within a long quote list. Faded edges indicate more passages above or below. Open a queued excerpt to read it, choose **Reply** (or **Edit**) to focus its comment field, and choose **Done** to close the editor with your changes saved. The × on a queued passage removes just that passage. The queue belongs to the current draft. Choose **Send** to submit the passages, their comments and your message together. With quotes queued, Enter in the editor inserts a line break.
+Select text within an assistant reply. On desktop, choose **Quote**, optionally add a comment and choose **Add to draft**. On touch screens, tap **Quote** in the composer, even if you opened the keyboard after selecting the passage. This queues the quote without sending. Repeat to collect more passages. Scroll within a long quote list. Faded edges indicate more passages above or below. Open an excerpt to read it. Choose **Reply** to add a comment, **Edit** to change it and **Done** to save it. Send includes only queued passages. Highlighting a passage or removing it from the queue leaves it out of your message. The queue belongs to the current draft. Choose **Send** to submit the passages, their comments and your message together. With quotes queued, Enter in the editor inserts a line break. If the rich text editor cannot load, you can still type and send plain text.
 
 ## Admission, durability, and completion
 
@@ -98,6 +98,11 @@ rather than replacing its metadata. The same write transaction checks that its
 parent conversation still exists and is live. Workspace/account or permission
 changes reject stale saves; completed work cannot update a replaced presentation
 row or a disposed editor.
+
+Reopen **Edit** after a reload to recover an unfinished message edit in the same
+account, workspace and conversation. If someone changed the message while you
+were editing it, review their version first. Choose **Save my version** only
+if you want to replace it with yours.
 
 User-message edits preserve plain text, including literal Markdown, angle brackets,
 ampersands, entity spellings and line breaks. They do not parse or serialize that
@@ -172,6 +177,11 @@ document, preserving mention IDs and formatting. Saved PDF attachments expose a
 download action in the expanded message gallery.
 
 ## Streaming, stopping, and teardown
+
+When a page is hidden or closes during a foreground reply, the browser tries
+to save the latest text and reasoning immediately. A temporary local snapshot
+can preserve output that has not reached IndexedDB yet. If the response was
+interrupted, review what was saved before choosing **Continue**.
 
 Closing a retry stream closes its provider iterator. Caller cancellation remains
 attached to the response body even when prefetch has filled the wrapper queue.
@@ -341,6 +351,15 @@ output window reserves credit for all of it and narrows OpenRouter routing to
 hosts that advertise that size, some of which refuse tool histories.
 Counts remain estimates, particularly for images and files.
 
+The context meter looks up enabled tools in the current workspace, including
+local chats. With tool routing enabled it counts the discovery schema sent to
+the model. With routing disabled it counts the individual definitions.
+
+When you recover a saved context rejection after reload, deferred tools may
+register in a different order. Recovery restores the saved order using the
+currently enabled definitions. It stops if a tool was added or removed, a name
+is duplicated, or a provider schema or connector binding changed.
+
 Each foreground tool request checks the complete accumulated body with the
 generation's captured maximum. An oversized accepted result stays durable,
 ends with `context_full`, and does not cause a tool replay or shortened retry.
@@ -358,6 +377,32 @@ Use the admitted tool registry, schema validation, request-scoped authority, and
 
 ## Tabs and drafts
 
+With workspace tabs enabled, click a chat or document in the sidebar to focus it.
+Command-click on macOS, Ctrl-click on Windows or Linux, or middle-click to open
+another tab. The project explorer keeps its multi-selection shortcuts.
+In recent lists, hovering holds the order steady when only recency changes.
+A hollow dot marks another open tab and a filled neutral dot marks the active
+tab. On desktop, these dots and activity indicators replace the timestamp.
+Hover over the row or focus it with the keyboard to reveal the **…** menu in the same spot.
+
+Open tabs share a workspace-scoped subscription to chat and document titles.
+Renaming a record updates its tab label. Reordering tabs reuses the same data.
+
+The sidebar shows a spinner during generation and a blue dot for an unread
+response. Tabs use a solid dot for unread responses. In both places, an
+amber diamond means a connector needs
+approval, and red indicates an error. Opening the conversation clears its
+new-response or error marker. Approval markers remain until the request is
+resolved. Unseen results survive reloads in the same browser tab, scoped to
+your account and workspace. Open **Notifications → Activity Center** to
+inspect recent runs when the dashboard is available.
+
+On phones, you can browse open tabs, models, system prompts, connector settings
+and Marketplace listings without the keyboard covering the list. Tap a field to
+type. Choosing Search, Find, Rename or Edit still takes you straight to the input.
+With workspace tabs enabled, opening a chat or document notification focuses
+its existing tab or opens a new one. Unsent text stays in the original tab.
+
 Sidebar and tab resource selection stays within the mounted workspace shell.
 Direct chat/document URLs mount that shell immediately and use its initial
 resource validation, rather than hiding the entire UI behind a second database
@@ -366,6 +411,28 @@ route before opening an unavailable resource. Development pre-optimization inclu
 points so opening them does not trigger a Vite dependency reload.
 
 The tab session owns the open-tab manifest and active bindings. The pane adapter owns the mounted panes; chat and document controllers own content. Changing an active tab should not create a second content store.
+
+When switching between chat tabs, a conversation that isn't cached can show
+its newest turns while the full local history loads. The preview reads up to 32 rows
+plus one boundary row. It skips incomplete ordering ties and waits for full
+history if answer selection, pending replies or links cannot be resolved
+locally. You can type as soon as the composer appears. Sending, retrying,
+continuing and compacting wait for full history. Pressing Enter early leaves
+the draft in place without queuing a send. The visible chat owns prompt and
+branch actions. Its tab stays in the loading state so a reload restores the
+incoming chat and Back returns to the previous chat in one step. Context
+estimation waits for full history before reading the canonical projection.
+Only complete snapshots populate the pane
+history, notify selection hooks and enter the history cache. Generation reads
+the canonical conversation, including applicable branch history, independently
+of the visible rows.
+
+For large histories, the pane can issue up to 16 adjacent index ranges in
+one Dexie live query. Their boundaries include every row at a tied index in
+the same range. The pane combines all ranges before selecting answer versions
+or associating tools. During preview, recovery can reuse the complete read's
+pending flag, including hidden rows. A pending reply, a failed read or an
+active message output filter still triggers the usual recovery checks.
 
 Cached core views pause context previews, automatic compaction admission, document
 statistics, and syntax-highlighting leases while hidden. Newly mounted children
@@ -381,7 +448,10 @@ page key, so the workspace shell stays mounted across navigation. Moving between
 resources pushes a history entry that records the tab; Back/Forward reactivate
 that tab, or open the resource when the tab has changed or closed.
 Refreshing while a selected tab is still loading restores that tab in the same
-workspace and profile. Opening a direct link still opens its requested resource.
+workspace and profile. If the browser loses the pending history entry during
+refresh, OR3 checks a one-use copy of the selection in session storage. It must
+match the path, workspace, profile and saved active tab. Opening a direct link
+still opens its requested resource.
 Dashboard deep links reopen their page when the dashboard parameters change;
 workspace URL rewrites and unrelated query changes preserve the open settings subpage.
 
@@ -410,15 +480,23 @@ row and discard state, preserves displaced legacy content, and commits the
 writer head and canonical mirror. A delayed retry cannot resurrect a newer
 clear or an explicitly removed version. Reload hints select that page's saved
 branch; duplicated browser tabs receive independent writer identities.
-The composer quietly restores its own saved branch without a draft-history
-panel or version-management controls. Other branches and orphaned app-tab
-drafts remain protected in local recovery storage. The recovery APIs archive
-the current buffer before restoring a version and require the exact version
-for removal. Recovery versions never automatically evict unsent content;
-reaching the 200-version content capacity rejects new archived content. Empty
-composer and discard markers retain their sequence floors without consuming
-that capacity. A full archive never blocks reading drafts: journals that cannot
-be imported remain intact and can still restore their composer content.
+The composer remembers which writer and sequence it restored. Its next successful
+save, send or clear retires that copy in the same transaction. This releases the
+old attachment references and lets an edit reuse its slot even at capacity.
+A newer edit by that writer or an independent branch stays protected. Text
+typed before a saved draft loads starts a separate version when it differs
+from the unread text. A legacy draft without a writer is replaced only when
+the observed row still matches.
+
+In chat **Settings → Saved drafts**, review older copies for this account
+and workspace, including those left by older app versions. They can include
+unsent text from another browser tab. **Restore** copies a saved version into the active composer and archives its prior content. Wait for pending attachments to finish before restoring. Choose **Discard copy** and **Confirm
+discard** to remove only the version you reviewed. Changes made after review
+require a fresh confirmation. Open drafts are managed in their editors.
+The default limit is 200 versions with content. Empty composers and discard
+markers retain their sequence numbers without consuming capacity. If the
+archive fills, discard an unneeded copy and retry. A full archive still allows
+reads, including recovery from a journal that cannot be imported.
 Restoring an imported journal reuses its writer head rather than publishing a
 duplicate recovery version. Recapturing unchanged durable content, including an
 empty composer, does not enqueue another write. Explicitly removed versions
@@ -429,8 +507,10 @@ missing-file hashes and names survive recapture. File deletion checks both
 canonical drafts and saved versions inside its transaction. Writes are debounced
 and retried with backoff; page hide captures the current editor immediately.
 Synchronous journals up to about 100k characters use immutable per-writer
-operation keys (`or3:tab-draft-journal:v2:*`). A confirmed newer own write
-compacts its older keys. Legacy v1 records are imported conservatively and
+operation keys (`or3:tab-draft-journal:v2:*`). Each edit stores its new backup
+before removing the previous one. If multiple backups remain, recovery selects
+the highest sequence for each app tab and writer, including a clear, regardless
+of storage order or whether the database accepts the write. Legacy v1 records are imported conservatively and
 retained because old writers can still mutate them. Unknown records remain
 untouched and block restoration only for their own app tab; retry rereads those
 records. A failed archive import or journal cleanup does not turn readable bytes
@@ -468,13 +548,17 @@ The pane loader reconciles separate canonical tool-result rows into their assist
 
 A newer activation supersedes older work. Editor sessions are resolved by pane/tab identity, which matters when a document appears in more than one split. Capture outgoing edits and verify local durability before rebinding; do not assume the saved database snapshot contains everything currently visible in an editor.
 
-Tab commands resolve to a status (`activated`, `created`, `failed`, or `superseded`) instead of a bare tab ID, so a failed activation cannot look like success and a superseded one is not reported as an error. Navigation bridges preserve that status; superseded palette, plugin, and version-history requests leave newer UI and feedback intact. Closing a tab waits for that save and then closes against the current tab state, and a failed activation restores only its own pane binding and focus. A close of the still-mounted outgoing tab waits for activation to finish, keeping the rollback target available if its save fails, and is cancelled if the workspace changes. Unrelated tabs opened, renamed, or closed while the save ran are kept.
+Tab commands resolve to a status (`activated`, `created`, `failed`, or `superseded`) instead of a bare tab ID, so a failed activation cannot look like success and a superseded one is not reported as an error. Navigation bridges preserve that status; superseded palette, plugin, and version-history requests leave newer UI and feedback intact. Closing the only New chat tab (a chat without a thread ID) does nothing, preserving the tab and its draft. Closing any other tab waits for that save and then closes against the current tab state, and a failed activation restores only its own pane binding and focus. A close of the still-mounted outgoing tab waits for activation to finish, keeping the rollback target available if its save fails, and is cancelled if the workspace changes. Unrelated tabs opened, renamed, or closed while the save ran are kept.
 
 See [source map](/documentation/start/source-map), [documents](/documentation/database/documents), and [workspace-safe writes](/documentation/database/safe-changes#workspace-safe-operations).
 
 On mobile, chat settings open in a bottom sheet; swipe down on the handle or use the close button to dismiss it. The model and system prompt rows, and the Library entries, open **Models** and **System prompts** pages inside the same panel, like the Tools page; the back button returns without closing it. Models offers search, **All**/**Favorites** scopes, and a filter-and-sort menu. Tapping a row highlights it and shows its favorite and details actions on that row only; the bottom button names the change (**Switch to …**), reads **Using …** for the model already in use, and tapping a highlighted row also switches. System prompts work the same way, with an edit action on the highlighted saved prompt that opens it in the full library. The header's expand button opens the full catalog or prompt library, and the prompts page adds **New prompt** beside it. Open the full model catalog from **Settings → Models → Open full catalog**; the prompt library is also in the command palette as **Open system prompts**. The desktop popover and nested selectors use fade transitions to keep anchor widths stable while Floating UI measures them. Scale transitions can create repeated resize notifications when a nested menu opens before its parent settles.
 
 ### Interrupted draft reads and saves
+
+You can start typing while your draft loads. A late read cannot replace your
+new edits. Switching accounts clears the previous account's editor and cancels
+any send still waiting for a pre-send check.
 
 Interrupted draft reads reject restoration instead of reporting an absent draft. The composer keeps the existing saved row, prevents its untouched empty editor from replacing that unread copy, and shows a persistent "Draft could not be restored" notice with **Retry restore**. The retry is scoped to the originating account, workspace and tab.
 
@@ -623,3 +707,11 @@ browsers without compression support continue to receive ordinary JSON. The
 server enforces its request limit on both compressed and expanded bytes.
 
 Trusted plugins can observe answer selection, interrupted-turn recovery and browser-owned delegation. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).
+
+## Chat actions and output limits
+
+Retry and Continue use the composer’s current reasoning options. A pending action blocks competing actions in that chat. Other threads stay usable. New conversations commit the prepared thread with the first message pair.
+
+The workspace image limit defaults to six generated images per reply. Foreground replies and continuations count any excess images and show a note in the reply. A continuation includes images already saved on that reply.
+
+Project requests retain the latest 32 iteration receipts and a total count. Older entries roll off without ending the conversation. The configured tool round limit still applies and defaults to unlimited.

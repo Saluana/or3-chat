@@ -13,6 +13,7 @@
 import { defineEventHandler, createError } from 'h3';
 import type { H3Event } from 'h3';
 import { z } from 'zod';
+import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
 import {
     readLimitedJsonBody,
@@ -150,6 +151,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const session = await resolveSessionContext(event);
+    requireExpectedStorageAccount(event, session.user?.id);
     if (!session.authenticated || !session.user) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
@@ -186,6 +188,10 @@ export default defineEventHandler(async (event) => {
     const adapter = getActiveStorageGatewayAdapter();
     if (!adapter) {
         throw createError({ statusCode: 500, statusMessage: 'Storage adapter not configured' });
+    }
+
+    if (adapter.externalStorageGenerations && body.data.storage_id && body.data.storage_id !== liveFile.storageId) {
+        throw createError({ statusCode: 409, statusMessage: 'File changed. Refresh before downloading.' });
     }
 
     // Cached request sessions must not authorize signing after membership changes.

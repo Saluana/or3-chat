@@ -2,6 +2,7 @@
 import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { useRoute, useNuxtApp } from '#imports';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { settleDeferredBootTasks } from '~/utils/boot-session';
 import { setActiveWorkspaceDb } from '~/db/client';
 import { setKvByName } from '~/db/kv';
 import { getWriteTxTableNames } from '~/db/util';
@@ -42,6 +43,13 @@ onMounted(async () => {
         throw new Error('Cloud fixture requires the exact authenticated workspace');
     // Initial history binding can replace the workspace handle. Capture it
     // only after the real sync engine has completed startup.
+    await settleDeferredBootTasks(nuxtApp);
+    // A non-SSR mount also imports the engine asynchronously, outside the boot queue.
+    const deadline = performance.now() + 10_000;
+    while (!nuxtApp.$syncEngine && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    if (!nuxtApp.$syncEngine) throw new Error('Cloud fixture timed out waiting for the sync engine');
     await nuxtApp.$syncEngine.start(workspaceId, actor.user.id, actor.authorizationRevision);
     const db = setActiveWorkspaceDb(workspaceId);
     await db.open();

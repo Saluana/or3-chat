@@ -58,6 +58,49 @@ describe('MessageEditor', () => {
         }
     });
 
+    // Markdown the editor schema cannot hold is destroyed by saving any edit.
+    it.each([
+        ['a table', '| Name | Total |\n| --- | ---: |\n| **A** \\| B | 1 |\n| `x \\| y` | 2<br>3 |'],
+        ['a table in a quote', '> | a | b |\n> | --- | --- |\n> | 1 | 2 |'],
+        ['task lists', '- [x] done\n- [ ] todo'],
+        ['a generated image', 'Here it is\n\n![file-hash:0a1b_2c-3d](data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==)'],
+        ['a remote image', 'See ![A *fine* chart](https://example.com/chart.png "Q1 \\"net\\"") here'],
+        ['a linked image', '[![Badge](https://example.com/b.svg)](https://example.com/)'],
+        ['math and code', '\\(x|y\\) and\n\n```ts\na | b\n```'],
+    ])('keeps %s when another part of a reply is edited', async (_name, source) => {
+        const wrapper = mount(MessageEditor, { props: { modelValue: source } });
+        try {
+            await flushPromises();
+            const editor = getEditor(wrapper);
+            editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph', content: [{ type: 'text', text: 'Edited' }] });
+            await vi.advanceTimersByTimeAsync(200);
+            expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toBe(source + '\n\nEdited');
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
+    it('labels images without requesting them', async () => {
+        const wrapper = mount(MessageEditor, { props: { modelValue: '![Chart](https://example.com/chart.png) ![file-hash:abc](data:image/gif;base64,R0lGOD)' } });
+        await flushPromises();
+        // ProseMirror adds its own source-less <img> beside inline atoms.
+        expect(wrapper.find('img[src]').exists()).toBe(false);
+        expect(wrapper.findAll('[data-message-image]').map((chip) => chip.text())).toEqual(['Image: Chart', 'Image']);
+        wrapper.unmount();
+    });
+
+    it('serializes a burst of typing once', async () => {
+        const wrapper = mount(MessageEditor, { props: { modelValue: 'Original' } });
+        await flushPromises();
+        const editor = getEditor(wrapper);
+        const serialize = vi.spyOn((editor.storage as unknown as { markdown: MarkdownStorage }).markdown, 'getMarkdown');
+        for (const letter of 'typing') editor.commands.insertContent(letter);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(serialize).toHaveBeenCalledOnce();
+        expect(wrapper.emitted('update:modelValue')).toHaveLength(1);
+        wrapper.unmount();
+    });
+
     it('debounces user edits before updating the parent model', async () => {
         const wrapper = mount(MessageEditor, {
             props: { modelValue: 'Original' },

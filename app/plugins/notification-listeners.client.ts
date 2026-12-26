@@ -1,4 +1,4 @@
-import { presentError } from '~~/shared/errors';
+import { errorDiagnostics, presentError } from '~~/shared/errors';
 /**
  * Notification Listeners Plugin
  * 
@@ -14,11 +14,11 @@ import { useRuntimeConfig } from '#imports';
 import { useHooks } from '~/core/hooks/useHooks';
 import { NotificationService } from '~/core/notifications/notification-service';
 import { resolveNotificationUserId } from '~/core/notifications/notification-user';
-import { getActiveWorkspaceId, getDb } from '~/db/client';
+import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
 import { newId } from '~/db/util';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
-import type { NotificationAction } from '~~/shared/hooks/hook-domain-types';
+import type { NotificationAction, SyncScopePayload } from '~~/shared/hooks/hook-domain-types';
 
 /**
  * Create a notification for system warnings and errors
@@ -75,38 +75,38 @@ export default defineNuxtPlugin(() => {
     const syncRecoveryAvailable =
         runtimeConfig.public?.ssrAuthEnabled === true &&
         (runtimeConfig.public.sync as { enabled?: boolean } | undefined)?.enabled === true;
-    const conflictDedupe = new Map<string, number>();
     const errorDedupe = new Map<string, number>();
     const streamDedupe = new Map<string, number>();
     const DEDUPE_WINDOW_MS = 15_000;
 
-    // Burst suppression for conflict notifications (prevents spam on large backfills)
-    const CONFLICT_BURST_WINDOW_MS = 10_000;
-    const CONFLICT_BURST_THRESHOLD = 5;
-    const CONFLICT_BURST_COOLDOWN_MS = 60_000;
-    let conflictBurstCount = 0;
-    let conflictBurstStart = 0;
-    let conflictBurstCooldownUntil = 0;
+    const SYNC_WARNING_WINDOW_MS = 30_000;
 
-    // Track bootstrap/rescan state to suppress notifications during initial sync
-    let isInitialSyncing = false;
-
-    // Listen for bootstrap/rescan start/complete to suppress notifications
-    hooks.addAction('sync.bootstrap:action:start', () => {
-        isInitialSyncing = true;
-    });
-
-    hooks.addAction('sync.bootstrap:action:complete', () => {
-        isInitialSyncing = false;
-    });
-
-    hooks.addAction('sync.rescan:action:starting', () => {
-        isInitialSyncing = true;
-    });
-
-    hooks.addAction('sync.rescan:action:completed', () => {
-        isInitialSyncing = false;
-    });
+    // Scans may overlap or nest. A failed or cancelled scan ends without a
+    // success notification, and must only release its own scope's mute.
+    const scans = new Map<string, number>();
+    // Older scopes lack a principal. Remember the account at start even if
+    // the session has switched by the time the manager emits the end event.
+    const owners = new WeakMap<SyncScopePayload, string>();
+    const scanKey = (scope: SyncScopePayload) =>
+        JSON.stringify([scope.workspaceId, scope.principalId ?? owners.get(scope) ?? getNotificationUserId()]);
+    function beginScan({ scope }: { scope: SyncScopePayload }) {
+        const key = scanKey(scope);
+        if (!scope.principalId && !owners.has(scope)) owners.set(scope, getNotificationUserId());
+        scans.set(key, (scans.get(key) ?? 0) + 1);
+    }
+    function endScan({ scope }: { scope: SyncScopePayload }) {
+        const key = scanKey(scope);
+        const remaining = (scans.get(key) ?? 0) - 1;
+        if (remaining > 0) scans.set(key, remaining);
+        else {
+            scans.delete(key);
+            owners.delete(scope);
+        }
+    }
+    hooks.addAction('sync.bootstrap:action:start', beginScan);
+    hooks.addAction('sync.bootstrap:action:end', endScan);
+    hooks.addAction('sync.rescan:action:starting', beginScan);
+    hooks.addAction('sync.rescan:action:end', endScan);
 
     function isThreadOpen(threadId?: string): boolean {
         if (!threadId) return false;
@@ -155,12 +155,11 @@ export default defineNuxtPlugin(() => {
     // Sync conflicts are not user-facing; keep dev-only logging for observability
     hooks.addAction('sync.conflict:action:detected', async (conflict) => {
         if (!import.meta.dev) return;
-        const { tableName, pk, local, remote, winner } = conflict;
+        const { tableName, local, remote, winner } = conflict;
         const localClock = (local as { clock?: number })?.clock;
         const remoteClock = (remote as { clock?: number })?.clock;
         console.debug('[notify] sync.conflict:detected', {
             tableName,
-            pk,
             winner,
             localClock,
             remoteClock,
@@ -172,23 +171,40 @@ export default defineNuxtPlugin(() => {
         try {
             if (!permanent) return;
 
-            // Skip error notifications during bootstrap/rescan to avoid noise
-            if (isInitialSyncing) return;
-
             if (op.tableName === 'notifications' || op.tableName === 'pending_ops') {
                 return;
             }
             
             const presentation = presentError(error, { source: 'sync', fallbackMessage: 'This change could not be synced. Check your connection or workspace access.' });
             const message = presentation.message;
-            const errorKey = `${op.tableName}:${op.pk}:${message}`;
-            const now = Date.now();
-            const lastSeen = errorDedupe.get(errorKey);
-            if (lastSeen && now - lastSeen < DEDUPE_WINDOW_MS) return;
-            errorDedupe.set(errorKey, now);
+            const db = getDb();
+            const workspaceId = getActiveWorkspaceId();
+            const generation = getWorkspaceGeneration();
+            const userId = getNotificationUserId();
+            if (scans.has(scanKey({ workspaceId: workspaceId ?? 'local', principalId: userId }))) return;
+            const isCurrent = () => {
+                const session = sessionContext?.data.value?.session;
+                return getDb() === db && generation === getWorkspaceGeneration() &&
+                    getActiveWorkspaceId() === workspaceId && getNotificationUserId() === userId &&
+                    (!syncRecoveryAvailable || (!!workspaceId && session?.authenticated === true &&
+                        session.user?.id === userId && session.workspace?.id === workspaceId &&
+                        'accountId' in op && op.accountId === userId));
+            };
+            if (!isCurrent()) return;
 
-            // The change stays queued as failed; point to its workspace's recovery view.
-            await emitSystemNotification({
+            // One server refusal can affect hundreds of rows. Preserve the
+            // per-row diagnostics in Sync status and notify once per cause.
+            const { code, status } = errorDiagnostics(error, { source: 'sync' });
+            const errorKey = JSON.stringify([workspaceId, userId, code, status]);
+            const now = Date.now();
+            for (const [key, seen] of errorDedupe) {
+                if (now - seen >= SYNC_WARNING_WINDOW_MS || now < seen) errorDedupe.delete(key);
+            }
+            if (errorDedupe.has(errorKey)) return;
+            errorDedupe.set(errorKey, now);
+            const bucket = Math.floor(now / SYNC_WARNING_WINDOW_MS);
+            await new NotificationService(db, hooks, userId).create({
+                type: 'system.warning',
                 title: presentation.title,
                 body: message,
                 actions: syncRecoveryAvailable ? [{
@@ -196,11 +212,11 @@ export default defineNuxtPlugin(() => {
                     label: 'Review sync',
                     kind: 'navigate',
                     target: { route: '/chat?dashboard=workspaces&page=sync' },
-                    data: { workspaceId: getActiveWorkspaceId() ?? 'local' },
+                    data: { workspaceId: workspaceId ?? 'local' },
                 }] : undefined,
-            });
+            }, { idempotencyKey: `sync-warning:${bucket}:${errorKey}`, isCurrent });
         } catch (err) {
-            console.error('[notification-listeners] Failed to create sync error notification:', err);
+            if (import.meta.dev) console.debug('[notification-listeners] Could not store sync warning', errorDiagnostics(err));
         }
     });
     

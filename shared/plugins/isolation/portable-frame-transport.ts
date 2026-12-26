@@ -27,9 +27,10 @@
  */
 
 import type { IsolatedWorkerMessagePort } from './worker-runtime';
+import { PORTABLE_FRAME_VERSION } from './portable-frame-document';
 
-/** Host-owned frame document path. Served with the portable frame CSP. */
-export const PORTABLE_FRAME_URL = '/or3/portable-frame';
+/** The relay hash includes the worker shim. */
+export const PORTABLE_FRAME_URL = '/or3/portable-frame?v=' + encodeURIComponent(PORTABLE_FRAME_VERSION);
 
 /** Message kinds the frame and host exchange. */
 export const FRAME_TO_HOST = {
@@ -53,6 +54,7 @@ export interface HostFrameElementPort {
         postMessage(message: unknown, targetOrigin: string): void;
     } | null;
     setAttribute(name: string, value: string): void;
+    getAttribute?(name: string): string | null;
     remove(): void;
     addEventListener(type: 'load' | 'error', listener: (event: unknown) => void): void;
     removeEventListener(type: 'load' | 'error', listener: (event: unknown) => void): void;
@@ -67,7 +69,7 @@ export interface PortableFrameTransportOptions {
      */
     readonly sourceId?: string;
     /** Verified publisher module bytes (already digest-checked by the host). */
-    readonly moduleSource: string;
+    readonly moduleSource?: string;
     readonly moduleUrl: string;
     readonly csp: string;
     readonly frameUrl?: string;
@@ -97,7 +99,7 @@ let sandboxCounter = 0;
 export function createSandboxSourceId(pluginId: string): string {
     sandboxCounter += 1;
     const random = Math.floor(Math.random() * 0xffffffff).toString(36);
-    return `sbx-${pluginId.slice(0, 48)}-${sandboxCounter.toString(36)}-${random}`.slice(0, 40);
+    return `sbx-${sandboxCounter.toString(36)}-${random}-${pluginId}`.slice(0, 40);
 }
 
 interface FrameMessage {
@@ -131,6 +133,9 @@ export class PortableOpaqueSandbox implements IsolatedWorkerMessagePort {
     #frameFailed: ((reason: string) => void) | null = null;
     #workerReady: (() => void) | null = null;
     #readyPromise: Promise<void> | null = null;
+    #loading: Promise<void> | undefined;
+    #started = false;
+    #failure: string | undefined;
 
     constructor(options: PortableFrameTransportOptions) {
         this.#pluginId = options.pluginId;
@@ -157,6 +162,7 @@ export class PortableOpaqueSandbox implements IsolatedWorkerMessagePort {
      * listener exists, so nothing may be dispatched.
      */
     async waitForReady(timeoutMs = 10_000): Promise<void> {
+        if (this.#terminated || this.#failure) throw new Error(this.#failure ?? 'The sandbox was stopped');
         if (this.#ready) return;
         if (!this.#readyPromise) {
             this.#readyPromise = new Promise<void>((resolve, reject) => {
@@ -207,6 +213,10 @@ export class PortableOpaqueSandbox implements IsolatedWorkerMessagePort {
     terminate(): void {
         if (this.#terminated) return;
         this.#terminated = true;
+        this.#frameFailed?.('The sandbox was stopped');
+        this.#frameFailed = null;
+        this.#frameReady = null;
+        this.#workerReady = null;
         this.#post(envelope(HOST_TO_FRAME.terminate));
         this.#removeWindowListener?.();
         this.#removeWindowListener = null;
@@ -215,45 +225,47 @@ export class PortableOpaqueSandbox implements IsolatedWorkerMessagePort {
         this.#pending.length = 0;
     }
 
-    /**
-     * Create the frame and hand it the verified module bytes.
-     * Resolves once the frame has reported itself; a message posted before that
-     * would be dropped by the browser, so the host always awaits this.
-     */
-    async start(): Promise<void> {
-        if (this.#terminated || this.#frame) return;
+    /** Load only the fixed relay. No module or worker is sent at this stage. */
+    prepare(): Promise<void> {
+        if (this.#terminated) return Promise.reject(new Error('The sandbox was stopped'));
+        return this.#loading ??= this.#loadFrame();
+    }
+
+    #loadFrame(): Promise<void> {
         const timeoutMs = this.#options.handshakeTimeoutMs ?? 10_000;
-        const timeout = setTimeout(() => {
-            this.#frameFailed?.('The sandbox frame did not start in time');
-        }, timeoutMs);
+        return new Promise<void>((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('The sandbox frame did not start in time')), timeoutMs);
+            this.#frameReady = () => { clearTimeout(timeout); resolve(); };
+            this.#frameFailed = reason => { clearTimeout(timeout); reject(new Error(reason)); };
+            try {
+                const frame = this.#options.createFrame();
+                this.#frame = frame;
+                frame.setAttribute('sandbox', this.#options.sandbox ?? PORTABLE_FRAME_SANDBOX);
+                frame.setAttribute('name', `or3-portable-${this.#pluginId}`);
+                this.#removeWindowListener = this.#options.addWindowMessageListener((event) => {
+                    void this.#handleFrameMessage(event);
+                });
+                const url = this.#options.frameUrl ?? PORTABLE_FRAME_URL;
+                if (frame.getAttribute?.('src') !== url) frame.setAttribute('src', url);
+            } catch (error) {
+                clearTimeout(timeout);
+                reject(error);
+            }
+        });
+    }
 
-        try {
-            const frameReady = new Promise<void>((resolve, reject) => {
-                this.#frameReady = resolve;
-                this.#frameFailed = reject;
-            });
-
-            const frame = this.#options.createFrame();
-            frame.setAttribute('sandbox', this.#options.sandbox ?? PORTABLE_FRAME_SANDBOX);
-            frame.setAttribute('src', this.#options.frameUrl ?? PORTABLE_FRAME_URL);
-            frame.setAttribute('name', `or3-portable-${this.#pluginId}`);
-            this.#frame = frame;
-
-            this.#removeWindowListener = this.#options.addWindowMessageListener((event) => {
-                void this.#handleFrameMessage(event);
-            });
-
-            await frameReady;
-
-            this.#post(envelope(HOST_TO_FRAME.start, {
-                pluginId: this.#pluginId,
-                csp: this.#options.csp,
-                moduleUrl: this.#options.moduleUrl,
-                moduleSource: this.#options.moduleSource,
-            }));
-        } finally {
-            clearTimeout(timeout);
-        }
+    /** Called only after authorization and integrity verification. */
+    async start(moduleSource = this.#options.moduleSource): Promise<void> {
+        await this.prepare();
+        if (this.#terminated || this.#failure || moduleSource === undefined) throw new Error(this.#failure ?? 'Sandbox startup was cancelled');
+        if (this.#started) return;
+        this.#started = true;
+        this.#post(envelope(HOST_TO_FRAME.start, {
+            pluginId: this.#pluginId,
+            csp: this.#options.csp,
+            moduleUrl: this.#options.moduleUrl,
+            moduleSource,
+        }));
     }
 
     async #handleFrameMessage(event: {
@@ -276,6 +288,7 @@ export class PortableOpaqueSandbox implements IsolatedWorkerMessagePort {
         const message = data as FrameMessage;
         const kind = message[ENVELOPE_KEY];
         if (typeof kind !== 'string') return;
+        if (!this.#started && kind !== FRAME_TO_HOST.frameReady && kind !== FRAME_TO_HOST.frameError) return;
 
         switch (kind) {
             case FRAME_TO_HOST.frameReady: {
@@ -303,6 +316,7 @@ export class PortableOpaqueSandbox implements IsolatedWorkerMessagePort {
             case FRAME_TO_HOST.frameError:
             case FRAME_TO_HOST.workerError: {
                 const reason = message.reason ?? 'Sandbox error';
+                this.#failure = reason;
                 this.#frameFailed?.(reason);
                 this.#frameFailed = null;
                 this.#options.onCrash?.(reason);

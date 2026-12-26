@@ -28,7 +28,7 @@ import { PORTABLE_FILES_FEATURE } from '@or3/plugin-sdk';
  */
 
 import { digestEquals, sha256Identity } from '../digest';
-import { PORTABLE_FRAME_CSP } from './containment-policy';
+import { assertNoContainmentRelaxation, PORTABLE_IFRAME_CONTAINMENT, PORTABLE_FRAME_CSP } from './containment-policy';
 import type { Sha256 } from '../runtime-descriptor';
 import type { PluginGrantReviewSnapshot } from '../grant-review';
 import {
@@ -40,8 +40,6 @@ import type { HostRpcMethodSpec } from './host-rpc-broker';
 import type { ContainmentBudgets } from './budgets';
 import {
     PortableOpaqueSandbox,
-    PORTABLE_FRAME_SANDBOX,
-    PORTABLE_FRAME_URL,
     type HostFrameElementPort,
 } from './portable-frame-transport';
 import { HostSessionAuthority } from './session-authority';
@@ -55,7 +53,7 @@ export const PORTABLE_CLIENT_FEATURE = 'or3-portable-client-v1';
 export const PORTABLE_PROFILE_NAME = 'or3-portable-client-v1';
 
 /** Browser engines that may run the portable profile once qualified. */
-export const QUALIFIED_BROWSER_ENGINES = ['chromium'] as const;
+export const QUALIFIED_BROWSER_ENGINES = ['chromium', 'webkit'] as const;
 /** Empty until a card-frame receipt qualifies an exact engine/runtime. */
 export const QUALIFIED_TOOL_CARD_ENGINES: readonly BrowserEngine[] = [];
 export const TOOL_CARD_FRAME_FEATURE = 'or3-tool-card-frame-v1';
@@ -76,6 +74,8 @@ export function detectBrowserEngine(userAgent?: string): BrowserEngine {
         userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent);
     if (/Firefox\//.test(agent)) return 'firefox';
     if (/Edg\/|Chrome\/|Chromium\//.test(agent)) return 'chromium';
+    // Home Screen apps omit Safari/Version. Require the iOS WebKit signature.
+    if (/\b(iPhone|iPad|iPod)\b/.test(agent) && /AppleWebKit\/.* Mobile\//.test(agent)) return 'webkit';
     if (/Safari\//.test(agent)) return 'webkit';
     return 'unknown';
 }
@@ -105,7 +105,7 @@ export function defaultHostAbi(
 ): HostAbiDescriptor {
     return Object.freeze({
         version: HOST_ABI_VERSION,
-        features: [PORTABLE_CLIENT_FEATURE, 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-portable-keypad-v1', 'or3-portable-audio-recorder-v1', 'or3-isolated-pane-v1', PORTABLE_FILES_FEATURE,
+        features: [PORTABLE_CLIENT_FEATURE, 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-portable-keypad-v1', 'or3-portable-audio-recorder-v1', 'or3-isolated-pane-v1', PORTABLE_FILES_FEATURE, 'or3-plugin-image-generation-v1', 'or3-plugin-image-options-v1',
             ...(toolCardEngineQualified() ? [TOOL_CARD_FRAME_FEATURE]: []),
         ],
         qualifiedBrowsers: [...QUALIFIED_BROWSER_ENGINES],
@@ -148,14 +148,21 @@ export function assessPortableHost(input: {
     readonly abi: HostAbiDescriptor;
     readonly profile: PortableProfileRequirement;
     readonly engine: BrowserEngine;
+    readonly frameSandbox?: string;
+    readonly csp?: string;
 }): HostQualification {
     const codes: HostQualificationCode[] = [];
+    const containment = assertNoContainmentRelaxation({
+        ...PORTABLE_IFRAME_CONTAINMENT,
+        csp: input.csp ?? PORTABLE_FRAME_CSP,
+        sandbox: input.frameSandbox ?? PORTABLE_IFRAME_CONTAINMENT.sandbox,
+    });
 
     if (input.profile.profile !== PORTABLE_PROFILE_NAME) {
         codes.push('profile-unsupported');
     }
     if (
-        !input.abi.features.includes(PORTABLE_CLIENT_FEATURE) ||
+        !containment.ok || !input.abi.features.includes(PORTABLE_CLIENT_FEATURE) ||
         input.profile.requiredFeatures.some(
             (feature) => !input.abi.features.includes(feature)
         )
@@ -176,9 +183,9 @@ export function assessPortableHost(input: {
         return {
             status: 'denied',
             codes,
-            message:
-                'This host cannot run the portable client profile: ' +
-                codes.join(', '),
+            message: codes.includes('browser-unsupported')
+                ? 'This browser can’t run this plugin. Try Safari, Chrome or Edge.'
+                : 'This host cannot run the portable client profile: ' + codes.join(', '),
         };
     }
 
@@ -295,6 +302,7 @@ export const PORTABLE_TRANSPORT = 'opaque-frame-with-worker' as const;
 export interface StartPortableWorkerInput {
     readonly release: {
         readonly releaseId: string;
+        readonly version?: string;
         readonly pluginId: string;
         readonly packageTreeSha256: Sha256;
         /** Digest of the exact served client entry (the module URL below). */
@@ -346,43 +354,40 @@ export interface StartPortableWorkerInput {
 
 export const DEFAULT_BOOTSTRAP_TIMEOUT_MS = 10_000;
 
-/**
- * Verify, then start. Order matters: qualification, then served bytes, then the
- * sandbox port, then the bootstrap message, then the readiness acknowledgement.
- */
+type PreparationInput = Pick<StartPortableWorkerInput, 'release' | 'profile' | 'abi' | 'engine' | 'workspaceId' |
+    'loadServedBytes' | 'createFrame' | 'addWindowMessageListener' | 'hostOrigin' | 'frameSandbox' | 'csp' | 'now'>;
+
+// Standalone callers (including canaries) create no frame until verification.
 export async function startPortableWorker(
     input: StartPortableWorkerInput
 ): Promise<PortableWorkerStartResult> {
-    const qualification = assessPortableHost({
-        abi: input.abi,
-        profile: input.profile,
-        engine: input.engine,
-    });
+    return preparePortableWorker(input, false).start(input);
+}
+
+/**
+ * A verified manifest can warm the fixed relay and hash the served entry
+ * while the host requests authority. Keep the verification result private
+ * to this release. Only start() can hand its bytes to the relay.
+ */
+export function preparePortableWorker(input: PreparationInput, warmFrame = true) {
+    const qualification = assessPortableHost(input);
     if (qualification.status === 'denied') {
         return {
-            status: 'blocked',
-            codes: qualification.codes,
-            message: qualification.message,
+            cancel() {},
+            async start(): Promise<PortableWorkerStartResult> {
+                return { status: 'blocked', codes: qualification.codes, message: qualification.message };
+            },
         };
     }
 
-    const integrity = await verifyServedModuleBytes({
+    const integrity = verifyServedModuleBytes({
         url: input.release.moduleUrl,
         expectedDigest: input.release.clientEntryDigest,
         load: input.loadServedBytes,
     });
-    if (integrity.status === 'rejected') {
-        return {
-            status: 'blocked',
-            codes: [integrity.code],
-            message: integrity.message,
-        };
-    }
-
-    const moduleSource = integrity.source;
+    let onCrash: StartPortableWorkerInput['onCrash'];
     const sandbox = new PortableOpaqueSandbox({
         pluginId: input.release.pluginId,
-        moduleSource,
         moduleUrl: input.release.moduleUrl,
         csp: input.csp ?? PORTABLE_FRAME_CSP,
         hostOrigin: input.hostOrigin,
@@ -391,14 +396,14 @@ export async function startPortableWorker(
         addWindowMessageListener: input.addWindowMessageListener,
         ...(input.now === undefined ? {} : { now: input.now }),
         onCrash: (reason) =>
-            input.onCrash?.({
+            onCrash?.({
                 pluginId: input.release.pluginId,
                 reason,
                 at: (input.now ?? (() => Date.now()))(),
                 fatal: true,
             }),
         onContainmentViolation: (reason) =>
-            input.onCrash?.({
+            onCrash?.({
                 pluginId: input.release.pluginId,
                 reason,
                 at: (input.now ?? (() => Date.now()))(),
@@ -406,19 +411,48 @@ export async function startPortableWorker(
             }),
     });
 
-    try {
-        await sandbox.start();
-        await sandbox.waitForReady(
-            input.bootstrapTimeoutMs ?? DEFAULT_BOOTSTRAP_TIMEOUT_MS
-        );
-    } catch (error) {
-        sandbox.terminate();
-        return {
-            status: 'blocked',
-            codes: ['bootstrap-failed'],
-            message: error instanceof Error ? error.message : String(error),
-        };
-    }
+    // A refused mint may cancel before start() gets a chance to observe
+    // either promise. Preserve errors for start() and release the frame now.
+    if (warmFrame) void sandbox.prepare().catch(() => sandbox.terminate());
+    void integrity.then(result => {
+        if (result.status === 'rejected') sandbox.terminate();
+    }, () => sandbox.terminate());
+    let used = false;
+    let cancel = () => sandbox.terminate();
+    return {
+        cancel: () => cancel(),
+        async start(activation: Omit<StartPortableWorkerInput, keyof PreparationInput>): Promise<PortableWorkerStartResult> {
+            if (used) throw new Error('Portable preparation was already consumed');
+            used = true;
+            onCrash = activation.onCrash;
+            try {
+                const verified = await integrity;
+                if (verified.status === 'rejected') {
+                    return { status: 'blocked', codes: [verified.code], message: verified.message };
+                }
+                return await startVerifiedWorker({ ...activation, ...input }, qualification, verified, sandbox,
+                    runtime => { cancel = () => runtime.dispose(); });
+            } catch (error) {
+                cancel();
+                return {
+                    status: 'blocked', codes: ['bootstrap-failed'],
+                    message: error instanceof Error ? error.message : String(error),
+                };
+            }
+        },
+    };
+}
+
+async function startVerifiedWorker(
+    input: StartPortableWorkerInput,
+    qualification: Extract<HostQualification, { status: 'qualified' }>,
+    integrity: Extract<ServedByteVerification, { status: 'verified' }>,
+    sandbox: PortableOpaqueSandbox,
+    bindRuntime: (runtime: WorkerIsolationRuntime) => void,
+): Promise<PortableWorkerStartResult> {
+    await sandbox.start(integrity.source);
+    await sandbox.waitForReady(input.bootstrapTimeoutMs ?? DEFAULT_BOOTSTRAP_TIMEOUT_MS);
+    if (sandbox.terminated) throw new Error('Sandbox startup was cancelled');
 
     /**
      * Session authority is created per activation and bound to the sandbox the
@@ -453,6 +487,8 @@ export async function startPortableWorker(
             ? {}
             : { defaultDeadlineMs: input.defaultDeadlineMs }),
         bootstrapPayload: {
+            version: input.release.version ?? 'unknown',
+            trust: 'isolated-client',
             abiVersion: input.abi.version,
             transport: PORTABLE_TRANSPORT,
             workspaceId: input.workspaceId,
@@ -466,6 +502,7 @@ export async function startPortableWorker(
         now: input.now,
     });
 
+    bindRuntime(runtime);
     await runtime.start();
 
     /**

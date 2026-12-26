@@ -129,11 +129,11 @@ function keepStoredUnknownFields(
 }
 
 /** Project policy writes are CAS transactions in the captured workspace, including blob ownership. */
-async function prepareProjectRecord(
+async function prepareProjectRecord<T>(
     scope: WorkspaceOperationScope,
     projectId: string,
     type: string,
-    content: unknown,
+    content: T,
     id: string,
     expected: ProjectRecordExpectation,
     hashes: string[] = [],
@@ -426,6 +426,7 @@ async function prepareProjectRecord(
         }
     };
     return {
+        value: content,
         commit,
         afterCommit: async (onCommitted?: () => void) => {
             // A nested completion is a savepoint; its caller owns the durable commit.
@@ -506,7 +507,9 @@ export async function prepareProjectMemory(
         }])),
     };
 }
-export async function saveProjectSource(
+
+/** Prepare plugin hooks before the caller opens its project write transaction. */
+export function prepareProjectSourceWrite(
     scope: WorkspaceOperationScope,
     projectId: string,
     input: ProjectSourceInput,
@@ -519,18 +522,14 @@ export async function saveProjectSource(
     );
     if (hashes.some((hash) => !isValidHash(hash)))
         throw new Error('Invalid source file identity.');
-    return {
-        row: await save(
-            scope,
-            projectId,
-            PROJECT_POST_TYPES.source,
-            value,
-            id,
-            expected,
-            hashes,
-        ),
-        value,
-    };
+    return prepareProjectRecord(scope, projectId, PROJECT_POST_TYPES.source, value, id, expected, hashes);
+}
+
+export async function saveProjectSource(...args: Parameters<typeof prepareProjectSourceWrite>) {
+    const prepared = await prepareProjectSourceWrite(...args);
+    const row = await prepared.commit();
+    await prepared.afterCommit();
+    return { row, value: prepared.value };
 }
 
 /** A note and its knowledge binding have one commit and one failure outcome. */
@@ -549,11 +548,17 @@ export async function saveProjectNote(scope: WorkspaceOperationScope, projectId:
 }
 
 /** Commit a prepared document and its project knowledge in one transaction. */
-export async function saveProjectDocument(scope: WorkspaceOperationScope, projectId: string, document: Post, revision: string) {
+export function prepareProjectDocumentWrite(scope: WorkspaceOperationScope, projectId: string, document: Post, revision: string) {
     const value = ProjectSourceSchema.parse({ item_id: document.id, kind: 'document', title: document.title, mode: 'relevant',
         current_revision_id: revision, revisions: [{ id: revision, status: 'ready', coverage: 'full', created_at: nowSec() }] });
-    const row = await save(scope, projectId, PROJECT_POST_TYPES.source, value, newId(), null, [], false, PostSchema.parse(document));
-    return { row, value };
+    return prepareProjectRecord(scope, projectId, PROJECT_POST_TYPES.source, value, newId(), null, [], false, PostSchema.parse(document));
+}
+
+export async function saveProjectDocument(...args: Parameters<typeof prepareProjectDocumentWrite>) {
+    const prepared = await prepareProjectDocumentWrite(...args);
+    const row = await prepared.commit();
+    await prepared.afterCommit();
+    return { row, value: prepared.value };
 }
 export function prepareProjectRecordRemoval(
     scope: WorkspaceOperationScope,
@@ -843,6 +848,7 @@ export async function deleteProjectWorkspace(
         project.clock !== expectedClock
     )
         throw new Error('Project changed. Reload before deleting.');
+    const snapshot = JSON.stringify(project);
     const hooks = useHooks();
     await hooks.doAction(
         hard
@@ -871,7 +877,7 @@ export async function deleteProjectWorkspace(
             if (
                 !current ||
                 (!hard && current.deleted) ||
-                current.clock !== expectedClock
+                JSON.stringify(current) !== snapshot
             )
                 throw new Error('Project changed. Reload before deleting.');
             for (const type of Object.values(PROJECT_POST_TYPES)) {

@@ -1,3 +1,4 @@
+import type { PluginProviderClients } from './providers';
 import type { PluginGrant, PluginManifestV2, PluginTrustMode } from './manifest';
 import type { PluginSettingsClient, PluginStorageClient } from './clients';
 import type { PluginFileLifecycle } from './workspace-files';
@@ -105,10 +106,41 @@ export interface PluginEditorExtensionDefinition {
     readonly onSlashCommand?: (command: string) => boolean | Promise<boolean>;
 }
 
+type ComponentContribution = {
+    readonly id: string;
+    readonly label: string;
+    readonly component: object;
+    readonly order?: number;
+    readonly icon?: string;
+};
+
+type ContributionDefinitions = {
+    'ui.dashboard.card': import('./ui').PortableUiView | {
+        readonly title?: string; readonly component: object; readonly order?: number;
+    };
+    'ui.sidebar.section': ComponentContribution;
+    'ui.pane.app': ComponentContribution;
+    'ui.command-palette.post-source': PluginCommandPalettePostSourceDefinition;
+    'ui.command-palette.command': PluginCommandPaletteCommandDefinition & {
+        /** Omit to reuse the handler already registered with `commands.register` under this id. */
+        readonly handler?: import('./capabilities').PluginCommandHandler;
+    };
+    'chat.message.renderer': PluginMessageRendererDefinition;
+    'editor.extension': PluginEditorExtensionDefinition;
+    'chat.tool.card': import('./cards').PluginToolCardDefinition;
+    'chat.tool.client': import('./providers').PluginProviderTool<'image' | 'video'>['definition'] | {
+        readonly type?: 'function';
+        readonly function: { readonly name: string; readonly description?: string; readonly parameters?: object };
+        readonly handler: (args: Record<string, unknown>) => string | Promise<string>;
+    };
+};
+
+export type PluginRegistration = {
+    [K in keyof ContributionDefinitions]: PluginContribution<ContributionDefinitions[K]> & { readonly kind: K }
+}[keyof ContributionDefinitions];
+
 export interface PluginContributions {
-    register<TDefinition>(
-        contribution: PluginContribution<TDefinition>
-    ): PluginRegistrationHandle;
+    register(contribution: PluginRegistration): PluginRegistrationHandle;
 }
 
 export interface PluginHookOptions {
@@ -171,18 +203,18 @@ export interface PluginHooks {
         readonly string[] | Promise<readonly string[]>, options?: PluginHookOptions): PluginRegistrationHandle;
     onAction<K extends keyof PluginLifecycleActionMap>(name: K, callback: (event: PluginLifecycleActionMap[K]) => void | Promise<void>,
         options?: PluginHookOptions): PluginRegistrationHandle;
-    emitAction(name: string, payload: unknown): Promise<import('./results').PluginResult<void>>;
+    emitAction(name: `workflow.execution:action:${'start' | 'state_update' | 'node_complete' | 'complete'}`, payload: unknown): Promise<import('./results').PluginResult<void>>;
     onAction(hookName: 'workspace.files:action:before' | 'workspace.files:action:after',
         callback: (event: PluginFileLifecycle) => void | Promise<void>, options?: PluginHookOptions): PluginRegistrationHandle;
     onAction<TArgs extends readonly unknown[]>(
-        hookName: string,
+        hookName: 'ui.chat.editor:action:before_send' | 'ai.chat.send:action:before' | 'workflow.execution:action:state_update',
         callback: (...args: TArgs) => void | Promise<void>,
         options?: PluginHookOptions
     ): PluginRegistrationHandle;
     onFilter(hookName: 'workspace.files:filter:policy',
         callback: (allowed: boolean, event: PluginFileLifecycle) => boolean | Promise<boolean>, options?: PluginHookOptions): PluginRegistrationHandle;
     onFilter<TValue, TArgs extends readonly unknown[]>(
-        hookName: string,
+        hookName: 'ai.chat.messages:filter:before_send' | 'ai.chat.send:filter:prepare' | 'ai.chat.send:filter:commit',
         callback: (value: TValue, ...args: TArgs) => TValue | Promise<TValue>,
         options?: PluginHookOptions
     ): PluginRegistrationHandle;
@@ -191,7 +223,7 @@ export interface PluginHooks {
 export const hostCreatedPluginContext = Symbol('or3.host-created-plugin-context');
 
 /** Context identity and authority are created by the host, never supplied by plugin input. */
-export interface PluginContext {
+export interface PluginContext extends PluginProviderClients {
     readonly [hostCreatedPluginContext]: true;
     readonly pluginId: string;
     readonly version: string;

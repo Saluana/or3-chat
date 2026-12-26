@@ -54,9 +54,6 @@ export default defineTheme({
         high: '0 20px 64px rgb(15 23 42 / 0.16)',
     },
     stylesheets: ['~/theme/blank/styles.css'],
-    customComponents: {
-        'chat-input': './components/ChatInput.vue',
-    },
     componentContractVersion: 1,
     chatEmptyState: {
         heading: false,

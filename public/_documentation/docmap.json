@@ -14,7 +14,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Learn the basics of conversations, documents, projects, workspaces, and local-first storage."
+                    "summary": "Start with conversations, documents, projects and workspaces. Learn about draft protection, editing pasted text, response recovery, what works offline, how to retry navigation after a disconnect, when app updates take effect and why backups matter."
                 },
                 {
                     "name": "first-chat.md",
@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
+                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, check model compatibility, configure per-chat plugin and connector switches, pin chats and documents, recover drafts and saved work, and review or restore older copies in Saved drafts and reuse reasoning settings. Confirm IME text before choosing mentions, tags or widgets."
                 },
                 {
                     "name": "command-palette.md",
@@ -32,7 +32,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
+                    "summary": "Open Search below the mobile composer, filter sidebar titles and linked project items, search workspace records and saved-file excerpts during startup, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
                 },
                 {
                     "name": "projects.md",
@@ -41,7 +41,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Project navigation and deletion, Home shortcut pinning, settings access and folder creation, Explorer item removal feedback, the fixed project header and New menu, preserved editor drafts, canonical briefs, project-scoped document and chat retrieval, source library, reusable prompt context, evidence-aware memory, continuity, and tool permissions."
+                    "summary": "Project navigation and deletion, expanding and pinning Home shortcuts, settings access and folder creation, Explorer touch moves, device-local reordering and item removal feedback, the fixed project header and New menu, preserved editor drafts, canonical briefs, project-scoped document and chat retrieval, Knowledge previews, context choices and revision history, reusable prompt context, Memory examples, editing and copying, continuity, and tool permissions."
                 },
                 {
                     "name": "development-setup.md",
@@ -50,7 +50,7 @@
                     "category": "Development",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Install dependencies, run OR3 from source, qualify static chat connectors, select affected release checks, and troubleshoot development."
+                    "summary": "Install Bun 1.5.0 and Node 24.24.0, check TypeScript 7 and Vue projects, run OR3 from source, qualify static chat connectors, select affected release checks, and troubleshoot development."
                 },
                 {
                     "name": "plugin-quickstart.md",
@@ -77,7 +77,7 @@
                     "category": "Development",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Find feature owners, including local token estimates, AI runtime and chat lifecycle boundaries, extension registries, and lifecycle rules without a copied API catalog."
+                    "summary": "Find feature owners, including on-demand sidebar lists, local token estimates, AI runtime and chat lifecycle boundaries, extension registries, and lifecycle rules without a copied API catalog."
                 }
             ]
         },
@@ -119,7 +119,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Host hook types, tool call settlement and async MCP job completion, workspace lifecycle events, per-turn tool filtering, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
+                    "summary": "Private invite delivery, host hook types, tool call settlement and async MCP job completion, workspace lifecycle events, per-turn tool filtering, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
                 },
                 {
                     "name": "hook-catalog.md",
@@ -128,7 +128,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 4,
-                    "summary": "Typed client and server hooks, bounded sync observer completion, and global plugin rollback and uninstall payloads."
+                    "summary": "Typed client and server hooks, composer snapshots before editor initialization, bounded sync observer completion, and global plugin rollback and uninstall payloads. Includes bootstrap and rescan end events."
                 }
             ]
         },
@@ -179,7 +179,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Message CRUD, atomic retry admission, canonical ordering and revision-checked transfers that retain tool-result bytes."
+                    "summary": "Message CRUD, atomic retry admission, canonical ordering and revision-checked transfers that retain attachments and tool-result bytes."
                 },
                 {
                     "name": "branching.md",
@@ -197,7 +197,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Manage projects, membership, knowledge, and memory using the database APIs."
+                    "summary": "Manage project membership, knowledge, revision-aware source search and memory using the database APIs. Learn how Home preserves the scroll position when expanding project shortcuts."
                 },
                 {
                     "name": "posts.md",
@@ -215,7 +215,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 5,
-                    "summary": "Create, edit, sync, recover, and manage native documents, including mobile editing and slash commands with the keyboard open, autosave during continuous typing, History recovery of displaced open-editor edits, normalized conflict checks, project association for documents created from chat messages, AI edit progress and review, workspace navigation, and editor sessions."
+                    "summary": "Create, edit, sync, recover, and manage native documents, including inserting images and tables after a selected image, recovered copies, local draft recovery, Document AI review and instructions, mobile editing and slash commands with the keyboard open, autosave during continuous typing, History recovery of displaced open-editor edits, normalized conflict checks, project association for documents created from chat messages, AI edit progress and review, workspace navigation, and editor sessions."
                 },
                 {
                     "name": "prompts.md",
@@ -224,7 +224,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Saved prompt APIs, workspace-owned active selections, default preference updates, and modal library loading and close behavior."
+                    "summary": "Saved prompt APIs, autosave and failure recovery, workspace-owned active selections, default preference updates, and modal library loading and close behavior."
                 },
                 {
                     "name": "document-revisions.md",
@@ -251,7 +251,7 @@
                     "category": "Files",
                     "categoryOrder": 2,
                     "order": 0,
-                    "summary": "Hash-addressed blobs, local-only cache reads, captured workspace ownership, provisional reference cleanup, and transaction-safe delete/restore hooks."
+                    "summary": "Hash-addressed originals, bounded offline previews, workspace ownership, cache lifetime, provisional reference cleanup and transaction-safe delete and restore hooks."
                 },
                 {
                     "name": "message-files.md",
@@ -287,7 +287,7 @@
                     "category": "Internals",
                     "categoryOrder": 3,
                     "order": 0,
-                    "summary": "Active workspace databases, local derived indexes, cache metadata budgeting, atomic no-copy store migration, and accessible upgrade recovery. Connection handoff preserves atomic capture and mounted composer drafts."
+                    "summary": "Active workspace databases and switch ownership, local derived indexes, cache metadata budgeting, atomic no-copy store migration, and accessible upgrade recovery. Connection handoff preserves atomic capture and mounted composer drafts."
                 },
                 {
                     "name": "schema.md",
@@ -314,7 +314,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Find Backup & Restore, export Cloud archives as a workspace owner, export local recovery copies, and restore with file hash checks and workspace history fencing."
+                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and restore with file hash and workspace history checks. Explains slow Cloud downloads."
                 }
             ]
         },
@@ -356,7 +356,7 @@
                     "category": "Developer reference",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Browse and refresh platform catalogs, understand when new OpenAI models appear, and configure workspace nicknames and favorites."
+                    "summary": "Browse and refresh connection-specific model catalogs, understand offline results and model IDs, and configure workspace nicknames and favorites."
                 },
                 {
                     "name": "openrouter-build.md",
@@ -380,7 +380,7 @@
                     "category": "Using tools",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Configure chat tools, web search, appearance editing with shared setting descriptions, workspace-bound tool execution, delegated tasks, and retained results."
+                    "summary": "Choose default tools for new chats, configure web search, appearance editing, tool discovery, widget guides, Home tool discovery and actions, live data bindings, public feed sources, validation and revision checks for widget edits, workspace-bound tool execution, side chat progress and retries, model access for delegated tasks, and retained results."
                 },
                 {
                     "name": "chat-tool-reliability.md",
@@ -398,7 +398,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Register trusted client and server tools alongside the bundled arithmetic tools, with per-chat enablement, runtime admission, cancellation guards, bounded failures, and request authorization."
+                    "summary": "Register trusted client and server tools alongside the bundled arithmetic tools, with Home widget policies, output schemas, row actions, per-chat enablement, runtime admission, cancellation guards, bounded failures, and request authorization."
                 },
                 {
                     "name": "manual-context-compaction.md",
@@ -425,7 +425,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Browse and search within folders, find an item's Files and project locations, and use bulk selection and Trash in narrow panes. Covers workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
+                    "summary": "Open the Files tab during startup, preview files, browse and search within folders, find an item's Files and project locations, and use bulk selection and Trash in narrow panes. Covers workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
                 },
                 {
                     "name": "errors.md",
@@ -443,7 +443,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 5,
-                    "summary": "Maintain local JSONL export limits and workspace-scoped transactional restore, and Cloud binary archives with bounded buffers, original-file hashes, and fresh-workspace recovery."
+                    "summary": "Maintain local JSONL privacy filters and export limits and workspace-scoped transactional restore, and Cloud binary archives with bounded buffers, original-file hashes, and fresh-workspace recovery. Covers cancellation and idle timeouts."
                 }
             ]
         },
@@ -491,7 +491,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Choose a theme authoring path; preview themes in this browser, save the site default in UI & Branding, and understand trusted uploads and rebuild requirements."
+                    "summary": "Explore Blank, Liquid Glass, Material and Carbon, keyboard focus, touch controls, reduced motion and transparency, browser previews, site defaults, theme authoring, trusted uploads and rebuild requirements."
                 },
                 {
                     "name": "customize.md",
@@ -554,7 +554,7 @@
                     "category": "Advanced",
                     "categoryOrder": 3,
                     "order": 0,
-                    "summary": "Replace trusted Vue surfaces while preserving caller contracts, accessible actions, and the empty-chat presenter."
+                    "summary": "Replace trusted Vue surfaces while preserving the chat attachment and send contracts, accessible actions, and the empty-chat presenter."
                 },
                 {
                     "name": "architecture.md",
@@ -602,7 +602,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Managed Cloud setup, separate owner and admin passwords, legacy credential rotation, private signup invites, workspace team invitations, and custom invite email delivery."
+                    "summary": "Managed Cloud setup, separate owner and admin passwords, legacy credential rotation, private signup invites, workspace team invitations, and Cloudflare or custom invite email delivery."
                 },
                 {
                     "name": "configure.md",
@@ -620,7 +620,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Configure sign-in, registration, invitations, accounts, workspace access, shared-device sign-out, offline reopening, session refresh and retry, and Basic Auth rate limits."
+                    "summary": "Configure sign-in, registration, invitations, accounts, default workspace templates, workspace access, local imports, shared-device sign-out and recovery cleanup, offline reopening, session refresh and retry, and Basic Auth rate limits. Includes concurrent registration and workspace creation limits."
                 },
                 {
                     "name": "background-execution.md",
@@ -629,7 +629,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 4,
-                    "summary": "Understand server-side jobs, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
+                    "summary": "Understand automatic media uploads and recovery, server-side jobs, admission recovery, deferred history retries, heartbeat timeouts, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, reuse of unchanged tool results, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
                 },
                 {
                     "name": "notifications.md",
@@ -647,7 +647,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Configure signed webhook delivery and understand authorization, retries, and network protections."
+                    "summary": "Configure signed webhook delivery and understand sync changes, event data, replay handling, authorization, retries, redirects, restarts, and network protections. Covers concurrent signup events and serialized public chat errors."
                 },
                 {
                     "name": "providers.md",
@@ -656,7 +656,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 7,
-                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.33 and Convex 0.0.29 require matched runtime qualification, deployed templates and initialized history."
+                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.39 and Convex 0.0.33 require matched runtime qualification, deployed templates and initialized history."
                 },
                 {
                     "name": "provider-basic-auth.md",
@@ -665,7 +665,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 8,
-                    "summary": "Basic Auth credentials, first-boot account readiness, invitation codes, and session recovery."
+                    "summary": "Configure Basic Auth credentials, first-boot account readiness, invitation codes and session recovery. Learn how the server-rendered email form preserves focus, typed text and the first sign-in action while the app loads."
                 },
                 {
                     "name": "workspace-templates.md",
@@ -673,7 +673,15 @@
                     "title": "Workspace signup templates",
                     "category": "Workspaces",
                     "order": 1,
-                    "summary": "Publish signup pages, share model selections and workspace configuration, and resume template setup or replace a deleted unfinished workspace."
+                    "summary": "Set the site default for new workspaces, publish signup pages, share workspace configuration, show plugin terms and recommendations, and resume interrupted setup after an ownership change. Includes visit counting and workspace creation limits."
+                },
+                {
+                    "name": "workspace-chat-home.md",
+                    "path": "/cloud/workspace-chat-home",
+                    "title": "Workspace start screen",
+                    "category": "Workspaces",
+                    "order": 2,
+                    "summary": "Add widgets, preview desktop and phone layouts, close the editor with a private draft or publish to your workspace. Save widgets, review external links and resolve draft conflicts. Learn when widgets are ready, how sandboxed designs load, what requires a connection and how to manage local progress, live sources, alerts, connectors and tools."
                 },
                 {
                     "name": "provider-sqlite.md",
@@ -682,7 +690,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 9,
-                    "summary": "Configure SQLite sync, background history and storage accounting, runtime-reader backup inspection, the exact 0.0.31/036 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
+                    "summary": "Configure SQLite sync, background history, versioned S3 coordination and storage accounting, runtime-reader backup inspection, the exact 0.0.39/039 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
                 },
                 {
                     "name": "provider-fs.md",
@@ -700,7 +708,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 11,
-                    "summary": "Clerk trusted-origin startup, HTTP handshake cookie recovery in 0.0.12, session-scoped tokens, and provider-isolated client adapters."
+                    "summary": "Native Clerk Core 3 support in provider 0.0.16, trusted-origin startup, HTTP handshake cookie recovery, session-scoped tokens, and provider-isolated client adapters."
                 },
                 {
                     "name": "provider-convex.md",
@@ -709,7 +717,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 12,
-                    "summary": "Deploy pinned Convex 0.0.29 templates, initialize stable history, inspect unavailable evidence and stored-record holds, and understand isolated replacement and qualification limits."
+                    "summary": "Deploy pinned Convex 0.0.33 templates, initialize stable history, inspect unavailable evidence and stored-record holds, and understand isolated replacement and qualification limits."
                 },
                 {
                     "name": "provider-s3.md",
@@ -718,7 +726,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 13,
-                    "summary": "S3 and Hippius setup, exact-origin CORS and production release checks, bounded server retries, verified transfers, dormant immutable generations and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
+                    "summary": "S3 and Hippius setup, exact-origin CORS and production release checks, server timeouts and retries, backup compatibility, verified transfers, opt-in versioned uploads, restore, independent recovery journal and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
                 },
                 {
                     "name": "deployment-operations.md",
@@ -727,7 +735,7 @@
                     "category": "Operations",
                     "categoryOrder": 3,
                     "order": 14,
-                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.33 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
+                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.39 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
                 },
                 {
                     "name": "troubleshooting.md",
@@ -754,7 +762,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 16,
-                    "summary": "Edit and validate or3.config.json, migrate limits from the environment, choose model defaults, and apply changes on source, static and managed installs. Includes the typed base and Cloud settings reference."
+                    "summary": "Edit and validate or3.config.json, migrate limits from the environment, choose model defaults, and apply changes on source, static and managed installs. Includes the typed base and Cloud settings reference. Includes rolling model request limits, workspace creation and public template counter limits."
                 },
                 {
                     "name": "environment-reference.md",
@@ -763,7 +771,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, signing setup, and deployment overrides."
+                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, signing setup, and deployment overrides."
                 },
                 {
                     "name": "capability-matrix.md",
@@ -781,7 +789,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 19,
-                    "summary": "Sync snapshots, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes."
+                    "summary": "SQLite sync and IndexedDB recovery, account-scoped transfers, snapshot request limits, offline retries, incomplete backup restores, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes. Covers scoped warning suppression and interrupted scans."
                 },
                 {
                     "name": "storage-layer.md",
@@ -790,7 +798,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 20,
-                    "summary": "Hash-addressed Cloud files with durable uploads, offline reconnect and transfer retry delays, authenticated resumable downloads, reusable chat attachments, and bounded browser caching."
+                    "summary": "Hash-addressed Cloud files, account-bound transfers, early Trash and restore, verified cache replacement and repair, offline previews, upload confirmation retries, resumable downloads and chat attachment references."
                 },
                 {
                     "name": "plugin-access-gating.md",
@@ -834,7 +842,7 @@
                     "title": "Cloud credentials and secret store",
                     "category": "Providers",
                     "order": 10,
-                    "summary": "Configure development and production vault identities, credential rotation, account and plugin access, and recovery."
+                    "summary": "Configure the Bun 1.3.14 vault, development and production identities, credential rotation, account and plugin access, and recovery."
                 },
                 {
                     "name": "admin-customer-operations.md",
@@ -843,7 +851,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 25,
-                    "summary": "Customer support, validated offer changes, storage accounting, operator-managed Linux filesystem cleanup settings preserved by setup, completed-sync observations, provider checks, recovery coverage and audited activity."
+                    "summary": "Customer support, account deletion and receipt checks, complimentary access and expiry limits, validated offer changes, storage accounting, operator-managed Linux filesystem cleanup, allowlisted S3 retention and interrupted upload recovery, completed-sync observations, provider checks, recovery coverage and audited activity."
                 },
                 {
                     "name": "hosted-billing.md",
@@ -852,7 +860,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 24,
-                    "summary": "Opt-in hosted billing with Free Local, Cloud trials, validated annual offers, safe Checkout retries, reconciliation health, owner-paid workspace sharing and storage allowances, and sync pause/resume."
+                    "summary": "Opt-in hosted billing with Free Local, Cloud trials, monthly and annual offers, Stripe Managed Payments, safe Checkout retries, reconciliation health, owner-paid workspace sharing and storage allowances, and sync pause/resume."
                 }
             ]
         },
@@ -885,7 +893,7 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Understand queued assistant passages and per-quote replies, immediate send feedback, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
+                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, per-reply image limits, project iteration history, synced answer selections, tool estimates and saved request recovery after tools reload, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, cleanup of saved draft versions, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab when refresh drops browser history state."
                 },
                 {
                     "name": "ai-preferences.md",
@@ -918,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
+                    "summary": "Find plugin panes, chat tools and setup options. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators can install the exact approved release from Marketplace Updates. Check source ZIP identifiers and URL installation limits."
                 },
                 {
                     "name": "library.md",
@@ -927,7 +935,25 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Connect a marketplace account, browse purchases and coverage, understand reversals, and reconnect after an account restriction."
+                    "summary": "Site administrators can link independent purchases. Shop plugins appear in My plugins without a second account."
+                },
+                {
+                    "name": "shop.md",
+                    "path": "/plugins/shop",
+                    "title": "OR3 Shop",
+                    "category": "Using plugins",
+                    "categoryOrder": 1,
+                    "order": 2,
+                    "summary": "Learn when Open appears, retry a stalled pane and find chat tools. Browse shelves, use private Pro tools, understand access after coverage ends, restore hidden plugins, and add connectors and prompts. Check compatibility, install several plugins, use diagnostics, retry interrupted installs, verify listings and review updates."
+                },
+                {
+                    "name": "pro.md",
+                    "path": "/plugins/pro",
+                    "title": "OR3 Pro for a self-hosted site",
+                    "category": "Using plugins",
+                    "categoryOrder": 1,
+                    "order": 3,
+                    "summary": "Compare purchase and renewal terms, pair a site, review permissions, check installed versions before a Chat upgrade, preview a prompt and create an offline outline in Writing desk, recover a replaced receipt, and verify a backup against the complete receipt key list."
                 },
                 {
                     "name": "first-plugin.md",
@@ -945,7 +971,16 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 1,
-                    "summary": "Build package-owned isolated panes, style responsive elements and render host keypads, handle worker events, capture and play audio, use workspace storage, and add opt-in chat tools."
+                    "summary": "Build package-owned isolated panes, style responsive elements and render host keypads, handle worker events, capture and play audio, use workspace storage, and add opt-in chat tools with Home widget policies and avoid reserved host operations."
+                },
+                {
+                    "name": "first-submission.md",
+                    "path": "/plugins/first-submission",
+                    "title": "Submit your first plugin or app",
+                    "category": "Building plugins",
+                    "categoryOrder": 2,
+                    "order": 2,
+                    "summary": "Start a private Marketplace draft in the browser or terminal, request access while you work, and send your plugin or app for review."
                 },
                 {
                     "name": "publish.md",
@@ -953,8 +988,8 @@
                     "title": "Publish your plugin",
                     "category": "Building plugins",
                     "categoryOrder": 2,
-                    "order": 2,
-                    "summary": "Freeze and qualify an unambiguous package, prepare a marketplace draft, and follow review and session-bound publication approval."
+                    "order": 3,
+                    "summary": "Check a plugin or portable app, sign in from the CLI, install the agent skill, prepare a draft in the browser or terminal, choose a license and include the SDK's MIT notice, and connect a public GitHub repository for reviewed updates."
                 },
                 {
                     "name": "manifest.md",
@@ -963,7 +998,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 0,
-                    "summary": "Package manifest fields, post-load offline support, library categories, app icons, policy and setup descriptors, and server routes."
+                    "summary": "Package manifest fields, chat home widgets, post-load offline support, library categories, app icons, policy and setup descriptors, and server routes."
                 },
                 {
                     "name": "plugin-sdk.md",
@@ -972,7 +1007,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 1,
-                    "summary": "Find supported SDK operations and permissions for host UI, package-owned isolated panes, microphone capture, playback, capture metadata, file transfers, chat file references, storage, networking, and hooks."
+                    "summary": "Find supported SDK operations and permissions for trusted OpenRouter media tools, video extension and scene joining, host UI, package-owned isolated panes, microphone capture, playback, capture metadata, file transfers, chat file references, storage, networking, and hooks. Check trusted and portable subscriptions, handler requirements, access token permissions, call queues and errors."
                 },
                 {
                     "name": "plugin-sdk-cli.md",
@@ -981,7 +1016,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 2,
-                    "summary": "SDK installation and command reference for scaffolding, validation, tests, deterministic builds, packing, inspection, and frozen candidates."
+                    "summary": "SDK installation and command reference for scaffolding, validation, tests, deterministic builds, packing, inspection, and frozen candidates. Build a standalone SDK tarball in a temporary staging directory with Bun."
                 },
                 {
                     "name": "connections.md",
@@ -990,7 +1025,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 3,
-                    "summary": "Declare supported connection slots, configure and test credentials, and understand ownership, custody, dispatch policy, and refusals."
+                    "summary": "Declare supported connection slots, configure and test credentials, and understand ownership, custody, dispatch policy, and refusals. Review destination scopes and the OpenRouter model catalog limits."
                 },
                 {
                     "name": "chat-connectors.md",
@@ -999,7 +1034,16 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 4,
-                    "summary": "Connect static or Cloud OR3 Chat to public or credentialed MCP services with retryable Cloud setup with rename recovery, origin-scoped key entry, recoverable personal key replacement, automatic account sign-in setup, editable connector details, workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, per-action permissions, inline approvals that resume the same reply, interrupted write outcomes, personal approvals and undo, Cloud connector revision checks including service guidance changes, canonical Cloud chat checks, project-aware model offers, legacy HTTP+SSE, bounded service guidance and saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery after guidance changes, with no calendar contact on open. Ready connectors and smart tool selection default on in new chats. Smart tool selection ranks the available catalog using filtered composer text, skips decisions for queries without local matches, and can expose small connector inventories directly. Tool discovery returns compact signatures and can retrieve full schemas within the available context in foreground and background chats. Cloud rechecks connector permissions on discovery replay. It checks the chat grant after a lost first-turn or picker response, preserves newer picker choices, and reports unconfirmed changes."
+                    "summary": "Connect static or Cloud OR3 Chat to public or credentialed MCP services with retryable Cloud setup with rename recovery, origin-scoped key entry, recoverable personal key replacement, automatic account sign-in setup, editable connector details, workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, read-only Home widget permissions, per-action permissions, inline approvals that resume the same reply, interrupted write outcomes, confirmed results across catalog refreshes, personal approvals and undo, Cloud connector revision checks including service guidance changes, canonical Cloud chat checks, project-aware model offers, legacy HTTP+SSE, bounded service guidance and saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery after guidance changes, with no calendar contact on open. Ready connectors and smart tool selection default on in new chats. Smart tool selection ranks the available catalog using filtered composer text, skips decisions for queries without local matches, and can expose small connector inventories directly. Tool discovery returns compact signatures and can retrieve full schemas within the available context in foreground and background chats. Cloud rechecks connector permissions on discovery replay. It checks the chat grant after a lost first-turn or picker response, preserves newer picker choices, and reports unconfirmed changes."
+                },
+                {
+                    "name": "portable-ui.md",
+                    "path": "/plugins/portable-ui",
+                    "title": "Portable UI reference",
+                    "category": "Reference",
+                    "categoryOrder": 3,
+                    "order": 5,
+                    "summary": "Every portable UI node and helper, their fields and limits, and the tones, accents and variants a portable plugin can use for styling."
                 },
                 {
                     "name": "runtime-and-security.md",
@@ -1008,7 +1052,7 @@
                     "category": "Advanced",
                     "categoryOrder": 4,
                     "order": 0,
-                    "summary": "Configure plugin execution, permissions, credential custody, containment, recovery, and managed proxy policies for portable frames and streaming exports."
+                    "summary": "Configure plugin execution, permissions, credential custody, containment, recovery, and managed proxy policies for portable frames and streaming exports. Review same-origin route checks, event and activation limits, and paid call deadlines."
                 },
                 {
                     "name": "admin-plugins.md",
@@ -1020,13 +1064,31 @@
                     "summary": "Trusted admin extensions and instance-wide plugin lifecycle hooks with optional workspace attribution."
                 },
                 {
+                    "name": "or-media.md",
+                    "path": "/plugins/or-media",
+                    "title": "Image and video tools",
+                    "category": "Using plugins",
+                    "categoryOrder": 1,
+                    "order": 9,
+                    "summary": "Install managed image and video tools, choose default chat tools, find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, use attached pictures and clips automatically with text-only tool models, animate an image with frame or reference guidance, continue a shot or append a new scene, check automatic audio, reload previews without generating again, handle upload pauses, recover interrupted uploads, resume interrupted videos with the original OpenRouter connection, find and rename media in Files, use full-screen video, prepare edits with Modify, check local storage limits, share files and preview or download unsaved results."
+                },
+                {
                     "name": "tool-cards.md",
                     "path": "/plugins/tool-cards",
                     "title": "Interactive tool cards",
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Build interactive tool cards or use host-rendered portable result cards, with runtime support and security limits."
+                    "summary": "Build interactive tool cards or use host-rendered portable result cards, with runtime support and security limits. Register trusted client tools with executable handlers."
+                },
+                {
+                    "name": "chat-home-widgets.md",
+                    "path": "/plugins/chat-home-widgets",
+                    "title": "Chat home widgets",
+                    "category": "Building plugins",
+                    "categoryOrder": 2,
+                    "order": 4,
+                    "summary": "Build portable widgets with static previews and live views or register trusted Vue widgets. Handle loading, errors and unavailable placements."
                 }
             ]
         }

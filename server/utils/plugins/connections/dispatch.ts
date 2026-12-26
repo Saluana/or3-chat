@@ -78,7 +78,9 @@ const MAX_REDIRECT_HOPS = 0;
 const DEFAULT_TIMEOUT_MS = 10_000;
 /** Bounded recursion for arbitrary provider JSON. */
 const MAX_REDACTION_DEPTH = 8;
-const MAX_REDACTION_NODES = 2_000;
+// The public catalog contains about 8,800 objects/arrays for 488 models.
+const MAX_REDACTION_NODES = 32_000;
+const INSPECTION_LIMIT = Symbol('inspection limit');
 
 /** Map a provider-declared risk onto the host approval vocabulary. */
 export function approvalKindFor(
@@ -131,22 +133,6 @@ export function pathMatchesApprovedPrefix(path: string, prefix: string): boolean
     return path.startsWith(base);
 }
 
-/** Release-approved operations for one provider, from the signed package policy. */
-function approvedOperationsFor(
-    policy: ConnectionDispatchPolicy | null | undefined,
-    providerId: string
-): { operations: Set<string>; scopes: Set<string>; declared: boolean } {
-    if (!policy) return { operations: new Set(), scopes: new Set(), declared: false };
-    const entries = policy.connections.filter((entry) => entry.provider === providerId);
-    const operations = new Set<string>();
-    const scopes = new Set<string>();
-    for (const entry of entries) {
-        for (const operation of entry.operations) operations.add(operation);
-        for (const scope of entry.scopes) scopes.add(scope);
-    }
-    return { operations, scopes, declared: entries.length > 0 };
-}
-
 /** Choose and validate the operation, destination, method, scopes and approval. */
 export function decideConnectionDispatch(input: {
     readonly provider: ConnectionProviderDescriptor;
@@ -196,8 +182,10 @@ export function decideConnectionDispatch(input: {
     }
 
     // Release-approved operation intersection.
-    const approved = approvedOperationsFor(input.policy, input.provider.id);
-    if (approved.declared && !approved.operations.has(operation.id)) {
+    const approved = input.policy?.connections.filter((entry) =>
+        entry.provider === input.provider.id && entry.operations.includes(operation.id)
+    );
+    if (approved && !approved.length) {
         return {
             status: 'denied',
             code: 'operation-not-approved',
@@ -262,24 +250,19 @@ export function decideConnectionDispatch(input: {
         };
     }
 
-    // Declared destination intersection, when the release declares any.
-    if (input.policy && input.policy.destinations.length > 0) {
-        const destination = input.policy.destinations.find((entry) =>
-            entry.hosts.includes(operation.host)
-        );
-        if (!destination) {
-            return {
-                status: 'denied',
-                code: 'destination-mismatch',
-                message: `Release does not approve destination ${operation.host}`,
-            };
+    // A single declaration must cover the full operation. Never union unrelated grants.
+    if (input.policy) {
+        const destinations = input.policy.destinations.filter((entry) => entry.hosts.includes(operation.host));
+        if (!destinations.length) {
+            return { status: 'denied', code: 'destination-mismatch', message: 'Release does not approve this destination' };
         }
-        if (!destination.methods.includes(method)) {
-            return {
-                status: 'denied',
-                code: 'method-not-approved',
-                message: `Release does not approve ${method} for ${operation.host}`,
-            };
+        const matching = destinations.filter((entry) => entry.methods.includes(method));
+        if (!matching.length) {
+            return { status: 'denied', code: 'method-not-approved', message: 'Release does not approve this method' };
+        }
+        if (![matching, approved].every((entries) =>
+            entries?.some((entry) => operation.scopes.every((scope) => entry.scopes.includes(scope))))) {
+            return { status: 'denied', code: 'scope-missing', message: 'Release does not approve the required scopes' };
         }
     }
 
@@ -289,13 +272,6 @@ export function decideConnectionDispatch(input: {
                 status: 'denied',
                 code: 'scope-missing',
                 message: `Connection is missing scope ${scope}`,
-            };
-        }
-        if (approved.declared && !approved.scopes.has(scope)) {
-            return {
-                status: 'denied',
-                code: 'scope-missing',
-                message: `Release does not approve scope ${scope} for provider ${input.provider.id}`,
             };
         }
     }
@@ -345,13 +321,13 @@ function findSecretShapedField(
     value: unknown,
     depth: number,
     nodes: { count: number }
-): string | null {
-    if (nodes.count > MAX_REDACTION_NODES || depth > MAX_REDACTION_DEPTH) {
+): string | typeof INSPECTION_LIMIT | null {
+    if (depth > MAX_REDACTION_DEPTH) {
         // Out of budget for inspection: refuse rather than pass unexamined data.
-        return 'response nesting exceeds the inspection budget';
+        return INSPECTION_LIMIT;
     }
     if (value === null || typeof value !== 'object') return null;
-    nodes.count += 1;
+    if (++nodes.count > MAX_REDACTION_NODES) return INSPECTION_LIMIT;
     if (Array.isArray(value)) {
         for (const item of value) {
             const found = findSecretShapedField(item, depth + 1, nodes);
@@ -360,7 +336,7 @@ function findSecretShapedField(
         return null;
     }
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-        if ((SECRET_SHAPED_BODY_KEYS as readonly string[]).includes(key.toLowerCase())) {
+        if (SECRET_SHAPED_BODY_KEYS.some((field) => field.toLowerCase() === key.toLowerCase())) {
             return key;
         }
         const found = findSecretShapedField(item, depth + 1, nodes);
@@ -464,6 +440,9 @@ export function redactConnectionResponse(input: {
 
     if (parsedBody !== null && typeof parsedBody === 'object') {
         const secret = findSecretShapedField(parsedBody, 0, { count: 0 });
+        if (secret === INSPECTION_LIMIT) {
+            return { ok: false, code: 'response-too-large', message: 'Provider response exceeds the inspection budget' };
+        }
         if (secret) {
             return {
                 ok: false,
@@ -658,6 +637,14 @@ export async function dispatchApprovedConnectionOperation(input: {
         };
     }
 
+    // Scan the complete response before reducing it to the catalog fields
+    // that fit the portable RPC envelope.
+    const body = redacted.response.body;
+    if (input.provider.id === 'openrouter' && decision.operation.id === 'models.list'
+        && body && typeof body === 'object' && 'data' in body && Array.isArray(body.data)) {
+        body.data = body.data.map((model: unknown) =>
+            projectFields(model, ['id', 'name', 'context_length']));
+    }
     return {
         status: 'ok',
         operationId: input.operationId,

@@ -17,6 +17,7 @@
 import { resolve as dnsResolve } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
 /** Configuration for URL fetch operations. */
 export interface UrlFetchOptions {
@@ -124,6 +125,10 @@ const BLOCKED_CIDRS: Array<{ base: number; mask: number }> = [
     { base: ipToNum('198.51.100.0'), mask: 0xFFFFFF00 },
     // 203.0.113.0/24 — documentation (TEST-NET-3)
     { base: ipToNum('203.0.113.0'), mask: 0xFFFFFF00 },
+    { base: ipToNum('192.0.0.0'), mask: 0xFFFFFF00 },
+    { base: ipToNum('198.18.0.0'), mask: 0xFFFE0000 },
+    { base: ipToNum('224.0.0.0'), mask: 0xF0000000 },
+    { base: ipToNum('240.0.0.0'), mask: 0xF0000000 },
     // 255.255.255.255/32 — broadcast
     { base: ipToNum('255.255.255.255'), mask: 0xFFFFFFFF },
 ];
@@ -233,7 +238,9 @@ function fetchPinnedToAddress(
     rawUrl: string,
     address: string,
     signal: AbortSignal
-): Promise<Pick<Response, 'status' | 'statusText' | 'headers' | 'ok' | 'body'>> {
+): Promise<Pick<Response, 'status' | 'statusText' | 'headers' | 'ok'> & {
+    body: NodeReadableStream<Uint8Array>;
+}> {
     const url = new URL(rawUrl);
     return new Promise((resolve, reject) => {
         const request = httpsRequest(
@@ -268,7 +275,7 @@ function fetchPinnedToAddress(
                     statusText: incoming.statusMessage ?? '',
                     headers,
                     ok: status >= 200 && status < 300,
-                    body: Readable.toWeb(incoming) as NonNullable<Response['body']>,
+                    body: Readable.toWeb(incoming) as NodeReadableStream<Uint8Array>,
                 });
             }
         );

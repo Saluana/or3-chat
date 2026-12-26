@@ -157,3 +157,7 @@ A `viewer` will not see this item in the dashboard, and even if they navigate di
 - [Cloud Providers](/documentation/cloud/providers)
 - [Troubleshooting OR3 Cloud](/documentation/cloud/troubleshooting)
 - [Source UI registries](/documentation/start/source-map#extend-source-ui-through-its-registry)
+
+## Shop access
+
+When a plugin has a Shop offer, its terms add a personal access check to the existing site and workspace gates. For Included in plan, the viewer needs a current personal plan or a retained grant. Closing the Shop and unlisting an offer leave these gates in place. An unreadable offer denies access to its own plugin. See [OR3 Shop](/documentation/plugins/shop).

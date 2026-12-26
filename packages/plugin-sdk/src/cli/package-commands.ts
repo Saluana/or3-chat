@@ -4,6 +4,7 @@ import { buildV2Package } from './build';
 import type { InspectCommandResult } from './inspect';
 import { packV2Package } from './pack';
 import { printJson } from './shared';
+import { sourceInputs } from './source-inputs';
 import { testV2Package } from './test';
 import { formatValidationReport, type ValidateCommandResult } from './validate';
 
@@ -19,7 +20,7 @@ export async function runPackageCommand(
     command: string,
     rest: string[],
     options: {
-        validate: (root: string) => Promise<ValidateCommandResult>;
+        validate: (root: string, inputs?: ReadonlySet<string> | null) => Promise<ValidateCommandResult>;
         inspect: (root: string) => Promise<InspectCommandResult>;
         packBuildOutput: boolean;
     }
@@ -28,7 +29,8 @@ export async function runPackageCommand(
         case 'validate': {
             const root = rest[0];
             if (!root) throw new Error('validate requires <package-root>');
-            const report = await options.validate(root);
+            const inputs = rest.includes('--development') ? sourceInputs(root, { development: true }) : undefined;
+            const report = await options.validate(root, inputs);
             process.stdout.write(formatValidationReport(report));
             return report.exitCode;
         }
@@ -43,7 +45,8 @@ export async function runPackageCommand(
         case 'build': {
             const root = rest[0];
             if (!root) throw new Error('build requires <package-root>');
-            const result = await buildV2Package(root);
+            const inputs = rest.includes('--development') ? sourceInputs(root, { development: true }) : undefined;
+            const result = await buildV2Package(root, { inputs });
             printJson({
                 status: 'built',
                 sourceRoot: result.sourceRoot,
@@ -66,6 +69,7 @@ export async function runPackageCommand(
                 ? requireArg(rest, '--archive')
                 : undefined;
             const result = await packV2Package(packRoot, {
+                generatedOutput: options.packBuildOutput,
                 outputDirectory: out ?? (options.packBuildOutput ? resolve(root, '.or3-pack') : undefined),
                 archivePath: archive,
             });

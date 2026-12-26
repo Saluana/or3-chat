@@ -13,7 +13,7 @@ import {
     watch,
     toRaw,
 } from 'vue';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { Or3Scroll } from 'or3-scroll';
 import { subscribeActiveWorkspaceDb } from '~/db/client';
 import { createThreadInDb } from '~/db/threads';
@@ -46,7 +46,7 @@ import {
 } from '~/utils/projects/source-intake';
 import { getFileBlob } from '~/db/files';
 import { newId, nowSec } from '~/db/util';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import {
     useToolRegistry,
     type RegisteredTool,
@@ -64,6 +64,9 @@ import type { Project, Thread, Post } from '~/db/schema';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { useOr3Config } from '~/composables/useOr3Config';
+import ProjectResourceSheet from './ProjectResourceSheet.vue';
+import ProjectMemoryText from './ProjectMemoryText.vue';
+import { tiptapToPlainText } from '~/core/search/command-palette/normalize';
 import SidebarProjectActions from './SidebarProjectActions.vue';
 import SidebarProjectCreateMenu from './SidebarProjectCreateMenu.vue';
 import SidebarProjectExplorer from './SidebarProjectExplorer.vue';
@@ -107,7 +110,7 @@ function clearExplorerSearch() {
     query.value = '';
     if (props.sidebarQuery !== undefined) emit('update:sidebar-query', '');
 }
-const { projectId: id, returnTo, settingsRequest } = useProjectSidebar();
+const { projectId: id, returnTo, settingsRequest, syncProjectLocation } = useProjectSidebar();
 const { setActivePage } = useActiveSidebarPage();
 const config = useRuntimeConfig().public;
 const localSession = useLocalWorkspaceSession();
@@ -179,8 +182,6 @@ const sourceMenuOpen = ref(false);
 const briefEditing = ref(false);
 const inlineBriefEditor = ref<HTMLTextAreaElement | null>(null);
 const creatingMemory = ref(false);
-const newMemoryInput = ref<HTMLTextAreaElement | null>(null);
-const sourceForm = ref<HTMLFormElement | null>(null);
 const editingMemory = ref<{
     record: NonNullable<
         Awaited<ReturnType<typeof readProjectWorkspace>>
@@ -189,14 +190,15 @@ const editingMemory = ref<{
 } | null>(null);
 const tab = ref('Overview');
 const sectionDescriptions: Record<string, string> = {
-    Knowledge: 'Sources for this project.',
-    Memory: 'What matters for this project.',
+    Knowledge: 'Files and notes OR3 can use in project chats.',
+    Memory: 'What OR3 should remember across project chats.',
     Settings: 'Instructions and tools for this project.',
 };
 const query = ref('');
 const projects = ref<Array<{ project: Project; pinned: boolean }>>([]);
 // Hold the empty state until the first read, so "No projects yet" never flashes.
 const projectsLoaded = ref(false);
+const readError = ref('');
 const state = ref<Awaited<ReturnType<typeof readProjectWorkspace>> | null>(
     null,
 );
@@ -213,12 +215,12 @@ const fileId = ref('');
 const files = ref<Post[]>([]);
 const existingSource = computed(() => {
     if (sourceInput.value === 'document') return {
-        title: 'Add an OR3 document', label: 'Existing OR3 document',
+        title: 'OR3 document', label: 'Existing OR3 document',
         placeholder: 'Choose an OR3 document', action: 'Add document',
         choices: documents.value, submit: addSelectedDocument,
     };
     if (sourceInput.value === 'file') return {
-        title: sourceDestination.value ? 'Add a saved file in ' + sourceDestination.value.payload.name : 'Add a saved file',
+        title: 'Saved file',
         label: 'Existing workspace file', placeholder: 'Choose a saved file', action: 'Add saved file',
         choices: files.value, submit: addSelectedFile,
     };
@@ -238,6 +240,12 @@ const notifyRelatedChats = (count: number) => {
     const notice = relatedChatsNotice(count);
     if (notice) toast.add(notice);
 };
+const previewId = ref('');
+const displayedRevision = ref<ProjectSource['revisions'][number]>();
+const resourceScroll = ref<HTMLElement>();
+let previousScroll = 0;
+const historyId = ref('');
+const fullscreen = ref(false);
 const previewText = ref('');
 const previewTitle = ref('');
 const previewImage = ref('');
@@ -393,11 +401,38 @@ const projectListItems = computed(() =>
                 : '',
     })),
 );
+// Bumped by every preview request and release, so an older revision read
+// cannot replace a newer preview or one cleared by a scope change.
+let previewRevision = 0;
+function closeHistory() {
+    // A pending revision read must not reopen a dismissed sheet as a preview.
+    previewRevision++;
+    historyId.value = '';
+}
 function releasePreview() {
+    previewRevision++;
+    previewId.value = '';
+    displayedRevision.value = undefined;
+    historyId.value = '';
+    fullscreen.value = false;
     if (previewImage.value) URL.revokeObjectURL(previewImage.value);
     previewImage.value = '';
     previewText.value = '';
     previewLocations.value = [];
+}
+/** Swap in a complete preview at once, then release the image it replaced. */
+function showPreview(next: {
+    title: string;
+    text: string;
+    image: string;
+    locations: Array<{ label: string; start: number; end: number }>;
+}) {
+    const previous = previewImage.value;
+    previewTitle.value = next.title;
+    previewText.value = next.text;
+    previewImage.value = next.image;
+    previewLocations.value = next.locations;
+    if (previous && previous !== next.image) URL.revokeObjectURL(previous);
 }
 // Drafts live with this kept-alive page and are discarded on workspace changes.
 function captureDraft() {
@@ -433,6 +468,7 @@ function openScope(): boolean {
     if (!signedOut) {
         try {
             scope = captureProjectOperation(controller.signal);
+            syncProjectLocation(scope.db.name);
             return true;
         } catch {
             connectionFailed.value = true;
@@ -465,6 +501,7 @@ async function retryConnection() {
     if (active && !disposed && !scope) connect();
 }
 function connect() {
+    readError.value = '';
     subscription?.unsubscribe();
     controller.abort();
     controller = new AbortController();
@@ -509,6 +546,8 @@ function connect() {
     subscribePage();
 }
 function subscribePage() {
+    if (readError.value) projectsLoaded.value = false;
+    readError.value = '';
     clearTimeout(intakeRefresh);
     subscription?.unsubscribe();
     const revision = ++readRevision;
@@ -518,7 +557,8 @@ function subscribePage() {
     const section = tab.value;
     const picker = sourceInput.value;
     const manage = manageChatsOpen.value;
-    subscription = liveQuery(async () => {
+    const currentRead = () => active && !disposed && captured === scope && revision === readRevision;
+    subscription = retryLiveQuery(async () => {
         const rows = projectId
             ? []
             : (await captured.db.projects.toArray()).filter((p) => !p.deleted);
@@ -593,15 +633,8 @@ function subscribePage() {
                 : [];
         captured.assertCurrent();
         return { list, current, threads, docs, all, files };
-    }).subscribe({
+    }, captured.db, currentRead, SHORT_RETRY_DELAYS_MS).subscribe({
         next(value) {
-            if (
-                disposed ||
-                !active ||
-                captured !== scope ||
-                revision !== readRevision
-            )
-                return;
             clearTimeout(intakeRefresh);
             allChats.value = value.all;
             projects.value = value.list;
@@ -634,9 +667,8 @@ function subscribePage() {
             }
         },
         error(cause) {
-            if (!active || captured !== scope || revision !== readRevision)
-                return;
-            error.value =
+            clearTimeout(intakeRefresh);
+            readError.value =
                 presentError(cause, { fallbackMessage: 'Could not load projects.' }).message;
         },
     });
@@ -706,6 +738,17 @@ function openProject(projectId: string) {
     returnTo.value = 'projects';
 }
 function goBack() {
+    if (previewId.value) {
+        const sourceId = previewId.value;
+        releasePreview();
+        void nextTick(() => {
+            const panel = resourceScroll.value;
+            if (!panel) return;
+            panel.scrollTop = previousScroll;
+            panel.querySelector<HTMLElement>(`[data-source="${CSS.escape(sourceId)}"]`)?.focus({ preventScroll: true });
+        });
+        return;
+    }
     if (id.value && tab.value !== 'Overview') {
         tab.value = 'Overview';
     } else if (id.value && returnTo.value === 'projects') {
@@ -715,24 +758,16 @@ function goBack() {
         void setActivePage('sidebar-home');
     }
 }
-let focusChosenSource = false;
+
 function chooseSource(kind: 'note' | 'document' | 'file', destination?: ExplorerFolderRow) {
     sourceDestination.value = destination;
     sourceInput.value = kind;
-    focusChosenSource = true;
+
     sourceMenuOpen.value = false;
 }
 function addFileInExplorer(folder: ExplorerFolderRow) {
     tab.value = 'Knowledge';
     chooseSource('file', folder);
-}
-// Closing the menu would return focus to "Add source"; move it into the chosen form.
-function focusSourceForm(event: Event) {
-    const field = focusChosenSource ? sourceForm.value?.querySelector<HTMLElement>('input, select, textarea') : null;
-    focusChosenSource = false;
-    if (!field) return;
-    event.preventDefault();
-    field.focus();
 }
 function currentRevision(source: ProjectRecord<ProjectSource>) {
     return (
@@ -749,10 +784,9 @@ function cancelBriefEdit() {
         JSON.stringify(settings.value) !== JSON.stringify(state.value.settings);
     if (!dirty.value) editRevision.value = revisionOf(state.value.settingsRow);
 }
-async function startMemory() {
+function startMemory(example = '') {
+    memory.value = example;
     creatingMemory.value = true;
-    await nextTick();
-    newMemoryInput.value?.focus();
 }
 async function editInlineBrief() {
     if (!state.value || busy.value) return;
@@ -780,7 +814,8 @@ async function createInExplorer(kind: 'chat' | 'document', folder: ExplorerFolde
         if (!entry) return;
         origin.assertCurrent();
         await placeCreatedItem(origin, projectId, { kind: 'document', item_id: entry.id }, folder);
-        const result = await getPaletteHostContext()?.openDocument(entry.id, 'active');
+        const host = await projectNavigationHost();
+        const result = await host?.openDocument(entry.id, 'active');
         if (result && !result.ok) throw new Error(result.error.message);
     });
 }
@@ -811,14 +846,22 @@ async function newChat(folder?: ExplorerFolderRow) {
     if (folder) await placeCreatedItem(captured, projectId, { kind: 'chat', item_id: thread.id }, folder);
     await openChat(thread.id);
 }
+async function projectNavigationHost() {
+    const origin = requireScope();
+    const host = await ensurePaletteHostContext();
+    origin.assertCurrent();
+    return host;
+}
 async function openChat(threadId: string) {
-    const result = await getPaletteHostContext()?.openChat(threadId, 'active');
+    const host = await projectNavigationHost();
+    const result = await host?.openChat(threadId, 'active');
     if (result && !result.ok) throw new Error(result.error.message);
 }
 async function openActivity(item: UnifiedSidebarItem) {
     requireScope().assertCurrent();
     if (item.type === 'thread') return openChat(item.id);
-    const result = await getPaletteHostContext()?.openDocument(
+    const host = await projectNavigationHost();
+    const result = await host?.openDocument(
         item.id,
         'active',
     );
@@ -848,10 +891,11 @@ async function addSelectedFile() {
     const captured = requireScope();
     const projectId = id.value;
     const selected = fileId.value;
+    const intake = captureIntakeScope();
     const destination = sourceDestination.value;
     const item = { kind: 'file', item_id: selected } as const;
     const alreadyInProject = destination && (await readExplorerProjectItems(captured.db, projectId)).has(explorerItemKey(item));
-    await addExistingProjectFile(captureIntakeScope(), projectId, selected);
+    await addExistingProjectFile(intake, projectId, selected);
     if (destination && !alreadyInProject) await placeCreatedItem(captured, projectId, item, destination);
     if (captured === scope && projectId === id.value && sourceInput.value === 'file' && fileId.value === selected) {
         sourceInput.value = '';
@@ -912,40 +956,128 @@ function captureIntakeScope() {
     // the sidebar view. Workspace and permission changes still fence writes.
     return captureProjectOperation();
 }
+const historySource = computed(() => state.value?.sources.find(s => s.row.id === historyId.value));
+const visibleSources = computed(() => {
+    const sources = state.value?.sources ?? [];
+    return previewId.value ? sources.filter(s => s.row.id === previewId.value) : sources;
+});
+const modes = [
+    { value: 'relevant', label: 'When relevant', hint: 'Use excerpts that match the question.' },
+    { value: 'always', label: 'Always include', hint: 'Include in every chat. The entire source must fit.' },
+    { value: 'off', label: 'Off', hint: 'Keep it saved and exclude it from chat context.' },
+] as const;
+const examples = ['Use British spelling.', 'Keep answers short.', 'Our frontend uses Vue 3.'];
+const memoryDraft = computed({
+    get: () => editingMemory.value?.text ?? memory.value,
+    set: (value: string) => {
+        if (editingMemory.value) editingMemory.value.text = value;
+        else memory.value = value;
+    },
+});
+function closeMemory() {
+    editingMemory.value = null;
+    creatingMemory.value = false;
+    memory.value = '';
+}
+async function copyMemory(text: string) {
+    await navigator.clipboard.writeText(text);
+    toast.add({ title: 'Memory copied' });
+}
+function pickUpload(source?: ProjectRecord<ProjectSource>) {
+    sourceMenuOpen.value = false;
+    replace.value = source;
+    if (upload.value) {
+        upload.value.multiple = !source;
+        upload.value.click();
+    }
+}
+function sourceActions(source: ProjectRecord<ProjectSource>) {
+    return [
+        { label: 'Revision history', icon: 'i-lucide-history', onSelect: () => { historyId.value = source.row.id; } },
+        ...(source.value.kind === 'file' ? [
+            { label: 'Replace', icon: sourceUploadIcon.value, onSelect: () => pickUpload(source) },
+        ] : []),
+        { label: 'Remove knowledge', icon: trashIcon.value, color: 'error' as const,
+            onSelect: () => run(() => deleteProjectRecord(requireScope(), id.value, source.row)) },
+    ];
+}
+watch(tab, () => {
+    releasePreview();
+    sourceMenuOpen.value = false;
+});
+watch(visibleSources, sources => {
+    if (previewId.value && !sources.length) releasePreview();
+    if (historyId.value && !historySource.value) historyId.value = '';
+});
+async function openSourceDocument(itemId: string) {
+    const host = await projectNavigationHost();
+    const result = await host?.openDocument(itemId, 'active');
+    if (result && !result.ok) throw new Error(result.error.message);
+}
 async function showRevision(
     source: ProjectRecord<ProjectSource>,
     revisionId: string,
 ) {
-    releasePreview();
-    previewTitle.value = source.value.title;
     const revision = source.value.revisions.find((r) => r.id === revisionId)!;
-    previewLocations.value = revision.locations;
-    if (source.value.kind === 'document') {
-        const result = await getPaletteHostContext()?.openDocument(
-            source.value.item_id,
-            'active',
-        );
-        if (result && !result.ok) throw new Error(result.error.message);
+    // Read the revision first and show it in one step. The previous preview
+    // stays until then, and the fallback message never flashes ahead of text
+    // that is about to load.
+    const request = ++previewRevision;
+    const captured = requireScope();
+    const isCurrent = () => request === previewRevision && captured === scope && tab.value === 'Knowledge';
+    let text = revision.error ??
+        'No extracted text. The original is available for download.';
+    let image = '';
+    const commit = () => {
+        historyId.value = '';
+        if (!previewId.value) previousScroll = resourceScroll.value?.scrollTop ?? 0;
+        previewId.value = source.row.id;
+        displayedRevision.value = revision;
+        void nextTick(() => {
+            if (!resourceScroll.value || !isCurrent()) return;
+            resourceScroll.value.scrollTop = 0;
+            resourceScroll.value.querySelector('h1')?.focus({ preventScroll: true });
+        });
+        showPreview({
+            title: source.value.title,
+            text,
+            image,
+            locations: revision.locations,
+        });
+    };
+    try {
+        if (source.value.kind === 'document') {
+            const doc = await captured.db.posts.get(source.value.item_id);
+            captured.assertCurrent();
+            text = doc && doc.postType === 'doc' && !doc.deleted
+                ? tiptapToPlainText(doc.content) || 'Empty document'
+                : 'Document unavailable.';
+        } else if (revision.text_hash) {
+            const blob = await getFileBlob(revision.text_hash, captured.db);
+            captured.assertCurrent();
+            if (blob) {
+                const extracted = await blob.text();
+                captured.assertCurrent();
+                text = extracted;
+            }
+        } else if (revision.original_hash) {
+            const blob = await getFileBlob(revision.original_hash, captured.db);
+            captured.assertCurrent();
+            if (blob?.type.startsWith('image/') && isCurrent()) {
+                image = URL.createObjectURL(blob);
+                text = '';
+            }
+        }
+    } catch (error) {
+        // As before, a failed read still shows the revision's message.
+        if (isCurrent()) commit();
+        throw error;
+    }
+    if (!isCurrent()) {
+        if (image) URL.revokeObjectURL(image);
         return;
     }
-    previewText.value =
-        revision.error ??
-        'No extracted text. The original is available for download.';
-    const captured = requireScope();
-    if (revision.text_hash) {
-        const blob = await getFileBlob(revision.text_hash, captured.db);
-        captured.assertCurrent();
-        if (blob) {
-            const text = await blob.text();
-            captured.assertCurrent();
-            if (captured === scope) previewText.value = text;
-        }
-    } else if (revision.original_hash) {
-        const blob = await getFileBlob(revision.original_hash, captured.db);
-        captured.assertCurrent();
-        if (blob?.type.startsWith('image/'))
-            previewImage.value = URL.createObjectURL(blob);
-    }
+    commit();
 }
 async function download(hash: string) {
     const captured = requireScope();
@@ -1040,7 +1172,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                 :icon="backIcon"
                 class="min-w-0 hover:bg-[var(--md-surface-hover)] theme-btn"
                 :aria-label="
-                    id && tab !== 'Overview'
+                    previewId ? 'Back to Knowledge' : id && tab !== 'Overview'
                         ? 'Overview'
                         : id && returnTo === 'projects'
                           ? 'All projects'
@@ -1049,7 +1181,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                 @click="goBack"
             >
                 <span class="truncate">{{
-                    id && tab !== 'Overview'
+                    previewId ? 'Knowledge' : id && tab !== 'Overview'
                         ? state?.project.name
                         : id && returnTo === 'projects'
                           ? 'Projects'
@@ -1105,7 +1237,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
             </div>
         </header>
         <p
-            v-if="error"
+            v-if="error && !sourceInput && !creatingMemory && !editingMemory && !historySource"
             role="alert"
             class="px-3 text-sm text-[var(--md-error)]"
         >
@@ -1116,6 +1248,10 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
             <UButton size="sm" variant="ghost" color="neutral" :loading="reconnecting" @click="retryConnection">
                 Try again
             </UButton>
+        </div>
+        <div v-else-if="readError" class="px-3 py-2 text-sm">
+            <p role="alert">{{ readError }}</p>
+            <UButton size="sm" variant="ghost" color="neutral" @click="subscribePage()">Try again</UButton>
         </div>
         <template v-else-if="!id">
             <h1 class="sr-only">Projects</h1>
@@ -1199,7 +1335,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                 </template>
             </Or3Scroll>
             <SidebarEmptyState
-                v-else-if="projectsLoaded"
+                v-else-if="projectsLoaded && !error"
                 class="flex-1 min-h-0"
                 :icon="projectIcon"
                 :title="
@@ -1225,26 +1361,28 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
         </template>
         <template v-else-if="state">
             <div v-if="tab === 'Overview'" class="flex min-h-0 min-w-0 flex-1 flex-col">
-                <header class="project-content shrink-0 space-y-3 px-3 pt-2 pb-3">
-                    <div class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3">
-                        <span class="project-avatar row-span-2" aria-hidden="true">
+                <header class="project-overview-header project-content shrink-0 space-y-3 px-4 pt-3 pb-4">
+                    <div class="grid grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(20px,auto)] items-center gap-x-3 gap-y-1">
+                        <span class="project-avatar row-span-2 self-start mt-1" aria-hidden="true">
                             <UIcon :name="projectIcon" class="size-5" />
                         </span>
                         <h1
                             ref="projectHeading"
-                            class="line-clamp-2 text-lg font-semibold leading-snug"
+                            class="line-clamp-2 self-start text-lg font-semibold leading-snug"
                             :title="state.project.name"
                         >
                             {{ state.project.name }}
                         </h1>
-                        <SidebarProjectCreateMenu
-                            :key="id"
-                            :project-name="state.project.name"
-                            :documents-enabled="documentsEnabled"
-                            :disabled="busy || !scope?.writable"
-                            @create="createAtProjectRoot"
-                        />
-                        <div v-if="!briefEditing" class="col-span-2 col-start-2 row-start-2 flex items-center gap-1">
+                        <div class="project-new row-span-2 self-start flex h-12 items-center">
+                            <SidebarProjectCreateMenu
+                                :key="id"
+                                :project-name="state.project.name"
+                                :documents-enabled="documentsEnabled"
+                                :disabled="busy || !scope?.writable"
+                                @create="createAtProjectRoot"
+                            />
+                        </div>
+                        <div v-if="!briefEditing" class="project-summary col-start-2 row-start-2 flex items-center">
                             <p
                                 class="project-muted min-w-0 text-xs leading-relaxed whitespace-pre-wrap line-clamp-2"
                                 aria-label="Project brief"
@@ -1276,7 +1414,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                             ref="inlineBriefEditor"
                             v-model="settings.brief"
                             class="project-input !mt-0"
-                            rows="3"
+                            rows="2"
                             maxlength="8000"
                             placeholder="Describe the current state and next steps…"
                             :disabled="busy"
@@ -1306,7 +1444,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                 <SidebarProjectExplorer
                     v-if="explorerEnabled"
                     :key="id"
-                    class="mx-3 border-t border-[var(--md-outline-variant)] pt-3"
+                    class="project-switcher mx-4 border-t pt-2"
                     :root-target="projectHeading"
                     :project-id="id"
                     :project-name="state.project.name"
@@ -1365,671 +1503,199 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
             </div>
             <div v-else class="flex-1 min-h-0 flex flex-col">
                 <div
+                    ref="resourceScroll"
                     class="project-content flex-1 min-h-0 min-w-0 overflow-y-auto sidebar-scroll px-3 pt-2 pb-5 space-y-4 text-sm"
                     :class="{
                         'project-settings-content': tab === 'Settings',
                         'project-resource-content': tab === 'Knowledge' || tab === 'Memory',
                     }"
                 >
-                    <div
-                        v-if="tab !== 'Overview'"
-                        class="project-section-heading"
-                    >
-                        <h1 class="text-lg font-semibold">{{ tab }}</h1>
-                        <p class="project-muted text-xs leading-relaxed">
-                            {{ sectionDescriptions[tab] }}
-                        </p>
-                    </div>
-                    <div
-                        v-if="tab === 'Knowledge'"
-                        class="project-knowledge-view space-y-4"
-                    >
-                        <input
-                            ref="upload"
-                            type="file"
-                            hidden tabindex="-1" aria-hidden="true"
-                            :multiple="!replace"
-                            :disabled="busy"
-                            accept=".pdf,.docx,.txt,.md,.csv,image/png,image/jpeg,image/webp,image/gif"
-                            aria-label="Upload project knowledge"
-                            @change="uploadFiles"
-                        />
-                        <UPopover
-                            v-bind="sourcePopoverTheme.props"
-                            v-model:open="sourceMenuOpen"
-                            :content="{
-                                align: 'start',
-                                side: 'bottom',
-                                sideOffset: 6,
-                                onCloseAutoFocus: focusSourceForm,
-                            }"
-                        >
-                            <UButton
-                                :icon="plusIcon"
-                                label="Add source"
-                                class="project-start theme-btn"
-                                color="neutral"
-                                :disabled="busy"
-                                v-bind="resourceSaveTheme.props"
-                                v-theme="resourceSaveTheme.target"
-                            />
-                            <template #content>
-                                <div class="or3-action-menu p-1 w-56">
-                                    <UButton
-                                        :icon="sourceUploadIcon"
-                                        label="Upload files"
-                                        :disabled="busy"
-                                        color="neutral"
-                                        variant="ghost"
-                                        class="w-full justify-start"
-                                        v-bind="sourceMenuItemTheme.props"
-                                        v-theme="sourceMenuItemTheme.target"
-                                        @click="
-                                            sourceMenuOpen = false;
-                                            replace = undefined;
-                                            upload?.click();
-                                        "
-                                    />
-                                    <UButton
-                                        :icon="knowledgeIcon"
-                                        label="Write a note"
-                                        color="neutral"
-                                        variant="ghost"
-                                        class="w-full justify-start"
-                                        v-bind="sourceMenuItemTheme.props"
-                                        v-theme="sourceMenuItemTheme.target"
-                                        @click="chooseSource('note')"
-                                    />
-                                    <UButton
-                                        :icon="sourceDocumentIcon"
-                                        label="OR3 document"
-                                        color="neutral"
-                                        variant="ghost"
-                                        class="w-full justify-start"
-                                        v-bind="sourceMenuItemTheme.props"
-                                        v-theme="sourceMenuItemTheme.target"
-                                        @click="chooseSource('document')"
-                                    />
-                                    <UButton
-                                        :icon="sourceAttachmentIcon"
-                                        label="Saved file"
-                                        color="neutral"
-                                        variant="ghost"
-                                        class="w-full justify-start"
-                                        v-bind="sourceMenuItemTheme.props"
-                                        v-theme="sourceMenuItemTheme.target"
-                                        @click="chooseSource('file')"
-                                    />
-                                </div>
-                            </template>
-                        </UPopover>
-                        <form
-                            v-if="sourceInput === 'note'"
-                            ref="sourceForm"
-                            class="project-editor space-y-3"
-                            @submit.prevent="run(addNote)"
-                        >
-                            <h2 class="font-semibold text-xs">Write a note</h2>
-                            <input
-                                v-bind="resourceInputTheme.props"
-                                v-theme="resourceInputTheme.target"
-                                v-model="noteTitle"
-                                aria-label="Note title"
-                                placeholder="Note title"
-                                class="project-input"
-                                autofocus
-                                maxlength="500"
-                                required
-                            /><textarea
-                                v-bind="resourceTextareaTheme.props"
-                                v-theme="resourceTextareaTheme.target"
-                                v-model="noteText"
-                                aria-label="Note text"
-                                placeholder="Write your note…"
-                                class="project-input"
-                                rows="3"
-                                maxlength="16000"
-                                required
-                            />
-                            <div class="flex justify-end gap-2">
-                                <UButton
-                                    label="Cancel"
-                                    color="neutral"
-                                    variant="ghost"
-                                    v-bind="resourceActionTheme.props"
-                                    v-theme="resourceActionTheme.target"
-                                    @click="sourceInput = ''"
-                                /><UButton
-                                    type="submit"
-                                    label="Add note"
-                                    :disabled="busy"
-                                    v-bind="resourceSaveTheme.props"
-                                    v-theme="resourceSaveTheme.target"
-                                />
-                            </div>
-                        </form>
-                        <form
-                            v-if="existingSource"
-                            :key="sourceInput"
-                            ref="sourceForm"
-                            class="project-editor space-y-3"
-                            @submit.prevent="existingSource && run(existingSource.submit)"
-                        >
-                            <h2 class="font-semibold text-xs">
-                                {{ existingSource.title }}
-                            </h2>
-                            <select
-                                v-bind="resourceSelectTheme.props"
-                                v-theme="resourceSelectTheme.target"
-                                v-model="existingSourceId"
-                                :aria-label="existingSource.label"
-                                class="project-input"
-                                required
-                            >
-                                <option value="">{{ existingSource.placeholder }}</option>
-                                <option
-                                    v-for="item in existingSource.choices"
-                                    :key="item.id"
-                                    :value="item.id"
-                                >
-                                    {{ item.title }}
-                                </option>
-                            </select>
-                            <div class="flex justify-end gap-2">
-                                <UButton
-                                    label="Cancel"
-                                    color="neutral"
-                                    variant="ghost"
-                                    v-bind="resourceActionTheme.props"
-                                    v-theme="resourceActionTheme.target"
-                                    @click="sourceInput = ''"
-                                /><UButton
-                                    type="submit"
-                                    :label="existingSource.action"
-                                    :disabled="busy"
-                                    v-bind="resourceSaveTheme.props"
-                                    v-theme="resourceSaveTheme.target"
-                                />
-                            </div>
-                        </form>
+                    <div v-if="!previewId" class="project-section-heading">
                         <div class="flex items-center justify-between gap-2">
-                            <h2 class="project-section-label">Sources</h2>
-                            <span class="project-muted text-xs">{{
-                                state.sources.length
-                            }}</span>
-                        </div>
-                        <div v-if="!state.sources.length" class="project-empty">
-                            <UIcon
-                                :name="knowledgeIcon"
-                                class="size-6 project-muted"
-                            />
-                            <p class="font-medium text-sm mt-2">
-                                No sources yet
-                            </p>
-                            <p
-                                class="project-muted text-xs mt-1 leading-relaxed"
-                            >
-                                Add files, documents, or notes to use in project
-                                chats.
-                            </p>
-                        </div>
-                        <article
-                            v-for="source in state.sources"
-                            :key="source.row.id"
-                            class="project-source space-y-3"
-                        >
-                            <div class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 min-w-0">
-                                <span class="project-source-icon shrink-0"
-                                    ><UIcon
-                                        :name="
-                                            source.value.kind === 'document'
-                                                ? knowledgeIcon
-                                                : sourceFileIcon
-                                        "
-                                        class="size-4"
-                                /></span>
-                                <div class="min-w-0 flex-1">
-                                    <h2 class="project-source-title font-medium text-sm break-words">
-                                        {{ source.value.title }}
-                                    </h2>
-                                    <p
-                                        class="project-muted text-xs mt-1 capitalize"
-                                    >
-                                        {{
-                                            currentRevision(source)?.status ===
-                                            'partial'
-                                                ? 'Partially readable'
-                                                : currentRevision(source)
-                                                      ?.status
-                                        }}
-                                    </p>
-                                </div>
-                                <UButton
-                                    v-if="source.value.current_revision_id"
-                                    label="Preview" class="col-start-2 justify-self-start"
-                                    color="neutral"
-                                    variant="ghost"
-                                    size="xs"
-                                    v-bind="resourceActionTheme.props"
-                                    v-theme="resourceActionTheme.target"
-                                    @click="
-                                        run(() =>
-                                            showRevision(
-                                                source,
-                                                source.value
-                                                    .current_revision_id!,
-                                            ),
-                                        )
-                                    "
-                                />
+                            <div class="flex items-center gap-2">
+                                <h1 class="text-lg font-semibold">{{ tab }}</h1>
+                                <span v-if="tab !== 'Settings'" class="resource-count project-muted text-xs tabular-nums">
+                                    {{ tab === 'Memory' ? state.memories.length : state.sources.length }}
+                                </span>
                             </div>
-                            <p
-                                v-if="
-                                    source.value.revisions.at(-1)?.status ===
-                                    'failed'
-                                "
-                                class="text-xs text-[var(--md-error)] leading-relaxed"
-                                role="status"
-                            >
-                                {{
-                                    source.value.revisions.at(-1)?.id !==
-                                        source.value.current_revision_id &&
-                                    ['ready', 'partial'].includes(
-                                        currentRevision(source)!.status,
-                                    )
-                                        ? 'Last update failed. The current version is still available.'
-                                        : 'Processing failed.'
-                                }}
+                            <UButton v-if="tab !== 'Settings'" :icon="plusIcon" label="Add"
+                                :aria-label="tab === 'Memory' ? 'Add memory' : 'Add source'"
+                                variant="ghost" size="sm" class="resource-add" :disabled="busy"
+                                v-bind="resourceActionTheme.props" v-theme="resourceActionTheme.target"
+                                @click="tab === 'Memory' ? startMemory() : sourceMenuOpen = true" />
+                        </div>
+                        <p :class="tab === 'Settings' ? 'text-xs' : 'text-sm'" class="project-muted leading-relaxed">{{ sectionDescriptions[tab] }}</p>
+                    </div>
+                    <div v-if="tab === 'Knowledge'" class="project-knowledge-view">
+                        <input ref="upload" type="file" hidden tabindex="-1" aria-hidden="true" :multiple="!replace" :disabled="busy"
+                            accept=".pdf,.docx,.txt,.md,.csv,image/png,image/jpeg,image/webp,image/gif"
+                            aria-label="Upload project knowledge" @change="uploadFiles" />
+                        <ProjectResourceSheet v-if="sourceMenuOpen" title="Add source" @close="sourceMenuOpen = false">
+                            <UButton v-for="option in [
+                                { label: 'Upload files', hint: 'Images, PDFs, text and more', icon: sourceUploadIcon, action: () => pickUpload() },
+                                { label: 'Saved file', hint: 'Choose from workspace Files', icon: sourceAttachmentIcon, action: () => chooseSource('file') },
+                                { label: 'OR3 document', hint: 'Link a document from this workspace', icon: sourceDocumentIcon, action: () => chooseSource('document') },
+                                { label: 'Write a note', hint: 'Add text directly to this project', icon: knowledgeIcon, action: () => chooseSource('note') },
+                            ]" :key="option.label" :label="option.label" :aria-label="option.label"
+                                v-bind="sourceMenuItemTheme.props" v-theme="sourceMenuItemTheme.target"
+                                color="neutral" variant="ghost" class="resource-choice" @click="option.action">
+                                <span class="resource-icon"><UIcon :name="option.icon" /></span>
+                                <span class="min-w-0">{{ option.label }}<span class="block text-xs font-normal project-muted mt-1">{{ option.hint }}</span></span>
+                                <UIcon :name="chevronIcon" class="ms-auto size-4 project-muted" />
+                            </UButton>
+                        </ProjectResourceSheet>
+                        <ProjectResourceSheet v-if="sourceInput" :title="existingSource?.title ?? 'Write a note'"
+                            editing :busy="busy" @close="sourceInput = ''">
+                            <template #action>
+                                <UButton type="submit" form="project-source-form" :label="existingSource ? 'Add' : 'Add note'"
+                                    :aria-label="existingSource?.action ?? 'Add note'"
+                                    :disabled="busy || (existingSource ? !existingSourceId : !noteTitle.trim() || !noteText.trim())"
+                                    v-bind="resourceSaveTheme.props" v-theme="resourceSaveTheme.target" />
+                            </template>
+                            <form id="project-source-form" @submit.prevent="run(existingSource?.submit ?? addNote)">
+                                <p v-if="sourceInput === 'file' && sourceDestination" class="project-muted text-sm mb-2 wrap-anywhere">
+                                    Add to {{ sourceDestination.payload.name }}
+                                </p>
+                                <select v-if="existingSource" v-model="existingSourceId" :aria-label="existingSource.label"
+                                    v-bind="resourceSelectTheme.props" v-theme="resourceSelectTheme.target"
+                                    class="resource-field w-full" required>
+                                    <option value="">{{ existingSource.placeholder }}</option>
+                                    <option v-for="item in existingSource.choices" :key="item.id" :value="item.id">{{ item.title }}</option>
+                                </select>
+                                <template v-else>
+                                    <input v-model="noteTitle" data-initial-focus aria-label="Note title" placeholder="Note title"
+                                        v-bind="resourceInputTheme.props" v-theme="resourceInputTheme.target"
+                                        class="resource-field font-semibold" maxlength="500" required />
+                                    <textarea v-model="noteText" aria-label="Note text" placeholder="Write your note…"
+                                        v-bind="resourceTextareaTheme.props" v-theme="resourceTextareaTheme.target"
+                                        class="resource-field" rows="4" maxlength="16000" required />
+                                </template>
+                                <p v-if="error" role="alert" class="text-sm text-[var(--md-error)]">{{ error }}</p>
+                            </form>
+                        </ProjectResourceSheet>
+                        <div v-if="!state.sources.length" class="resource-empty">
+                            <span class="resource-icon"><UIcon :name="knowledgeIcon" /></span>
+                            <h2 class="font-medium">No sources yet</h2>
+                            <p class="project-muted">Use Add to upload a file, link a document or write a note.</p>
+                        </div>
+                        <article v-for="source in visibleSources" :key="source.row.id" class="resource-source">
+                            <div class="resource-row">
+                                <div class="min-w-0 flex-1">
+                                    <button v-if="!previewId" class="source-open" type="button" :data-source="source.row.id"
+                                        :aria-label="'Preview ' + source.value.title" :disabled="busy || !currentRevision(source)"
+                                        @click="run(() => showRevision(source, currentRevision(source)!.id))">
+                                        <span class="resource-icon"><UIcon :name="source.value.kind === 'document' ? knowledgeIcon : sourceFileIcon" /></span>
+                                        <span class="truncate font-medium">{{ source.value.title }}</span>
+                                    </button>
+                                    <h1 v-else tabindex="-1" class="font-semibold text-lg wrap-anywhere">{{ source.value.title }}</h1>
+                                    <div class="source-meta flex flex-wrap items-center text-xs project-muted" :class="{ 'ps-11': !previewId }">
+                                        <span v-if="previewId && displayedRevision?.id !== source.value.current_revision_id" class="me-1">Current source ·</span>
+                                        <span class="capitalize">{{ currentRevision(source)?.status === 'partial' ? 'Partially readable' : currentRevision(source)?.status }}</span>
+                                        <span aria-hidden="true" class="source-divider mx-1">·</span>
+                                        <UPopover v-bind="sourcePopoverTheme.props" :content="{ align: 'start' }">
+                                            <button type="button" :disabled="busy" class="context-choice flex items-center gap-1"
+                                                :aria-label="'Context for ' + source.value.title">
+                                                {{ modes.find(mode => mode.value === source.value.mode)?.label }}
+                                                <UIcon :name="chevronIcon" class="size-3 rotate-90" />
+                                            </button>
+                                            <template #content="{ close }">
+                                                <div class="or3-action-menu p-1 w-72 max-w-[calc(100vw-2rem)]">
+                                                    <button v-for="mode in modes" :key="mode.value" type="button"
+                                                        :aria-pressed="mode.value === source.value.mode" class="resource-choice"
+                                                        @click="close(); mode.value !== source.value.mode && run(() => saveProjectSource(requireScope(), id, { ...source.value, mode: mode.value }, source.row.id, source.row))">
+                                                        <span>{{ mode.label }}<small class="block text-xs font-normal project-muted mt-1">{{ mode.hint }}</small></span>
+                                                        <UIcon v-if="mode.value === source.value.mode" name="i-lucide-check" class="ms-auto size-4 shrink-0" />
+                                                    </button>
+                                                </div>
+                                            </template>
+                                        </UPopover>
+                                    </div>
+                                </div>
+                                <UDropdownMenu :items="sourceActions(source)" :content="{ align: 'end' }">
+                                    <UButton :icon="moreIcon" :aria-label="'Actions for ' + source.value.title" square color="neutral"
+                                        class="resource-more" variant="ghost" size="xs" :disabled="busy" />
+                                </UDropdownMenu>
+                            </div>
+                            <p v-if="source.value.revisions.at(-1)?.status === 'failed'" role="status" class="text-xs pb-2 text-[var(--md-error)]">
+                                {{ source.value.revisions.at(-1)?.id !== source.value.current_revision_id && ['ready', 'partial'].includes(currentRevision(source)!.status)
+                                    ? 'Last update failed. The current version is still available.' : 'Processing failed.' }}
                                 {{ source.value.revisions.at(-1)?.error }}
                             </p>
-                            <label
-                                class="flex items-center gap-2 text-xs project-muted"
-                                >Context<select
-                                    v-bind="resourceSelectTheme.props"
-                                    v-theme="resourceSelectTheme.target"
-                                    :disabled="busy"
-                                    :value="source.value.mode"
-                                    class="project-input flex-1!"
-                                    @change="
-                                        run(() =>
-                                            saveProjectSource(
-                                                requireScope(),
-                                                id,
-                                                {
-                                                    ...source.value,
-                                                    mode: (
-                                                        $event.target as HTMLSelectElement
-                                                    ).value as any,
-                                                },
-                                                source.row.id,
-                                                source.row,
-                                            ),
-                                        )
-                                    "
-                                >
-                                    <option value="relevant">
-                                        Use when relevant
-                                    </option>
-                                    <option value="always">
-                                        Always include
-                                    </option>
-                                    <option value="off">Do not use</option>
-                                </select></label
-                            >
-                            <details class="or3-details project-source-details">
-                                <summary
-                                    class="project-muted text-xs cursor-pointer"
-                                >
-                                    History and actions ·
-                                    {{ source.value.revisions.length }}
-                                    {{
-                                        source.value.revisions.length === 1
-                                            ? 'revision'
-                                            : 'revisions'
-                                    }}
-                                </summary>
-                                <div class="space-y-3 pt-3">
-                                    <div
-                                        v-for="revision in [
-                                            ...source.value.revisions,
-                                        ].reverse()"
-                                        :key="revision.id"
-                                        class="project-source-revision flex flex-wrap gap-2 items-center text-sm"
-                                    >
-                                        <span
-                                            >{{
-                                                revision.id ===
-                                                source.value.current_revision_id
-                                                    ? 'Current · '
-                                                    : 'Revision · '
-                                            }}{{
-                                                revision.status === 'partial'
-                                                    ? 'Partially readable'
-                                                    : revision.status
-                                            }}
-                                            ·
-                                            {{
-                                                new Date(
-                                                    revision.created_at * 1000,
-                                                ).toLocaleDateString()
-                                            }}</span
-                                        ><UButton
-                                            color="neutral"
-                                            variant="ghost"
-                                            label="Preview revision"
-                                            v-bind="resourceActionTheme.props"
-                                            v-theme="resourceActionTheme.target"
-                                            @click="
-                                                run(() =>
-                                                    showRevision(
-                                                        source,
-                                                        revision.id,
-                                                    ),
-                                                )
-                                            "
-                                        /><UButton
-                                            v-if="revision.original_hash"
-                                            color="neutral"
-                                            variant="ghost"
-                                            label="Download original"
-                                            v-bind="resourceActionTheme.props"
-                                            v-theme="resourceActionTheme.target"
-                                            @click="
-                                                run(() =>
-                                                    download(
-                                                        revision.original_hash!,
-                                                    ),
-                                                )
-                                            "
-                                        /><UButton
-                                            v-if="
-                                                [
-                                                    'failed',
-                                                    'processing',
-                                                ].includes(revision.status)
-                                            "
-                                            label="Retry"
-                                            :disabled="busy"
-                                            color="neutral"
-                                            variant="ghost"
-                                            v-bind="resourceActionTheme.props"
-                                            v-theme="resourceActionTheme.target"
-                                            @click="
-                                                run(() =>
-                                                    processProjectSource(
-                                                        captureIntakeScope(),
-                                                        id,
-                                                        source,
-                                                        revision.id,
-                                                    ),
-                                                )
-                                            "
-                                        />
-                                        <p
-                                            v-if="revision.error"
-                                            class="project-revision-error w-full text-red-500"
-                                        >
-                                            {{ revision.error }}
-                                        </p>
-                                    </div>
-                                    <UButton
-                                        v-if="source.value.kind === 'file'"
-                                        label="Replace"
-                                        :disabled="busy"
-                                        color="neutral"
-                                        variant="outline"
-                                        v-bind="resourceActionTheme.props"
-                                        v-theme="resourceActionTheme.target"
-                                        @click="
-                                            replace = source;
-                                            upload?.click();
-                                        "
-                                    /><UButton
-                                        label="Remove knowledge"
-                                        color="neutral"
-                                        variant="ghost"
-                                        v-bind="resourceActionTheme.props"
-                                        v-theme="resourceActionTheme.target"
-                                        @click="
-                                            run(() =>
-                                                deleteProjectRecord(
-                                                    requireScope(),
-                                                    id,
-                                                    source.row,
-                                                ),
-                                            )
-                                        "
-                                    />
-                                </div>
-                            </details>
+                            <div v-if="previewId" class="project-source-preview">
+                                <p v-if="displayedRevision && displayedRevision.id !== source.value.current_revision_id" class="text-sm font-medium mb-3">
+                                    {{ source.value.current_revision_id ? 'Previous revision' : 'Revision' }} · {{ new Date(displayedRevision.created_at * 1000).toLocaleString() }}
+                                </p>
+                                <button v-if="previewImage" type="button" class="relative w-full" aria-label="View fullscreen" @click="fullscreen = true">
+                                    <img :src="previewImage" :alt="previewTitle" class="w-full rounded-[var(--md-border-radius)]" />
+                                    <span class="absolute bottom-2 end-2 rounded-full bg-[var(--md-surface)] p-2 flex"><UIcon name="i-lucide-maximize-2" /></span>
+                                </button>
+                                <ProjectResourceSheet v-if="fullscreen" :title="previewTitle" fullscreen @close="fullscreen = false">
+                                    <img :src="previewImage" :alt="previewTitle" class="w-full h-[80dvh] object-contain" />
+                                </ProjectResourceSheet>
+                                <p v-if="previewLocations.length" class="text-xs project-muted mb-3">{{ previewLocations.map(location => location.label).join(', ') }}</p>
+                                <pre v-if="previewText" class="whitespace-pre-wrap wrap-anywhere font-sans leading-relaxed">{{ previewText }}</pre>
+                                <UButton v-if="source.value.kind === 'document'" label="Open document" variant="soft"
+                                    class="mt-4" @click="run(() => openSourceDocument(source.value.item_id))" />
+                            </div>
                         </article>
-                        <div
-                            v-if="previewText || previewImage"
-                            class="project-source-preview rounded border border-current/15 p-4"
-                        >
-                            <h2>{{ previewTitle }}</h2>
-                            <img
-                                v-if="previewImage"
-                                :src="previewImage"
-                                :alt="previewTitle"
-                                class="max-h-80"
-                            />
-                            <p
-                                v-if="previewLocations.length"
-                                class="text-sm opacity-70"
-                            >
-                                {{
-                                    previewLocations
-                                        .map((location) => location.label)
-                                        .join(', ')
-                                }}
-                            </p>
-                            <pre
-                                class="whitespace-pre-wrap max-h-96 overflow-auto"
-                                >{{ previewText }}</pre
-                            >
-                        </div>
-                    </div>
-                    <div
-                        v-if="tab === 'Memory'"
-                        class="project-memory-view space-y-5"
-                    >
-                        <section
-                            class="project-saved-memories"
-                            aria-label="Saved memories"
-                        >
-                            <div
-                                class="flex items-center justify-between gap-2"
-                            >
-                                <h2 class="project-section-label">
-                                    Saved memories
-                                    <span class="ml-1">{{
-                                        state.memories.length
-                                    }}</span>
-                                </h2>
-                                <UButton
-                                    :icon="plusIcon"
-                                    label="Add"
-                                    aria-label="Add memory"
-                                    size="xs"
-                                    variant="ghost"
-                                    color="neutral"
-                                    :disabled="busy"
-                                    v-bind="resourceActionTheme.props"
-                                    v-theme="resourceActionTheme.target"
-                                    @click="startMemory"
-                                />
-                            </div>
-                            <form
-                                v-if="creatingMemory"
-                                class="project-editor space-y-3"
-                                @submit.prevent="run(addMemory)"
-                            >
-                                <h3 class="font-semibold text-xs">
-                                    New memory
-                                </h3>
-                                <textarea
-                                    v-bind="resourceTextareaTheme.props"
-                                    v-theme="resourceTextareaTheme.target"
-                                    ref="newMemoryInput"
-                                    v-model="memory"
-                                    class="project-input"
-                                    rows="4"
-                                    maxlength="4000"
-                                    aria-label="New project memory"
-                                    placeholder="What should OR3 remember?"
-                                    required
-                                />
-                                <div class="flex justify-end gap-2">
-                                    <UButton
-                                        label="Cancel"
-                                        color="neutral"
-                                        variant="ghost"
-                                        v-bind="resourceActionTheme.props"
-                                        v-theme="resourceActionTheme.target"
-                                        @click="
-                                            creatingMemory = false;
-                                            memory = '';
-                                        "
-                                    />
-                                    <UButton
-                                        type="submit"
-                                        label="Save memory"
-                                        :disabled="busy || !memory.trim()"
-                                        v-bind="resourceSaveTheme.props"
-                                        v-theme="resourceSaveTheme.target"
-                                    />
+                        <ProjectResourceSheet v-if="historySource" title="Revision history" @close="closeHistory">
+                            <p class="project-muted text-sm truncate">{{ historySource.value.title }}</p>
+                            <div v-for="revision in [...historySource.value.revisions].reverse()" :key="revision.id" class="py-3 text-sm">
+                                <p>{{ revision.id === historySource.value.current_revision_id ? 'Current' : 'Revision' }} · {{ revision.status === 'partial' ? 'Partially readable' : revision.status }} · {{ new Date(revision.created_at * 1000).toLocaleDateString() }}</p>
+                                <p v-if="revision.error" class="text-xs text-[var(--md-error)]">{{ revision.error }}</p>
+                                <div class="flex flex-wrap gap-1 mt-1">
+                                    <UButton label="Preview revision" color="neutral" variant="ghost" @click="run(() => showRevision(historySource!, revision.id))" />
+                                    <UButton v-if="revision.original_hash" label="Download original" color="neutral" variant="ghost" @click="run(() => download(revision.original_hash!))" />
+                                    <UButton v-if="['failed', 'processing'].includes(revision.status)" label="Retry" :disabled="busy" variant="soft"
+                                        @click="run(() => processProjectSource(captureIntakeScope(), id, historySource!, revision.id))" />
                                 </div>
-                            </form>
-                            <div
-                                v-if="!state.memories.length && !creatingMemory"
-                                class="project-empty"
-                            >
-                                <UIcon
-                                    :name="projectMemoryIcon"
-                                    class="size-6 project-muted"
-                                />
-                                <p class="font-medium text-sm mt-2">
-                                    No saved memories yet
-                                </p>
-                                <p
-                                    class="project-muted text-xs mt-1 leading-relaxed"
-                                >
-                                    Save what you want OR3 to remember.
-                                </p>
                             </div>
-                            <article
-                                v-for="record in state.memories"
-                                :key="record.row.id"
-                                class="project-saved-memory"
-                                :class="{
-                                    'is-editing':
-                                        editingMemory?.record.row.id ===
-                                        record.row.id,
-                                }"
-                            >
-                                <UDropdownMenu
-                                    v-bind="memoryMenuTheme.props"
-                                    v-if="
-                                        editingMemory?.record.row.id !==
-                                        record.row.id
-                                    "
-                                    :content="{ align: 'end', sideOffset: 4 }"
-                                    :items="[
-                                        ...(record.value.source_thread_id
-                                            ? [
-                                                {
-                                                    label: 'View original chat',
-                                                    icon: chatIcon,
-                                                    disabled: busy,
-                                                    onSelect: () =>
-                                                        run(() =>
-                                                            openChat(record.value.source_thread_id!),
-                                                        ),
-                                                },
-                                            ]
-                                            : []),
-                                        {
-                                            label: 'Edit memory',
-                                            icon: editIcon,
-                                            onSelect: () => {
-                                                editingMemory = {
-                                                    record,
-                                                    text: record.value.text,
-                                                };
-                                            },
-                                        },
-                                        {
-                                            label: 'Delete memory',
-                                            icon: trashIcon,
-                                            color: 'error',
-                                            disabled: busy,
-                                            onSelect: () =>
-                                                run(() =>
-                                                    deleteProjectRecord(
-                                                        requireScope(),
-                                                        id,
-                                                        record.row,
-                                                    ),
-                                                ),
-                                        },
-                                    ]"
-                                >
-                                    <UButton
-                                        :icon="moreIcon"
-                                        aria-label="Memory actions"
-                                        title="Memory actions"
-                                        class="project-memory-actions"
-                                        square
-                                        size="xs"
-                                        color="neutral"
-                                        variant="ghost"
-                                        v-bind="memoryActionsTheme.props"
-                                        v-theme="memoryActionsTheme.target"
-                                    />
-                                </UDropdownMenu>
-                                <form
-                                    v-if="
-                                        editingMemory?.record.row.id ===
-                                        record.row.id
-                                    "
-                                    class="space-y-3"
-                                    @submit.prevent="run(saveMemoryEdit)"
-                                >
-                                    <textarea
-                                        v-bind="resourceTextareaTheme.props"
-                                        v-theme="resourceTextareaTheme.target"
-                                        v-model="editingMemory.text"
-                                        aria-label="Edit saved memory"
-                                        class="project-input"
-                                        rows="4"
-                                        maxlength="4000"
-                                        required
-                                    />
-                                    <div class="flex justify-end gap-2">
-                                        <UButton
-                                            label="Cancel"
-                                            color="neutral"
-                                            variant="ghost"
-                                            v-bind="resourceActionTheme.props"
-                                            v-theme="resourceActionTheme.target"
-                                            @click="editingMemory = null"
-                                        />
-                                        <UButton
-                                            type="submit"
-                                            label="Save changes"
-                                            :disabled="busy"
-                                            v-bind="resourceSaveTheme.props"
-                                            v-theme="resourceSaveTheme.target"
-                                        />
-                                    </div>
-                                </form>
-                                <p v-else class="project-memory-text">
-                                    {{ record.value.text }}
-                                </p>
-                            </article>
-                        </section>
+                            <p v-if="error" role="alert" class="text-sm text-[var(--md-error)]">{{ error }}</p>
+                        </ProjectResourceSheet>
                     </div>
+                    <section v-if="tab === 'Memory'" aria-label="Saved memories">
+                        <div v-if="!state.memories.length" class="resource-empty">
+                            <span class="resource-icon"><UIcon :name="projectMemoryIcon" /></span>
+                            <h2 class="font-semibold text-base">What should OR3 remember?</h2>
+                            <p class="project-muted">Try an example and edit it before saving.</p>
+                            <div class="grid gap-2 mt-3 w-full">
+                                <button v-for="example in examples" :key="example" type="button" class="memory-example" @click="startMemory(example)">
+                                    <UIcon :name="plusIcon" class="size-4 project-muted" />{{ example }}
+                                </button>
+                            </div>
+                        </div>
+                        <article v-for="record in state.memories" :key="record.row.id" class="resource-row memory-row">
+                            <button type="button" class="resource-icon" aria-label="Edit memory" @click="editingMemory = { record, text: record.value.text }">
+                                <UIcon :name="projectMemoryIcon" />
+                            </button>
+                            <ProjectMemoryText :text="record.value.text" @edit="editingMemory = { record, text: record.value.text }" />
+                            <UDropdownMenu v-bind="memoryMenuTheme.props" :content="{ align: 'end' }" :items="[
+                                ...(record.value.source_thread_id ? [{ label: 'View original chat', icon: chatIcon, disabled: busy,
+                                    onSelect: () => run(() => openChat(record.value.source_thread_id!)) }] : []),
+                                { label: 'Edit memory', icon: editIcon, onSelect: () => { editingMemory = { record, text: record.value.text }; } },
+                                { label: 'Copy memory', icon: 'i-lucide-copy', onSelect: () => run(() => copyMemory(record.value.text)) },
+                                { label: 'Delete memory', icon: trashIcon, color: 'error', disabled: busy,
+                                    onSelect: () => run(() => deleteProjectRecord(requireScope(), id, record.row)) },
+                            ]">
+                                <UButton :icon="moreIcon" aria-label="Memory actions" class="resource-more" square size="xs" color="neutral"
+                                    variant="ghost" v-bind="memoryActionsTheme.props" v-theme="memoryActionsTheme.target" />
+                            </UDropdownMenu>
+                        </article>
+                        <ProjectResourceSheet v-if="creatingMemory || editingMemory" :title="editingMemory ? 'Edit memory' : 'New memory'"
+                            editing :busy="busy" @close="closeMemory">
+                            <template #action>
+                                <UButton type="submit" form="project-memory-form" label="Save" :aria-label="editingMemory ? 'Save changes' : 'Save memory'"
+                                    :disabled="busy || !memoryDraft.trim() || memoryDraft.trim() === editingMemory?.record.value.text.trim()"
+                                    v-bind="resourceSaveTheme.props" v-theme="resourceSaveTheme.target" />
+                            </template>
+                            <form id="project-memory-form" @submit.prevent="run(editingMemory ? saveMemoryEdit : addMemory)">
+                                <textarea v-model="memoryDraft" data-initial-focus class="resource-field" rows="4" maxlength="4000" required
+                                    v-bind="resourceTextareaTheme.props" v-theme="resourceTextareaTheme.target"
+                                    :aria-label="editingMemory ? 'Edit saved memory' : 'New project memory'" placeholder="What should OR3 remember?" />
+                                <p v-if="error" role="alert" class="text-sm text-[var(--md-error)]">{{ error }}</p>
+                            </form>
+                        </ProjectResourceSheet>
+                    </section>
                     <form
                         v-if="tab === 'Settings'"
                         :id="'project-settings-' + id"
@@ -2601,6 +2267,52 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
 .project-muted {
     color: var(--md-on-surface-variant);
 }
+.project-overview-header {
+    container-type: inline-size;
+}
+@container (max-width: 280px) {
+    .project-overview-header > .grid {
+        column-gap: 8px;
+    }
+    .project-overview-header .project-new {
+        grid-row: 1;
+        grid-column: 3;
+        height: 26px;
+    }
+    .project-overview-header .project-summary {
+        grid-column: 2 / -1;
+        margin-top: 6px;
+    }
+}
+.project-switcher {
+    border-color: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+}
+.project-summary {
+    min-height: 20px;
+}
+.project-summary .project-brief-edit {
+    margin-block: -10px;
+}
+.project-inline-brief #project-inline-brief-editor {
+    field-sizing: content;
+    min-height: 4.25rem;
+    max-height: min(10rem, 25dvh);
+    resize: none;
+    font-size: 1rem;
+    background: var(--md-surface);
+    border-color: color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+}
+#project-inline-brief-editor:focus {
+    outline: 2px solid color-mix(in srgb, var(--project-accent) 24%, transparent);
+    border-color: var(--project-accent);
+}
+.project-inline-brief :deep(button) {
+    min-height: 36px !important;
+    padding: 6px 12px !important;
+}
+.project-inline-brief :deep(button:first-child) {
+    color: var(--md-on-surface-variant);
+}
 .project-brief-edit {
     color: var(--md-on-surface-variant);
     background: transparent;
@@ -2618,45 +2330,124 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
     background: color-mix(in srgb, var(--project-accent) 12%, transparent);
     color: var(--project-accent);
 }
-.project-start {
+.project-content.project-resource-content {
+    padding-inline: 1rem !important;
+    --resource-rule: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+}
+.resource-count {
+    padding: .125rem .45rem;
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
+    background: var(--md-surface-hover);
+}
+.resource-add {
+    padding: .3125rem .625rem;
+    background: color-mix(in srgb, var(--project-accent) 9%, transparent);
+    color: color-mix(in srgb, var(--project-accent) 78%, var(--md-on-surface));
+}
+.resource-add:hover { background: color-mix(in srgb, var(--project-accent) 16%, transparent); }
+.resource-row {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    min-height: 4rem;
+    border-top: 1px solid var(--resource-rule);
+}
+.resource-icon {
+    --accent: var(--blank-brand-accent, var(--md-primary));
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+    font-size: 1rem;
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--accent);
+}
+.memory-row { align-items: flex-start; padding-top: .375rem; }
+.memory-row .resource-icon { margin-top: .375rem; }
+.memory-row .resource-more { margin-top: .125rem; }
+.resource-row { position: relative; }
+.resource-more { position: relative; color: var(--md-on-surface-variant); }
+.resource-more:is(:hover,:focus-visible,[data-state="open"]) { color: var(--md-on-surface); }
+.source-open {
+    display: flex;
     width: 100%;
-    min-height: 38px;
-    justify-content: center;
-    background: color-mix(in srgb, var(--project-accent) 80%, #000);
-    color: #fff;
+    align-items: center;
+    gap: .75rem;
+    text-align: start;
+    padding-block: .5rem .125rem;
+    padding-inline-start: 2.75rem;
 }
-.project-start:hover {
-    background: color-mix(in srgb, var(--project-accent) 70%, #000);
-}
-.project-saved-memories > .project-editor,
-.project-saved-memories > .project-empty {
-    margin-top: 12px;
-}
-.project-saved-memory {
-    position: relative;
-    padding: 16px 34px 16px 4px;
-}
-.project-saved-memory + .project-saved-memory {
-    border-top: 1px solid
-        color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
-}
-.project-saved-memory.is-editing {
-    padding-right: 4px;
-}
-.project-memory-text {
-    font-size: 12px;
-    line-height: 1.65;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-.project-memory-actions {
+.source-open::after { content: ''; position: absolute; inset: 0; }
+.source-open .resource-icon {
     position: absolute;
-    top: 10px;
-    right: 0;
-    min-width: 28px;
-    min-height: 28px;
-    color: var(--md-on-surface-variant);
+    inset-inline-start: 0;
+    top: 50%;
+    transform: translateY(-50%);
 }
+.context-choice { position: relative; min-height: 1.75rem; }
+.project-resource-sheet .resource-choice {
+    min-height: 4rem !important;
+    height: auto !important;
+    padding-block: .75rem !important;
+}
+
+.source-meta { padding-bottom: .25rem; }
+.resource-source { container-type: inline-size; }
+@container (max-width: 255px) {
+    .source-meta { align-items: start; flex-direction: column; }
+    .source-divider { display: none; }
+    .context-choice { min-height: 1.5rem; }
+}
+.context-choice:hover, .source-open:hover { color: var(--project-accent); }
+.resource-choice, .memory-example {
+    display: flex;
+    align-items: center;
+    justify-content: start;
+    width: 100%;
+    gap: .75rem;
+    padding: .75rem;
+    text-align: start;
+    white-space: normal;
+    font-size: .875rem;
+    font-weight: 500;
+    color: var(--md-on-surface);
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
+}
+.resource-choice:hover, .memory-example { background: var(--md-surface-hover); }
+.memory-example:hover { background: var(--md-surface-active); }
+.resource-empty {
+    display: grid;
+    justify-items: center;
+    gap: .5rem;
+    padding: 2rem .5rem;
+    text-align: center;
+}
+.resource-empty .resource-icon { width: 3rem; height: 3rem; font-size: 1.5rem; margin-bottom: .5rem; }
+.resource-field {
+    display: block;
+    width: 100%;
+    font-size: 1rem;
+    line-height: 1.5;
+    padding: .75rem;
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
+    border: 1px solid color-mix(in srgb, var(--md-on-surface) 14%, transparent);
+}
+textarea.resource-field {
+    field-sizing: content;
+    min-height: 7rem;
+    max-height: min(40dvh, 20rem);
+    resize: none;
+    margin-top: .5rem;
+}
+.resource-field:focus {
+    border-color: var(--blank-brand-accent, var(--md-primary));
+    outline: 2px solid color-mix(in srgb, var(--blank-brand-accent, var(--md-primary)) 20%, transparent);
+}
+.project-source-preview { padding-top: 1rem; border-top: 1px solid var(--resource-rule); }
 .project-section-label {
     padding: 0 4px 6px;
     font-size: 11px;
@@ -2667,49 +2458,6 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
     display: grid;
     gap: 5px;
     margin-bottom: 16px;
-}
-.project-editor {
-    padding: 12px;
-    border: 1px solid var(--md-outline-variant);
-    border-radius: var(--md-border-radius-medium, 12px);
-    background: var(--md-surface-container-low);
-}
-.project-empty {
-    padding: 24px 12px;
-    text-align: center;
-    border-radius: var(--md-border-radius-medium, 12px);
-    background: var(--md-surface-container-low);
-}
-.project-source {
-    padding: 12px 0 16px;
-    border-bottom: 1px solid var(--md-outline-variant);
-}
-.project-source-title {
-    width: 100%;
-    margin: 0;
-    font-size: .875rem;
-    line-height: 1.4;
-    text-transform: none;
-    letter-spacing: normal;
-    overflow-wrap: anywhere;
-}
-.project-source-icon {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: var(--md-border-radius-small, 8px);
-    background: color-mix(in srgb, var(--md-success) 10%, transparent);
-    color: var(--md-success);
-}
-.project-source-details :deep(button) {
-    font-size: 11px;
-}
-.project-source-details :deep(summary) {
-    min-height: 24px;
-}
-.project-editor :deep(button) {
-    font-size: 12px;
 }
 .project-content :deep(.project-input) {
     font-size: 12px;

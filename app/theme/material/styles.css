@@ -1,3 +1,4 @@
+@import '../_shared/composer-shell-base.css';
 @reference '../../assets/css/main.css';
 
 /*
@@ -124,6 +125,8 @@ html[data-theme="material"] {
     --md-sys-typescale-label-small-line-height: var(--app-type-label-small-line-height);
     --md-sys-typescale-label-small-tracking: var(--app-type-label-small-tracking);
     --md-sys-typescale-label-small-weight: var(--app-type-label-small-weight);
+    /* M3 Expressive emphasized styles: same size and line height, one weight step heavier. */
+    --md-sys-typescale-emphasized-weight: 500;
 
     /* Shape scale (md.sys.shape.corner.*). */
     --md-sys-shape-corner-none: 0px;
@@ -163,6 +166,18 @@ html[data-theme="material"] {
     --md-sys-motion-duration-extra-long2: 800ms;
     --md-sys-motion-duration-extra-long3: 900ms;
     --md-sys-motion-duration-extra-long4: 1000ms;
+
+    /*
+     * M3 Expressive spatial springs (Compose MotionScheme.expressive()), sampled
+     * into linear() curves. Fast: damping 0.6, stiffness 800 (~9% overshoot);
+     * default: damping 0.8, stiffness 380 (~1.5% overshoot). Each duration is
+     * the spring's settle time, so pair a curve with its own duration. Colour
+     * and opacity keep the standard easing (the effects springs do not overshoot).
+     */
+    --md-sys-motion-spring-fast-spatial: linear(0, 0.042, 0.147, 0.287, 0.44, 0.59, 0.726, 0.842, 0.934, 1.003, 1.05, 1.079, 1.092, 1.094, 1.088, 1.077, 1.063, 1.049, 1.035, 1.022, 1.012, 1.004, 0.998, 0.994, 0.992, 0.991, 0.991, 0.992, 0.993, 0.994, 0.996, 0.997, 1);
+    --md-sys-motion-spring-fast-spatial-duration: 350ms;
+    --md-sys-motion-spring-default-spatial: linear(0, 0.029, 0.099, 0.195, 0.301, 0.409, 0.512, 0.607, 0.69, 0.763, 0.823, 0.873, 0.913, 0.944, 0.968, 0.985, 0.997, 1.006, 1.011, 1.014, 1.015, 1.015, 1.014, 1.013, 1.011, 1.01, 1.008, 1.007, 1.005, 1.004, 1.003, 1.002, 1);
+    --md-sys-motion-spring-default-spatial-duration: 420ms;
 
     /* Elevation (md.sys.elevation.level0-5): key + ambient shadow pairs. */
     --md-sys-elevation-level0: none;
@@ -300,7 +315,7 @@ html[data-theme="material"] {
         transition:
             background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
             border-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
-            border-radius var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-emphasized);
+            border-radius var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial);
     }
 
     .workspace-tab-wrap.is-active .workspace-tab {
@@ -648,6 +663,7 @@ html[data-theme="material"] {
     }
 
     .project-explorer .explorer-row {
+        --row-inset: var(--m3-sb-inset);
         --row-icon: 20px;
         --row-gap: 0.75rem;
         border-radius: var(--md-sys-shape-corner-full);
@@ -980,7 +996,7 @@ html[data-theme="material"] {
 
     .or3-prose :is(h1, h2, h3, h4) {
         color: var(--md-sys-color-on-surface);
-        font-weight: 400;
+        font-weight: var(--md-sys-typescale-emphasized-weight);
         margin-block: 24px 8px;
         padding-bottom: 0;
         border-bottom: 0;
@@ -1399,19 +1415,11 @@ html[data-theme='material'] [aria-label='Unlock agent conversation'] button {
     border-radius: var(--md-sys-shape-corner-full) !important;
 }
 
-/*
- * Mobile interaction scale
- *
- * Touch and narrow screens keep a 40px floor for controls (Apple suggests
- * 44pt; WCAG 2.2 AA asks for 24px), 16px text in fields so iOS does not zoom,
- * and 12px as the smallest supporting text. Keep desktop compact and apply the
- * larger scale only on touch/small screens.
- */
+/* Keep Material's 1:1 scale on phones. Expand touch targets independently
+   of the painted shapes so desktop strips and compact controls still fit. */
 @media (hover: none) and (pointer: coarse), (max-width: 47.999rem) {
     html[data-theme="material"] {
-        /* Touch and narrow screens scale less than desktop's 0.9. */
-        --app-ui-scale: 0.95;
-        --m3-mobile-control-min: 40px;
+        --m3-mobile-control-min: 48px;
         --m3-mobile-control-text: 16px;
         --m3-mobile-input-text: 16px;
         --m3-mobile-label-text: 14px;
@@ -1747,7 +1755,7 @@ html[data-theme='material'] [aria-label='Unlock agent conversation'] button {
         font-size: 22px !important;
     }
 
-    /* 40dp icon buttons; ChatInput.vue pseudo-elements extend the touch targets
+    /* 40dp icon buttons; composer pseudo-elements extend the touch targets
        without overlapping neighbours. */
     @layer utilities {
         html[data-theme="material"] .m3-chat-dropper.chat-input-main
@@ -1772,43 +1780,50 @@ html[data-theme='material'] [aria-label='Unlock agent conversation'] button {
         }
     }
 
-    /*
-     * Mobile workspace chrome: keep the single header row compact while the
-     * Nuxt UI buttons still meet the 40px touch floor from the theme config.
-     */
-    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-active-title {
-        min-height: var(--m3-mobile-control-min) !important;
-        min-width: 0 !important;
-        font-size: var(--m3-mobile-label-text) !important;
-        padding-block: 0 !important;
-        touch-action: manipulation;
+    /* Reserve a full target for each action in the mobile header. */
+    @layer utilities {
+        html[data-theme="material"] .workspace-chrome--mobile .workspace-chrome-mobile-row button:not(.workspace-chrome-active-title),
+        html[data-theme="material"] .welcome-card :is(.welcome-card-dismiss, .welcome-card-disclosure),
+        html[data-theme="material"] .chat-settings-popover :is(
+            .chat-settings-header button, .settings-page-filter, .settings-page-row-action
+        ) {
+            min-width: var(--m3-mobile-control-min) !important;
+            min-height: var(--m3-mobile-control-min) !important;
+            padding-block: 0 !important;
+        }
     }
 
-    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-active-label {
-        font-size: var(--m3-mobile-label-text) !important;
-    }
-
-    /*
-     * New-tab control: paint the compact desktop-sized square and let the
-     * pseudo-element extend the hit region (same pattern as the composer).
-     */
-    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new {
+    html[data-theme="material"] .workspace-chrome--mobile .workspace-chrome-active-title {
         position: relative;
-        width: 32px !important;
-        height: 32px !important;
-        min-width: 32px !important;
-        min-height: 32px !important;
-        padding: 0 !important;
+        height: 32px;
     }
 
-    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new::before {
+    html[data-theme="material"] .workspace-chrome--mobile .workspace-chrome-active-label {
+        font-size: var(--m3-mobile-label-text) !important;
+    }
+
+    html[data-theme="material"] .workspace-chrome--mobile .workspace-chrome-new-tab .workspace-tab-new {
+        border: none;
+        border-radius: var(--md-sys-shape-corner-full);
+    }
+
+    /* The chip scroller must include the invisible parts of each target. */
+    html[data-theme="material"] .settings-page-scope-group {
+        min-height: var(--m3-mobile-control-min);
+        align-items: center;
+    }
+
+    html[data-theme="material"] .settings-page-chip {
+        min-width: var(--m3-mobile-control-min);
+    }
+
+    html[data-theme="material"] :is(.workspace-chrome-active-title, .settings-page-chip, .m3-switch)::before {
         content: '';
         position: absolute;
-        inset: -0.375rem;
+        inset-inline: 0;
+        height: var(--m3-mobile-control-min);
+        top: 50%;
+        translate: 0 -50%;
     }
 
     html[data-theme="material"] .workspace-tab-switcher-option {
@@ -1862,7 +1877,7 @@ html[data-theme='material'] [aria-label='Unlock agent conversation'] button {
 
     /*
      * Document AI composer: same single-line pill as the mobile chat composer
-     * (ChatInput.vue): 3rem tall, 8px insets, 32px controls whose 44px hit
+     * (see the compact composer rules below): 3rem tall, 8px insets, 32px controls whose 44px hit
      * areas come from DocumentAiPanel.css pseudo-elements.
      */
     html[data-theme="material"] .document-ai-composer:not(.reviewing) {
@@ -2329,7 +2344,7 @@ html[data-theme='material'] .chat-empty-heading {
     color: var(--md-sys-color-on-surface);
     font-family: var(--md-ref-typeface-brand);
     font-size: var(--md-sys-typescale-headline-large-size);
-    font-weight: 400;
+    font-weight: var(--md-sys-typescale-emphasized-weight);
     line-height: var(--md-sys-typescale-headline-large-line-height);
     letter-spacing: 0;
 }
@@ -2339,6 +2354,52 @@ html[data-theme='material'] .chat-empty-description {
     font-size: var(--md-sys-typescale-body-large-size);
     line-height: var(--md-sys-typescale-body-large-line-height);
     letter-spacing: var(--md-sys-typescale-body-large-tracking);
+}
+
+/* Home widget picker. The content tools use a tonal surface, while the
+   larger shortcut and saved widget cards share a neutral fill. */
+html[data-theme='material'] .home-gallery-title {
+    font-size: var(--md-sys-typescale-title-large-size);
+    line-height: var(--md-sys-typescale-title-large-line-height);
+    font-weight: var(--md-sys-typescale-emphasized-weight);
+}
+
+html[data-theme='material'] .home-gallery h4 {
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: var(--md-sys-typescale-title-small-size);
+    line-height: var(--md-sys-typescale-title-small-line-height);
+    font-weight: var(--md-sys-typescale-title-small-weight);
+    letter-spacing: var(--md-sys-typescale-title-small-tracking);
+}
+
+html[data-theme='material'] .home-gallery .gallery-item {
+    position: relative;
+    border: 0;
+    border-radius: var(--md-sys-shape-corner-medium);
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface);
+    font-size: var(--md-sys-typescale-label-large-size);
+    font-weight: var(--md-sys-typescale-label-large-weight);
+    line-height: var(--md-sys-typescale-label-large-line-height);
+    letter-spacing: var(--md-sys-typescale-label-large-tracking);
+}
+
+html[data-theme='material'] .home-gallery .gallery-item > :first-child {
+    color: var(--md-sys-color-primary);
+}
+
+html[data-theme='material'] .home-gallery-content .gallery-item {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+html[data-theme='material'] .home-gallery-content .gallery-item > :first-child {
+    color: inherit;
+}
+
+/* The phone grid clips each shortcut and its button to the same corner. */
+html[data-theme='material'] .home-grid.phone .home-grid-tile[data-kind='action'] {
+    --tile-radius: var(--md-sys-shape-corner-medium);
 }
 
 html[data-theme='material'] .chat-empty-action {
@@ -2383,22 +2444,25 @@ html[data-theme='material'] .chat-empty-action-icon {
     border-radius: var(--md-sys-shape-corner-full);
 }
 
-html[data-theme='material'] [data-empty-chat-action='start-chat'] .chat-empty-action-icon {
+html[data-theme='material'] :is([data-empty-chat-action='start-chat'], [data-empty-chat-action='open-theme-settings'], [data-empty-chat-action='open-ai-settings'], [data-empty-chat-action='toggle-theme']) .chat-empty-action-icon {
     color: var(--md-sys-color-on-primary-container);
     background: var(--md-sys-color-primary-container);
 }
 
-html[data-theme='material'] [data-empty-chat-action='start-project'] .chat-empty-action-icon {
+html[data-theme='material'] :is([data-empty-chat-action='start-project'], [data-empty-chat-action='open-dashboard'], [data-empty-chat-action='open-image-library']) .chat-empty-action-icon {
     color: var(--md-sys-color-on-secondary-container);
     background: var(--md-sys-color-secondary-container);
 }
 
-html[data-theme='material'] [data-empty-chat-action='create-document'] .chat-empty-action-icon {
+html[data-theme='material'] :is([data-empty-chat-action='create-document'], [data-empty-chat-action='new-system-prompt'], [data-empty-chat-action='open-system-prompts']) .chat-empty-action-icon {
     color: var(--md-sys-color-on-tertiary-container);
     background: var(--md-sys-color-tertiary-container);
 }
 
-/* Narrow panes stack the cards as a one-column list above the composer. */
+/*
+ * Narrow panes stack the cards as a one-column list. The composer stays at the
+ * bottom; the greeting and cards centre in the space above it.
+ */
 @container chat-pane (width < 900px) and (height > 420px) {
     html[data-theme='material'] .chat-container--empty .chat-input-wrapper {
         justify-content: flex-end;
@@ -2410,7 +2474,7 @@ html[data-theme='material'] [data-empty-chat-action='create-document'] .chat-emp
         flex: 1 1 0;
         min-height: 0;
         max-width: 560px;
-        justify-content: flex-end;
+        justify-content: center;
     }
 
     html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
@@ -2659,8 +2723,73 @@ html[data-theme='material'] {
         border-color: var(--md-sys-color-outline-variant);
     }
 
+    /* Settings use a docked bottom sheet on phones, a popover elsewhere. */
+    [data-slot='overlay']:has(+ .chat-settings-sheet) {
+        background: color-mix(in srgb, var(--md-sys-color-scrim) 32%, transparent);
+    }
+
+    [data-slot='content'].chat-settings-sheet {
+        border-radius: var(--md-sys-shape-corner-extra-large) var(--md-sys-shape-corner-extra-large) 0 0;
+        background: var(--md-sys-color-surface-container-low);
+    }
+
+    .chat-settings-sheet > .chat-settings-popover--sheet {
+        background: inherit;
+    }
+
+    .chat-settings-sheet-handle > span {
+        width: 32px;
+    }
+
+    .settings-page-chip {
+        position: relative;
+        padding-inline: 16px;
+        border-radius: var(--md-sys-shape-corner-small);
+        font-size: var(--md-sys-typescale-label-large-size);
+        line-height: var(--md-sys-typescale-label-large-line-height);
+        letter-spacing: var(--md-sys-typescale-label-large-tracking);
+        font-weight: var(--md-sys-typescale-label-large-weight);
+    }
+
+    .settings-page-chip[aria-pressed='true'] {
+        color: var(--md-sys-color-on-secondary-container);
+        background: var(--md-sys-color-secondary-container);
+        border-color: transparent;
+    }
+
+    /* Keep selection visible even with a low-contrast custom container tint.
+       The removable capability filter already has its own trailing icon. */
+    .settings-page-chip[aria-pressed='true']:not(:has(.iconify))::after {
+        content: '';
+        order: -1;
+        width: 7px;
+        height: 12px;
+        margin: -3px 6px 0 0;
+        border: solid currentColor;
+        border-width: 0 2px 2px 0;
+        rotate: 45deg;
+    }
+
+    /* Restore the off track where the shared settings page adds a hairline. */
+    .chat-settings-control .m3-switch[data-state='unchecked'] {
+        padding: 0;
+        border: 2px solid var(--md-sys-color-outline);
+        background: var(--md-sys-color-surface-container-highest);
+    }
+
+    /* Keep the thumb centred at 16 or 36dp as it expands. */
+    .m3-switch:enabled:active [data-slot='thumb'] {
+        width: 28px;
+        height: 28px;
+        translate: 0;
+    }
+
+    .m3-switch:enabled:active [data-slot='thumb'][data-state='checked'] {
+        translate: 20px;
+    }
+
     /* The settings panel paints its own surface, so its popover is only a frame. */
-    [data-slot='content']:has(> .chat-settings-popover) {
+    [data-slot='content']:has(> .chat-settings-popover:not(.chat-settings-popover--sheet)) {
         padding: 0;
         border-radius: var(--md-border-radius-large);
     }
@@ -2703,6 +2832,15 @@ html[data-theme='material'] {
         font-size: var(--m3-text-reading);
         font-weight: var(--m3-weight-medium);
         line-height: var(--m3-leading-reading);
+    }
+}
+
+/* The welcome card uses the elevated variant for its close icon and help
+   link. Override the layered ring utility so those actions stay flat. */
+@layer base {
+    html[data-theme='material'] .welcome-card :is(.welcome-card-dismiss, .welcome-card-learn-more) {
+        background: transparent !important;
+        box-shadow: none !important;
     }
 }
 
@@ -3043,6 +3181,8 @@ html[data-theme='material'] .document-ai-dialog-settings :is(.tool-group-list, .
 html[data-theme='material'] .sb-welcome {
     --sb-welcome-accent: var(--md-sys-color-primary);
     --sb-welcome-on-accent: var(--md-sys-color-on-primary);
+    /* The shared state layer tints the button on hover and press. */
+    --sb-welcome-primary-hover: var(--md-sys-color-primary);
 }
 
 /* The welcome actions are a filled button over two tonal buttons, all full-corner. */
@@ -3110,6 +3250,7 @@ html[data-theme='material'] .sb-welcome {
  * it with a second halo.
  */
 @layer utilities {
+    html[data-theme='material'][data-m3-tab-focus] .m3-chat-dropper:has(.ProseMirror:focus),
     html[data-theme='material'] :is(button, a[href], [role='button'], [role='tab'], summary):focus-visible {
         outline: calc(var(--app-focus-ring-width, 2px) + 1px) solid var(--md-focus-ring) !important;
         outline-offset: var(--md-sys-state-focus-indicator-outer-offset) !important;
@@ -3118,11 +3259,18 @@ html[data-theme='material'] .sb-welcome {
         opacity: 1 !important;
     }
 
-    html[data-theme='material'] :is(.workspace-tab-wrap, .sidebar-scroll, .or3-palette, [data-slot='list'], .cm-action-group, .or3-action-menu) :is(button, a[href], [role='button'], [role='tab']):focus-visible,
+    html[data-theme='material'] .home-grid.phone .workspace-chat-home-action:focus-visible,
+    html[data-theme='material'] :is(.workspace-tab-wrap, .workspace-chrome-mobile-row, .sidebar-scroll, .or3-palette, [data-slot='list'], .cm-action-group, .or3-action-menu) :is(button, a[href], [role='button'], [role='tab']):focus-visible,
     html[data-theme='material'] .unified-sb-item:has(> button:first-child:focus-visible),
     html[data-theme='material'] .project-root-toggle:has(> .project-label:focus-visible) {
         outline: calc(var(--app-focus-ring-width, 2px) + 1px) solid var(--md-focus-ring) !important;
         outline-offset: calc(-1 * (var(--app-focus-ring-width, 2px) + 1px)) !important;
+    }
+
+    /* Unlike the virtual rows, these buttons have room for an outer ring.
+       An inset primary ring disappears against the primary action's fill. */
+    html[data-theme='material'] .sidebar-scroll .sb-welcome-card button:focus-visible {
+        outline-offset: var(--md-sys-state-focus-indicator-outer-offset) !important;
     }
 
     html[data-theme='material'] .unified-sb-item > button:first-child:focus-visible,
@@ -3164,7 +3312,8 @@ html[data-theme='material'] :is(
     .page-link-btn,
     .unified-sb-item > button:first-child,
     .workspace-tab,
-    .chat-empty-action
+    .chat-empty-action,
+    :where(.home-gallery) .gallery-item
 )::after {
     content: '';
     position: absolute;
@@ -3173,6 +3322,17 @@ html[data-theme='material'] :is(
     border-radius: inherit;
     pointer-events: none;
     background-color: transparent;
+    transition: background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+html[data-theme='material'] :is(
+    [data-slot='base']:is(button, a),
+    .page-link-btn,
+    .unified-sb-item > button:first-child,
+    .workspace-tab,
+    .chat-empty-action,
+    :where(.home-gallery) .gallery-item
+):is(:active, [data-m3-pressed], [data-m3-rippling]):not(:disabled, [aria-disabled='true'])::after {
     background-image: radial-gradient(
         circle farthest-corner at var(--m3-ripple-x, 50%) var(--m3-ripple-y, 50%),
         color-mix(in srgb, currentColor var(--m3-ripple-alpha), transparent) var(--m3-ripple-extent),
@@ -3188,15 +3348,17 @@ html[data-theme='material'] :is(
 /* Unified rows paint their own hover/active fill; only the ripple is added. */
 html[data-theme='material'] :is(
     [data-slot='base']:is(button, a),
-    .workspace-tab
-):is(:hover:not(:disabled, [aria-disabled='true']))::after {
+    .workspace-tab,
+    :where(.home-gallery) .gallery-item
+):hover:not(:disabled, [aria-disabled='true'], :active, [data-m3-pressed])::after {
     background-color: color-mix(in srgb, currentColor var(--md-sys-state-hover-state-layer-opacity), transparent);
 }
 
 html[data-theme='material'] :is(
     [data-slot='base']:is(button, a),
-    .workspace-tab
-):focus-visible::after {
+    .workspace-tab,
+    :where(.home-gallery) .gallery-item
+):focus-visible:not(:active, [data-m3-pressed])::after {
     background-color: color-mix(in srgb, currentColor var(--md-sys-state-focus-state-layer-opacity), transparent);
 }
 
@@ -3205,8 +3367,9 @@ html[data-theme='material'] :is(
     .page-link-btn,
     .unified-sb-item > button:first-child,
     .workspace-tab,
-    .chat-empty-action
-):is(:active, [data-m3-pressed]):not(:disabled, [aria-disabled='true'])::after {
+    .chat-empty-action,
+    :where(.home-gallery) .gallery-item
+):is(:active:not([data-m3-rippling]), [data-m3-pressed]):not(:disabled, [aria-disabled='true'])::after {
     --m3-ripple-alpha: var(--md-sys-state-pressed-state-layer-opacity);
     --m3-ripple-extent: 100%;
     transition:
@@ -3350,12 +3513,23 @@ html[data-theme='material'] #mobile-bottom-nav :is(.m3-nav-bar-item, #mobile-nav
     -webkit-tap-highlight-color: transparent;
 }
 
+/* The chat and plugin panes share the same indicator and label treatment
+   in their existing compact footer. */
+html[data-theme='material'] .chat-mobile-nav button {
+    position: relative;
+    isolation: isolate;
+    justify-content: flex-start;
+    gap: 4px;
+    color: var(--md-sys-color-on-surface-variant);
+    border-radius: var(--md-sys-shape-corner-medium);
+}
+
+html[data-theme='material'] .chat-mobile-nav button[type='button']::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
     content: '';
     position: absolute;
     z-index: -1;
-    top: 0;
-    left: 50%;
+    inset: 0 auto auto 50%;
     width: min(64px, 100%);
     height: 32px;
     translate: -50% 0;
@@ -3363,26 +3537,30 @@ html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
     background: transparent;
     scale: 0.5 1;
     transition:
-        scale var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized-decelerate),
+        scale var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial),
         background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
 }
 
+html[data-theme='material'] .chat-mobile-nav button:hover::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item:hover::before {
     scale: 1;
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
 }
 
+html[data-theme='material'] .chat-mobile-nav button:active::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item:active::before {
     scale: 1;
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent);
 }
 
+html[data-theme='material'] .chat-mobile-nav button[aria-current]::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active:is(:hover, :active)::before {
     scale: 1;
     background: var(--md-sys-color-secondary-container);
 }
 
+html[data-theme='material'] .chat-mobile-nav button > .iconify,
 html[data-theme='material'] #mobile-bottom-nav .mobile-nav-icon {
     width: 24px;
     height: 24px;
@@ -3390,14 +3568,17 @@ html[data-theme='material'] #mobile-bottom-nav .mobile-nav-icon {
     margin-bottom: 4px;
 }
 
+html[data-theme='material'] .chat-mobile-nav button[aria-current],
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active {
     color: var(--md-sys-color-on-surface) !important;
 }
 
+html[data-theme='material'] .chat-mobile-nav button[aria-current] > .iconify,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active .mobile-nav-icon {
     color: var(--md-sys-color-on-secondary-container);
 }
 
+html[data-theme='material'] .chat-mobile-nav button,
 html[data-theme='material'] #mobile-bottom-nav .mobile-nav-label {
     font-size: var(--md-sys-typescale-label-medium-size) !important;
     line-height: var(--md-sys-typescale-label-medium-line-height) !important;
@@ -3405,6 +3586,7 @@ html[data-theme='material'] #mobile-bottom-nav .mobile-nav-label {
     font-weight: var(--md-sys-typescale-label-medium-weight);
 }
 
+html[data-theme='material'] .chat-mobile-nav button[aria-current],
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active .mobile-nav-label {
     font-weight: 700;
 }
@@ -3416,8 +3598,62 @@ html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-cr
 }
 
 @media (prefers-reduced-motion: reduce) {
+    html[data-theme='material'] .chat-mobile-nav button[type='button']::before,
     html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
         transition: none;
+    }
+}
+
+/*
+ * ── Press shape-morph (M3 Expressive) ──
+ * Pill buttons and icon buttons squeeze toward a squarer corner while pressed
+ * and spring back on release. The resting corner is the real half-height, not
+ * corner-full: animating from 9999px would hold the pill shape until the last
+ * frames and then snap. Buttons whose corners were overridden (connected
+ * groups, menu rows, custom radii) keep their shape. Layered to beat the
+ * button's own `rounded-full!`; the global reduced-motion rule zeroes the
+ * transition, so the morph becomes an instant state change.
+ */
+@layer utilities {
+    /* Sizes set only the two corners; the shape rules below read them. */
+    html[data-theme='material'] .m3-button {
+        --m3-press-rest-radius: 20px;
+        --m3-press-radius: var(--md-sys-shape-corner-small);
+    }
+
+    html[data-theme='material'] .m3-button:is(.rounded-full, [class~='rounded-full!']):not(.chat-empty-action, [class*='rounded-none'], [class*='first:rounded']) {
+        border-radius: var(--m3-press-rest-radius) !important;
+        transition:
+            color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            border-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            box-shadow var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            border-radius var(--md-sys-motion-spring-fast-spatial-duration) var(--md-sys-motion-spring-fast-spatial);
+    }
+
+    html[data-theme='material'] .m3-button[class*='h-[48px]'] {
+        --m3-press-rest-radius: 24px;
+        --m3-press-radius: var(--md-sys-shape-corner-medium);
+    }
+
+    /* XS / dense buttons are 32 / 36px tall on desktop; on phones they grow to 40px. */
+    @media (min-width: 768px) {
+        html[data-theme='material'] .m3-button[class*='h-[32px]'] {
+            --m3-press-rest-radius: 16px;
+        }
+
+        html[data-theme='material'] .m3-button[class*='h-[36px]'] {
+            --m3-press-rest-radius: 18px;
+        }
+    }
+
+    /* Composer buttons are always 40dp, independent of their Nuxt UI size. */
+    html[data-theme='material'] .m3-chat-dropper .chat-input-bottom-controls .m3-button {
+        --m3-press-rest-radius: 20px;
+    }
+
+    html[data-theme='material'] .m3-button:is(.rounded-full, [class~='rounded-full!']):not(.chat-empty-action, [class*='rounded-none'], [class*='first:rounded'], :disabled, [aria-disabled='true']):active {
+        border-radius: var(--m3-press-radius) !important;
     }
 }
 
@@ -3439,4 +3675,473 @@ html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-cr
 
 html[data-theme='material'] .webhook-dialog fieldset > [data-slot='root']:has(input) {
     width: 100%;
+}
+
+/*
+ * Files pane: the name button's ::after is stretched into the row's hit area,
+ * so the state layer drawn on it painted a full-width pill behind the title.
+ * The row already shows hover and selection, so the title draws no layer.
+ */
+html[data-theme='material'] .files-name-button::after {
+    background-color: transparent !important;
+    background-image: none !important;
+}
+
+/*
+ * ── FAB menu (M3 Expressive) ──
+ * The rail "+" FAB and the phone navigation bar's Create destination open
+ * their create menus as FAB menus: no menu surface, just a stack of
+ * primary-container pills beside the trigger. While open the trigger turns its
+ * "+" to "×" (the rail FAB also morphs from its rounded square into a circle).
+ * Items enter staggered on the default spatial spring; the popovers still own
+ * placement, focus, Escape and keyboard navigation. Shared rules use :where()
+ * so the rail's #id adds no specificity and the phone-only rules can override.
+ */
+html[data-theme='material'] #btn-create {
+    /* M3 small FAB at rest: 12dp corners, squeezing to 8dp when pressed. */
+    --m3-press-rest-radius: var(--md-sys-shape-corner-medium);
+    --m3-press-radius: var(--md-sys-shape-corner-small);
+}
+
+/* Open, the FAB morphs into a round close button (on the press rule's spring). */
+html[data-theme='material'] #btn-create[aria-expanded='true'] {
+    --m3-press-rest-radius: 20px;
+    --m3-press-radius: var(--md-sys-shape-corner-medium);
+}
+
+html[data-theme='material'] :is(#btn-create, #mobile-nav-create) .iconify {
+    transition: rotate var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial);
+}
+
+/* The rail trigger's data-state belongs to its tooltip; aria-expanded tracks the menu. */
+html[data-theme='material'] :is(#btn-create, #mobile-nav-create)[aria-expanded='true'] .iconify {
+    rotate: 45deg;
+}
+
+/* Open, the Create destination's indicator fills with primary, as the rail FAB is. */
+html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-create-fab {
+    transition: background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+        color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create[aria-expanded='true'] .mobile-nav-create-fab {
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+}
+
+/* The popover frame carries nothing: no surface, ring, shadow, padding or arrow. */
+html[data-theme='material'] [data-slot='content']:has(> :where(#rail-create-menu, .mobile-nav-menu)) {
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+    overflow: visible !important;
+    animation: none !important;
+}
+
+/* Reka writes display: block inline on the arrow. */
+html[data-theme='material'] .mobile-nav-create-arrow {
+    display: none !important;
+}
+
+html[data-theme='material'] [data-slot='content'][data-state='closed']:has(> :where(#rail-create-menu, .mobile-nav-menu)) {
+    animation: m3-menu-exit var(--md-sys-motion-duration-short3) var(--md-sys-motion-easing-emphasized-accelerate) forwards !important;
+}
+
+html[data-theme='material'] :where(#rail-create-menu, .mobile-nav-menu) {
+    /* Read by the shared action-menu rows (assets/css/action-menu.css). */
+    /* Rail pills match the 40dp rail FAB: label-large type, 20dp icons. */
+    --app-menu-row-height: 40px;
+    --app-menu-font-size: var(--md-sys-typescale-label-large-size);
+    --app-menu-font-weight: var(--md-sys-typescale-label-large-weight);
+    --app-menu-icon-size: 20px;
+    min-width: 0;
+    padding: 0 !important;
+    gap: 4px;
+    align-items: flex-start;
+}
+
+/* Phone: 48dp touch-size pills stacked above Create and centred on it. */
+html[data-theme='material'] .mobile-nav-menu {
+    --app-menu-row-height: 48px;
+    align-items: center;
+}
+
+/*
+ * The shared action-menu rows and menu surface set these with layered
+ * `!important` (components layer); the base layer comes earlier, so its
+ * important declarations take precedence.
+ */
+@layer base {
+    html[data-theme='material'] [data-slot='content']:has(> :where(#rail-create-menu, .mobile-nav-menu)) {
+        background: transparent !important;
+    }
+
+    html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+        padding: 0 16px 0 12px !important;
+        gap: 8px !important;
+        line-height: var(--md-sys-typescale-label-large-line-height) !important;
+        letter-spacing: var(--md-sys-typescale-label-large-tracking) !important;
+    }
+
+    html[data-theme='material'] .mobile-nav-menu > button {
+        padding: 0 20px 0 16px !important;
+    }
+}
+
+html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+    width: auto;
+    /*
+     * This palette's light primary-container is too pale to read against the
+     * surface-container sidebar once the pills are flat, so light mode deepens
+     * it with primary, and darkens on-primary-container for the label and
+     * icon (7.7:1, AAA). Dark mode's container already separates with 6.5:1
+     * text, and the mix would drop its text below 4.5:1.
+     */
+    --m3-fab-item-bg: color-mix(in srgb, var(--md-sys-color-primary) 32%, var(--md-sys-color-primary-container));
+    --m3-fab-item-fg: color-mix(in srgb, var(--md-sys-color-on-primary-container) 60%, black);
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--m3-fab-item-bg);
+    color: var(--m3-fab-item-fg);
+    white-space: nowrap;
+    /* Flat, as M3 FAB menu items are: the tonal container separates them. */
+    box-shadow: none;
+    animation: m3-fab-menu-item-enter var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial) backwards;
+    transform-origin: left center;
+}
+
+html[data-theme='material'].dark :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+    --m3-fab-item-bg: var(--md-sys-color-primary-container);
+    --m3-fab-item-fg: var(--md-sys-color-on-primary-container);
+}
+
+/* Rail: items fan out of the FAB top-down; phone: bottom-up out of Create. */
+html[data-theme='material'] #rail-create-menu .rail-create-item:nth-child(2) { animation-delay: 30ms; }
+html[data-theme='material'] #rail-create-menu .rail-create-item:nth-child(3) { animation-delay: 60ms; }
+
+html[data-theme='material'] .mobile-nav-menu > button {
+    animation-name: m3-fab-menu-item-enter-up;
+    transform-origin: center bottom;
+}
+
+html[data-theme='material'] .mobile-nav-menu > button:nth-last-child(2) { animation-delay: 30ms; }
+html[data-theme='material'] .mobile-nav-menu > button:nth-last-child(3) { animation-delay: 60ms; }
+
+html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button):hover {
+    background: color-mix(in srgb, var(--m3-fab-item-fg) var(--md-sys-state-hover-state-layer-opacity), var(--m3-fab-item-bg));
+}
+
+html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button):active {
+    background: color-mix(in srgb, var(--m3-fab-item-fg) var(--md-sys-state-pressed-state-layer-opacity), var(--m3-fab-item-bg));
+}
+
+html[data-theme='material'] #rail-create-menu .rail-create-item .page-link-icon-container {
+    color: inherit !important;
+}
+
+@keyframes m3-fab-menu-item-enter {
+    from {
+        opacity: 0;
+        transform: translateX(-12px) scale(0.8);
+    }
+}
+
+@keyframes m3-fab-menu-item-enter-up {
+    from {
+        opacity: 0;
+        transform: translateY(12px) scale(0.8);
+    }
+}
+
+/* Reduced motion: the stagger delay would only hide the items, so drop it. */
+html[data-theme='material'][data-motion-resolved='reduced'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+    animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme='material']:not([data-motion]) :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+        animation: none;
+    }
+}
+
+/*
+ * A dialog that fills the phone screen is an M3 full-screen dialog: square
+ * corners, no elevation (the basic dialog's rounding would float it).
+ */
+@media (max-width: 639px) {
+    html[data-theme='material'] [data-slot='content'][data-mobile-fullscreen] {
+        border-radius: 0 !important;
+        box-shadow: none !important;
+    }
+}
+
+/* Compact composer */
+:where(html)[data-theme='material'] .m3-chat-shell {
+    max-width: 720px;
+    @media (width < 768px), (pointer: coarse) {
+        padding: 0 0.5rem;
+    }
+}
+
+:where(html)[data-theme='material'] .m3-chat-dropper {
+    &.chat-input-main {
+        position: relative;
+        margin: 0 !important;
+        border: 0 !important;
+        border-radius: var(--md-sys-shape-corner-extra-large, 28px) !important;
+        background: var(--md-sys-color-surface-container-high) !important;
+        box-shadow: none !important;
+        transition: background-color var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease);
+    }
+
+    &.chat-input-main:hover:not(:focus-within) {
+        background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container-high)) !important;
+    }
+    & .chat-input-inner-container {
+        padding: 0.5rem 0 !important;
+    }
+    & .chat-input-inner-container > :is([role='status'], [role='alert'], section) {
+        padding: 0.25rem 1.25rem 0.5rem;
+    }
+    & .chat-input-bottom-controls {
+        top: auto;
+        height: 3.5rem;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    & .chat-input-bottom-controls-left,
+    & .chat-input-bottom-controls-right {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+    }
+
+    & .chat-input-bottom-controls-left {
+        left: 0.5rem;
+    }
+
+    & .chat-input-bottom-controls-right {
+        right: 0.5rem;
+    }
+    & .chat-input-editor-container {
+        min-height: 2.5rem !important;
+        padding: 0 3.75rem 0 6.5rem !important;
+        background: transparent;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--md-outline) 25%, transparent) transparent;
+    }
+
+    & .chat-input-editor {
+        min-height: 2.5rem !important;
+        padding: 0;
+    }
+
+    & .ProseMirror {
+        width: 100%;
+        padding: 0;
+        caret-color: var(--md-sys-color-primary);
+        font-size: var(--md-sys-typescale-body-large-size, 1rem);
+        line-height: var(--md-sys-typescale-body-large-line-height, 1.5rem);
+        color: var(--md-sys-color-on-surface);
+        font-weight: 400;
+        letter-spacing: var(--md-sys-typescale-body-large-tracking, 0.5px);
+    }
+
+    & .ProseMirror p {
+        margin: 0;
+        width: 100%;
+    }
+
+    & .ProseMirror p.is-editor-empty:first-child::before {
+        font-weight: 400;
+        font: inherit;
+        letter-spacing: inherit;
+        height: auto;
+    }
+    & .chat-input-attachment-btn button,
+    & .chat-input-settings-btn button {
+        min-height: 2.5rem;
+        width: 2.5rem;
+        height: 2.5rem;
+        padding: 0;
+        border-radius: var(--md-sys-shape-corner-full, 9999px);
+        background: transparent !important;
+        box-shadow: none !important;
+        color: var(--md-sys-color-on-surface-variant) !important;
+        scale: none;
+    }
+
+    & .chat-input-attachment-btn .iconify,
+    & .chat-input-settings-btn .iconify,
+    & .chat-input-attachment-btn .w-4,
+    & .chat-input-settings-btn .w-4 {
+        width: 1.5rem !important;
+        height: 1.5rem !important;
+    }
+    & .chat-input-send-btn,
+    & .chat-input-stop-btn {
+        flex: 0 0 2.5rem;
+        min-width: 2.5rem;
+        min-height: 2.5rem;
+        width: 2.5rem;
+        height: 2.5rem;
+        aspect-ratio: 1 / 1;
+        border: 0;
+        border-radius: 20px;
+        background: var(--md-sys-color-primary) !important;
+        color: var(--md-sys-color-on-primary) !important;
+        box-shadow: none;
+        scale: none;
+        transition:
+            border-radius var(--md-sys-motion-spring-fast-spatial-duration, 200ms) var(--md-sys-motion-spring-fast-spatial, ease),
+            box-shadow var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease),
+            background-color var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease);
+    }
+
+    & .chat-input-send-btn:hover:not(:disabled),
+    & .chat-input-stop-btn:hover {
+        box-shadow: var(--md-sys-elevation-level1);
+    }
+
+    & .chat-input-send-btn:active:not(:disabled),
+    & .chat-input-stop-btn:active {
+        border-radius: var(--md-sys-shape-corner-medium, 12px);
+        box-shadow: none;
+    }
+    & .chat-input-send-btn:disabled {
+        background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent) !important;
+        color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent) !important;
+        opacity: 1;
+        box-shadow: none;
+        cursor: default;
+    }
+
+    & .chat-input-send-btn .iconify,
+    & .chat-input-stop-btn .iconify,
+    & .chat-input-send-btn .w-4,
+    & .chat-input-stop-btn .w-4 {
+        width: 1.5rem !important;
+        height: 1.5rem !important;
+    }
+
+    & .chat-input-stop-btn {
+        background: var(--md-sys-color-error) !important;
+        color: var(--md-sys-color-on-error) !important;
+    }
+    & .chat-input-attachments {
+        position: relative;
+        margin: 0.75rem 0.75rem 0;
+        padding: 0;
+    }
+    @media (width < 768px), (pointer: coarse) {
+
+        & .chat-input-editor,
+        & .ProseMirror {
+            font-size: 1rem;
+        }
+
+        & .ProseMirror:focus p.is-editor-empty:first-child::after {
+            border-radius: 999px;
+            background: var(--md-sys-color-primary);
+        }
+        & .chat-input-editor {
+            min-height: 1.5rem !important;
+        }
+
+        & .chat-input-editor-container {
+            min-height: 2.5rem !important;
+            padding: 0.5rem 3.5rem 0.5rem 6.5rem !important;
+        }
+        & .chat-input-bottom-controls {
+            height: 3.5rem;
+        }
+
+        & .chat-input-inner-container {
+            padding: 0.5rem 0 !important;
+        }
+
+        & .chat-input-bottom-controls-left {
+            left: 0.5rem;
+            gap: 8px;
+        }
+        & .chat-input-bottom-controls-right {
+            right: 0.5rem;
+        }
+
+        & .chat-input-attachments {
+            margin: 0.5rem 0.5rem 0;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button,
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button {
+            position: relative;
+            min-width: 40px !important;
+            min-height: 40px !important;
+            width: 40px !important;
+            height: 40px !important;
+            padding: 0 !important;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button::before,
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before {
+            inset: -4px;
+            height: auto;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn,
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-stop-btn {
+            position: relative;
+            flex-basis: 40px;
+            min-width: 40px !important;
+            min-height: 40px !important;
+            width: 40px !important;
+            height: 40px !important;
+            padding: 0 !important;
+        }
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn::before,
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-stop-btn::before {
+            inset: -4px;
+            height: auto;
+        }
+
+        & .chat-input-attachment-btn .iconify,
+        & .chat-input-settings-btn .iconify,
+        & .chat-input-send-btn .iconify,
+        & .chat-input-stop-btn .iconify {
+            width: 1.5rem !important;
+            height: 1.5rem !important;
+            min-width: 1.5rem;
+            min-height: 1.5rem;
+        }
+    }
+    @media (min-width: 768px) {
+        @container (max-width: 480px) {
+            & .chat-input-inner-container {
+                padding: 0.5rem 0.75rem !important;
+            }
+            & .chat-input-editor-container {
+                padding: 0 0.5rem !important;
+            }
+
+            & .chat-input-bottom-controls {
+                height: auto;
+                min-height: 44px;
+            }
+        }
+    }
+    @media (width < 768px), (pointer: coarse) {
+        &.chat-input-main--multiline .chat-input-inner-container {
+            padding: 0.5rem 0.5rem 0 !important;
+        }
+
+        &.chat-input-main--multiline .chat-input-editor-container {
+            padding: 0.25rem 0.5rem !important;
+        }
+
+        &.chat-input-main--multiline .chat-input-bottom-controls {
+            height: 3.5rem;
+        }
+    }
 }

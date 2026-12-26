@@ -1,6 +1,6 @@
 {
   "name": "@or3/cloud",
-  "version": "0.1.144",
+  "version": "0.1.148",
   "description": "Install and operate the OR3 Cloud container distribution",
   "type": "module",
   "license": "GPL-3.0",
@@ -10,7 +10,7 @@
     "directory": "packages/or3-cloud"
   },
   "engines": {
-    "node": "^24.22.1"
+    "node": "^24.24.0"
   },
   "bin": {
     "or3": "./dist/cli.mjs"
@@ -27,7 +27,8 @@
   "scripts": {
     "build": "bun build src/cli.ts --target=node --format=esm --outfile=dist/cli.mjs && bun build src/dashboard-lifecycle.ts --target=node --format=esm --outfile=assets/dashboard-lifecycle.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "check": "bun run typecheck && bun run build && bun test",
+    "test": "bun test --parallel=2",
+    "check": "bun run typecheck && bun run build && bun run test",
     "check:smoke": "bun run typecheck && bun run build && bun test test/cli.test.ts",
     "prepack": "bun run build",
     "pack:check": "npm pack --dry-run --ignore-scripts"

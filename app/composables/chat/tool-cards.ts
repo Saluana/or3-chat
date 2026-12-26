@@ -2,7 +2,7 @@ import { getContributionSurfaceSelection } from '~/composables/plugins/contribut
 import { shallowRef, markRaw } from 'vue';
 import type { ToolCardModule, ToolCardPresentation } from '@or3/plugin-sdk/cards';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
-import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
 import { CONNECTOR_TOOL_PREFIX, isConnectorToolName } from '~/utils/connectors/connector-result';
 import {
     createRegistrationHandle,
@@ -40,7 +40,7 @@ export function registerToolCardBinding(input: ToolCardBinding): RegistrationHan
     if (
         !input.tool ||
         (input.ownerPluginId !== null &&
-            useToolRegistry().ownerOf(input.tool) !== input.ownerPluginId)
+            useToolRegistryRead().ownerOf(input.tool) !== input.ownerPluginId)
     )
         throw new ToolCardConflictError(
             'A plugin can bind only its own registered tool'
@@ -78,12 +78,12 @@ export function resolveToolCard(tool: string): ToolCardBinding | null {
     const binding = registry.get(tool)?.binding ?? (host?.ownerPluginId === null ? host : undefined);
     if (!binding || binding.available?.() === false) return null;
     // Host connector cards can render saved data after their action is unregistered.
-    if (!useToolRegistry().getTool(tool) && !(binding.ownerPluginId === null && isConnectorToolName(tool)))
+    if (!useToolRegistryRead().getTool(tool) && !(binding.ownerPluginId === null && isConnectorToolName(tool)))
         return null;
     if (
         binding.ownerPluginId !== null &&
         (!getContributionSurfaceSelection().isSelected('chat-tool-cards') ||
-            useToolRegistry().ownerOf(tool) !== binding.ownerPluginId ||
+            useToolRegistryRead().ownerOf(tool) !== binding.ownerPluginId ||
             !getPluginGateDecision(binding.ownerPluginId).allowed)
     )
         return null;

@@ -49,6 +49,10 @@ export type SelectedPackageRouteCatalog =
           readonly blockCode: 'package-pointer-unavailable' | 'package-manifest-invalid';
       };
 
+// Only parsed, immutable package contents are reusable. Check the file
+// identity on every hit so deletion or out-of-band corruption fails closed.
+const manifests = new Map<string, { identity: string; manifest: Or3ExtensionManifestV2 }>();
+
 /**
  * Reads server routes for the startup-selected immutable package version.
  * Does not authorize the caller; access checks remain in the dispatcher.
@@ -72,9 +76,16 @@ export class PluginPackageRouteCatalog {
     async readManifest(pluginId: string, packageDigest: Sha256): Promise<PackageManifestRead> {
         try {
             const packageRoot = this.packages.packagePath(pluginId, packageDigest);
-            const raw = JSON.parse(
-                await fs.readFile(resolve(packageRoot, 'or3.manifest.json'), 'utf8')
-            ) as unknown;
+            const path = resolve(packageRoot, 'or3.manifest.json');
+            const key = JSON.stringify([pluginId, packageDigest, packageRoot]);
+            const stat = await fs.stat(path, { bigint: true });
+            const identity = [stat.dev, stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join(':');
+            const cached = manifests.get(key);
+            if (cached?.identity === identity) {
+                return Object.freeze({ status: 'ready', pluginId, packageDigest, packagePath: packageRoot,
+                    manifest: structuredClone(cached.manifest) });
+            }
+            const raw = JSON.parse(await fs.readFile(path, 'utf8')) as unknown;
             const parsed = Or3ExtensionManifestV2Schema.safeParse(raw);
             if (!parsed.success) {
                 return Object.freeze({
@@ -83,6 +94,8 @@ export class PluginPackageRouteCatalog {
                     blockCode: 'package-manifest-invalid',
                 });
             }
+            if (manifests.size >= 128) manifests.delete(manifests.keys().next().value!);
+            manifests.set(key, { identity, manifest: structuredClone(parsed.data) });
             return Object.freeze({
                 status: 'ready',
                 pluginId,
@@ -146,10 +159,15 @@ export class PluginPackageRouteCatalog {
         });
     }
 
-    async listSelected(): Promise<readonly SelectedPackageRouteCatalog[]> {
+    async listSelected(onlyPluginIds?: readonly string[]): Promise<readonly SelectedPackageRouteCatalog[]> {
+        if (onlyPluginIds?.length === 0) return Object.freeze([]);
+        const only = onlyPluginIds && new Set(onlyPluginIds);
         const pluginIds = await this.pointers.listPluginIds();
+        // Intersect regular filenames before opening pointers. A missing
+        // pointer must not shadow an enabled legacy plugin of the same name.
+        const selectedIds = only ? pluginIds.filter((id) => only.has(id)) : pluginIds;
         return Object.freeze(
-            await Promise.all(pluginIds.map((pluginId) => this.readSelected(pluginId)))
+            await Promise.all(selectedIds.map((pluginId) => this.readSelected(pluginId)))
         );
     }
 }

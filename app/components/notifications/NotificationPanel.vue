@@ -57,12 +57,15 @@
 
         <!-- Footer: clear all, confirmed in place -->
         <div
-            v-if="notifications.length > 0"
+            v-if="notifications.length > 0 || openActivity"
             class="notification-panel-footer flex min-h-11 items-center gap-2 px-3 py-1.5"
             :class="showClearConfirm ? 'justify-between' : 'justify-end'"
         >
             <template v-if="!showClearConfirm">
+                <UButton v-if="openActivity" class="mr-auto" size="xs" variant="ghost" color="neutral"
+                    @click="closePopover?.(); openActivity()">Activity Center</UButton>
                 <UButton
+                    v-if="notifications.length"
                     v-bind="clearAllButtonProps"
                     @click="showClearConfirm = true"
                 >
@@ -88,12 +91,16 @@
 
 <script setup lang="ts">
 import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
-import { computed, ref, watch } from 'vue';
+import { NOTIFICATION_POPOVER_CLOSE_KEY } from './notification-popover';
+import { computed, inject, ref, watch, type ComputedRef } from 'vue';
 import { getDb } from '~/db/client';
 import type { Notification } from '~/db/schema';
 import { useIcon } from '~/composables/useIcon';
 import { useNotifications } from '~/composables/notifications/useNotifications';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+
+const closePopover = inject<() => void>(NOTIFICATION_POPOVER_CLOSE_KEY);
+const openActivity = inject<ComputedRef<(() => Promise<void>) | undefined> | null>('or3:open-activity', null);
 
 const iconBell = useIcon('notification.bell');
 const iconTrash = useIcon('ui.trash');

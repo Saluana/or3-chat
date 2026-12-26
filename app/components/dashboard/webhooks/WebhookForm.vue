@@ -22,7 +22,9 @@
                 <!-- Signing secret reveal (post-create) -->
                 <div
                     v-if="revealedSecret"
-                    class="rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[color:var(--md-primary)] bg-[var(--md-primary)]/8 p-4"
+                    ref="secretPanel"
+                    tabindex="-1"
+                    class="outline-none rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[color:var(--md-primary)] bg-[var(--md-primary)]/8 p-4"
                 >
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div class="min-w-0 flex-1">
@@ -149,12 +151,12 @@
                             </p>
                             <div class="space-y-2">
                                 <div
-                                    v-for="(hookName, index) in customHooks"
-                                    :key="`${index}:${hookName}`"
+                                    v-for="(hook, index) in customHooks"
+                                    :key="hook.id"
                                     class="flex items-center gap-2"
                                 >
                                     <UInput
-                                        :model-value="hookName"
+                                        :model-value="hook.name"
                                         :aria-label="`Custom hook ${index + 1}`"
                                         class="flex-1"
                                         size="sm"
@@ -209,6 +211,7 @@
                     {{ revealedSecret && !props.webhook ? 'Done' : 'Cancel' }}
                 </UButton>
                 <UButton
+                    v-if="!revealedSecret"
                     color="primary"
                     size="modal"
                     :loading="saving"
@@ -222,9 +225,8 @@
 </template>
 
 <script setup lang="ts">
-import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
-
 import AppModal from '~/components/ui/AppModal.vue';
+import { webhookMutationHeaders } from '~/composables/webhooks/useManagedWebhooks';
 import {
     ADMIN_WEBHOOK_EVENT_DESCRIPTIONS,
     ADMIN_WEBHOOK_EVENT_TYPES,
@@ -252,18 +254,20 @@ const toast = useToast();
 const { getMessage } = useApiError();
 
 // Only translate known server validation outcomes; never render response text.
-const webhookUrlErrors: Record<string, string> = {
+const webhookSaveErrors: Record<string, string> = {
     'Webhook URL cannot target a private IP': 'Webhook URLs cannot use private or local addresses.',
     'Webhook URL could not be resolved': 'The webhook hostname could not be resolved.',
     'Webhook URL must use HTTPS': 'Use an HTTPS URL for this webhook.',
     'Invalid webhook URL': 'Enter a valid webhook URL.',
+    'Webhook limit exceeded': 'You have reached the webhook limit. Delete a webhook you no longer use, then try again.',
+    'Invalid or reserved custom hook name': 'Enter a custom hook name such as db.messages.create:action:after.',
 };
 function webhookSaveError(error: unknown): string {
     if (error && typeof error === 'object') {
         const response = error as { statusCode?: unknown; data?: { statusMessage?: unknown } };
         const status = response.data?.statusMessage;
-        if (response.statusCode === 400 && typeof status === 'string' && Object.hasOwn(webhookUrlErrors, status)) {
-            return webhookUrlErrors[status]!;
+        if (response.statusCode === 400 && typeof status === 'string' && Object.hasOwn(webhookSaveErrors, status)) {
+            return webhookSaveErrors[status]!;
         }
     }
     return getMessage(error, 'Unable to save webhook');
@@ -272,11 +276,16 @@ function webhookSaveError(error: unknown): string {
 const url = ref('');
 const label = ref('');
 const selectedEvents = ref<string[]>([]);
-const customHooks = ref<string[]>([]);
-const workspaceFilter = ref<string>('');
+let nextHookId = 0;
+const makeHook = (name: string) => ({ id: nextHookId++, name });
+const customHooks = ref<ReturnType<typeof makeHook>[]>([]);
+// The select menu cannot hold an empty value.
+const ALL_WORKSPACES = 'all';
+const workspaceFilter = ref<string>(ALL_WORKSPACES);
 const saving = ref(false);
 const formError = ref<string | null>(null);
 const revealedSecret = ref<string | null>(null);
+const secretPanel = ref<HTMLElement | null>(null);
 
 const eventOptions = computed(() => {
     if (props.admin) {
@@ -292,13 +301,21 @@ const eventOptions = computed(() => {
     }));
 });
 
-const workspaceOptions = computed(() => [
-    { label: 'All workspaces', value: '' },
-    ...(props.workspaces ?? []).map((workspace) => ({
-        label: workspace.name,
-        value: workspace.id,
-    })),
-]);
+const workspaceOptions = computed(() => {
+    const options = [
+        { label: 'All workspaces', value: ALL_WORKSPACES },
+        ...(props.workspaces ?? []).map((workspace) => ({
+            label: workspace.name,
+            value: workspace.id,
+        })),
+    ];
+    // Only the first page of workspaces is listed.
+    const current = props.webhook?.workspace_id;
+    if (current && !options.some(({ value }) => value === current)) {
+        options.push({ label: current, value: current });
+    }
+    return options;
+});
 
 const modalTitle = computed(() =>
     props.webhook
@@ -334,13 +351,10 @@ function resetFromProps() {
     url.value = props.webhook?.url ?? '';
     label.value = props.webhook?.label ?? '';
     selectedEvents.value = [...(props.webhook?.events ?? [])];
-    customHooks.value =
-        props.admin && props.webhook
-            ? [...props.webhook.custom_hooks]
-            : props.admin
-              ? []
-              : [];
-    workspaceFilter.value = props.webhook?.workspace_id ?? '';
+    customHooks.value = props.admin && props.webhook
+        ? props.webhook.custom_hooks.map(makeHook)
+        : [];
+    workspaceFilter.value = props.webhook?.workspace_id ?? ALL_WORKSPACES;
     formError.value = null;
     revealedSecret.value = null;
 }
@@ -365,13 +379,12 @@ function selectAllEvents() {
 }
 
 function addCustomHook() {
-    customHooks.value = [...customHooks.value, ''];
+    customHooks.value.push(makeHook(''));
 }
 
 function updateCustomHook(index: number, value: string | number) {
-    customHooks.value = customHooks.value.map((entry, currentIndex) =>
-        currentIndex === index ? String(value) : entry
-    );
+    const hook = customHooks.value[index];
+    if (hook) hook.name = String(value);
 }
 
 function removeCustomHook(index: number) {
@@ -381,11 +394,20 @@ function removeCustomHook(index: number) {
 }
 
 async function copySecret() {
-    if (!revealedSecret.value || !import.meta.client) {
+    if (!revealedSecret.value) {
         return;
     }
 
-    await navigator.clipboard.writeText(revealedSecret.value);
+    try {
+        await navigator.clipboard.writeText(revealedSecret.value);
+    } catch {
+        toast.add({
+            title: 'Copy failed',
+            description: 'Select the signing secret and copy it yourself.',
+            color: 'error',
+        });
+        return;
+    }
     toast.add({
         title: 'Signing secret copied',
         color: 'success',
@@ -401,7 +423,7 @@ function validateForm(): string | null {
     }
 
     const normalizedCustomHooks = customHooks.value
-        .map((value) => value.trim())
+        .map(({ name }) => name.trim())
         .filter(Boolean);
 
     if (selectedEvents.value.length === 0 && normalizedCustomHooks.length === 0) {
@@ -419,7 +441,11 @@ function validateForm(): string | null {
     return null;
 }
 
+let formRevision = 0;
+onBeforeUnmount(() => { formRevision++; });
 async function submit() {
+    if (saving.value || !isOpen.value) return;
+    const request = formRevision;
     const invalid = validateForm();
     // The URL field already shows its own message beneath the input.
     formError.value = invalid === urlValidationMessage.value ? null : invalid;
@@ -438,22 +464,23 @@ async function submit() {
 
     if (props.admin) {
         body.custom_hooks = customHooks.value
-            .map((value) => value.trim())
+            .map(({ name }) => name.trim())
             .filter(Boolean);
-        body.workspace_id = workspaceFilter.value || null;
+        body.workspace_id = workspaceFilter.value === ALL_WORKSPACES ? null : workspaceFilter.value;
     }
 
     try {
         if (props.webhook) {
-            const response = await $fetch<{ webhook: ManagedWebhook }>(
+            const response = await $fetch<{ webhook: ManagedWebhook }, `${typeof basePath}/${string}`>(
                 `${basePath}/${props.webhook.id}`,
                 {
                     method: 'PATCH',
-                    headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
+                    headers: webhookMutationHeaders(basePath),
                     body,
                     credentials: 'include',
                 }
             );
+            if (request !== formRevision) return;
             emit('saved', response.webhook);
             isOpen.value = false;
             return;
@@ -462,20 +489,24 @@ async function submit() {
         const response = await $fetch<{
             webhook: ManagedWebhook;
             signing_secret: string;
-        }>(basePath, {
+        }, typeof basePath>(basePath, {
             method: 'POST',
-            headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
+            headers: webhookMutationHeaders(basePath),
             body,
             credentials: 'include',
         });
 
+        if (request !== formRevision) return;
         // The revealed signing secret confirms creation in place.
         revealedSecret.value = response.signing_secret;
         emit('saved', response.webhook);
+        // The submit button sits below a long form. Bring the secret into view.
+        await nextTick();
+        secretPanel.value?.focus();
     } catch (error: unknown) {
-        formError.value = webhookSaveError(error);
+        if (request === formRevision) formError.value = webhookSaveError(error);
     } finally {
-        saving.value = false;
+        if (request === formRevision) saving.value = false;
     }
 }
 
@@ -483,9 +514,11 @@ watch(
     [isOpen, () => props.webhook?.id, () => props.admin],
     ([open]) => {
         if (open) {
+            formRevision++;
+            saving.value = false;
             resetFromProps();
         }
     },
-    { immediate: true }
+    { immediate: true, flush: 'sync' }
 );
 </script>

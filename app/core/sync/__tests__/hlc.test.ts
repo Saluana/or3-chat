@@ -45,6 +45,17 @@ describe('HLC utility', () => {
         vi.restoreAllMocks();
     });
 
+    it.each(['read', 'write'])('keeps a stable device ID when local storage fails on %s', failure => {
+        const fail = () => { throw new DOMException('Storage unavailable', 'SecurityError'); };
+        vi.stubGlobal('localStorage', { getItem: failure === 'read' ? fail : () => null, setItem: fail });
+        try {
+            const id = getDeviceId();
+            expect(id).toBe(fixedUuid.slice(0, 8));
+            expect(getDeviceId()).toBe(id);
+            expect(generateHLC()).toContain(id);
+        } finally { vi.unstubAllGlobals(); }
+    });
+
     it('increments counter when time does not advance', () => {
         let now = 1700000000000;
         vi.spyOn(Date, 'now').mockImplementation(() => now);

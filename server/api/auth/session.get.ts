@@ -24,6 +24,7 @@ import { getClientIp, normalizeProxyTrustConfig } from '../../utils/net/request-
 import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
 import { canUseDeviceConnectors, resolveCloudAccess } from '../../cloud/access';
+import { readWorkspaceHome } from '../../workspaces/chat-home';
 
 /**
  * GET /api/auth/session
@@ -52,7 +53,6 @@ export default defineEventHandler(async (event) => {
 
     // Get proxy-safe client IP
     const config = useRuntimeConfig();
-    const syncConfig = (config as { sync?: { enabled?: boolean } }).sync;
     const secrets = config.secrets as typeof config.secrets | undefined;
     const proxyConfig = normalizeProxyTrustConfig(config.security.proxy);
     
@@ -88,36 +88,44 @@ export default defineEventHandler(async (event) => {
         reserve(identity ? subject : clientIP, identity ? 'auth:session:account' : 'auth:session');
         admitted.add(subject);
     });
-    const entitlements = session.authenticated
-        ? await resolveEntitlements(event, session).catch(() => [])
-        : [];
+    const appAccessAllowed = session.authenticated && can(session, 'workspace.read', {
+        kind: 'workspace', id: session.workspace?.id,
+    }).allowed;
+    const shopEnabled = session.authenticated && useRuntimeConfig(event).public.features.shop.enabled;
+    const canManageWorkspacePlugins = appAccessAllowed && Boolean(session.workspace) && can(session, 'plugins.manage', {
+        kind: 'workspace', id: session.workspace?.id,
+    }).allowed;
+    const sync = getActiveSyncGatewayAdapter();
+    const workspaceItemCapability = appAccessAllowed && sync?.capabilities?.workspaceItems === 'v1' ? 'v1' : undefined;
+    // Independent lookups share one round of latency, including connector access.
+    const [entitlements, explorerCapability, cloudAccess, workspaceHome, deviceConnectorsAllowed] = await Promise.all([
+        session.authenticated ? resolveEntitlements(event, session).catch(() => []) : [],
+        appAccessAllowed && session.workspace && sync
+            ? sync.getExplorerCapability
+                ? sync.getExplorerCapability(event, { workspaceId: session.workspace.id }).catch(() => undefined)
+                : sync.capabilities?.explorer
+            : undefined,
+        session.authenticated ? resolveCloudAccess(event, session) : undefined,
+        appAccessAllowed && session.workspace ? readWorkspaceHome(event, session, session.workspace.id) : undefined,
+        appAccessAllowed ? canUseDeviceConnectors(event, session) : false,
+    ]);
     const clientSession = session.authenticated
         ? {
               ...session,
               entitlements,
           }
         : null;
-
-    const appAccessAllowed = session.authenticated && can(session, 'workspace.read', {
-        kind: 'workspace', id: session.workspace?.id,
-    }).allowed;
-    const sync = getActiveSyncGatewayAdapter();
-    const workspaceItemCapability = appAccessAllowed && sync?.capabilities?.workspaceItems === 'v1' ? 'v1' : undefined;
-    const explorerCapability = appAccessAllowed && session.workspace && sync
-        ? sync.getExplorerCapability
-            ? await sync.getExplorerCapability(event, { workspaceId: session.workspace.id }).catch(() => undefined)
-            : sync.capabilities?.explorer
-        : undefined;
-    const cloudAccess = session.authenticated ? await resolveCloudAccess(event, session) : undefined;
     return {
         session: clientSession,
         appAccessAllowed,
+        ...(session.authenticated ? { shopEnabled, canManageWorkspacePlugins } : {}),
+        ...(workspaceHome ? { workspaceHome } : {}),
         ...(appAccessAllowed && templateHostEnabled(event) ? { workspaceTemplatesEnabled: true } : {}),
         ...(appAccessAllowed && config.auth.offlineWorkspaceAccess === true ? { offlineWorkspaceAccess: true } : {}),
         ...(cloudAccess ? { cloudAccess } : {}),
-        ...(appAccessAllowed && await canUseDeviceConnectors(event, session) ? { deviceConnectorsAllowed: true } : {}),
+        ...(deviceConnectorsAllowed ? { deviceConnectorsAllowed: true } : {}),
         ...(secrets?.provider ? { secretStoreEnabled: true } : {}),
-        ...(appAccessAllowed && syncConfig?.enabled === true && typeof sync?.readDocumentPreview === 'function'
+        ...(appAccessAllowed && config.sync.enabled === true && typeof sync?.readDocumentPreview === 'function'
             ? { documentPreviewCapability: 'v1' as const } : {}),
         ...(workspaceItemCapability ? { workspaceItemCapability } : {}),
         ...(explorerCapability ? { explorerCapability } : {}),

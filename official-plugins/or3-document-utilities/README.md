@@ -40,6 +40,11 @@ replace the selection, or continue in chat.
 
 ## Authoring
 
+Supply `@or3/plugin-sdk` 2.3.0 from Chat as a build peer in the parent
+`node_modules`. Bun skips automatic peer installation for offline builds.
+The SDK is required for generation, testing and bundling. The client ships
+with the code it needs. Use Bun 1.3.14 and the matching SDK CLI.
+
 ```sh
 bun .authoring/generate.mjs --check
 bun test
@@ -50,4 +55,4 @@ or3-plugin inspect .
 
 ## License
 
-GPL-3.0 (see `LICENSE`). No third-party runtime code; see `THIRD_PARTY_NOTICES`.
+GPL-3.0-or-later. See `LICENSE` and `THIRD_PARTY_NOTICES`.

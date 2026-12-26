@@ -1,12 +1,9 @@
 <template>
     <div class="space-y-6">
-        <!-- Header Section -->
-        <div>
-            <h2 class="text-2xl font-semibold mb-1">Overview</h2>
-            <p class="text-sm opacity-70">
-                System status and quick widgets.
-            </p>
-        </div>
+        <header>
+            <h1 class="text-2xl font-semibold">Overview</h1>
+            <p class="mt-1 text-sm opacity-70">What needs your attention, and what this site runs on.</p>
+        </header>
 
         <AdminAttention />
 
@@ -20,11 +17,11 @@
 
         <!-- Error -->
         <div v-else-if="errorMessage" class="p-4 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
-            <div class="text-sm font-semibold">Failed to load admin overview</div>
+            <div class="text-sm font-semibold">Could not load the overview</div>
             <div class="text-sm opacity-70 mt-1">{{ errorMessage }}</div>
             <div class="mt-3">
                 <UButton size="xs" icon="i-heroicons-arrow-path" @click="() => refresh()">
-                    Retry
+                    Try again
                 </UButton>
             </div>
         </div>
@@ -37,18 +34,12 @@
                 class="p-4 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]"
             >
                 <template v-if="item">
-                    <div class="text-xs font-medium opacity-60 uppercase tracking-wider mb-1">
+                    <div class="text-sm opacity-70 mb-1">
                         {{ item.label }}
                     </div>
                     <div class="text-lg font-medium flex items-center gap-2">
                         {{ item.value }}
-                        <UBadge 
-                            :color="item.enabled ? 'success' : 'neutral'" 
-                            variant="subtle" 
-                            size="xs"
-                        >
-                            {{ item.enabled ? 'Enabled' : 'Disabled' }}
-                        </UBadge>
+                        <UBadge v-if="!item.enabled && item.value !== 'Off'" color="neutral" variant="subtle" size="sm">Off</UBadge>
                     </div>
                 </template>
             </div>
@@ -63,7 +54,6 @@
 
         <!-- Overview Widgets -->
         <div v-if="!pending && !errorMessage && overviewWidgets.length > 0">
-             <h3 class="text-lg font-semibold mb-4">Dashboard Widgets</h3>
              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <component
                     v-for="widget in overviewWidgets"
@@ -84,6 +74,7 @@
 		} from '~/composables/admin/useAdminPlugins';
 		import { useAdminSystemStatus } from '~/composables/admin/useAdminData';
 import AdminSystemWarnings from '~/components/admin/system/AdminSystemWarnings.vue';
+import { providerName } from '~/utils/admin/provider-names';
 import AdminAttention from '~/components/admin/AdminAttention.vue';
 
 definePageMeta({
@@ -104,10 +95,10 @@ const overviewWidgets = useAdminWidgets('overview');
 const statusItems = computed(() => {
     if (!status.value) return {};
     return {
-        auth: { label: 'Auth Provider', value: status.value.auth.provider, enabled: status.value.auth.enabled },
-        sync: { label: 'Sync Engine', value: status.value.sync.provider, enabled: status.value.sync.enabled },
-        storage: { label: 'Storage', value: status.value.storage.provider, enabled: status.value.storage.enabled },
-        streaming: { label: 'Bg Streaming', value: status.value.backgroundStreaming.enabled ? 'Active' : 'Inactive', enabled: status.value.backgroundStreaming.enabled },
+        auth: { label: 'Sign-in', value: providerName(status.value.auth.provider), enabled: status.value.auth.enabled },
+        sync: { label: 'Database', value: providerName(status.value.sync.provider), enabled: status.value.sync.enabled },
+        storage: { label: 'Storage', value: providerName(status.value.storage.provider), enabled: status.value.storage.enabled },
+        streaming: { label: 'Background replies', value: status.value.backgroundStreaming.enabled ? 'On' : 'Off', enabled: status.value.backgroundStreaming.enabled },
     };
 });
 </script>

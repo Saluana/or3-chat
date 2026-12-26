@@ -99,17 +99,20 @@
             </template>
         </UPopover>
 
-        <!-- Dashboard -->
         <button
-            v-if="dashboardEnabled"
-            v-bind="dashboardNavButtonProps"
-            id="mobile-nav-dashboard"
+            v-if="libraryPage"
+            v-bind="activePageId === LIBRARY_PAGE_ID ? homeButtonActiveProps : homeButtonProps"
+            id="mobile-nav-plugins"
             type="button"
-            aria-label="Dashboard"
-            @click="onToggleDashboard"
+            :aria-pressed="activePageId === LIBRARY_PAGE_ID"
+            aria-label="Plugins"
+            @pointerenter="prefetchSidebarPage(LIBRARY_PAGE_ID)"
+            @focus="prefetchSidebarPage(LIBRARY_PAGE_ID)"
+            @pointerdown="prefetchSidebarPage(LIBRARY_PAGE_ID)"
+            @click="handlePageSelect(LIBRARY_PAGE_ID)"
         >
-            <UIcon :name="iconDashboard" class="mobile-nav-icon" />
-            <span class="mobile-nav-label">Dashboard</span>
+            <UIcon :name="libraryPage.icon || iconPageDefault" class="mobile-nav-icon" />
+            <span class="mobile-nav-label">Plugins</span>
         </button>
 
         <!-- More (overflow pages, account, info, mode) -->
@@ -135,7 +138,7 @@
             :transition="false"
             :overlay="false"
             :ui="{ content: 'more-sheet-dialog bg-transparent! border-0! ring-0! p-0! divide-y-0! z-[80]!' }"
-            @update:open="(open) => (open ? (moreOpen = true) : closeMore())"
+            @update:open="(open: boolean) => (open ? (moreOpen = true) : closeMore())"
         >
             <template #content>
                 <!-- The modal's own transition is off: the sheet slides itself
@@ -222,56 +225,42 @@
                             class="mobile-nav-more-sheet"
                         >
                             <section
-                                v-if="orderedPages.length > 0"
+                                v-if="filesPage || dashboardEnabled"
                                 class="more-section"
                             >
                                 <p class="more-section-label">Workspace</p>
-                                <div
-                                    class="more-tile-grid"
-                                    :class="
-                                        orderedPages.length === 1
-                                            ? 'more-tile-grid--single'
-                                            : ''
-                                    "
-                                >
+                                <div class="more-tile-grid" :class="{ 'more-tile-grid--single': !filesPage || !dashboardEnabled }">
                                     <button
-                                        v-for="(page, index) in orderedPages"
-                                        :key="`mobile-nav-more-page-${page.id}`"
-                                        :id="`mobile-nav-page-${page.id}`"
+                                        v-if="filesPage"
+                                        id="mobile-nav-page-sidebar-files"
                                         type="button"
-                                        class="more-tile"
-                                        :class="[
-                                            `more-tile--accent-${tileAccent(index)}`,
-                                            {
-                                                'more-tile--active':
-                                                    activePageId === page.id,
-                                            },
-                                        ]"
-                                        :aria-pressed="activePageId === page.id"
-                                        :aria-label="page.label"
+                                        class="more-tile more-tile--accent-primary"
+                                        aria-label="Files"
                                         @touchstart.passive="selectMoreTouch.onTouchstart"
                                         @touchmove.passive="selectMoreTouch.onTouchmove"
                                         @touchcancel="selectMoreTouch.onTouchcancel"
-                                        @touchend="selectMoreTouch.onTouchend($event, page.id)"
-                                        @click="onMorePageSelect(page.id)"
+                                        @touchend="selectMoreTouch.onTouchend($event, filesPage.id)"
+                                        @pointerenter="prefetchSidebarPage(filesPage.id)"
+                                        @focus="prefetchSidebarPage(filesPage.id)"
+                                        @pointerdown="prefetchSidebarPage(filesPage.id)"
+                                        @click="onMorePageSelect(filesPage.id)"
                                     >
-                                        <span
-                                            class="more-tile-icon"
-                                            aria-hidden="true"
-                                        >
-                                            <AppIcon
-                                                :image="page.image"
-                                                :icon="page.icon || iconPageDefault"
-                                            />
+                                        <span class="more-tile-icon" aria-hidden="true">
+                                            <AppIcon :image="filesPage.image" :icon="filesPage.icon || iconPageDefault" />
                                         </span>
-                                        <span class="more-tile-copy">
-                                            <span class="more-tile-label">{{
-                                                page.label
-                                            }}</span>
-                                            <span class="more-tile-desc">{{
-                                                pageDescription(page)
-                                            }}</span>
+                                        <span class="more-tile-label">Files</span>
+                                    </button>
+                                    <button
+                                        v-if="dashboardEnabled"
+                                        id="mobile-nav-dashboard"
+                                        type="button"
+                                        class="more-tile more-tile--accent-secondary"
+                                        @click="onToggleDashboard"
+                                    >
+                                        <span class="more-tile-icon" aria-hidden="true">
+                                            <UIcon :name="iconDashboard" />
                                         </span>
+                                        <span class="more-tile-label">Dashboard</span>
                                     </button>
                                 </div>
                             </section>
@@ -443,13 +432,12 @@ import { useDialogFocus } from '~/composables/ui/useDialogFocus';
 import { navigateTo, useHead, useRuntimeConfig, useToast } from '#imports';
 import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
-import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { mergeOverrideClasses } from '~/theme/_shared/merge-override-classes';
 import { useIcon } from '~/composables/useIcon';
 import AppIcon from '~/components/ui/AppIcon.vue';
 import { useOr3Config } from '~/composables/useOr3Config';
-import { LIBRARY_PAGE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
+import { LIBRARY_PAGE_ID } from '~/composables/sidebar/useRailLayout';
 import {
     projectProfileItems,
     resolvedWorkspaceProfile,
@@ -473,7 +461,6 @@ provide('or3:auth-ui-layout', 'more-sheet');
 
 const DEFAULT_PAGE_ID = 'sidebar-home';
 
-const TILE_ACCENTS = ['primary', 'secondary', 'tertiary'] as const;
 
 const iconPageHome = useIcon('sidebar.page.home');
 const iconPageDefault = useIcon('sidebar.page.default');
@@ -631,28 +618,13 @@ watch(moreOpen, (open) => {
     }
 });
 
-function tileAccent(index: number) {
-    return TILE_ACCENTS[index % TILE_ACCENTS.length] ?? 'primary';
-}
-
-function pageDescription(page: { id: string; label: string; description?: string }) {
-    return page.description ?? `Open ${page.label}`;
-}
-
-/* ---------------- Pages (mobile projection) ---------------- */
-
-const { listSidebarPages } = useSidebarPages();
+const { listSidebarPages, prefetchSidebarPage } = useSidebarPages();
 const { activePageId, setActivePage } = useActiveSidebarPage();
-const { openProjectsSidebar } = useProjectSidebar();
-
-const railLayout = useRailLayout();
-const projectedPages = computed(() => {
-    void resolvedWorkspaceProfile.value;
-    return projectProfileItems(
-        'mobile-bottom-navigation',
-        listSidebarPages.value
-    );
-});
+const availablePages = computed(() => projectProfileItems('navigation', listSidebarPages.value));
+const filesPage = computed(() =>
+    projectProfileItems('mobile-bottom-navigation', availablePages.value).find(page => page.id === 'sidebar-files')
+);
+const libraryPage = computed(() => availablePages.value.find(page => page.id === LIBRARY_PAGE_ID));
 
 const showHomePage = computed(() =>
     resolvedWorkspaceProfile.value.mobile.bottomNavigation.includes(
@@ -660,39 +632,15 @@ const showHomePage = computed(() =>
     )
 );
 
-// Home / chats / docs render inside the home page scroll, not the bar
-const orderedPages = computed(() => {
-    if (!projectedPages.value.length) return [];
-    const hiddenPages = new Set([
-        DEFAULT_PAGE_ID,
-        'sidebar-chats',
-        'sidebar-docs',
-        'sidebar-projects-home',
-    ]);
-    // Unpinned plugins live in the plugin library.
-    const pins = new Set(railLayout.pins.value);
-    const pages = projectedPages.value.filter((page) =>
-        !hiddenPages.has(page.id) && (!page.pluginId || pins.has(page.id)));
-    // The plugin library and pinned plugins follow the profile's pages.
-    const shown = new Set(pages.map((page) => page.id));
-    const available = projectProfileItems('navigation', listSidebarPages.value);
-    const byId = new Map(available.map((page) => [page.id, page]));
-    for (const id of [LIBRARY_PAGE_ID, ...railLayout.pins.value]) {
-        const page = byId.get(id);
-        if (page && !shown.has(id)) pages.push(page);
-    }
-    return pages;
-});
-
 const toast = useToast();
 
 async function handlePageSelect(pageId: string) {
     if (pageId === DEFAULT_PAGE_ID) {
         await navigateTo('/');
     }
-    if (pageId === activePageId.value && pageId !== 'sidebar-projects-home') return;
+    if (pageId === activePageId.value) return;
     try {
-        const ok = pageId === 'sidebar-projects-home' ? await openProjectsSidebar() : await setActivePage(pageId);
+        const ok = await setActivePage(pageId);
         if (!ok) {
             const page = listSidebarPages.value.find((p) => p.id === pageId);
             toast.add({
@@ -793,7 +741,6 @@ const homeButtonProps = createNavItemProps();
 const homeButtonActiveProps = createNavItemProps('active');
 const searchButtonProps = createNavItemProps();
 const moreButtonProps = createNavItemProps();
-const dashboardNavButtonProps = createNavItemProps();
 
 // Center create button — container column; the FAB circle itself is styled
 // via .mobile-nav-create-fab (scoped CSS + theme cssSelectors).
@@ -1104,7 +1051,7 @@ const createItemProps = computed(() => {
     flex-direction: column;
     align-items: flex-start;
     gap: 0.7rem;
-    min-height: 7.25rem;
+    min-height: 5.5rem;
     min-width: 0;
     padding: 0.85rem 0.8rem;
     border: var(--md-border-width, 1px) solid
@@ -1130,14 +1077,6 @@ const createItemProps = computed(() => {
     background: var(--md-surface-active);
 }
 
-.more-tile--active {
-    border-width: var(--md-border-width-strong, var(--md-border-width, 1px));
-    border-color: color-mix(in srgb, var(--md-primary) 45%, transparent);
-    background: color-mix(in srgb, var(--md-primary) 8%, var(--md-surface));
-    box-shadow: inset 0 0 0 1px
-        color-mix(in srgb, var(--md-primary) 18%, transparent);
-}
-
 .more-tile-icon {
     display: flex;
     align-items: center;
@@ -1157,10 +1096,6 @@ const createItemProps = computed(() => {
     --more-tile-accent: var(--md-secondary, var(--md-tertiary, var(--md-primary)));
 }
 
-.more-tile--accent-tertiary {
-    --more-tile-accent: var(--md-tertiary, var(--md-primary));
-}
-
 .more-tile-icon :deep(.iconify),
 .more-tile-icon :deep(svg),
 .more-tile-icon :deep(.app-icon) {
@@ -1168,30 +1103,11 @@ const createItemProps = computed(() => {
     height: 1.15rem;
 }
 
-.more-tile-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    min-width: 0;
-    width: 100%;
-}
-
 .more-tile-label {
     font-size: 0.92rem;
     font-weight: 700;
     line-height: 1.2;
     letter-spacing: 0.01em;
-}
-
-.more-tile-desc {
-    font-size: 0.72rem;
-    line-height: 1.35;
-    color: var(--md-on-surface-variant);
-    opacity: 0.82;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
 }
 
 .more-list {

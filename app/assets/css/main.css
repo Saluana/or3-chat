@@ -11,6 +11,8 @@
 	so classes used in Nuxt UI theme overrides are generated. */
 @source "../../../app.config.ts";
 @source "../../**/*.{vue,ts,tsx,js,jsx,mjs,mts,md,mdx}";
+/* Unit tests ship no markup, and editing one should not rebuild the styles. */
+@source not "../../**/__tests__/**";
 /* Scan installed extension plugins so their Tailwind classes get generated. */
 @source "../../../extensions/**/*.{vue,ts,tsx,js,jsx,mjs,mts}";
 
@@ -139,9 +141,7 @@ html[data-or3-tab-restore] .or3-boot-progress {
 	top: env(safe-area-inset-top, 0px);
 	z-index: 9999;
 	display: block;
-	/* It can be a direct #__nuxt child, which root sizing stretches. */
 	height: 2px;
-	max-height: 2px;
 	overflow: hidden;
 	pointer-events: none;
 	opacity: 0;
@@ -188,7 +188,8 @@ html[data-or3-tab-restore] .or3-boot-progress {
 html,
 body,
 #__nuxt,
-#__nuxt>div:where([class], [id]) {
+/* The workspace measures its own height, including on standalone iOS. */
+#__nuxt>div:where([class], [id]):not(:where(#page-container)) {
 	height: 100%;
 }
 
@@ -903,6 +904,12 @@ html[data-elevation] :where([class~='shadow-xl'], [class~='shadow-2xl']) {
 	--default-transition-timing-function: var(--app-motion-easing-standard, var(--ease-out));
 }
 
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+	transition: none !important;
+}
+
 .or3-fade-enter-active,
 .or3-fade-leave-active {
 	transition: opacity var(--app-motion-duration-medium, 200ms)
@@ -970,35 +977,35 @@ html[data-motion-resolved='reduced'] .or3-details::details-content {
    Each utility keeps its previous duration if a third-party theme omits the
    optional motion contract. Responsive/variant utilities are intentionally
    excluded because their media condition remains their own responsibility. */
-html [class~='duration-75'] {
+html .duration-75 {
 	transition-duration: var(--app-motion-duration-fast, 75ms);
 }
 
-html [class~='duration-100'] {
+html .duration-100 {
 	transition-duration: var(--app-motion-duration-fast, 100ms);
 }
 
-html [class~='duration-150'] {
+html .duration-150 {
 	transition-duration: var(--app-motion-duration-fast, 150ms);
 }
 
-html [class~='duration-200'] {
+html .duration-200 {
 	transition-duration: var(--app-motion-duration-medium, 200ms);
 }
 
-html [class~='duration-300'] {
+html .duration-300 {
 	transition-duration: var(--app-motion-duration-medium, 300ms);
 }
 
-html [class~='duration-500'] {
+html .duration-500 {
 	transition-duration: var(--app-motion-duration-slow, 500ms);
 }
 
-html [class~='duration-700'] {
+html .duration-700 {
 	transition-duration: var(--app-motion-duration-slow, 700ms);
 }
 
-html [class~='duration-1000'] {
+html .duration-1000 {
 	transition-duration: var(--app-motion-duration-slow, 1000ms);
 }
 
@@ -1082,22 +1089,44 @@ html [class~='duration-1000'] {
    so the shell divides its 100dvh by the scale. */
 html {
 	--app-ui-zoom: 1;
+	--or3-device-safe-top: env(safe-area-inset-top, 0px);
+	--or3-safe-top: calc(var(--or3-device-safe-top) / var(--app-ui-zoom));
 }
 
-html:has(#page-container) {
+html[data-or3-shell] {
 	--app-ui-zoom: var(--app-ui-scale, 1);
 }
 
-html:has(#page-container) body {
+html[data-or3-shell] body {
 	zoom: var(--app-ui-zoom);
 }
 
-#page-container {
-	height: calc(100dvh / var(--app-ui-zoom));
+/* Isolate layout and style recalculations to self-contained shell regions so
+   streaming, typing, and scrolling never reflow unrelated parts of the page. */
+#main-content {
+	contain: layout style;
 }
 
-.or3-prose,
-.cm-text-user {
+#main-content-container {
+	contain: layout style paint;
+}
+
+.chat-container-root {
+	contain: layout style;
+}
+
+.chat-message-container,
+.chat-message-row {
+	contain: layout style;
+}
+
+#page-container {
+	/* The in-flow plan notice already covers the status bar when visible. */
+	--or3-shell-safe-top: max(0px, var(--or3-safe-top) - var(--or3-billing-banner-height, 0px));
+	height: calc(var(--or3-viewport-height, 100dvh) / var(--app-ui-zoom));
+}
+
+html[data-or3-shell] :is(.or3-prose, .cm-text-user) {
 	zoom: calc(1 / var(--app-ui-zoom));
 }
 
@@ -1121,6 +1150,21 @@ html:has(#page-container) body {
 		):not(.or3-prose *) {
 		zoom: calc(1 / var(--app-ui-zoom));
 	}
+}
+
+/* Clerk measures the portal and subtracts its origin from the card's
+   coordinates. Make that box the absolute card's actual containing block,
+   and use viewport units even when the app has a custom interface zoom. */
+html[data-or3-shell] .cl-userButtonPopoverRootBox {
+	position: relative;
+	zoom: calc(1 / var(--app-ui-zoom));
+}
+
+/* A fixed 100vw shrinks with body zoom. Stretch to the viewport edges
+   without changing the scale of the account or sign-in dialog. */
+html[data-or3-shell] .cl-modalBackdrop {
+	inset-inline: 0 !important;
+	width: auto !important;
 }
 
 /* Floating UI measures a fixed popper wrapper in viewport pixels but places it
@@ -1276,6 +1320,14 @@ html[data-explorer-dragging] * {
 	position: absolute;
 	inset: 0;
 	overflow: hidden;
+}
+
+/* A placeholder that leaves before or during its delayed reveal fades from
+   what is on screen. Otherwise its animation keeps running and covers the
+   content that replaced it. */
+.or3-loading-delay.or3-reveal-leave-active {
+	animation: none;
+	opacity: 0;
 }
 
 /* Reveal the destination of a sign-in navigation. Auth changes hide the

@@ -1,4 +1,5 @@
 /** Real published CLI, Unix socket, token and persistence checks; no provider mocks. */
+import { vaultRuntime } from '../../shared/dev/vault-runtime';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -92,6 +93,17 @@ try {
         assert.equal((await client.resolve({ scope, selector: { name: 'fixture' } })).value, 'synthetic-source-startup-fixture');
         assert.equal(await hash(), initialHash);
     } finally { await profileOwner.close(); }
+    const installation = { scope: { namespace: 'or3', ownerUserId: '@deployment', workspaceId: '@deployment', consumerId: '@or3.invite-email' }, name: 'installation' };
+    const initial = await client.put({ ...installation, expectedRevision: 0, value: 'fixture' });
+    await assert.rejects(client.put({ ...installation, expectedRevision: 0, value: 'stale' }));
+    const second = createClient({ socketPath: configured.NUXT_SECRETS_SOCKET_PATH!, tokenFile: configured.NUXT_SECRETS_TOKEN_FILE!, vaultId: configured.NUXT_SECRETS_VAULT_ID!, serviceUid: Number(configured.NUXT_SECRETS_SERVICE_UID) });
+    assert.equal((await second.resolve({ scope: installation.scope, selector: { name: installation.name } })).value, 'fixture');
+    assert.equal(await second.inspect({ ...installation, scope }), null);
+    await client.delete({ ...installation, expectedRevision: initial.ref.revision });
+    const deleted = await second.inspect(installation);
+    assert.equal(deleted?.state, 'deleted');
+    await second.put({ ...installation, expectedRevision: deleted!.ref.revision, value: 'reinstalled' });
+    passed.push('invite email deployment scope isolation, stale writes, deletion and reinstall');
     const legacy = await prepareSourceSecrets(root, configured, { custodyRoot: profile });
     try {
         assert.equal((await client.resolve({ scope, selector: { name: 'fixture' } })).value, 'synthetic-source-startup-fixture');
@@ -197,7 +209,7 @@ try {
     const socket = configured.NUXT_SECRETS_SOCKET_PATH!;
     const custody = join(root, '.or3/secrets');
     const vaultCli = resolve('node_modules/@or3/secrets/dist/cli.js');
-    const crashed = spawn('bun', ['--no-env-file', vaultCli, 'serve', '--vault-dir', join(custody, 'vault'),
+    const crashed = spawn(vaultRuntime(), ['--no-env-file', vaultCli, 'serve', '--vault-dir', join(custody, 'vault'),
         '--key-file', join(custody, 'master.key'), '--socket', socket], { env: base, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(crashed);
     let crashOutput = '';
@@ -223,7 +235,9 @@ try {
     assert.equal(await hash(), initialHash);
     passed.push('SIGKILL stale-socket recovery and simultaneous launchers preserve credentials/key, share one vault, and await cleanup');
 
-    const live = createServer(connection => connection.end());
+    // This listener only proves reachability. Close both halves of every probe
+    // so server.close() cannot wait on an unauthenticated idle socket.
+    const live = createServer(connection => connection.destroy());
     await new Promise<void>(resolve => live.listen(socket, resolve));
     await chmod(socket, 0o600);
     const liveIdentity = await lstat(socket);

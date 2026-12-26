@@ -10,23 +10,11 @@ and thread, then reject calls if that context no longer matches the active
 workspace. A workspace switch cannot redirect an in-flight search or write to
 the newly focused database.
 
-## Enable tools for a chat
+## Choose default tools
 
-Tools start **off**. Open the chat input's **Settings** and turn on the switch
-beside **Plugins & Connectors** to enable all available tools. Select the
-**Plugins & Connectors** row to choose categories and individual tools. Connectors
-listed there have their own per-chat switch; see
-[Chat connectors](/documentation/plugins/chat-connectors). Turning the main switch off suspends tools
-without changing that selection; turning it back on restores the same setup.
-Each chat remembers its switch and selection after reopening or reloading.
+Installed, enabled plugins start on in new chats. Open **Dashboard → Settings → AI Settings → Default tools** to search by tool or category, switch individual tools on or off, or change a whole category. **Reset tool choices** restores the workspace defaults. The **Plugins** switch in AI Settings pauses all plugin tools for new chats while keeping your choices.
 
-In **Dashboard → AI → Tools**, use **Enable all tools by default** to choose
-whether chats start with all tools on or off. This workspace preference applies
-until a chat saves its own choice. Sending a message captures that chat's current
-preference; later changes to the dashboard default leave saved choices intact.
-Unsent drafts keep their tool choices and pass them to the chat when sent.
-Tools still require a compatible model and the applicable project permissions.
-Document AI has its own tool settings.
+In the composer, open **Settings → Plugins & Connectors** to change tools for one chat. Once you send a message or change a tool in a draft, that conversation keeps its own choices. [Chat connectors](/documentation/plugins/chat-connectors) have separate controls. Tools still require a compatible model and the applicable workspace and project permissions. Document AI has its own tool settings.
 
 ## Appearance tools
 
@@ -47,6 +35,62 @@ change in a specific mode, switch to that mode before applying it.
 The model gets the same one-sentence help shown in Appearance for every setting
 it can change, including advanced color tokens.
 
+## Finding tools
+
+OR3 selects candidates using short ranking hints. The answering model receives complete descriptions up to 4,096 characters in search results and turn suggestions. Longer descriptions have an explicit notice directing the model to use `describe` for the definition. Input signatures are summaries. If the full definition exceeds the tool result budget, OR3 returns the description and a compact signature when they fit. If those also exceed the budget, it tells the model to skip the action. Authorization still runs when a tool is called.
+
+## Home widget tools
+
+Workspace owners with private media storage can design [start screen widgets](/documentation/cloud/workspace-chat-home) in chat. These tools run on the client in signed-in server builds. Only the owner’s explicit **Add to home** or **Update home** action publishes a preview.
+
+| Tool | What it does |
+| --- | --- |
+| `get_widget_guide` | Returns the full authoring guide or one topic from design, layout, images, theming, data, tools, memory, animation, examples and editing. |
+| `list_widget_tools` | Discover enabled Home reads and actions selected for this chat. Pass a tool name to inspect its input parameters, mode and available fields. A manual tool requires confirmation on published Home for every invocation, including reads. |
+| `validate_widget` | Checks a design without previewing or publishing. For edits, include the published `id` and original `revision` from `get_chat_home`. Returns `valid` and `issues`. |
+| `get_chat_home` | Lists published generated widgets. Supply an ID to read the design, shared settings and layout revision. |
+| `create_home_widget` | Previews a design with optional editable settings and a suggested chat prompt. Use it again to revise an unpublished design. |
+| `update_home_widget` | Previews a replacement for a published widget in its existing position. Supply the inspected `id` and `revision`. If the layout changed, read it again and reapply your edits. Keep control keys stable to reuse saved progress. |
+
+Create and update also check the markup, field bindings, timers, prompt references and supported data sources. Use up to 50 distinct control keys across timers and checks. Timer durations must be 1–1,440 minutes. Validation cannot confirm visual fit or live service availability. Review the preview before publishing.
+
+For a native or plugin tool widget use `get_widget_guide` topic `tools`. Request a single `tools.read` and up to four `tools.actions`. Each specifies a tool name, fixed public JSON arguments in `args` and the listed `pluginId` for plugins. The host derives read bindings from the markup and renders action buttons outside the sandbox. For example:
+
+```json
+{
+  "title": "Color mode",
+  "fields": [],
+  "html": "<strong data-bind='mode'></strong>",
+  "tools": {
+    "read": { "tool": "get_appearance", "args": {} },
+    "actions": [
+      { "tool": "set_appearance_mode", "args": { "mode": "light" } },
+      { "tool": "set_appearance_mode", "args": { "mode": "dark" } }
+    ]
+  }
+}
+```
+
+Use [Home tool registration](/documentation/utils/tool-runtime#home-tool-registration) for plugin output fields and row actions. Keep tool widgets separate from public feeds, MCP connectors, external images, links and chat shortcuts.
+
+For a live list, supply a short heading in HTML and a top-level `source` with `url`, `format` (`feed` for RSS/Atom or `json`) and optional `limit` (1–8, default 4). For JSON, use dot-separated `itemsPath` to select an array or object and `titlePath`, `detailPath` and `linkPath` relative to each item. Only the title is required and defaults to `title` for objects. See `get_widget_guide` topic `data` for examples.
+
+### Live data in custom layouts
+
+For custom live cards use data-bind="bitcoin.usd" on text-only elements. OR3 derives up to 32 paths automatically. Never supply bindings in source. Paths use dot-separated keys or indices relative to itemsPath (default response root). $ means the current value. Missing values show —. Use data-format="currency:USD", number, percent (2.5 means 2.5%), date, time or datetime (ISO strings or epoch milliseconds).
+
+Use data-repeat="features" on the element to clone for each array item. Inside it all bindings use paths relative to the item. Use data-repeat="$" for a root array or RSS/Atom entries (title and optional link as plain text). No nested repeats, styles or controls inside repeats. Keep within 1,000 expanded nodes.
+
+Use data-if="available" for truthiness or data-if="price gt 0" for comparisons. Use data-class-if="change lt 0 loss" to toggle a CSS class you define. Operators are gt, gte, lt, lte, eq and ne. Use one word or number as the comparison value. Use `<progress max="10" data-progress="score"></progress>`. Values never become HTML, CSS or executable expressions. For bound JSON use actual API keys. Without bindings OR3 displays a standard list below the HTML. Use that layout for clickable links.
+
+The server returns only the selected scalar values, up to 240 characters each and 64 KiB total.
+
+The server reads one approved public HTTPS URL using GET with no cookies, custom authorization or redirects. The request has an eight-second timeout and 512 KiB response limit. A workspace owner can preview a new address. Members can refresh only a published source. Tools receive neither the fetched rows nor personal approvals.
+
+Use `data-date` and `data-clock` for local values. For live weather or other public APIs, use a top-level `source` object with explicit viewer approval. Identical edits are rejected before a preview is created. Leave out `action` unless a chat shortcut is requested.
+
+Chat tools cannot read personal widget progress. The separate `action.prompt` shortcut adds plain text to the current composer and leaves sending to the user.
+
 ## Conversation tools
 
 | Tool | Behavior |
@@ -54,11 +98,13 @@ it can change, including advanced color tokens.
 | `search_threads` | Searches the existing workspace chat index by title or message text. Returns up to 10 matches and excludes the current chat. |
 | `read_thread` | Reads up to 40 recent, non-deleted user/assistant messages from canonical branch history, including inherited reference messages and excluding superseded retries. Each message is capped at 4,000 characters and the transcript at 18,000; system, tool, and deleted messages are omitted. The result is read-only. |
 | `send_message_to_thread` | Appends a message to another existing thread in the active workspace. It records a user turn by default, or an assistant note when `role: "assistant"` is supplied. It does not start a model reply and cannot target the current chat. |
-| `search_models` | Searches the available model catalog by name, provider, or ID and returns up to 20 matching model IDs. |
-| `delegate_chat` | Creates another chat or continues a specified chat, sends a task to the chosen model, and waits for its reply. The originating chat receives the completed response and can summarize it. |
+| `search_models` | Searches models allowed by your workspace by name, provider, or ID and returns up to 20 matching model IDs. |
+| `delegate_chat` | Creates another chat or continues a specified chat, sends a task to the chosen model, and waits for its reply. If you omit the model, the child inherits the current model. A restricted model is rejected before a new chat is created. The originating chat receives the completed response and can summarize it. |
 
 The write rechecks the originating database immediately before saving and
 refuses a missing or deleted target thread.
+
+OR3 instructs models to reserve side chats for delegation requests or substantial independent work. Simple lookups and home widgets can be handled in the current chat.
 
 Ask for a model by its catalog name or ID and, optionally, a supported reasoning
 effort. Without a model, the originating request's model and reasoning are
@@ -77,8 +123,11 @@ project chats can continue only chats in the same project. A busy target is
 refused. The delegated request uses normal chat permissions and tools, except
 that it cannot delegate again.
 
-The chat icon and elapsed time show the model's activity. For a batch, each
-child has its own activity line. Select a child to open it in another pane on
+The side chat indicator shows elapsed time and how many replies have finished.
+Expand a completed group to see each task, model, and status. A partial failure
+keeps the group open. When a failed browser task has a saved turn, **Retry**
+tries that turn again in its side chat. The original parent reply stays unchanged.
+Select a child to open it in another pane on
 desktop or a workspace tab on mobile, where its conversation remains available
 after completion. Stopping the parent stops the delegated request. Keep the
 originating browser open while it waits; if execution is interrupted, inspect

@@ -9,6 +9,23 @@ import {
     Or3ExtensionManifestV2Schema,
 } from '../types';
 
+import { validChatHomeWidgetManifest } from '../../../../packages/plugin-sdk/src/chat-home-widget-manifest';
+
+it('checks static preview payloads and budgets consistently in SDK and host', async () => {
+    const sample = JSON.parse(await readFile(resolve('examples/plugins/workspace-calendar/or3.manifest.json'), 'utf8'));
+    for (const [nodes, expected] of [
+        [[{ type: 'text', text: 'Sample' }], true],
+        [[{ type: 'text' }], false],
+        [[{ type: 'box', children: [{ type: 'heading', text: 1 }] }], false],
+        [[{ type: 'button', id: 'send', label: 'Send', action: 'send' }], false],
+        [Array.from({ length: 22 }, () => ({ type: 'stack', direction: 'row', children: Array.from({ length: 48 }, () => ({ type: 'divider' })) })), false],
+    ] as const) {
+        sample.chatHomeWidgets[0].preview = { nodes };
+        expect(validChatHomeWidgetManifest(sample)).toBe(expected);
+        expect(Or3ExtensionManifestV2Schema.safeParse(sample).success).toBe(expected);
+    }
+});
+
 const v1Manifest = {
     kind: 'plugin',
     id: 'legacy-plugin',

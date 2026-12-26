@@ -16,7 +16,7 @@
  * - Icon loading or validation
  */
 
-import { ref, shallowRef } from 'vue';
+import { ref, shallowReactive } from 'vue';
 import { DEFAULT_ICONS, type IconToken } from '../../config/icon-tokens';
 
 /**
@@ -57,9 +57,8 @@ export class IconRegistry {
     private activeTheme: string = 'default';
     private version = ref(0);
 
-    // Flattened cache for the active theme to speed up lookups
-    // Using shallowRef avoids deep reactivity overhead on the cache object
-    private activeCache = shallowRef<Record<string, string>>({});
+    // Vue tracks each glyph separately, including reads of missing tokens.
+    private activeCache = shallowReactive(new Map<string, string>());
 
     constructor(defaults: typeof DEFAULT_ICONS = DEFAULT_ICONS) {
         this.defaults = defaults;
@@ -105,11 +104,13 @@ export class IconRegistry {
      */
     private rebuildCache() {
         const overrides = this.themes.get(this.activeTheme);
-        // Merge defaults with overrides into a single flat object
-        this.activeCache.value = {
-            ...this.defaults,
-            ...(overrides || {}),
-        };
+        const next: Record<string, string> = { ...this.defaults, ...overrides };
+        for (const token of this.activeCache.keys()) {
+            if (!Object.hasOwn(next, token)) this.activeCache.delete(token);
+        }
+        for (const [token, glyph] of Object.entries(next)) {
+            this.activeCache.set(token, glyph || 'pixelarticons:alert');
+        }
     }
 
     /**
@@ -119,14 +120,11 @@ export class IconRegistry {
      * - Returns a fallback icon when resolution fails
      */
     resolve(token: IconToken, themeName?: string): string {
-        // Fast path: resolving for active theme
-        if (!themeName || themeName === this.activeTheme) {
-            // Accessing .value tracks dependency on the cache (which updates on theme change)
-            const cache = this.activeCache.value;
-            return cache[token] || 'pixelarticons:alert';
+        if (!themeName) {
+            return this.activeCache.get(token) || 'pixelarticons:alert';
         }
 
-        // Slow path: resolving for a specific non-active theme
+        // Slow path: resolving for a specific named theme
         // Track version to ensure reactivity when new themes are registered
         void this.version.value;
 
@@ -137,7 +135,8 @@ export class IconRegistry {
         }
 
         // 2. Fallback to default
-        return this.defaults[token];
+        // Plugins and themes can pass a token this build does not know.
+        return (this.defaults as Partial<Record<string, string>>)[token] || 'pixelarticons:alert';
     }
 
     /**
@@ -155,6 +154,14 @@ export class IconRegistry {
             themes: Object.fromEntries(this.themes),
             activeTheme: this.activeTheme,
         };
+    }
+
+    // The client loads manifest icons before mounting. Custom themes still
+    // need their server-provided maps when there is no loader to replay.
+    hydrationState(manifest: readonly { name: string }[] = []): IconRegistryState {
+        return manifest.some(entry => entry.name === this.activeTheme)
+            ? { activeTheme: this.activeTheme, themes: {} }
+            : this.state;
     }
 
     /**

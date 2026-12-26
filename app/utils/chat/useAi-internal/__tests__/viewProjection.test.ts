@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { markRaw, ref, watch } from 'vue';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import type { ChatMessage } from '~/utils/chat/types';
 import { createChatViewProjection } from '../viewProjection';
+import { createChatRequest, projectTerminalMessages } from '../requestController';
 
 const history = (): ChatMessage[] => [
     { id: 'user', role: 'user', content: 'hello', file_hashes: '["hash"]' },
@@ -26,6 +28,55 @@ describe('canonical history projection', () => {
         expect(view.messages.value[1]?.toolResultMessageIds).toEqual(['result']);
         expect(view.messages.value.filter((row, i) => row === before[i])).toHaveLength(2);
         expect((view.messages.value[1] as typeof before[1] & { _expanded: boolean })._expanded).toBe(true);
+    });
+
+    it('matches reordered pane rows by last duplicate ID and reads live edits', () => {
+        const row = (id: string, content: string): ChatMessage => ({
+            id, content, role: 'user', thread_id: 'chat', pending: false,
+            file_hashes: null, error: null, reasoning_text: null, created_at: 42,
+        });
+        const a = row('a', 'hello');
+        const b = row('b', 'world');
+        const view = createChatViewProjection(markRaw([a, b, a]), createStreamAccumulator);
+        const before = [...view.messages.value];
+        view.applyLocalEdit('b', 'edited');
+        view.replaceCanonicalHistory(markRaw([row('b', 'edited'), a, a]));
+        expect(view.messages.value[0]).toBe(before[1]);
+        expect(view.messages.value[1]).toBe(before[2]);
+        expect(view.messages.value[2]).toBe(before[2]);
+        view.replaceCanonicalHistory([row('b', 'world')]);
+        expect(view.messages.value[0]).not.toBe(before[1]);
+        expect(view.messages.value[0]?.text).toBe('world');
+    });
+
+    it('respects hidden and symbol keys and Vue-unwrapped text', () => {
+        const rows = history();
+        const view = createChatViewProjection(rows, createStreamAccumulator);
+        const first = view.messages.value[0]!;
+        const text = ref('hello');
+        Object.defineProperty(first, 'text', { value: text, configurable: true });
+        view.replaceCanonicalHistory(rows);
+        expect(view.messages.value[0]).toBe(first);
+        text.value = 'edited';
+        view.replaceCanonicalHistory(rows);
+        expect(view.messages.value[0]).not.toBe(first);
+        for (const key of ['hidden', Symbol('plugin')]) {
+            const previous = view.messages.value[0]!;
+            Object.defineProperty(previous, key, { value: true });
+            view.replaceCanonicalHistory(rows);
+            expect(view.messages.value[0]).not.toBe(previous);
+        }
+    });
+
+    it('compares non-plain nested values through the previous Vue proxy', () => {
+        class Context { title = 'same'; }
+        const context = new Context();
+        const rows: ChatMessage[] = [{ id: 'a', role: 'user', content: 'hi', data: { project_context: context } }];
+        const view = createChatViewProjection(rows, createStreamAccumulator);
+        const previous = view.messages.value[0]!;
+        expect(previous.data?.project_context).not.toBe(context);
+        view.replaceCanonicalHistory(rows);
+        expect(view.messages.value[0]).not.toBe(previous);
     });
 
     it.each(['text', 'usage', 'tool', 'card', 'removed'] as const)('replaces only the row with changed %s', (change) => {
@@ -104,4 +155,63 @@ it('publishes background reasoning snapshots without losing queued text', () => 
         expect(acc.state.text).toBe('replacement');
         expect(acc.state.reasoningText).toBe('replacement reason');
     } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+it('clears a finalized tailAssistant once canonical history contains the row, while preserving active tails', () => {
+    const acc = createStreamAccumulator();
+    const view = createChatViewProjection([], () => acc);
+    view.tailAssistant.value = { id: 'assistant', role: 'assistant', text: 'partial', pending: true } as any;
+    view.replaceCanonicalHistory(history());
+    expect(view.tailAssistant.value?.id).toBe('assistant');
+
+    view.tailAssistant.value = { id: 'assistant', role: 'assistant', text: 'stale', pending: false } as any;
+    acc.finalize();
+    view.replaceCanonicalHistory(history());
+    expect(view.tailAssistant.value).toBeNull();
+    expect(view.messages.value.find(row => row.id === 'assistant')?.text).toBe('answer');
+});
+
+it('notifies shallowRef tailAssistant watchers when projectTerminalMessages writes terminal fields', () => {
+    const acc = createStreamAccumulator();
+    const view = createChatViewProjection([], () => acc);
+    view.tailAssistant.value = { id: 'assistant', role: 'assistant', text: 'partial', pending: true } as any;
+    const observed: Array<{ pending: boolean | undefined; error: string | null | undefined }> = [];
+    const stop = watch(
+        view.tailAssistant,
+        (tail) => observed.push({ pending: tail?.pending, error: tail?.error }),
+        { flush: 'sync' }
+    );
+    try {
+        const request = createChatRequest({
+            requestId: 'req-1',
+            originDb: {} as any,
+            workspaceId: 'ws-1',
+            accumulator: acc,
+        });
+        request.assistantMessageId = 'assistant';
+        request.ownsView = () => true;
+        projectTerminalMessages(request, {
+            deleted: false,
+            superseded: false,
+            terminal: {
+                outcome: 'failed',
+                content: 'partial',
+                reasoning: null,
+                messageError: 'stream_interrupted',
+                error: new Error('network lost'),
+            },
+        }, view);
+        expect(observed).toEqual([{ pending: false, error: 'stream_interrupted' }]);
+    } finally {
+        stop();
+    }
+});
+
+it('replaces multipart text once and keeps non-text parts in order', () => {
+    const image = { type: 'image' as const, image: 'data:image/png;base64,AA==' };
+    const view = createChatViewProjection([{ id: 'user', role: 'user', content: [
+        { type: 'text', text: 'a' }, image, { type: 'text', text: 'b' },
+    ] }], createStreamAccumulator);
+    view.applyLocalEdit('user', 'edited');
+    expect(view.rawMessages.value[0]?.content).toEqual([{ type: 'text', text: 'edited' }, image]);
 });

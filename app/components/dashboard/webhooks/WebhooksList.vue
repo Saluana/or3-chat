@@ -1,5 +1,5 @@
 <template>
-    <section class="space-y-4">
+    <section class="space-y-4" :aria-busy="loading" :inert="loading">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div v-if="showHeading !== false">
                 <h2 class="text-lg font-semibold text-[var(--md-on-surface)]">
@@ -24,7 +24,7 @@
             :description="errorMessage"
         />
 
-        <div v-else-if="loading" class="space-y-2">
+        <div v-else-if="loading && !webhooks.length" class="or3-loading-delay space-y-2">
             <div
                 v-for="item in 3"
                 :key="item"
@@ -54,6 +54,9 @@
                             <span
                                 class="h-2.5 w-2.5 shrink-0 rounded-full"
                                 :class="healthDotClass(webhook)"
+                                role="img"
+                                :aria-label="`Delivery health: ${webhook.health}`"
+                                :title="`Delivery health: ${webhook.health}`"
                             />
                             <span class="font-semibold text-[var(--md-on-surface)]">
                                 {{ webhook.label || 'Untitled Webhook' }}

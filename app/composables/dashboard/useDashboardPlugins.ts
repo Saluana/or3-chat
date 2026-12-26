@@ -19,6 +19,7 @@ import {
     createRegistrationHandle,
     type RegistrationHandle,
 } from '~~/shared/plugins/registration-handle';
+import { loadNavigationCode } from '~/utils/navigation-load';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import type { IconToken } from '~/config/icon-tokens';
 import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
@@ -775,7 +776,8 @@ export async function resolveDashboardPluginPageComponent(
         comp = toRaw(comp);
     }
     if (isAsyncLoader(comp)) {
-        const loaded = await comp();
+        const loaded = await loadNavigationCode(comp, () =>
+            getDashboardPluginPage(pluginId, pageId) === page);
         if (getDashboardPluginPage(pluginId, pageId) !== page) return;
         // Handle both { default: Component } and direct Component returns
         comp = (typeof loaded === 'object' && 'default' in loaded ? loaded.default : loaded) as Component;
@@ -905,17 +907,17 @@ export function useDashboardNavigation(
             return openPage(pluginId, pages[0]!.id);
         }
 
-        state.activePluginId = pluginId;
-        state.activePageId = null;
-        state.loadingPage = false;
-        resolved.value = null;
-
         if (!pages.length) {
+            state.loadingPage = true;
             try {
                 await plugin.handler?.({ id: pluginId });
                 if (generation !== navigationRuntime.generation) {
                     return { ok: true };
                 }
+                state.loadingPage = false;
+                state.activePluginId = pluginId;
+                state.activePageId = null;
+                resolved.value = null;
                 state.view = 'dashboard';
                 return { ok: true };
             } catch (cause) {
@@ -924,6 +926,9 @@ export function useDashboardNavigation(
                 }
                 state.view = 'dashboard';
                 state.activePluginId = null;
+                state.activePageId = null;
+                state.loadingPage = false;
+                resolved.value = null;
                 return setError({
                     code: 'handler-error',
                     pluginId,
@@ -933,6 +938,10 @@ export function useDashboardNavigation(
             }
         }
 
+        state.activePluginId = pluginId;
+        state.activePageId = null;
+        state.loadingPage = false;
+        resolved.value = null;
         state.view = 'page';
         return { ok: true };
     };

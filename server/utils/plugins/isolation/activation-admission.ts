@@ -55,8 +55,10 @@ export const ACTIVATION_REPLAY_TTL_MS = 5 * 60 * 1000;
  */
 export const MAX_ACTIVATION_SIDE_EFFECT_IDS =
     DEFAULT_CONTAINMENT_BUDGETS.maxCallsPerActivation;
-/** Upper bound on tracked activations; oldest entries are dropped first. */
-const MAX_ADMISSION_ACTIVATIONS = 1024;
+/** Live handles per host. Closed tabs hold theirs until expiry, so leave room for many full users. */
+export const MAX_ACTIVATIONS = 4096;
+/** Keep replay history for every live handle; oldest entries are dropped first. */
+const MAX_ADMISSION_ACTIVATIONS = MAX_ACTIVATIONS * 2;
 
 /**
  * Side-effecting capability methods. These are wire-stable method names (the
@@ -67,7 +69,7 @@ const MAX_ADMISSION_ACTIVATIONS = 1024;
  * consume the fail-closed side-effect history.
  */
 export function isSideEffectingCapabilityMethod(method: string): boolean {
-    return method === 'ai.complete' || method === 'connections.dispatch';
+    return method === 'ai.complete' || method === 'ai.images.generate' || method === 'connections.dispatch';
 }
 
 interface InFlightCall {

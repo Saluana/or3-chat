@@ -5,6 +5,7 @@ import {
     pluginOk,
     validatePluginPaneOpenInput,
     type PluginCommandDefinition,
+    type PluginChatHomeWidgetDefinition,
     type PluginContributionKind,
     type PluginGrant,
     type PluginJsonValue,
@@ -13,6 +14,7 @@ import {
     type PluginWorkspaceChange,
 } from '@or3/plugin-sdk';
 import {
+    workspaceActions, approvedActionHooks, approvedFilterHooks,
     createHostPluginContext,
     createUnsupportedPluginClients,
     type HostPluginScope,
@@ -52,6 +54,8 @@ import {
     type TrustedModelContribution,
 } from './trusted-models';
 import { registerMessageRenderer, type MessageRendererDefinition } from '~/composables/chat/message-renderers';
+import { registerTrustedChatHomeWidget } from './useChatHomeWidgets';
+import { validTrustedChatHomeWidget } from '../../../packages/plugin-sdk/src/chat-home-widget-manifest';
 import type { LegacyCleanupReport } from '~~/shared/plugins/legacy-plugin-scope';
 import type { RegistrationHandle } from '~~/shared/plugins/registration-handle';
 
@@ -153,6 +157,9 @@ export interface TrustedPluginEditorClient {
 
 export interface CreateTrustedHostContextInput {
     readonly pluginId: string;
+    readonly installedPluginIds?: ReadonlySet<string>;
+    /** Display name, used to group the plugin's start screen widgets. */
+    readonly name?: string;
     readonly signal?: AbortSignal;
     readonly version: string;
     readonly workspaceId?: string;
@@ -169,6 +176,7 @@ export interface CreateTrustedHostContextInput {
         options?: { readonly priority?: number; readonly signal?: AbortSignal }
     ) => () => void;
     readonly settingDefaults?: Readonly<Record<string, PluginJsonValue>>;
+    readonly registerOperation?: (contribution: PluginContribution, assertActive: () => void) => () => void;
     readonly requestedFeatures?: readonly string[];
     readonly activationId?: string;
     readonly runtimeServices?: (authority: { activationId?: string; pluginId: string; db: ReturnType<typeof getDb>; messageTypes?: ReadonlySet<string>; allow(grant: PluginGrant): void; current(): boolean; cleanup(callback: () => void): void }) => ReturnType<typeof createTrustedRuntimeServices>;
@@ -272,8 +280,7 @@ function createLogger(pluginId: string): PluginLogger {
  * and `tools` delegate to the V1 workspace registries. Chat message actions
  * register through `context.ui.registerAction({ surface: 'message' })` and
  * contribution kind `chat.action`, because the SDK chat client is
- * create/open/append rather than a registry. Vue component transfer stays a
- * host placeholder until the trusted-host ABI proofs land.
+ * create/open/append rather than a registry. Trusted surfaces can supply Vue components.
  */
 export function createTrustedHostContext(
     input: CreateTrustedHostContextInput
@@ -300,7 +307,7 @@ export function createTrustedHostContext(
     const authority = { activationId: input.activationId, pluginId: input.pluginId, db: activationDb,
         signal: controller.signal, messageTypes, allow, current: () => !ended(), cleanup };
     const services = input.runtimeServices?.(authority);
-    const { settings, storage } = createTrustedWorkspaceStorage({ pluginId: input.pluginId, db: activationDb, grants: granted, ended, defaults: { ...services?.settingDefaults, ...input.settingDefaults } });
+    const { settings, storage } = createTrustedWorkspaceStorage({ pluginId: input.pluginId, installedPluginIds: input.installedPluginIds, db: activationDb, grants: granted, ended, defaults: { ...services?.settingDefaults, ...input.settingDefaults } });
     const records = createTrustedRecords({ db: activationDb, allow, postTypes, messageTypes, inBeforeSend: () => beforeSendDepth > 0, current: () => !ended(), cleanup });
     const workspaceFiles = createTrustedWorkspaceFiles({ pluginId: input.pluginId,
         workspaceId: input.workspaceId ?? 'local', db: activationDb, signal: controller.signal,
@@ -389,9 +396,23 @@ export function createTrustedHostContext(
         return { dispose() { handle.dispose(); if (definition.postType) postTypes.delete(definition.postType); } };
     }
 
+    function registerChatHomeWidget(definition: PluginChatHomeWidgetDefinition): PluginRegistrationHandle {
+        allow('ui.pane.register');
+        if (!validTrustedChatHomeWidget(definition)) {
+            invalid('A chat home widget needs an id, label, Lucide icon and Vue component, and valid settings');
+        }
+        return bindDispose(registerTrustedChatHomeWidget({
+            definition,
+            pluginId: input.pluginId,
+            pluginName: input.name ?? input.pluginId,
+            workspaceId: input.workspaceId ?? 'local',
+        }));
+    }
+
     function registerCard(definition: {
         id: string;
         title?: string;
+        component?: Component;
         label?: string;
         order?: number;
     }): PluginRegistrationHandle {
@@ -401,6 +422,9 @@ export function createTrustedHostContext(
             runtime.api.registerDashboardPlugin({
                 id: definition.id,
                 label: definition.title ?? definition.label ?? definition.id,
+                ...(definition.component ? { pages: [{
+                    id: 'main', title: definition.title ?? definition.id, component: definition.component,
+                }] } : {}),
                 icon: SURFACE_ICON,
                 order: definition.order,
             })
@@ -440,11 +464,28 @@ export function createTrustedHostContext(
         return toPluginHandle(runtime.api.registerMessageAction(action));
     }
 
+    type CommandHandler = (
+        invocation: { commandId: string; signal: AbortSignal }
+    ) => PluginResult<PluginJsonValue> | Promise<PluginResult<PluginJsonValue>>;
+    const commandHandlers = new Map<string, CommandHandler>();
+
+    function registerPublicCommand(
+        definition: PluginCommandDefinition,
+        handler: CommandHandler
+    ): PluginRegistrationHandle {
+        const handle = registerCommand(definition, handler);
+        commandHandlers.set(definition.id, handler);
+        return {
+            dispose() {
+                if (commandHandlers.get(definition.id) === handler) commandHandlers.delete(definition.id);
+                handle.dispose();
+            },
+        };
+    }
+
     function registerCommand(
         definition: PluginCommandDefinition,
-        handler: (
-            invocation: { commandId: string; signal: AbortSignal }
-        ) => PluginResult<PluginJsonValue> | Promise<PluginResult<PluginJsonValue>>,
+        handler: CommandHandler,
         grant: PluginGrant | null = 'commands.register'
     ): PluginRegistrationHandle {
         if (grant) allow(grant);
@@ -534,33 +575,6 @@ export function createTrustedHostContext(
         return handle;
     }
 
-    const workspaceActions = new Set([
-        'ai.chat.job:action:finished',
-        'ai.document.edit:action:reviewed',
-        'project.source:action:processed',
-        'ai.tool.catalog:action:changed',
-        'ai.tool.approval:action:changed',
-        'ai.chat.answer:action:selected',
-        'ai.chat.delegation:action:changed',
-        'project.memory:action:changed',
-        'ai.chat.recovery:action:resumed',
-    ]);
-    const approvedActionHooks = new Set([
-        ...workspaceActions,
-        'branch.fork:action:after',
-        'workflow.execution:action:complete',
-        'workspace.files:action:before',
-        'workspace.files:action:after',
-        'ui.chat.editor:action:before_send',
-        'ai.chat.send:action:before',
-        'ai.tool.call:action:started',
-        'ai.tool.call:action:finished',
-        'ai.tool.call:action:settled',
-        'ai.tool.task:action:completed',
-        'workflow.execution:action:state_update',
-    ]);
-    const approvedFilterHooks = new Set(['ai.tool.catalog:filter:turn', 'workspace.files:filter:policy', 'ai.chat.messages:filter:before_send',
-        'ai.chat.send:filter:prepare', 'ai.chat.send:filter:commit']);
     function subscribeHook(
         name: string,
         kind: 'action' | 'filter',
@@ -649,14 +663,29 @@ export function createTrustedHostContext(
         },
     };
 
+    function requiredComponent(value: unknown): Component {
+        if (typeof value !== 'function' && (!asRecord(value) || Array.isArray(value))) {
+            invalid('A trusted UI contribution requires a Vue component');
+        }
+        return value as Component;
+    }
+
     function registerContribution(
         contribution: PluginContribution
     ): PluginRegistrationHandle {
         live();
         const kind: PluginContributionKind = contribution.kind;
         switch (kind) {
-            case 'ui.dashboard.card':
-                return registerCard(asRecord(contribution.definition) as { id: string; title?: string });
+            case 'ui.dashboard.card': {
+                const record = asRecord(contribution.definition);
+                if (!record) invalid('Dashboard contribution definition is required');
+                return registerCard({
+                    id: contribution.id,
+                    title: typeof record.title === 'string' ? record.title : contribution.id,
+                    component: requiredComponent(record.component),
+                    order: typeof record.order === 'number' ? record.order : undefined,
+                });
+            }
             case 'ui.sidebar.section': {
                 const record = asRecord(contribution.definition);
                 if (!record || typeof record.id !== 'string' || typeof record.label !== 'string') {
@@ -665,6 +694,7 @@ export function createTrustedHostContext(
                 return registerSidebar({
                     id: record.id,
                     label: record.label,
+                    component: requiredComponent(record.component),
                     icon: typeof record.icon === 'string' ? record.icon : undefined,
                     order: typeof record.order === 'number' ? record.order : undefined,
                 });
@@ -677,6 +707,7 @@ export function createTrustedHostContext(
                 return registerPane({
                     id: record.id,
                     label: record.label,
+                    component: requiredComponent(record.component),
                     icon: typeof record.icon === 'string' ? record.icon : undefined,
                     order: typeof record.order === 'number' ? record.order : undefined,
                 });
@@ -688,6 +719,9 @@ export function createTrustedHostContext(
                 if (!record || typeof record.id !== 'string' || typeof record.label !== 'string') {
                     invalid('Command contribution id and label are required');
                 }
+                // A palette entry may present a command the plugin already registered.
+                const commandHandler = record.handler ?? commandHandlers.get(record.id);
+                if (typeof commandHandler !== 'function') invalid('Command handler is required');
                 return registerCommand(
                     {
                         id: record.id,
@@ -695,11 +729,16 @@ export function createTrustedHostContext(
                         description:
                             typeof record.description === 'string' ? record.description : undefined,
                     },
-                    () => pluginOk(null)
+                    commandHandler as CommandHandler,
+                    'ui.command-palette.register'
                 );
             }
-            case 'chat.action':
-                return registerMessageAction(contribution.definition);
+            case 'chat.action': {
+                const action = asRecord(contribution.definition);
+                if (typeof action?.handler !== 'function' || typeof action.icon !== 'string' ||
+                    !['user', 'assistant', 'both'].includes(String(action.showOn))) invalid('Invalid message action');
+                return registerMessageAction(action);
+            }
             case 'chat.message.renderer': {
                 allow('chat.message.renderer');
                 const definition = asRecord(contribution.definition);
@@ -718,11 +757,18 @@ export function createTrustedHostContext(
                 );
             case 'chat.tool.client': {
                 const record = asRecord(contribution.definition);
+                if (record?.operation !== undefined) {
+                    allow('tools.register.client');
+                    if (!input.registerOperation) return unsupported('Tool operation unavailable');
+                    return bindDispose(input.registerOperation(contribution, live));
+                }
                 const fn = record ? asRecord(record.function) : null;
                 if (!fn || typeof fn.name !== 'string' || fn.name.length === 0) {
                     invalid('Tool contribution name is required');
                 }
-                return registerTool(contribution.definition as ExtendedToolDefinition, async () => '{}');
+                if (!record || typeof record.handler !== 'function') invalid('Tool handler is required');
+                const { handler, ...tool } = record;
+                return registerTool(tool as unknown as ExtendedToolDefinition, handler as ToolHandler);
             }
             case 'editor.extension': {
                 allow('chat.editor.extension');
@@ -868,6 +914,7 @@ export function createTrustedHostContext(
                         registerWorkspaceProfile: services?.registerProfile ?? fallback.ui.registerWorkspaceProfile,
                         registerSidebar,
                         registerPane,
+                        registerChatHomeWidget,
                         registerCard: (definition) => registerCard(definition),
                         registerAction: (definition) => {
                             if (definition.surface === 'message' || definition.surface === 'chat') {
@@ -979,7 +1026,7 @@ export function createTrustedHostContext(
                         },
                     },
                     commands: {
-                        register: registerCommand,
+                        register: registerPublicCommand,
                         async run() {
                             allow('commands.run.public');
                             return pluginError(

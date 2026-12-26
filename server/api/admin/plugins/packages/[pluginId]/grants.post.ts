@@ -1,3 +1,4 @@
+import { siteProAccess } from '~~/shared/shop/pro';
 /**
  * Record the explicit workspace consent for one plugin's requested authority.
  *
@@ -46,6 +47,7 @@ const DigestSchema = z.string().regex(/^sha256-[a-f0-9]{64}$/);
 
 const BodySchema = z
     .object({
+        access: siteProAccess.optional(),
         approvedGrants: z.array(z.string().min(1).max(64)).max(64),
         /** Canonical extracted package-tree digest the reviewer saw. */
         expectedPackageDigest: DigestSchema.nullable(),
@@ -56,6 +58,8 @@ const BodySchema = z
         workspaceId: z.string().min(1).optional(),
         expectedWorkspaceId: z.string().min(1).optional(),
         deploymentWide: z.boolean().optional(),
+        // The private site console has no Chat workspace session.
+        updateWorkspaceId: z.string().min(1).optional(),
         expectedEnabledWorkspaceSha256: DigestSchema.optional(),
     })
     .strict();
@@ -77,12 +81,31 @@ export default defineEventHandler(async (event) => {
     if (body.deploymentWide && !body.version) {
         throw createError({ statusCode: 400, statusMessage: 'Review one exact site-approved version before approving enabled workspaces.' });
     }
-    const workspaceId = resolveAdminWorkspaceTarget(context, body.workspaceId);
+    if (body.updateWorkspaceId && (!body.deploymentWide || body.target || body.access || body.expectedWorkspaceId)) {
+        throw createError({ statusCode: 400, statusMessage: 'Choose one site update.' });
+    }
+    const workspaceId = resolveAdminWorkspaceTarget(context, body.updateWorkspaceId ?? body.workspaceId);
     const services = pluginPackageServices(getWorkspaceSettingsStore(event));
 
     const pointer = await services.pointers.readPointer(pluginId).catch(() => null);
     let candidate: PluginGrantCandidate;
-    if (body.target === 'current') {
+    if (body.access) {
+        if (!body.version || body.target || body.deploymentWide || !body.expectedPackageDigest)
+            throw createError({ statusCode: 400, statusMessage: 'Choose one reviewed site version.' });
+        const document = await (await import('../../../../../admin/pro/releases'))
+            .reviewedDocument(event, body.access, pluginId, body.version);
+        if (document.packageTreeSha256 !== body.expectedPackageDigest ||
+            document.authoritySha256 !== body.expectedAuthoritySha256 ||
+            !await isSiteReleaseStillApproved(pluginId, document))
+            throw createError({ statusCode: 409, statusMessage: 'Review and approve the exact saved release again.' });
+        candidate = {
+            requestedGrants: document.requestedGrants,
+            releaseId: document.releaseId,
+            packageDigest: document.packageTreeSha256,
+            authoritySha256: document.authoritySha256,
+            authority: document.authority ?? null,
+        };
+    } else if (body.target === 'current') {
         const packageDigest = pointer?.current?.packageDigest;
         if (!packageDigest || body.expectedPackageDigest !== packageDigest) {
             throw createError({ statusCode: 409, statusMessage: 'The selected package changed since review.', data: { code: 'candidate-digest-mismatch' } });
@@ -235,7 +258,7 @@ export default defineEventHandler(async (event) => {
             retainedPointer?.candidate?.packageDigest,
             retainedPointer?.previous?.packageDigest,
         ].filter((digest): digest is NonNullable<typeof digest> => Boolean(digest));
-        if (body.deploymentWide && (!candidate.releaseId || !candidate.packageDigest ||
+        if ((body.access || body.deploymentWide) && (!candidate.releaseId || !candidate.packageDigest ||
             !await isSiteReleaseStillApproved(pluginId, {
                 version: body.version!, packageTreeSha256: candidate.packageDigest as `sha256-${string}`,
                 releaseId: candidate.releaseId, authoritySha256: candidate.authoritySha256!,
@@ -243,8 +266,12 @@ export default defineEventHandler(async (event) => {
             throw createError({ statusCode: 409, statusMessage: 'Site approval changed. Review this exact release again.',
                 data: { code: 'site-approval-required' } });
         }
+        const known = body.deploymentWide ? await listAllWorkspaceIds(event) : [];
+        if (body.updateWorkspaceId && !known.includes(workspaceId)) {
+            throw createError({ statusCode: 409, statusMessage: 'The test workspace changed. Refresh the update.' });
+        }
         const workspaceIds = body.deploymentWide
-            ? [...new Set([workspaceId, ...await listAllWorkspaceIds(event)])].sort()
+            ? [...new Set([workspaceId, ...known])].sort()
             : [workspaceId];
         const targets: string[] = [];
         if (body.deploymentWide) {
@@ -257,6 +284,9 @@ export default defineEventHandler(async (event) => {
             if (enabledWorkspaceFingerprint(targets) !== body.expectedEnabledWorkspaceSha256) {
                 throw createError({ statusCode: 409, statusMessage: 'The enabled workspace set changed. Refresh the update review.',
                     data: { code: 'enabled-workspace-set-changed' } });
+            }
+            if (body.updateWorkspaceId && targets.length && !targets.includes(workspaceId)) {
+                throw createError({ statusCode: 409, statusMessage: 'Refresh to use a workspace with this plugin enabled.' });
             }
             // Acquisition checks its initiating workspace even if that
             // workspace is disabled. Record consent there for the canary, but

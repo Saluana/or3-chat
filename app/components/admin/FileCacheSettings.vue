@@ -13,7 +13,7 @@
             <p class="text-xs opacity-70">Set either copy size limit to 0 to stop keeping extra downloaded copies. The space for copies is shared across workspaces in this browser. Original files and unfinished uploads are protected and may use extra space.</p>
             <UButton type="submit" :loading="saving" :disabled="!hasChanges">Save file settings</UButton>
         </form>
-        <p v-else-if="!error" role="status">Loading file settings…</p>
+        <p v-else-if="!error" role="status" class="or3-loading-delay">Loading file settings…</p>
         <p v-if="error" role="alert" class="text-[var(--md-error)]">{{ error }}</p>
         <p v-if="hasChanges && !saving" role="status">Unsaved changes</p>
         <p v-else-if="saved" role="status">File settings saved. No restart required.</p>
@@ -38,10 +38,10 @@ const hasChanges = computed(() => policy.value && fields.some(field => Number(va
 const error = ref('');
 const saving = ref(false);
 const saved = ref(false);
-watch(() => props.workspaceId, async id => {
+if (typeof window !== 'undefined') watch(() => props.workspaceId, async id => {
     policy.value = null; targetWorkspaceId.value = ''; error.value = ''; saved.value = false;
     try {
-        const result = await $fetch<{ workspaceId: string; policy: FilePolicy }>('/api/admin/workspace/file-policy', { query: { workspaceId: id } });
+        const result = await $fetch<{ workspaceId: string; policy: FilePolicy }, '/api/admin/workspace/file-policy'>('/api/admin/workspace/file-policy', { query: { workspaceId: id } });
         if (props.workspaceId !== id) return;
         targetWorkspaceId.value = result.workspaceId;
         policy.value = result.policy;
@@ -55,7 +55,7 @@ async function save() {
     error.value = ''; saved.value = false; saving.value = true;
     try {
         const next = FilePolicySchema.parse(Object.fromEntries(fields.map(field => [field.key, Number(values[field.key]) * (field.key === 'retentionDays' ? 1 : MIB)])));
-        await $fetch('/api/admin/workspace/file-policy', { method: 'POST', headers: ADMIN_HEADERS, body: { workspaceId, policy: next } });
+        await $fetch<void, '/api/admin/workspace/file-policy'>('/api/admin/workspace/file-policy', { method: 'POST', headers: ADMIN_HEADERS, body: { workspaceId, policy: next } });
         if (props.workspaceId === id && targetWorkspaceId.value === workspaceId) { policy.value = next; saved.value = true; }
     } catch { if (props.workspaceId === id) error.value = 'Could not save. Check the limits, or refresh if your account or workspace changed.'; }
     finally { saving.value = false; }

@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { extname, relative, resolve, sep } from 'node:path';
 import { createError, defineEventHandler, getMethod, getRouterParam } from 'h3';
 import { useRuntimeConfig } from '#imports';
+import { requireMutationOrigin } from '../../../utils/security/mutation-guard';
 import { isSsrAuthEnabled } from '../../../utils/auth/is-ssr-auth-enabled';
 import { listInstalledExtensions } from '../../../admin/extensions/extension-manager';
 import { EXTENSIONS_BASE_DIR } from '../../../admin/extensions/paths';
@@ -87,6 +88,8 @@ export default defineEventHandler(async (event) => {
     const requestPath = Array.isArray(pathParam) ? pathParam.join('/') : pathParam;
     const method = getMethod(event).toUpperCase();
 
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) requireMutationOrigin(event);
+
     const v2Enabled = moduleLoaderV2Enabled(runtimeConfig);
     const v2Policy = createModuleV2RuntimePolicy({
         enabled: v2Enabled,
@@ -99,6 +102,12 @@ export default defineEventHandler(async (event) => {
     // recorded V2 identity must never be served by the legacy loader, and a
     // candidate-only or cleared pointer owns the id just as a ready one does.
     const packageCatalog = await packageRouteCatalog.readSelected(pluginId);
+    // Hosted billing deferred admission to this specific package's Shop gate.
+    const shopMutation = event.context.or3ShopMutationPackage as { pluginId: string; packageDigest: string } | undefined;
+    if (shopMutation && (shopMutation.pluginId !== pluginId || packageCatalog.status !== 'ready' ||
+        shopMutation.packageDigest !== packageCatalog.packageDigest)) {
+        throw createError({ statusCode: 409, statusMessage: 'The selected plugin changed. Try the action again.' });
+    }
 
     if (packageCatalog.status === 'blocked') {
         throw createError({ statusCode: 404, statusMessage: 'Plugin not found' });
@@ -199,17 +208,8 @@ export default defineEventHandler(async (event) => {
                 default?: unknown;
                 handler?: unknown;
             };
-        } catch (error) {
-            throw createError({
-                statusCode: 500,
-                statusMessage: 'Failed to load plugin route handler',
-                data: {
-                    pluginId,
-                    method,
-                    path: requestPath,
-                    error: error instanceof Error ? error.message : String(error),
-                },
-            });
+        } catch {
+            throw createError({ statusCode: 500, statusMessage: 'Failed to load plugin route handler' });
         }
 
         const handler = (handlerModule.default ?? handlerModule.handler) as
@@ -247,10 +247,8 @@ export default defineEventHandler(async (event) => {
     }
     const workspaceId = session.workspace?.id;
     const settingsStore = getWorkspaceSettingsStore(event);
-    if (
-        !workspaceId ||
-        !(await getEnabledPlugins(settingsStore, workspaceId)).includes(pluginId)
-    ) {
+    const enabled = workspaceId ? await getEnabledPlugins(settingsStore, workspaceId) : [];
+    if (!workspaceId || !enabled.includes(pluginId)) {
         throw createError({ statusCode: 404, statusMessage: 'Plugin not found' });
     }
 
@@ -258,7 +256,8 @@ export default defineEventHandler(async (event) => {
         event,
         workspaceId,
         settingsStore,
-        selectedPackages: (await packageRouteCatalog.listSelected()).filter(
+        enabledPluginIds: enabled,
+        selectedPackages: (await packageRouteCatalog.listSelected(enabled)).filter(
             (catalog): catalog is Extract<typeof catalog, { status: 'ready' }> =>
                 catalog.status === 'ready'
         ),

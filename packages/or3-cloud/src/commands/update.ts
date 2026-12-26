@@ -26,7 +26,7 @@ import {
   type UpdateAssessment,
 } from '../deployment/contracts';
 import { secretValues, serializeEnv, withoutDashboardOperator } from '../deployment/env';
-import { compareReleaseVersions, imageAtDigest, imageFor, isVersion } from '../deployment/identity';
+import { compareReleaseVersions, imageAtDigest, imageFor, imageRepository, isVersion } from '../deployment/identity';
 import { observationFindings, observeDeployment, stateFingerprint } from '../deployment/observation';
 import { backupDirectory, deploymentPaths } from '../deployment/paths';
 import { collectTargetReadyChecks, commitPreMutationRecovery } from '../deployment/recovery';
@@ -45,6 +45,7 @@ import {
   ASSET_ROOT,
   expectedImageDigest,
   expectedOperatorImageDigest,
+  IMAGE_REPOSITORY,
   PACKAGE_VERSION,
   packagedMinimumSourceVersion,
   packagedSourceRevision,
@@ -54,6 +55,7 @@ import {
   removeDashboardOperator,
   scheduleDashboardOperatorHandoff,
 } from '../runtime/dashboard-operator';
+import { run } from '../runtime/command-runner';
 import { ensureDocker } from '../runtime/docker';
 import { inspectInstalledHistory, waitForDeepHealth } from '../runtime/health';
 import {
@@ -74,6 +76,105 @@ import {
 } from '../runtime/volumes';
 import { fileExists, sha256File, writeSecure } from '../util/fs';
 import { id, now, redact } from '../util/primitives';
+
+/** Below this an update is refused before downtime: the new image and snapshot may not fit. */
+const DISK_BLOCK_BYTES = 2 * 1024 ** 3;
+const DISK_WARN_BYTES = 4 * 1024 ** 3;
+
+/** Free-space verdict for the backup filesystem. A no-op writes nothing, so it can only warn. */
+export function assessBackupDiskSpace(freeBytes: number, noOp = false): { check: CheckResult; finding?: Diagnostic } {
+  const code = 'backup-filesystem-space';
+  const gib = (freeBytes / 1024 ** 3).toFixed(2);
+  const detail = `${freeBytes} bytes (${gib} GiB) available on the backup filesystem.`;
+  if (freeBytes >= DISK_WARN_BYTES) return { check: { code, status: 'passed', detail } };
+  const insufficient = freeBytes < DISK_BLOCK_BYTES;
+  return {
+    check: {
+      code,
+      status: insufficient ? 'failed' : 'passed',
+      detail: `${detail} ${insufficient ? 'At least 2 GiB is required.' : 'At least 4 GiB is recommended.'}`,
+    },
+    finding: {
+      code: insufficient ? 'backup-filesystem-space-insufficient' : 'backup-filesystem-space-low',
+      severity: insufficient && !noOp ? 'blocker' : 'warning',
+      message: insufficient
+        ? `Only ${gib} GiB is free on the filesystem holding the backups; an update needs at least 2 GiB. Free disk space (old Docker images and backups are the usual causes), then retry.`
+        : `Only ${gib} GiB is free on the filesystem holding the backups (4 GiB recommended). Free space soon so updates and backups do not run out of disk.`,
+    },
+  };
+}
+
+const RELEASE_IMAGE_SOURCE = 'https://github.com/Saluana/or3-chat';
+
+type LocalImage = { id: string; repository: string; tag: string; digest: string };
+
+function referencesImage(image: LocalImage, reference: string) {
+  const [name, digest] = reference.split('@') as [string, string?];
+  // A digest or image ID identifies the content, whatever name carries it.
+  if (digest) return image.digest === digest || image.id === digest;
+  if (name.startsWith('sha256:')) return image.id === name || image.digest === name;
+  const repository = imageRepository(name);
+  return image.repository === repository && image.tag === (name.slice(repository.length + 1) || 'latest');
+}
+
+/**
+ * Chooses the release images nothing needs any more. All names of one image are
+ * judged together: a reference still in use, or a name outside the release
+ * repositories, keeps the whole image.
+ */
+export function selectStaleReleaseImages(images: LocalImage[], repositories: ReadonlySet<string>, inUse: string[]) {
+  const named = new Map<string, LocalImage[]>();
+  for (const image of images) named.set(image.id, [...(named.get(image.id) ?? []), image]);
+  return [...named].flatMap(([imageId, names]) => {
+    if (names.some((image) => !repositories.has(image.repository) || inUse.some((reference) => referencesImage(image, reference)))) return [];
+    // Tags first: removing a repository's last tag also drops its digest reference.
+    const references = [...new Set([
+      ...names.filter((image) => image.tag !== '<none>').map((image) => `${image.repository}:${image.tag}`),
+      ...names.filter((image) => image.digest !== '<none>').map((image) => `${image.repository}@${image.digest}`),
+    ])];
+    return references.length ? [{ id: imageId, references }] : [];
+  });
+}
+
+/**
+ * Removes superseded OR3 release images. It throws before removing anything
+ * when Docker cannot list images or containers, so an unseen container never
+ * loses its image.
+ */
+export async function pruneStaleReleaseImages(keep: string[], repositories: ReadonlySet<string>, execute = run) {
+  const lines = async (args: string[]) => {
+    const result = await execute('docker', args);
+    if (!result.ok) throw new Error(result.stderr.trim() || `docker ${args[0]} failed`);
+    return result.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  };
+  // The source label limits candidates to published OR3 builds, never local ones.
+  const images = (await lines(['image', 'ls', '--no-trunc', '--digests', '--filter', `label=org.opencontainers.image.source=${RELEASE_IMAGE_SOURCE}`, '--format', '{{json .}}']))
+    .map((line): LocalImage => {
+      const row = JSON.parse(line) as { ID: string; Repository: string; Tag: string; Digest: string };
+      return { id: row.ID, repository: row.Repository, tag: row.Tag, digest: row.Digest };
+    });
+  // Stopped containers and sibling deployments on this host count as users.
+  const containers = (await lines(['ps', '-a', '--no-trunc', '--format', '{{.ID}} {{.Image}}'])).map((line) => line.split(' ') as [string, string]);
+  const inUse = [...keep, ...containers.map(([, image]) => image)];
+  if (containers.length) inUse.push(...await lines(['inspect', '--format', '{{.Image}}', ...containers.map(([container]) => container)]));
+
+  let removed = 0;
+  let refused = 0;
+  for (const image of selectStaleReleaseImages(images, repositories, inUse)) {
+    let complete = true;
+    for (const reference of image.references) {
+      // Never --force: Docker's own refusal is the last guard for an image in use.
+      const result = await execute('docker', ['image', 'rm', reference]);
+      if (!result.ok && !/no such image/i.test(result.stderr)) {
+        complete = false;
+        break;
+      }
+    }
+    if (complete) removed += 1;
+    else refused += 1;
+  }
+  return { removed, refused };
+}
 
 /**
  * One shared update assessment used by both `update --dry-run` and the real
@@ -125,7 +226,10 @@ export async function assessUpdate(
   try {
     const stats = await statfs(deploymentPaths(directory).backups);
     const freeBytes = Number(stats.bavail) * Number(stats.bsize);
-    checks.push({ code: 'backup-filesystem-space', status: 'passed', detail: `${freeBytes} bytes available on the backup filesystem.` });
+    if (!Number.isFinite(freeBytes)) throw new Error('The backup filesystem reported no usable free-space figure.');
+    const disk = assessBackupDiskSpace(freeBytes, noOp);
+    checks.push(disk.check);
+    if (disk.finding) findings.push(disk.finding);
   } catch (error) {
     checks.push({ code: 'backup-filesystem-space', status: 'unknown', detail: redact(error instanceof Error ? error.message : String(error)) });
   }
@@ -315,6 +419,9 @@ async function runUpdateCommand(directory: string, flags: Flags, asJson: boolean
   const preflightBlockers = preflight.findings.filter((finding) => finding.severity === 'blocker');
   if (preflightBlockers.length > 0) {
     throw new Error(`Update to ${targetVersion} is blocked by preflight: ${preflightBlockers.map((finding) => `${finding.code} (${finding.message})`).join(' ')}`);
+  }
+  for (const finding of preflight.findings) {
+    if (finding.code === 'backup-filesystem-space-low') progress(`⚠ ${finding.message}`);
   }
   const targetImageTag = imageFor(targetVersion);
   const targetDigest = await pullImage(targetImageTag, expectedImageDigest(targetVersion));
@@ -601,6 +708,23 @@ async function runUpdateCommand(directory: string, flags: Flags, asJson: boolean
       return { removed: 0, deferred: [] } as PruneResult;
     });
     for (const diagnostic of prune.deferred) warnings.push(diagnostic);
+    // Superseded images are the main disk cost of repeated updates. With pulling
+    // disabled a removed image could not be downloaded again, so keep them all.
+    if (process.env.OR3_CLOUD_SKIP_PULL !== 'true') {
+      try {
+        const repositories = new Set([IMAGE_REPOSITORY, 'or3-chat', imageRepository(targetImage), imageRepository(sourceImage)]);
+        const keep = [
+          targetImage, digest, sourceImage, sourceDigest,
+          env.OR3_OPERATOR_IMAGE, nextEnv.OR3_OPERATOR_IMAGE,
+          ...[...repositories].flatMap((repository) => [targetVersion, sourceVersion]
+            .flatMap((version) => [`${repository}:${version}`, `${repository}:${version}-operator`])),
+        ].filter((reference): reference is string => Boolean(reference));
+        const images = await pruneStaleReleaseImages(keep, repositories);
+        progress(`Pruned ${images.removed} old OR3 image(s)${images.refused ? `; Docker refused to remove ${images.refused}, which were kept` : ''}.`);
+      } catch (error) {
+        progress(`Old OR3 images were not pruned: ${redact(error instanceof Error ? error.message : String(error), secretValues(nextEnv))}`);
+      }
+    }
     progress(`OR3 updated to ${targetVersion}. Image digest: ${digest}`);
     progress(`Rollback point: ${backup.backupId}. Keep it until login, chat, and file checks pass.`);
     progress('Not checked: live OpenRouter authorization (complete it in the browser).');

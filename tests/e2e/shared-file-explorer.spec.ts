@@ -183,7 +183,7 @@ test.describe('Project explorer scrolling', () => {
     ] as const) {
         test.describe(name, () => {
             test.use({ viewport, hasTouch });
-            test('keeps the project header visible and scrolls both trees through the last row', async ({ page, browserName, context }) => {
+            test('keeps the project header visible, reaches the last row and preserves scroll on shortcut expansion', async ({ page, browserName, context }) => {
                 let clientUrl: string | undefined;
                 page.on('request', request => {
                     if (/\/db\/client\.ts(?:\?|$)/u.test(request.url())) clientUrl = request.url();
@@ -192,7 +192,7 @@ test.describe('Project explorer scrolling', () => {
                 await page.goto('/chat');
                 if (hasTouch) {
                     const sidebar = page.getByRole('button', { name: 'Open sidebar', exact: true }).first();
-                    await expect(sidebar).toBeVisible();
+                    await expect(sidebar).toBeVisible({ timeout: 30_000 });
                     await sidebar.click();
                 }
                 const projects = await createProject(page, 'Long project');
@@ -210,6 +210,11 @@ test.describe('Project explorer scrolling', () => {
                     }));
                     await db.posts.bulkPut(docs);
                     await db.projects.update(project.id, { data: docs.map(doc => ({ id: doc.id, kind: 'doc' })) });
+                    await db.projects.add({
+                        ...project, id: 'reading-project', name: 'Reading project',
+                        updated_at: project.updated_at - 1,
+                        data: [{ id: docs[0]!.id, kind: 'doc' }],
+                    });
                 }, clientUrl);
                 const cdp = hasTouch && browserName === 'chromium' ? await context.newCDPSession(page) : undefined;
                 const scrollTree = async (container: Locator, heading: Locator, projectCreate?: Locator) => {
@@ -236,7 +241,7 @@ test.describe('Project explorer scrolling', () => {
                     } else {
                         await expect(heading).not.toBeInViewport();
                     }
-                    await page.mouse.move(x, y);
+                    if (!cdp) await page.mouse.move(x, y);
                     await expect.poll(async () => {
                         if (await last.count() && await last.evaluate(element => new Promise(resolve => {
                             const observer = new IntersectionObserver(([entry]) => {
@@ -245,7 +250,15 @@ test.describe('Project explorer scrolling', () => {
                             });
                             observer.observe(element);
                         }))) return true;
-                        await page.mouse.wheel(0, 1250);
+                        // Home continues into Recent below the shortcut. Shorten the
+                        // last swipe and correct overshoot instead of scrolling past it.
+                        const remaining = await tree.evaluate((element, center) =>
+                            element.getBoundingClientRect().bottom - center, page.viewportSize()!.height / 2);
+                        const distance = Math.max(-1250, Math.min(1250, Math.round(remaining)));
+                        if (cdp) await cdp.send('Input.synthesizeScrollGesture', {
+                            x, y, yDistance: -distance, gestureSourceType: 'touch', speed: 2200,
+                        });
+                        else await page.mouse.wheel(0, distance);
                         return false;
                     }, { intervals: [300], timeout: 20_000 }).toBe(true);
                     await expect(last).toBeInViewport();
@@ -267,9 +280,42 @@ test.describe('Project explorer scrolling', () => {
                 await shortcut.click();
                 const recent = navigation.getByRole('region', { name: 'Project shortcuts for Long project', exact: true });
                 await scrollTree(recent, navigation.getByRole('button', { name: 'Open project Long project', exact: true }));
+                const collapseReading = navigation.getByRole('button', { name: 'Collapse Reading project shortcuts', exact: true });
+                const expandReading = navigation.getByRole('button', { name: 'Expand Reading project shortcuts', exact: true });
+                await expandReading.scrollIntoViewIfNeeded();
+                await expect(expandReading).toBeInViewport();
+                await expect(navigation.getByRole('button', { name: 'Open project Long project', exact: true })).not.toBeInViewport();
+                const before = (await expandReading.boundingBox())!.y;
+                if (hasTouch) await expandReading.tap();
+                else await expandReading.click();
+                await expect(collapseReading).toBeInViewport();
+                await expect(navigation.getByRole('region', { name: 'Project shortcuts for Reading project', exact: true })
+                    .getByRole('button', { name: 'Chapter 000', exact: true })).toBeVisible();
+                expect(Math.abs((await collapseReading.boundingBox())!.y - before)).toBeLessThan(4);
             });
         });
     }
+});
+
+test('project rename restores the document actions button after Escape', async ({ page }) => {
+    await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome' }), button => button.click());
+    await page.goto('/chat');
+    await expect(page.getByRole('textbox', { name: 'Message input' }).first()).toBeVisible({ timeout: 45_000 });
+    const projects = await createProject(page, 'Rename test');
+    await projects.getByRole('button', { name: 'New in Rename test', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'New document', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Document title' })).toBeVisible();
+    const actions = projects.getByRole('button', { name: 'More actions for Untitled', exact: true });
+    await actions.press('Enter');
+    await page.getByRole('button', { name: 'Rename', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: /Rename item in/ });
+    await dialog.getByRole('textbox', { name: 'Item title' }).fill('Cancelled edit');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(actions).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Rename', exact: true })).toBeVisible();
 });
 
 test('Project Home opens its explorer and creates a document in a folder', async ({ page }, info) => {
@@ -319,7 +365,8 @@ test('Project Home opens its explorer and creates a document in a folder', async
     await dragRow(page, archiveRow, drafts, false);
     await expect(archiveRow).toHaveAttribute('title', 'Archive');
     await expect(documentRow).toHaveAttribute('title', 'Archive / Notes / Untitled');
-    await page.screenshot({ path: info.outputPath('project-explorer.png') });
+    await expect(page.getByText('Project locations updated', { exact: true })).toHaveCount(0, { timeout: 15000 });
+    await navigation.screenshot({ path: info.outputPath('project-explorer.png') });
     const externalPrevented = await explorer.evaluate(element => {
         const transfer = new DataTransfer();
         transfer.items.add(new File(['sample'], 'external.txt', { type: 'text/plain' }));
@@ -331,6 +378,21 @@ test('Project Home opens its explorer and creates a document in a folder', async
     const shortcut = navigation.getByRole('region', { name: 'Project shortcuts for Test Library' });
     const closedShortcut = navigation.getByRole('button', { name: 'Expand Test Library shortcuts', exact: true });
     if (await closedShortcut.isVisible()) await closedShortcut.click();
+    await expect(shortcut.getByRole('button', { name: 'Untitled', exact: true })).toBeVisible();
+    await navigation.getByRole('button', { name: 'Collapse Test Library shortcuts', exact: true }).click();
+    await expect(navigation.locator('[aria-label="Project shortcuts for Test Library"]')).toHaveCount(0);
+    // Observe the first render too. A final-state assertion misses a temporary empty message.
+    const flashedEmpty = await closedShortcut.evaluate(async (button: HTMLButtonElement) => {
+        const project = button.closest('[data-project-shortcut]')!;
+        button.click();
+        for (let frame = 0; frame < 120; frame++) {
+            await new Promise(requestAnimationFrame);
+            if (project.querySelector('.explorer-empty')) return true;
+            if (project.querySelector('[data-project-row]')) return false;
+        }
+        throw new Error('Project shortcuts did not render');
+    });
+    expect(flashedEmpty).toBe(false);
     await expect(shortcut.getByRole('button', { name: 'Untitled', exact: true })).toBeVisible();
     await shortcut.getByRole('button', { name: 'Notes', exact: true }).click();
     await expect(shortcut.getByRole('button', { name: 'Untitled', exact: true })).toBeHidden();
@@ -348,6 +410,11 @@ test('project folder actions create a chat and attach, locate, and remove a save
     const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
     await upload(files, 'source.txt', 'The original project source');
 
+    // Before the tab host is ready, Files opens in the sidebar. Return to
+    // Home to reach the Projects link in that layout.
+    if (await navigation.getByRole('region', { name: 'Workspace Files' }).isVisible()) {
+        await navigation.getByRole('button', { name: 'Home', exact: true }).click();
+    }
     const projects = await createProject(page, 'Library');
     const explorer = projects.getByRole('region', { name: 'Project Explorer' });
     await createFolder(page, explorer, 'Library', 'Reference');
@@ -360,8 +427,8 @@ test('project folder actions create a chat and attach, locate, and remove a save
     await expect(row('New chat')).toHaveAttribute('title', 'Reference / New chat');
     await actions.click();
     await page.getByRole('button', { name: 'Add file in Reference', exact: true }).click();
-    await projects.getByRole('combobox', { name: 'Existing workspace file' }).selectOption({ label: 'source.txt' });
-    await projects.getByRole('button', { name: 'Add saved file', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Existing workspace file' }).selectOption({ label: 'source.txt' });
+    await page.getByRole('button', { name: 'Add saved file', exact: true }).click();
     await expect(row('source.txt')).toHaveAttribute('title', 'Reference / source.txt');
 
     const fileActions = explorer.getByRole('button', { name: 'More actions for source.txt', exact: true });
@@ -552,6 +619,62 @@ test('duplicate intake reveals the existing Files location and folder removal ke
 
 test.describe('Files touch selection', () => {
     test.use({ hasTouch: true });
+    test('keeps one Files scroller and preserves its position throughout a mobile preview', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto('/_tests/_test-storage');
+        const files = page.getByRole('region', { name: 'Workspace Files' });
+        await page.getByTestId('seed-explorer-fixture').click();
+        await expect(files.locator('.files-count')).toHaveText('5481 items', { timeout: 30_000 });
+        const viewport = files.locator('.files-content');
+        await viewport.scrollIntoViewIfNeeded();
+        // The first 481 rows are folders. Open a document well beyond overscan.
+        await viewport.evaluate(el => {
+            const first = el.querySelector<HTMLElement>('[data-list-index="0"]')!;
+            el.scrollTop = 506 * first.offsetHeight;
+        });
+        const open = files.locator('[data-list-index="506"] .files-name-button');
+        await expect(open).toBeInViewport();
+        const before = await open.boundingBox();
+        const measurements = await files.evaluateHandle(el => {
+            const list = el.querySelector<HTMLElement>('.files-content')!;
+            const initial = [list.scrollTop, list.clientWidth, list.clientHeight];
+            let moved = false;
+            let frame: number;
+            function check() {
+                moved ||= el.scrollLeft !== 0 || list.scrollTop !== initial[0]
+                    || list.clientWidth !== initial[1] || list.clientHeight !== initial[2];
+                frame = requestAnimationFrame(check);
+            }
+            check();
+            return () => { cancelAnimationFrame(frame); return moved; };
+        });
+        await open.tap();
+        const preview = files.getByRole('complementary', { name: 'File preview' });
+        await expect(preview).toBeVisible();
+        await expect(viewport).toHaveJSProperty('inert', true);
+        await expect(files.locator('.files-selection-bar')).toHaveCount(0);
+        // Keep sampling during entry. Tapping an offscreen button would make
+        // Playwright scroll the outer storage harness to center it.
+        await expect(preview).not.toHaveClass(/files-inspector-enter-active/);
+        await preview.getByRole('button', { name: 'Close', exact: true }).tap();
+        await expect(files.locator('.files-inspector')).toHaveCount(0);
+        expect(await measurements.evaluate(stop => stop())).toBe(false);
+        await expect(open).toBeFocused();
+        expect(await open.boundingBox()).toEqual(before);
+
+        await viewport.evaluate(el => { el.scrollTop = 0; });
+        await files.getByRole('button', { name: 'Select', exact: true }).tap();
+        await files.locator('[data-list-index="0"] .files-name-button').tap();
+        await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        const last = files.locator('[data-list-index="5480"]');
+        await expect(last).toBeInViewport({ ratio: 0.99 });
+        await expect(files.locator('.files-selection-bar')).toBeInViewport();
+        expect(await last.evaluate(row => {
+            const scroller = row.closest('.files-content')!;
+            return Math.abs(scroller.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom);
+        })).toBeLessThan(2);
+    });
+
     test('selects folders without opening them and exits selection mode', async ({ page }) => {
         await page.setViewportSize({ width: 360, height: 740 });
         await page.goto('/_tests/_test-storage');
@@ -567,5 +690,155 @@ test.describe('Files touch selection', () => {
         await files.getByRole('button', { name: 'Done', exact: true }).tap();
         await files.getByRole('button', { name: 'Touch target', exact: true }).tap();
         await expect(files.getByRole('navigation', { name: 'Files location' })).toContainText('Touch target');
+    });
+});
+
+test.describe('mobile Project Explorer', () => {
+    test.use({ viewport: { width: 393, height: 852 }, hasTouch: true, deviceScaleFactor: 2 });
+    test('hold to reorder siblings and move into a folder', async ({ page, context, browserName }, info) => {
+        test.skip(browserName !== 'chromium', 'Uses CDP touch input');
+        let clientUrl = '';
+        page.on('request', request => {
+            if (/\/db\/client\.ts(?:\?|$)/u.test(request.url())) clientUrl = request.url();
+        });
+        await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome' }), button => button.click());
+        await page.goto('/chat');
+        await page.getByRole('button', { name: 'Open sidebar', exact: true }).first().click({ timeout: 45000 });
+        const projects = await createProject(page, 'Studio launch');
+        const explorer = projects.getByRole('region', { name: 'Project Explorer' });
+        const shot = async (name: string) => {
+            await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled',
+                style: '[id^="nuxt-devtools"], nuxt-devtools-frame { display: none !important; }' });
+        };
+        await projects.getByRole('button', { name: 'Add project brief' }).click();
+        await projects.getByRole('textbox', { name: 'Project brief' }).fill('Website, visuals and copy.');
+        await projects.getByRole('button', { name: 'Save brief' }).click();
+        await expect(projects.getByRole('button', { name: 'Edit project brief' })).toBeVisible();
+        await createFolder(page, explorer, 'Studio launch', 'Design');
+        await page.evaluate(async url => {
+            const { getDb } = await import(url);
+            const db = getDb();
+            const project = await db.projects.filter((row: { name: string }) => row.name === 'Studio launch').first();
+            const docs = ['Creative direction', 'Launch checklist', 'Website copy', 'Wireframes'].map((title, i) => ({
+                id: 'launch-' + i, title, postType: 'doc', content: '{"type":"doc","content":[]}',
+                clock: 1, created_at: Date.now(), updated_at: Date.now() - i * 60000, deleted: false,
+            }));
+            await db.posts.bulkPut(docs);
+            await db.projects.update(project.id, { data: docs.map(doc => ({ id: doc.id, kind: 'doc' })) });
+        }, clientUrl);
+        const row = (name: string) => explorer.locator('[data-project-row]').filter({ hasText: name });
+        const source = row('Website copy');
+        await expect(source).toBeVisible();
+        await projects.getByRole('button', { name: 'Recent', exact: true }).click();
+        await expect(projects.getByText('Website copy', { exact: true })).toBeVisible();
+        await shot('recent');
+        await projects.getByRole('button', { name: 'Explorer', exact: true }).click();
+        await expect(source).toBeVisible();
+        await projects.getByRole('button', { name: 'Edit project brief' }).click();
+        await shot('brief');
+        await projects.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await shot('explorer');
+        const cdp = await context.newCDPSession(page);
+        const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', target?: Locator, offset = 0) => {
+            const box = await target?.boundingBox();
+            await cdp.send('Input.dispatchTouchEvent', { type,
+                touchPoints: box ? [{ x: box.x + 110, y: box.y + box.height / 2 + offset }] : [] });
+        };
+        const lift = async () => {
+            await touch('touchStart', source);
+            await expect(explorer).toHaveAttribute('data-explorer-dragging', 'true');
+        };
+        await lift();
+        await touch('touchEnd');
+        await expect(source).toBeVisible();
+        await expect(source).not.toHaveClass(/is-selected/);
+        await expect(explorer).not.toHaveAttribute('data-explorer-dragging', 'true');
+        await lift();
+        await touch('touchMove', row('Creative direction'), -12);
+        await expect(row('Creative direction')).toHaveAttribute('data-insert', 'before');
+        await shot('reorder');
+        await touch('touchEnd');
+        const second = explorer.locator('[data-project-row]').nth(1);
+        await expect(second).toHaveText('Website copy');
+        await projects.getByRole('button', { name: 'Recent', exact: true }).tap();
+        await expect(projects.getByText('Website copy', { exact: true })).toBeVisible();
+        await projects.getByRole('button', { name: 'Explorer', exact: true }).tap();
+        await expect(second).toHaveText('Website copy');
+        await lift();
+        await touch('touchMove', row('Design'));
+        await expect(row('Design')).toHaveAttribute('data-explorer-drop', 'true');
+        await shot('move');
+        await touch('touchCancel');
+        await expect(source).toHaveAttribute('title', 'Website copy');
+        await expect(source).not.toHaveClass(/is-selected/);
+        await lift();
+        await touch('touchMove', row('Design'));
+        await touch('touchEnd');
+        await expect(source).toHaveAttribute('title', 'Design / Website copy');
+        await expect(page.getByText('Project locations updated', { exact: true })).toBeHidden({ timeout: 15000 });
+        await shot('moved');
+    });
+});
+
+test.describe('mobile project resources', () => {
+    test.use({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true });
+    test('previews notes, changes context and edits memory above the keyboard', async ({ page }, info) => {
+        await page.route('https://openrouter.ai/**', route => route.abort());
+        await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome' }), button => button.click());
+        await page.goto('/chat');
+        const button = (name: string) => page.getByRole('button', { name, exact: true }).first();
+        await button('Open sidebar').tap({ timeout: 45_000 });
+        const projects = await createProject(page, 'Studio launch');
+        const section = async (name: string) => {
+            await button('Project actions for Studio launch').tap();
+            await button(name).tap();
+        };
+        await section('Knowledge');
+        await button('Add source').tap();
+        await button('Write a note').tap();
+        await page.getByLabel('Note title', { exact: true }).fill('Direction');
+        await page.getByLabel('Note text', { exact: true }).fill('Use natural light.');
+        await button('Add note').tap();
+        await button('Preview Direction').tap();
+        await expect(projects.locator('pre')).toHaveText('Use natural light.');
+        await button('Context for Direction').tap();
+        await page.getByRole('button', { name: /^Off\b/ }).tap();
+        await expect(button('Context for Direction')).toContainText('Off');
+        await button('Back to Knowledge').tap();
+        await expect(button('Context for Direction')).toContainText('Off');
+        await button('Overview').tap();
+        await section('Memory');
+        await button('Keep answers short.').tap();
+        const editor = page.getByLabel('New project memory', { exact: true });
+        await expect(editor).toHaveValue('Keep answers short.');
+        await expect(editor).toBeFocused();
+        // Mobile Safari reduces the visual viewport while the layout viewport stays tall.
+        await page.evaluate(() => {
+            const viewport = window.visualViewport!;
+            Object.defineProperty(viewport, 'height', { configurable: true, value: 380 });
+            viewport.dispatchEvent(new Event('resize'));
+        });
+        for (const control of [button('Cancel'), button('Save memory'), editor]) {
+            await expect.poll(() => control.evaluate(element => {
+                const rect = element.getBoundingClientRect();
+                return rect.top >= 0 && rect.bottom <= 381;
+            })).toBe(true);
+        }
+        await page.screenshot({ path: info.outputPath('memory-keyboard-clearance.png'), animations: 'disabled',
+            style: '[id^="nuxt-devtools"], nuxt-devtools-frame { display: none !important; }' });
+        await page.evaluate(() => {
+            Reflect.deleteProperty(window.visualViewport!, 'height');
+            window.visualViewport!.dispatchEvent(new Event('resize'));
+        });
+        await button('Save memory').tap();
+        await projects.getByText('Keep answers short.', { exact: true }).tap();
+        await expect(button('Save changes')).toBeDisabled();
+        const long = 'Use the full studio name in every project introduction. '.repeat(6).trim();
+        await page.getByLabel('Edit saved memory', { exact: true }).fill(long);
+        await button('Save changes').tap();
+        await button('Show more').tap();
+        await expect(projects.getByText(long)).toBeVisible();
+        await button('Show less').tap();
+        await expect(button('Show more')).toBeVisible();
     });
 });

@@ -7,7 +7,7 @@ import type { UserBackgroundLayer, UserThemeOverrides } from '~/core/theme/user-
 import {
     BACKGROUND_AREAS,
     BACKGROUND_AREA_LABELS,
-    BACKGROUND_AREA_PATTERNS,
+    themePatternLayer,
     backgroundAreasPatch,
     chosenImageLayer,
     getBackgroundImageMeta,
@@ -24,7 +24,7 @@ import { COLOR_TOKEN_ALIASES, COLOR_TOKEN_DESCRIPTIONS, COLOR_TOKEN_REGISTRY, ty
 import type { JsonSchemaObject } from '~~/shared/chat/tool-schema';
 import { defineTool, useToolRegistry } from './tools-public';
 import type { ToolExecutionContext } from './types';
-import { workspaceToolsAvailable } from './workspace-access';
+import { homeOrChatToolsAvailable, workspaceToolsAvailable } from './workspace-access';
 
 const colors = Object.entries(COLOR_TOKEN_REGISTRY) as [RegisteredColorToken, string][];
 const modeSchema = { type: 'string', enum: ['light', 'dark'], description: descriptions.mode };
@@ -159,7 +159,7 @@ async function withAppearanceAuthority(
     const generation = getWorkspaceGeneration();
     const assertCurrent = () => {
         context.abortSignal.throwIfAborted();
-        if (getWorkspaceGeneration() !== generation || !workspaceToolsAvailable(context)) {
+        if (getWorkspaceGeneration() !== generation || !homeOrChatToolsAvailable(context)) {
             throw new Error('The originating workspace is no longer active.');
         }
     };
@@ -169,11 +169,11 @@ async function withAppearanceAuthority(
 }
 
 function describeArea(layer: Partial<UserBackgroundLayer> | undefined, area: BackgroundArea) {
-    const url = layer?.url ?? null;
+    const url = layer?.url;
     const hash = hashFromBackgroundUrl(url);
     return {
         label: BACKGROUND_AREA_LABELS[area],
-        image: hash ?? (url === BACKGROUND_AREA_PATTERNS[area].src ? 'theme' : url ? 'other' : 'none'),
+        image: hash ?? (url === undefined ? 'theme' : url ? 'other' : 'none'),
         layout: layer?.fit ? 'fill' : layer?.repeat === 'no-repeat' ? 'single' : 'repeat',
         opacity: layer?.opacity ?? 0,
     };
@@ -200,7 +200,12 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
     const dispose = () => registrations.forEach((registration) => registration.dispose());
 
     try {
-        registrations.push(registry.registerTool(inspect, (_, context) => withAppearanceAuthority(context, async (assertCurrent) => {
+        registrations.push(registry.registerTool({
+            ...inspect, widget: { mode: 'read', outputSchema: { theme: 'string', mode: 'string' } },
+        }, (_, context) => withAppearanceAuthority(context, async (assertCurrent) => {
+            if (context.origin === 'widget') return JSON.stringify({
+                theme: document.documentElement.dataset.theme, mode: theme.activeMode.value,
+            });
             const images = await offeredImages(context.threadId);
             assertCurrent();
             const root = document.documentElement;
@@ -229,7 +234,7 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
                 },
                 images,
             });
-        }), options));
+        }), { ...options, available: homeOrChatToolsAvailable }));
         registrations.push(registry.registerTool(update, ({ mode, colors, typography, shape, chat }, context) => withAppearanceAuthority(context, () => {
             if (theme.activeMode.value !== mode) {
                 throw new Error('The active color mode changed. Read get_appearance before trying again.');
@@ -261,15 +266,15 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
                 : false;
             assertCurrent();
             assertMode();
-            const layoutKey: BackgroundLayout = args.layout ?? (image === 'theme' ? 'repeat' : 'fill');
+            const layoutKey: BackgroundLayout = args.layout ?? 'fill';
             const layers: Partial<Record<BackgroundArea, Partial<UserBackgroundLayer>>> = {};
             const applied = areas.map((area) => {
                 const current = readBackgroundArea(theme.overrides.value, area);
                 let layer: Partial<UserBackgroundLayer>;
                 if (meta) layer = { ...chosenImageLayer(meta.hash, current?.opacity), ...BACKGROUND_LAYOUTS[layoutKey] };
                 else if (image === 'theme') {
-                    const pattern = BACKGROUND_AREA_PATTERNS[area];
-                    layer = { url: pattern.src, opacity: pattern.opacity, ...BACKGROUND_LAYOUTS[layoutKey] };
+                    layer = themePatternLayer();
+                    if (args.layout) Object.assign(layer, BACKGROUND_LAYOUTS[args.layout]);
                 } else layer = { url: null, opacity: 0 };
                 if (args.opacity !== undefined && image !== 'none') layer.opacity = args.opacity;
                 layers[area] = layer;
@@ -281,7 +286,7 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
                 mode,
                 areas: applied,
                 image: meta ? { kind: 'file', hash: meta.hash, name: meta.name, inChat } : { kind: image },
-                layout: image === 'none' ? null : layoutKey,
+                layout: meta ? layoutKey : image === 'theme' ? args.layout ?? null : null,
             });
         }), options));
         registrations.push(registerToolCard({
@@ -289,10 +294,10 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
             card: { mount() {}, component: BackgroundImageToolCard },
             label: 'Background image',
         }));
-        registrations.push(registry.registerTool(setMode, ({ mode }, context) => withAppearanceAuthority(context, () => {
+        registrations.push(registry.registerTool<{ mode: Mode }>({ ...setMode, widget: { mode: 'interactive' } }, ({ mode }, context) => withAppearanceAuthority(context, () => {
             theme.switchMode(mode);
             return JSON.stringify({ mode: theme.activeMode.value });
-        }), options));
+        }), { ...options, available: homeOrChatToolsAvailable }));
     } catch (error) {
         dispose();
         throw error;

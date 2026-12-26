@@ -37,7 +37,8 @@ export default defineEventHandler(async event => {
     const failedOutcomes = (db.prepare("SELECT COUNT(*) AS n FROM billing_processing_outcomes WHERE result = 'failed' AND last_attempt_at >= ?").get(window) as { n: number }).n;
     return {
         environment: service.config.secretKey.includes('_live_') ? 'live' : 'test',
-        offer: { amount: currentOffer.amountCents / 100, currency: 'USD', interval: 'year', trialDays: currentOffer.trialDays, paidStorageGb: settings.paidStorageGb, trialStorageGb: settings.trialStorageGb, editable: false },
+        managedPayments: Boolean(service.config.managedPayments),
+        offer: { monthlyAmount: currentOffer.monthlyAmountCents ? currentOffer.monthlyAmountCents / 100 : null, amount: currentOffer.amountCents / 100, currency: 'USD', interval: 'year', trialDays: currentOffer.trialDays, paidStorageGb: settings.paidStorageGb, trialStorageGb: settings.trialStorageGb, editable: false },
         priceCheck: price,
         reconciliation: { lastAt: reconciliation.lastAt || null, failedAccounts: reconciliation.failedAccounts ?? 0 },
         counts: service.store.filterCounts(),

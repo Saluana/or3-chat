@@ -1,5 +1,6 @@
 import { useRuntimeConfig } from '#imports';
-import { getWorkspaceGeneration, type Or3DB } from '~/db/client';
+import { getActiveWorkspaceId, type Or3DB } from '~/db/client';
+import { workspaceSettingCache } from '~/utils/workspace-setting-cache';
 import { getKvRecordByName } from '~/db/kv';
 import { DEFAULT_AI_SETTINGS, sanitizeAiSettings } from '~/composables/chat/useAiSettings';
 import { DEFAULT_FAST_MODEL, FastModelSchema } from '~~/shared/ai/fast-model';
@@ -23,27 +24,28 @@ export async function readDecisionModel(db: Or3DB) {
     return (await readInferenceSettings(db)).decisionModel;
 }
 
-let cloudModel: { generation: number; model: Promise<string> } | null = null;
+const cloudModel = workspaceSettingCache<string>('fast-model');
 
-/** Cloud reads the workspace setting once per workspace; local installs read this device's settings. */
+/** The dashboard needs the real result, including a failed read. */
+export function readCloudFastModel(refresh = false): Promise<string> {
+    return cloudModel.read(getActiveWorkspaceId() ?? 'local', async signal => {
+        const response = await fetch('/api/openrouter/title-model', { cache: 'no-store', credentials: 'same-origin', signal });
+        if (!response.ok) throw new Error('Fast model unavailable.');
+        return FastModelSchema.parse((await response.json() as { model?: unknown }).model);
+    }, { refresh });
+}
+
+/** A failed inference read falls back once. The next caller may retry immediately. */
 export function resolveFastModel(db: Or3DB): Promise<string> {
     if (useRuntimeConfig().public.ssrAuthEnabled !== true) return readLocalFastModel(db);
-    const generation = getWorkspaceGeneration();
-    if (cloudModel?.generation !== generation) {
-        const model: Promise<string> = fetch('/api/openrouter/title-model', { cache: 'no-store', credentials: 'same-origin' })
-            .then(async (response) => {
-                if (!response.ok) throw new Error('Fast model unavailable.');
-                return FastModelSchema.parse((await response.json() as { model?: unknown }).model);
-            })
-            // A failed read falls back to the default and is retried by the next caller.
-            .catch(() => { if (cloudModel?.model === model) cloudModel = null; return DEFAULT_FAST_MODEL; });
-        cloudModel = { generation, model };
-    }
-    return cloudModel.model;
+    return readCloudFastModel().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') throw error;
+        return DEFAULT_FAST_MODEL;
+    });
 }
 
 /** Called after this tab saves a new fast model. */
-export function forgetFastModel(): void { cloudModel = null; }
+export function forgetFastModel(): void { cloudModel.invalidate(); }
 
 /**
  * Browser inference for local installs: the fast model with this device's key for its router.

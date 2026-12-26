@@ -1,6 +1,6 @@
 <template>
     <div
-        id="message-attachments-gallery-root"
+        :id="`message-attachments-gallery-root-${idPrefix}`"
         v-if="hashes.length"
         class="mt-3"
     >
@@ -10,7 +10,7 @@
             <div
                 v-for="(h, index) in hashes"
                 :key="`${h}-${index}`"
-                :id="`attachment-item-${index}`"
+                :id="`${idPrefix}-attachment-item-${index}`"
                 :class="[
                     'message-attachment-item relative aspect-square overflow-hidden flex items-center justify-center bg-[var(--md-surface-container-lowest)]',
                     attachmentItemProps?.class || '',
@@ -26,7 +26,7 @@
                         class="message-attachment-pdf-placeholder w-full h-full flex flex-col items-center justify-center gap-1 bg-[var(--md-surface-container-low)] text-center p-1"
                     >
                         <span
-                            class="message-attachment-pdf-label text-[10px] font-semibold tracking-wide uppercase bg-black text-white px-1 py-0.5 rounded"
+                            class="message-attachment-pdf-label text-[10px] font-semibold tracking-wide uppercase bg-(--md-inverse-surface) text-(--md-inverse-on-surface) px-1 py-0.5 rounded"
                             >PDF</span
                         >
                         <span
@@ -73,27 +73,37 @@
                         thumbs[h]?.status === 'ready'
                     "
                 >
-                    <img
-                        :id="`attachment-image-${index}`"
-                        :src="thumbs[h].url"
-                        :data-file-hash="h"
-                        :width="thumbs[h].width"
-                        :height="thumbs[h].height"
-                        :style="
-                            thumbs[h].width && thumbs[h].height
-                                ? {
-                                      aspectRatio: `${thumbs[h].width} / ${thumbs[h].height}`,
-                                  }
-                                : undefined
-                        "
-                        :alt="fileName(h, index) || 'file ' + h.slice(0, 8)"
-                        class="message-attachment-image object-cover w-full h-full"
-                        draggable="false"
-                    />
+                    <div class="flex flex-col items-center w-full h-full">
+                        <img
+                            :id="`${idPrefix}-attachment-image-${index}`"
+                            :src="thumbs[h].url"
+                            :data-file-hash="h"
+                            :width="thumbs[h].width"
+                            :height="thumbs[h].height"
+                            :style="
+                                thumbs[h].width && thumbs[h].height
+                                    ? {
+                                          aspectRatio: `${thumbs[h].width} / ${thumbs[h].height}`,
+                                      }
+                                    : undefined
+                            "
+                            :alt="fileName(h, index) || 'file ' + h.slice(0, 8)"
+                            class="message-attachment-image object-contain w-full min-h-0 flex-1"
+                            draggable="false"
+                        />
+                        <button
+                            type="button"
+                            class="shrink-0 underline underline-offset-2 px-1 py-1.5 text-xs font-medium"
+                            :disabled="downloading[h]"
+                            @click.stop="downloadAttachment(h, index)"
+                        >
+                            {{ downloading[h] ? 'Downloading…' : 'Download original' }}
+                        </button>
+                    </div>
                 </template>
                 <template v-else-if="thumbs[h]?.status === 'error'">
                     <div
-                        :id="`attachment-error-${index}`"
+                        :id="`${idPrefix}-attachment-error-${index}`"
                         class="message-attachment-error text-[10px] text-center px-1 text-error"
                     >
                         failed
@@ -101,8 +111,8 @@
                 </template>
                 <template v-else>
                     <div
-                        :id="`attachment-loading-${index}`"
-                        class="message-attachment-loading animate-pulse text-[10px] opacity-70"
+                        :id="`${idPrefix}-attachment-loading-${index}`"
+                        class="message-attachment-loading or3-loading-delay animate-pulse text-[10px] opacity-70"
                     >
                         loading
                     </div>
@@ -110,10 +120,10 @@
             </div>
         </div>
         <button
-            id="btn-collapse-attachments"
+            :id="`btn-collapse-attachments-${idPrefix}`"
             v-bind="collapseButtonProps"
             :class="[
-                'col-span-full mt-1 justify-self-start text-xs underline text-[var(--md-primary)]',
+                'btn-collapse-attachments col-span-full mt-1 justify-self-start text-xs underline text-[var(--md-primary)]',
                 collapseButtonProps?.class ?? '',
             ]"
             type="button"
@@ -126,8 +136,9 @@
 </template>
 
 <script setup lang="ts">
-import { resizePreview } from '~/utils/files/resizePreview';
-import { reactive, watch, onBeforeUnmount } from 'vue';
+import { imagePreview } from '~/utils/files/image-previews';
+import { readImageOriginal } from '~/utils/files/image-originals';
+import { reactive, watch, onBeforeUnmount, useId } from 'vue';
 import { useToast } from '#imports';
 import { getFileBlob, getFileMeta } from '~/db/files';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -138,6 +149,9 @@ import {
 } from '~/composables/core/useThumbnailUrlCache';
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
+import { knownAttachmentMeta, rememberAttachmentMeta } from '~/composables/chat/useMessageThumbnails';
+
+const idPrefix = useId();
 
 type LocalThumbState = ThumbState | { status: 'loading' };
 
@@ -171,11 +185,15 @@ const toast = useToast();
 async function ensure(h: string, owner: object) {
     const generation = getWorkspaceGeneration();
     const current = () => isComponentActive && generation === getWorkspaceGeneration() && currentHashes.get(h) === owner;
+    // Always re-read: a warm start (seedFromKnownMeta) is only provisional.
     const m = await getFileMeta(h).catch(() => undefined);
     if (!current()) return;
+    rememberAttachmentMeta(h, m);
     if (m) {
         meta[h] = m;
         if (m.name) fileNames[h] = m.name;
+    } else {
+        delete meta[h];
     }
     if (
         !m || m.deleted ||
@@ -195,12 +213,12 @@ async function ensure(h: string, owner: object) {
 
     thumbs[h] = { status: 'loading' };
     const state = await thumbUrlCache.ensure(cacheKey(h), async (cacheCurrent, signal) => {
-        const blob = await getFileBlob(h);
-        if (!cacheCurrent()) return null;
         thumbUrlCache.setIntrinsicSize(cacheKey(h), m.width, m.height);
-        if (!blob) return null;
-        const preview = await resizePreview(blob, 480, cacheCurrent, undefined, signal);
-        return { preview, original: blob };
+        let original: Blob | undefined;
+        const preview = await imagePreview(h, 480, () => getFileBlob(h), {
+            current: cacheCurrent, signal, onOriginal: blob => { original = blob; },
+        });
+        return preview && original && original !== preview ? { preview, original } : preview;
     });
     if (!current()) return;
     if (state) {
@@ -208,6 +226,17 @@ async function ensure(h: string, owner: object) {
     } else {
         thumbs[h] = { status: 'error' };
     }
+}
+
+/** Paint what this workspace generation already validated; ensure() re-checks it. */
+function seedFromKnownMeta(h: string) {
+    const known = knownAttachmentMeta(h);
+    if (!known) return;
+    meta[h] = known;
+    if (known.name) fileNames[h] = known.name;
+    if (known.deleted || known.kind !== 'image' || !isSupportedRasterMimeType(known.mime_type)) return;
+    const cached = thumbUrlCache.get(cacheKey(h));
+    if (cached) thumbs[h] = cached;
 }
 
 function fileName(hash: string, index: number): string | undefined {
@@ -219,7 +248,7 @@ async function downloadAttachment(hash: string, index: number): Promise<void> {
     downloading[hash] = true;
     const generation = getWorkspaceGeneration();
     try {
-        const blob = await getFileBlob(hash);
+        const blob = await readImageOriginal(hash, () => getFileBlob(hash));
         if (!isComponentActive || generation !== getWorkspaceGeneration()) return;
         if (!blob) throw new Error('This file is not on this device yet. Try again once sync finishes.');
         const url = URL.createObjectURL(blob);
@@ -258,6 +287,7 @@ function syncHashes(list: string[]) {
             const owner = {};
             currentHashes.set(h, owner);
             thumbUrlCache.retain(cacheKey(h));
+            seedFromKnownMeta(h);
             void ensure(h, owner);
         }
     }

@@ -1,11 +1,15 @@
 <template>
     <div class="space-y-6">
-        <div>
-            <h2 class="text-2xl font-semibold mb-1">Themes</h2>
-            <p class="text-sm opacity-70">
-                Try a different look in this browser. Your preview is saved here and does not change anyone else's theme.
-            </p>
-        </div>
+        <header>
+            <h1 class="text-2xl font-semibold">Themes</h1>
+            <p class="mt-1 text-sm opacity-70">Try a different look in this browser. Nobody else’s theme changes.</p>
+        </header>
+
+        <section v-if="previewingTheme" class="flex flex-wrap items-center gap-3 rounded border border-[var(--md-outline-variant)] p-4">
+            <p role="status" class="flex-1">Previewing {{ previewingTheme }}. Your saved theme hasn’t changed.</p>
+            <UButton :disabled="switching" @click="finishPreview(true)">Apply as my theme</UButton>
+            <UButton color="neutral" variant="soft" :disabled="switching" @click="finishPreview(false)">Revert preview</UButton>
+        </section>
 
         <div v-if="pending" class="or3-loading-delay animate-pulse grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div class="h-40 bg-[var(--md-surface-container-highest)] rounded-[var(--md-sys-shape-corner-medium,12px)]"></div>
@@ -113,10 +117,11 @@
                     <div class="space-y-2 mb-2">
                         <h4 class="font-semibold text-base leading-tight break-words">{{ theme.name }}</h4>
                         <div class="flex flex-wrap items-center gap-2">
-                            <UBadge v-if="activeTheme === theme.id" color="success" variant="subtle" size="xs">Previewing here</UBadge>
+                            <UBadge v-if="activeTheme === theme.id" color="success" variant="subtle" size="xs">{{ previewingTheme === theme.id ? 'Previewing here' : 'Active here' }}</UBadge>
+                            <UBadge v-if="!isBuilt(theme.id)" color="warning" variant="subtle" size="xs">Rebuild required</UBadge>
                             <UBadge v-if="defaultTheme === theme.id" color="primary" variant="subtle" size="xs">Site default</UBadge>
                             <UBadge v-if="disabledThemes.has(theme.id)" color="error" variant="subtle" size="xs">Disabled</UBadge>
-                            <UBadge v-if="theme.isBuiltIn && !theme.isInstalledExtension" color="neutral" variant="subtle" size="xs">Built-in</UBadge>
+                            <UBadge v-if="theme.isBuiltIn && !theme.isInstalledExtension" color="neutral" variant="soft" size="xs">Built-in</UBadge>
                         </div>
                     </div>
 
@@ -137,7 +142,7 @@
                             size="sm"
                             color="neutral"
                             variant="soft"
-                            :disabled="activeTheme === theme.id || disabledThemes.has(theme.id)"
+                            :disabled="switching || !isBuilt(theme.id) || activeTheme === theme.id || disabledThemes.has(theme.id)"
                             @click="activateTheme(theme.id)"
                         >
                             Preview here
@@ -150,7 +155,7 @@
                             class="aspect-square p-0!"
                             color="error"
                             variant="ghost"
-                            :disabled="!isOwner || defaultTheme === theme.id"
+                            :disabled="!isOwner || switching || defaultTheme === theme.id"
                             :aria-label="`Uninstall ${theme.id}`"
                             @click="uninstallTheme(theme.id)"
                         />
@@ -163,6 +168,7 @@
 </template>
 
 <script setup lang="ts">
+import type { ThemePlugin } from '~/theme/_shared/types';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { useAdminSystemStatus } from '~/composables/admin/useAdminData';
 import type { ExtensionItem } from '~/composables/admin/useAdminExtensions';
@@ -298,23 +304,14 @@ async function installThemeFromUrl(url: string) {
         urlInstalling.value = false;
     }
 }
-const activeTheme = computed(() => {
-    const themeApi = (nuxtApp as unknown as {
-        $theme?: { activeTheme?: { value?: string } };
-    }).$theme;
-    return themeApi?.activeTheme?.value ?? '';
-});
+const themeApi = (nuxtApp as unknown as { $theme?: ThemePlugin }).$theme;
+const activeTheme = computed(() => themeApi?.activeTheme?.value ?? '');
+const isBuilt = (id: string) => themeApi?.availableThemes?.some(entry => entry.name === id) ?? false;
+const previewOriginTheme = ref('');
+const previewingTheme = ref('');
+const switching = ref(false);
 
 onMounted(() => {
-    const themeApi = (nuxtApp as unknown as {
-        $theme?: {
-            availableThemes?: Array<{
-                name: string;
-                displayName?: string;
-                description?: string;
-            }>;
-        };
-    }).$theme;
     if (themeApi?.availableThemes) {
         builtInThemes.value = themeApi.availableThemes.map((entry) => ({
             id: entry.name,
@@ -332,7 +329,7 @@ onMounted(() => {
 });
 
 const defaultTheme = computed(() => {
-    return pageData.value?.defaultTheme ?? '';
+    return pageData.value?.defaultTheme?.trim().toLowerCase() ?? '';
 });
 
 const disabledThemes = computed(() => {
@@ -353,7 +350,10 @@ async function installTheme() {
 
 async function uninstallTheme(themeId: string) {
     try {
-        if (!isOwner.value) return;
+        if (!isOwner.value || switching.value) return;
+        if (defaultTheme.value === themeId.toLowerCase()) {
+            throw new Error('Choose a different site default in UI & Branding before removing this theme.');
+        }
 
         const confirmed = await confirm({
             title: 'Uninstall Theme',
@@ -367,28 +367,18 @@ async function uninstallTheme(themeId: string) {
 
         if (!confirmed) return;
 
-        const themeApi = (nuxtApp as unknown as {
-            $theme?: {
-                activeTheme?: { value?: string };
-                setActiveTheme?: (name: string) => Promise<void>;
-            };
-        }).$theme;
-
-        const activeThemeName = themeApi?.activeTheme?.value;
-        if (activeThemeName === themeId && themeApi?.setActiveTheme) {
-            const fallback = defaultTheme.value && defaultTheme.value !== themeId
-                ? defaultTheme.value
-                : 'retro';
-            await themeApi.setActiveTheme(fallback);
-        }
-
-        if (defaultTheme.value === themeId) throw new Error("Choose a different site default in UI & Branding before removing this theme.");
-
-        await $fetch('/api/admin/extensions/uninstall', {
+        await $fetch<void, '/api/admin/extensions/uninstall'>('/api/admin/extensions/uninstall', {
             method: 'POST',
             headers: ADMIN_HEADERS,
             body: { id: themeId, kind: 'theme' },
         });
+        const fallback = [defaultTheme.value, ...(themeApi?.availableThemes ?? []).map(entry => entry.name)]
+            .find(id => id !== themeId && isBuilt(id) && !disabledThemes.value.has(id)) ?? 'blank';
+        if (previewOriginTheme.value === themeId) previewOriginTheme.value = fallback;
+        if (activeTheme.value === themeId) {
+            if (previewingTheme.value === themeId) await finishPreview(false);
+            else await switchTheme(fallback, true);
+        }
         await refresh();
         notifyThemeBundleChange('uninstall');
     } catch (error: unknown) {
@@ -397,20 +387,46 @@ async function uninstallTheme(themeId: string) {
     }
 }
 
-async function activateTheme(themeId: string) {
+async function switchTheme(themeId: string, persist: boolean) {
+    if (!themeApi?.setActiveTheme) return false;
+    switching.value = true;
     try {
-        const themeApi = (nuxtApp as unknown as {
-            $theme?: { setActiveTheme?: (name: string) => Promise<void> };
-        }).$theme;
-        if (!themeApi?.setActiveTheme) return;
-        await themeApi.setActiveTheme(themeId);
+        const result = await themeApi.setActiveTheme(themeId, undefined, persist);
+        if (result && !result.ok && result.status === 'failed') {
+            throw new Error(`Could not switch to ${themeId} (${result.reason || 'load failed'}).`);
+        }
+        return !result || result.ok;
     } catch (error: unknown) {
         const message = parseErrorMessage(error, 'Failed to activate theme');
         toast.add({ title: 'Error', description: message, color: 'error' });
+        return false;
+    } finally {
+        switching.value = false;
     }
 }
 
+async function activateTheme(themeId: string) {
+    if (switching.value || !isBuilt(themeId) || disabledThemes.value.has(themeId)) return;
+    previewOriginTheme.value ||= activeTheme.value;
+    if (await switchTheme(themeId, false)) {
+        previewingTheme.value = themeId === previewOriginTheme.value ? '' : themeId;
+    }
+    if (!previewingTheme.value) previewOriginTheme.value = '';
+}
 
+async function finishPreview(apply: boolean) {
+    const target = apply ? previewingTheme.value : previewOriginTheme.value;
+    if (target && await switchTheme(target, apply)) {
+        previewingTheme.value = '';
+        previewOriginTheme.value = '';
+    }
+}
+
+onBeforeUnmount(() => {
+    if (previewOriginTheme.value && (switching.value || activeTheme.value === previewingTheme.value)) {
+        void finishPreview(false);
+    }
+});
 
 async function refresh() {
     await refreshPage();

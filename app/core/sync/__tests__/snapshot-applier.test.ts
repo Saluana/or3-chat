@@ -3,7 +3,7 @@ import legacySchema from './fixtures/legacy-v31-schema.json';
 import { HookBridge as LegacyHookBridge } from './fixtures/legacy-v31-hook-bridge';
 import { getWriteTxTableNames } from '~/db/util';
 import { ConflictResolver } from '../conflict-resolver';
-import { discardQuarantined, exportQuarantined, listQuarantined, recoverHistoryPut } from '../sync-quarantine';
+import { hasHeldHistoryResetForHashes, discardQuarantined, exportQuarantined, listQuarantined, recoverHistoryPut } from '../sync-quarantine';
 import { getSyncStateId, CursorManager } from '../cursor-manager';
 import { readHistory, requestHistoryReset } from '../history-incarnation';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -92,7 +92,46 @@ afterEach(async () => {
     }));
 });
 
+it('protects only referenced held bytes and includes unattributed history', async () => {
+    const db = createDb();
+    await db.open();
+    const base = { variant: 'history_reset' as const, tableName: 'messages', pk: 'm',
+        status: 'quarantined' as const, source: 'snapshot_apply' as const, quarantinedAt: 1, diagnostics: [], op: {} };
+    await db.sync_quarantine.bulkPut([
+        { ...base, id: 'a', accountId: 'A', op: { payload: { file_hashes: '["a"]' } } },
+        { ...base, id: 'b', accountId: 'B', localRow: { file_hashes: '["b"]' } },
+        { ...base, id: 'legacy', tableName: 'file_meta', pk: 'legacy' },
+        { ...base, id: 'transfer', tableName: 'file_transfers', op: { hash: 'transfer' } },
+        { ...base, id: 'discard', status: 'discarded', localRow: { file_hashes: '["discard"]' } },
+    ]);
+    expect(await hasHeldHistoryResetForHashes(db, ['a'], 'B')).toBe(true);
+    expect(await hasHeldHistoryResetForHashes(db, ['unused'], 'B')).toBe(false);
+    expect(await hasHeldHistoryResetForHashes(db, ['a'])).toBe(true);
+    expect(await hasHeldHistoryResetForHashes(db, ['b', 'unused'], 'B')).toBe(true);
+    expect(await hasHeldHistoryResetForHashes(db, ['legacy'], 'B')).toBe(true);
+    expect(await hasHeldHistoryResetForHashes(db, ['transfer'], 'A')).toBe(true);
+    expect(await hasHeldHistoryResetForHashes(db, ['discard', 'unused'])).toBe(false);
+});
+
 describe('applySnapshotChain', () => {
+    it('archives unattributed work and tombstones before replacing a table for B', async () => {
+        const db = createDb();
+        await db.open();
+        const row = { id: 'local', name: 'local', value: 'unsent', clock: 2, created_at: 1, updated_at: 2, deleted: false };
+        const stamp = { clock: 2, deviceId: 'old', hlc: '2:0:old', opId: testUuid('legacy') };
+        const tombstone = { id: 'kv:local', tableName: 'kv', pk: row.id, clock: 1, deletedAt: 1 };
+        await db.kv.put(row);
+        await db.tombstones.put(tombstone);
+        await db.pending_ops.put({ id: stamp.opId, stamp, pk: row.id, tableName: 'kv', operation: 'put',
+            status: 'failed_permanent', payload: row, attempts: 1, createdAt: 2 });
+        await applySnapshotChain(db, [{ workspaceId: 'workspace-1', snapshotId: 'replace', highWatermark: 10,
+            nextPageToken: null, items: [] }], { workspaceId: 'workspace-1', principalId: 'B' }, 'device', () => true, ['kv']);
+        expect(await db.kv.count()).toBe(0);
+        expect(await db.pending_ops.count()).toBe(0);
+        expect(await listQuarantined(db, 'B')).toMatchObject([{ id: stamp.opId, accountId: undefined,
+            status: 'quarantined', variant: 'stored_record', localRow: row, localTombstone: tombstone }]);
+    });
+
     it('keeps retained Explorer ancestry on snapshot and on a deletion received before the live row', async () => {
         const db = createDb();
         await db.open();
@@ -1082,13 +1121,13 @@ it('P0-5.9 reopened legacy Dexie cannot mutate, coalesce or launder installed hi
     } finally { spy.mockRestore(); bridge.stop(); old.close(); }
 });
 
-it('clears a later open failure on explicit retry after the one-shot ready hook has run', async () => {
+it('keeps a non-upgrade storage access error out of the migration prompt', async () => {
     const db = createDb(); await db.open(); db.close();
     const unavailable = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
         throw new DOMException('Storage temporarily unavailable', 'SecurityError');
     });
     try { await expect(db.open()).rejects.toBeDefined(); } finally { unavailable.mockRestore(); }
-    expect(databaseRecovery.value?.phase).toBe('failed');
+    expect(databaseRecovery.value).toBeNull();
     await db.open();
     expect(databaseRecovery.value).toBeNull();
 });
@@ -1173,7 +1212,14 @@ it('namespace upgrade preserves every store/index without copying and rolls back
 
 it('P0-5.3 explicit recovery checks parents, creates a new put and retains linked original evidence', async () => {
     setHookEngine(createTypedHookEngine(createHookEngine()));
-    const db = createDb(); await db.open(); db.syncHistoryAtOpen = 'J'; getHookBridge(db).start();
+    const client = await import('~/db/client');
+    const auth = await import('~/composables/auth/useSessionContext');
+    const db = client.setActiveWorkspaceDb('workspace-1');
+    const session = vi.spyOn(auth, 'getCachedSessionContext').mockReturnValue({
+        authenticated: true, workspace: { id: 'workspace-1' }, user: { id: 'user' }, role: 'editor',
+    } as ReturnType<typeof auth.getCachedSessionContext>);
+    try {
+    await db.open(); db.syncHistoryAtOpen = 'J'; getHookBridge(db).start();
     await db.sync_state.put({ id: 'sync_history', historyIncarnation: 'J', phase: 'ready', resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
     const provider = { pull: async () => ({ historyIncarnation: 'J', changes: [], nextCursor: 0, hasMore: false, requiresSnapshot: false }) } as unknown as SyncProvider;
     await db.sync_quarantine.put({ id: 'held-parent', variant: 'history_reset', sourceIncarnation: 'I', accountId: 'user',
@@ -1190,6 +1236,11 @@ it('P0-5.3 explicit recovery checks parents, creates a new put and retains linke
     expect(action?.stamp.opId).not.toBe(originalId);
     expect(await db.kv.get('saved')).toMatchObject({ value: 'original' });
     expect(await db.sync_quarantine.get('held-put')).toMatchObject({ status: 'repaired', repairedOpId: action?.id, op: { stamp: { opId: originalId } } });
+    } finally {
+        session.mockRestore();
+        client.evictWorkspaceDb('workspace-1', { force: true });
+        await db.delete();
+    }
 });
 
 
@@ -1402,5 +1453,41 @@ describe('optional first-sync record totals', () => {
         await two.apply('local');
         expect((await readSnapshotBootstrapProgress(db, scope))?.totalRecords).toBe(kept);
         expect(await db.tombstones.count()).toBe(2);
+    });
+
+    it('attributes archived pre-upgrade notification ops to their owner and hides unresolved notifications', async () => {
+        const db = createDb(); await db.open();
+        await db.table('notifications').put({ id: 'notif-a', user_id: 'account-a', content: 'private A', deleted: false, created_at: 1, updated_at: 2, clock: 2 });
+        await db.pending_ops.bulkPut([
+            {
+                id: 'legacy-notif-a', tableName: 'notifications', operation: 'put', pk: 'notif-a',
+                payload: { id: 'notif-a', user_id: 'account-a', content: 'private A' },
+                stamp: { clock: 2, hlc: '2:0:legacy', opId: testUuid('legacy-notif-a'), deviceId: 'legacy' },
+                createdAt: 1, attempts: 0, status: 'pending',
+            },
+            {
+                id: 'legacy-notif-unknown', tableName: 'notifications', operation: 'delete', pk: 'notif-missing',
+                stamp: { clock: 2, hlc: '2:0:legacy', opId: testUuid('legacy-notif-unknown'), deviceId: 'legacy' },
+                createdAt: 2, attempts: 0, status: 'pending',
+            },
+        ]);
+        const stager = new SnapshotStager(db, { workspaceId: 'workspace-1', principalId: 'account-b' }, ['notifications']);
+        await stager.start();
+        await stager.appendPage({
+            workspaceId: 'workspace-1', snapshotId: 'snap-notif', highWatermark: 5, items: [], nextPageToken: null,
+        });
+        try {
+            await stager.apply('device-b', () => true, ['notifications']);
+        } finally {
+            await stager.dispose();
+        }
+        const archivedA = await db.sync_quarantine.get('legacy-notif-a');
+        const archivedUnknown = await db.sync_quarantine.get('legacy-notif-unknown');
+        expect(archivedA?.accountId).toBe('account-a');
+        expect(archivedUnknown?.accountId).toBe('unknown');
+        expect(await listQuarantined(db, 'account-b')).toEqual([]);
+        expect(await discardQuarantined(db, 'legacy-notif-a', 'account-b')).toBe(false);
+        expect(await discardQuarantined(db, 'legacy-notif-unknown', 'account-b')).toBe(false);
+        expect((await listQuarantined(db, 'account-a')).map((entry) => entry.id)).toEqual(['legacy-notif-a']);
     });
 });

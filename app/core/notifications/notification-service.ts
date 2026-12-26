@@ -137,7 +137,7 @@ export class NotificationService {
      * An idempotency key creates at most one row per user in this workspace,
      * including when that row has been soft-deleted.
      */
-    async create(payload: NotificationCreatePayload, options?: { idempotencyKey?: string }): Promise<Notification | null> {
+    async create(payload: NotificationCreatePayload, options?: { idempotencyKey?: string; isCurrent?: () => boolean }): Promise<Notification | null> {
         const parsedPayload = NotificationCreatePayloadSchema.safeParse(payload);
         if (!parsedPayload.success) {
             console.warn(
@@ -192,6 +192,9 @@ export class NotificationService {
             // is recreated. Include deleted rows so clearing an alert does not
             // cause it to reappear on reconnect.
             if (options?.idempotencyKey && await this.db.notifications.get(id)) return false;
+            // Plugin filters, hashing and deduplication may outlive the user
+            // who requested a scoped warning. Check at the write boundary.
+            if (options?.isCurrent && !options.isCurrent()) return false;
             await this.db.notifications.add(notification);
             return true;
         });

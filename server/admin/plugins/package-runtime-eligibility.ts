@@ -1,4 +1,8 @@
 import type { H3Event } from 'h3';
+import { useRuntimeConfig } from '#imports';
+import { createModuleV2RuntimePolicy } from '~~/shared/plugins/module-v2-runtime-policy';
+import { isNonCorePluginDiscoveryDisabled } from '~~/shared/plugins/safe-mode';
+import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import type { PluginGateDecision } from '../../../shared/plugins/access-policy';
 import type { PluginGrantReviewSnapshot } from '../../../shared/plugins/grant-review';
 import type { ModuleV2RuntimeDecision } from '../../../shared/plugins/module-v2-runtime-policy';
@@ -22,6 +26,8 @@ export interface SelectedPackageRuntimeEligibility {
     readonly status: 'ready' | 'blocked';
     readonly blockCode?: PluginRuntimeManifestBlockCode;
     readonly access: PluginGateDecision;
+    /** When access depends on the person's plan, the time it ends. */
+    readonly planEndsAt?: number;
     readonly grants: PluginGrantReviewSnapshot;
     readonly grantsRevision: string;
     readonly resolvedDependencyIds: readonly string[];
@@ -43,7 +49,6 @@ export interface EvaluateSelectedPackageRuntimeEligibilityInput {
 
 type BaseEligibility = {
     readonly catalog: ReadySelectedPackageRouteCatalog;
-    readonly access: PluginGateDecision;
     readonly grants: PluginGrantReviewSnapshot;
     readonly grantsRevision: string;
     readonly blockCode?: PluginRuntimeManifestBlockCode;
@@ -67,6 +72,25 @@ function compatibilityBlockCode(input: {
 export async function evaluateSelectedPackageRuntimeEligibility(
     input: EvaluateSelectedPackageRuntimeEligibilityInput
 ): Promise<readonly SelectedPackageRuntimeEligibility[]> {
+    const evaluate = await prepareSelectedPackageRuntimeEligibility(input);
+    return evaluate();
+}
+
+/** Resolve host flags exactly as the workspace runtime manifest does. */
+export function shopRuntimeDecision(event: H3Event, workspaceId: string): ModuleV2RuntimeDecision {
+    const { admin } = useRuntimeConfig(event);
+    return createModuleV2RuntimePolicy({
+        enabled: admin.pluginModuleLoaderV2Enabled === true && admin.pluginRuntimeLoaderEnabled !== false &&
+            !isNonCorePluginDiscoveryDisabled(admin),
+        ssrHost: isSsrAuthEnabled(event),
+        workspaceIds: admin.pluginModuleLoaderV2WorkspaceIds,
+    })(workspaceId);
+}
+
+/** Resolve package and workspace grant eligibility once, then apply each member's own access. */
+export async function prepareSelectedPackageRuntimeEligibility(
+    input: EvaluateSelectedPackageRuntimeEligibilityInput
+) {
     const dependencyGraph = resolvePluginV2DependencyGraph(
         input.selectedPackages.map((catalog) => ({
             id: catalog.pluginId,
@@ -83,25 +107,18 @@ export async function evaluateSelectedPackageRuntimeEligibility(
         ],
     }));
 
-    const evaluated = await Promise.all(
+    const prepared = await Promise.all(
         input.selectedPackages.map(async (catalog) => {
-            const [access, candidate] = await Promise.all([
-                checkPluginAccess(input.event, {
-                    pluginId: catalog.pluginId,
-                    action: 'runtime.load',
-                    extension: { access: catalog.manifest.access ?? null },
-                }),
-                packageGrantCandidate({
-                    packagePath: catalog.packagePath,
-                    packageDigest: catalog.packageDigest,
-                }).catch(() => ({
-                    requestedGrants: catalog.manifest.requestedGrants,
-                    releaseId: null,
-                    packageDigest: catalog.packageDigest,
-                    authoritySha256: null,
-                    authority: null,
-                })),
-            ]);
+            const candidate = await packageGrantCandidate({
+                packagePath: catalog.packagePath,
+                packageDigest: catalog.packageDigest,
+            }).catch(() => ({
+                requestedGrants: catalog.manifest.requestedGrants,
+                releaseId: null,
+                packageDigest: catalog.packageDigest,
+                authoritySha256: null,
+                authority: null,
+            }));
             const review = await getPluginGrantReview(
                 input.settingsStore,
                 input.workspaceId,
@@ -117,8 +134,6 @@ export async function evaluateSelectedPackageRuntimeEligibility(
                 !input.enabledPluginIds.includes(catalog.pluginId)
             ) {
                 blockCode = 'package-disabled';
-            } else if (!access.decision.allowed) {
-                blockCode = 'package-policy-denied';
             } else if (!dependencyResolution || dependencyGraph.blocked[catalog.pluginId]) {
                 blockCode = 'package-dependency-blocked';
             } else if (review.status !== 'current') {
@@ -150,7 +165,6 @@ export async function evaluateSelectedPackageRuntimeEligibility(
             }
             return {
                 catalog,
-                access: access.decision,
                 grants: review,
                 grantsRevision: review.revision,
                 blockCode,
@@ -160,58 +174,77 @@ export async function evaluateSelectedPackageRuntimeEligibility(
         })
     );
 
-    const baseById = new Map(evaluated.map((entry) => [entry.catalog.pluginId, entry]));
-    const resolved = new Map<string, boolean>();
-    const resolving = new Set<string>();
-    const runtimeBlocks = new Map<string, PluginRuntimeManifestBlockCode>();
+    return async (subject?: Parameters<typeof checkPluginAccess>[2]): Promise<readonly SelectedPackageRuntimeEligibility[]> => {
+        const evaluated = await Promise.all(prepared.map(async (entry) => {
+            const access = await checkPluginAccess(input.event, {
+                pluginId: entry.catalog.pluginId,
+                action: 'runtime.load',
+                extension: { access: entry.catalog.manifest.access ?? null },
+            }, { ...subject, ...(input.enabledPluginIds ? { enabledPluginIds: input.enabledPluginIds } : {}) });
+            const blockCode = entry.blockCode === 'package-disabled' || !input.packageRuntimeDecision.allowed
+                ? entry.blockCode
+                : !access.decision.allowed ? 'package-policy-denied' as const : entry.blockCode;
+            return { ...entry, blockCode, access: access.decision, planEndsAt: access.planEndsAt };
+        }));
+        const baseById = new Map(evaluated.map((entry) => [entry.catalog.pluginId, entry]));
+        const resolved = new Map<string, boolean>();
+        const resolving = new Set<string>();
+        const runtimeBlocks = new Map<string, PluginRuntimeManifestBlockCode>();
 
-    const isReady = (pluginId: string): boolean => {
-        const cached = resolved.get(pluginId);
-        if (cached !== undefined) return cached;
-        const entry = baseById.get(pluginId);
-        if (!entry || entry.blockCode) {
-            runtimeBlocks.set(pluginId, entry?.blockCode ?? 'package-dependency-blocked');
-            resolved.set(pluginId, false);
-            return false;
-        }
-        if (resolving.has(pluginId)) {
-            runtimeBlocks.set(pluginId, 'package-dependency-blocked');
-            resolved.set(pluginId, false);
-            return false;
-        }
-        resolving.add(pluginId);
-        const requiredReady = entry.dependencies.every(isReady);
-        resolving.delete(pluginId);
-        if (!requiredReady) {
-            runtimeBlocks.set(pluginId, 'package-dependency-blocked');
-            resolved.set(pluginId, false);
-            return false;
-        }
-        resolved.set(pluginId, true);
-        return true;
+        const isReady = (pluginId: string): boolean => {
+            const cached = resolved.get(pluginId);
+            if (cached !== undefined) return cached;
+            const entry = baseById.get(pluginId);
+            if (!entry || entry.blockCode) {
+                runtimeBlocks.set(pluginId, entry?.blockCode ?? 'package-dependency-blocked');
+                resolved.set(pluginId, false);
+                return false;
+            }
+            if (resolving.has(pluginId)) {
+                runtimeBlocks.set(pluginId, 'package-dependency-blocked');
+                resolved.set(pluginId, false);
+                return false;
+            }
+            resolving.add(pluginId);
+            const requiredReady = entry.dependencies.every(isReady);
+            resolving.delete(pluginId);
+            if (!requiredReady) {
+                runtimeBlocks.set(pluginId, 'package-dependency-blocked');
+                resolved.set(pluginId, false);
+                return false;
+            }
+            // A ready plugin may outlive an optional dependency, but not a required one.
+            for (const dependency of entry.dependencies) {
+                const end = baseById.get(dependency)?.planEndsAt;
+                if (end !== undefined && (entry.planEndsAt === undefined || end < entry.planEndsAt)) entry.planEndsAt = end;
+            }
+            resolved.set(pluginId, true);
+            return true;
+        };
+
+        return Object.freeze(
+            evaluated.map((entry) => {
+                const ready = isReady(entry.catalog.pluginId);
+                const blockCode = ready
+                    ? undefined
+                    : runtimeBlocks.get(entry.catalog.pluginId) ?? entry.blockCode ?? 'package-dependency-blocked';
+                const resolvedDependencyIds = ready
+                    ? Object.freeze([
+                          ...entry.dependencies,
+                          ...entry.optionalDependencies.filter(isReady),
+                      ])
+                    : Object.freeze([]);
+                return Object.freeze({
+                    catalog: entry.catalog,
+                    status: ready ? 'ready' : 'blocked',
+                    ...(blockCode ? { blockCode } : {}),
+                    access: entry.access,
+                    ...(entry.planEndsAt === undefined ? {} : { planEndsAt: entry.planEndsAt }),
+                    grants: entry.grants,
+                    grantsRevision: entry.grantsRevision,
+                    resolvedDependencyIds,
+                });
+            })
+        );
     };
-
-    return Object.freeze(
-        evaluated.map((entry) => {
-            const ready = isReady(entry.catalog.pluginId);
-            const blockCode = ready
-                ? undefined
-                : runtimeBlocks.get(entry.catalog.pluginId) ?? entry.blockCode ?? 'package-dependency-blocked';
-            const resolvedDependencyIds = ready
-                ? Object.freeze([
-                      ...entry.dependencies,
-                      ...entry.optionalDependencies.filter(isReady),
-                  ])
-                : Object.freeze([]);
-            return Object.freeze({
-                catalog: entry.catalog,
-                status: ready ? 'ready' : 'blocked',
-                ...(blockCode ? { blockCode } : {}),
-                access: entry.access,
-                grants: entry.grants,
-                grantsRevision: entry.grantsRevision,
-                resolvedDependencyIds,
-            });
-        })
-    );
 }

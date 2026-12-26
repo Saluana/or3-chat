@@ -1,6 +1,9 @@
 import type { Ref } from 'vue';
 import type { Or3DB } from '~/db/client';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
+import { recoverBackgroundJob } from '~/utils/chat/background-job-transport';
+import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
+import { streamRecovery } from './streamWriteCoalescer';
 import { newId } from '~/db/util';
 import { messagesByThread } from '~/db/messages';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
@@ -13,7 +16,7 @@ import { createChatRequest, finalizeRequest, projectTerminalMessages, type ChatR
 import type { StoredMessage } from './nativeExecutionTypes';
 import type { createChatViewProjection } from './viewProjection';
 import type { BackgroundJobStatus } from '~/utils/chat/openrouterStream';
-import type { ToolCallInfo } from '~/utils/chat/uiMessages';
+import type { ToolCallInfo, UiChatMessage } from '~/utils/chat/uiMessages';
 import { presentError } from '~~/shared/errors';
 import { reportError } from '~/utils/errors';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
@@ -38,6 +41,20 @@ export interface BackgroundAttachmentParams {
     isReattach?: boolean;
     useSse?: boolean;
     request?: ChatRequest;
+}
+
+// Status snapshots may repeat the same tools with every text delta. Compare
+// scalar payloads directly so large arguments and results need no serialization.
+function sameToolCalls(previous: ToolCallInfo[] | undefined, next: ToolCallInfo[]): boolean {
+    return previous?.length === next.length && next.every((call, index) => {
+        const prior = previous[index];
+        if (!prior) return false;
+        for (const key of Object.keys(call) as (keyof ToolCallInfo)[]) {
+            if (key !== 'delegation' && call[key] !== prior[key]) return false;
+        }
+        return call.delegation === prior.delegation ||
+            JSON.stringify(call.delegation) === JSON.stringify(prior.delegation);
+    });
 }
 
 /** Coordinates view reattachment; trackers and request finalization remain authoritative. */
@@ -74,9 +91,23 @@ export function createBackgroundAttachmentCoordinator(ports: {
     const backgroundJobDisposers: Array<() => void> = [];
     const attachedBackgroundJobs = new Set<string>();
     const foregroundReconcileTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const admissionChecks = new Map<string, Promise<void>>();
+    const onlineChecks = new Map<string, () => void>();
+    function retryOnline(id: string, callback: () => void) {
+        if (onlineChecks.has(id) || typeof window === 'undefined') return;
+        const retry = () => {
+            onlineChecks.delete(id);
+            callback();
+        };
+        onlineChecks.set(id, retry);
+        window.addEventListener('online', retry, { once: true });
+    }
     function clearForegroundReconcileTimers(): void {
         for (const timer of foregroundReconcileTimers.values()) clearTimeout(timer);
         foregroundReconcileTimers.clear();
+        admissionChecks.clear();
+        for (const retry of onlineChecks.values()) window.removeEventListener('online', retry);
+        onlineChecks.clear();
     }
 
     /**
@@ -99,6 +130,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 id: call.id,
                 name: call.name,
                 runtime: call.runtime,
+                waitingOtherDevice: call.waitingOtherDevice,
+                startedAt: call.startedAt,
                 status: mappedStatus,
                 args: call.args,
                 result: call.result,
@@ -110,7 +143,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 error:
                     mappedStatus === 'error'
                         ? call.error ||
-                          `Tool "${call.name}" is not available in background mode.`
+                          'Tool failed without details.'
                         : call.error,
             };
         });
@@ -256,10 +289,21 @@ export function createBackgroundAttachmentCoordinator(ports: {
             !detached.value &&
             getDb() === request.originDb &&
             threadIdRef.value === request.threadId;
+        function publishMessage(target: UiChatMessage) {
+            if (tailAssistant.value?.id === params.messageId) {
+                tailAssistant.value = { ...target };
+                request.message = tailAssistant.value;
+            } else {
+                messages.value = [...messages.value];
+            }
+        }
+
         if (params.isReattach && typeof params.initialContent === 'string') {
             tracker.lastPersistAt = 0;
             const target = resolveUiMessage(params.messageId);
             if (target) {
+                const previousText = target.text;
+                const previousReasoning = target.reasoning_text;
                 const incomingAttempt = params.initialAttempt;
                 const isNewerAttempt =
                     typeof incomingAttempt === 'number' &&
@@ -290,6 +334,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 ) {
                     target.reasoning_text = params.initialReasoning;
                 }
+                if (target.text !== previousText || target.reasoning_text !== previousReasoning)
+                    publishMessage(target);
             }
             logBgStream('attach-bg-job-reattach-seed', {
                 jobId: params.jobId,
@@ -389,7 +435,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     const target = resolveUiMessage(params.messageId);
                     if (!target || Boolean(target.reconnecting) === reconnecting) return;
                     target.reconnecting = reconnecting;
-                    messages.value = [...messages.value];
+                    publishMessage(target);
                 },
                 onUpdate: ({ content, delta, replace, reasoning, reasoningReplace, status }) => {
                     if (
@@ -406,6 +452,9 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     const target = resolveUiMessage(params.messageId);
                     if (!target) return;
                     request.message = target;
+                    const hadError = target.error !== undefined;
+                    const wasPending = target.pending;
+                    target.error = undefined;
                     const previousText = target.text;
 
                     if (
@@ -420,7 +469,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         status.tool_calls
                     );
                     const hasToolUpdate = nextToolCalls !== undefined;
-                    if (hasToolUpdate) {
+                    const toolsChanged = hasToolUpdate && !sameToolCalls(target.toolCalls, nextToolCalls);
+                    if (toolsChanged) {
                         target.toolCalls = nextToolCalls;
                     }
 
@@ -440,9 +490,11 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         target.pending = false;
                     }
 
+                    const metadataChanged = hadError || wasPending !== target.pending || toolsChanged;
                     if (syncTailAccumulator(params.messageId, content, delta)) {
+                        if (metadataChanged) publishMessage(target);
                         return;
-                    } else if (delta || hasToolUpdate || contentChanged) {
+                    } else if (delta || metadataChanged || contentChanged) {
                         if (
                             contentChanged &&
                             delta.length > 0 &&
@@ -472,22 +524,21 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         kind: status.trackingInterruptedKind ?? 'unknown',
                         detached: detached.value,
                     });
-                    // Connection/protocol/auth problems are not generation
-                    // failures. Only project the durable interrupted state when
-                    // the server job was confirmed missing; otherwise leave the
-                    // row pending so reattachment can retry.
-                    if (
-                        request.ownsView() &&
-                        status.trackingInterruptedKind === 'missing'
-                    ) {
+                    attachedBackgroundJobs.delete(params.jobId);
+                    if (request.ownsView()) {
                         const target = resolveUiMessage(params.messageId);
+                        const missing = status.trackingInterruptedKind === 'missing';
                         if (target) {
                             target.pending = false;
-                            target.error = 'stream_interrupted';
-                            messages.value = [...messages.value];
+                            target.error = missing ? 'stream_interrupted' : status.error;
+                            publishMessage(target);
                         }
-                    }
-                    if (request.ownsView()) {
+                        if (!missing) retryOnline(params.messageId, () => {
+                            if (!ports.disposed() && ports.navigationRevision() === attachmentRevision &&
+                                notificationUserId.value === params.userId && getDb() === request.originDb &&
+                                threadIdRef.value === request.threadId && !loading.value)
+                                void reattachBackgroundJobs();
+                        });
                         request.attached.value = false;
                         releaseBackgroundControls(request);
                     }
@@ -504,7 +555,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 trackerPolling: tracker.polling,
                 trackerStreaming: tracker.streaming,
             });
-            if (params.isReattach && !tracker.polling && !tracker.streaming) {
+            if (params.isReattach && !tracker.terminalStatus && !tracker.transportInterrupted &&
+                !tracker.polling && !tracker.streaming) {
                 // Only prime if polling hasn't started yet
                 logBgStream('attach-bg-job-prime-triggered', {
                     jobId: params.jobId,
@@ -568,9 +620,12 @@ export function createBackgroundAttachmentCoordinator(ports: {
         // the thread's own database even if the user navigates mid-reconcile.
         const reconcileDb = getDb();
         const reconcileWorkspaceId = getActiveWorkspaceId() ?? 'local';
+        const reconcileUser = notificationUserId.value;
+        const reconcileGeneration = getWorkspaceGeneration();
         const reconcileRevision = ports.navigationRevision();
         const ownsReconcileView = () => !ports.disposed() &&
             ports.navigationRevision() === reconcileRevision &&
+            notificationUserId.value === reconcileUser && getWorkspaceGeneration() === reconcileGeneration &&
             getDb() === reconcileDb && threadIdRef.value === reconcileThreadId;
         const persisted = (await messagesByThread(reconcileThreadId)) as
             | StoredMessage[]
@@ -586,12 +641,14 @@ export function createBackgroundAttachmentCoordinator(ports: {
             messages.value = messages.value.map((message) => message.id === row.id
                 ? { ...message, ...ensureUiMessage(restored) } : message);
         };
+        // Only visible pending replies can need restoration. Avoid searching
+        // the entire reactive history once per completed assistant.
+        let pendingIds: Set<string> | undefined;
         for (const row of persisted ?? []) {
             const rowData = row.data as Record<string, unknown> | null;
             if (row.role === 'assistant' && row.pending !== true) {
-                const visible = messages.value.find((message) => message.id === row.id);
-                if (visible?.pending)
-                    restoreSavedAssistant(row);
+                pendingIds ??= new Set(messages.value.filter(message => message.pending).map(message => message.id));
+                if (pendingIds.delete(row.id)) restoreSavedAssistant(row);
             }
             if (
                 row.role !== 'assistant' ||
@@ -600,25 +657,15 @@ export function createBackgroundAttachmentCoordinator(ports: {
             )
                 continue;
 
-            const interrupt = async () => {
+            let lookups = 0;
+            const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+            const checkRow = async () => {
                 if (!ownsReconcileView()) return;
                 foregroundReconcileTimers.delete(row.id);
                 const latest = (await reconcileDb.messages.get(row.id)) as
                     | StoredMessage
                     | undefined;
-                if (!latest) return;
-                if (
-                    latest.role === 'assistant' &&
-                    latest.pending === true &&
-                    typeof latest.data?.background_job_id !== 'string' &&
-                    !isStaleForegroundGeneration(latest)
-                ) {
-                    // Another tab renewed the lease after this check was
-                    // scheduled. Keep watching until it settles or expires.
-                    if (!ports.disposed()) scheduleCheck(remainingForegroundLeaseMs(latest));
-                    return;
-                }
-                if (!ownsReconcileView()) return;
+                if (!ownsReconcileView() || !latest || latest.deleted || latest.role !== 'assistant') return;
                 if (latest.pending !== true) {
                     restoreSavedAssistant(latest);
                     return;
@@ -626,6 +673,68 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 if (typeof latest.data?.background_job_id === 'string') {
                     await reattachBackgroundJobs();
                     return;
+                }
+                const admissionId = latest.data?.background_admission_id;
+                const generationId = latest.data?.generation_id;
+                if (typeof admissionId === 'string' && admissionId && latest.data?.generation_mode === 'background') {
+                    if (isOffline()) {
+                        retryOnline(row.id, () => void interrupt());
+                        return;
+                    }
+                    // A late POST acknowledgement can race this read. Only GET
+                    // the original admission, never dispatch another generation.
+                    let job: Awaited<ReturnType<typeof recoverBackgroundJob>> | undefined;
+                    let lookupFailed = false;
+                    try {
+                        job = await recoverBackgroundJob(admissionId, reconcileWorkspaceId, {
+                            identity: typeof generationId === 'string'
+                                ? { generationId, threadId: reconcileThreadId, messageId: row.id } : undefined,
+                        });
+                    } catch {
+                        lookupFailed = true;
+                    }
+                    if (!ownsReconcileView()) return;
+                    if (lookupFailed || (job && (job.threadId !== reconcileThreadId || job.messageId !== row.id))) {
+                        // Transport/auth/protocol failures never prove absence;
+                        // keep the pending row alive and retry when reachable.
+                        if (isOffline()) {
+                            retryOnline(row.id, () => void interrupt());
+                        } else if (++lookups < 3) {
+                            scheduleCheck(1000 * lookups);
+                        } else {
+                            retryOnline(row.id, () => void interrupt());
+                        }
+                        return;
+                    }
+                    if (isOffline() && !job) {
+                        retryOnline(row.id, () => void interrupt());
+                        return;
+                    }
+                    if (job) {
+                        if (job.status === 'settled') {
+                            // Canonical sync owns the terminal content.
+                            const settled = await reconcileDb.messages.get(row.id);
+                            if (settled && !settled.pending) restoreSavedAssistant(settled as StoredMessage);
+                            return;
+                        }
+                        try {
+                            await projectCanonicalBackgroundMessage(reconcileDb, row.id, {
+                                data: { background_job_id: job.jobId, background_job_status: 'streaming',
+                                    background_history_version: job.historyVersion },
+                            }, { admissionId, jobId: job.jobId, generationId: typeof generationId === 'string' ? generationId : undefined });
+                        } catch (error) {
+                            // A failed local write cannot disprove a confirmed admission.
+                            if (++lookups < 3) scheduleCheck(1000 * lookups);
+                            else reportError(error, { code: 'ERR_DB_WRITE_FAILED', tags: { domain: 'chat', stage: 'recover_admission' } });
+                            return;
+                        }
+                        if (ownsReconcileView()) await reattachBackgroundJobs();
+                        return;
+                    }
+                    if (++lookups < 3) {
+                        scheduleCheck(1000 * lookups);
+                        return;
+                    }
                 }
                 let finalizedHere = false;
                 if (isStaleForegroundGeneration(latest)) {
@@ -639,10 +748,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     });
                     recovery.assistantMessageId = row.id;
                     recovery.assistantRecord = latest;
-                    recovery.streamId =
-                        typeof latest.data?.generation_id === 'string'
-                            ? latest.data.generation_id
-                            : undefined;
+                    recovery.streamId = typeof generationId === 'string' ? generationId : undefined;
                     recovery.ownsView = ownsReconcileView;
                     recovery.projectTerminal = (result) =>
                         projectTerminalMessages(recovery, result, {
@@ -650,20 +756,29 @@ export function createBackgroundAttachmentCoordinator(ports: {
                             rawMessages,
                             tailAssistant,
                         });
+                    const storage = reconcileDb.name && recovery.streamId && !admissionId
+                        ? streamRecovery({ dbName: reconcileDb.name, messageId: row.id, generationId: recovery.streamId })
+                        : undefined;
+                    const saved = storage?.read();
+                    const content = deriveMessageContent(latest);
+                    const reasoning = latest.data?.reasoning_text ?? latest.reasoning_text ?? null;
+                    if (storage && saved) recovery.onFinalizationResult = result => {
+                        if (!result.persistenceError && !result.superseded) storage.clear();
+                    };
                     const result = await finalizeRequest(recovery, {
                         outcome: 'failed',
                         messageError: 'stream_interrupted',
                         generationState: 'interrupted',
-                        content: deriveMessageContent(latest),
-                        reasoning:
-                            latest.data?.reasoning_text ??
-                            latest.reasoning_text ??
-                            null,
+                        content: saved?.text.startsWith(content) ? saved.text : content,
+                        reasoning: saved?.reasoning?.startsWith(reasoning ?? '') ? saved.reasoning : reasoning,
                         toolCalls: latest.data?.tool_calls ?? null,
                     });
                     reportFinalization(result);
                     finalizedHere =
                         !result.persistenceError && !result.superseded;
+                } else {
+                    scheduleCheck(remainingForegroundLeaseMs(latest));
+                    return;
                 }
                 // Only mutate the live view while it still shows this thread.
                 // Project the durable terminal state even when a concurrent
@@ -692,12 +807,25 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 }
             };
 
+            // Attach and history hydration can request the same recovery in the
+            // same turn. Share its lookup and bounded retry schedule.
+            const interrupt = async () => {
+                if (rowData?.generation_mode !== 'background' || !rowData.background_admission_id)
+                    return checkRow();
+                const pending = admissionChecks.get(row.id);
+                if (pending) return pending;
+                const check = checkRow();
+                admissionChecks.set(row.id, check);
+                try { await check; }
+                finally { if (admissionChecks.get(row.id) === check) admissionChecks.delete(row.id); }
+            };
+
             const scheduleCheck = (delay: number) => {
-                if (!ownsReconcileView()) return;
+                if (!ownsReconcileView() || foregroundReconcileTimers.has(row.id)) return;
                 // Admission can finish on the server after a reload but before
                 // this tab receives its job ID. Check that gap promptly instead
                 // of leaving an empty row for the foreground lease duration.
-                const admissionDelay = rowData?.generation_mode === 'background'
+                const admissionDelay = !lookups && rowData?.generation_mode === 'background'
                     && typeof rowData.background_admission_id === 'string' ? Math.min(delay, 1000) : delay;
                 const timer = setTimeout(() => void interrupt(), admissionDelay);
                 foregroundReconcileTimers.set(row.id, timer);
@@ -705,8 +833,11 @@ export function createBackgroundAttachmentCoordinator(ports: {
 
             const remaining = remainingForegroundLeaseMs(row);
             if (remaining === 0 || isStaleForegroundGeneration(row)) {
+                if (rowData?.generation_mode === 'background' && foregroundReconcileTimers.has(row.id)) continue;
                 await interrupt();
-                if (threadIdRef.value !== reconcileThreadId) return;
+                if (!ownsReconcileView()) return;
+                // Recovery or another tab may have replaced the projection.
+                pendingIds = undefined;
             } else if (!foregroundReconcileTimers.has(row.id)) {
                 scheduleCheck(remaining);
             }
@@ -796,7 +927,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         ? data.reasoning_text
                         : '';
 
-                attachBackgroundJobToUi({
+                const tracker = attachBackgroundJobToUi({
                     jobId,
                     userId: reattachUserId,
                     messageId: msg.id,
@@ -817,6 +948,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     isReattach: true,
                     useSse: backgroundStreamingAllowed.value,
                 });
+                // Clear a durable pause even when the first live status has no new text.
+                if (data.background_job_error) tracker.lastPersistedLength = -1;
                 logBgStream('reattach-job-bound', {
                     threadId: reattachThreadId,
                     messageId: msg.id,

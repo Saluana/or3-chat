@@ -49,6 +49,12 @@
 		border-bottom: var(--md-border-width) solid var(--md-border-color) !important;
 	}
 
+	.workspace-chrome,
+	.workspace-chrome .theme-btn {
+		backdrop-filter: none;
+		-webkit-backdrop-filter: none;
+	}
+
 	.workspace-chrome .workspace-tab,
 	.workspace-chrome .workspace-tab-new {
 		transition:
@@ -1098,12 +1104,19 @@
 
 }
 
-.cm-assistant {
+:where([data-theme='retro']) .cm-assistant {
 	@apply bg-transparent shadow-[2px_2px_0_var(--md-border-color)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] my-5;
 }
 
-.cm-user {
+:where([data-theme='retro']) .cm-user {
 	@apply shadow-[2px_2px_0_var(--md-border-color)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] px-5 py-6!;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+	[data-theme='retro'] :is(.theme-btn, .project-group-container) {
+		backdrop-filter: none;
+		-webkit-backdrop-filter: none;
+	}
 }
 
 /* Message actions share a quiet footer inside each card. Shared message CSS
@@ -1184,15 +1197,15 @@
 	}
 }
 
-.sb-bottom-border {
+:where([data-theme='retro']) .sb-bottom-border {
 	@apply mt-2 mb-1.5;
 }
 
-#nav-pages-section {
+:where([data-theme='retro']) #nav-pages-section {
 	@apply justify-center items-center
 }
 
-.sidebar-scroll {
+:where([data-theme='retro']) .sidebar-scroll {
 	@apply pr-3 pt-5;
 }
 

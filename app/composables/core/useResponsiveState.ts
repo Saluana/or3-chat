@@ -7,6 +7,7 @@ import {
     getCurrentScope,
 } from 'vue';
 import { isMobile as globalIsMobile } from '~/state/global';
+import { pendingHydration } from '~/utils/hydration-gate';
 
 /**
  * Explicit interface for responsive state return value.
@@ -48,7 +49,7 @@ function createResponsiveState(): ResponsiveState {
     // Simple reactive ref for mobile state - starts false to match SSR
     const isMobile = ref(false);
     const isTablet = ref(false);
-    const isDesktop = ref(false);
+    const isDesktop = ref(true);
     const hydrated = ref(false);
 
     // Set up matchMedia listeners for different breakpoints
@@ -67,30 +68,34 @@ function createResponsiveState(): ResponsiveState {
         globalIsMobile.value = mobile;
     };
 
-    // Listen for changes
-    tabletQuery.addEventListener('change', updateBreakpoints);
-    desktopQuery.addEventListener('change', updateBreakpoints);
+    // A viewport change during a yielded mount must not switch SSR branches.
+    const refresh = () => {
+        if (hydrated.value) updateBreakpoints();
+    };
+    tabletQuery.addEventListener('change', refresh);
+    desktopQuery.addEventListener('change', refresh);
 
     // Store in registry for cleanup
     registry.tabletQuery = tabletQuery;
     registry.desktopQuery = desktopQuery;
-    registry.updateBreakpoints = updateBreakpoints;
+    registry.updateBreakpoints = refresh;
 
     // Keep the SSR-safe desktop state through hydration. A frame callback can
     // run while lazy async components are still hydrating, which makes their
     // v-if branches disagree with the server DOM on mobile. Outside a Vue
     // component (primarily direct utility tests), retain the frame fallback.
-    if (getCurrentInstance()) {
-        onMounted(() => {
-            updateBreakpoints();
-            hydrated.value = true;
-        });
-    } else {
-        requestAnimationFrame(() => {
-            updateBreakpoints();
-            hydrated.value = true;
-        });
-    }
+    const settle = () => {
+        if (registry.updateBreakpoints !== refresh) return;
+        updateBreakpoints();
+        hydrated.value = true;
+    };
+    const afterHydration = () => {
+        const hydration = pendingHydration();
+        if (hydration) void hydration.then(settle);
+        else settle();
+    };
+    if (getCurrentInstance()) onMounted(afterHydration);
+    else requestAnimationFrame(afterHydration);
 
     // HMR cleanup: remove listeners on module disposal
     if (import.meta.hot) {

@@ -17,7 +17,7 @@ const typeOverrides: Readonly<Record<string, Readonly<Record<string, string>>>> 
         ToolResultArtifactRow:
             'export type ToolResultArtifactRow = { id: string; name: string; value: string; deleted: false; clock: number; created_at: number; updated_at: number };',
         PendingOp:
-            'export type PendingOp = { stamp: { opId: string; [key: string]: any }; tableName: string; operation: string; payload?: any; [key: string]: any };',
+            'export type PendingOp = { stamp: { opId: string; [key: string]: any }; tableName: string; operation: string; pk: string; payload?: any; [key: string]: any };',
         PushBatch:
             'export type PushBatch = { scope: any; ops: PendingOp[]; [key: string]: any };',
         PushResult:
@@ -92,17 +92,28 @@ export function writeOrCheckProviderHostContracts(
     providerRoots = providers.map((provider) => resolve(repoRoot, '..', provider)),
 ): void {
     for (const providerRoot of providerRoots) {
-        const target = resolve(providerRoot, 'src/shims/or3-chat-contract.ts');
-        const content = generateProviderHostContract(providerRoot);
-        if (checkOnly) {
-            if (!existsSync(target) || readFileSync(target, 'utf8') !== content) {
+        const files = new Map([
+            ['src/shims/or3-chat-contract.ts', generateProviderHostContract(providerRoot)],
+        ]);
+        // Ship the same mapping in each gateway without requiring existing hosts
+        // to resolve a new runtime import when they upgrade a standalone provider.
+        const { name } = JSON.parse(readFileSync(resolve(providerRoot, 'package.json'), 'utf8'));
+        if (name === 'or3-provider-convex' || name === 'or3-provider-sqlite') {
+            const source = 'server/utils/webhooks/sync-hook.ts';
+            files.set('src/runtime/server/sync/sync-hook.ts',
+                `// Generated from or3-chat/${source} by bun run provider-host-contracts.\n` +
+                readFileSync(resolve(repoRoot, source), 'utf8'));
+        }
+        for (const [file, content] of files) {
+            const target = resolve(providerRoot, file);
+            if (!checkOnly) {
+                writeFileSync(target, content);
+            } else if (!existsSync(target) || readFileSync(target, 'utf8') !== content) {
                 throw new Error(
                     `[provider-host-contracts] ${relative(repoRoot, target)} is stale; run bun run provider-host-contracts`,
                 );
             }
-            continue;
         }
-        writeFileSync(target, content);
     }
 }
 

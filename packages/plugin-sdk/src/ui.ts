@@ -234,7 +234,7 @@ export interface PortableButton {
     readonly label: string;
     readonly action: string;
     readonly variant?: 'primary' | 'secondary' | 'danger';
-    readonly icon?: 'plus' | 'search' | 'settings' | 'x' | 'trash-2' | 'check' | 'undo-2';
+    readonly icon?: 'plus' | 'search' | 'settings' | 'x' | 'trash-2' | 'check' | 'undo-2' | 'chevron-left' | 'chevron-right';
     readonly iconOnly?: boolean;
     /** Makes this button the native submitter of its enclosing form. */
     readonly submit?: boolean;
@@ -333,6 +333,8 @@ export type PortableUiNode =
     | {
           readonly type: 'stack';
           readonly direction: 'row' | 'column';
+          /** Align a row on 2–7 equal-width tracks. Omit for flexible wrapping. */
+          readonly gridColumns?: number;
           readonly children: readonly PortableUiNode[];
       }
     | { readonly type: 'box'; readonly children: readonly PortableUiNode[] }

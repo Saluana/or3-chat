@@ -1,12 +1,14 @@
 import { getCurrentScope, onScopeDispose } from 'vue';
+import { registerDeferredBootTask } from '~/utils/deferred-boot';
 
-export default defineNuxtPlugin(async () => {
+export default defineNuxtPlugin((nuxtApp) => {
     const config = useRuntimeConfig().public;
     if (!config.ssrAuthEnabled) return;
-    // The template schemas are not needed in a local chat. Keep registration
-    // awaited in Cloud so the tool list is complete before the first chat.
-    const { registerWorkspaceTemplateTools } = await import('~/utils/chat/workspace-template-tools');
-    const dispose = registerWorkspaceTemplateTools();
+    const dispose = registerDeferredBootTask('tools', async () => {
+        const { registerWorkspaceTemplateTools } = await import('~/utils/chat/workspace-template-tools');
+        return registerWorkspaceTemplateTools();
+    });
     if (getCurrentScope()) onScopeDispose(dispose);
+    nuxtApp.vueApp.onUnmount(dispose);
     if (import.meta.hot) import.meta.hot.dispose(dispose);
 });

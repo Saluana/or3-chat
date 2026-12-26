@@ -1,5 +1,5 @@
 <template>
-    <div v-if="!hideActivity" class="flex-1 flex flex-col min-h-0 relative px-2">
+    <div v-if="!hideActivity" @mouseenter="hovering = true" @mouseleave="hovering = false" class="flex-1 flex flex-col min-h-0 relative px-2">
         <ClientOnly>
             <Or3Scroll
                 ref="scroller"
@@ -55,19 +55,15 @@
                 </template>
             </Or3Scroll>
             
-            <!-- Loading state (absolute overlay) -->
-            <div v-if="loading && !projectId" class="absolute inset-0 p-4 space-y-4 animate-pulse bg-[var(--md-surface)]">
-                <div v-for="i in 3" :key="i" class="flex items-center gap-3">
-                    <div class="w-8 h-8 rounded-[var(--md-border-radius)] bg-[var(--md-surface-variant)]" />
-                    <div class="flex-1 space-y-2">
-                        <div class="h-4 w-3/4 rounded bg-[var(--md-surface-variant)]" />
-                        <div class="h-3 w-1/4 rounded bg-[var(--md-surface-variant)]" />
-                    </div>
-                </div>
+            <div v-if="readFailed" class="px-3 py-2 text-sm" role="status">
+                Couldn’t load history.
+                <UButton variant="ghost" size="sm" @click="reset">Try again</UButton>
             </div>
-            
-            <!-- Empty state (absolute overlay) -->
-            <div v-if="!loading && items.length === 0 && !projectId" class="absolute inset-0">
+            <div v-else-if="loading && !projectId" class="absolute inset-x-0 top-0 or3-loading-delay" role="status">
+                <span class="sr-only">Loading history…</span>
+                <SidebarListSkeleton />
+            </div>
+            <div v-else-if="!items.length && !projectId" class="absolute inset-0">
                 <SidebarEmptyState
                     :icon="emptyIcon ?? 'lucide:layout-list'"
                     :title="emptyMessage || 'Nothing here yet'"
@@ -95,7 +91,7 @@ import { Or3Scroll } from 'or3-scroll';
 import 'or3-scroll/style.css';
 import { usePaginatedSidebarItems } from '~/composables/sidebar/usePaginatedSidebarItems';
 import { useSidebarEnvironment } from '~/composables/sidebar/useSidebarEnvironment';
-import { computeTimeGroup, getTimeGroupLabel, formatTimeDisplay } from '~/utils/sidebar/sidebarTimeUtils';
+import { computeTimeGroup, getTimeGroupLabel, createTimeDisplayFormatter } from '~/utils/sidebar/sidebarTimeUtils';
 import { useSidebarRowMotion } from '~/composables/sidebar/useSidebarRowMotion';
 import { getWorkspaceGeneration } from '~/db/client';
 import { useSidebarGroupDisclosure } from '~/composables/sidebar/useSidebarGroupDisclosure';
@@ -104,6 +100,7 @@ import type { UnifiedSidebarItem } from '~/types/sidebar';
 import SidebarGroupHeader from './SidebarGroupHeader.vue';
 import SidebarFamilyItem from './SidebarFamilyItem.vue';
 import SidebarEmptyState from './SidebarEmptyState.vue';
+import SidebarListSkeleton from './SidebarListSkeleton.vue';
 
 const props = defineProps<{
     activeIds: string[];
@@ -130,7 +127,7 @@ const query = props.query === undefined
     ? useSidebarEnvironment().getSidebarQuery()
     : computed(() => props.query ?? '');
 
-const { items, activeFamilyIds, loading, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
+const { items, activeFamilyIds, loading, readFailed, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
     type: props.type || 'all',
     enabled: computed(() => !props.hideActivity),
     query,
@@ -169,7 +166,7 @@ const groupedItemsList = computed(() => {
         | { key: string; type: 'time-group-item'; item: UnifiedSidebarItem; groupKey: TimeGroup; timeDisplay: string }
     > = [];
     if (props.hideActivity) return result;
-    if (props.projectId && !items.value.length) result.push({ key: 'status', type: 'status' });
+    if (props.projectId && !items.value.length && !readFailed.value) result.push({ key: 'status', type: 'status' });
     const groups = new Map<TimeGroup, UnifiedSidebarItem[]>();
 
     for (const item of items.value) {
@@ -180,6 +177,7 @@ const groupedItemsList = computed(() => {
         groups.get(group)!.push(item);
     }
 
+    const formatTimeDisplay = createTimeDisplayFormatter();
     for (const [groupKey, groupItems] of groups.entries()) {
         result.push({
             key: `time-group-header-${groupKey}`,
@@ -205,7 +203,7 @@ const groupedItemsList = computed(() => {
     return result;
 });
 
-const { visibleRows, entering, leaving } = useSidebarRowMotion(
+const { visibleRows, entering, leaving, hovering } = useSidebarRowMotion(
     groupedItemsList,
     () => !loading.value && !props.hideActivity && `${getWorkspaceGeneration()}:${props.projectId ?? ''}:${query.value}`,
     row => row.type === 'time-group-item' ? row.groupKey : undefined,

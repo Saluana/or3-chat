@@ -1,3 +1,5 @@
+import { GENERATED_THEME_METADATA } from '~/theme/_shared/theme-manifest.generated';
+import { registerThemeWorkspaceProfiles } from '~/core/workspace-profiles/theme-packaging';
 import {
   initializeWorkspaceProfilesRuntime,
   registerBuiltinWorkspaceProfiles,
@@ -34,6 +36,25 @@ export default defineNuxtPlugin((nuxtApp) => {
   }
   const handles = registerBuiltinWorkspaceProfiles();
   root.__or3BuiltinWorkspaceProfileHandles = handles;
+  const registrations = new Map<
+    string,
+    ReturnType<typeof registerThemeWorkspaceProfiles>
+  >();
+
+  // Profiles are validated build metadata, independent of full theme loading.
+  // Register all choices before the saved selection resolves on the client.
+  for (const metadata of GENERATED_THEME_METADATA) {
+    try {
+      registrations.set(metadata.name, registerThemeWorkspaceProfiles(
+        metadata.name, metadata, { publishRecommendation: false },
+      ));
+    } catch (error) {
+      console.error('[workspace-profiles] Theme profiles were rejected', error);
+    }
+  }
+  nuxtApp.provide("themeProfileRecommendations", new Map(
+    [...registrations].map(([name, registration]) => [name, registration.recommendedProfileId] as const),
+  ));
   const disposeRuntime = initializeWorkspaceProfilesRuntime();
 
   let disposed = false;
@@ -41,17 +62,13 @@ export default defineNuxtPlugin((nuxtApp) => {
     if (disposed) return;
     disposed = true;
     disposeRuntime();
+    for (const registration of [...registrations.values()].reverse()) registration.dispose();
     for (const handle of handles) handle.dispose();
     if (root.__or3BuiltinWorkspaceProfileHandles === handles) {
       delete root.__or3BuiltinWorkspaceProfileHandles;
     }
   };
-  (
-    nuxtApp.hook as unknown as (
-      name: "app:beforeUnmount",
-      callback: () => void,
-    ) => void
-  )("app:beforeUnmount", cleanup);
+  nuxtApp.vueApp.onUnmount(cleanup);
   if (import.meta.hot) {
     import.meta.hot.dispose(cleanup);
   }

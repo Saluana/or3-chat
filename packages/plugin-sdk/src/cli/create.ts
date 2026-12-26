@@ -1,5 +1,6 @@
-import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { copySdkArchive } from './vendor-sdk';
 import {
     assertPackageRoot,
     ensureDir,
@@ -139,7 +140,9 @@ export function createV2Package(options: CreateCommandOptions): {
     packageJson.name = packageName;
     packageJson.devDependencies = {
         ...(packageJson.devDependencies as Record<string, unknown>),
-        '@or3/plugin-sdk': `file:${sdkSource}`,
+        '@or3/plugin-sdk': statSync(sdkSource).isDirectory()
+            ? `file:${sdkSource}`
+            : copySdkArchive(root, sdkSource),
     };
     writeStableJson(resolve(root, 'package.json'), packageJson);
     const ignorePath = resolve(root, '.gitignore');

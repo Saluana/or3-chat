@@ -35,7 +35,7 @@
             <UAlert
                 color="warning"
                 variant="soft"
-                title="Some activity is unavailable"
+                :title="runs.length ? 'Some activity is unavailable' : 'Activity unavailable'"
                 :description="degradedDescription"
             />
         </div>
@@ -44,10 +44,14 @@
         <Transition name="or3-reveal" @before-leave="makeLeavingInert">
         <div
             v-if="loading && !runs.length"
-            class="flex-1 space-y-3 overflow-hidden px-3 py-4"
+            class="or3-loading-delay flex-1 space-y-3 overflow-hidden px-3 py-4"
             aria-label="Loading activity"
         >
             <USkeleton v-for="index in 5" :key="index" class="h-20 w-full" />
+        </div>
+
+        <div v-else-if="!runs.length && degradedSources.length" class="flex justify-center p-4">
+            <UButton color="neutral" variant="soft" @click="load">Retry</UButton>
         </div>
 
         <div

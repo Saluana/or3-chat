@@ -303,7 +303,7 @@ test('fixed-profile image declares the extension archive runtime', () => {
   const manifest = JSON.parse(readFileSync(ROOT_MANIFEST, 'utf8')) as {
     dependencies?: Record<string, string>;
   };
-  expect(manifest.dependencies?.fflate).toBe('^0.8.3');
+  expect(manifest.dependencies?.fflate).toBe('^0.8.4');
 });
 
 test('compose.yaml deep health treats degraded as unhealthy', () => {
@@ -316,10 +316,17 @@ test('compose.yaml deep health treats degraded as unhealthy', () => {
   expect(healthcheck).toContain("fs.openSync(p,'r+')");
   expect(healthcheck).toContain("b.status!=='ok'");
   expect(healthcheck).toContain('process.exit(1)');
-  expect(healthcheck).toContain('interval: 10s');
-  expect(healthcheck).toContain('timeout: 5s');
-  expect(healthcheck).toContain('retries: 12');
-  expect(healthcheck).toContain('start_period: 30s');
+  const vaultStart = healthcheck.indexOf('or3-vault:');
+  const app = healthcheck.slice(0, vaultStart);
+  expect(app).toContain('interval: 30s');
+  expect(app).toContain('timeout: 5s');
+  expect(app).toContain('retries: 4');
+  expect(app).toContain('start_period: 30s');
+  const vault = healthcheck.slice(vaultStart);
+  expect(vault).toContain('interval: 30s');
+  expect(vault).toContain('timeout: 5s');
+  expect(vault).toContain('retries: 3');
+  expect(vault).toContain('start_period: 20s');
   expect(compose).toContain('stop_grace_period: 25s');
 });
 
@@ -620,7 +627,7 @@ test('clean browser smoke proves owner session hydration before leaving sign-in'
   );
   const submit = signIn.indexOf("dialog.locator('button[type=\"submit\"]').click()");
   const session = signIn.indexOf('waitForOwnerSession(page, email)');
-  const shell = signIn.indexOf("page.locator('#chat-input-main')");
+  const shell = signIn.indexOf("page.locator('[data-chat-input]')");
   expect(submit).toBeGreaterThan(-1);
   expect(session).toBeGreaterThan(submit);
   expect(shell).toBeGreaterThan(session);

@@ -4,6 +4,6 @@
   "type": "module",
   "description": "Opt-in operator billing module for the OR3 SQLite host",
   "dependencies": {
-    "stripe": "23.1.0"
+    "stripe": "23.4.0"
   }
 }

@@ -15,13 +15,13 @@ import DocumentInspector from '~/components/documents/DocumentInspector.vue';
 import { getActiveDocumentEditorSession } from '~/composables/documents/useDocumentEditorSessions';
 import ToolbarButton from '~/components/documents/ToolbarButton.vue';
 
-const controls = vi.hoisted(() => ({ checkpoint: vi.fn(), status: undefined as any }));
+const controls = vi.hoisted(() => ({ checkpoint: vi.fn(), status: undefined as any, pending: undefined as unknown as import('vue').Ref<number> }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 vi.mock('~/composables/core/useResponsiveState', () => ({ useResponsiveState: () => ({ isMobile: ref(false), hydrated: ref(true) }) }));
 vi.mock('~/db/document-revisions', () => ({ createDocumentRevision: controls.checkpoint }));
 vi.mock('~/composables/documents/useDocumentAiAgent', () => ({ useDocumentAiAgent: () => ({
     status: controls.status = ref('idle'), error: ref(''), tokenEstimate: ref(0), proposal: ref(null),
-    stale: ref(false), accepting: ref(false), agentStatus: ref(''), pendingHunkCount: ref(0), focusedHunkId: ref(null),
+    stale: ref(false), accepting: ref(false), agentStatus: ref(''), pendingHunkCount: controls.pending = ref(0), focusedHunkId: ref(null),
     reset() {}, abort() {}, syncScopeHighlight() {},
 }) }));
 
@@ -75,6 +75,21 @@ it('preserves intervening typing while history restore prepares its checkpoint',
     expect(editor.getText()).toContain('NEW TYPING WHILE RESTORING');
     expect((await db.posts.get(id))?.content).not.toContain('Historical body');
     expect(JSON.stringify(controls.checkpoint.mock.calls[0]![0])).not.toContain('NEW TYPING');
+});
+
+it('warns on unload only while AI edits await review and never commits the proposal', async () => {
+    await mountEditor();
+    const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(unload()).toBe(true);
+    controls.status.value = 'preview';
+    controls.pending.value = 1;
+    await nextTick();
+    expect(unload()).toBe(false);
+    expect((await db.posts.get(id))?.content).toContain('Current saved body');
+    controls.pending.value = 0;
+    controls.status.value = 'idle';
+    await nextTick();
+    expect(unload()).toBe(true);
 });
 
 it('refuses toolbar mutations while the AI preview has locked the editor', async () => {
@@ -145,8 +160,27 @@ it('recovers a stale buffer into a separate copy, preserves the remote save and 
     const copies = await db.posts.where('postType').equals('doc').and(row => row.id !== id).toArray();
     expect(copies).toHaveLength(1);
     expect(copies[0]!.content).toContain('My unsaved local draft');
+    expect(wrapper.get('a[target="_blank"]').attributes('href')).toBe('/docs/' + copies[0]!.id);
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
     editor.commands.insertContent(' continued editing');
     await getActiveDocumentEditorSession(id, 'audit-tab')!.ensureLocalDurability();
     expect((await db.posts.get(id))?.content).toContain('Remote committed version continued editing');
+});
+
+it('discards a failed draft only after confirmation and reloads the current saved row', async () => {
+    await mountEditor();
+    editor.commands.setContent(content('Failed draft'), { emitUpdate: true });
+    const session = getActiveDocumentEditorSession(id, 'audit-tab')!;
+    session.captureContent();
+    await db.posts.update(id, { title: 'Remote winner', clock: 10 });
+    await expect(session.ensureLocalDurability()).rejects.toThrow();
+    await nextTick();
+    const discard = wrapper.findAll('button').find(button => button.text() === 'Discard local edits')!;
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await discard.trigger('click');
+    expect(editor.getText()).toBe('Failed draft');
+    await discard.trigger('click');
+    await vi.waitFor(() => expect(editor.getText()).toBe('Current saved body'));
+    expect(wrapper.getComponent(Title).props('modelValue')).toBe('Remote winner');
+    expect(wrapper.text()).not.toContain('Discard local edits');
 });

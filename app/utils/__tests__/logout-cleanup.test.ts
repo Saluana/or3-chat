@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { testRuntimeConfig } from '~~/tests/setup';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -68,6 +69,23 @@ describe('logoutCleanup', () => {
         sessionStorageMock.clear();
     });
 
+    it('skips an unloaded portable runtime and awaits its stopper on logout', async () => {
+        const { registerPortableRuntimeStopper, stopActivePortableRuntime } =
+            await import('~/utils/plugins/portable-runtime-cleanup');
+        await expect(stopActivePortableRuntime()).resolves.toBeUndefined();
+        const stop = vi.fn(async () => {});
+        const unregister = registerPortableRuntimeStopper(stop);
+        try {
+            const { logoutCleanup } = await import('~/utils/logout-cleanup');
+            await logoutCleanup();
+            expect(stop).toHaveBeenCalledOnce();
+        } finally {
+            unregister();
+        }
+        await stopActivePortableRuntime();
+        expect(stop).toHaveBeenCalledOnce();
+    });
+
     it('clears static sync, workspace DBs, and auth-scoped KV', async () => {
         const previous = testRuntimeConfig.value.public.ssrAuthEnabled;
         testRuntimeConfig.value.public.ssrAuthEnabled = false;
@@ -92,7 +110,6 @@ describe('logoutCleanup', () => {
         expect(stop).toHaveBeenCalledTimes(1);
         expect(clearWorkspaceDbsOnLogout).toHaveBeenCalledTimes(1);
         expect(kvDelete).toHaveBeenCalledWith('openrouter_api_key', expect.anything(), { isValid: expect.any(Function) });
-        expect(kvDelete).toHaveBeenCalledWith('workspace.manager.cache', expect.anything(), { isValid: expect.any(Function) });
         expect(state.value.openrouterKey).toBeNull();
         expect(localStorage.getItem('openrouter_api_key')).toBeNull();
         expect(localStorage.getItem('openrouter_state')).toBeNull();
@@ -105,6 +122,32 @@ describe('logoutCleanup', () => {
         expect(localStorage.getItem('last_selected_model')).toBeNull();
         expect(sessionStorage.getItem('openrouter_state')).toBeNull();
         } finally { testRuntimeConfig.value.public.ssrAuthEnabled = previous; }
+    });
+
+    it('clears the default workspace list even while a different DB is selected', async () => {
+        const { setActiveWorkspaceDb, getDefaultDb, evictWorkspaceDb } = await import('~/db/client');
+        const id = crypto.randomUUID();
+        const active = setActiveWorkspaceDb(id);
+        try {
+            const { logoutCleanup } = await import('~/utils/logout-cleanup');
+            const db = getDefaultDb();
+            const row = { id: 'cache', name: 'workspace.manager.cache', value: JSON.stringify({ accountId: 'B' }),
+                clock: 1, created_at: 1, updated_at: 1, deleted: false };
+            await db.kv.put(row);
+            for (const workspaceAccountId of ['A', undefined]) {
+                await logoutCleanup(undefined, { preserveWorkspaceCaches: true, workspaceAccountId });
+                expect(await db.kv.get(row.id)).toMatchObject(row);
+            }
+            await logoutCleanup(undefined, { preserveWorkspaceCaches: true, workspaceAccountId: 'B' });
+            expect(await db.kv.get(row.id)).toBeUndefined();
+            await db.kv.put({ ...row, value: '{}' });
+            await logoutCleanup(undefined, { preserveWorkspaceCaches: true });
+            expect(await db.kv.get(row.id)).toBeUndefined();
+            expect(active).not.toBe(db);
+        } finally {
+            setActiveWorkspaceDb(null);
+            evictWorkspaceDb(id);
+        }
     });
 
     it('retains unverified Cloud browser credentials on logout', async () => {
@@ -137,7 +180,7 @@ describe('logoutCleanup', () => {
             await Promise.all([host, provider]);
 
             expect(stop).toHaveBeenCalledTimes(1);
-            expect(clearWorkspaceDbsOnLogout).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 'keep', 'account-a');
+            expect(clearWorkspaceDbsOnLogout).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 'keep', 'account-a', expect.any(Function));
         } finally {
             config.ssrAuthEnabled = previous;
         }

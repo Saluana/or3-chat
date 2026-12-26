@@ -18,6 +18,7 @@ import {
 import { defineEventHandler, createError } from 'h3';
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
+import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
 import { requireCan } from '../../auth/can';
 import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
@@ -28,8 +29,7 @@ import { readFilePolicy } from '../../utils/storage/file-policy';
 import { requireNotPaused } from '../../admin/pauses';
 import { DEFAULT_STORAGE_ALLOWED_MIME_TYPES } from '~~/shared/config/constants';
 import {
-    checkSyncRateLimit,
-    recordSyncRequest,
+    checkAndRecordSyncRateLimit,
 } from '../../utils/sync/rate-limiter';
 import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import { recordUploadStart } from '../../utils/storage/metrics';
@@ -47,6 +47,7 @@ const BodySchema = z.object({
     hash: z.string().trim().min(1).max(256),
     mime_type: z.string().trim().min(1).max(255),
     size_bytes: z.number().int().nonnegative(),
+    expected_storage_id: z.string().min(1).max(2048).optional(),
     expires_in_ms: z.number().int().min(1).max(86_400_000).optional(),
     disposition: z.enum(['inline', 'attachment']).optional(),
     file_kind_capability: z.literal(FILE_KIND_CAPABILITY).optional(),
@@ -107,6 +108,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const session = await resolveSessionContext(event);
+    requireExpectedStorageAccount(event, session.user?.id);
     if (!session.authenticated || !session.user) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
@@ -126,7 +128,7 @@ export default defineEventHandler(async (event) => {
 
     // Rate limiting
     const userId = session.user.id;
-    const rateLimitResult = checkSyncRateLimit(userId, 'storage:upload');
+    const rateLimitResult = checkAndRecordSyncRateLimit(userId, 'storage:upload');
     enforceRateLimit(event, rateLimitResult);
 
     // Private admin settings override the initial configured workspace limit.
@@ -164,12 +166,15 @@ export default defineEventHandler(async (event) => {
     // Operator pause of new uploads. Downloads and already issued upload links are unaffected.
     await requireNotPaused(event, 'uploads');
 
-    recordSyncRequest(userId, 'storage:upload');
-
     // Get storage gateway adapter from registry
     const adapter = getActiveStorageGatewayAdapter();
     if (!adapter) {
         throw createError({ statusCode: 500, statusMessage: 'Storage adapter not configured' });
+    }
+
+    const expectedStorageId = body.data.expected_storage_id;
+    if (expectedStorageId && !adapter.externalStorageGenerations) {
+        throw createError({ statusCode: 409, statusMessage: 'Generation restore unavailable' });
     }
 
     // Optional per-workspace storage quota enforcement
@@ -209,15 +214,21 @@ export default defineEventHandler(async (event) => {
         expiresInMs: body.data.expires_in_ms,
         disposition: body.data.disposition,
         workspaceQuotaBytes,
+        ...(expectedStorageId ? { expectedStorageId } : {}),
     });
 
     // Do not deliver an upload authority after the writer was removed/demoted.
     await requireStorageWorkspaceAccess(event, session, body.data.workspace_id, 'workspace.write');
 
-    recordUploadStart();
+    if ((expectedStorageId && (!result.reused || result.storageId !== expectedStorageId)) ||
+        (result.reused && (!adapter.externalStorageGenerations || result.url !== '' || !result.storageId))) {
+        throw createError({ statusCode: 409, statusMessage: 'Generation verification required' });
+    }
+    if (!result.reused) recordUploadStart();
 
     return {
         url: result.url,
+        ...(result.reused ? { reused: true } : {}),
         expiresAt: result.expiresAt,
         disposition: body.data.disposition,
         ...(typeof result.method === 'string' ? { method: result.method } : {}),

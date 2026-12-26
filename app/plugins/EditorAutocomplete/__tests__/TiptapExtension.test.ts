@@ -239,6 +239,81 @@ describe('AutocompleteExtension decorations', () => {
         expect(current.view.dom.querySelector('.has-autocomplete-suggestion')).toBeNull();
     });
 
+    describe('with a visible suggestion', () => {
+        const ghost = (current: Editor) => current.view.dom.querySelector('.autocomplete-suggestion__text')?.textContent;
+        const press = (current: Editor, key: string) => current.view.dom.dispatchEvent(
+            new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        function suggest(suggestion: string) {
+            const current = makeEditor();
+            current.commands.setContent('<p>We say</p><p>Next block</p>');
+            current.commands.setTextSelection(7);
+            (current.commands as unknown as { setSuggestion: (value: string) => boolean }).setSuggestion(suggestion);
+            expect(ghost(current)).toBe(suggestion);
+            return current;
+        }
+
+        // The last inserted letter equals the first one, which used to count as
+        // typing along: the rest stayed suggested and was inserted a second time.
+        it.each(['yesterday', ' that '])('accepts %j exactly once', suggestion => {
+            const current = suggest(suggestion);
+            press(current, 'Tab');
+            expect(current.state.doc.firstChild!.textContent).toBe('We say' + suggestion);
+            expect(ghost(current)).toBeUndefined();
+        });
+
+        it('accepts through the command with the same spacing rules', () => {
+            const current = suggest(' that');
+            current.commands.insertContent(' ');
+            (current.commands as unknown as { setSuggestion: (value: string) => boolean }).setSuggestion(' that');
+            (current.commands as unknown as { acceptSuggestion: () => boolean }).acceptSuggestion();
+            expect(current.state.doc.firstChild!.textContent).toBe('We say that');
+            expect(ghost(current)).toBeUndefined();
+        });
+
+        it.each(['Escape', 'ArrowRight', 'Backspace'])('clears on %s even when it starts with the last typed letter', key => {
+            const current = suggest('yesterday');
+            press(current, key);
+            expect(ghost(current)).toBeUndefined();
+        });
+
+        it('consumes matching text as it is typed and clears on a mismatch', () => {
+            const current = suggest(' that');
+            current.view.dispatch(current.state.tr.insertText(' '));
+            expect(ghost(current)).toBe('that');
+            current.view.dispatch(current.state.tr.insertText('Th'));
+            expect(ghost(current)).toBe('at');
+            current.view.dispatch(current.state.tr.insertText('x'));
+            expect(ghost(current)).toBeUndefined();
+        });
+
+        it('survives metadata-only updates and edits elsewhere, but not a moved caret', () => {
+            const current = suggest('yesterday');
+            current.view.dispatch(current.state.tr.setMeta('scope-refresh', true));
+            expect(ghost(current)).toBe('yesterday');
+            current.view.dispatch(current.state.tr.insertText('!', current.state.doc.content.size - 1));
+            expect(ghost(current)).toBe('yesterday');
+            current.commands.setTextSelection(current.state.doc.content.size - 1);
+            expect(ghost(current)).toBeUndefined();
+        });
+    });
+
+    it('suggests for the latest text when typing continues during a request', async () => {
+        testRuntimeConfig.value.public.ssrAuthEnabled = false;
+        globalState.value.openrouterKey = 'synthetic-key';
+        AutocompleteState.value.isEnabled = true;
+        openRouterStream.mockImplementationOnce(async function* () { await new Promise(() => {}); })
+            .mockImplementationOnce(async function* () { yield { type: 'text', text: '<next_line> latest</next_line>' }; });
+        const current = makeEditor();
+        current.commands.setTextSelection(current.state.doc.content.size - 1);
+        current.view.focus();
+        current.commands.insertContent('A');
+        await vi.waitFor(() => expect(openRouterStream).toHaveBeenCalledOnce());
+        const signal = openRouterStream.mock.calls[0]![0].signal as AbortSignal;
+        current.commands.insertContent('B');
+        expect(signal.aborted).toBe(true);
+        await vi.waitFor(() => expect(current.view.dom.querySelector('.autocomplete-suggestion')?.textContent).toContain('latest'), { timeout: 2000 });
+    });
+
     it('does not resurrect a legacy localStorage key after logout', async () => {
         AutocompleteState.value.isEnabled = true;
         globalState.value.openrouterKey = null;

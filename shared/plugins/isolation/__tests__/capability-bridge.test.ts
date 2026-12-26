@@ -32,9 +32,13 @@ describe('server capability bridge (finding 4)', () => {
             session: () => session,
             grants: grants(['network.http']),
         });
-        expect(approved.map((spec) => spec.method)).toEqual(
-            Object.values(REMOTE_CAPABILITY_METHODS)
-        );
+        expect(approved.map((spec) => spec.method)).toEqual(['ai.models', 'ai.complete', 'connections.dispatch']);
+        const images = createRemoteCapabilityMethods({
+            transport,
+            session: () => session,
+            grants: grants(['ai.images.generate']),
+        });
+        expect(images.map((spec) => spec.method)).toEqual(['ai.images.generate']);
 
         const withoutNetwork = createRemoteCapabilityMethods({
             transport,
@@ -69,6 +73,20 @@ describe('server capability bridge (finding 4)', () => {
             activationId: 'act_test_handle',
             method: 'ai.complete', requestId: 'rpc-1', params: { model: 'm' }, deadlineMs: 5_000,
         });
+    });
+
+    it('preserves offline and structured refusals and rejects malformed success bodies', async () => {
+        const fetchImpl = vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError('offline'))
+            .mockResolvedValueOnce(Response.json({ data: { rpcCode: 'conflict', details: { currentRevision: 3 } } }, { status: 409 }))
+            .mockResolvedValueOnce(Response.json({ ok: false, result: 'bad' }));
+        const method = createRemoteCapabilityMethods({
+            transport: createHttpCapabilityTransport({ fetchImpl }), session: () => session, grants: grants(['network.http']),
+        })[0]!;
+        const invoke = () => method.handler({}, { pluginId: 'p', workspaceId: 'w', generation: 1, requestId: 'r',
+            signal: new AbortController().signal, deadlineMs: 5000 });
+        await expect(invoke()).rejects.toMatchObject({ rpcCode: 'network-failure' });
+        await expect(invoke()).rejects.toMatchObject({ rpcCode: 'conflict', details: { currentRevision: 3 } });
+        await expect(invoke()).rejects.toMatchObject({ rpcCode: 'internal' });
     });
 
     it('surfaces a server error body as the refusal message', async () => {
@@ -199,6 +217,8 @@ describe('server capability bridge (finding 4)', () => {
 
     it('derives a refusal code from the HTTP status when no rpcCode is present', async () => {
         const cases: ReadonlyArray<[number, string]> = [
+            [400, 'invalid-input'], [401, 'not-signed-in'], [404, 'not-found'], [409, 'conflict'],
+            [500, 'internal'],
             [429, 'budget-exceeded'],
             [499, 'cancelled'],
             [503, 'unavailable'],

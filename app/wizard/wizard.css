@@ -17,3 +17,15 @@ body {
 .font-heading {
     font-family: var(--font-heading, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
 }
+
+.or3-loading-delay {
+    animation: wizard-loading-reveal 200ms ease-out 180ms backwards;
+}
+
+@keyframes wizard-loading-reveal {
+    from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .or3-loading-delay { animation-duration: 1ms; }
+}

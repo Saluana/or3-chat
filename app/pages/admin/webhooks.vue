@@ -1,16 +1,16 @@
 <template>
     <div class="space-y-6">
-        <div class="rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-5">
-            <h1 class="text-2xl font-semibold">Admin Webhooks</h1>
-            <p class="mt-1 text-sm opacity-70">
-                Manage deployment-wide operational webhooks, including curated admin events and advanced custom Nitro hooks.
-            </p>
-        </div>
+        <header>
+            <h1 class="text-2xl font-semibold">Webhooks</h1>
+            <p class="mt-1 text-sm opacity-70">Send events from this site to your other tools.</p>
+        </header>
 
         <WebhooksList
             admin
             :webhooks="webhooks"
-            :loading="pending"
+            :loading="initialLoading"
+            :inert="busy"
+            :aria-busy="busy"
             :error-message="errorMessage"
             :testing-id="testingId"
             :test-result="testResult"
@@ -24,6 +24,7 @@
         />
 
         <WebhookForm
+            :key="scopeRevision"
             v-model:open="formOpen"
             admin
             :webhook="editingWebhook"
@@ -61,14 +62,16 @@ const {
     openCreate,
     openEdit,
     openLogs,
-    pending,
+    busy,
+    initialLoading,
+    scopeRevision,
     sendTestPing,
     testResult,
     testingId,
     toggleWebhook,
     webhooks,
     workspaceOptions,
-} = await useManagedWebhooks({
+} = useManagedWebhooks({
     endpoint: '/api/admin/webhooks',
     loadErrorMessage: 'Unable to load admin webhooks',
     deleteErrorMessage: 'Unable to delete admin webhook',

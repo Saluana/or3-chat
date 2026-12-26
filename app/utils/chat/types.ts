@@ -18,6 +18,7 @@ export type { TextPart, ImagePart, FilePart, ContentPart, ToolCall } from '~~/sh
 export interface ChatMessage extends AiMessage {
     answerVersions?: import('./answer-revisions').AnswerVersionNavigation;
     id?: string;
+    thread_id?: string;
     stream_id?: string;
     file_hashes?: string | null;
     reasoning_text?: string | null;
@@ -95,7 +96,7 @@ export type SendFailureReason =
 export type SendResult =
     | { status: 'accepted'; requestId: string; userMessageId?: string; assistantMessageId?: string }
     | { status: 'rejected'; requestId?: string; reason: SendFailureReason; error?: string; lossyPreview?: import('~~/shared/chat/context-budget').LossyRequestPreview }
-    | { status: 'failed'; requestId: string; reason: SendFailureReason; error: string; userMessageId?: string; assistantMessageId?: string }
+    | { status: 'failed'; requestId: string; reason: SendFailureReason; error: string; userMessageId?: string; assistantMessageId?: string; recoverPrompt?: true }
     | { status: 'aborted'; requestId: string; reason: 'aborted'; userMessageId?: string; assistantMessageId?: string }
     | { status: 'complete'; requestId: string; userMessageId: string; assistantMessageId: string }
     | { status: 'detached'; requestId: string; reason: 'detached'; userMessageId?: string; assistantMessageId?: string };
@@ -116,6 +117,8 @@ export type ToolRuntime = 'hybrid' | 'client' | 'server';
 
 /** Request-scoped authority and cancellation passed to every tool handler. */
 export interface ToolExecutionContext {
+    /** Explicit host execution without a chat or a model. */
+    origin?: 'widget';
     /** Recheck captured registry/project authority inside a host mutation transaction. */
     assertToolAuthorized?: () => Promise<void>;
     projectId?: string | null;
@@ -126,12 +129,16 @@ export interface ToolExecutionContext {
     callId: string;
     requestId: string;
     abortSignal: AbortSignal;
+    /** Remaining image allowance for this reply before client tool submissions. */
+    generatedImageLimit?: number;
     /** Model settings captured from the request that admitted this tool call. */
     parentModel?: { model: string; thinking: boolean; reasoningEffort?: string | null };
 }
 
 /** Immutable admission decision associated with a provider-visible tool call. */
 export interface ToolExecutionAdmission {
+    /** Trusted confirmation event for a single portable widget invocation. */
+    widgetConfirmation?: MouseEvent;
     definition: ToolDefinition;
     /** Async pre-handler revalidation, outside storage transactions. Never forwarded into local authorization guards. */
     beforeExecute?: () => Promise<void>;
@@ -186,3 +193,5 @@ export interface MessageFileRef {
     url: string;
     name?: string;
 }
+
+export type ChatReasoningOptions = { thinking?: boolean; reasoningEffort?: string | null };

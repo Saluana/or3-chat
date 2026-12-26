@@ -21,17 +21,21 @@
 
 import { useRuntimeConfig } from '#imports';
 import type { NuxtApp } from 'nuxt/app';
-import { kv } from '~/db';
-import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { getDefaultDb, getWorkspaceGeneration } from '~/db/client';
 import { clearPersistedUserApiKey, getUserApiKeyGeneration } from '~/core/auth/useUserApiKey';
 import { clearWorkspaceDbsOnLogout } from '~/utils/workspace-db-logout';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { stopWorkspacePluginsAndAwait } from '~/composables/plugins/workspace-plugin-coordinator';
-import { stopAllPortableClientsAndAwait } from '~/composables/plugins/portable-client-runtime';
+import { stopActivePortableRuntime } from '~/utils/plugins/portable-runtime-cleanup';
+import { clearPrivateCaches } from './private-cache-reset';
+import { clearDevicePluginSecrets } from './plugins/device-secrets';
+
+export { clearDevicePluginSecrets };
 
 type SyncEngine = { stop?: () => Promise<void> | void };
 
-interface NuxtAppWithSync extends NuxtApp {
+interface LogoutApp {
+    $config?: NuxtApp['$config'];
     $syncEngine?: SyncEngine;
 }
 
@@ -53,12 +57,12 @@ interface LogoutCleanupOptions {
 }
 
 const confirmedLogouts = new WeakMap<SessionPayload, Promise<void>>();
-const pendingConfirmedLogouts = new WeakMap<NuxtApp, Promise<void>>();
+const pendingConfirmedLogouts = new WeakMap<LogoutApp, Promise<void>>();
 
 /** Both the workspace watcher and a reload-bound auth event can observe this logout. */
 export function cleanupConfirmedLogout(
     payload: SessionPayload,
-    nuxtApp: NuxtApp,
+    nuxtApp: LogoutApp,
     workspaceAccountId: string | undefined,
     confirm?: () => Promise<boolean>,
 ): Promise<void> {
@@ -79,21 +83,6 @@ export function cleanupConfirmedLogout(
     return cleanup;
 }
 
-/** Device plugin credentials have no account namespace; clear before teardown awaits. */
-export function clearDevicePluginSecrets(): void {
-    try {
-        if (typeof localStorage === 'undefined') return;
-        for (let index = localStorage.length - 1; index >= 0; index -= 1) {
-            const key = localStorage.key(index);
-            if (key && (/^or3\.plugin\..+\.secret\./u.test(key) || key.startsWith('or3.plugin.secret.'))) {
-                localStorage.removeItem(key);
-            }
-        }
-    } catch {
-        // Best-effort when browser storage is unavailable.
-    }
-}
-
 /**
  * `logoutCleanup`
  *
@@ -106,16 +95,18 @@ export function clearDevicePluginSecrets(): void {
  * - Clears OpenRouter API keys and transient flags
  */
 export async function logoutCleanup(
-    nuxtApp?: NuxtAppWithSync,
+    nuxtApp?: LogoutApp,
     options?: LogoutCleanupOptions,
 ) {
     // The Clerk provider's sign-out bridge also calls this entry point.
     const pending = nuxtApp && !options ? pendingConfirmedLogouts.get(nuxtApp) : undefined;
     if (pending) return pending;
     options ??= {};
+    const principalId = options.workspaceAccountId;
     const config = (nuxtApp?.$config ?? useRuntimeConfig()).public;
     const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
     if (!options.preservePluginSecrets) clearDevicePluginSecrets();
+    clearPrivateCaches();
     // Clear memory and invalidate pending reads before the first await. Start
     // the captured, guarded delete now so late cleanup cannot erase a new key.
     const clearApiKey = clearPersistedUserApiKey().catch(() => {
@@ -124,13 +115,13 @@ export async function logoutCleanup(
 
     const syncEngine = nuxtApp?.$syncEngine;
     const keyGeneration = getUserApiKeyGeneration();
-    const workspaceGeneration = getWorkspaceGeneration();
+    let workspaceGeneration = getWorkspaceGeneration();
     const isCurrent = () =>
         keyGeneration === getUserApiKeyGeneration() &&
         workspaceGeneration === getWorkspaceGeneration();
-    let targetDb: ReturnType<typeof getDb> | undefined;
+    let targetDefaultDb: ReturnType<typeof getDefaultDb> | undefined;
     try {
-        targetDb = getDb();
+        targetDefaultDb = getDefaultDb();
     } catch {
         // Storage can be unavailable; credential invalidation still happened.
     }
@@ -138,7 +129,7 @@ export async function logoutCleanup(
     try {
         // Revoke portable activation handles before clearing the session. The
         // server TTL remains the fallback if the browser is already offline.
-        await stopAllPortableClientsAndAwait();
+        await stopActivePortableRuntime();
     } catch {
         // Best-effort; logout must still clear local state.
     }
@@ -153,7 +144,10 @@ export async function logoutCleanup(
     await clearApiKey;
     if (!isCurrent()) return;
     if (!options.preserveWorkspaceCaches && (!config.ssrAuthEnabled || options.workspaceAccountId)) {
-        await clearWorkspaceDbsOnLogout(isCurrent, defaultLogoutPolicy, options.workspaceAccountId);
+        await clearWorkspaceDbsOnLogout(isCurrent, defaultLogoutPolicy, options.workspaceAccountId, () => {
+            // Only accept the single generation change caused by our own detach.
+            workspaceGeneration++;
+        });
     }
     if (!isCurrent()) return;
 
@@ -165,6 +159,7 @@ export async function logoutCleanup(
             'or3:background-streaming-available',
             'or3.tools.enabled',
             'last_selected_model',
+            'openrouter_model_catalog_v1',
         ];
         if (!options.preserveOpenRouterPkce) {
             keys.push(
@@ -196,8 +191,16 @@ export async function logoutCleanup(
 
     // Clear cached workspace list
     try {
-        if (targetDb) {
-            await kv.delete('workspace.manager.cache', targetDb, { isValid: isCurrent });
+        if (targetDefaultDb) {
+            const table = targetDefaultDb.kv;
+            await targetDefaultDb.transaction('rw', table, async () => {
+                const row = await table.where('name').equals('workspace.manager.cache').first();
+                if (!row?.value || !isCurrent()) return;
+                const cache = JSON.parse(row.value) as { accountId?: unknown } | null;
+                if (cache && typeof cache === 'object' && cache.accountId === principalId) {
+                    await table.delete(row.id);
+                }
+            });
         }
     } catch {
         // Best-effort.

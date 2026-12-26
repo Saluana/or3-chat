@@ -176,6 +176,7 @@ export interface KvEntry {
 }
 
 export type Permission =
+    | 'account.delete'
     | 'workspace.read'
     | 'workspace.write'
     | 'workspace.settings.manage'
@@ -215,6 +216,7 @@ export interface SessionContext {
 
 export interface SyncScopePayload {
     workspaceId: string;
+    principalId?: string;
     projectId?: string;
 }
 

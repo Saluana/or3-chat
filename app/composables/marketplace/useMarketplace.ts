@@ -180,18 +180,6 @@ interface AcquisitionListResponse {
 }
 
 /**
- * The admin session route returns `{ authenticated, kind }`: the principal kind,
- * not a role. Only `super_admin` passes the acquisition routes' `superAdminOnly`
- * gate, so that is what "can install" means.
- */
-interface AdminSessionView {
-    readonly authenticated?: boolean;
-    readonly kind?: string;
-}
-
-export const SUPER_ADMIN_KIND = 'super_admin';
-
-/**
  * The shareable request an administrator can actually open: the app shell
  * consumes `dashboard`/`plugin` from the query, opens Marketplace and selects
  * the plugin. A link no code reads is not a deep link.
@@ -220,39 +208,37 @@ function unwrapAcquisitionOperation(response: Partial<AcquisitionResponse> | nul
  * uses it only to decide between an install action and the request-an-admin path.
  */
 export function useMarketplaceAccount() {
-    const kind = ref<string | null>(null);
+    const canInstall = ref(false);
     const checked = ref(false);
     let generation = 0;
 
     const invalidate = (): void => {
         generation += 1;
-        kind.value = null;
+        canInstall.value = false;
         checked.value = false;
     };
 
-    const load = async (): Promise<void> => {
-        if (checked.value) return;
+    const load = async ({ refresh = false } = {}): Promise<void> => {
+        if (checked.value && !refresh) return;
         const request = ++generation;
         try {
-            const session = await apiGet<AdminSessionView>('/api/admin/auth/session');
+            const access = await apiGet<{ canInstall: boolean }>('/api/admin/auth/marketplace');
             if (request !== generation) return;
-            kind.value = session.authenticated === false ? null : (session.kind ?? null);
+            canInstall.value = access.canInstall === true;
         } catch {
             if (request !== generation) return;
-            // A member without admin authority is refused by the route, which is
-            // exactly the "ask an administrator" case.
-            kind.value = null;
+            // Fail closed when the admin service is unavailable.
+            canInstall.value = false;
         } finally {
             if (request === generation) checked.value = true;
         }
     };
 
     return {
-        kind,
+        canInstall,
         checked,
         load,
         invalidate,
-        canInstall: computed(() => kind.value === SUPER_ADMIN_KIND),
     };
 }
 
@@ -261,7 +247,7 @@ export function useMarketplaceCatalog() {
     let generation = 0;
     let controller: AbortController | null = null;
     const dispose = () => { generation++; controller?.abort(); };
-    const loading = ref(false);
+    const loading = ref(true);
     const error = ref<string | null>(null);
     const notice = ref<string | null>(null);
     const configured = ref(true);
@@ -494,7 +480,14 @@ export interface MarketplaceUpdateCheckPlugin {
     readonly pluginId: string;
     readonly installedVersion: string;
     readonly latestVersion: string | null;
-    readonly status: 'up-to-date' | 'update-available' | 'blocked' | 'unknown';
+    readonly status: 'up-to-date' | 'update-available' | 'site-review' | 'blocked' | 'unknown';
+    readonly reviewVersion?: string;
+    readonly updateScope?: {
+        readonly workspaceId: string | null;
+        readonly count: number;
+        readonly fingerprint: string;
+        readonly free: boolean;
+    };
     readonly reason?: string;
     readonly release?: {
         readonly releaseId: string;
@@ -700,6 +693,7 @@ export function useMarketplaceInstall() {
         const workspaceId = status.value?.workspaceId;
         const owns = () => generation === operationGeneration && operationId.value === id;
         if (!id) return null;
+        let checkedBrowser = false;
         for (let attempt = 0; attempt < 240; attempt++) {
             if (!owns()) return null;
             const view = await poll(id);
@@ -714,6 +708,10 @@ export function useMarketplaceInstall() {
             }
             if (view.status === 'paused' || (view.status === 'failed' && !view.retryable)) return view;
             if (view.failure?.code === 'client-canary-pending') {
+                // At most one hidden startup per user action, even if the
+                // server cannot observe the new report after a successful POST.
+                if (checkedBrowser) return view;
+                checkedBrowser = true;
                 canaryStatus.value = 'pending';
                 const passed = await completeCanary(pluginId, view.workspaceId, owns);
                 if (!owns()) return null;
@@ -751,6 +749,9 @@ export function useMarketplaceInstall() {
         readonly workspaceId?: string;
         readonly expectedWorkspaceId?: string;
         readonly installRequestId?: string;
+        readonly installOnly?: true;
+        readonly access?: AcquisitionStatusView['access'];
+        readonly expectedRelease?: Pick<AcquisitionStatusView['release'], 'releaseId' | 'packageTreeSha256'>;
     }): Promise<AcquisitionStatusView | null> => {
         if (running.value) return null;
         const generation = ++operationGeneration;
@@ -767,13 +768,22 @@ export function useMarketplaceInstall() {
                         ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
                         ...(input.expectedWorkspaceId === undefined ? {} : { expectedWorkspaceId: input.expectedWorkspaceId }),
                         ...(input.installRequestId === undefined ? {} : { installRequestId: input.installRequestId }),
+                        ...(input.access ? { access: input.access } : {}),
+                        ...(input.installOnly ? { installOnly: true } : {}),
+                        ...(input.expectedRelease ? { expectedRelease: input.expectedRelease } : {}),
                     },
                 }
             );
             if (generation !== operationGeneration) return null;
             const started = unwrapAcquisitionOperation(response);
             if (!started || started.pluginId !== input.pluginId ||
-                (input.workspaceId !== undefined && started.workspaceId !== input.workspaceId)) {
+                (input.workspaceId !== undefined && started.workspaceId !== input.workspaceId) ||
+                started.access?.reviewProof !== input.access?.reviewProof ||
+                (input.installOnly && !started.installOnly) ||
+                (input.expectedRelease && (
+                    started.release.releaseId !== input.expectedRelease.releaseId ||
+                    started.release.packageTreeSha256 !== input.expectedRelease.packageTreeSha256
+                ))) {
                 error.value = 'The server did not return an operation for this install.';
                 return null;
             }
@@ -982,8 +992,10 @@ export function useMarketplaceInstall() {
      */
     const adopt = async (
         pluginId: string,
-        recordedOperationId: string
-    ): Promise<AcquisitionStatusView | null> => {        const generation = ++operationGeneration;
+        recordedOperationId: string,
+        matchesReview?: (operation: AcquisitionStatusView) => boolean
+    ): Promise<AcquisitionStatusView | null> => {
+        const generation = ++operationGeneration;
         running.value = true;
         error.value = null;
         operationId.value = recordedOperationId;
@@ -992,6 +1004,10 @@ export function useMarketplaceInstall() {
             const view = await poll(recordedOperationId, pluginId);
             if (generation !== operationGeneration) return null;
             if (!view || view.pluginId !== pluginId) return null;
+            if (matchesReview && !matchesReview(view)) {
+                error.value = 'The saved installation changed. Review the version again.';
+                return null;
+            }
             if (view.status !== 'completed' && view.status !== 'canceled' && view.retryable) {
                 running.value = false;
                 return await retry(pluginId);
@@ -1148,6 +1164,8 @@ export function resumableOperationFor(
  * of the exact slot; the UI renders this instead of inventing `pointer.selected.version`.
  */
 export interface InstalledPackageDisplay {
+    readonly name?: string;
+    readonly iconName?: string;
     readonly version: string | null;
     readonly selectedDigest: string | null;
     readonly candidateVersion: string | null;
@@ -1207,7 +1225,7 @@ export function useMarketplaceInstalled() {
     const stale = ref(true);
     const mutating = ref(false);
     let generation = 0;
-    const loading = ref(false);
+    const loading = ref(true);
     const error = ref<string | null>(null);
     const role = ref<string | null>(null);
     const canManageWorkspacePlugins = ref(false);
@@ -1252,7 +1270,7 @@ export function useMarketplaceInstalled() {
         if (code === undefined || code === 0) {
             return 'Could not connect to this OR3 instance. Your account access was not checked. Try again.';
         }
-        return 'Installed plugins could not be loaded. Try again in a moment.';
+        return 'Check your connection and try again in a moment.';
     };
 
     /** Runtime metadata is already scoped to the signed-in workspace. */
@@ -1274,6 +1292,8 @@ export function useMarketplaceInstalled() {
                     issueCodes: entry.descriptorStatus === 'blocked' ? [entry.blockCode] : [],
                 },
                 display: {
+                    name: descriptor?.name,
+                    iconName: descriptor?.iconName,
                     version: descriptor?.version ?? null,
                     selectedDigest: digest,
                     candidateVersion: null,

@@ -37,9 +37,10 @@
  */
 
 import type { VNode, ComponentInternalInstance, ObjectDirective } from 'vue';
-import { watch, type WatchStopHandle } from 'vue';
+import { watch } from 'vue';
 import type { ResolveParams } from '~/theme/_shared/runtime-resolver';
 import type { ThemePlugin } from './90.theme.client';
+import { sameConfigValue } from '~/theme/_shared/theme-core';
 import { findThemeTarget } from '~/theme/_shared/theme-target-registry';
 
 /**
@@ -171,11 +172,12 @@ function applyOverrides(
     identifier?: string
 ) {
     const previous = lastAppliedResolution.get(el);
-    if (
-        previous?.props === resolvedProps &&
-        previous.identifier === identifier &&
-        isAppliedThemeIntact(el, resolvedProps, identifier)
-    ) {
+    const state = appliedDomTheme.get(el);
+    if (state && previous && previous.identifier === identifier &&
+        sameConfigValue(previous.props, resolvedProps)) {
+        // Vue can replace the class list while also updating its style bindings.
+        // Repair only the missing classes and leave newer host values alone.
+        applyClasses(el, resolvedProps.class, state);
         return;
     }
     const propsWithIdentifier = identifier
@@ -193,8 +195,8 @@ function applyOverrides(
  */
 interface AppliedDomThemeState {
     classes: Set<string>;
-    attributes: Map<string, string | null>;
-    styles: Map<string, { value: string; priority: string }>;
+    attributes: Map<string, { original: string | null; written: string }>;
+    styles: Map<string, { value: string; priority: string; written: string; writtenPriority: string }>;
 }
 
 const appliedDomTheme = new WeakMap<HTMLElement, AppliedDomThemeState>();
@@ -203,40 +205,17 @@ const lastAppliedResolution = new WeakMap<
     { props: Record<string, unknown>; identifier?: string }
 >();
 
-function isAppliedThemeIntact(
-    el: HTMLElement,
-    props: Record<string, unknown>,
-    identifier?: string
-): boolean {
-    if (!appliedDomTheme.has(el)) return false;
+function cssProperty(key: string) {
+    return key.startsWith('--') ? key : key.replace(/[A-Z]/g, '-$&').toLowerCase();
+}
 
-    const expectedAttributes = new Map<string, string>();
-    if (identifier) expectedAttributes.set('data-id', identifier);
-    if (props.color) expectedAttributes.set('data-theme-color', String(props.color));
-    if (props.variant) expectedAttributes.set('data-theme-variant', String(props.variant));
-    if (props.size) expectedAttributes.set('data-theme-size', String(props.size));
-    for (const [key, value] of Object.entries(props)) {
-        if (!key.startsWith('data-') || value === undefined || value === null) continue;
-        expectedAttributes.set(key, String(value));
+function applyClasses(el: HTMLElement, classes: unknown, state: AppliedDomThemeState) {
+    if (typeof classes !== 'string') return;
+    for (const name of classes.split(/\s+/)) {
+        if (!name || el.classList.contains(name)) continue;
+        el.classList.add(name);
+        state.classes.add(name);
     }
-    for (const [name, value] of expectedAttributes) {
-        if (el.getAttribute(name) !== value) return false;
-    }
-
-    if (typeof props.class === 'string') {
-        for (const className of props.class.split(/\s+/).filter(Boolean)) {
-            if (!el.classList.contains(className)) return false;
-        }
-    }
-
-    if (props.style && typeof props.style === 'object') {
-        for (const [property, value] of Object.entries(props.style)) {
-            if (typeof value !== 'string') continue;
-            if (el.style.getPropertyValue(property) !== value) return false;
-        }
-    }
-
-    return true;
 }
 
 function restoreDomTheme(el: HTMLElement): void {
@@ -244,10 +223,15 @@ function restoreDomTheme(el: HTMLElement): void {
     if (!state) return;
     for (const className of state.classes) el.classList.remove(className);
     for (const [name, previous] of state.attributes) {
-        if (previous === null) el.removeAttribute(name);
-        else el.setAttribute(name, previous);
+        if (el.getAttribute(name) !== previous.written) continue;
+        if (previous.original === null) el.removeAttribute(name);
+        else el.setAttribute(name, previous.original);
     }
     for (const [property, previous] of state.styles) {
+        if (
+            el.style.getPropertyValue(property) !== previous.written ||
+            el.style.getPropertyPriority(property) !== previous.writtenPriority
+        ) continue;
         if (previous.value) {
             el.style.setProperty(property, previous.value, previous.priority);
         } else {
@@ -265,10 +249,11 @@ function applyToElement(el: HTMLElement, props: Record<string, unknown>) {
         styles: new Map(),
     };
     const setOwnedAttribute = (name: string, value: unknown) => {
-        if (!state.attributes.has(name)) {
-            state.attributes.set(name, el.getAttribute(name));
-        }
-        el.setAttribute(name, String(value));
+        const prior = state.attributes.get(name);
+        const original = prior ? prior.original : el.getAttribute(name);
+        const written = String(value);
+        el.setAttribute(name, written);
+        state.attributes.set(name, { original, written });
     };
 
     // Apply identifier as data-id if present
@@ -291,23 +276,22 @@ function applyToElement(el: HTMLElement, props: Record<string, unknown>) {
         setOwnedAttribute('data-theme-size', props.size);
     }
 
-    // Apply classes if present
-    if (props.class && typeof props.class === 'string') {
-        for (const className of props.class.split(/\s+/).filter(Boolean)) {
-            if (el.classList.contains(className)) continue;
-            el.classList.add(className);
-            state.classes.add(className);
-        }
-    }
+    applyClasses(el, props.class, state);
 
     if (props.style && typeof props.style === 'object') {
-        for (const [property, value] of Object.entries(props.style)) {
+        for (const [key, value] of Object.entries(props.style)) {
             if (typeof value !== 'string') continue;
-            state.styles.set(property, {
+            const property = cssProperty(key);
+            const original = state.styles.get(property) ?? {
                 value: el.style.getPropertyValue(property),
                 priority: el.style.getPropertyPriority(property),
-            });
+            };
             el.style.setProperty(property, value);
+            state.styles.set(property, {
+                ...original,
+                written: el.style.getPropertyValue(property),
+                writtenPriority: el.style.getPropertyPriority(property),
+            });
         }
     }
 
@@ -342,8 +326,85 @@ export default defineNuxtPlugin((nuxtApp) => {
         );
         return;
     }
-    const stops = new WeakMap<HTMLElement, WatchStopHandle>();
-    const latest = new WeakMap<HTMLElement, { binding: any; vnode: VNode }>();
+    const mountedElements = new Set<HTMLElement>();
+    const latest = new WeakMap<
+        HTMLElement,
+        {
+            binding: any;
+            vnode: VNode;
+            valueKey: string;
+            themeKey: string;
+            context?: string;
+            props?: Record<string, unknown>;
+            identifier?: string;
+        }
+    >();
+    const cachedContext = new WeakMap<HTMLElement, string>();
+
+    const serializeBindingValue = (value: unknown): string => {
+        if (!value) return '';
+        if (typeof value === 'string') return value;
+        if (typeof value === 'object') {
+            const v = value as { identifier?: string; theme?: string; context?: string };
+            return `${v.identifier ?? ''}|${v.theme ?? ''}|${v.context ?? ''}`;
+        }
+        return String(value);
+    };
+
+    const currentThemeKey = () =>
+        `${themePlugin.activeTheme.value}:${themePlugin.resolversVersion.value}`;
+
+    const hiddenPane = '.workspace-pane-cached-hidden:not([data-swipe-preview])';
+    const deferred = new Map<Element, { observer: MutationObserver; elements: Set<HTMLElement> }>();
+    const waitingOn = new WeakMap<HTMLElement, Element>();
+
+    function removeDeferred(el: HTMLElement) {
+        const pane = waitingOn.get(el);
+        if (!pane) return;
+        waitingOn.delete(el);
+        const group = deferred.get(pane);
+        if (group && group.elements.delete(el) && !group.elements.size) {
+            group.observer.disconnect();
+            deferred.delete(pane);
+        }
+    }
+
+    function deferUntilVisible(el: HTMLElement, pane: Element) {
+        if (waitingOn.get(el) === pane) return;
+        removeDeferred(el);
+        let group = deferred.get(pane);
+        if (!group) {
+            const elements = new Set<HTMLElement>();
+            const observer = new MutationObserver(() => {
+                if (pane.matches(hiddenPane)) return;
+                for (const target of elements) {
+                    const entry = latest.get(target);
+                    removeDeferred(target);
+                    if (entry) applyThemeDirective(target, entry.binding, entry.vnode);
+                }
+            });
+            observer.observe(pane, { attributeFilter: ['class', 'data-swipe-preview'] });
+            group = { observer, elements };
+            deferred.set(pane, group);
+        }
+        group.elements.add(el);
+        waitingOn.set(el, pane);
+    }
+
+    const stopSharedWatch = watch(currentThemeKey, () => {
+        for (const el of mountedElements) {
+            const entry = latest.get(el);
+            if (entry && !waitingOn.has(el)) applyThemeDirective(el, entry.binding, entry.vnode);
+        }
+    });
+    const dispose = () => {
+        stopSharedWatch();
+        mountedElements.clear();
+        for (const group of deferred.values()) group.observer.disconnect();
+        deferred.clear();
+    };
+    nuxtApp.vueApp.onUnmount(dispose);
+    import.meta.hot?.dispose(dispose);
 
     /**
      * Apply theme directive logic
@@ -352,7 +413,8 @@ export default defineNuxtPlugin((nuxtApp) => {
     const applyThemeDirective = (
         el: HTMLElement,
         binding: any,
-        vnode: VNode
+        vnode: VNode,
+        isUpdate = false
     ) => {
         try {
             // For components, try to get the actual rendered root element
@@ -361,6 +423,19 @@ export default defineNuxtPlugin((nuxtApp) => {
                 vnode.component;
             const targetEl =
                 (instance?.subTree?.el as HTMLElement | null) || el;
+
+            const pane = targetEl.closest(hiddenPane);
+            if (pane) {
+                const entry = latest.get(el);
+                if (entry) {
+                    entry.binding = binding;
+                    entry.vnode = vnode;
+                    entry.props = undefined;
+                    deferUntilVisible(el, pane);
+                }
+                return;
+            }
+            removeDeferred(el);
 
             // Get component name
             const componentName = getComponentName(vnode);
@@ -371,25 +446,9 @@ export default defineNuxtPlugin((nuxtApp) => {
                     binding.value as ThemeDirectiveValue | undefined
                 );
 
-            // Detect or use explicit context (use target element for better detection)
-            const context = contextOverride || detectContext(targetEl);
-
-            // Check if this is a Nuxt UI component
-            const isNuxtUI = isNuxtUIComponent(componentName);
-
             // Get current theme name
             const currentTheme =
                 themeOverride || themePlugin.activeTheme?.value || 'default';
-
-            // Build resolve parameters
-            const params: ResolveParams = {
-                component: componentName,
-                context,
-                identifier,
-                state: 'default', // TODO: Detect state from element
-                element: targetEl,
-                isNuxtUI,
-            };
 
             // Get resolver for current theme
             const resolver = themePlugin.getResolver?.(currentTheme);
@@ -404,7 +463,65 @@ export default defineNuxtPlugin((nuxtApp) => {
                 return;
             }
 
-            const props = resolver.resolve(params).props;
+            const hasElementDeps = resolver.hasElementDependencies?.(componentName) ?? false;
+
+            // Detect or use explicit context. Re-detect on updates when the
+            // resolver depends on live element/ancestry state.
+            let context = contextOverride;
+            if (!context) {
+                if (!isUpdate || hasElementDeps) {
+                    context = detectContext(targetEl);
+                    cachedContext.set(targetEl, context);
+                } else {
+                    context = cachedContext.get(targetEl);
+                    if (!context) {
+                        context = detectContext(targetEl);
+                        cachedContext.set(targetEl, context);
+                    }
+                }
+            }
+
+            const valueKey = serializeBindingValue(binding.value);
+            const themeKey = currentThemeKey();
+            const previous = latest.get(el);
+
+            let props: Record<string, unknown>;
+            if (
+                isUpdate &&
+                !hasElementDeps &&
+                previous &&
+                previous.props &&
+                previous.valueKey === valueKey &&
+                previous.themeKey === themeKey &&
+                previous.context === context
+            ) {
+                props = previous.props;
+            } else {
+                // Check if this is a Nuxt UI component
+                const isNuxtUI = isNuxtUIComponent(componentName);
+
+                // Build resolve parameters
+                const params: ResolveParams = {
+                    component: componentName,
+                    context,
+                    identifier,
+                    state: 'default', // TODO: Detect state from element
+                    element: targetEl,
+                    isNuxtUI,
+                };
+
+                props = resolver.resolve(params).props;
+            }
+
+            latest.set(el, {
+                binding,
+                vnode,
+                valueKey,
+                themeKey,
+                context,
+                props,
+                identifier,
+            });
 
             applyOverrides(targetEl, vnode, props, identifier);
 
@@ -427,40 +544,28 @@ export default defineNuxtPlugin((nuxtApp) => {
         },
 
         mounted(el, binding, vnode) {
-            latest.set(el, { binding, vnode });
-            applyThemeDirective(el, binding, vnode);
-            stops.set(
-                el,
-                watch(
-                    [
-                        () => themePlugin.activeTheme.value,
-                        () => themePlugin.resolversVersion.value,
-                    ],
-                    () => {
-                        const current = latest.get(el);
-                        if (current) applyThemeDirective(el, current.binding, current.vnode);
-                    }
-                )
-            );
+            const valueKey = serializeBindingValue(binding.value);
+            const themeKey = currentThemeKey();
+            latest.set(el, { binding, vnode, valueKey, themeKey });
+            mountedElements.add(el);
+            applyThemeDirective(el, binding, vnode, false);
         },
 
-        // Update when binding value changes
+        // Reuse cached resolution when binding/theme are unchanged and resolver has
+        // no live element dependencies, while still preserving classes if Vue patched them.
         updated(el, binding, vnode) {
-            latest.set(el, { binding, vnode });
-            applyThemeDirective(el, binding, vnode);
+            applyThemeDirective(el, binding, vnode, true);
         },
 
         beforeUnmount(el) {
-            stops.get(el)?.();
-            stops.delete(el);
+            removeDeferred(el);
+            mountedElements.delete(el);
             latest.delete(el);
+            cachedContext.delete(el);
             lastAppliedResolution.delete(el);
             restoreDomTheme(el);
             // Clean up data attributes
             el.removeAttribute('data-v-theme');
-            el.removeAttribute('data-theme-color');
-            el.removeAttribute('data-theme-variant');
-            el.removeAttribute('data-theme-size');
         },
 
         // This hook tells Vue how to handle SSR

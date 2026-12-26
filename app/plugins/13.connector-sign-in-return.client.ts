@@ -1,11 +1,10 @@
-import { watch } from 'vue';
+import { watch, type Ref } from 'vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
-import { cloudCalendarOwner, confirmConnectorSignIn, finishPendingConnectorSignIn } from '~/utils/connectors/cloud-client';
 
 const statePattern = /^[A-Za-z0-9_-]{43}$/;
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-function waitForCloudOwner(signal: AbortSignal) {
+function waitForCloudOwner(cloudCalendarOwner: Ref<string | undefined>, signal: AbortSignal) {
     if (cloudCalendarOwner.value || signal.aborted) return Promise.resolve();
     return new Promise<void>(resolve => {
         const stop = watch(cloudCalendarOwner, value => { if (value) finish(); });
@@ -59,6 +58,9 @@ export default defineNuxtPlugin(nuxtApp => {
 
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]);
         void (async () => {
+            const { cloudCalendarOwner, confirmConnectorSignIn, finishPendingConnectorSignIn } =
+                await import('~/utils/connectors/cloud-client');
+            if (controller.signal.aborted) return;
             let id = query['connector-id'];
             let phase: unknown = outcome;
             if (phase === 'pending') {
@@ -66,7 +68,7 @@ export default defineNuxtPlugin(nuxtApp => {
                 if (typeof state !== 'string' || !statePattern.test(state)) { incomplete(); return; }
                 if (!cloudCalendarOwner.value && session.data.value?.session?.authenticated !== true)
                     await session.refresh({ dedupe: 'defer' });
-                await waitForCloudOwner(signal);
+                await waitForCloudOwner(cloudCalendarOwner, signal);
                 if (signal.aborted) { if (!controller.signal.aborted) incomplete(); return; }
                 const result = await finishPendingConnectorSignIn(state, signal);
                 phase = result.outcome;
@@ -74,7 +76,7 @@ export default defineNuxtPlugin(nuxtApp => {
             }
             if (phase !== 'connected') { reportFailure(phase); return; }
             if (typeof id !== 'string' || !uuidPattern.test(id)) { incomplete(); return; }
-            await waitForCloudOwner(signal);
+            await waitForCloudOwner(cloudCalendarOwner, signal);
             const connection = await confirmConnectorSignIn(id, signal, !readRecovery);
             if (controller.signal.aborted) return;
             if (connection?.toolsReady) toast.add({ title: connection.name + ' connected', color: 'success' });

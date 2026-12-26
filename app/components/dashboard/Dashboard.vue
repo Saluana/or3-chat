@@ -1,7 +1,7 @@
 <template>
     <AppModal
         id="dashboard-modal-shell"
-        v-bind="dashboardModalOverrides"
+        v-bind="dashboardModalProps"
         size="workspace"
         v-model:open="open"
         :modal="true"
@@ -45,7 +45,7 @@
                 </aside>
 
                 <section class="dashboard-main">
-                    <header id="dashboard-page-header" :class="{ 'is-scrolled': pageScrolled, 'dashboard-page-header--template': isTemplatePublisher, 'dashboard-page-header--compact': subpage?.scrollInside }">
+                    <header id="dashboard-page-header" :class="{ 'market-header': marketplacePage, 'is-scrolled': pageScrolled, 'dashboard-page-header--template': isTemplatePublisher, 'dashboard-page-header--compact': subpage?.scrollInside }">
                         <div class="dashboard-header-text">
                             <button
                                 v-if="backTarget"
@@ -87,6 +87,7 @@
                         />
                     </header>
 
+                    <MarketplaceNav v-if="marketplacePage" :current="marketplacePage" />
                     <UProgress
                         v-if="contentBusy"
                         id="dashboard-content-progress"
@@ -105,7 +106,7 @@
                         {{ presentError(state.error, { fallbackMessage: 'Could not open this page. Please try again.' }).message }}
                     </div>
 
-                    <div class="or3-view-stack flex min-h-0 flex-1 flex-col" :aria-busy="contentBusy">
+                    <div class="or3-view-stack flex min-h-0 flex-1 flex-col" :aria-busy="contentBusy" :inert="state.loadingPage">
                     <Transition name="or3-reveal" @before-leave="makeLeavingInert">
                     <div
                         v-if="state.view === 'dashboard'"
@@ -114,11 +115,23 @@
                         class="dashboard-main-scroll"
                     >
                         <div
-                            v-if="!shouldDeferDashboardGrid && dashboardItems.length"
+                            v-if="shouldDeferDashboardGrid || dashboardItems.length"
+                            :class="{ 'or3-loading-delay': shouldDeferDashboardGrid }"
                             id="dashboard-plugin-grid"
                             class="dashboard-plugin-grid"
                         >
+                            <template v-if="shouldDeferDashboardGrid">
+                                <div v-for="i in 6" :key="i" aria-hidden="true"
+                                    class="dashboard-plugin-icon-button flex items-center gap-4 px-5 py-4 rounded-[var(--md-border-radius)] border border-[var(--md-border-color)]">
+                                    <USkeleton class="size-6 shrink-0" />
+                                    <div class="flex-1 space-y-2 py-[5px]">
+                                        <USkeleton class="h-4 w-1/2" />
+                                        <USkeleton class="h-3 w-4/5" />
+                                    </div>
+                                </div>
+                            </template>
                             <plugin-icons
+                                v-else
                                 v-for="item in dashboardItems"
                                 :key="item.id"
                                 class="dashboard-plugin-icon-item"
@@ -130,6 +143,11 @@
                                 @click="handlePluginClick(item.id)"
                             />
                         </div>
+                    </div>
+
+                    <div v-else-if="redirectStore" :key="redirectStore" class="flex-1" role="status">
+                        <ShopDashboardLauncher v-if="catalog === 'customer'" :library="redirectStore === 'library'" />
+                        <span v-else class="sr-only">Checking access…</span>
                     </div>
 
                     <!-- Landing list when no page has been chosen -->
@@ -174,7 +192,7 @@
                                 :is="resolvedPageComponent"
                             />
                             <div
-                                v-else-if="!landingPages.length"
+                                v-else-if="!landingPages.length && !state.loadingPage"
                                 id="dashboard-empty-placeholder"
                                 class="text-xs px-[var(--dashboard-gutter)]"
                             >
@@ -191,6 +209,7 @@
     </AppModal>
 </template>
 <script setup lang="ts">
+import defaultLogo from '../../../public/logos/logo-svg.svg?url';
 const hoistedUiChevronLeftIcon = useIcon('ui.chevron.left');
 const hoistedUiCloseIcon = useIcon('ui.close');
 
@@ -199,6 +218,9 @@ import { presentError } from '~~/shared/errors';
 import { computed, nextTick, provide, ref, shallowRef, watch } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import PluginIcons from './PluginIcons.vue';
+import { catalogView, customerDestination, showCatalogItem } from '~/utils/shopDashboard';
+import ShopDashboardLauncher from '../shop/ShopDashboardLauncher.vue';
+import MarketplaceNav from '../marketplace/MarketplaceNav.vue';
 import DashboardListRow from './DashboardListRow.vue';
 import AppModal from '~/components/ui/AppModal.vue';
 import AppIcon from '~/components/ui/AppIcon.vue';
@@ -213,6 +235,7 @@ import { useRuntimeConfig } from '#imports';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
+import { useMarketplaceAccount } from '~/composables/marketplace/useMarketplace';
 import { projectProfileItems } from '~/core/workspace-profiles';
 
 const props = defineProps<{
@@ -227,7 +250,12 @@ const open = computed({
     set: (value: boolean) => emit('update:showModal', value),
 });
 
-provide('or3:dashboard:close', () => { open.value = false; });
+provide('or3:dashboard:close', () => {
+    // Pane launchers run on mount. Never restore one when reopening the modal.
+    const launched = redirectStore.value;
+    open.value = false;
+    if (launched) reset();
+});
 
 const pageScrolled = ref(false);
 const subpage = shallowRef<DashboardSubpage | null>(null);
@@ -246,7 +274,7 @@ const shouldDeferDashboardGrid = computed(
 );
 const appName = computed(() => runtimeConfig.public?.branding?.appName || 'OR3');
 const logoUrl = computed(
-    () => runtimeConfig.public?.branding?.logoUrl || '/logos/logo-svg.svg'
+    () => runtimeConfig.public?.branding?.logoUrl || defaultLogo
 );
 
 // Core (built-in) items; can be overridden by external plugin with same id
@@ -267,11 +295,57 @@ const {
 
 const contentBusy = computed(() => state.loadingPage || shouldDeferDashboardGrid.value);
 
-const dashboardItems = computed(() =>
-    projectProfileItems('dashboard', rawDashboardItems.value)
+const marketplaceAccount = useMarketplaceAccount();
+watch(
+    [
+        open,
+        () => sessionContext?.data.value?.shopEnabled,
+        () => sessionContext?.data.value?.session?.user?.id,
+        () => sessionContext?.data.value?.session?.workspace?.id,
+        () => sessionContext?.data.value?.session?.authorizationRevision,
+        () => sessionContext?.data.value?.session?.role,
+        () => sessionContext?.data.value?.session?.authenticated,
+        () => sessionContext?.data.value?.session?.deploymentAdmin,
+        () => sessionContext?.data.value?.appAccessAllowed,
+    ] as const,
+    ([isOpen, ...scope], [, ...previous]) => {
+        if (previous.length && scope.some((value, index) => value !== previous[index])) {
+            marketplaceAccount.invalidate();
+        }
+        const session = sessionContext?.data.value?.session;
+        if (isOpen && ssrAuthEnabled && session?.user?.id && session.authenticated !== false) {
+            void marketplaceAccount.load({ refresh: true });
+        }
+    },
+    { immediate: true, flush: 'sync' },
 );
 
+const catalog = computed(() => {
+    const session = sessionContext?.data.value;
+    if (ssrAuthEnabled && !session?.session?.user?.id) return 'checking';
+    return catalogView(ssrAuthEnabled, marketplaceAccount.checked.value, marketplaceAccount.canInstall.value);
+});
+const redirectStore = computed(() => {
+    if (catalog.value === 'standalone' || catalog.value === 'admin') return null;
+    const target = customerDestination(state.activePluginId, state.activePageId);
+    return target === 'shop' && !sessionContext?.data.value?.shopEnabled ? 'library' : target;
+});
+const dashboardItems = computed(() => {
+    const items = projectProfileItems('dashboard', rawDashboardItems.value.filter(
+        (item) => showCatalogItem(item.id, catalog.value),
+    ).map(item => item.id === 'marketplace' && catalog.value === 'admin'
+        ? { ...item, label: 'Marketplace (admin)', description: 'Manage site plugins and releases' }
+        : item));
+    // Standalone installations combine Library and Marketplace where available.
+    return items.some(item => item.id === 'marketplace')
+        ? items.filter(item => item.id !== 'library') : items;
+});
+
 const handlePluginClick = (pluginId: string) => {
+    if (pluginId === 'marketplace') {
+        void openPage(pluginId, 'discover');
+        return;
+    }
     void openPlugin(pluginId);
 };
 
@@ -296,7 +370,8 @@ const sidebarEntries = computed(() => {
             icon: item.icon,
             iconToken: item.iconToken,
             image: item.image,
-            active: state.view === 'page' && state.activePluginId === item.id,
+            active: state.view === 'page' && (state.activePluginId === item.id ||
+                (item.id === 'marketplace' && !!marketplacePage.value)),
             divided: settings !== undefined && index === 1,
             open: () => handlePluginClick(item.id),
         })),
@@ -307,19 +382,30 @@ const isTemplatePublisher = computed(() =>
     state.activePluginId === 'workspaces' && state.activePageId === 'template-setup' && !subpage.value,
 );
 
+const marketplacePage = computed(() => {
+    if (redirectStore.value) return null;
+    // Old Library links share the hub when Marketplace is available.
+    if (state.activePluginId === 'library' && dashboardItems.value.some(item => item.id === 'marketplace')) {
+        return 'library';
+    }
+    return state.activePluginId === 'marketplace' && state.activePageId !== 'configure'
+        ? state.activePageId : null;
+});
 const pageTitle = computed(() => {
     if (state.view === 'dashboard') return 'Dashboard';
+    if (redirectStore.value) return redirectStore.value === 'library' ? 'My plugins' : 'Shop';
     if (subpage.value) return subpage.value.title;
+    if (marketplacePage.value) return 'Marketplace';
     return activePageTitle.value || headerPluginLabel.value;
 });
 
 // The sidebar already leads home, so a link back to the Dashboard is mobile-only.
 const backTarget = computed(() => {
-    if (state.view === 'dashboard') return null;
+    if (state.view === 'dashboard' || redirectStore.value) return null;
     if (subpage.value) {
-        return { label: activePageTitle.value, action: subpage.value.back, home: false };
+        return { label: subpage.value.backLabel ?? activePageTitle.value, action: subpage.value.back, home: false };
     }
-    if (state.activePageId && landingPages.value.length > 1) {
+    if (!marketplacePage.value && state.activePageId && landingPages.value.length > 1) {
         return { label: headerPluginLabel.value, action: goBack, home: false };
     }
     return { label: 'Dashboard', action: reset, home: true };
@@ -367,6 +453,28 @@ const dashboardModalOverrides = useThemeOverrides({
     isNuxtUI: true,
 });
 
+const dashboardModalProps = computed(() => {
+    const base = (dashboardModalOverrides.value ?? {}) as Record<string, any>;
+    return {
+        ...base,
+        ...(subpage.value?.backOnEscape ? {
+            content: {
+                ...base.content,
+                onEscapeKeyDown(event: KeyboardEvent) {
+                    base.content?.onEscapeKeyDown?.(event);
+                    if (event.defaultPrevented) return;
+                    event.preventDefault();
+                    if (!event.isComposing && !event.repeat) subpage.value?.back();
+                },
+            },
+        } : {}),
+        ui: {
+            ...(base.ui ?? {}),
+            content: [base.ui?.content, 'app-modal--dashboard'].filter(Boolean).join(' '),
+        },
+    };
+});
+
 const landingPageButtonProps = computed(() => {
     const overrides = useThemeOverrides({
         component: 'button',
@@ -382,7 +490,7 @@ const landingPageButtonProps = computed(() => {
 @layer utilities {
     /* A settings-sized sheet; phones get the full screen from AppModal's workspace size. */
     @media (min-width: 640px) {
-        :global(.app-modal:has(#dashboard-shell)) {
+        :global(.app-modal--dashboard) {
             max-width: 1040px;
             height: min(760px, calc(100dvh - 2rem));
         }
@@ -390,7 +498,7 @@ const landingPageButtonProps = computed(() => {
 
     /* The dashboard draws its own title bar inside the main column. The hidden
        header still names the dialog through aria-labelledby. */
-    :global(.app-modal:has(#dashboard-shell) > [data-slot='header']) {
+    :global(.app-modal--dashboard > [data-slot='header']) {
         display: none !important;
     }
 }
@@ -496,6 +604,34 @@ const landingPageButtonProps = computed(() => {
 .dashboard-main:has(.model-picker) #dashboard-page-header.is-scrolled { box-shadow: inset 0 -1px var(--ui-border); }
 @media (prefers-reduced-motion: no-preference) {
     #dashboard-page-header { transition: box-shadow 140ms ease-out; }
+}
+
+/* Keep the artwork in the existing header so it costs no space in the list. */
+#dashboard-page-header.market-header {
+    background:
+        url('../../assets/marketplace-facets.svg') right 32px center / min(48%, 312px) auto no-repeat,
+        linear-gradient(178deg, light-dark(#c4e7f97a, #298ed529), transparent 96%),
+        radial-gradient(ellipse at 88% 16%, light-dark(#c4f8ee8a, #238c8821), transparent 66%);
+}
+@container (min-width: 560px) {
+    .market-header .dashboard-header-text { justify-content: center; }
+}
+.market-header .dashboard-shell-title {
+    font-weight: 700;
+    font-size: clamp(27px, 5cqi, 36px);
+    letter-spacing: -.045em;
+}
+.market-header .dashboard-close-button { border-radius: 50%; }
+@container (max-width: 480px) {
+    #dashboard-page-header.market-header {
+        background-position: right 12px bottom, center, center;
+        background-size: min(45%, 180px) auto, cover, cover;
+    }
+}
+@container (max-width: 346px) {
+    #dashboard-page-header.market-header {
+        background-size: 34% auto, cover, cover;
+    }
 }
 
 .dashboard-header-text {

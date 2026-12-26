@@ -22,7 +22,7 @@ modes with its matching deployed backend; see [Convex qualification and setup](/
 Earlier Convex 0.0.26 lacks these changes. Installing that older package
 or obtaining an auth token does not qualify it. Startup refuses an unqualified
 direct provider before subscribing or starting the outbox. Gateway providers
-also require server qualification. SQLite 0.0.33 binds the Basic image inspection/reset profile to the complete 037
+also require server qualification. SQLite 0.0.39 binds the Basic image inspection/reset profile to the complete 039
 ledger. D1 and managed replacement image activation retain their separate
 qualification gates.
 This source qualification does not publish or activate a release.
@@ -535,6 +535,10 @@ discard confirmation and any in-progress result.
   waiting for the queue to drain. It does not include files kept only in the
   cloud.
 
+If a Cloud backup restore stops after creating a destination, check the
+workspace list for the restored name or a copy marked **incomplete** before
+trying again. Keep the original backup until you verify the restored data.
+
 The view uses these exports from `~/core/sync/outbox-manager`, which also back
 `OutboxManager.getFailedOps()`, `retryFailed()` and `discardFailed()`:
 
@@ -611,9 +615,11 @@ The sync engine emits lifecycle hooks that plugins can listen to:
 | `sync.bootstrap:action:progress` | Bootstrap progress update (cursor, pulled count). |
 | `sync.bootstrap:action:complete` | Bootstrap has completed.                          |
 | `sync.bootstrap:action:error`    | Bootstrap failed.                                 |
+| `sync.bootstrap:action:end`      | Bootstrap finished, failed or was cancelled.      |
 | `sync.rescan:action:starting`    | Rescan (cursor reset) has started.                |
 | `sync.rescan:action:progress`    | Rescan progress update.                           |
 | `sync.rescan:action:completed`   | Rescan has completed.                             |
+| `sync.rescan:action:end`         | Rescan finished, failed or was cancelled.         |
 
 ### Subscription Hooks
 
@@ -625,11 +631,7 @@ The sync engine emits lifecycle hooks that plugins can listen to:
 
 ### Notification Suppression During Bootstrap
 
-**Important:** During bootstrap and rescan operations, sync error notifications are suppressed to avoid overwhelming the user:
-
-- **Sync error notifications** - Not created during bootstrap/rescan
-- **Burst suppression** - More than 5 sync errors within 10 seconds starts a 60-second cooldown
-- **Deduplication** - Repeated errors for the same record and message are deduplicated within a 15-second window
+OR3 pauses permanent sync error notifications only for the account and workspace being scanned. Each start has a matching `end`, including after errors and workspace switches. If scans overlap, notifications resume when the last one ends. Use `scope.workspaceId` and, when available, `scope.principalId` to track the affected session. The `complete` and `completed` hooks signal success only.
 
 Sync conflict events (`sync.conflict:action:detected`) are not user-facing at all. They only emit development logs, so loading a workspace for the first time can never produce a "notification storm".
 
@@ -639,7 +641,7 @@ hooks.addAction("sync.bootstrap:action:start", () => {
   showLoadingState("Syncing workspace data...");
 });
 
-hooks.addAction("sync.bootstrap:action:complete", () => {
+hooks.addAction("sync.bootstrap:action:end", () => {
   hideLoadingState();
 });
 ```
@@ -814,9 +816,21 @@ Outbox ownership uses atomic IndexedDB claims shared by every tab. Claims expire
 
 Malformed revisions are quarantined before coalescing. An invalid operation is isolated so healthy siblings still sync. Oversized message content remains committed locally with a durable failed intent and support export; it does not abort the local message save. Snapshot recovery preserves valid local content even when it exceeds the wire size limit. Notification edits and file restores advance above retained row and tombstone revisions despite clock skew.
 
-Providers accept optional `SyncRequestOptions.signal` on `pull`, `snapshot`, `push` and `updateCursor`. First-party transports bound their waits and fence cancelled completions. A cancelled or timed-out mutation may already have committed remotely; retries reuse its operation ID. Gateway disposal aborts outstanding control requests, including stalled response bodies. `/api/sync/snapshot`, `/api/sync/update-cursor`, `/api/sync/gc-change-log` and `/api/sync/gc-tombstones` reject bodies over 8 KiB with HTTP 413 before session lookup, for declared and streamed bodies.
+Providers accept optional `SyncRequestOptions.signal` on `pull`, `snapshot`, `push` and `updateCursor`. First-party transports bound their waits and fence cancelled completions. A cancelled or timed-out mutation may already have committed remotely; retries reuse its operation ID. Gateway disposal aborts outstanding control requests, including stalled response bodies. The snapshot route accepts a request body up to 128 KiB. The update-cursor, gc-change-log and gc-tombstones routes each accept up to 8 KiB. Declared or streamed bodies over the applicable limit receive HTTP 413 before session lookup.
 
 Run `bun run test:e2e:sync:cloud --development-providers` for disposable Basic Auth + SQLite + filesystem verification. The Chromium cases persist edits and upload intent offline, reopen the browser tab, lose an acknowledgement after a real server commit, crash the owning renderer, and verify automatic recovery by an already-open peer after the real claim expiry. Browser traces, screenshots and JSON receipts are written under `test-results/sync-hardening-cloud/`.
+
+## Recovery after a connection drops
+
+Temporary failures retry without adding permanent-failure notifications. For a batch of permanent failures with the same cause, the notification listener groups warnings by account and workspace over 30 seconds. Every individual failed change remains in Sync status for review. Tabs share a warning ID within each time window.
+
+The client retries interrupted standalone reads and leaves writes in their original transactions. A late error can close only the native IndexedDB connection that failed. Concurrent reads share a reporting cooldown. Live queries retain their last result and can subscribe again on foreground or reconnect. A failed migration keeps its explicit recovery path.
+
+An aborted page apply keeps the previous cursor. A live poll retries that page with backoff. Temporary snapshot write failures preserve the staged prefix and the page awaiting commit. A gateway refusal identified as a retryable network failure can reuse the page token. A genuine permission refusal still stops the request. A protocol pause holds queued operations and their original IDs, including a reply that arrives after the pause has committed.
+
+After a workspace switch, a retired handle cannot reopen. Evidence exports exclude device-only settings and private records from other accounts. Recovery checks the account, role, workspace, reviewed content and history again when creating the new change. A newer edit or delete leaves the saved copy available for another review.
+
+Transfers retain their initiating account. The gateway checks the expected account on storage control requests. A file placed in Trash before its first upload completes keeps its original. The client links verified metadata before it sends the delete. New private notifications also reach the server before their deletion. A rescan preserves full local workflow output when the installed revision matches the local one.
 
 ## Structured recovery failures
 
@@ -917,6 +931,15 @@ release the captured pause. A newer follower refusal also fences an in-flight
 connection before it can report connected. A later history J still requires the existing atomic
 snapshot/hold transition regardless of numeric catch-up. Old responses and
 connection handles stay fenced, including the in-place history rebind.
+
+The order of the two local commits decides what happens to a push already
+on the wire. An acknowledgement can settle first only for the current
+account, history and unexpired claim. If the protocol pause commits first,
+even a valid acknowledgement leaves the operation pending. Retry-all
+preserves the original failure details during the pause. After a checked
+reconnect, the sender reuses the frozen payload and operation ID so the
+server can return its original receipt without applying the change twice.
+A different history always follows the snapshot and recovery procedure.
 
 When the server is known to be older, the browser says:
 

@@ -111,6 +111,18 @@ describe('derived index maintenance', () => {
         return db;
     }
 
+    it('updates explorer state for dotted metadata diffs emitted by put', async () => {
+        const db = await freshDb();
+        const row = (trashed_at: number | null) => docPost('nested', {
+            meta: { 'or3.workspace-item': { version: 1, trashed_at } } as unknown as Post['meta'],
+        });
+        await db.posts.put(row(null));
+        await db.posts.put(row(123));
+        expect((await db.posts.get('nested'))?.explorer_item_key?.[0]).toBe('trash');
+        await db.posts.put(row(null));
+        expect((await db.posts.get('nested'))?.explorer_item_key?.[0]).toBe('active');
+    });
+
     it('backfills and maintains explorer keys without changing canonical post revisions', async () => {
         const name = `or3-explorer-index-${crypto.randomUUID()}`;
         const legacy = new Dexie(name);
@@ -129,7 +141,7 @@ describe('derived index maintenance', () => {
         legacy.close();
 
         const aborted = new Or3DB(name);
-        aborted.version(35).stores({}).upgrade(() => { throw new Error('Abort explorer index upgrade'); });
+        aborted.version(36).stores({}).upgrade(() => { throw new Error('Abort explorer index upgrade'); });
         await expect(aborted.open()).rejects.toThrow('Abort explorer index upgrade');
         aborted.close();
         await legacy.open();
@@ -234,7 +246,7 @@ describe('derived index maintenance', () => {
         const db = new Or3DB(name);
         databases.push(db);
         await db.open();
-        expect(db.verno).toBe(34);
+        expect(db.verno).toBe(35);
         expect(await db.snapshot_staging.count()).toBe(0);
 
         const storedActive = await db.posts.get('doc-active');
@@ -684,7 +696,7 @@ describe('derived index maintenance', () => {
         const db = new Or3DB(name);
         databases.push(db);
         await db.open();
-        expect(db.verno).toBe(34);
+        expect(db.verno).toBe(35);
         if (sourceVersion >= 18) expect(await db.snapshot_staging.get('__active__')).toEqual(sentinel);
 
         // IDs, revisions, attempts, statuses, and payloads are preserved.

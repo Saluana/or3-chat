@@ -144,7 +144,7 @@ export function invalidateExtensionsCache(): void {
 
 function isPathInside(root: string, candidate: string): boolean {
     const normalizedRoot = root.endsWith(sep) ? root : `${root}${sep}`;
-    return candidate === root || candidate.startsWith(normalizedRoot);
+    return candidate !== root && candidate.startsWith(normalizedRoot);
 }
 
 async function resolveExtensionTargetDirectory(
@@ -204,11 +204,16 @@ async function resolveExtensionTargetDirectory(
  */
 export async function uninstallExtension(
     kind: ExtensionKind,
-    id: string
+    id: string,
+    { protectedThemeId }: { protectedThemeId?: string } = {}
 ): Promise<void> {
     const parsedId = ExtensionIdSchema.safeParse(id);
     if (!parsedId.success) {
         throw new Error('Invalid extension id');
+    }
+
+    if (kind === 'theme' && protectedThemeId?.trim().toLowerCase() === parsedId.data.toLowerCase()) {
+        throw new Error('Choose a different site default in UI & Branding before removing this theme.');
     }
 
     await ensureExtensionsDirs();

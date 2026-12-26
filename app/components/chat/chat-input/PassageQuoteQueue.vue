@@ -65,7 +65,9 @@ function edit(id: string, comment: string) {
         :tabindex="moreAbove || moreBelow ? 0 : undefined" @scroll.passive="measureEdges" @click.stop>
         <div ref="content" class="grid grid-cols-1 gap-1">
             <div v-for="(q, i) in quotes" :key="q.id" class="quote-card" :class="{ 'quote-card--added': addedId === q.id }">
-                <div class="quote-row">
+                <!-- Blurring the composer brings back mobile navigation and moves
+                     the button between pointerdown and click. Keep focus until activation. -->
+                <div class="quote-row" data-quote-control @mousedown.prevent>
                     <button type="button" class="quote-summary" :aria-expanded="open === q.id" @click="open = open === q.id ? '' : q.id">
                         <span :class="open === q.id ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate'">{{ q.text }}</span>
                     </button>

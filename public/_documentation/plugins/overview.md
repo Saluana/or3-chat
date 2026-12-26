@@ -15,7 +15,7 @@ file. The host reviews the package's permissions before it runs.
 | Path | Use it for | How it runs |
 | --- | --- | --- |
 | Portable plugin | Package-owned interactive panes, forms, lists, saved data, document utilities, approved model calls, and client chat tools | JavaScript in an isolated worker; OR3 renders its UI and mediates capabilities |
-| Trusted-host plugin | Custom Vue components, pane registrations, chat renderers, editor extensions, hooks, and declared server routes | Reviewed code in the host page or server; it has no sandbox boundary |
+| Trusted-host plugin | Custom Vue components, pane registrations, start screen widgets, chat renderers, editor extensions, hooks, and declared server routes | Reviewed code in the host page or server; it has no sandbox boundary |
 | Admin plugin | Pages and overview widgets in the global administrator dashboard | A separate extension API with build-time discovery; see [Admin plugins](/documentation/plugins/admin-plugins) |
 
 Start with a portable plugin unless your feature needs trusted-host integrations.
@@ -32,9 +32,8 @@ cannot. Examples intended for source development are not drop-in package entries
 - Installing and running marketplace packages requires an SSR deployment,
   authentication, and operator-enabled package loading. Static builds retain
   their normal local-first behavior; they cannot run the mediated package runtime.
-- Portable execution is currently qualified for Chromium browsers, including
-  Chrome and Edge. Firefox and Safari may browse available documentation and
-  listings, but portable execution is refused.
+- Portable plugins run in Safari, the iPhone Home Screen app, Chrome and Edge.
+  Firefox can browse listings but cannot run portable plugins yet.
 - The host supports `isolated-client` and `trusted-host` packages. The manifest
   type also names `isolated-server`; it is not an installable production mode on
   the current host.
@@ -50,8 +49,10 @@ cannot. Examples intended for source development are not drop-in package entries
    reload, and verify disable/re-enable behavior.
 2. [Add features](/documentation/plugins/add-features): workspace UI, storage, chat tools, document
    context, model calls, and trusted-host commands.
-3. [Publish your plugin](/documentation/plugins/publish): freeze the exact tested files and submit
-   them for review.
+3. [Submit your first plugin or app](/documentation/plugins/first-submission)
+   walks you through creating a private draft and sending it for review.
+4. [Publish your plugin](/documentation/plugins/publish) covers testing the
+   exact release files, using an agent, and preparing updates from GitHub.
 
 Use [Manifest](/documentation/plugins/manifest), [SDK](/documentation/plugins/plugin-sdk), and [CLI](/documentation/plugins/plugin-sdk-cli) when
 looking up an exact contract. [Connections](/documentation/plugins/connections) explains credential

@@ -42,7 +42,7 @@ export default {
     'chat.variant.nitro': 'm3-symbols:bolt-outline',
     'chat.variant.floor': 'm3-symbols:savings-outline',
     'chat.scrollToBottom': 'm3-symbols:arrow-downward',
-    'chat.message.continue': 'm3-symbols:forward-media-outline',
+    'chat.message.continue': 'm3-symbols:play-arrow-outline',
 
     // Chat Messages
     'chat.message.copy': 'm3-symbols:content-copy-outline',
@@ -349,6 +349,7 @@ export default {
     'glyph.cursor': 'm3-symbols:arrow-selector-tool-outline',
     'glyph.palette': 'm3-symbols:palette-outline',
     'glyph.pause': 'm3-symbols:pause',
+    'glyph.power': 'm3-symbols:power-settings-new',
     'glyph.pin-off': 'm3-symbols:keep-off-outline',
     'glyph.pipette': 'm3-symbols:colorize-outline',
     'glyph.puzzle': 'm3-symbols:extension-outline',

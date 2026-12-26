@@ -147,6 +147,12 @@ normalized plugin prefix, contain letters/digits/underscores, and are at most
 64 characters. Disable, update, and workspace teardown remove the registrations.
 This recipe counts supplied text; it does not grant access to arbitrary documents.
 
+For trusted host `chat.tool.client` contributions, the host reserves `definition.operation` for supported integrations such as [managed media tools](/documentation/plugins/or-media#integration). Omit this field for ordinary chat tools.
+
+### Offer a tool to Home
+
+An eligible `runtime.tools` entry can include a top-level `widget` policy. For example, the counter above can declare `widget: { mode: 'read', outputSchema: { words: 'number' } }`. Portable tools still need an enabled host registration and the current workspace grant. Selecting a tool for one chat alone does not enable a disabled registration on Home. File transfers, recording metadata and tools requiring explicit chat opt-in are excluded. Portable reads and actions require individual confirmation on published Home by an owner or editor. A portable read never runs on a timer. See [Home tool registration](/documentation/utils/tool-runtime#home-tool-registration).
+
 ## Work with a document
 
 Add `documents.read` to `dataScopes` and `requestedGrants` for selected context.
@@ -281,7 +287,9 @@ card contributions only; do not copy trusted-host contribution examples into it.
 
 For a Vue sidebar, request `ui.sidebar.register`, call
 `context.ui.registerSidebar({ id, label, component })`, and dispose the returned
-handle on cleanup. Chat renderers use `chat.message.renderer`; editor extensions
+handle on cleanup. For a start screen widget with your own Vue component, request
+`ui.pane.register` and call `context.ui.registerChatHomeWidget()`; see
+[Chat home widgets](/documentation/plugins/chat-home-widgets#trusted-vue-widgets). Chat renderers use `chat.message.renderer`; editor extensions
 use `chat.editor.extension`. Packages import `vue` and `@or3/plugin-sdk` as host
 singletons, never app aliases or Nuxt auto-imports. Rebuild before packing and
 verify that disabling removes every registration while retaining saved data.

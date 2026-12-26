@@ -46,5 +46,27 @@ export function useProjectSidebar() {
         return true;
     }
 
-    return { projectId, returnTo, settingsRequest, openProjectSidebar, openProjectsSidebar };
+    // The project list and project detail share one sidebar page. Remember
+    // only the navigation target in this browser tab, scoped to its database.
+    const initialized = useState<boolean>('or3-sidebar-project-restored', () => false);
+    function syncProjectLocation(database: string) {
+        if (!import.meta.client || !database) return;
+        const key = 'or3:sidebar-project:' + database;
+        const restore = !initialized.value && !navigationGeneration.value && !projectId.value;
+        initialized.value = true;
+        try {
+            if (restore && performance.getEntriesByType('navigation').some(entry =>
+                (entry as PerformanceNavigationTiming).type === 'reload')) {
+                const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as { id?: unknown; from?: unknown } | null;
+                if (typeof saved?.id === 'string' && saved.id) {
+                    returnTo.value = saved.from === 'projects' ? 'projects' : 'home';
+                    projectId.value = saved.id;
+                }
+            }
+            if (projectId.value) sessionStorage.setItem(key, JSON.stringify({ id: projectId.value, from: returnTo.value }));
+            else sessionStorage.removeItem(key);
+        } catch { /* Sidebar navigation also works without session storage. */ }
+    }
+
+    return { projectId, returnTo, settingsRequest, openProjectSidebar, openProjectsSidebar, syncProjectLocation };
 }

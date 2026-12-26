@@ -38,7 +38,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: docker/login-action@v3
@@ -129,12 +129,18 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: npm install --global npm@11.6.2
       - run: bun install --frozen-lockfile
       - name: Run candidate source checks without rebuilding the production app
@@ -158,19 +164,44 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
+      - name: Install optional billing dependency for Shop testing
+        run: bun install --cwd packages/hosted-billing --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium
+        id: chromium_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
       - name: Install Chromium for chat tool reliability gate
-        run: bunx playwright install --with-deps chromium
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: bunx playwright install --only-shell chromium
+      - name: Install missing Chromium system libraries
+        run: |
+          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            bunx playwright install-deps chromium
+          fi
       - name: Block candidates with chat tool lifecycle failures
         run: bun run test:chat-tools && bun run test:e2e:chat-tools && bun run test:e2e:chat-tools:cloud
+      - name: Verify Shop installation, listing and recovery
+        run: bun run test:e2e:shop:install
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -178,6 +209,7 @@ jobs:
           path: |
             test-results/chat-tools
             test-results/chat-tools-cloud
+            output/shop-admin/test-results
           if-no-files-found: error
 
   build-app:
@@ -246,6 +278,10 @@ jobs:
       digest: ${{ steps.build-operator.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
+      # Only the small Debian operator update runs target dpkg during the build.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -286,12 +322,18 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: npm install --global npm@11.6.2
       - run: bun install --frozen-lockfile
       - name: Bind package metadata to qualified image digests
@@ -344,7 +386,7 @@ jobs:
           ref: ${{ needs.identity.outputs.source_sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: docker/setup-buildx-action@v3
@@ -382,7 +424,7 @@ jobs:
           ref: ${{ needs.identity.outputs.source_sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
       - name: Install Syft
         id: syft
         uses: anchore/sbom-action/download-syft@d8a2c0130026bf585de5c176ab8f7ce62d75bf04
@@ -401,15 +443,38 @@ jobs:
         run: |
           set -euo pipefail
           started=$SECONDS
-          mkdir -p release-artifact
-          (cd release-artifact && node "$GITHUB_WORKSPACE/scripts/release/scan-image.mjs" "$OR3_IMAGE" \
-            --platform linux/amd64 --syft "${{ steps.syft.outputs.cmd }}" --out release-evidence-amd64.json \
-            --profile basic-sqlite-fs --source-sha "$SOURCE_SHA" --run-id "$RUN_ID" \
-            --candidate-digest "$IMAGE_DIGEST" --qualification-out scanAmd64.json)
-          (cd release-artifact && node "$GITHUB_WORKSPACE/scripts/release/scan-image.mjs" "$OR3_IMAGE" \
-            --platform linux/arm64 --syft "${{ steps.syft.outputs.cmd }}" --out release-evidence-arm64.json \
-            --profile basic-sqlite-fs --source-sha "$SOURCE_SHA" --run-id "$RUN_ID" \
-            --candidate-digest "$IMAGE_DIGEST" --qualification-out scanArm64.json)
+          mkdir -p release-artifact/amd64 release-artifact/arm64
+          log_dir="$(mktemp -d)"
+          (
+            cd release-artifact/amd64 && node "$GITHUB_WORKSPACE/scripts/release/scan-image.mjs" "$OR3_IMAGE" \
+              --platform linux/amd64 --syft "${{ steps.syft.outputs.cmd }}" --out release-evidence-amd64.json \
+              --profile basic-sqlite-fs --source-sha "$SOURCE_SHA" --run-id "$RUN_ID" \
+              --candidate-digest "$IMAGE_DIGEST" --qualification-out scanAmd64.json
+          ) > "$log_dir/amd64.log" 2>&1 &
+          pid_amd64=$!
+          (
+            cd release-artifact/arm64 && node "$GITHUB_WORKSPACE/scripts/release/scan-image.mjs" "$OR3_IMAGE" \
+              --platform linux/arm64 --syft "${{ steps.syft.outputs.cmd }}" --out release-evidence-arm64.json \
+              --profile basic-sqlite-fs --source-sha "$SOURCE_SHA" --run-id "$RUN_ID" \
+              --candidate-digest "$IMAGE_DIGEST" --qualification-out scanArm64.json
+          ) > "$log_dir/arm64.log" 2>&1 &
+          pid_arm64=$!
+          status_amd64=0
+          status_arm64=0
+          wait "$pid_amd64" || status_amd64=$?
+          wait "$pid_arm64" || status_arm64=$?
+          echo "::group::linux/amd64 scan (exit $status_amd64)"
+          cat "$log_dir/amd64.log"
+          echo "::endgroup::"
+          echo "::group::linux/arm64 scan (exit $status_arm64)"
+          cat "$log_dir/arm64.log"
+          echo "::endgroup::"
+          if [ "$status_amd64" -ne 0 ] || [ "$status_arm64" -ne 0 ]; then
+            exit 1
+          fi
+          mv release-artifact/amd64/scanAmd64.json release-artifact/amd64/release-evidence-amd64.json \
+             release-artifact/arm64/scanArm64.json release-artifact/arm64/release-evidence-arm64.json \
+             release-artifact/
           test -s release-artifact/scanAmd64.json
           test -s release-artifact/scanArm64.json
           echo "Two-architecture security scan completed in $((SECONDS - started))s." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -424,7 +489,7 @@ jobs:
   arm-runtime:
     name: Verify arm64 runtime and native SQLite
     needs: [identity, build-app]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -432,11 +497,8 @@ jobs:
           ref: ${{ needs.identity.outputs.source_sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
-      - uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
       - name: Exercise exact arm64 image digest
         env:
           OR3_IMAGE: ${{ needs.identity.outputs.image }}@${{ needs.build-app.outputs.digest }}
@@ -475,7 +537,7 @@ jobs:
           ref: ${{ needs.identity.outputs.source_sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: actions/download-artifact@v8
@@ -484,12 +546,54 @@ jobs:
           path: release-artifact
       - name: Set disposable deployment path
         run: echo "MANAGED=$RUNNER_TEMP/or3-cloud-candidate" >> "$GITHUB_ENV"
-      - name: Install browser dependencies before starting the deployment
+      - name: Restore lifecycle browser cache
+        id: lifecycle_browser_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-lifecycle-1.63.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Install browser dependencies, candidate CLI, and pre-pull images in parallel
         run: |
+          set -euo pipefail
+          # Overlap container pulls with browser and candidate CLI setup.
+          (
+            docker pull --platform linux/amd64 "$CANDIDATE_IMAGE"
+            docker pull --platform linux/amd64 "$CANDIDATE_OPERATOR_IMAGE"
+          ) > "$RUNNER_TEMP/docker-pull.log" 2>&1 &
+          pull_pid=$!
+
+          # Install the exact candidate tarball once instead of unpacking via npm exec 17 times.
+          (
+            mkdir -p "$RUNNER_TEMP/or3-candidate-cli"
+            npm install --prefix "$RUNNER_TEMP/or3-candidate-cli" --no-save --ignore-scripts --no-audit --no-fund "$CANDIDATE_TARBALL"
+          ) > "$RUNNER_TEMP/cli-install.log" 2>&1 &
+          cli_pid=$!
+
           npm install --prefix "$RUNNER_TEMP/or3-browser" --no-save --ignore-scripts playwright@1.63.0
           # Keep relative imports intact in the isolated browser runner.
           cp scripts/release/*.mjs "$RUNNER_TEMP/or3-browser/"
-          "$RUNNER_TEMP/or3-browser/node_modules/.bin/playwright" install --with-deps chromium webkit
+          if [ "${{ steps.lifecycle_browser_cache.outputs.cache-hit }}" != "true" ]; then
+            "$RUNNER_TEMP/or3-browser/node_modules/.bin/playwright" install --with-deps chromium webkit
+          else
+            "$RUNNER_TEMP/or3-browser/node_modules/.bin/playwright" install-deps webkit
+          fi
+
+          pull_status=0
+          cli_status=0
+          wait "$pull_pid" || pull_status=$?
+          wait "$cli_pid" || cli_status=$?
+          cat "$RUNNER_TEMP/docker-pull.log"
+          cat "$RUNNER_TEMP/cli-install.log"
+          if [ "$pull_status" -ne 0 ] || [ "$cli_status" -ne 0 ]; then
+            exit 1
+          fi
+          echo "$RUNNER_TEMP/or3-candidate-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Save lifecycle browser cache
+        if: steps.lifecycle_browser_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.lifecycle_browser_cache.outputs.cache-primary-key }}
       - name: Initialize previous release and write persistence fixture
         run: |
           set -euo pipefail
@@ -510,11 +614,10 @@ jobs:
             --qualification-out "$RUNNER_TEMP/or3-lifecycle-qualification.json"
           SH
           bash "$RUNNER_TEMP/or3-lifecycle-evidence" begin
-          docker pull --platform linux/amd64 "$CANDIDATE_IMAGE"
           timeout --signal=TERM 5m npx --yes "@or3/cloud@$previous_version" init "$MANAGED" --local --port 3017 --admin-email smoke@example.com
           bash "$RUNNER_TEMP/or3-lifecycle-evidence" baseline
           (cd "$MANAGED" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" write)
-          (cd "$MANAGED" && timeout --signal=TERM 4m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 verify)
+          (cd "$MANAGED" && timeout --signal=TERM 4m or3 verify)
           (cd "$MANAGED" && timeout --signal=TERM 4m npx --yes "@or3/cloud@$previous_version" backup)
           (cd "$MANAGED" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" operator-handoff "$CANDIDATE_TARBALL")
           node --input-type=module -e '
@@ -556,7 +659,7 @@ jobs:
           set -euo pipefail
           started=$SECONDS
           (cd "$MANAGED" && OR3_CLOUD_TEST_IMAGE="$CANDIDATE_IMAGE" OR3_CLOUD_TEST_OPERATOR_IMAGE="$CANDIDATE_OPERATOR_IMAGE" OR3_EXPECTED_OPERATOR_IMAGE_DIGEST="$OPERATOR_DIGEST" \
-            timeout --signal=TERM 8m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 update --to "$VERSION")
+            timeout --signal=TERM 8m or3 update --to "$VERSION")
           bash "$RUNNER_TEMP/or3-lifecycle-evidence" candidate-history
           echo "Candidate update completed in $((SECONDS - started))s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify proxy hydration and the disposable Basic browser journey
@@ -604,13 +707,13 @@ jobs:
         run: |
           set -euo pipefail
           started=$SECONDS
-          (cd "$MANAGED" && timeout --signal=TERM 4m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 doctor)
-          (cd "$MANAGED" && npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 backup list)
-          (cd "$MANAGED" && npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 backup list --json | node -e '
+          (cd "$MANAGED" && timeout --signal=TERM 4m or3 doctor)
+          (cd "$MANAGED" && or3 backup list)
+          (cd "$MANAGED" && or3 backup list --json | node -e '
             let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const parsed=JSON.parse(s);if(!Array.isArray(parsed.backups)||!Array.isArray(parsed.findings))process.exit(1)});')
           # Explicit prune bypasses the suspect-entry deferral but never removes
           # a protected recovery source or a preserved historical entry.
-          (cd "$MANAGED" && npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 backup prune --keep 1 --force --yes)
+          (cd "$MANAGED" && or3 backup prune --keep 1 --force --yes)
           node --input-type=module -e '
             import { existsSync, readFileSync } from "node:fs";
             import { join } from "node:path";
@@ -629,7 +732,7 @@ jobs:
             const http=require("node:http");
             const request=(method,path,body)=>new Promise((resolve,reject)=>{const r=http.request({socketPath:"/run/or3-operator/operator.sock",method,path,headers:body?{"content-type":"application/json"}:{}},x=>{let s="";x.on("data",c=>s+=c);x.on("end",()=>resolve({status:x.statusCode,body:s}))});r.on("error",reject);if(body)r.end(JSON.stringify(body));else r.end()});
             (async()=>{const status=await request("GET","/status");if(status.status!==200||!JSON.parse(status.body).enabled)process.exit(1);const lifecycle=await request("GET","/lifecycle/v1/status");if(lifecycle.status!==200||JSON.parse(lifecycle.body).capability?.mode!=="managed")throw new Error("Installed schema-2 lifecycle controller is unavailable");const bad=await request("POST","/start",{});if(bad.status!==400)process.exit(1)})().catch(()=>process.exit(1));')
-          (cd "$MANAGED" && timeout --signal=TERM 4m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 verify)
+          (cd "$MANAGED" && timeout --signal=TERM 4m or3 verify)
           (cd "$MANAGED" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" verify)
           manifest="$(find "$MANAGED/.or3-cloud/backups" -name manifest.json -print | sort | tail -1)"
           test -n "$manifest"
@@ -658,28 +761,28 @@ jobs:
               targetImageDigest: state.imageDigest, targetDeploymentId: state.deploymentId,
             };
             writeFileSync(path, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });'
-          (cd "$MANAGED" && npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 recover --dry-run --json | node -e '
+          (cd "$MANAGED" && or3 recover --dry-run --json | node -e '
             let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const parsed=JSON.parse(s);if(parsed.decision?.action!=="require-explicit-restore")process.exit(1)});')
-          if (cd "$MANAGED" && timeout --signal=TERM 2m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 recover >/dev/null 2>&1); then
+          if (cd "$MANAGED" && timeout --signal=TERM 2m or3 recover >/dev/null 2>&1); then
             echo "plain recover silently restored a data-mutated journal" >&2; exit 1; fi
-          if (cd "$MANAGED" && timeout --signal=TERM 2m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 recover --finish >/dev/null 2>&1); then
+          if (cd "$MANAGED" && timeout --signal=TERM 2m or3 recover --finish >/dev/null 2>&1); then
             echo "recover --finish adopted a partial journal without completion proof" >&2; exit 1; fi
-          (cd "$MANAGED" && timeout --signal=TERM 6m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 recover --restore --yes)
+          (cd "$MANAGED" && timeout --signal=TERM 6m or3 recover --restore --yes)
           node --input-type=module -e '
             import { readFileSync } from "node:fs";
             const state = JSON.parse(readFileSync(process.env.MANAGED + "/.or3-cloud/state.json", "utf8"));
             if (state.incompleteOperation || state.appVersion !== process.env.PREVIOUS_VERSION) throw new Error("Recovery did not restore the previous release and clear the journal");'
-          (cd "$MANAGED" && timeout --signal=TERM 4m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 doctor)
+          (cd "$MANAGED" && timeout --signal=TERM 4m or3 doctor)
           (cd "$MANAGED" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" verify)
           bash "$RUNNER_TEMP/or3-lifecycle-evidence" assert-baseline
           (cd "$MANAGED" && OR3_CLOUD_TEST_IMAGE="$CANDIDATE_IMAGE" OR3_CLOUD_TEST_OPERATOR_IMAGE="$CANDIDATE_OPERATOR_IMAGE" OR3_EXPECTED_OPERATOR_IMAGE_DIGEST="$OPERATOR_DIGEST" \
-            timeout --signal=TERM 8m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 update --to "$VERSION")
+            timeout --signal=TERM 8m or3 update --to "$VERSION")
       - name: Roll back and verify previous release
         run: |
           set -euo pipefail
           started=$SECONDS
-          (cd "$MANAGED" && timeout --signal=TERM 6m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 rollback --yes)
-          (cd "$MANAGED" && timeout --signal=TERM 4m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 verify)
+          (cd "$MANAGED" && timeout --signal=TERM 6m or3 rollback --yes)
+          (cd "$MANAGED" && timeout --signal=TERM 4m or3 verify)
           (cd "$MANAGED" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" verify)
           bash "$RUNNER_TEMP/or3-lifecycle-evidence" assert-baseline
           echo "Rollback and previous-release verification completed in $((SECONDS - started))s." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -688,10 +791,10 @@ jobs:
           set -euo pipefail
           started=$SECONDS
           (cd "$MANAGED" && OR3_CLOUD_TEST_IMAGE="$CANDIDATE_IMAGE" OR3_CLOUD_TEST_OPERATOR_IMAGE="$CANDIDATE_OPERATOR_IMAGE" OR3_EXPECTED_OPERATOR_IMAGE_DIGEST="$OPERATOR_DIGEST" \
-            timeout --signal=TERM 8m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 update --to "$VERSION")
-          (cd "$MANAGED" && timeout --signal=TERM 4m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 verify)
-          (cd "$MANAGED" && timeout --signal=TERM 3m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 restart)
-          (cd "$MANAGED" && timeout --signal=TERM 4m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 verify)
+            timeout --signal=TERM 8m or3 update --to "$VERSION")
+          (cd "$MANAGED" && timeout --signal=TERM 4m or3 verify)
+          (cd "$MANAGED" && timeout --signal=TERM 3m or3 restart)
+          (cd "$MANAGED" && timeout --signal=TERM 4m or3 verify)
           (cd "$MANAGED" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" verify)
           bash "$RUNNER_TEMP/or3-lifecycle-evidence" reupgrade-history
           echo "Second update, restart, and persistence verification completed in $((SECONDS - started))s." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -742,11 +845,11 @@ jobs:
             };
             writeFileSync(statePath, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
             writeFileSync(join(process.env.RUNNER_TEMP, "or3-rollback-id"), backupId);'
-          (cd "$MANAGED" && npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 recover --dry-run --json | node -e '
+          (cd "$MANAGED" && or3 recover --dry-run --json | node -e '
             let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const parsed=JSON.parse(s);if(parsed.decision?.action!=="finish")process.exit(1)});')
           # A write after replacement must survive the finish commit.
           (cd "$MANAGED" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" write)
-          (cd "$MANAGED" && timeout --signal=TERM 6m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 recover --finish)
+          (cd "$MANAGED" && timeout --signal=TERM 6m or3 recover --finish)
           node --input-type=module -e '
             import { readFileSync } from "node:fs";
             const state = JSON.parse(readFileSync(process.env.MANAGED + "/.or3-cloud/state.json", "utf8"));
@@ -755,7 +858,7 @@ jobs:
             if (state.appVersion !== process.env.VERSION) throw new Error("finish did not adopt the target release");
             if (state.rollback?.backupId !== expectedRollback) throw new Error("finish did not preserve the rollback point");'
           # Repeating recovery must not replay replacement or delete the rollback point.
-          (cd "$MANAGED" && timeout --signal=TERM 2m npm exec --yes --package="$CANDIDATE_TARBALL" -- or3 recover --finish)
+          (cd "$MANAGED" && timeout --signal=TERM 2m or3 recover --finish)
           (cd "$MANAGED" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" verify)
           bash "$RUNNER_TEMP/or3-lifecycle-evidence" finish
       - name: Retain the successful Basic lifecycle qualification
@@ -804,7 +907,7 @@ jobs:
           ref: ${{ needs.identity.outputs.source_sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
       - uses: actions/download-artifact@v8
         with:
           name: or3-cloud-package-${{ needs.identity.outputs.version }}-${{ needs.identity.outputs.source_sha }}

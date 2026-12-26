@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { Blob as NativeBlob } from 'node:buffer';
+import { Blob as NativeBlob, File as NativeFile } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     evictWorkspaceDb,
@@ -13,7 +13,7 @@ import {
     removeFileFromMessage,
     filesForMessage,
 } from '../message-files';
-import { createOrRefFile } from '../files';
+import { createOrRefFile, softDeleteFile, restoreMany } from '../files';
 import { parseFileHashes } from '../files-util';
 import { HookBridge } from '~/core/sync/hook-bridge';
 import { saveConnectorImages } from '~/utils/connectors/chat-files';
@@ -122,6 +122,105 @@ afterEach(async () => {
 });
 
 describe('message file ref_count integrity', () => {
+    it.each([false, true])('restores direct-upload coordinates in one write (concurrent %s)', async concurrent => {
+        const db = getDb();
+        vi.stubGlobal('File', NativeFile);
+        const policy = await import('~/core/storage/file-policy');
+        const queue = await import('~/core/storage/transfer-queue');
+        const { DEFAULT_FILE_POLICY } = await import('~~/shared/storage/file-policy');
+        const deleted = { ...fileMeta(), deleted: true, deleted_at: 1, storage_id: 'stale', clock: 41 };
+        if (!concurrent) await db.file_meta.put(deleted);
+        const coordinates = { storage_id: 'uploaded', storage_provider_id: 'current' };
+        const uploadDirect = async (meta: FileMeta) => {
+            if (concurrent) await db.file_meta.put(deleted);
+            return { ...meta, ...coordinates };
+        };
+        const spies = [
+            vi.spyOn(policy, 'isCloudFileStorageEnabled').mockReturnValue(true),
+            vi.spyOn(policy, 'loadFilePolicy').mockResolvedValue({ ...DEFAULT_FILE_POLICY, maxCachedFileBytes: 0 }),
+            vi.spyOn(queue, 'getStorageTransferQueue').mockReturnValue({ getWorkspaceId: () => workspaceId, uploadDirect } as unknown as ReturnType<typeof queue.getStorageTransferQueue>),
+        ];
+        try {
+            const changes = vi.fn();
+            db.file_meta.hook('updating', changes);
+            const result = await createOrRefFile(new File(['same'], 'same.txt', { type: 'text/plain' }), 'same.txt');
+            expect(changes).toHaveBeenCalledOnce();
+            expect(result).toMatchObject({ ...coordinates, deleted: false, ref_count: 1 });
+            expect(result.deleted_at).toBeUndefined();
+            expect(result.clock).toBeGreaterThan(41);
+            expect(await db.file_meta.get(TEST_HASH)).toEqual(result);
+            expect(await db.file_blobs.get(TEST_HASH)).toBeUndefined();
+        } finally { for (const spy of spies) spy.mockRestore(); }
+    });
+
+    it.each(['content', 'conflict', 'intake'])('protects %s in a recovery journal from file deletion', async kind => {
+        const db = getDb();
+        const { documentDraftKey, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+        const { hardDeleteMany } = await import('../files');
+        const scope = documentRecoveryScope(db.name);
+        const key = kind === 'conflict' ? `or3:document:v1:${scope}:legacy` : documentDraftKey(scope, 'doc', 'writer');
+        const content = { type: 'doc', content: [{ type: 'or3Image', attrs: { hash: TEST_HASH } }] };
+        await db.file_meta.put(fileMeta());
+        localStorage.setItem(key, JSON.stringify(kind === 'content' ? { content } : kind === 'conflict'
+            ? { conflicts: [['pane', { content }]] } : { provisionalRefs: { [TEST_HASH]: 1 } }));
+        try {
+            await expect(softDeleteFile(TEST_HASH)).rejects.toThrow(/document draft/);
+            await expect(hardDeleteMany([TEST_HASH])).rejects.toThrow(/document draft/);
+            expect((await db.file_meta.get(TEST_HASH))?.deleted).toBe(false);
+        } finally { localStorage.removeItem(key); }
+    });
+
+    it.each(['intake', 'concurrent', 'attach', 'import', 'restore'])('revives deleted metadata past its tombstone on %s', async path => {
+        const db = getDb();
+        const deleted = { ...fileMeta(), deleted: true, deleted_at: 1 };
+        if (path === 'concurrent') {
+            hooks.addFilter('db.files.create:filter:input', async value => {
+                await db.file_meta.put(deleted);
+                return value;
+            });
+        } else await db.file_meta.put(deleted);
+        await db.tombstones.put({ id: `file_meta:${TEST_HASH}`, tableName: 'file_meta', pk: TEST_HASH, clock: 900, deletedAt: 1 });
+        const blob = new Blob(['same'], { type: 'text/plain' });
+        if (path === 'attach') {
+            await db.messages.put(message('reattach'));
+            await addFilesToMessage('reattach', [{ type: 'blob', blob, name: 'same.txt' }]);
+            expect(await storedHashes('reattach')).toEqual([TEST_HASH]);
+        } else if (path === 'import') {
+            const { importWorkspaceFile } = await import('../workspace-files');
+            const saved = await importWorkspaceFile({ db, workspaceId, generation: 0, subject: null,
+                signal: new AbortController().signal, writable: true, assertCurrent: () => {} }, blob, 'same.txt');
+            expect(saved.post.file_hashes).toContain(TEST_HASH);
+        } else if (path === 'restore') await restoreMany([TEST_HASH]);
+        else await createOrRefFile(blob, 'same.txt');
+        const meta = await db.file_meta.get(TEST_HASH);
+        expect(meta?.deleted).toBe(false);
+        expect(meta?.deleted_at).toBeUndefined();
+        expect(meta?.clock).toBeGreaterThan(900);
+        expect(meta?.ref_count).toBe(path === 'restore' ? 0 : 1);
+    });
+
+    it('protects referenced hashes across principals and unattributed holds', async () => {
+        const db = getDb();
+        const other = `sha256:${'b'.repeat(64)}`;
+        await db.file_meta.bulkPut([fileMeta(), fileMeta(other)]);
+        const auth = await import('~/composables/auth/useSessionContext');
+        const session = vi.spyOn(auth, 'getCachedSessionContext');
+        try {
+            const hold = { id: 'hold', variant: 'history_reset', status: 'quarantined', tableName: 'messages',
+                localRow: { file_hashes: JSON.stringify([TEST_HASH]) }, accountId: 'A' };
+            await db.sync_quarantine.put(hold as any);
+            session.mockReturnValue({ user: { id: 'A' } } as any);
+            await expect(softDeleteFile(TEST_HASH)).rejects.toThrow(/recovery/);
+            session.mockReturnValue({ user: { id: 'B' } } as any);
+            await softDeleteFile(other);
+            await db.sync_quarantine.put({ ...hold, accountId: undefined } as any);
+            await expect(softDeleteFile(TEST_HASH)).rejects.toThrow(/recovery/);
+            await db.sync_quarantine.put(hold as any);
+            await expect(softDeleteFile(TEST_HASH)).rejects.toThrow(/recovery/);
+            expect((await db.file_meta.get(TEST_HASH))?.deleted).toBe(false);
+        } finally { session.mockRestore(); }
+    });
+
     it('does not save late connector previews in the workspace switched to during a batch', async () => {
         const origin = getDb();
         const otherId = workspaceId + '-other';
@@ -584,5 +683,25 @@ describe('message file ref_count integrity', () => {
 
         expect((await db.file_meta.get(TEST_HASH))?.ref_count).toBe(0);
         expect(await storedHashes('message-2')).toEqual([]);
+    });
+
+    it('blocks hard deletion of an image referenced by another principal document draft in the same DB', async () => {
+        const { hardDeleteMany } = await import('../files');
+        const { documentDraftKey } = await import('~/utils/documents/document-recovery');
+        const db = getDb();
+        await db.file_meta.put(fileMeta(TEST_HASH, 0));
+        await db.file_blobs.put({ hash: TEST_HASH, blob: new Blob(['peer-draft-image']) });
+        const peerScope = JSON.stringify(['account-a', db.name]);
+        const key = documentDraftKey(peerScope, 'doc-peer', 'tab-a');
+        localStorage.setItem(key, JSON.stringify({
+            writer: 'tab-a',
+            content: { type: 'doc', content: [{ type: 'or3Image', attrs: { hash: TEST_HASH } }] },
+        }));
+        try {
+            await expect(hardDeleteMany([TEST_HASH])).rejects.toThrow(/unsaved document draft/i);
+            expect(await db.file_blobs.get(TEST_HASH)).toBeDefined();
+        } finally {
+            localStorage.removeItem(key);
+        }
     });
 });

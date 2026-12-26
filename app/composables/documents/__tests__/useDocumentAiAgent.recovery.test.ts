@@ -229,7 +229,9 @@ it('retries durability after Accept All without applying the content twice', asy
     await agent.submit({ prompt: 'Append', scope: 'document', references: [], attachments: [] });
     await expect(agent.accept()).rejects.toThrow('Synthetic disk full');
     expect(reviewed).not.toHaveBeenCalled();
+    expect(agent.resolvedReview.value).toBe(0);
     await expect(agent.accept()).resolves.toBeUndefined();
+    expect(agent.resolvedReview.value).toBe(1);
     expect(reviewed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin: 'editor', accepted: 1, discarded: 0 }));
     expect(persist).toHaveBeenCalledTimes(2);
     expect(editor.getText()).toBe('Original body\n\nAI appendix');

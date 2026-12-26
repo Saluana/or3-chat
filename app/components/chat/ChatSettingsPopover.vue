@@ -83,7 +83,7 @@
                                 {{ selectedModelLabel }}
                             </span>
                             <span class="chat-settings-row-description truncate">
-                                Current model for this chat
+                                Also sets the default model
                             </span>
                         </span>
                         <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
@@ -132,7 +132,7 @@
                 <ChatMemorySettings :state="contextState" :thread-id="threadId"
                     :compaction-state="compactionState" :blocked-reason="compactionBlockedReason"
                     @compact="emit('compact')" @cancel="emit('cancel-compaction')"
-                    @close="emit('close')" />
+                    @close="emit('close')" @expand="holdMemoryHeight" @collapsed="memoryHeight = undefined" />
             </section>
 
             <section class="chat-settings-section">
@@ -267,6 +267,21 @@
                             aria-hidden="true"
                         />
                     </UButton>
+                    <button
+                        type="button"
+                        aria-label="Saved drafts"
+                        class="chat-settings-model-trigger"
+                        @click="openLibraryPage('drafts')"
+                    >
+                        <span class="chat-settings-icon" aria-hidden="true">
+                            <UIcon :name="iconHistory" class="size-4" />
+                        </span>
+                        <span class="chat-settings-row-copy">
+                            <span class="chat-settings-row-title">Saved drafts</span>
+                            <span class="chat-settings-row-description">Review older copies in this browser.</span>
+                        </span>
+                        <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
+                    </button>
                 </div>
             </nav>
         </div>
@@ -274,12 +289,18 @@
         <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <ChatSettingsModelsPage
             v-if="libraryPage === 'models'"
+            sets-chat-default
             :selected-model="selectedModel"
             :detail-id="detailModelId"
             :disabled="loading"
             @select="selectModelFromPage"
             @open-detail="openModelDetail"
         />
+        </Transition>
+        <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
+        <div v-if="libraryPage === 'drafts'" class="chat-settings-body">
+            <ChatSettingsDraftsPage :restore-version="props.restoreVersion" />
+        </div>
         </Transition>
         <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <div v-if="libraryPage === 'prompts'" class="chat-settings-prompt-view">
@@ -303,19 +324,19 @@
             <section
                 v-if="registeredTools.length > 0"
                 class="chat-settings-section"
-                aria-labelledby="chat-settings-tools-label"
+                :aria-labelledby="`${categoryIdPrefix}-chat-settings-tools-label`"
             >
                 <div class="chat-settings-section-heading">
-                    <span id="chat-settings-tools-label" class="chat-settings-heading">Plugins</span>
+                    <span :id="`${categoryIdPrefix}-chat-settings-tools-label`" class="chat-settings-heading">Plugins</span>
                     <span class="chat-settings-section-count">{{ registeredTools.length }}</span>
                 </div>
                 <div class="chat-settings-group">
                     <div class="chat-settings-switch-row">
                         <div class="chat-settings-row-copy">
-                            <label for="chat-plugins-enabled" class="chat-settings-row-title">Use plugins in this chat</label>
+                            <label :for="`${categoryIdPrefix}-chat-plugins-enabled`" class="chat-settings-row-title">Use plugins in this chat</label>
                         </div>
                         <USwitch
-                            id="chat-plugins-enabled"
+                            :id="`${categoryIdPrefix}-chat-plugins-enabled`"
                             class="chat-settings-control"
                             color="primary"
                             size="sm"
@@ -454,23 +475,23 @@
         <div v-if="activeGroup" class="chat-settings-body">
             <div class="chat-settings-bulk-row">
                 <div class="chat-settings-row-copy">
-                    <label for="chat-tools-all" class="chat-settings-row-title">
+                    <label :for="`${categoryIdPrefix}-chat-tools-all`" class="chat-settings-row-title">
                         Select all
                     </label>
                     <span
-                        id="chat-tools-enabled-count"
+                        :id="`${categoryIdPrefix}-chat-tools-enabled-count`"
                         class="chat-settings-row-description"
                     >
                         {{ enabledGroupToolCount }} of {{ activeGroup.tools.length }} selected
                     </span>
                 </div>
                 <USwitch
-                    id="chat-tools-all"
+                    :id="`${categoryIdPrefix}-chat-tools-all`"
                     class="chat-settings-control"
                     color="primary"
                     size="sm"
                     :model-value="allGroupToolsEnabled"
-                    aria-describedby="chat-tools-enabled-count"
+                    :aria-describedby="`${categoryIdPrefix}-chat-tools-enabled-count`"
                     :disabled="toolControlsDisabled"
                     @update:model-value="setGroupToolsEnabled"
                 />
@@ -494,7 +515,7 @@
                         />
                     </span>
                     <label
-                        :for="`chat-tool-${tool.name}`"
+                        :for="`${categoryIdPrefix}-chat-tool-${tool.name}`"
                         class="chat-settings-row-copy"
                     >
                         <span class="chat-settings-row-title">
@@ -505,14 +526,14 @@
                         </span>
                         <span
                             v-if="tool.openRouterOnly || tool.definition.ui?.descriptionHint"
-                            :id="`tool-desc-${tool.name}`"
+                            :id="`${categoryIdPrefix}-tool-desc-${tool.name}`"
                             class="chat-settings-popover-tool-description chat-settings-row-description"
                         >
                             {{ tool.openRouterOnly ? 'Available with OpenRouter models' : tool.definition.ui?.descriptionHint }}
                         </span>
                     </label>
                     <USwitch
-                        :id="`chat-tool-${tool.name}`"
+                        :id="`${categoryIdPrefix}-chat-tool-${tool.name}`"
                         v-bind="
                             getToolSwitchProps(tool.name)
                         "
@@ -522,7 +543,7 @@
                             tool.definition.ui?.label ||
                             tool.definition.function.name.replace(/[_-]+/g, ' ')
                         }`"
-                        :aria-describedby="tool.openRouterOnly || tool.definition.ui?.descriptionHint ? `tool-desc-${tool.name}` : undefined"
+                        :aria-describedby="tool.openRouterOnly || tool.definition.ui?.descriptionHint ? `${categoryIdPrefix}-tool-desc-${tool.name}` : undefined"
                         :disabled="toolControlsDisabled || tool.openRouterOnly"
                         @update:model-value="(val: boolean) => toolPreferences.setTools({ [tool.name]: val })"
                     />
@@ -536,6 +557,7 @@
 
 <script setup lang="ts">
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { isChatToolSelected } from '~/utils/chat/tool-registry';
 import { makeLeavingInert } from '~/utils/motion';
 import ChatMemorySettings from './ChatMemorySettings.vue';
@@ -571,6 +593,7 @@ import {
 } from '~/utils/chat/prompt-utils';
 import { isMobile } from '~/state/global';
 import ModelCatalogProviderLogo from '~/components/modal/model-catalog/ModelCatalogProviderLogo.vue';
+import ChatSettingsDraftsPage from './ChatSettingsDraftsPage.vue';
 import ChatSettingsModelsPage from './ChatSettingsModelsPage.vue';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { SETTINGS_LIBRARY_THEME_IDS } from '~/composables/chat/useSettingsLibraryTheme';
@@ -585,7 +608,10 @@ import {
     type OpenRouterReasoningEffort,
 } from '~~/shared/openrouter/reasoning';
 
+void ensureDeferredBootGroup('tools');
+
 const props = defineProps<{
+    restoreVersion?: (row: import('~/db/client').WorkspaceDraftVersionRow) => Promise<void>;
     sheet?: boolean;
     containerWidth?: number;
     loading?: boolean;
@@ -598,6 +624,7 @@ const props = defineProps<{
     modelInherited?: boolean;
     projectModelDefault?: boolean;
     paneId?: string;
+    toolPreferences?: ReturnType<typeof useChatToolPreferences>;
     promptSelectionRevision?: number;
     contextState?: ReturnType<typeof import('~/composables/chat/useContextPreview').useContextPreview>['state']['value'];
     compactionState?: import('~/composables/chat/useThreadCompaction').ThreadCompactionState;
@@ -620,7 +647,9 @@ const emit = defineEmits<{
 
 // Tool Registry
 const toolRegistry = useToolRegistry();
-const toolPreferences = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => props.paneId });
+const toolPreferences = props.toolPreferences ?? useChatToolPreferences({
+    threadId: () => props.threadId, draftId: () => props.paneId,
+});
 const toolControlsDisabled = computed(() => props.loading || props.streaming || !toolPreferences.ready.value || toolPreferences.saving.value);
 const chatConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => props.paneId }, toolPreferences);
 const connectorsEnabled = computed(() => toolPreferences.preferences.value.connectorsEnabled !== false);
@@ -771,7 +800,7 @@ async function openTools() {
 }
 
 // Library pages (model and prompt pickers) open inside the panel like the tool views.
-type LibraryPage = 'models' | 'prompts';
+type LibraryPage = 'models' | 'prompts' | 'drafts';
 /** Library lists get at least this much room in the desktop popover. */
 const LIBRARY_MIN_HEIGHT = 480;
 const libraryPage = ref<LibraryPage | null>(null);
@@ -789,6 +818,7 @@ const viewTitle = computed(() => {
     if (toolsView.value) return 'Plugins & Connectors';
     if (libraryPage.value === 'models') return detailModelId.value ? 'Model details' : 'Models';
     if (libraryPage.value === 'prompts') return 'System prompts';
+    if (libraryPage.value === 'drafts') return 'Saved drafts';
     return 'Chat settings';
 });
 
@@ -811,14 +841,20 @@ const backLabel = computed(() => {
     return 'Back to chat settings';
 });
 
+// Expanded memory details scroll inside the popover rather than growing it.
+const memoryHeight = ref<number>();
+function holdMemoryHeight() {
+    if (!props.sheet && !memoryHeight.value) memoryHeight.value = root.value?.offsetHeight;
+}
+
 // The popover keeps a fixed height while a sub-view is open so it does not
 // jump; the sheet only keeps library pages from shrinking below the main view.
 const rootStyle = computed(() => {
-    if (!lockedHeight.value) return undefined;
     if (props.sheet) {
-        return libraryPage.value ? { minHeight: `${lockedHeight.value}px` } : undefined;
+        return libraryPage.value && lockedHeight.value ? { minHeight: `${lockedHeight.value}px` } : undefined;
     }
-    return { height: `${lockedHeight.value}px` };
+    const height = lockedHeight.value ?? memoryHeight.value;
+    return height ? { height: `${height}px` } : undefined;
 });
 
 const openModelTouch = useTouchActivation(() => { void openLibraryPage('models'); });
@@ -888,7 +924,7 @@ async function backToSettings() {
     else toolsButton.value?.focus();
 }
 
-/** Opens a connector's row (e.g. from the composer's key notice), focusing its key field or switch. */
+/** Opens a connector's row (e.g. from the composer's key notice), keeping the keyboard down on phones. */
 async function showConnector(id: string) {
     await nextTick();
     libraryPage.value = null;
@@ -896,6 +932,7 @@ async function showConnector(id: string) {
     await navigateToCategory(null);
     const connector = pickerRows.value.find(item => item.id === id);
     if (connector && needsAttention(connector)) {
+        if (isMobile.value) return openConnector(id);
         activeConnectorId.value = id;
         await nextTick();
         const panel = root.value?.querySelector<HTMLElement>('.chat-settings-connector-panel');
@@ -962,17 +999,18 @@ const iconSystemPrompt = useIcon('chat.system_prompt');
 const iconModelCatalog = useIcon('chat.model.catalog');
 const iconOpenFull = useIcon('ui.fullscreen');
 const iconOpenExternal = useIcon('ui.open-external');
+const iconHistory = useIcon('editor.history');
 const iconNewPrompt = useIcon('ui.plus');
 
 // Theme overrides - Container
-const containerProps = computed(() => {
-    const overrides = useThemeOverrides({
+const containerPropsOverrides = useThemeOverrides({
         component: 'div',
         context: 'settings',
         identifier: 'settings.popover-container',
         isNuxtUI: false,
     });
-    return overrides.value;
+const containerProps = computed(() => {
+    return containerPropsOverrides.value;
 });
 
 const headerActionButtonProps = useButtonOverrides(
@@ -980,30 +1018,30 @@ const headerActionButtonProps = useButtonOverrides(
     { variant: 'ghost', color: 'neutral', size: 'sm', square: true }
 );
 
-const closeButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
+const closeButtonPropsOverrides = useThemeOverrides({
         component: 'button',
         context: 'settings',
         identifier: 'settings.close',
         isNuxtUI: true,
     });
+const closeButtonProps = computed(() => {
     return {
         variant: 'ghost' as const,
         color: 'neutral' as const,
         size: 'sm' as const,
         square: true,
-        ...overrides.value,
+        ...closeButtonPropsOverrides.value,
     };
 });
 
 // The current-model row (narrow composers) opens the in-panel Models page.
-const { catalog, recordRecentModel } = useModelStore();
+const { resolveKnownModel, recordRecentModel } = useModelStore();
 const modelLabelId = useId();
 const promptLabelId = useId();
 const { policy: workspacePolicy } = useWorkspaceModels();
 const selectedModelLabel = computed(() => {
-    const model = catalog.value.find(row => row.id === selectedModel.value || row.canonical_slug === selectedModel.value);
     if (!selectedModel.value) return 'Choose a model';
+    const model = resolveKnownModel(selectedModel.value).model;
     const nickname = modelNickname(workspacePolicy.value.nicknames, model?.id ?? selectedModel.value);
     if (nickname) return nickname;
     return `${formatModelName(model?.name || selectedModel.value.split('/').at(-1) || selectedModel.value)} · ${modelIdentity({ id: selectedModel.value }).platformName}`;
@@ -1194,13 +1232,15 @@ const reasoningEffortOptions = computed(() =>
 );
 
 // Tool switch (dynamic per tool)
+const toolSwitches = new Map<string, ReturnType<typeof useThemeOverrides>>();
 const getToolSwitchProps = (toolName: string) => {
-    const overrides = useThemeOverrides({
+    const overrides = toolSwitches.get(toolName) ?? useThemeOverrides({
         component: 'switch',
         context: 'settings',
         identifier: `settings.tool-${toolName}`,
         isNuxtUI: true,
     });
+    toolSwitches.set(toolName, overrides);
     return {
         color: 'primary' as const,
         size: 'sm' as const,
@@ -1208,14 +1248,14 @@ const getToolSwitchProps = (toolName: string) => {
     };
 };
 
-// System prompts button
-const systemPromptsButtonProps = computed(() => {
+function settingsButton(identifier: string) {
     const overrides = useThemeOverrides({
         component: 'button',
         context: 'settings',
-        identifier: 'settings.system-prompts',
+        identifier,
         isNuxtUI: true,
     });
+    return computed(() => {
     const overrideValue: Record<string, unknown> = overrides.value || {};
     const baseClass = 'w-full';
     const mergedClass = [
@@ -1233,30 +1273,9 @@ const systemPromptsButtonProps = computed(() => {
     };
 });
 
-// Model catalog button
-const modelCatalogButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'settings',
-        identifier: 'settings.model-catalog',
-        isNuxtUI: true,
-    });
-    const overrideValue: Record<string, unknown> = overrides.value || {};
-    const baseClass = 'w-full';
-    const mergedClass = [
-        baseClass,
-        typeof overrideValue.class === 'string' ? overrideValue.class : '',
-    ]
-        .filter(Boolean)
-        .join(' ');
-    return {
-        variant: 'ghost' as const,
-        size: 'sm' as const,
-        block: true,
-        ...overrideValue,
-        class: mergedClass,
-    };
-});
+}
+const systemPromptsButtonProps = settingsButton('settings.system-prompts');
+const modelCatalogButtonProps = settingsButton('settings.model-catalog');
 </script>
 
 <style scoped>

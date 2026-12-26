@@ -316,7 +316,7 @@ is selected.
 | `OR3_LIMITS_ENABLED` | `true` | Enable core rate limits and quotas. |
 | `OR3_REQUESTS_PER_MINUTE` | `20` | Per-user LLM request limit. |
 | `OR3_MAX_CONVERSATIONS` | `0` | Conversation cap; `0` means unlimited. |
-| `OR3_MAX_MESSAGES_PER_DAY` | `0` | Daily message cap; `0` means unlimited. |
+| `OR3_MAX_MESSAGES_PER_DAY` | `0` | Rolling 24-hour server request cap, including separate foreground tool requests. `0` means unlimited. |
 | `OR3_LIMITS_STORAGE_PROVIDER` | `convex` when Convex sync is selected; otherwise `memory` | Backend for rate-limit counters. Supported values are `memory` (per-process, resets on restart) and `convex` (shared/persistent). Redis and Postgres are rejected until providers exist. |
 | `OR3_RATE_LIMIT_OVERRIDES_JSON` | `{}` | JSON map of per-operation `{windowMs,maxRequests}` overrides. |
 | `DISABLE_RATE_LIMIT` | unset | Development switch. Set to `1` to disable rate limiting. Admin login limits honor it always; sync push limits honor it only outside production. |
@@ -358,7 +358,7 @@ encryption key is required before webhook creation.
 |---|---:|---|
 | `OR3_WEBHOOKS_ENABLED` | enabled with auth | Enable/disable webhook delivery. |
 | `OR3_WEBHOOKS_ENCRYPTION_KEY` | falls back to admin JWT secret | Encrypt webhook signing secrets at rest. |
-| `OR3_WEBHOOKS_MAX_PER_USER` | `20` | Per-user webhook limit. |
+| `OR3_WEBHOOKS_MAX_PER_USER` | `20` | Webhook limit per user in each workspace. |
 | `OR3_WEBHOOKS_ADMIN_MAX` | `50` | Admin webhook limit. |
 | `OR3_WEBHOOKS_RATE_LIMIT_PER_MINUTE` | `120` | Delivery rate limit. |
 | `OR3_WEBHOOKS_DELIVERY_TIMEOUT_MS` | `10000` | HTTP delivery timeout. |

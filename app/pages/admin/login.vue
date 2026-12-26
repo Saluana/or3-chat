@@ -140,7 +140,7 @@ const error = ref<string | null>(null);
 
 onMounted(async () => {
     try {
-        const session = await $fetch<{ authenticated: boolean; kind: AdminSessionKind }>(
+        const session = await $fetch<{ authenticated: boolean; kind: AdminSessionKind }, '/api/admin/auth/session'>(
             '/api/admin/auth/session',
             {
                 credentials: 'include',
@@ -152,7 +152,7 @@ onMounted(async () => {
         // the separate super-admin credentials for deployment-wide tasks.
         // This mirrors the server admin gate's elevation behavior.
         const appSession = pluginDevLogin.value
-            ? await $fetch<{ session?: { workspace?: { id?: string } } | null }>('/api/auth/session', { credentials: 'include' }).catch(() => null)
+            ? await $fetch<{ session?: { workspace?: { id?: string } } | null }, '/api/auth/session'>('/api/auth/session', { credentials: 'include' }).catch(() => null)
             : null;
         if (session.authenticated && session.kind === 'super_admin' &&
             (!pluginDevLogin.value || appSession?.session?.workspace?.id)) {
@@ -179,12 +179,12 @@ async function handleLogin() {
 
     try {
         if (pluginDevLogin.value) {
-            await $fetch('/api/basic-auth/sign-in', {
+            await $fetch<void, '/api/basic-auth/sign-in'>('/api/basic-auth/sign-in', {
                 method: 'POST', credentials: 'include',
                 body: { email: 'plugin-dev@example.test', password: password.value },
             });
         }
-        await $fetch('/api/admin/auth/login', {
+        await $fetch<void, '/api/admin/auth/login'>('/api/admin/auth/login', {
             method: 'POST',
             body: {
                 username: username.value,

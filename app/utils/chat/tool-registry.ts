@@ -1,3 +1,4 @@
+import { widgetToolPolicy } from '~~/shared/workspace-chat-home/tools';
 import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 /**
  * @module app/utils/chat/tool-registry
@@ -16,8 +17,33 @@ import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
  * - Handlers must return a string
  */
 
-import { markRaw, shallowReactive, ref, watch, computed, type Ref } from 'vue';
+import { markRaw, ref, watch, computed, type Ref } from 'vue';
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
+import {
+    toolRegistryState as registryState,
+    toolReadOnlyRegistrations as readOnlyRegistrations,
+    isChatToolSelected,
+    isToolAvailable,
+    type LegacyToolHandler,
+    type ContextualToolHandler,
+    type ToolHandler,
+    type ExtendedToolDefinition,
+    type TypedToolDefinition,
+    type RegisteredTool,
+    type ToolAvailabilityContext,
+    type ToolRegistryState,
+} from './tool-registry-store';
+export {
+    isChatToolSelected,
+    type LegacyToolHandler,
+    type ContextualToolHandler,
+    type ToolHandler,
+    type ExtendedToolDefinition,
+    type TypedToolDefinition,
+    type RegisteredTool,
+    type ToolAvailabilityContext,
+    type ToolRegistryState,
+};
 import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { validateToolArguments, validateToolDefinition } from '~~/shared/chat/tool-schema';
 import {
@@ -33,7 +59,7 @@ import {
 } from '~~/shared/chat/tool-limits';
 import type { ChatToolPreferences } from './tool-preferences';
 import { cloudConnectorBindingEquals, cloudConnectorChangedText, connectorUncertainResult } from '~~/shared/chat/cloud-connectors';
-import { onConnectorWriteDispatched } from '~/utils/connectors/action-review';
+import { afterConnectorExecution, onConnectorWriteDispatched } from '~/utils/connectors/action-review';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-tool-policy';
 import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
@@ -42,66 +68,10 @@ import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { tryGetHooks } from '~/core/hooks/useHooks';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
 
-/**
- * `ToolHandler`
- *
- * Purpose:
- * Tool handler signature. Handlers run in the app context.
- */
-export type LegacyToolHandler<TArgs = Record<string, unknown>> = (
-    args: TArgs
-) => Promise<string> | string;
-export type ContextualToolHandler<TArgs = Record<string, unknown>> = (
-    args: TArgs,
-    context: ToolExecutionContext
-) => Promise<string> | string;
-// A one-argument legacy handler remains assignable to this signature, while a
-// single contextual signature preserves contextual typing for inline handlers.
-export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;
-
-/**
- * `ExtendedToolDefinition`
- *
- * Purpose:
- * Tool definition with optional UI metadata.
- */
-export interface ExtendedToolDefinition extends ToolDefinition {
-    description?: string; // human-readable summary for toggles or docs
-    icon?: string; // icon identifier (e.g., 'i-mdi:weather-partly-cloudy')
-    category?: string; // grouping category
-    defaultEnabled?: boolean; // default toggle state
-}
-
-export type TypedToolDefinition<TArgs extends Record<string, unknown>> =
-    ExtendedToolDefinition & { readonly __toolArgs?: TArgs };
-
-/**
- * `RegisteredTool`
- *
- * Purpose:
- * Registered tool record with handler and reactive state.
- */
-export interface RegisteredTool {
-    definition: ExtendedToolDefinition;
-    handler: ContextualToolHandler;
-    enabled: Ref<boolean>;
-    lastError: Ref<string | null>;
-    runtime: ToolRuntime;
-    available?: (context: ToolAvailabilityContext) => boolean;
-    ownerPluginId?: string;
-    chatOptInKey?: string;
-    /** Requires this tool to be enabled explicitly in each chat. */
-    requiresChatOptIn?: boolean;
-    workflowPolicy?: WorkflowToolRegistrationPolicy;
-    timeoutMs?: number;
-    /** Removes this exact registration; returns false after replacement/disposal. */
-    dispose: () => boolean;
-    _owner: symbol;
-    _stopWatcher: () => void;
-}
-
-export interface ToolAvailabilityContext { workspaceId: string | null; threadId: string | null }
 export interface RegisterOptions {
+    widgetRevision?: string;
+    /** Portable tools require a separate user gesture for every invocation. */
+    manualWidget?: boolean;
     ownerPluginId?: string;
     override?: boolean; // allow replacing an existing tool
     enabled?: boolean; // explicit initial enabled state
@@ -110,48 +80,22 @@ export interface RegisterOptions {
     available?: (context: ToolAvailabilityContext) => boolean;
     /** Host-owned tools that require a positive chat grant independent of the master switch. */
     chatOptInKey?: string;
-    /** Requires this tool to be enabled explicitly in each chat. */
+    /** Seed a chat selection for a host-provided plugin, such as Media. */
+    defaultForNewChats?: boolean;
+    /** Requires a positive selection in the chat's preferences. */
     requiresChatOptIn?: boolean;
+    enabledWith?: readonly string[];
     workflowPolicy?: WorkflowToolRegistrationPolicy;
+    /** Foreground opt-in for trusted host tools only. */
+    supportsParallel?: (args: Record<string, unknown>) => boolean;
     /** Host-owned long-running tools may opt into a longer bounded timeout. */
     timeoutMs?: number;
-}
-
-export function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean {
-    return preferences.tools[tool.definition.function.name] ?? !tool.requiresChatOptIn;
 }
 
 const TOOL_STORAGE_KEY = 'or3.tools.enabled';
 const DEFAULT_TIMEOUT_MS = 10000;
 
-/**
- * `ToolRegistryState`
- *
- * Purpose:
- * Internal singleton state for the tool registry.
- */
-export interface ToolRegistryState {
-    tools: Map<string, RegisteredTool>;
-    storageHydrated: boolean;
-    pendingEnabledStates?: Record<string, boolean>;
-    persistDebounceTimer: NodeJS.Timeout | null;
-}
-
-// HMR-safe singleton
-const g = globalThis as typeof globalThis & {
-    __or3ToolRegistry?: ToolRegistryState;
-};
-if (!g.__or3ToolRegistry) {
-    g.__or3ToolRegistry = {
-        tools: shallowReactive(new Map<string, RegisteredTool>()),
-        storageHydrated: false,
-        persistDebounceTimer: null,
-    };
-}
-
-const registryState = g.__or3ToolRegistry;
 const connectorHandlers = new WeakMap<RegisteredTool, ContextualToolHandler>();
-const readOnlyRegistrations = new WeakSet<RegisteredTool>();
 const toolV2Kernel = getContributionSurfaceKernel<RegisteredTool>(
     'client-tools',
     {
@@ -212,6 +156,7 @@ function persistEnabledStates() {
     const states = { ...loadEnabledStates(), ...registryState.pendingEnabledStates };
     for (const [name, tool] of registryState.tools) {
         if (!tool.chatOptInKey) states[name] = tool.enabled.value;
+        if (tool.manualWidget) states['home:' + name] = tool.manualWidget.value;
     }
     registryState.pendingEnabledStates = states;
     registryState.persistDebounceTimer = setTimeout(() => {
@@ -226,11 +171,11 @@ function persistEnabledStates() {
 }
 
 /**
- * Validate arguments against a JSON schema.
- * Returns { valid: true } on success, { valid: false, error: string } on failure.
- */
-/**
  * Execute a handler with timeout protection.
+ *
+ * Cancellation stops waiting for the handler. It cannot undo a dispatched
+ * write. Callers must recheck authorization before releasing the result
+ * and distinguish withheld output from rejection before dispatch.
  */
 async function withTimeout(
     handler: (signal: AbortSignal) => Promise<string> | string,
@@ -261,15 +206,6 @@ async function withTimeout(
     }
 }
 
-function isToolAvailable(tool: RegisteredTool, context: ToolAvailabilityContext): boolean {
-    try {
-        return !tool.available || tool.available(context);
-    } catch (error) {
-        tool.lastError.value = toolExecutionErrorMessage(error);
-        return false;
-    }
-}
-
 /**
  * `useToolRegistry`
  *
@@ -289,6 +225,7 @@ export function useToolRegistry() {
                     const enabledState = states[name];
                     if (typeof enabledState === 'boolean') {
                         tool.enabled.value = enabledState;
+                        if (tool.manualWidget) tool.manualWidget.value = states['home:' + name] ?? tool.manualWidget.value;
                     }
                 }
             }
@@ -313,6 +250,9 @@ export function useToolRegistry() {
         }
 
         const { name } = definition.function;
+        // Registration-only metadata must never ride along on model definitions.
+        const { widget, ...publicDefinition } = definition;
+        const policy = widget === undefined ? undefined : widgetToolPolicy.parse(widget);
 
         if (registryState.tools.has(name) && !opts.override) {
             throw new Error(
@@ -340,8 +280,14 @@ export function useToolRegistry() {
         const readOnly = opts.workflowPolicy?.sideEffect === 'none' ? true : undefined;
         const ui = definition.ui || readOnly ? { ...definition.ui, readOnly } : undefined;
         const tool: RegisteredTool = {
+            widget: policy,
+            widgetRevision: opts.widgetRevision,
+            // Portable tools default off in chat. Their manual Home permission is
+            // independent, but an explicit registry disable still blocks both.
+            manualWidget: opts.manualWidget && policy && opts.ownerPluginId
+                ? ref(opts.enabled ?? persistedStates['home:' + name] ?? true) : undefined,
             definition: {
-                ...definition,
+                ...publicDefinition,
                 runtime,
                 ui,
             },
@@ -359,7 +305,10 @@ export function useToolRegistry() {
             ownerPluginId: opts.ownerPluginId,
             chatOptInKey: opts.ownerPluginId ? undefined : opts.chatOptInKey,
             requiresChatOptIn: opts.requiresChatOptIn,
+            defaultForNewChats: opts.defaultForNewChats === true,
+            get enabledWith() { return opts.ownerPluginId ? undefined : opts.enabledWith; },
             workflowPolicy: opts.workflowPolicy,
+            supportsParallel: opts.ownerPluginId || isConnector ? undefined : opts.supportsParallel,
             timeoutMs: opts.ownerPluginId ? DEFAULT_TIMEOUT_MS : (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
             _owner: owner,
             _stopWatcher: () => undefined,
@@ -422,6 +371,7 @@ export function useToolRegistry() {
         const tool = registryState.tools.get(name);
         if (!tool || tool.chatOptInKey) return;
         tool.enabled.value = enabled;
+        if (tool.manualWidget) tool.manualWidget.value = enabled;
         persistEnabledStates();
     }
 
@@ -434,6 +384,7 @@ export function useToolRegistry() {
             const tool = registryState.tools.get(name);
             if (tool && !tool.chatOptInKey) {
                 tool.enabled.value = enabled;
+                if (tool.manualWidget) tool.manualWidget.value = enabled;
             }
         }
     }
@@ -488,6 +439,11 @@ export function useToolRegistry() {
             };
         }
 
+        if (context?.origin === 'widget' && (!tool.widget || context.threadId !== null ||
+            connectorError || tool.chatOptInKey || tool.requiresChatOptIn || !admission || admission.ignoreGlobalEnabled)) {
+            return { result: null, toolName, error: 'Tool unavailable on Home.', timedOut: false };
+        }
+
         if (!isToolAvailable(tool, context ?? { workspaceId: null, threadId: null })) {
             return { result: null, toolName, error: connectorError ?? `Tool "${toolName}" is unavailable for this conversation context.`, timedOut: false };
         }
@@ -503,6 +459,8 @@ export function useToolRegistry() {
                 return preferences.connectorsEnabled !== false && preferences.tools[tool.chatOptInKey] === true;
             }
             if (admission?.ignoreGlobalEnabled && !tool.requiresChatOptIn) return true;
+            if (context?.origin === 'widget' && tool.manualWidget)
+                return tool.manualWidget.value && admission?.widgetConfirmation?.isTrusted === true;
             if (!context?.threadId) return !tool.requiresChatOptIn && tool.enabled.value;
             const preferences = await readChatToolPreferences(chatDb, context.threadId);
             return preferences.enabled && isChatToolSelected(tool, preferences);
@@ -630,11 +588,15 @@ export function useToolRegistry() {
         const timeoutMs = tool.timeoutMs ?? DEFAULT_TIMEOUT_MS;
         const connectorHandler = connectorHandlers.get(tool);
         const dispatch = { connectorWriteDispatched: false };
+        let refreshCatalog: (() => Promise<void>) | undefined;
         const execution = await withTimeout(
             (abortSignal) => (connectorHandler ?? tool.handler)(
                 parsed.value,
                 { ...baseContext, ...(context?.threadId ? { projectId: projectOwner } : {}), abortSignal,
-                    ...(connectorHandler && { [onConnectorWriteDispatched]: () => { dispatch.connectorWriteDispatched = true; } }),
+                    ...(connectorHandler && {
+                        [onConnectorWriteDispatched]: () => { dispatch.connectorWriteDispatched = true; },
+                        [afterConnectorExecution]: (refresh: () => Promise<void>) => { refreshCatalog = refresh; },
+                    }),
                     assertToolAuthorized: async () => {
                         // The timeout cancels this child signal, not the caller's.
                         abortSignal.throwIfAborted();
@@ -657,19 +619,21 @@ export function useToolRegistry() {
 
         // The abort race stops waiting for the handler, so it may never deliver this result itself.
         const uncertain = () => ({ result: connectorUncertainResult(), toolName, timedOut: false });
-        if (dispatch.connectorWriteDispatched && (baseContext.abortSignal.aborted || execution.timedOut)) return uncertain();
-
-        if (!execution.error && context?.threadId) {
-            try {
+        try {
+            if (dispatch.connectorWriteDispatched && (baseContext.abortSignal.aborted || execution.timedOut)) return uncertain();
+            if (!execution.error && context?.threadId) {
                 await assertToolAuthorized();
                 if (projectScope && projectOwner && execution.result) {
                     const { filterProjectToolResult } = await import('~/utils/projects/context');
                     execution.result = await filterProjectToolResult(projectScope, context.threadId, projectOwner, toolName, execution.result);
                 }
-            } catch (error) {
-                if (dispatch.connectorWriteDispatched) return uncertain();
-                return { result: null, toolName, error: toolExecutionErrorMessage(error), timedOut: false };
             }
+        } catch {
+            if (dispatch.connectorWriteDispatched) return uncertain();
+            return { result: null, toolName, error: 'Tool ran but the result was withheld. Verify the outcome before retrying.', timedOut: false };
+        } finally {
+            // Refreshing earlier can invalidate the very binding that produced this result.
+            void refreshCatalog?.();
         }
 
         if (execution.error) {

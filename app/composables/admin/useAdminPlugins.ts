@@ -203,12 +203,21 @@ export async function loadAdminPlugins() {
     ) as Record<string, () => Promise<{ default?: AdminPlugin }>>;
     const api = createAdminPluginApi();
 
-    for (const load of Object.values(modules)) {
+    // Fetch every plugin chunk at once, then register in discovery order so
+    // page and widget order stays deterministic. A failed import or register
+    // skips only that plugin.
+    const loads = Object.values(modules).map((load) =>
+        load().then(
+            (mod) => ({ plugin: (mod as { default?: AdminPlugin }).default }),
+            (error: unknown) => ({ error })
+        )
+    );
+    for (const pending of loads) {
+        const result = await pending;
         try {
-            const mod = await load();
-            const plugin = (mod as { default?: AdminPlugin }).default;
-            if (!plugin) continue;
-            await plugin.register(api);
+            if ('error' in result) throw result.error;
+            if (!result.plugin) continue;
+            await result.plugin.register(api);
         } catch (error) {
             if (import.meta.dev) {
                 console.error('[admin-plugins] Failed to load admin plugin', error);

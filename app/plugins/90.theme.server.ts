@@ -1,9 +1,9 @@
 import { ref, shallowRef, type Ref } from 'vue';
 import { appendResponseHeader } from 'h3';
 import type { NuxtApp } from '#app';
-import { useAppConfig, useHead, useRuntimeConfig } from '#imports';
+import { defineNuxtPlugin, useAppConfig, useHead, useRuntimeConfig } from '#imports';
 import { createThemeRuntimeRegistry } from '~/theme/_shared/theme-runtime-registry';
-import type { CompiledTheme, ThemePlugin } from '~/theme/_shared/types';
+import type { CompiledTheme, ThemePlugin, ThemeSwitchResult } from '~/theme/_shared/types';
 import { IconRegistry } from '~/theme/_shared/icon-registry';
 import {
     buildThemeHead,
@@ -28,6 +28,30 @@ import {
     CORE_APP_COMPONENT_DEFAULTS,
     createThemeComponentMap,
 } from '~/theme/_shared/theme-components-registry';
+// The globally bundled faces from assets/css/fonts.css. Vite resolves these to
+// the same hashed files the @font-face rules load, and fails the build if a
+// file is missing, so a preload can never point at a nonexistent font.
+import ibmPlexSansFont from '~/assets/fonts/ibm-plex-sans-latin.woff2?url';
+import pressStartFont from '~/assets/fonts/press-start-2p-latin.woff2?url';
+import vt323Font from '~/assets/fonts/vt323-latin.woff2?url';
+
+const BUNDLED_FONT_FILES: Readonly<Record<string, string>> = {
+    'ibm plex sans': ibmPlexSansFont,
+    'press start 2p': pressStartFont,
+    vt323: vt323Font,
+};
+
+/**
+ * The bundled file for the theme's body face (the first family of its
+ * `--font-sans`), or undefined when that face is a system font or ships with
+ * the theme's own stylesheet. Preloading it lets the first paint use the
+ * theme's text face instead of swapping from a fallback.
+ */
+function primaryBundledFontHref(cssVariables: string | undefined): string | undefined {
+    const stack = cssVariables?.match(/--font-sans:\s*([^;]+);/)?.[1];
+    const family = stack?.split(',')[0]?.trim().replace(/^["']|["']$/g, '').toLowerCase();
+    return family ? BUNDLED_FONT_FILES[family] : undefined;
+}
 
 type NuxtUseHeadInput = Parameters<typeof useHead>[0];
 type NuxtReactiveHead = Exclude<
@@ -67,6 +91,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         payload.data = payload.data || {};
         // The client derives its icon aliases from the icon registry payload.
         const { icon: _icon, ...payloadPatch } = patch;
+        if (!Object.keys(payloadPatch).length) return;
         payload.data.__or3ThemeAppConfigPatch = cloneDeep(payloadPatch);
     };
 
@@ -190,15 +215,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                 : { ...CORE_APP_COMPONENT_DEFAULTS };
     };
 
-    // Ensure the default theme is available for initial SSR render
-    try {
-        await ensureThemeLoaded(DEFAULT_THEME);
-    } catch (error) {
-        if (import.meta.dev) {
-            console.warn('[theme] Failed to load default theme on SSR.', error);
-        }
-    }
-
     const requestedTheme = readCookie(
         nuxtApp.ssrContext?.event.node.req.headers.cookie,
         ACTIVE_THEME_COOKIE
@@ -221,23 +237,39 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         previousDefault !== DEFAULT_THEME &&
         cookieTheme === previousDefault;
 
-    if (!shouldMigrateDefault && cookieTheme && cookieTheme !== DEFAULT_THEME) {
+    if (shouldMigrateDefault) nuxtApp.payload.data.__or3ThemeMigratedFrom = previousDefault;
+    const initialTheme = !shouldMigrateDefault && cookieTheme && !disabledThemes.has(cookieTheme)
+        ? cookieTheme : DEFAULT_THEME;
+    if (initialTheme !== DEFAULT_THEME) {
         try {
-            const available = await ensureThemeLoaded(cookieTheme);
-
+            const available = await ensureThemeLoaded(initialTheme);
             if (available) {
-                activeTheme.value = cookieTheme;
-            } else if (import.meta.dev) {
-                console.warn(
-                    `[theme] Cookie theme "${cookieTheme}" unavailable on SSR. Using "${DEFAULT_THEME}".`
-                );
+                activeTheme.value = initialTheme;
+            } else {
+                if (import.meta.dev) {
+                    console.warn(
+                        `[theme] Cookie theme "${initialTheme}" unavailable on SSR. Using "${DEFAULT_THEME}".`
+                    );
+                }
+                await ensureThemeLoaded(DEFAULT_THEME);
             }
         } catch (error) {
             if (import.meta.dev) {
                 console.warn(
-                    `[theme] Failed to initialize cookie theme "${cookieTheme}" on SSR. Using "${DEFAULT_THEME}".`,
+                    `[theme] Failed to initialize cookie theme "${initialTheme}" on SSR. Using "${DEFAULT_THEME}".`,
                     error
                 );
+            }
+            try {
+                await ensureThemeLoaded(DEFAULT_THEME);
+            } catch {}
+        }
+    } else {
+        try {
+            await ensureThemeLoaded(DEFAULT_THEME);
+        } catch (error) {
+            if (import.meta.dev) {
+                console.warn('[theme] Failed to load default theme on SSR.', error);
             }
         }
     }
@@ -248,6 +280,10 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     // already set on this page response (for example an invite link's token).
     try {
         const event = nuxtApp.ssrContext?.event;
+        if (event && shouldMigrateDefault) appendResponseHeader(
+            event, 'set-cookie',
+            `${ACTIVE_THEME_COOKIE}=${encodeURIComponent(DEFAULT_THEME)}; Path=/; Max-Age=${60 * 60 * 24 * 365}; SameSite=Lax`
+        );
         if (event && previousDefault !== DEFAULT_THEME) appendResponseHeader(
             event,
             'set-cookie',
@@ -257,7 +293,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         );
     } catch {}
 
-    const setActiveTheme = async (themeName: string) => {
+    const setActiveTheme = async (themeName: string): Promise<ThemeSwitchResult> => {
         let target = sanitize(themeName) ?? DEFAULT_THEME;
 
         if (disabledThemes.has(target) && target !== DEFAULT_THEME) {
@@ -273,7 +309,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                     '[theme] No available themes to activate during SSR.'
                 );
             }
-            return;
+            return { ok: false, status: 'failed', activeTheme: activeTheme.value, reason: 'unavailable' };
         }
 
         const activation = await setActiveThemeSafe(target, {
@@ -289,7 +325,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                     `[theme] Failed to activate theme "${target}" during SSR (reason: ${activation.reason}).`
                 );
             }
-            return;
+            return { ...activation, status: 'failed' };
         }
 
         target = activation.activeTheme;
@@ -330,15 +366,34 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
             // Keep the shared builder independent from the installed Unhead
             // version; Nuxt owns the concrete reactive-head type at this boundary.
-            themeHead.value = buildThemeHead(
+            const head = buildThemeHead(
                 target,
                 compiledTheme,
                 resolvedStylesheets,
-                runtimeConfig.app.buildId
-            ) as unknown as NuxtReactiveHead;
+                runtimeConfig.app.buildId,
+                import.meta.dev
+            );
+            const fontHref = primaryBundledFontHref(compiledTheme.cssVariables);
+            themeHead.value = (fontHref
+                ? {
+                      ...head,
+                      link: [
+                          ...head.link,
+                          {
+                              key: `or3-theme-font-${target}`,
+                              rel: 'preload',
+                              as: 'font',
+                              type: 'font/woff2',
+                              href: fontHref,
+                              crossorigin: 'anonymous',
+                          },
+                      ],
+                  }
+                : head) as unknown as NuxtReactiveHead;
         }
 
         bumpResolversVersion();
+        return { ...activation, status: 'applied' };
     };
 
     await setActiveTheme(activeTheme.value);
@@ -364,7 +419,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     };
 
     nuxtApp.provide('theme', themeApi);
-    nuxtApp.payload.iconRegistry = iconRegistry.state;
+    nuxtApp.payload.iconRegistry = iconRegistry.hydrationState(manifestEntries);
     nuxtApp.provide('iconRegistry', iconRegistry);
 });
 
@@ -380,6 +435,3 @@ function detectServerScheme(
 
     return 'light';
 }
-
-// Utility functions (cloneDeep, deepMerge, recursiveUpdate, readCookie, sanitizeThemeName)
-// are now imported from ~/theme/_shared/theme-core.ts

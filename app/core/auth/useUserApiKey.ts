@@ -8,6 +8,7 @@ import { computed, ref } from 'vue';
 import { getDb, getWorkspaceGeneration, logicalStoreName } from '~/db/client';
 import { kv } from '~/db';
 import { state } from '~/state/global';
+import { catalogConnectionChanged, catalogSessionChanged } from './catalog-identity';
 
 const cloudConnection = ref<{ owner: string; connected: boolean } | null>(null);
 const cleanedOwners = new Set<string>();
@@ -31,7 +32,10 @@ async function credentialRequest(operation: string, key?: string) {
     if (result.available === false) throw new Error('OpenRouter credential storage is unavailable. Try again or contact the administrator.');
     if (typeof result.connected !== 'boolean' || typeof result.persisted !== 'boolean') throw new Error('Invalid connection response.');
     if (owner !== currentKeyOwner() || generation !== kvHydrationGeneration) throw new Error('The connection or signed-in account changed.');
-    if (operation !== 'status') ++kvHydrationGeneration;
+    if (operation !== 'status') {
+        ++kvHydrationGeneration;
+        catalogConnectionChanged();
+    }
     state.value.openrouterKey = null;
     cloudConnection.value = { owner, connected: result.connected };
     return { owner, connected: result.connected, persisted: result.persisted };
@@ -205,6 +209,7 @@ export async function persistUserApiKey(key: string): Promise<void> {
     await kv.set('openrouter_api_key', value, db, { isValid: isCurrent });
     if (!isCurrent()) return;
     state.value.openrouterKey = trimmed;
+    catalogConnectionChanged();
     try {
         window.dispatchEvent(new CustomEvent('openrouter:connected'));
     } catch {
@@ -289,6 +294,7 @@ export async function clearPersistedUserApiKey(): Promise<void> {
     await kv.delete('openrouter_api_key', db, {
         isValid: () => generation === kvHydrationGeneration,
     });
+    catalogConnectionChanged();
     // Enumerate retained databases independently of conversation retention policy.
     const names = await Dexie.getDatabaseNames();
     await Promise.allSettled(names.filter(name => name === 'or3-db' || name.startsWith('or3-db-')).filter(name => name !== db.name).map(async name => {
@@ -330,11 +336,13 @@ export function useUserApiKey() {
 
     function setKey(key: string) {
         kvHydrationGeneration += 1;
+        if (!cloudMode()) catalogSessionChanged();
         state.value.openrouterKey = cloudMode() ? null : key;
     }
 
     function clearKey() {
         kvHydrationGeneration += 1;
+        if (!cloudMode() && state.value.openrouterKey) catalogSessionChanged();
         state.value.openrouterKey = null;
     }
 

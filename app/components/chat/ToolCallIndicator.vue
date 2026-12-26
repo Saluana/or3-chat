@@ -11,6 +11,7 @@
                 'or3-details tool-call-indicator-details text-sm text-[var(--md-on-surface-variant)]',
                 detailsProps?.class ?? '',
             ]"
+            :open="activity?.expanded || undefined"
             @toggle="onToggle"
         >
             <component
@@ -25,16 +26,16 @@
                 ]"
             >
                 <UIcon
-                    v-if="isRunning"
+                    v-if="(activity?.running ?? isRunning) && !waitingOtherDevice"
                     :name="loaderIcon"
                     class="size-4 shrink-0 animate-spin"
                 />
                 <UIcon
                     v-else
-                    :name="groupIcon"
+                    :name="activity?.icon ?? groupIcon"
                     class="size-4 shrink-0"
                 />
-                <span class="min-w-0 truncate leading-5" :title="groupLabel">{{ groupLabel }}</span>
+                <span class="min-w-0 truncate leading-5" :title="activity?.label ?? groupLabel">{{ activity?.label ?? groupLabel }}</span>
                 <UIcon
                     v-if="isExpandable"
                     name="i-lucide-chevron-down"
@@ -46,6 +47,8 @@
                 v-if="isExpandable"
                 class="tool-call-expanded-content ml-2 mt-1 min-w-0 space-y-3 border-l-[length:var(--md-border-width-subtle,var(--md-border-width))] border-[var(--md-outline-variant)] py-1 pl-5"
             >
+                <slot v-if="activity" />
+                <template v-else>
                 <component
                     :is="toolCalls.length > 1 ? 'details' : 'div'"
                     v-for="(call, index) in detailedCalls"
@@ -64,6 +67,9 @@
                             {{ toolLabel(call) }}
                         </span>
                     </summary>
+                    <p v-if="isWaitingOtherDevice(call)" class="mb-1">
+                        This browser tool can only run on the device that started this chat.
+                    </p>
                     <code v-if="call.name !== toolLabel(call)" class="text-xs opacity-60">{{ call.name }}</code>
                     <pre
                         v-if="call.args"
@@ -81,6 +87,7 @@
                         >{{ call.error }}</pre
                     >
                 </component>
+                </template>
             </div>
         </component>
         <div v-if="sources.length" class="mt-1 flex max-w-full flex-wrap items-center gap-2">
@@ -118,7 +125,7 @@ import { presentError } from '~~/shared/errors';
 import { computed, defineAsyncComponent, ref } from 'vue';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
-import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
 import { useIcon } from '~/composables/useIcon';
 import { useWorkspaceToolReceipts } from '~/composables/chat/useWorkspaceToolReceipts';
 import type { WorkspaceSourceReceipt } from '~/utils/chat/workspace-source-receipts';
@@ -128,6 +135,7 @@ interface ToolCall {
     name: string;
     label?: string;
     status: 'loading' | 'complete' | 'error' | 'pending';
+    waitingOtherDevice?: boolean;
     args?: string;
     result?: string;
     error?: string;
@@ -138,13 +146,20 @@ type ToolKind = 'edit' | 'read' | 'command' | 'search' | 'tests' | 'other';
 
 const props = defineProps<{
     toolCalls: ToolCall[];
+    activity?: { label: string; icon: string; expanded: boolean; running: boolean };
 }>();
 const emit = defineEmits<{
     resize: [];
 }>();
 
-const toolRegistry = useToolRegistry();
+const toolRegistry = useToolRegistryRead();
 function toolLabel(call: ToolCall): string {
+    if (call.name === 'search_models' && props.toolCalls.length > 1 && call.args) {
+        try {
+            const query = JSON.parse(call.args)?.query;
+            if (typeof query === 'string' && query.trim()) return query.trim().slice(0, 80);
+        } catch { /* Arguments may still be streaming. */ }
+    }
     return call.label || toolRegistry.getTool(call.name)?.definition.ui?.label
         || call.name.replace(/[_-]+/g, ' ').replace(/^./, character => character.toUpperCase());
 }
@@ -183,8 +198,14 @@ async function openSource(receipt: WorkspaceSourceReceipt) {
     }
 }
 
+function isWaitingOtherDevice(call: ToolCall): boolean {
+    return call.waitingOtherDevice === true &&
+        (call.status === 'pending' || call.status === 'loading');
+}
+
 function hasDetails(call: ToolCall): boolean {
     return Boolean(
+        isWaitingOtherDevice(call) ||
         call.args?.trim() ||
         (call.status === 'complete' && call.result?.trim()) ||
         (call.status === 'error' && call.error?.trim())
@@ -209,7 +230,8 @@ function toolKind(call: ToolCall): ToolKind {
 }
 
 const detailedCalls = computed(() => props.toolCalls.filter(hasDetails));
-const isExpandable = computed(() => detailedCalls.value.length > 0);
+const isExpandable = computed(() => !!props.activity || detailedCalls.value.length > 0);
+const waitingOtherDevice = computed(() => props.toolCalls.find(isWaitingOtherDevice));
 const isRunning = computed(() =>
     props.toolCalls.some(
         (call) => call.status === 'loading' || call.status === 'pending'
@@ -225,6 +247,8 @@ const kinds = computed(() => {
     return groups;
 });
 const groupLabel = computed(() => {
+    if (waitingOtherDevice.value)
+        return `Waiting for originating device · ${toolLabel(waitingOtherDevice.value)}`;
     const waitingForBrowser = props.toolCalls.filter(
         (call) => call.runtime === 'client' && call.status === 'pending'
     );
@@ -234,6 +258,8 @@ const groupLabel = computed(() => {
             .filter((label, index, all) => all.indexOf(label) === index);
         return `Waiting for this browser · ${names.join(', ')}`;
     }
+    if (props.toolCalls.length > 1 && props.toolCalls.every(call => call.name === 'search_models' && call.status !== 'error'))
+        return isRunning.value ? 'Finding models' : 'Find models';
     const labels: string[] = [];
     const failures = new Map<string, number>();
     for (const call of props.toolCalls) {
@@ -286,6 +312,7 @@ const groupLabel = computed(() => {
     return labels.join(', ') || (running ? 'Working' : 'Completed activity');
 });
 const groupIcon = computed(() => {
+    if (waitingOtherDevice.value) return 'i-lucide-history';
     if (props.toolCalls.some(call => call.status === 'error')) return 'i-lucide-circle-alert';
     if (kinds.value.size !== 1) return 'i-lucide-pencil';
     if (kinds.value.has('edit')) return 'i-lucide-pencil';
@@ -327,9 +354,7 @@ function formatArgs(args: string): string {
 }
 
 function formatResult(result: string): string {
-    if (result.length > 500) {
-        return result.slice(0, 500) + '\n... (truncated)';
-    }
+    if (result.startsWith('or3-tool-result:v1/')) return 'Result saved separately.';
     return result;
 }
 

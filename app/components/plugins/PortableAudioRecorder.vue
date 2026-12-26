@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { useRuntimeConfig } from '#imports';
 import { joinURL } from 'ufo';
@@ -12,7 +12,7 @@ import {
 } from '~/composables/plugins/voice-capture';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 
-const props = defineProps<{ assertCurrent: () => void }>();
+const props = defineProps<{ assertCurrent: () => void; /** Access paused: the current take is finished and saved, and no new one starts. */ paused?: boolean }>();
 const worklet = joinURL(useRuntimeConfig().app.baseURL, 'audio/recorder-processor.js');
 const nameId = useId();
 type Phase = 'ready' | 'requesting' | 'recording' | 'paused' | 'saving' | 'retry';
@@ -155,7 +155,7 @@ function ended(clip: CapturedVoice | null, reason: CaptureEnd) {
     }
 }
 async function start() {
-    if (phase.value !== 'ready') return;
+    if (phase.value !== 'ready' || props.paused) return;
     closePlayer();
     feedback.value = '';
     error.value = '';
@@ -225,6 +225,11 @@ function stop() {
     phase.value = 'saving';
     capture?.stop();
 }
+watch(() => props.paused, (paused) => {
+    if (!paused) return;
+    if (phase.value === 'requesting') cancelRequest();
+    else stop();
+});
 function guardLeaving(event: BeforeUnloadEvent) {
     if (!active.value && phase.value !== 'saving' && !draft) return;
     event.preventDefault();
@@ -296,7 +301,7 @@ onBeforeUnmount(() => {
                             placeholder="Untitled voice note" :disabled="phase === 'saving'" />
                     </div>
                     <div class="buttons">
-                        <button v-if="phase === 'ready'" type="button" class="action record" :disabled="!!recordingUnavailable" @click="start">
+                        <button v-if="phase === 'ready'" type="button" class="action record" :disabled="!!recordingUnavailable || paused" @click="start">
                             <span class="record-dot" aria-hidden="true" />Record
                         </button>
                         <button v-if="phase === 'requesting'" type="button" class="action secondary" @click="cancelRequest">
@@ -328,7 +333,7 @@ onBeforeUnmount(() => {
                 </div>
                 <p class="library-hint">Attach a recording from Files to a chat with an audio-capable model.</p>
                 <p v-if="libraryError" class="feedback error" role="alert">{{ libraryError }}</p>
-                <p v-if="loading" class="library-wait" role="status">Loading recordings…</p>
+                <p v-if="loading" class="library-wait or3-loading-delay" role="status">Loading recordings…</p>
                 <div v-else-if="!recordings.length && !libraryError" class="empty">
                     <span class="empty-icon"><UIcon name="i-lucide-file-audio" aria-hidden="true" /></span>
                     <p>Your first recording will appear here.</p>
@@ -345,7 +350,7 @@ onBeforeUnmount(() => {
                         </button>
                         <audio v-if="selectedId === item.id && playbackUrl" :ref="setPlayer" controls :src="playbackUrl"
                             :aria-label="`Playback for ${item.name}`" />
-                        <small v-else-if="selectedId === item.id" class="library-wait" role="status">Loading audio…</small>
+                        <small v-else-if="selectedId === item.id" class="library-wait or3-loading-delay" role="status">Loading audio…</small>
                     </li>
                 </ul>
             </section>
@@ -421,7 +426,7 @@ onBeforeUnmount(() => {
 .clip-info small, .duration { color: var(--ui-text-muted); font-size: 11px; }
 .duration { margin-inline-start: auto; }
 .clips audio { display: block; width: calc(100% - 32px); height: 40px; margin: 0 16px 14px; }
-.clips .library-wait { display: block; padding: 0 16px 12px; }
+.clips .library-wait { display: block; min-height: 54px; padding: 0 16px 12px; }
 .feedback { align-items: flex-start; gap: 7px; margin: 10px 0 0; font-size: 13px; color: var(--ui-text); overflow-wrap: anywhere; }
 .feedback > [class*='iconify'] { flex: none; margin-top: 2px; color: var(--ui-success); }
 .feedback.error, .feedback.error > [class*='iconify'] { color: var(--ui-error); }

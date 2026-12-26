@@ -665,16 +665,58 @@ describe('memory background job admission and lifecycle', () => {
             { ...execution(), clientToolCall: undefined }, [])).resolves.toBe(false);
     });
 
+    it('isolates nested snapshots and advances owner-scoped control revisions on writes', async () => {
+        const id = await createJob({ execution: execution(), idempotencyKey: 'snapshot',
+            tool_calls: [{ name: 'test', status: 'pending' }],
+            workflow_state: { version: 1 } as CreateJobParams['workflow_state'] });
+        const control = () => memoryJobProvider.getJobControl!(id, 'user-1');
+        expect(await memoryJobProvider.getJobControl!(id, 'other')).toBeNull();
+        const initial = await control();
+        expect(initial).toMatchObject({ workspaceId: 'workspace-1', attempts: 0, status: 'streaming' });
+        const now = Date.now();
+        const claimed = await memoryJobProvider.claimJob(id, 'owner', now, now + 60_000);
+        const revision = (await control())!.revision!;
+        expect(revision).toBeGreaterThan(initial!.revision!);
+        for (const snapshot of [claimed, await memoryJobProvider.getJob(id, 'user-1'),
+            await memoryJobProvider.findJobByIdempotencyKey!('snapshot', 'user-1')]) {
+            snapshot!.execution!.workspaceId = 'changed';
+            snapshot!.tool_calls![0]!.name = 'changed';
+            snapshot!.workflow_state!.version = 2;
+        }
+        expect(await memoryJobProvider.getJob(id, 'user-1')).toMatchObject({
+            execution: { workspaceId: 'workspace-1' }, tool_calls: [{ name: 'test' }], workflow_state: { version: 1 },
+        });
+        expect((await control())!.revision).toBe(revision);
+        await expect(memoryJobProvider.renewJobLease(id, 'owner', now + 1000, now + 90_000)).resolves.toBe(true);
+        expect((await control())!.revision).toBe(revision);
+        await memoryJobProvider.updateJob(id, { leaseOwner: 'owner', contentChunk: 'saved' });
+        const updated = (await control())!.revision!;
+        expect(updated).toBeGreaterThan(revision);
+        await memoryJobProvider.abortJob(id, 'user-1');
+        expect((await control())!.revision).toBeGreaterThan(updated);
+        await expect(memoryJobProvider.updateJob(id, { leaseOwner: 'owner', contentChunk: 'late' }))
+            .rejects.toMatchObject({ name: 'AbortError' });
+        await expect(memoryJobProvider.updateJob(id, { leaseOwner: 'stale', contentChunk: 'late' }))
+            .rejects.toMatchObject({ name: 'BackgroundJobLeaseLostError' });
+    });
+
     it('uses timeout as an inactivity watchdog rather than a runtime cap', async () => {
         vi.useFakeTimers();
         try {
             config.jobTimeoutMs = 1_000;
             vi.setSystemTime(new Date('2026-08-09T00:00:00.000Z'));
-            const jobId = await createJob({ execution: execution() });
+            const jobId = await createJob({ execution: { ...execution(), history: {
+                version: 1, kind: 'new-turn', admissionId: 'timeout', generationId: 'generation',
+                workspaceId: 'workspace-1', threadId: 'thread-1', messageId: 'message-1',
+                thread: { id: 'thread-1', clock: 1 },
+                userMessage: { id: 'u', clock: 1, thread_id: 'thread-1', role: 'user' },
+                assistantMessage: { id: 'message-1', clock: 1, thread_id: 'thread-1', role: 'assistant' },
+            } } });
 
+            await memoryJobProvider.claimJob(jobId, 'worker', Date.now(), Date.now() + 60_000);
             await vi.advanceTimersByTimeAsync(999);
             await memoryJobProvider.updateJob(jobId, {
-                contentChunk: 'still working',
+                leaseOwner: 'worker', contentChunk: 'still working',
             });
             await vi.advanceTimersByTimeAsync(999);
             expect(await memoryJobProvider.cleanupExpired()).toBe(0);
@@ -682,13 +724,19 @@ describe('memory background job admission and lifecycle', () => {
                 (await memoryJobProvider.getJob(jobId, 'user-1'))?.status
             ).toBe('streaming');
 
+            const before = await memoryJobProvider.getJobControl!(jobId, 'user-1');
             await vi.advanceTimersByTimeAsync(2);
             expect(await memoryJobProvider.cleanupExpired()).toBe(1);
+            expect((await memoryJobProvider.getJobControl!(jobId, 'user-1'))!.revision).toBeGreaterThan(before!.revision!);
+            expect(getJobLiveState(jobId)).toMatchObject({
+                status: 'error', error: 'Job timed out', content: 'still working', attempt: 1,
+            });
             expect(
                 await memoryJobProvider.getJob(jobId, 'user-1')
             ).toMatchObject({
                 status: 'error',
-                error: 'Job timed out',
+                error: 'Job timed out', leaseOwner: undefined, leaseExpiresAt: undefined,
+                historyPhase: 'committed',
             });
         } finally {
             clearAllJobs();
@@ -706,6 +754,8 @@ describe('memory background job admission and lifecycle', () => {
             true
         );
         expect(abortSignal?.aborted).toBe(true);
+        await expect(memoryJobProvider.updateJob(jobId, { contentChunk: 'late' }))
+            .rejects.toMatchObject({ name: 'AbortError' });
         expect(await memoryJobProvider.getJob(jobId, 'user-1')).toMatchObject({
             status: 'aborted',
         });
@@ -871,6 +921,24 @@ describe('memory background job admission and lifecycle', () => {
             expect(execute).not.toHaveBeenCalled();
             expect(await memoryJobProvider.getJob(id, 'user-1')).toMatchObject({ status: 'aborted', content: 'durable checkpoint', reasoning: 'durable reason' });
         } finally { clock.mockRestore(); }
+    });
+
+    it.each([true, false])('allows only matching interrupted tool receipts on lease recovery (match=%s)', async matches => {
+        const now = Date.now();
+        const { toolCallFingerprint } = await import('~~/shared/chat/tool-ledger');
+        const call = { id: 'one', type: 'function' as const, function: { name: 'paint_picture', arguments: '{"prompt":"one"}' } };
+        const fingerprint = toolCallFingerprint(call.function.name, call.function.arguments);
+        const id = await createJob({ execution: { ...execution(), modelDispatch: 'ready', pendingToolCalls: [call],
+            toolReceipts: [{ id: call.id, name: call.function.name, fingerprint: matches ? fingerprint : 'changed',
+                startedAt: now, state: { submitted: true } }] } });
+        await memoryJobProvider.claimJob!(id, 'dead', now, now + 1000);
+        await memoryJobProvider.updateJob(id, { leaseOwner: 'dead', tool_calls: [
+            { id: call.id, name: call.function.name, status: 'loading', argument_fingerprint: fingerprint },
+        ] });
+        const recovered = await memoryJobProvider.claimJob!(id, 'replacement', now + 1001, now + 60_000);
+        const execute = vi.fn();
+        await runClaimedBackgroundJob(recovered!, { provider: memoryJobProvider, encryptionKey: secret, execute });
+        expect(execute).toHaveBeenCalledTimes(matches ? 1 : 0);
     });
 
     it('retains a dispatched ordinary round for explicit Continue when its worker disappears', async () => {

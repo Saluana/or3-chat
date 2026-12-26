@@ -7,6 +7,10 @@ import {
   assertCardStateLimits,
   type CardOrigin,
 } from "~~/shared/chat/tool-card-data";
+// Host-rendered cards can display elapsed time without access to tool receipts.
+export const toolCardStartedAt: InjectionKey<Readonly<Ref<number | undefined>>> = Symbol('toolCardStartedAt');
+// Host-only media actions must target the pane that owns the card.
+export const mediaPaneKey: InjectionKey<() => { paneId: string; tabId?: string } | null> = Symbol('mediaPane');
 export interface CardChatScope {
   db: Or3DB;
   generation: number;

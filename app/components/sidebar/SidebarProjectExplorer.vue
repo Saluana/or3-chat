@@ -3,7 +3,7 @@ import { disclosureMotionDuration } from '~/utils/motion';
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useId, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useEventListener, useLocalStorage, useMediaQuery, useResizeObserver } from '@vueuse/core';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { TreeItem, TreeRoot } from 'reka-ui';
 import AppModal from '~/components/ui/AppModal.vue';
 import ExplorerMoveDialog from '~/components/files/ExplorerMoveDialog.vue';
@@ -14,7 +14,7 @@ import { openFilesTab, useFilesExplorerReveal, useProjectExplorerReveal } from '
 import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useProjectTreeActions, type ProjectTreeChild, type ProjectTreeRoot } from '~/composables/projects/useProjectTreeActions';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import {
     createExplorerFolder, explorerRevision, moveExplorerRows, planExplorerFolderRemoval,
     importPreviewExplorerRecords, readExplorerOrganization, readExplorerProjectItems, removeExplorerFolder, renameExplorerFolder, type ExplorerRevision,
@@ -55,15 +55,20 @@ const deviceKey = JSON.stringify([origin.subject ?? 'local', origin.workspaceId,
 const view = useLocalStorage<'automatic' | 'recent' | 'explorer'>(
     'or3:project-explorer:view:' + deviceKey, 'automatic',
 );
+const siblingOrders = useLocalStorage<Record<string, string[]>>('or3:project-explorer:order:' + deviceKey, {});
 const expanded = useLocalStorage<string[]>('or3:project-explorer:expanded:' + deviceKey, []);
 const organization = shallowRef<Awaited<ReturnType<typeof readExplorerOrganization>>>();
-const items = shallowRef<Node[]>([]);
+const items = shallowRef<Node[]>();
+const loadingTree = computed(() => !error.value && !readError.value && (!organization.value || !items.value));
 const viewport = ref<HTMLElement | null>(null);
 const revealRequest = useProjectExplorerReveal();
 const filesReveal = useFilesExplorerReveal();
 const activeQuery = computed(() => props.query);
 const removalStatus = shallowRef<{ message: string; incomplete: boolean }>();
 const error = ref('');
+const folderError = ref('');
+const contentError = ref('');
+const readError = computed(() => folderError.value || contentError.value);
 const busy = ref(false);
 const undo = useExplorerUndo(scope, () => origin, () => busy.value, action => run(() => action(origin)));
 const folderDialog = ref(false);
@@ -125,22 +130,35 @@ async function projectContent() {
     }
     return content;
 }
-watch(() => explorer.value || (!props.compact && revealRequest.value?.projectId === props.projectId
-    && revealRequest.value.generation === origin.generation), (active, _, onCleanup) => {
+const readRetry = ref(0);
+watch([() => explorer.value || (!props.compact && revealRequest.value?.projectId === props.projectId
+    && revealRequest.value.generation === origin.generation), readRetry], ([active], _, onCleanup) => {
     if (!active) {
-        items.value = [];
+        items.value = undefined;
         organization.value = undefined;
         return;
     }
-    const onError = (cause: unknown) => {
-        if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : 'Project Explorer could not load.';
-    };
-    void importPreviewExplorerRecords(origin, scope).catch(onError);
-    const folders = liveQuery(async () => readExplorerOrganization(origin, scope)).subscribe({
-        next: value => { organization.value = value; }, error: onError,
+    let watching = true;
+    const current = () => watching && !controller.signal.aborted;
+    const message = (cause: unknown) => cause instanceof Error ? cause.message : 'Project Explorer could not load.';
+    void importPreviewExplorerRecords(origin, scope).catch(cause => {
+        if (current()) error.value = message(cause);
     });
-    const content = liveQuery(projectContent).subscribe({ next: value => { items.value = value; }, error: onError });
-    onCleanup(() => { folders.unsubscribe(); content.unsubscribe(); });
+    const folders = retryLiveQuery(() => readExplorerOrganization(origin, scope), origin.db, current, SHORT_RETRY_DELAYS_MS).subscribe({
+        next: value => { organization.value = value; folderError.value = ''; },
+        error: cause => { folderError.value = message(cause); },
+    });
+    const content = retryLiveQuery(projectContent, origin.db, current, SHORT_RETRY_DELAYS_MS).subscribe({
+        next: value => { items.value = value; contentError.value = ''; },
+        error: cause => { contentError.value = message(cause); },
+    });
+    onCleanup(() => {
+        watching = false;
+        folders.unsubscribe();
+        content.unsubscribe();
+        folderError.value = '';
+        contentError.value = '';
+    });
 }, { immediate: true });
 onScopeDispose(() => controller.abort());
 
@@ -148,7 +166,7 @@ const tree = computed(() => {
     const projection = organization.value?.tree;
     if (!projection) return [];
     const byParent = new Map<string | null, Node[]>();
-    for (const item of items.value) {
+    for (const item of items.value ?? []) {
         const parent = projection.placements.get(item.key)?.parentId ?? null;
         const path = projection.path(parent).map(projection.label).join(' / ');
         const siblings = byParent.get(parent) ?? [];
@@ -166,7 +184,11 @@ const tree = computed(() => {
             path: projection!.path(folder.id).map(projection!.label).join(' / '),
             children: nodes(folder.id),
         })).sort(byName);
-        return [...folders, ...(byParent.get(parent) ?? []).sort(byName)];
+        const siblings = [...folders, ...(byParent.get(parent) ?? []).sort(byName)];
+        const order = siblingOrders.value[parent ?? ''];
+        if (!Array.isArray(order)) return siblings;
+        const rank = new Map(order.map((key, index) => [key, index]));
+        return siblings.sort((a, b) => (rank.get(a.key) ?? order.length) - (rank.get(b.key) ?? order.length));
     }
     return nodes(null);
 });
@@ -229,7 +251,7 @@ const scrollTrack = computed(() => props.compact
     : null);
 const touchRows = useMediaQuery('(hover: none)');
 const treeScale = ref(1);
-const rowHeight = computed(() => (touchRows.value ? 40 : 36) * treeScale.value);
+const rowHeight = computed(() => (touchRows.value ? 50 : 36) * treeScale.value);
 const scrollMargin = ref(0);
 function measureTreeGeometry() {
     if (!props.compact) return;
@@ -252,6 +274,9 @@ const virtualizer = useVirtualizer(computed(() => ({
     count: visible.value.length,
     estimateSize: () => rowHeight.value,
     getScrollElement: () => scrollOwner.value,
+    // A shortcut tree can mount while its shared sidebar is already scrolled.
+    enabled: scrollOwner.value !== null,
+    initialOffset: () => scrollOwner.value?.scrollTop ?? 0,
     getItemKey: index => visible.value[index]!.node.key,
     scrollMargin: scrollMargin.value,
     overscan: 8,
@@ -293,7 +318,7 @@ async function revealInTree(node: Node) {
 }
 watch([revealRequest, items, organization], ([request, content, state]) => {
     if (!state || props.compact || !request || request.projectId !== props.projectId || request.generation !== origin.generation) return;
-    const item = content.find(row => row.key === request.key);
+    const item = content?.find(row => row.key === request.key);
     if (!item) return;
     revealRequest.value = null;
     void revealInTree(item);
@@ -325,8 +350,8 @@ function activate(node: Node, event: MouseEvent | KeyboardEvent) {
     if (!choose(node.key, event)) return;
     if (node.folder) { expand(node.key, true); return; }
     if (node.item) void run(async () => {
+        const host = await ensurePaletteHostContext();
         origin.assertCurrent();
-        const host = getPaletteHostContext();
         const item = node.item!;
         const result = item.kind === 'chat' ? await host?.openChat(node.openId ?? item.item_id, 'active')
             : item.kind === 'document' ? await host?.openDocument(item.item_id, 'active')
@@ -360,8 +385,30 @@ function saveFolder() {
         folderDialog.value = false;
     });
 }
-function requestRename(node: Node) {
-    if (node.folder) { openFolderDialog(node.folder, 'rename'); return; }
+// The menu item unmounts before the modal closes. Resolve the owning row
+// by its stable key because virtualization can replace the button meanwhile.
+let renameMenuOwner: Node | undefined;
+function restoreRenameFocus(event: Event) {
+    const owner = renameMenuOwner;
+    renameMenuOwner = undefined;
+    if (!owner) return; // F2 uses the dialog's normal opener restoration.
+    event.preventDefault();
+    requestAnimationFrame(() => {
+        const root = viewport.value;
+        if (!root?.isConnected || titleDialog.value || folderDialog.value) return;
+        const active = document.activeElement;
+        if (active && active !== document.body && !active.closest('[data-state="closed"]')) return;
+        const button = root.querySelector<HTMLButtonElement>(`[data-project-row="${CSS.escape(owner.key)}"] .tree-more`);
+        if (button && !button.disabled) button.focus({ preventScroll: true });
+        else void focusNode(owner);
+    });
+}
+function requestRename(node: Node, fromMenu = false) {
+    if (node.folder) {
+        renameMenuOwner = fromMenu ? node : undefined;
+        openFolderDialog(node.folder, 'rename');
+        return;
+    }
     if (!node.item) return;
     const item = node.item;
     void run(async () => {
@@ -369,6 +416,7 @@ function requestRename(node: Node) {
             : await origin.db.posts.get(item.item_id);
         origin.assertCurrent('write');
         if (!row || row.deleted) throw new Error('This item is unavailable.');
+        renameMenuOwner = fromMenu ? node : undefined;
         renameTarget.value = row;
         newTitle.value = row.title ?? '';
         titleDialog.value = true;
@@ -430,7 +478,7 @@ function selectForMenu(node: Node) {
 }
 function showInFiles(item: ExplorerItemRef) {
     void run(async () => {
-        const host = getPaletteHostContext();
+        const host = await ensurePaletteHostContext();
         if (!host) throw new Error('Files is unavailable in this workspace.');
         origin.assertCurrent();
         const result = await openFilesTab(host);
@@ -480,7 +528,7 @@ const parentOf = computed(() => {
     const parents = new Map<string, string | null>();
     if (!projection) return parents;
     for (const [id, location] of projection.folderLocations) parents.set(id, location.parentId);
-    for (const item of items.value) parents.set(item.key, projection.placements.get(item.key)?.parentId ?? null);
+    for (const item of items.value ?? []) parents.set(item.key, projection.placements.get(item.key)?.parentId ?? null);
     return parents;
 });
 /** True when `key` sits somewhere below `folder`. */
@@ -502,11 +550,46 @@ function acceptsDrop(destination: string | null) {
     for (const key of selected.value) if ((parentOf.value.get(key) ?? null) !== destination) return true;
     return false;
 }
+// Manual order is a device preference, scoped like expansion. Only reorder
+// siblings, so a line never silently changes a project's folder membership.
+const reorderGroup = computed(() => {
+    if (activeQuery.value?.trim() || !selected.value.size) return;
+    const parents = new Set([...selected.value].map(key => parentOf.value.get(key)));
+    const parent = parents.values().next().value;
+    if (parents.size !== 1 || parent === undefined) return;
+    const keys = visibleNodes.value.map(node => node.key).filter(key => parentOf.value.get(key) === parent);
+    return { parent, keys, moving: keys.filter(key => selected.value.has(key)) };
+});
+function canInsert(key: string, after: boolean) {
+    const group = reorderGroup.value;
+    if (!group || selected.value.has(key) || parentOf.value.get(key) !== group.parent) return false;
+    if (after && expanded.value.includes(key) && organization.value?.tree.folderLocations.has(key)) return false;
+    const index = group.keys.indexOf(key);
+    const start = after ? index + 1 : index - group.moving.length;
+    return index >= 0 && group.moving.some((id, i) => group.keys[start + i] !== id);
+}
+function insert(key: string, after: boolean) {
+    const group = reorderGroup.value;
+    if (!group || !canInsert(key, after)) return;
+    const keys = group.keys.filter(id => !selected.value.has(id));
+    keys.splice(keys.indexOf(key) + Number(after), 0, ...group.moving);
+    siblingOrders.value = { ...siblingOrders.value, [group.parent ?? '']: keys };
+    clearSelection();
+    showLanded(group.moving);
+}
 const toolbarBeforeDrag = ref(false);
+let beforeHold: Set<string> | undefined;
 const { directive: vExplorerDrag, announcement, dragging, over } = useExplorerDrag({
     enabled: computed(() => explorer.value && !busy.value && origin.writable),
     viewport: scrollOwner,
+    touch: {
+        canInsert, insert,
+        cancel: () => {
+            if (beforeHold) selected.value = beforeHold;
+        },
+    },
     start: key => {
+        beforeHold = selected.value;
         toolbarBeforeDrag.value = selected.value.size > 1 || selectMode.value;
         if (!selected.value.has(key)) { clearSelection(); choose(key); }
     },
@@ -638,7 +721,7 @@ function menu(node: Node): MenuEntry[][] {
     }
     if (!origin.writable) return [items];
     if (node.item && single) {
-        items.push({ label: 'Rename', icon: editIcon.value, onSelect: () => requestRename(node) });
+        items.push({ label: 'Rename', icon: editIcon.value, onSelect: () => requestRename(node, true) });
         const child: ProjectTreeChild = { value: node.item.item_id, label: node.label, icon: node.icon,
             parentId: props.projectId, kind: node.item.kind === 'document' ? 'doc' : node.item.kind };
         for (const action of extensionActions.value) {
@@ -665,7 +748,7 @@ function menu(node: Node): MenuEntry[][] {
             ...(!props.compact ? [{ label: 'Add file', ariaLabel: 'Add file' + within, icon: uploadIcon.value, onSelect: () => emit('addFile', folder) }] : []),
             { label: 'New folder', ariaLabel: 'New folder' + within, icon: newFolderIcon.value, onSelect: () => openFolderDialog(folder) },
         );
-        items.push({ label: 'Rename folder', icon: editIcon.value, onSelect: () => openFolderDialog(folder, 'rename') });
+        items.push({ label: 'Rename folder', icon: editIcon.value, onSelect: () => requestRename(node, true) });
         removal.push({ label: 'Remove folder', ariaLabel: 'Remove folder, keep contents', icon: 'i-lucide-folder-minus', onSelect: () => requestRemoval(folder) });
     }
     return [create, items, removal].filter(group => group.length);
@@ -681,6 +764,7 @@ function recoveredLocation(node: Node) {
 <template>
     <section v-if="explorer || !compact" :aria-label="explorer ? (compact ? 'Project shortcuts for ' + projectName : 'Project Explorer') : undefined"
         class="project-explorer"
+        :aria-busy="explorer && loadingTree"
         :class="{
             'project-explorer--compact': compact,
             'flex min-h-0 flex-1 flex-col': !compact && explorer,
@@ -728,7 +812,8 @@ function recoveredLocation(node: Node) {
         <p role="status" aria-live="polite" aria-atomic="true" :class="removalStatus?.incomplete ? 'explorer-note' : 'sr-only'">
             {{ removalStatus?.message }}
         </p>
-        <UAlert v-if="error && !folderDialog && !titleDialog && !removal" role="alert" :description="error" color="error" variant="soft" class="mb-1" />
+        <UButton v-if="readError && !folderDialog && !titleDialog && !removal" size="sm" variant="ghost" @click="readRetry++">Try again</UButton>
+        <UAlert v-if="(error || readError) && !folderDialog && !titleDialog && !removal" role="alert" :description="error || readError" color="error" variant="soft" class="mb-1" />
         <div ref="viewport" v-explorer-drag="{ destination: null, label: projectName }" class="explorer-viewport"
             :class="{ 'min-h-0 flex-1 overflow-auto sidebar-scroll': !compact }">
             <TreeRoot v-if="tree.length" v-model:expanded="expanded" :items="tree" :get-key="item => item.key"
@@ -742,6 +827,7 @@ function recoveredLocation(node: Node) {
                         destination: parentOf.get(item.key) ?? null, target: item.path || projectName }"
                         class="explorer-row group" :class="{
                             'is-selected': selected.has(item.key),
+                            'unified-sb-item-active': selected.has(item.key) && !dragging,
                             'or3-list-enter': enteringRows.has(item.key),
                             'or3-list-leave': leavingRows.has(item.key),
                         }"
@@ -766,7 +852,7 @@ function recoveredLocation(node: Node) {
                         <button type="button" class="project-explorer-activate tree-name" :class="{ 'tree-name--folder': item.folder }" :title="item.label"
                             @click.stop="activate(item, $event)" @keydown.enter.stop>
                             <UIcon v-if="!item.folder" :name="item.icon" class="explorer-icon" data-explorer-drag-handle />
-                            <span class="tree-label">{{ item.label }}</span>
+                            <span class="tree-label sb-btn-title">{{ item.label }}</span>
                             <span v-if="activeQuery" class="tree-path" :title="item.path">{{ item.path || 'Project root' }}</span>
                         </button>
                         <UTooltip v-if="recoveredLocation(item)" :text="recoveredLocation(item)">
@@ -790,7 +876,7 @@ function recoveredLocation(node: Node) {
                     </div>
                 </TreeItem>
             </TreeRoot>
-            <p v-else class="explorer-empty">{{ activeQuery ? 'No matches in this project' : 'Nothing in this project yet' }}</p>
+            <p v-else-if="!loadingTree && !error && !readError" class="explorer-empty">{{ activeQuery ? 'No matches in this project' : 'Nothing in this project yet' }}</p>
         </div>
         </template>
         <ExplorerMoveDialog v-model="moveDialog" :label="scopeLabel" :folders="destinations" :busy="busy" :error="error" :create-folder="(name, parent) => createExplorerFolder(origin, scope, parent, name)" @move="move" />
@@ -802,7 +888,7 @@ function recoveredLocation(node: Node) {
                 <UButton size="workspace" label="Remove from project" color="error" :loading="busy" @click="removeSelectedContents" />
             </template>
         </AppModal>
-        <AppModal v-model:open="folderDialog" :title="dialogMode === 'rename' ? 'Rename folder in ' + scopeLabel : 'New folder in ' + (folderTarget?.payload.name || projectName)">
+        <AppModal v-model:open="folderDialog" :content="{ onCloseAutoFocus: restoreRenameFocus }" :title="dialogMode === 'rename' ? 'Rename folder in ' + scopeLabel : 'New folder in ' + (folderTarget?.payload.name || projectName)">
             <form :id="folderFormId" @submit.prevent="saveFolder">
                 <UInput v-model="folderName" aria-label="Folder name" class="w-full" size="workspace" />
                 <UAlert v-if="error" role="alert" :description="error" color="error" variant="soft" class="mt-3" />
@@ -813,7 +899,7 @@ function recoveredLocation(node: Node) {
                     type="submit" :disabled="!folderName.trim()" :loading="busy" />
             </template>
         </AppModal>
-        <AppModal v-model:open="titleDialog" :title="'Rename item in ' + scopeLabel">
+        <AppModal v-model:open="titleDialog" :content="{ onCloseAutoFocus: restoreRenameFocus }" :title="'Rename item in ' + scopeLabel">
             <form :id="titleFormId" @submit.prevent="saveContentTitle">
                 <p class="mb-3 text-sm text-muted">This changes the shared title wherever the item appears.</p>
                 <UInput v-model="newTitle" aria-label="Item title" class="w-full" size="workspace" />
@@ -840,15 +926,23 @@ function recoveredLocation(node: Node) {
 </template>
 
 <style scoped>
-.project-explorer-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 8px; min-height:32px; margin-bottom:6px; border-radius:var(--md-border-radius-small,var(--md-border-radius)); }
-.explorer-views { display:flex; align-items:center; gap:2px; }
+.project-explorer-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 8px; min-height:44px; margin-bottom:6px; border-radius:var(--md-border-radius-small,var(--md-border-radius)); }
+.explorer-views {
+    display:flex; align-items:center; gap:2px; padding:3px;
+    border-radius:var(--md-border-radius-medium,var(--md-border-radius));
+    background:var(--md-surface-hover);
+}
+.project-explorer :is(.explorer-tool,.tree-more) { color:var(--md-on-surface-variant); }
+.project-explorer :is(.explorer-tool,.tree-more):is(:hover,:focus-visible,[data-state="open"]) { color:var(--md-on-surface); }
+.project-explorer :is(.explorer-tool,.tree-more) :deep(.iconify) { width:16px; height:16px; }
 .explorer-view {
-    height:28px; padding-inline:10px; border-radius:var(--md-border-radius-small,var(--md-border-radius));
+    position:relative; height:30px; padding-inline:10px; border-radius:var(--md-border-radius-small,var(--md-border-radius));
     font-size:13px; font-weight:500; color:var(--md-on-surface-variant);
     transition:background-color var(--app-motion-duration-fast,150ms) var(--app-motion-easing-standard,ease), color var(--app-motion-duration-fast,150ms) var(--app-motion-easing-standard,ease);
 }
+.explorer-view::before { content:""; position:absolute; inset:-7px 0; }
 .explorer-view:hover { color:var(--md-on-surface); background:var(--md-surface-hover); }
-.explorer-view[aria-pressed="true"] { color:var(--md-on-surface); background:var(--md-surface-active,var(--md-surface-hover)); }
+.explorer-view[aria-pressed="true"] { color:var(--md-on-surface); background:var(--md-surface); box-shadow:0 1px 3px color-mix(in srgb,var(--md-on-surface) 14%,transparent); }
 .explorer-tools { display:flex; align-items:center; gap:2px; color:var(--md-on-surface-variant); }
 .explorer-tool[aria-pressed="true"] { color:var(--md-primary); background:color-mix(in srgb,var(--md-primary) 10%,transparent); }
 .explorer-selection {
@@ -860,14 +954,25 @@ function recoveredLocation(node: Node) {
 .explorer-note { padding:2px 10px 6px; font-size:12px; color:var(--md-on-surface-variant); }
 .explorer-empty { padding:16px 10px; font-size:13px; color:var(--md-on-surface-variant); }
 
-/* Themes tune row geometry through --row-icon and --row-gap. */
+.project-switcher { container-type:inline-size; }
+@container (max-width: 255px) {
+    .project-explorer-header { column-gap:4px; }
+    .explorer-views { padding:2px; }
+    .explorer-view { padding-inline:5px; font-size:12px; }
+    .explorer-tools { gap:0; }
+    @media (hover:hover) {
+        .project-explorer .explorer-tool { width:24px; padding-inline:4px; }
+    }
+}
+.project-explorer:not(.project-explorer--compact) .explorer-viewport { margin-inline:-.5rem; }
+/* Themes share row insets, icons and spacing with Recent. */
 .project-explorer { --row-icon:18px; --row-gap:10px; }
 .explorer-row {
-    --indent:16px; --base:10px;
+    --indent:16px; --base:var(--row-inset,10px);
     position:relative; display:flex; align-items:center; gap:0; min-width:0; height:36px;
     padding-inline:calc(var(--base) + var(--depth) * var(--indent)) 4px;
     border-radius:var(--md-border-radius-small,var(--md-border-radius));
-    color:var(--md-on-surface); user-select:none;
+    color:var(--md-on-surface); user-select:none; -webkit-touch-callout:none;
     transition:background-color var(--app-motion-duration-fast,150ms) var(--app-motion-easing-standard,ease), opacity 150ms ease;
 }
 .project-explorer--compact .explorer-row { --base:38px; }
@@ -901,18 +1006,18 @@ function recoveredLocation(node: Node) {
 .explorer-row:is(:hover,:focus-within) .tree-more, .tree-more[data-state="open"] { opacity:1; }
 @media (hover:none) {
     .tree-more { opacity:1; }
-    .explorer-row { height:40px; }
+    .explorer-row { height:50px; }
     .explorer-disclosure .explorer-icon--rest { opacity:0; }
     .explorer-disclosure .explorer-icon--hover { opacity:1; }
 }
 /* Drag and drop: the moving rows fade, and the destination reads as one block with an accent edge. */
-.explorer-row[data-dragged] { opacity:.4; background:transparent; }
+.explorer-row[data-dragged] { opacity:.4; background:transparent !important; }
 .project-explorer[data-explorer-dragging] .explorer-row:hover:not([data-drop]) { background:transparent; }
 .project-explorer[data-explorer-dragging] .tree-more { opacity:0; }
 .explorer-row::after {
     /* The fill and edges overlap by 1px so fractional row edges leave no seams. */
-    --drop-fill:color-mix(in srgb,var(--md-primary) 5%,var(--md-surface));
-    --drop-edge:color-mix(in srgb,var(--md-primary) 40%,var(--md-surface));
+    --drop-fill:color-mix(in srgb,var(--project-accent,var(--md-primary)) 8%,var(--md-surface));
+    --drop-edge:color-mix(in srgb,var(--project-accent,var(--md-primary)) 55%,var(--md-surface));
     --drop-radius:var(--md-border-radius-small,var(--md-border-radius));
     content:''; position:absolute; inset:0 0 -1px; pointer-events:none;
     border:1.5px solid var(--drop-edge);
@@ -927,6 +1032,16 @@ function recoveredLocation(node: Node) {
 .explorer-row[data-drop-edge~="first"]::after { border-top-color:var(--drop-edge); border-start-start-radius:var(--drop-radius); border-start-end-radius:var(--drop-radius); }
 .explorer-row[data-drop-edge~="last"]::after { bottom:0; border-bottom-color:var(--drop-edge); border-end-start-radius:var(--drop-radius); border-end-end-radius:var(--drop-radius); }
 .explorer-row[data-drop] .explorer-icon { color:var(--md-on-surface); }
+.explorer-row[data-insert]::after {
+    inset-block: 1px auto;
+    inset-inline-start: calc(var(--base) + var(--depth) * var(--indent));
+    height: 3px;
+    background: var(--project-accent, var(--md-primary));
+    border: 0;
+    border-radius: var(--md-border-radius-small);
+    opacity: 1;
+}
+.explorer-row[data-insert="after"]::after { inset-block: auto 1px; }
 /* After a move, the rows glow briefly where they landed. */
 .explorer-row[data-landed] { animation:explorer-landed 1.2s var(--app-motion-easing-standard,ease-out); }
 @keyframes explorer-landed {

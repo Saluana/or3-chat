@@ -8,6 +8,15 @@ import type { PortableActivation } from '~/composables/plugins/portable-client-r
  * recording them and rendering nothing made the advertised contribution API
  * produce invisible UI. Withdrawal has to hide them again.
  */
+const openSidebar = vi.fn();
+const openPane = vi.fn();
+const closeMobile = vi.fn();
+vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ openSidebarPlugin: openSidebar }));
+vi.mock('~/utils/sidebarLayoutApi', () => ({ closeSidebarIfMobile: () => closeMobile() }));
+vi.mock('~/composables/plugins/portable-pane', () => ({
+    portablePaneId: (id: string) => 'pane-' + id,
+    openPortablePane: (id: string) => openPane(id),
+}));
 const invokeMock = vi.fn();
 const prepareMock = vi.fn();
 const executeMock = vi.fn();
@@ -17,12 +26,14 @@ const scheduleRecoveryMock = vi.fn();
 const sourceMock = vi.fn();
 const getDocumentInDbMock = vi.fn();
 const activations = reactive(new Map<string, unknown>());
+const pause = ref<string | null>(null);
 const routeQuery: Record<string, unknown> = {};
 const fetchMock = vi.fn();
 const navigateToMock = vi.fn();
 const drafts = new Map<string, { values: Record<string, string | boolean>; dirty: Set<string> }>();
 
-vi.mock('~/composables/plugins/portable-client-runtime', () => ({
+vi.mock('~/composables/plugins/portable-client-runtime', async (importOriginal) => ({
+    readFieldReplacement: (await importOriginal<typeof import('~/composables/plugins/portable-client-runtime')>()).readFieldReplacement,
     activatePortableClient: (...args: unknown[]) => activateMock(...args),
     restartPortableClient: (...args: unknown[]) => activateMock(sourceMock(...args)),
     usePortableActivations: () => activations,
@@ -30,6 +41,8 @@ vi.mock('~/composables/plugins/portable-client-runtime', () => ({
     ensurePortableClientActivation: (...args: unknown[]) => ensureMock(...args),
     schedulePortableClientRecovery: (...args: unknown[]) => scheduleRecoveryMock(...args),
     getPortableClientSource: (...args: unknown[]) => sourceMock(...args),
+    getPortableClientPause: () => pause.value,
+    finishPausedPortableClient: () => {},
     getPortableClientDraft: (pluginId: string, workspaceId: string, surface: string) => {
         const key = `${workspaceId}:${pluginId}:${surface}`;
         if (!drafts.has(key)) drafts.set(key, { values: reactive({}), dirty: new Set() });
@@ -80,6 +93,7 @@ function prepared(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
     drafts.clear();
+    pause.value = null;
     invokeMock.mockReset();
     prepareMock.mockReset();
     executeMock.mockReset();
@@ -272,6 +286,31 @@ describe('PortableClientView host actions', () => {
         expect(executeMock).toHaveBeenCalledTimes(1);
     })
 
+    it.each(['while the confirmation is open', 'while the result is being prepared'])('drops a pending replacement when access pauses %s', async (when) => {
+        const replacement = { ok: true, prepared: prepared({ action: 'host.document.replace', requiresConfirmation: true }) };
+        let answer!: (value: unknown) => void;
+        prepareMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+        const wrapper = shell([
+            { type: 'button', id: 'replace', label: 'Replace', action: 'host.document.replace' },
+        ]);
+        await wrapper.get('button[data-action="host.document.replace"]').trigger('click');
+        if (when === 'while the confirmation is open') {
+            answer(replacement);
+            await flushPromises();
+            expect(wrapper.find('[data-testid="portable-host-confirm"]').exists()).toBe(true);
+        }
+        pause.value = 'plan-required';
+        answer(replacement);
+        await flushPromises();
+        expect(wrapper.find('[data-testid="portable-host-confirm"]').exists()).toBe(false);
+
+        // Renewing must not bring the old question back.
+        pause.value = null;
+        await flushPromises();
+        expect(wrapper.find('[data-testid="portable-host-confirm"]').exists()).toBe(false);
+        expect(executeMock).not.toHaveBeenCalled();
+    });
+
     it('disables the plugin tree while a confirmation is pending', async () => {
         routeQuery.documentId = 'doc_1';
         prepareMock.mockResolvedValue({
@@ -300,6 +339,52 @@ describe('PortableClientView host actions', () => {
         expect(wrapper.get('button[data-action="plugin.run"]').attributes('disabled')).toBeDefined();
         expect(invokeMock).not.toHaveBeenCalled();
     })
+
+    it.each(['render', 'startup'])('keeps a renewed pane paused until both startup and render finish (%s first)', async (first) => {
+        const nodes = [{ type: 'field.textarea', id: 'notes', label: 'Notes', value: '' }];
+        const wrapper = shell(nodes);
+        const banner = '[data-testid="portable-plugin-paused"]';
+        await wrapper.get('textarea').setValue('Still typing');
+        pause.value = 'shop-unavailable';
+        await flushPromises();
+        const old = activations.get('sample.plugin') as { status: string };
+        old.status = 'stopped';
+        pause.value = null;
+        await flushPromises();
+        expect(wrapper.get(banner).text()).toContain('Reopening');
+
+        const view = { title: null, nodes } as never;
+        activations.set('sample.plugin', activation({
+            generation: 2, status: first === 'startup' ? 'active' : 'starting',
+            view: first === 'render' ? view : null,
+        }));
+        await flushPromises();
+        expect(wrapper.find(banner).exists()).toBe(true);
+        expect(wrapper.get('textarea').attributes('disabled')).toBeDefined();
+
+        activations.set('sample.plugin', activation({ generation: 2, view }));
+        await flushPromises();
+        expect(wrapper.find(banner).exists()).toBe(false);
+        expect(wrapper.get('textarea').attributes('disabled')).toBeUndefined();
+        expect(wrapper.get('textarea').element.value).toBe('Still typing');
+        wrapper.unmount();
+    });
+
+    it('offers a retry for expired sign-in without showing the server error', async () => {
+        sourceMock.mockReturnValue({ descriptor: { name: 'Tasks' }, workspaceId: 'ws-1' });
+        activations.set('sample.plugin', activation({
+            status: 'blocked', blockCode: 'activation-session-required', blockMessage: 'Unauthorized',
+        }));
+        const wrapper = mount(PortableClientView, { props: { pluginId: 'sample.plugin', surface: 'sidebar' }, global });
+        const panel = wrapper.get('[data-testid="portable-plugin-blocked"]');
+        expect(panel.text()).toContain('verify your sign-in');
+        expect(panel.text()).not.toContain('Unauthorized');
+        activateMock.mockResolvedValueOnce(activation());
+        await panel.get('button').trigger('click');
+        await flushPromises();
+        expect(activateMock).toHaveBeenCalled();
+        wrapper.unmount();
+    });
 
     it('keeps typed fields and offers restart after a stopped activation', async () => {
         sourceMock.mockReturnValue({ descriptor: {}, workspaceId: 'ws-1', runtimeEntry: undefined });
@@ -608,6 +693,39 @@ describe('portable surface recovery', () => {
             wrapper.unmount();
             vi.useRealTimers();
         }
+    });
+
+    it('offers the plugin sidebar from a text-only empty pane', async () => {
+        openSidebar.mockResolvedValue(true);
+        activations.set('sample.plugin', activation({
+            view: {
+                title: null, nodes: [{ type: 'heading', text: 'Tasks' }, { type: 'text', text: 'Create a list' }],
+                navigation: [{ type: 'stack', direction: 'row', children: [{ type: 'heading', text: 'My Lists' }] }],
+            },
+        }));
+        const wrapper = mount(PortableClientView, { props: { pluginId: 'sample.plugin', surface: 'pane' }, global });
+        const button = wrapper.findAll('*').find(el => el.text() === 'Open sidebar');
+        await button!.trigger('click');
+        await flushPromises();
+        expect(openSidebar).toHaveBeenCalledWith('pane-sample.plugin');
+        wrapper.unmount();
+    });
+
+    it.each([true, false])('closes the mobile drawer only after successful list activation (%s)', async (opened) => {
+        openPane.mockResolvedValue(opened);
+        closeMobile.mockClear();
+        invokeMock.mockResolvedValue({ ok: true });
+        activations.set('sample.plugin', activation({
+            view: { title: null, nodes: [], navigation: [
+                { type: 'item', id: 'list', label: 'Inbox', action: 'navigation.open:inbox' },
+            ] },
+        }));
+        const wrapper = mount(PortableClientView, { props: { pluginId: 'sample.plugin', surface: 'sidebar' }, global });
+        await wrapper.get('.portable-item button').trigger('click');
+        await flushPromises();
+        expect(openPane).toHaveBeenCalledWith('sample.plugin');
+        expect(closeMobile).toHaveBeenCalledTimes(opened ? 1 : 0);
+        wrapper.unmount();
     });
 
     it('shows the main view in the sidebar when the plugin has no navigation tree', () => {

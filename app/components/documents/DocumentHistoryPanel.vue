@@ -16,13 +16,16 @@
             />
         </div>
 
-        <div v-if="loading" class="empty-state or3-loading-delay">Loading history…</div>
-        <div v-else-if="!revisions.length" class="empty-state">
+        <div v-if="loading && !revisions.length" role="status" class="or3-loading-delay space-y-2">
+            <span class="sr-only">Loading revision history…</span>
+            <USkeleton v-for="i in 4" :key="i" class="h-[4.5rem]" />
+        </div>
+        <div v-else-if="!error && !revisions.length" class="empty-state">
             <UIcon :name="historyIcon" />
             <strong>No saved versions yet</strong>
             <span>Versions are saved after 30 seconds without edits.</span>
         </div>
-        <div v-else class="revision-list">
+        <div v-else-if="revisions.length" class="revision-list">
             <UButton
                 v-for="revision in revisions"
                 :key="revision.manifest.revisionId"
@@ -48,6 +51,7 @@
 
         <AppModal
             v-model:open="previewOpen"
+            @after:leave="!previewOpen && (selected = null)"
             :title="previewTitle"
             :description="previewDescription"
         >
@@ -73,7 +77,9 @@ import AppModal from '~/components/ui/AppModal.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { JSONContent } from '@tiptap/core';
 import { useIcon } from '~/composables/useIcon';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { getDb, subscribeActiveWorkspaceDb } from '~/db/client';
+import { documentNodeText } from '~/utils/documents/document-content';
 import {
     listCompleteDocumentRevisions,
     type CompleteDocumentRevision,
@@ -119,13 +125,21 @@ function load() {
     const isCurrent = () => !didUnmount && generation === requestGeneration && getDb() === db && props.documentId === id;
     loading.value = true;
     error.value = '';
-    historySubscription = liveQuery(() => listCompleteDocumentRevisions(id, db)).subscribe({
+    historySubscription = liveQuery(() => listCompleteDocumentRevisions(id, db, {
+        current: isCurrent,
+        firstPage(page) {
+            if (isCurrent() && !revisions.value.length) revisions.value = page;
+        },
+    })).subscribe({
         next(loaded) {
             if (!isCurrent()) return;
             revisions.value = loaded;
             loading.value = false;
             error.value = '';
-            if (selected.value && !loaded.some(item => item.manifest.revisionId === selected.value!.manifest.revisionId)) closePreview();
+            if (selected.value && !loaded.some(item => item.manifest.revisionId === selected.value!.manifest.revisionId)) {
+                closePreview();
+                selected.value = null;
+            }
         },
         error() {
             if (!isCurrent()) return;
@@ -163,11 +177,10 @@ function openPreview(revision: CompleteDocumentRevision) {
 
 function closePreview() {
     previewOpen.value = false;
-    selected.value = null;
 }
 
 async function restoreSelected() {
-    if (!selected.value || props.readOnly || busy.value) return;
+    if (!previewOpen.value || !selected.value || props.readOnly || busy.value) return;
     const revision = selected.value;
     const scope = scopeGeneration;
     busy.value = true;
@@ -175,7 +188,7 @@ async function restoreSelected() {
     try {
         if (props.restoreRevision) await props.restoreRevision(revision);
         else emit('restore', revision);
-        if (scope === scopeGeneration) closePreview();
+        if (scope === scopeGeneration && selected.value === revision) closePreview();
     } catch {
         if (scope === scopeGeneration) error.value = 'This version could not be restored. Review your current document and try again.';
     } finally {
@@ -200,30 +213,33 @@ function sourceLabel(source: string) {
         : 'Automatically saved';
 }
 
-function nodeText(node: JSONContent): string {
-    if (node.text) return node.text;
-    return (node.content ?? []).map(nodeText).join('');
-}
-
 function previewLines(content: JSONContent) {
     return (content.content ?? []).slice(0, 12)
-        .map(nodeText)
+        .flatMap((node) => documentNodeText(node, '\n').split('\n'))
         .map((line) => line.trim())
         .filter(Boolean);
 }
 
-watch(previewOpen, (open) => {
-    if (!open) selected.value = null;
-});
-function resetScope() {
+function invalidateScope() {
+    historySubscription?.unsubscribe();
     scopeGeneration += 1;
     generation += 1;
     revisions.value = [];
     busy.value = false;
     closePreview();
-    void load();
+    selected.value = null;
+    loading.value = true;
+    error.value = '';
 }
-watch(() => props.documentId, resetScope);
+watch(() => {
+    const owner = getLocalWorkspaceSession();
+    return JSON.stringify([owner?.user?.id, owner?.workspace?.id, owner?.role, owner?.authorizationRevision]);
+}, invalidateScope, { flush: 'sync' });
+function resetScope() {
+    invalidateScope();
+    load();
+}
+watch(() => props.documentId, resetScope, { flush: 'sync' });
 const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(resetScope);
 onBeforeUnmount(() => {
     didUnmount = true;

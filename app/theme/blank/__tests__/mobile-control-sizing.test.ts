@@ -10,8 +10,8 @@ const blankStyles = readFileSync(
     resolve(process.cwd(), 'app/theme/blank/styles.css'),
     'utf8',
 );
-const chatInput = readFileSync(
-    resolve(process.cwd(), 'app/theme/blank/components/ChatInput.vue'),
+const chatInput = blankStyles + readFileSync(
+    resolve(process.cwd(), 'app/theme/_shared/composer-shell-base.css'),
     'utf8',
 );
 const chatOverrides = readFileSync(
@@ -75,12 +75,13 @@ describe('blank theme mobile control sizing', () => {
     it('preserves the mobile caret and standalone document controls', () => {
         expect(chatInput).toContain('position: static');
         expect(chatInput).toContain('float: left');
-        expect(chatInput).toContain('height: 0');
+        expect(blankStyles).toContain("@import '../_shared/composer-shell-base.css'");
+        expect(chatInput).toContain('margin-block-end: -1lh');
         expect(chatInput).toContain('margin-inline-start: -2px');
         expect(chatInput).toContain('line-height: 1.25 !important');
         expect(chatInput).toContain('caret-color: transparent');
         expect(chatInput).toContain('height: 1rem');
-        expect(chatInput).toContain('blank-mobile-caret-blink');
+        expect(chatInput).toContain('or3-composer-mobile-caret-blink');
         expect(blankStyles).toContain('(display-mode: standalone)');
         expect(blankStyles).toContain(
             'padding-bottom: max(34px, env(safe-area-inset-bottom)) !important',

@@ -39,7 +39,7 @@ import { requireCan, requireSession } from '../../../auth/can';
 import { resolveSessionContext } from '../../../auth/session';
 import { EXTENSIONS_BASE_DIR } from '../../../admin/extensions/paths';
 import { getWorkspaceSettingsStore } from '../../../admin/stores/registry';
-import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
+import { CONNECT_PUBLIC_BODY_LIMIT_BYTES, readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { requirePluginMutation } from '../../../utils/plugins/connections/api-context';
 import { resolveConnectionService } from '../../../utils/plugins/connections/resolve';
 import { listConnectionProviders } from '../../../utils/plugins/connections/providers/registry';
@@ -63,10 +63,13 @@ import {
     resolveAllowedModels,
     resolveHostModelPrices,
 } from '../../../utils/plugins/ai/model-catalog';
+import { requireWorkspaceModel, readWorkspaceModels } from '../../../utils/chat/workspace-models';
+import { isModelHidden } from '~~/shared/ai/workspace-models';
+import { generatePluginImage, OPENAI_IMAGE_ROUTE } from '../../../utils/plugins/ai/image-generation';
 import { createOpenRouterPluginProvider } from '../../../utils/plugins/ai/openrouter-client';
 import { CONNECTIONS_DISPATCH_METHOD } from '../../../utils/plugins/connections/broker-binding';
 import { REMOTE_CAPABILITY_METHODS } from '~~/shared/plugins/isolation/capability-bridge';
-import { DEFAULT_CONTAINMENT_BUDGETS } from '~~/shared/plugins/isolation/budgets';
+import { capabilityDeadlineMs, DEFAULT_CONTAINMENT_BUDGETS } from '~~/shared/plugins/isolation/budgets';
 import {
     HostRpcBroker,
     type HostRpcHandlerContext,
@@ -74,6 +77,8 @@ import {
 } from '~~/shared/plugins/isolation/host-rpc-broker';
 import {
     RPC_ENVELOPE_VERSION,
+    RPC_MAX_MESSAGE_BYTES,
+    measureWireValue,
     type RpcEnvelope,
 } from '~~/shared/plugins/isolation/rpc-envelope';
 import {
@@ -155,15 +160,13 @@ function trackClientDisconnect(event: H3Event): ClientDisconnectTracker {
 }
 
 /** Clamp a plugin-requested call deadline to the host ceiling. */
-function clampCallDeadlineMs(requestedMs: number | undefined): number {
+function clampCallDeadlineMs(requestedMs: number | undefined, method: string, params: Readonly<Record<string, unknown>>): number {
     const requested =
         typeof requestedMs === 'number' && Number.isFinite(requestedMs) && requestedMs > 0
             ? requestedMs
             : undefined;
-    return Math.min(
-        requested ?? DEFAULT_CONTAINMENT_BUDGETS.defaultCallDeadlineMs,
-        DEFAULT_CONTAINMENT_BUDGETS.defaultCallDeadlineMs
-    );
+    const ceiling = capabilityDeadlineMs(method, params);
+    return Math.min(requested ?? ceiling, ceiling);
 }
 
 export default defineEventHandler(async (event) => {
@@ -186,9 +189,13 @@ export default defineEventHandler(async (event) => {
     }
     requireCan(session, 'workspace.write', { kind: 'workspace', id: workspaceId });
 
-    const body = await readLimitedJsonBody<CapabilityBody | undefined>(event);
+    const body = await readLimitedJsonBody<CapabilityBody | undefined>(event, RPC_MAX_MESSAGE_BYTES);
     const activationId = typeof body?.activationId === 'string' ? body.activationId.trim() : '';
     const method = typeof body?.method === 'string' ? body.method : '';
+    if (method !== REMOTE_CAPABILITY_METHODS.imageGenerate) {
+        const measured = measureWireValue(body ?? {}, { maxBytes: CONNECT_PUBLIC_BODY_LIMIT_BYTES });
+        if (!measured.ok) throw createError({ statusCode: 413, statusMessage: 'Request body exceeds capability limits.' });
+    }
     const params =
         body?.params && typeof body.params === 'object' && !Array.isArray(body.params)
             ? (body.params as Readonly<Record<string, unknown>>)
@@ -316,7 +323,7 @@ export default defineEventHandler(async (event) => {
     // preparation as well as dispatch: a stalled budget read must not retain
     // the slot past the configured call deadline. The broker keeps its own
     // deadline as a backstop; it starts later, so this timer fires first.
-    const callDeadlineMs = clampCallDeadlineMs(requestedDeadline);
+    const callDeadlineMs = clampCallDeadlineMs(requestedDeadline, method, params);
     // Holder object: the timer callback flips this across awaits, which a
     // narrowed local boolean would misrepresent to the type checker.
     const admissionClock = { timedOut: false };
@@ -453,7 +460,7 @@ export default defineEventHandler(async (event) => {
             budget: {
                 admitCall: () => ({ ok: true }),
                 releaseCall: () => undefined,
-                clampDeadlineMs: (requestedMs) => clampCallDeadlineMs(requestedMs),
+                clampDeadlineMs: (requestedMs) => clampCallDeadlineMs(requestedMs, method, params),
             },
             // The HTTP boundary above resolved the opaque handle and re-checked
             // live state; the broker adds method/grant/deadline/abort
@@ -518,28 +525,46 @@ async function buildCapabilityMethods(input: {
     readonly settingsStore: ReturnType<typeof getWorkspaceSettingsStore>;
 }): Promise<readonly HostRpcMethodSpec[]> {
     const { config, record } = input;
+    if (input.method === REMOTE_CAPABILITY_METHODS.imageGenerate) {
+        return [{
+            method: REMOTE_CAPABILITY_METHODS.imageGenerate,
+            grant: 'ai.images.generate',
+            handler: (params, context) => generatePluginImage(params, {
+                config,
+                authorize: () => requireWorkspaceModel(input.event, record.workspaceId, OPENAI_IMAGE_ROUTE),
+                resolveKey: async () => (await resolveOpenAiCredential(input.event)).apiKey,
+                baseUrl: config.openaiBaseUrl,
+                store: input.settingsStore,
+                workspaceId: record.workspaceId,
+                userId: record.userId,
+                pluginId: record.pluginId,
+                signal: context.signal,
+            }),
+        }];
+    }
     const methods: HostRpcMethodSpec[] = [];
-
+    const aiMethod = input.method === AI_MODELS_METHOD || input.method === PLUGIN_AI_COMPLETE_METHOD;
+    const trusted = aiMethod && (await readPackageManifest(input.installedPath)).trust === 'trusted-host';
+    const policy = aiMethod ? await readWorkspaceModels(input.event, record.workspaceId) : null;
+    const allowedModels = resolveAllowedModels(config).filter(id => id !== OPENAI_IMAGE_ROUTE &&
+        (!policy || !isModelHidden(policy, id)));
     methods.push({
         method: AI_MODELS_METHOD,
-        grant: 'network.http',
+        grant: trusted ? 'ai.models' : 'network.http',
         // A disclosure, not an authority: the allowlist, its prices and the
         // enforced limits. Unconfigured hosts answer explicitly instead of
         // appearing to offer models that every call would refuse.
         handler: () =>
             buildPluginModelCatalog({
-                allowed: resolveAllowedModels(config),
+                allowed: allowedModels,
                 prices: resolveHostModelPrices(config),
             }),
     });
 
-    const trusted = input.method === PLUGIN_AI_COMPLETE_METHOD
-        && (await readPackageManifest(input.installedPath)).trust === 'trusted-host';
     const aiGrant = trusted ? 'ai.provider' : 'network.http';
     const mayComplete = input.method === PLUGIN_AI_COMPLETE_METHOD
         && evaluateReviewedPluginGrant(record.grants, aiGrant).allowed;
     // The OpenAI router lends its key only when the operator's allowlist names an OpenAI model.
-    const allowedModels = resolveAllowedModels(config);
     const openRouterKey = mayComplete ? (await resolveOpenRouterCredential(input.event)).apiKey : undefined;
     const openAiKey = mayComplete && allowedModels.some(isOpenAiModel)
         ? (await resolveOpenAiCredential(input.event)).apiKey : undefined;
@@ -759,12 +784,9 @@ async function dispatchConnection(
         throw Object.assign(new Error(outcome.message), { rpcCode: 'policy-denied' });
     }
     if (outcome.status === 'failed') {
-        return {
-            ok: false,
-            operationId: outcome.operationId,
-            code: outcome.code,
-            message: outcome.message,
-        };
+        throw Object.assign(new Error(outcome.message), {
+            rpcCode: outcome.code === 'unknown' ? 'internal' : outcome.code,
+        });
     }
     return { ok: true, operationId: outcome.operationId, response: outcome.response };
 }
@@ -775,14 +797,16 @@ function capabilityError(
     details?: Readonly<Record<string, unknown>>
 ) {
     const statusCode =
-        code === 'budget-exceeded'
+        code === 'budget-exceeded' || code === 'rate-limit'
             ? 429
             : code === 'cancelled'
               ? 499
               : code === 'deadline-exceeded'
                 ? 504
-                : code === 'unavailable'
+                : code === 'unavailable' || code === 'provider-outage'
                   ? 503
+                  : code === 'network-failure' || code === 'response-too-large'
+                    ? 502
                   : code === 'internal'
                     ? 500
                     : code === 'unknown-method' ||

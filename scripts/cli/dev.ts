@@ -12,7 +12,7 @@
  * - If the port is busy, explains what is likely wrong and offers to start
  *   on the next free port (interactive) or exits with instructions (CI).
  */
-import crossSpawn from 'cross-spawn';
+import { spawnSync } from 'cross-spawn';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import readline from 'node:readline/promises';
@@ -31,7 +31,7 @@ import { prepareConvexBackend } from '../../shared/dev/convex-backend';
 import { prepareSourceSecrets } from '../../shared/dev/secrets';
 import { nuxtRuntime, usesBunSqlite, usesSqliteProvider } from '../../shared/dev/nuxt-runtime';
 import { createDevelopmentEnvironment, developmentEnvFile } from '../../shared/dev/environment';
-import { superviseDevelopment, createDevelopmentPrerequisiteCheck } from '../../shared/dev/restart-supervisor';
+import { superviseDevelopment, createDevelopmentPrerequisiteCheck, watchOwnerProcess } from '../../shared/dev/restart-supervisor';
 
 const inheritedEnvironment = { ...process.env };
 let reloadEnvironment: () => Promise<NodeJS.ProcessEnv>;
@@ -57,7 +57,7 @@ function enabled(value: string | undefined): boolean {
 
 function probeRuntime(runtime: string, source: string, label: string): void {
     // Explicit exit also covers Bun versions that lose uncaught CJS errors in -e.
-    const result = crossSpawn.sync(runtime, ['-e', `
+    const result = spawnSync(runtime, ['-e', `
         try { ${source} } catch (error) {
             console.error(error instanceof Error ? error.message : String(error));
             process.exit(1);
@@ -317,6 +317,10 @@ async function runNuxtDev(argv: string[]): Promise<number> {
     // Keep handling repeated signals until both Nuxt and the vault have closed.
     process.on('SIGINT', interrupt);
     process.on('SIGTERM', interrupt);
+    // A closed terminal or agent shell must not leave Nuxt or the vault running.
+    process.on('SIGHUP', interrupt);
+    // Read the launcher's environment only: a PID saved in .env would be stale.
+    const unwatchOwner = watchOwnerProcess(inheritedEnvironment.OR3_DEV_OWNER_PID, interrupt);
     let secrets: Awaited<ReturnType<typeof prepareSourceSecrets>> | undefined;
     try {
         const localProviders = await prepareLocalProviders(process.cwd());
@@ -364,6 +368,7 @@ async function runNuxtDev(argv: string[]): Promise<number> {
         if (!controller.signal.aborted || error !== controller.signal.reason) throw error;
         return 0;
     } finally {
+        unwatchOwner();
         try { await secrets?.close(); }
         finally {
             // The CLI may still be exiting when another queued signal arrives.
@@ -371,6 +376,7 @@ async function runNuxtDev(argv: string[]): Promise<number> {
             if (!isDirectRun) {
                 process.off('SIGINT', interrupt);
                 process.off('SIGTERM', interrupt);
+                process.off('SIGHUP', interrupt);
             }
         }
     }

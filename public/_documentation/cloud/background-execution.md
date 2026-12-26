@@ -72,7 +72,12 @@ Background chat admission requires a coherent job-provider capability set:
 `saveTerminalSnapshot`, `setHistoryPhase`, and `getPendingHistoryJobs`. A
 provider missing any of these is rejected before job creation or model execution;
 recovery workers use the same requirement. Providers must implement fenced
-checkpoint and terminal writes, including for server-side tools.
+checkpoint and terminal writes, including for server-side tools. Providers can
+also implement optional `completeAdmissionHistoryPhase` (atomically transitioning
+`admission_pending` to `ready` while still streaming or `finalization_pending` if
+already terminal) and `deferHistoryRetry` (per-job retry backoff so one failing
+history delivery cannot starve unrelated workspaces); recovery workers fall back
+safely and isolate per-job errors when those optional hooks are absent.
 
 Polling and SSE project the same current attempt and visible content, reasoning,
 tools, workflow, usage, and terminal state. An attempt change resets the client
@@ -89,6 +94,22 @@ checks `/api/jobs/client-tool/capability` before admission. If the selected job
 provider lacks the durable claim/settle bridge, that turn uses the foreground
 tool loop. The server also rejects an unsupported browser-tool admission before
 creating a job or contacting the model.
+
+### Durable server tools
+
+A trusted server tool can checkpoint private state in the chat job, reuse a saved outcome, and publish each result as it finishes. The worker keeps its renewable job lease and one worker slot while running tools, including video polling. This path uses the chat job provider directly. It has no dependency on Workflows.
+
+[Managed media tools](/documentation/plugins/or-media) automatically use the workspace’s existing storage provider when background streaming, persistent jobs with lease recovery, the browser tool bridge, canonical chat history, tool result retention, workspace items, posts snapshots and file sync are available. No media-specific storage settings are required. Static builds, in-memory jobs and incompatible providers keep media in the foreground.
+
+Each generated file goes straight to the configured storage provider under the normal workspace permissions, upload limits and quota. The job stores the content hash, upload identifiers and Files sync operation IDs. It keeps media bytes and signed upload URLs out of the job record. A replacement worker can finish an interrupted commit or replay the same Files writes. If a provider assigns its object ID only after upload and that response was lost, recovery depends on whether OR3 can match the file by hash in the workspace.
+
+Check that the signed-in capability response includes `durableMediaVersion: 1`. For a test, send a job in a non-project chat with Files and the tools enabled. Once the server accepts it, close the tab, reopen the chat and verify that the files and inline results appear. On a test instance with a simulated provider, stop the worker after a video polling handle is saved. A replacement should resume polling and issue no second generation POST.
+
+The server captures default model IDs for the turn and checks the active account, workspace, generation, model policy and billing credential before dispatch. It can resolve synced SHA-256 attachments and up to twelve recent verified same-chat results. Wait for sync or attach the original file when a reference is unavailable. Changes to defaults and other browser-only tools still need the originating browser.
+
+The worker can run up to five independent calls at a time. Calls that depend on a previous output wait. The worker polls for up to 15 minutes from call start. If polling times out or temporary failures exhaust the retries, the originating user can retrieve the existing video from the card for up to 24 hours. The encrypted handle is bound to the account, workspace, endpoint and billing connection. Provider retention may be shorter. A worker that stops before the upload completes can lose an image. If OR3 cannot confirm the outcome or recover the original result, it stops without resubmitting the paid request. Check Files and provider activity before explicitly trying again. Stop cannot guarantee a provider refund.
+
+### Delegated chats and browser tools
 
 Without a compatible durable provider, `delegate_chat` waits for a child chat
 in the originating browser, even when the parent is a background job. Keep that browser open until the response is
@@ -310,6 +331,16 @@ another paid generation. If recovery cannot establish the result (including a
 malformed successful start response), an explicit uncertain-admission error retains
 the original admission ID. Send and Continue leave canonical rows pending and
 warn against resubmission instead of turning uncertainty into a failed generation.
+
+After reload the browser retries the admission lookup a limited number of
+times and can try again when connectivity returns. A connection or sign-in
+failure leaves the result pending. Reconnecting uses the original admission
+and does not submit another generation.
+
+The event stream sends named `heartbeat` events during quiet periods. If the
+browser receives neither job data nor a heartbeat for 45 seconds, it closes
+that connection and falls back to status checks and reconnection. This
+timeout does not cancel the server job.
 
 A matching finalization receipt still acknowledges the original request after its
 thread is deleted. A workspace member with read access can look up their own
@@ -534,6 +565,15 @@ Client tracking is handled by `app/utils/chat/useAi-internal/backgroundJobs.ts`:
   - `workflow.execution:action:complete`
 
 After the first status snapshot, the browser sends the text and reasoning offsets it has already received. The status endpoint returns the new portions. A new generation attempt restores the full snapshot.
+
+Offset polls can opt in with `tv=1`. For large results in bounded
+lists of completed tools with no nested data, the server returns
+the full visible tool list and an opaque `tool_validator`. The browser echoes only
+that token in `tv` on subsequent polls in the same run and attempt. A matching
+`tools_unchanged` response reuses the retained list before delivering updates.
+Changes, resets and terminal responses use normal snapshots. An invalid reuse
+response disables reuse for the rest of the poll run. Older clients and
+servers continue to exchange full tool lists.
 
 Each job has one process-local tracker and one adaptive reconciliation transport,
 regardless of viewer count. An attach sends its authorized snapshot immediately.

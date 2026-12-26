@@ -20,6 +20,9 @@
             class="flex-1 min-w-0 min-h-0"
             :active-thread="props.activeThread"
             :items="items"
+            :observe-search-rows="observeSearchRows"
+            :read-error="searchFailed ? 'Couldn’t refresh search results.' : projectsFailed ? 'Couldn’t refresh projects.' : ''"
+            :retry-reads="retrySidebarReads"
             :projects="projects"
             :expanded-projects="expandedProjects"
             :docs="docs"
@@ -60,8 +63,8 @@
             @sidebar-footer-action="handleSidebarFooterAction"
         />
         <!-- Mobile-only bottom navigation bar (replaces the icon rail) -->
-        <SidebarSideMobileBottomNav
-            v-if="isMobile"
+        <SideMobileBottomNavAsync
+            v-if="isMobile && mobileNavActivated"
             @new-chat="onNewChat"
             @new-document="createDocument"
             @new-project="openCreateProject"
@@ -71,6 +74,7 @@
     </div>
 
     <SidebarEntityModals
+        v-if="entityModalsActivated"
         :rename-modal-props="renameModalProps"
         :show-rename-modal="showRenameModal"
         :rename-title="renameTitle"
@@ -142,6 +146,11 @@ import { policyNumber } from '~~/shared/config/operator-policy';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import {
+    inject,
+    provide,
+    readonly,
+    getCurrentScope,
+    onScopeDispose,
     onMounted,
     onUnmounted,
     ref,
@@ -150,9 +159,10 @@ import {
     computed,
     nextTick,
     defineAsyncComponent,
+    type Ref,
 } from 'vue';
 import { useHooks } from '~/core/hooks/useHooks';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { ThreadHasDescendantsError } from '~/db/threads';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
@@ -189,8 +199,10 @@ import { relatedChatsNotice } from '~/utils/projects/related-chats';
 import { createSidebarModalProps } from '~/components/sidebar/modalProps';
 import type { ThreadItem, DocumentItem } from '~/types/sidebar';
 import { getOpenDocumentIds, getOpenThreadIds } from '~/utils/multiPaneHelpers';
+import SidebarEntityModals from './SidebarEntityModals.vue';
 const SidebarAddToProjectModal = defineAsyncComponent(() => import('./SidebarAddToProjectModal.vue'));
 const SidebarCreateProjectModal = defineAsyncComponent(() => import('./SidebarCreateProjectModal.vue'));
+const SideMobileBottomNavAsync = defineAsyncComponent(() => import('./SideMobileBottomNav.vue'));
 import {
     isDocumentPost,
     type SidebarRenamePayload,
@@ -254,7 +266,7 @@ const sideNavContentRef = ref<SideNavContentInstance | null>(null);
 const items = shallowRef<Thread[]>([]);
 const projects = shallowRef<Array<Project & { pinned: boolean }>>([]);
 const expandedProjects = ref<string[]>([]);
-import { useSidebarSearch } from '~/composables/sidebar/useSidebarSearch';
+import { matchesSidebarTitle } from '~/utils/sidebar/title-match';
 import { useSidebarProjectDisplay } from '~/composables/sidebar/useSidebarProjectDisplay';
 import {
     useSidebarSections,
@@ -325,36 +337,51 @@ async function handleSidebarFooterAction(entry: SidebarFooterActionEntry) {
     }
 }
 
-const {
-    query: sidebarQuery,
-    threadResults,
-    projectResults,
-    documentResults,
-} = useSidebarSearch(items, projects, docs);
+const sidebarQuery = ref('');
+const { displayProjects } = useSidebarProjectDisplay({ sidebarQuery, projects, documentsEnabled });
 
-const { displayThreads, displayProjects, displayDocuments } =
-    useSidebarProjectDisplay({
-        sidebarQuery,
-        items,
-        projects,
-        docs,
-        threadResults,
-        projectResults,
-        documentResults,
-        documentsEnabled,
-    });
+// Only extension pages and sections request the legacy entity collections.
+// Built-in activity and project shortcuts already read their own bounded pages.
+const readers = { threads: ref(0), documents: ref(0) };
+const scopes = { threads: new WeakSet(), documents: new WeakSet() };
+function observeSearchRows(kind: keyof typeof readers) {
+    const scope = getCurrentScope() ?? readers;
+    if (scopes[kind].has(scope)) return;
+    scopes[kind].add(scope);
+    const count = readers[kind];
+    count.value++;
+    if (getCurrentScope()) onScopeDispose(() => { count.value--; });
+}
+const displayThreads = computed(() => items.value.filter(row =>
+    matchesSidebarTitle(row.title, sidebarQuery.value, 'Untitled Chat')));
+const displayDocuments = computed(() => documentsEnabled.value && sidebarQuery.value.trim()
+    ? docs.value.filter(row => matchesSidebarTitle(row.title, sidebarQuery.value, 'Untitled Document'))
+    : undefined);
 let sub: { unsubscribe: () => void } | null = null;
 let subProjects: { unsubscribe: () => void } | null = null;
 let stopWorkspaceSubscription: (() => void) | null = null;
+const searchFailed = ref(false);
+const projectsFailed = ref(false);
+// The active workspace's projects have answered (rows or failure) at least
+// once. Home waits for it before deciding the workspace is empty.
+const projectsLoaded = ref(false);
+provide('or3:sidebar-projects-loaded', readonly(projectsLoaded));
+function retrySidebarReads() {
+    if (searchFailed.value) bindSearchQueries(true);
+    if (projectsFailed.value) bindProjectQuery();
+}
+let projectBinding = 0;
 let searchBinding = 0;
 let workspaceQueriesMounted = false;
 let sidebarDisposed = false;
 
 function bindProjectQuery() {
+    projectsFailed.value = false;
+    const binding = ++projectBinding;
     subProjects?.unsubscribe();
     const workspaceDb = getDb(); const generation = getWorkspaceGeneration();
     const fullCatalog = Boolean(sidebarQuery.value.trim() || addTarget.value);
-    subProjects = liveQuery(async () => {
+    subProjects = retryLiveQuery(async () => {
         const recent = workspaceDb.projects.orderBy('updated_at').reverse().filter(project => !project.deleted);
         const [settings, projects] = await Promise.all([
             workspaceDb.posts.where('postType').equals(PROJECT_POST_TYPES.settings).toArray(),
@@ -372,48 +399,44 @@ function bindProjectQuery() {
         const ordered = projects.map(project => ({ ...project, pinned: pinnedIds.has(project.id) }));
         ordered.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
         return fullCatalog ? ordered : ordered.slice(0, Math.max(6, policyNumber('workspaceDefaults.navigation.recentProjects', 5)));
-    }).subscribe({
-        next: rows => { if (generation === getWorkspaceGeneration()) projects.value = rows; },
-        error: err => console.error("projects liveQuery error", err),
+    }, workspaceDb, () => !sidebarDisposed && binding === projectBinding && generation === getWorkspaceGeneration()).subscribe({
+        next: rows => { projects.value = rows; projectsLoaded.value = true; },
+        error: () => { projectsFailed.value = true; projectsLoaded.value = true; },
     });
 }
 
-function bindSearchQueries() {
+function bindSearchQueries(keepRows = false) {
+    searchFailed.value = false;
     const binding = ++searchBinding;
     sub?.unsubscribe();
     subDocs?.unsubscribe();
-    items.value = [];
-    docs.value = [];
+    if (!keepRows) { items.value = []; docs.value = []; }
     if (!sidebarQuery.value.trim()) return;
     const workspaceDb = getDb();
     const generation = getWorkspaceGeneration();
+    const current = () => !sidebarDisposed && binding === searchBinding && generation === getWorkspaceGeneration();
     // Threads subscription (sorted by last opened, excluding deleted)
-    sub = liveQuery(() =>
+    if (readers.threads.value) sub = retryLiveQuery(() =>
         workspaceDb.threads
             .orderBy('updated_at')
             .reverse()
             .filter((t) => !t.deleted)
-            .toArray()
-    ).subscribe({
-        next: (results) => {
-            if (binding === searchBinding && generation === getWorkspaceGeneration()) items.value = results;
-        },
-        error: (err) => console.error('liveQuery error', err),
+            .toArray(), workspaceDb,
+        current, SHORT_RETRY_DELAYS_MS).subscribe({
+        next: results => { items.value = results; },
+        error: () => { searchFailed.value = true; },
     });
-    if (documentsEnabled.value) {
+    if (readers.documents.value && documentsEnabled.value) {
         // Documents subscription (docs only, excluding deleted)
-        subDocs = liveQuery(() =>
+        subDocs = retryLiveQuery(() =>
             workspaceDb.posts
                 .where('postType')
                 .equals('doc')
                 .and(isVisibleWorkspaceItem)
-                .toArray()
-        ).subscribe({
-            next: (res) => {
-                if (binding !== searchBinding || generation !== getWorkspaceGeneration()) return;
-                docs.value = res.map(doc => ({ ...doc }));
-            },
-            error: (err) => console.error('documents liveQuery error', err),
+                .toArray(), workspaceDb,
+            current, SHORT_RETRY_DELAYS_MS).subscribe({
+            next: res => { docs.value = res; },
+            error: () => { searchFailed.value = true; },
         });
     } else {
         docs.value = [];
@@ -422,17 +445,26 @@ function bindSearchQueries() {
 
 function bindWorkspaceQueries() {
     projects.value = [];
+    projectsLoaded.value = false;
     bindSearchQueries();
     bindProjectQuery();
 }
 
-watch(() => Boolean(sidebarQuery.value.trim()), () => {
+watch([() => Boolean(sidebarQuery.value.trim()), () => readers.threads.value > 0,
+    () => readers.documents.value > 0, documentsEnabled], () => {
     if (workspaceQueriesMounted) bindSearchQueries();
 }, { flush: 'sync' });
 
-onMounted(async () => {
-    await nextTick();
-    if (sidebarDisposed) return;
+const sidebarOpen = inject<Ref<boolean> | null>('or3:sidebar-visible', null);
+const mobileNavActivated = ref(false);
+let mobileQueryWarmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function startWorkspaceQueries() {
+    if (workspaceQueriesMounted || sidebarDisposed) return;
+    if (mobileQueryWarmTimer !== undefined) {
+        clearTimeout(mobileQueryWarmTimer);
+        mobileQueryWarmTimer = undefined;
+    }
     workspaceQueriesMounted = true;
     bindWorkspaceQueries();
     stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
@@ -440,6 +472,32 @@ onMounted(async () => {
         deleteTarget.value = null;
         bindWorkspaceQueries();
     });
+}
+
+if (sidebarOpen) {
+    watch(sidebarOpen, (open) => {
+        if (open) startWorkspaceQueries();
+    });
+}
+
+onMounted(() => {
+    if (sidebarDisposed) return;
+    mobileNavActivated.value = true;
+    if (sidebarOpen && !sidebarOpen.value) {
+        mobileQueryWarmTimer = setTimeout(() => {
+            mobileQueryWarmTimer = undefined;
+            startWorkspaceQueries();
+        }, 700);
+        return;
+    }
+    startWorkspaceQueries();
+});
+
+onUnmounted(() => {
+    if (mobileQueryWarmTimer !== undefined) {
+        clearTimeout(mobileQueryWarmTimer);
+        mobileQueryWarmTimer = undefined;
+    }
 });
 
 // --------------- Command palette project reveal ---------------
@@ -770,6 +828,10 @@ function handleCreateInProjectFolder(payload: { kind: 'chat' | 'document'; proje
 
 // ---- Project Rename Modal Logic ----
 const showRenameProjectModal = ref(false);
+const entityModalsActivated = ref(false);
+watch([showRenameModal, showRenameProjectModal, deleteTarget], ([rename, project, target]) => {
+    if (rename || project || target) entityModalsActivated.value = true;
+});
 const renameProjectId = ref<string | null>(null);
 const renameProjectName = ref('');
 
@@ -935,7 +997,9 @@ const addToProjectModalProps = createSidebarModalProps(
     }
 );
 
-watch(() => Boolean(sidebarQuery.value.trim() || addTarget.value), bindProjectQuery);
+watch(() => Boolean(sidebarQuery.value.trim() || addTarget.value), () => {
+    if (workspaceQueriesMounted) bindProjectQuery();
+});
 
 const projectSelectOptions = computed(() =>
     projects.value.map((p) => ({ label: p.name, value: p.id }))

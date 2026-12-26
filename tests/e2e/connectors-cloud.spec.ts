@@ -1229,7 +1229,7 @@ test('Model offer · Cloud requires current credentials and an eligible direct m
     const input = page.getByRole('textbox', { name: 'Message input' });
     const draft = 'Keep this draft while the credential check is unavailable.';
     await input.fill(draft);
-    const notice = page.locator('#chat-input-main [role="status"]').filter({ hasText: 'can’t use plugins' });
+    const notice = page.locator('[data-chat-input] [role="status"]').filter({ hasText: 'can’t use plugins' });
     const offer = button(page, 'Use Direct fixture in this chat');
     await expect(notice).toContainText('can’t read these images');
     await expect(offer).toHaveCount(0);

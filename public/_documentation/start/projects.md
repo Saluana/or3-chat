@@ -18,7 +18,9 @@ Browsing another project leaves each chat’s ownership unchanged.
 
 ## Knowledge
 
-Use **Add source** to upload a PDF, DOCX, UTF-8 text/Markdown/CSV, or image, write a note, or add an existing saved file or OR3 document. Only the selected add form opens. Notes and saved answers can be saved as OR3 documents and added here. Files uses the same catalog and original bytes as the rest of OR3. Source rows show status, context mode, and current preview; expand **History and actions** for revisions, downloads, retry, replacement, or removal.
+In **Knowledge**, tap **+ Add** to upload a PDF, DOCX, UTF-8 text/Markdown/CSV, or image, write a note, or add an existing saved file or OR3 document. Only the selected add form opens. Notes and saved answers can be saved as OR3 documents and added here. Files uses the same catalog and original bytes as the rest of OR3. Tap a source to preview its contents. Tap an image to view it full screen or choose **Open document** to edit a linked note or document. The back arrow returns to Knowledge.
+
+Tap the context label below a source name to change how OR3 uses it. Open **⋯ → Revision history** to preview, download or retry a revision. The **⋯** menu also offers replacement for files and removal from Knowledge.
 
 Processing produces a plain-text preview with page or paragraph locations. **Ready** means the supported extraction finished; **Partially readable** means only part could be read; **Failed** offers retry. PDF extraction does not perform OCR. Uploads for extraction are limited to 20 MiB, PDFs to 200 pages, extracted text to 2 MiB, DOCX archive expansion to 40 MiB, and processing to 30 seconds. Images remain image inputs for vision models.
 
@@ -38,9 +40,9 @@ added again.
 
 Choose a mode independently for each project:
 
-- **Use when relevant:** OR3 selects a bounded excerpt when the question matches. Up to five knowledge excerpts are selected per turn.
+- **When relevant** — OR3 selects a bounded excerpt when the question matches. Up to five knowledge excerpts are selected per turn.
 - **Always include:** the complete readable source must fit. Missing bytes, partial extraction, unsupported vision, or insufficient model capacity block sending visibly.
-- **Do not use:** the source is excluded from automatic context and project tool reads.
+- **Off** — the source is excluded from automatic context and project tool reads.
 
 Automatic search has a fixed work budget. In larger libraries it prioritizes
 matching titles and may leave additional files unsearched for that turn. Choose
@@ -64,7 +66,7 @@ the originating project independently of the stopped or completed response.
 
 ## Memory and continuity
 
-The project brief is edited inline on Project Home. Memory shows saved memories in a clean text list. Use **Add** to save a memory explicitly; each memory’s actions menu offers edit and delete, plus **View original chat** when it came from a conversation. Editing opens its form with **Save changes** and **Cancel**. On completed messages in project chats, the bookmark icon in the message action bar offers **Remember for this project**. Its review dialog names the destination project, even when another project is visible in the sidebar. Save the text you want OR3 to remember; there are no categories to choose. Chats outside projects do not show this action. Delete or edit saved memories at any time.
+The project brief is edited inline on Project Home. In **Memory**, tap **+ Add** or choose an example from the empty list. Examples fill the editor for review and only become memories when you tap **Save**. Tap any memory to edit it, or tap **Show more** to read a long entry. Its **⋯** menu offers edit, copy and delete, plus **View original chat** for memories from a conversation. On completed messages in project chats, the bookmark icon in the message action bar offers **Remember for this project**. Its review dialog names the destination project, even when another project is visible in the sidebar. Save the text you want OR3 to remember; there are no categories to choose. Chats outside projects do not show this action. Delete or edit saved memories at any time.
 
 OR3 also captures clear, durable project information automatically after completed chat responses. It batches three completed exchanges or waits ten seconds of inactivity. A classification check uses a 0.8 save threshold and the project name and brief to decide whether extraction is worthwhile; the configured fast model then produces short memories backed by user messages. Directly stated recurring preferences and project constraints can be remembered without asking explicitly. General questions, one-time requests, unchosen ideas and assistant suggestions without user approval are skipped. Memory analysis groups recent messages within a 240 KiB text budget (roughly 60K English tokens), so long messages can be included; messages beyond the available budget can still be omitted.
 
@@ -126,11 +128,13 @@ Workspace permissions apply to cloud copies: viewers cannot edit, and losing mem
 
 ## Project folders
 
-Project Home opens in **Explorer** by default. Scroll the sidebar to reach the rest of the tree on mobile or desktop. Use the folder-plus button to create a folder, drag a row by its name to move it, and drop on the project name to move it to the root. Moving a file inside a project changes only its project location. **Show in Files** focuses its independent workspace location and reuses the open Files tab. The project name is also a root drop target in an expanded Home shortcut.
+Project Home opens in **Explorer** by default. Scroll the sidebar to reach the rest of the tree on mobile or desktop. Use the folder-plus button to create a folder, drag a row by its name to move it, and drop on the project name to move it to the root. On a phone, hold a row name briefly until the preview appears, then drag. Swipe immediately to scroll. Drop on a highlighted folder to move inside it, or on the line between siblings to reorder them. Manual order stays on this device and is unavailable while searching. Recent stays chronological. Lift over the original row to cancel. Moving a file inside a project changes only its project location. **Show in Files** focuses its independent workspace location and reuses the open Files tab. The project name is also a root drop target in an expanded Home shortcut.
 
 Explorer announces successful item removals to screen readers. If any selected items remain after a removal, Explorer shows how many it couldn’t remove.
 
-Under **Recent projects** on Home, open a project’s **⋯** menu and choose **New folder** to create a folder at the project root. The shortcut expands so you can see the folder without leaving Home.
+Under **Recent projects** on Home, use the arrow beside a project to show or hide its shortcuts. The list expands once its folders and items are ready. Collapsing it leaves the project contents intact.
+
+Open a project’s **⋯** menu and choose **New folder** to create a folder at the project root. The shortcut expands so you can see the folder without leaving Home.
 
 With a project row focused, Right expands a folder or enters its first child. Left collapses a folder or returns to its parent. Space toggles selection, and Enter opens the focused item.
 

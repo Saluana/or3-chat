@@ -45,6 +45,14 @@ describe('can()', () => {
         });
     });
 
+    it('requires an exact authenticated account and never delegates closure to workspace or deployment admins', () => {
+        const resource = { kind: 'account', id: 'user_789' };
+        expect(can(mockNoRoleSession, 'account.delete', resource).allowed).toBe(true);
+        expect(can({ ...mockOwnerSession, deploymentAdmin: true }, 'account.delete', resource).allowed).toBe(false);
+        expect(can(mockNoRoleSession, 'account.delete').allowed).toBe(false);
+        expect(can({ ...mockNoRoleSession, providerUserId: undefined }, 'account.delete', resource).allowed).toBe(false);
+    });
+
     describe('role-based permissions', () => {
         const ownerPermissions: Permission[] = [
             'workspace.read',

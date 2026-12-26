@@ -4,9 +4,11 @@
         @mousemove.capture="emit('pointer-move')"
     >
         <!-- Sources still building -->
+        <!-- Shown only once indexing outlasts the quick-load delay, so a fast
+             index never pushes the results down for a moment. -->
         <div
-            v-if="pendingSources.length"
-            class="px-3 sm:px-4 pt-2 pb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[color:var(--md-on-surface-variant)]"
+            v-if="showPendingSources"
+            class="or3-new-content px-3 sm:px-4 pt-2 pb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[color:var(--md-on-surface-variant)]"
             aria-hidden="true"
         >
             <UIcon :name="loadingIcon" class="h-3 w-3 animate-spin" />
@@ -45,7 +47,7 @@
             role="listbox"
             aria-label="Search results"
         >
-            <template v-for="row in resultRows" :key="row.key">
+            <template v-for="row in resultRows()" :key="row.key">
                 <li
                     v-if="row.kind === 'heading'"
                     :id="`${listboxId}-group-${row.categoryId}`"
@@ -107,7 +109,7 @@
                         >
                             {{ rowDetail(row.result) }}
                         </span>
-                        <span v-if="timeLabel(row.result.updatedAt)" class="mt-1 block text-[11px] text-[color:var(--md-on-surface-variant)] sm:hidden">{{ timeLabel(row.result.updatedAt) }}</span>
+                        <span v-if="row.timeLabel" class="mt-1 block text-[11px] text-[color:var(--md-on-surface-variant)] sm:hidden">{{ row.timeLabel }}</span>
                     </span>
 
                     <span
@@ -120,11 +122,11 @@
                     <template v-else>
                         <span class="hidden shrink-0 grid-cols-1 items-center justify-items-end sm:grid">
                             <span
-                                v-if="timeLabel(row.result.updatedAt)"
+                                v-if="row.timeLabel"
                                 class="col-start-1 row-start-1 text-[10.5px] tabular-nums text-[color:var(--md-on-surface-variant)]/80 transition-opacity"
                                 :class="{ 'opacity-0': row.result.key === activeKey }"
                                 :aria-hidden="row.result.key === activeKey"
-                            >{{ timeLabel(row.result.updatedAt) }}</span>
+                            >{{ row.timeLabel }}</span>
                             <span
                                 class="col-start-1 row-start-1 rounded border border-[color:var(--md-border-color)] bg-[color:var(--md-surface)] px-1.5 py-0.5 text-[10px] leading-none text-[color:var(--md-on-surface-variant)] transition-opacity"
                                 :class="{ 'opacity-0': row.result.key !== activeKey }"
@@ -180,7 +182,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { createTimeDisplayFormatter } from '~/utils/sidebar/sidebarTimeUtils';
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { useIcon } from '~/composables/useIcon';
 import type { PaletteResultGroup } from '~/composables/search/useCommandPalette';
@@ -222,15 +225,24 @@ const searchIcon = useIcon('palette.search');
 const chevronIcon = useIcon('ui.chevron.right');
 const { iconForResult } = usePaletteIcons();
 
-const resultRows = computed(() => props.groups.flatMap(group => [
-    {
-        kind: 'heading' as const,
-        key: `group:${group.categoryId}`,
-        categoryId: group.categoryId,
-        label: group.label,
-    },
-    ...group.results.map(result => ({ kind: 'result' as const, key: `result:${result.key}`, result })),
-]));
+// Re-evaluate recency on each render, even when only the active key changed.
+function resultRows() {
+    const format = createTimeDisplayFormatter();
+    return props.groups.flatMap(group => [
+        {
+            kind: 'heading' as const,
+            key: `group:${group.categoryId}`,
+            categoryId: group.categoryId,
+            label: group.label,
+        },
+        ...group.results.map(result => ({
+            kind: 'result' as const,
+            key: `result:${result.key}`,
+            result,
+            timeLabel: paletteTimeLabel(result.updatedAt, format),
+        })),
+    ]);
+}
 
 const resultCount = computed(() =>
     props.groups.reduce((total, group) => total + group.results.length, 0)
@@ -252,6 +264,26 @@ const pendingSources = computed(() =>
         .filter((status) => status.state === 'loading')
         .map((status) => sourceLabel(status.sourceId))
 );
+
+// Mount the "Indexing…" row only once indexing outlasts the quick-load delay
+// (the same ~180ms as or3-loading-delay), and remove it as soon as it ends.
+const PENDING_SOURCES_DELAY_MS = 180;
+const showPendingSources = ref(false);
+let pendingSourcesTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => pendingSources.value.length > 0, (pending) => {
+    clearTimeout(pendingSourcesTimer);
+    pendingSourcesTimer = undefined;
+    if (!pending) {
+        showPendingSources.value = false;
+        return;
+    }
+    if (showPendingSources.value) return;
+    pendingSourcesTimer = setTimeout(() => {
+        pendingSourcesTimer = undefined;
+        showPendingSources.value = pendingSources.value.length > 0;
+    }, PENDING_SOURCES_DELAY_MS);
+}, { immediate: true });
+onBeforeUnmount(() => clearTimeout(pendingSourcesTimer));
 
 const showSkeleton = computed(
     () => resultCount.value === 0 && (props.loading || pendingSources.value.length > 0)
@@ -297,9 +329,5 @@ function imageBytes(result: PaletteResult): number | null {
 
 function optionId(key: string): string {
     return paletteOptionDomId(key);
-}
-
-function timeLabel(updatedAt?: number): string {
-    return paletteTimeLabel(updatedAt);
 }
 </script>

@@ -10,12 +10,13 @@ import {
 } from 'vue';
 import type { FileMeta } from '../../db/schema';
 import { getFileBlob } from '../../db/files';
-import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { liveQuery } from 'dexie';
 import { reportError } from '../../utils/errors';
 import { useSharedPreviewCache } from '~/composables/core/usePreviewCache';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '#imports';
-import { resizePreview } from '~/utils/files/resizePreview';
+import { imagePreview } from '~/utils/files/image-previews';
 import { isGeneratedImage } from './image-library';
 
 const iconDownload = useIcon('image.download');
@@ -29,7 +30,13 @@ const props = defineProps<{
     selectedHashes?: Set<string>;
     isDeleting?: boolean;
     trashMode?: boolean;
+    /** The first page is loading; reserve the grid with placeholder tiles. */
+    loading?: boolean;
 }>();
+
+// Varied ratios like a real library, so the masonry columns keep their shape
+// when the first images replace the placeholders.
+const placeholderRatios = ['4 / 3', '1', '3 / 4', '16 / 10', '4 / 5', '1'];
 
 const emit = defineEmits<{
     (e: 'view', meta: FileMeta): void;
@@ -61,6 +68,41 @@ let disposed = false;
 let backgrounded = false;
 let previewEpoch = 0;
 const tileEpoch = new Map<string, number>();
+const waitingForSync = new Map<string, () => void>();
+
+function cancelRetry(hash: string) {
+    waitingForSync.get(hash)?.();
+    waitingForSync.delete(hash);
+}
+
+function retryVisible(hash: string) {
+    if (!state.errorByHash[hash] || !visibleHashes.has(hash)) return;
+    cancelRetry(hash);
+    clearUrlState(hash);
+    queuePreview(hash);
+}
+
+function retryOnline() {
+    for (const hash of visibleHashes) retryVisible(hash);
+}
+
+// A direct upload may commit before its metadata is visible to the server.
+// Listen only while a failed tile is visible. A transition permits one fresh
+// authorized read, never polling or treating a missing operation as success.
+function retryAfterSync(meta: FileMeta) {
+    if (!meta.storage_id || meta.deleted || waitingForSync.has(meta.hash)) return;
+    const db = getDb();
+    let wasPending = false;
+    const subscription = liveQuery(() => db.pending_ops.where('[tableName+pk]')
+        .equals(['file_meta', meta.hash]).count()).subscribe({
+        next(count) {
+            if (wasPending && !count) retryVisible(meta.hash);
+            wasPending = count > 0;
+        },
+        error: () => cancelRetry(meta.hash),
+    });
+    waitingForSync.set(meta.hash, () => subscription.unsubscribe());
+}
 
 function queuePreview(hash: string) {
     if (disposed || backgrounded || !visibleHashes.has(hash)) return;
@@ -90,6 +132,8 @@ function drainPreviews() {
     }
 }
 function detachWaiting(hash: string) {
+    cancelRetry(hash);
+    delete state.errorByHash[hash];
     activeHashes.delete(hash);
     const owner = tileOwners.get(hash);
     tileOwners.delete(hash);
@@ -150,11 +194,11 @@ async function ensureUrl(meta: FileMeta, current: () => boolean = () => true, sh
         const url = await cache.ensure(
             tileKey(meta.hash),
             async () => {
-                const blob = await getFileBlob(meta.hash);
-                if (!blob) throw new Error('blob missing');
-                // A detached cache load still owns its eventual result; let the cache revoke it.
-                if (!isCurrent()) return { url: URL.createObjectURL(blob), bytes: blob.size };
-                const preview = await resizePreview(blob, 960, isCurrent);
+                const preview = await imagePreview(meta.hash, 960, () => getFileBlob(meta.hash), {
+                    current: isCurrent, trash: props.trashMode,
+                });
+                if (!isCurrent()) return;
+                if (!preview) throw new Error('Preview unavailable');
                 const url = URL.createObjectURL(preview);
                 return { url, bytes: preview.size };
             },
@@ -170,6 +214,7 @@ async function ensureUrl(meta: FileMeta, current: () => boolean = () => true, sh
     } catch (error) {
         if (generation !== getWorkspaceGeneration() || !current()) return;
         state.errorByHash[meta.hash] = true;
+        retryAfterSync(meta);
         reportError(error, {
             code: 'ERR_DB_READ_FAILED',
             message: `Couldn't load preview for "${meta.name || meta.hash}".`,
@@ -318,6 +363,7 @@ function scheduleObserve() {
 }
 
 onMounted(() => {
+    window.addEventListener('online', retryOnline);
     previousHashes = new Set(props.items.map((item) => item.hash));
     scheduleObserve();
     if (typeof document !== 'undefined') {
@@ -349,6 +395,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+    window.removeEventListener('online', retryOnline);
     disposed = true;
     detachAllWaiting();
     queuedHashes.clear();
@@ -448,6 +495,29 @@ defineExpose({ ensureUrl });
         ref="container"
         class="columns-1 sm:columns-2 lg:columns-3 gap-4 max-w-[1400px] mx-auto"
     >
+        <template v-if="loading && !items.length">
+            <span class="sr-only" role="status">Loading images…</span>
+            <div
+                v-for="(ratio, index) in placeholderRatios"
+                :key="`placeholder-${index}`"
+                class="or3-loading-delay mb-4 break-inside-avoid"
+                aria-hidden="true"
+                data-test="gallery-placeholder"
+            >
+                <div class="w-full overflow-hidden rounded-[var(--md-border-radius)] border-(length:--md-border-width) border-(--md-border-color) bg-[var(--md-surface)]">
+                    <div class="min-h-40 w-full animate-pulse bg-(--md-surface-container) motion-reduce:animate-none" :style="{ aspectRatio: ratio }" />
+                    <div class="image-card-meta">
+                        <div class="flex h-[1.05rem] items-center gap-2">
+                            <span class="h-3 w-8 rounded-[var(--md-border-radius)] bg-(--md-surface-container-high)" />
+                            <span class="h-3 w-2/3 rounded bg-(--md-surface-container-high)" />
+                        </div>
+                        <div class="flex h-[0.95rem] items-center">
+                            <span class="h-2 w-1/2 rounded bg-(--md-surface-container-high)" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </template>
         <div
             v-for="m in items"
             :key="m.hash"

@@ -1,0 +1,11 @@
+{
+  "setupVersion": 1,
+  "connections": [],
+  "fields": [],
+  "settingsSchemaPath": "settings.schema.json",
+  "firstAction": {
+    "operationId": "media.captures.metadata.read",
+    "label": "View meeting agenda",
+    "usesSampleContext": false
+  }
+}

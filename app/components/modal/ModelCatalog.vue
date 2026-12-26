@@ -45,7 +45,7 @@
                                     v-bind="searchInputProps"
                                     variant="modal"
                                     class="model-catalog-search-input w-full"
-                                    autofocus
+                                    :autofocus="!isMobile"
                                     @keydown.down.prevent="focusModel(0)"
                                 >
                                     <template #trailing>
@@ -173,12 +173,14 @@
                         <!-- Count + sort -->
                         <div class="flex items-center justify-between gap-2">
                             <span
+                                v-if="!catalogPending && !catalogFailed && !searching"
                                 class="text-xs text-[var(--md-on-surface-variant)] tabular-nums"
                             >
                                 <span class="lg:hidden">{{ scope === 'recent' ? 'Recently used · ' : scope === 'favorites' ? 'Favorites · ' : scope === 'pinned' ? 'Workspace picks · ' : '' }}</span>
                                 {{ visibleModels.length }}
                                 {{ visibleModels.length === 1 ? 'model' : 'models' }}
                             </span>
+                            <span v-else class="h-4" aria-hidden="true" />
                             <div class="flex items-center gap-1.5">
                                 <span
                                     class="text-xs text-[var(--md-on-surface-variant)]"
@@ -197,12 +199,26 @@
                     </div>
 
                     <!-- List -->
-                    <div ref="listElement" class="model-catalog-list flex-1 min-h-0 relative" role="list" aria-label="Models" @keydown="onListKeydown">
-                        <template v-if="searchReady">
-                            <ClientOnly v-if="visibleModels.length">
+                    <div ref="listElement" class="model-catalog-list flex-1 min-h-0 relative" role="list" aria-label="Models" :aria-busy="catalogPending || searching" @keydown="onListKeydown">
+                        <div v-if="catalogPending" role="status" class="or3-loading-delay overflow-hidden h-full px-2 sm:px-3 py-2.5">
+                            <span class="sr-only">Loading models…</span>
+                            <div v-for="i in 10" :key="i" class="flex items-center gap-3 px-3" :style="{ height: rowEstimateHeight + 'px' }">
+                                <USkeleton class="size-9 shrink-0" />
+                                <div class="flex-1 space-y-2">
+                                    <USkeleton class="h-4 w-1/2" />
+                                    <USkeleton class="h-3 w-3/4" />
+                                </div>
+                            </div>
+                        </div>
+                        <div v-else-if="catalogFailed" role="alert" class="flex items-center justify-center gap-2 p-5 text-sm">
+                            Models unavailable.
+                            <UButton size="sm" :loading="refreshing" @click="doRefresh">Retry</UButton>
+                        </div>
+                        <template v-else-if="searchReady">
+                            <ClientOnly>
                                 <Or3Scroll
                                     ref="modelScroller"
-                                    :key="listKey"
+                                    :inert="searching"
                                     :items="visibleModels"
                                     :item-key="(model) => model.id"
                                     :estimate-height="rowEstimateHeight"
@@ -226,7 +242,7 @@
                                 </Or3Scroll>
                             </ClientOnly>
                             <div
-                                v-else
+                                v-if="!searching && !visibleModels.length"
                                 class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-6 text-center"
                             >
                                 <UIcon
@@ -272,7 +288,12 @@
                 <aside
                     class="model-catalog-detail hidden lg:flex w-[308px] xl:w-[336px] shrink-0 flex-col border-l border-[var(--md-border-color)] overflow-y-auto"
                 >
-                    <div v-if="selectedModel" class="p-5">
+                    <div v-if="catalogPending" aria-hidden="true" class="or3-loading-delay space-y-4 p-5">
+                        <USkeleton class="size-10" />
+                        <USkeleton class="h-6 w-2/3" />
+                        <USkeleton class="h-20" />
+                    </div>
+                    <div v-else-if="selectedModel" class="p-5">
                         <ModelCatalogDetail
                             :model="selectedModel"
                             :nickname="modelNickname(workspaceModels.policy.value.nicknames, selectedModel.id)"
@@ -328,6 +349,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobile } from '~/state/global';
 import { modelIdentity } from '~~/shared/ai/model-catalog';
 import { isModelHidden, modelNickname } from '~~/shared/ai/workspace-models';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
@@ -512,6 +534,7 @@ const {
     getFavoriteModels,
     catalog: modelCatalog,
     fetchModels,
+    ensureCompleteCatalog,
     refreshModels,
     addFavoriteModel,
     removeFavoriteModel,
@@ -521,6 +544,7 @@ const {
     query: searchQuery,
     results: searchResults,
     ready: searchReady,
+    searching = ref(false),
 } = useModelSearch(modelCatalog, computed(() => workspaceModels.policy.value.nicknames));
 
 // ---------------------------------------------------------------------------
@@ -637,12 +661,6 @@ const visibleModels = computed<OpenRouterModel[]>(() => {
     return scope.value === 'recent' ? filtered.slice().sort((a, b) => recentModelIds.value.indexOf(a.id) - recentModelIds.value.indexOf(b.id)) : sortModels(filtered, sort.value);
 });
 
-/** Remounts the scroller so a new result set starts measured from the top. */
-const listKey = computed(
-    () =>
-        `${searchQuery.value.trim()}|${scope.value}|${selectedProvider.value ?? ''}|${capability.value}|${sort.value}|${rowEstimateHeight.value}`
-);
-
 const selectedModel = computed<OpenRouterModel | undefined>(() => {
     if (!selectedId.value) return undefined;
     const id = selectedId.value;
@@ -707,14 +725,21 @@ function toggleFavorite(m: OpenRouterModel) {
 }
 
 const listElement = ref<HTMLElement | null>(null);
-const modelScroller = ref<{ scrollToIndex: (index: number, options: { align: 'center' }) => void } | null>(null);
+const modelScroller = ref<{ scrollToIndex: (index: number, options: { align: 'center' | 'start' }) => void } | null>(null);
+watch([searchResults, scope, selectedProvider, capability, sort, searching], () => {
+    if (!searching.value && visibleModels.value.length) {
+        modelScroller.value?.scrollToIndex(0, { align: 'start' });
+    }
+}, { flush: 'post' });
 async function focusModel(index: number) {
     const model = visibleModels.value[index];
     if (!model) return;
+    if (searching.value) return;
     modelScroller.value?.scrollToIndex(index, { align: 'center' });
     // The virtualizer publishes its new visible window on the next frame.
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     await nextTick();
+    if (!open.value || searching.value || visibleModels.value[index]?.id !== model.id) return;
     listElement.value?.querySelector<HTMLElement>(`[data-model-id="${CSS.escape(model.id)}"] button`)?.focus({ preventScroll: true });
 }
 function onListKeydown(event: KeyboardEvent) {
@@ -760,6 +785,7 @@ watch(
 // Reset transient overlay state when the modal closes.
 watch(open, (value) => {
     if (value) {
+        if (catalogFailed.value) void loadCatalog();
         void loadRecentModels().catch(() => {});
         void workspaceModels.load().catch(() => { policyError.value = 'Could not load workspace choices. Try again.'; });
     } else {
@@ -810,12 +836,32 @@ onBeforeUnmount(() => {
 // ---------------------------------------------------------------------------
 
 const refreshing = ref(false);
+const catalogResolved = ref(false);
+const hasChatModels = computed(() => modelCatalog.value.some(isChatModel));
+const catalogPending = computed(() => !hasChatModels.value && !catalogResolved.value);
+const catalogFailed = computed(() => !hasChatModels.value && catalogResolved.value);
+let catalogRequest = 0;
+async function loadCatalog(force = false) {
+    const request = ++catalogRequest;
+    catalogResolved.value = false;
+    try {
+        if (force) await refreshModels();
+        else await fetchModels();
+        // A first provider with only embeddings may have a chat provider
+        // still in flight. Don't report failure before its publication.
+        if (modelCatalog.value.length && !hasChatModels.value) await ensureCompleteCatalog();
+    } catch (error) {
+        console.warn('[ModelCatalog] model fetch failed', error);
+    } finally {
+        if (request === catalogRequest) catalogResolved.value = true;
+    }
+}
 
 async function doRefresh() {
     if (refreshing.value) return;
     refreshing.value = true;
     try {
-        await Promise.all([refreshModels(), workspaceModels.load({ force: true }).then(() => { policyError.value = ''; })]);
+        await Promise.all([loadCatalog(true), workspaceModels.load({ force: true }).then(() => { policyError.value = ''; })]);
     } catch (e) {
         console.warn('[ModelCatalog] model refresh failed', e);
     } finally {
@@ -824,7 +870,7 @@ async function doRefresh() {
 }
 
 onMounted(() => {
-    void fetchModels().catch((error) => console.warn('[ModelCatalog] model fetch failed', error));
+    void loadCatalog();
 
     void loadRecentModels().catch(() => {});
     void workspaceModels.load().catch(() => { policyError.value = 'Could not load workspace choices. Try again.'; });

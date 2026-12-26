@@ -13,10 +13,16 @@
             </UFormField>
             <UButton type="submit" :loading="saving" :disabled="saving">Save workspace models</UButton>
         </form>
-        <p v-else-if="!error" role="status">Loading models…</p>
+        <div v-else-if="!error" role="status" class="or3-loading-delay space-y-4">
+            <span class="sr-only">Loading models…</span>
+            <div v-for="i in 3" :key="i" class="space-y-2">
+                <USkeleton class="h-4 w-40" />
+                <USkeleton class="h-9 w-full" />
+            </div>
+        </div>
         <p v-if="error" role="alert" class="text-sm text-[var(--md-error)]">{{ error }}</p>
         <UButton v-if="error && !loaded" color="neutral" variant="soft" @click="load">Try again</UButton>
-        <p v-if="catalogLoading" role="status" class="text-sm">Loading available models…</p>
+        <p v-if="catalogLoading" role="status" class="or3-loading-delay text-sm">Loading available models…</p>
         <p v-if="catalogError" role="alert" class="text-sm text-[var(--md-error)]">{{ catalogError }}</p>
         <UButton v-if="catalogError" color="neutral" variant="soft" :loading="catalogLoading" @click="loadCatalog">Retry loading models</UButton>
         <p v-if="saved" role="status" class="text-sm">Workspace models saved.</p>
@@ -49,7 +55,7 @@ async function loadCatalog() {
     const owner = revision;
     catalogLoading.value = true; catalogError.value = '';
     try {
-        const result = await $fetch<{ data: OpenRouterModel[]; unavailable: string[] }>('/api/admin/workspace/model-catalog', { query: { workspaceId: target.value } });
+        const result = await $fetch<{ data: OpenRouterModel[]; unavailable: string[] }, '/api/admin/workspace/model-catalog'>('/api/admin/workspace/model-catalog', { query: { workspaceId: target.value } });
         if (owner !== revision) return;
         catalog.value = result.data;
         if (result.unavailable.length) catalogError.value = `Could not load ${result.unavailable.join(' and ')} models. Try again.`;
@@ -62,7 +68,7 @@ async function load() {
     loaded.value = false; saved.value = false; error.value = '';
     catalog.value = []; catalogError.value = ''; catalogLoading.value = false;
     try {
-        const result = await $fetch<{ workspaceId: string; policy: unknown }>('/api/admin/workspace/models', { query: { workspaceId: id } });
+        const result = await $fetch<{ workspaceId: string; policy: unknown }, '/api/admin/workspace/models'>('/api/admin/workspace/models', { query: { workspaceId: id } });
         if (owner !== revision) return;
         policy.value = WorkspaceModelsSchema.parse(result.policy); target.value = result.workspaceId; loaded.value = true;
         void loadCatalog();
@@ -76,7 +82,7 @@ async function save() {
     if (!parsed.success) { error.value = 'Remove hidden models from your picks and default before saving.'; return; }
     saving.value = true; error.value = ''; saved.value = false;
     try {
-        await $fetch('/api/admin/workspace/models', { method: 'POST', headers: ADMIN_HEADERS, body: { workspaceId: target.value, policy: parsed.data } });
+        await $fetch<void, '/api/admin/workspace/models'>('/api/admin/workspace/models', { method: 'POST', headers: ADMIN_HEADERS, body: { workspaceId: target.value, policy: parsed.data } });
         if (owner === revision) saved.value = true;
     } catch { if (owner === revision) error.value = 'Could not save workspace models. Try again.'; }
     finally { saving.value = false; }

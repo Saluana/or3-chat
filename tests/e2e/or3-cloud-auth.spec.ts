@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { defaultProjectSettings, PROJECT_POST_TYPES } from '../../shared/projects/workspace';
+import type { WorkspaceHomeLayout } from '../../shared/workspace-chat-home/schema';
 
 const adminCredentials = {
     username: process.env.OR3_ADMIN_E2E_USERNAME ?? '',
@@ -147,6 +148,273 @@ test.describe('OR3 Cloud Auth Integration', () => {
 // This profile intentionally has no personal credential vault. Use the
 // workspace controls, not the OpenRouter onboarding dialog, as readiness.
 if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
+    test('workspace cloud profile protects start screen publishing and artwork', async ({ browser, request }, info) => {
+        const origin = new URL(info.project.use.baseURL!).origin;
+        const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+        const adminHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
+        const contexts = await Promise.all(Array.from({ length: 4 }, () => browser.newContext({ baseURL: origin })));
+        const [owner, editor, viewer, admin] = contexts.map(context => context.request);
+        const homePath = '/api/workspaces/home';
+        const workspaceSession = async (client: typeof request) => (await client.get('/api/auth/session')).json();
+        const register = async (client: typeof request) => {
+            const password = 'DisposableWorkspaceHome!123';
+            const response = await client.post('/api/basic-auth/register', {
+                headers,
+                data: { email: `home-${randomUUID()}@example.test`, password, confirmPassword: password },
+            });
+            expect(response.ok(), await response.text()).toBe(true);
+            return (await workspaceSession(client)).session;
+        };
+        try {
+            const ownerSession = await register(owner!);
+            const workspaceId = ownerSession.workspace.id;
+            const editorSession = await register(editor!);
+            const viewerSession = await register(viewer!);
+            const adminLogin = await admin!.post('/api/admin/auth/login', { headers: adminHeaders, data: {
+                username: process.env.OR3_ADMIN_USERNAME,
+                password: process.env.OR3_ADMIN_PASSWORD,
+            } });
+            expect(adminLogin.ok(), await adminLogin.text()).toBe(true);
+
+            const assetId = randomUUID();
+            const mediaPath = `/api/workspaces/home-media/${assetId}`;
+            const image = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+            const layout = { version: 1, rows: [], backdrop: { light: { assetId } } } satisfies WorkspaceHomeLayout;
+            const save = (client: typeof request, revision: number, nextLayout: WorkspaceHomeLayout | null, uploads?: { id: string; data: string }[]) =>
+                client.post(homePath, { headers, data: { workspaceId, revision, layout: nextLayout, uploads } });
+
+            expect((await workspaceSession(owner!)).workspaceHome).toMatchObject({ revision: 0, layout: null, canEdit: true });
+            expect((await save(owner!, 0, layout)).status()).toBe(400);
+            expect((await save(owner!, 0, layout, [{ id: assetId, data: 'data:image/gif;base64,SGVsbG8=' }])).status()).toBe(400);
+            expect((await owner!.get(mediaPath)).status()).toBe(404);
+            const published = await save(owner!, 0, layout, [{ id: assetId, data: `data:image/gif;base64,${image}` }]);
+            expect(published.ok(), await published.text()).toBe(true);
+            expect(await published.json()).toMatchObject({ revision: 1, layout });
+            const anonymousArt = await request.get(mediaPath);
+            expect(anonymousArt.status()).toBe(401);
+            expect(anonymousArt.headers()['cache-control']).toContain('no-store');
+            const outsideArt = await viewer!.get(mediaPath);
+            expect(outsideArt.status()).toBe(404);
+            // Nitro may render a generic no-cache 404 instead of the route's no-store response.
+            expect(outsideArt.headers()['cache-control']).toMatch(/\bno-(?:cache|store)\b/);
+            expect(outsideArt.headers()['content-type']).not.toMatch(/^image\//);
+            expect((await viewer!.get(homePath, { params: { workspaceId } })).status()).toBe(409);
+
+            for (const [client, session, role] of [[editor!, editorSession, 'editor'], [viewer!, viewerSession, 'viewer']] as const) {
+                const enrolled = await admin!.post('/api/admin/workspace/members/upsert', {
+                    headers: adminHeaders,
+                    data: { workspaceId, emailOrProviderId: session.providerUserId, provider: 'basic-auth', role },
+                });
+                expect(enrolled.ok(), await enrolled.text()).toBe(true);
+                const switched = await client.post('/api/workspaces/active', { headers, data: { id: workspaceId } });
+                expect(switched.ok(), await switched.text()).toBe(true);
+                expect(await workspaceSession(client)).toMatchObject({
+                    session: { role, workspace: { id: workspaceId } },
+                    workspaceHome: { revision: 1, layout, canEdit: false },
+                });
+                const art = await client.get(mediaPath);
+                expect(art.headers()['content-type']).toBe('image/gif');
+                // Hash-addressed artwork can be cached by the authenticated client only.
+                expect(art.headers()['cache-control']).toBe('private, max-age=3600, immutable');
+                const vary = art.headers().vary?.toLowerCase().split(/,\s*/);
+                expect(vary).toEqual(expect.arrayContaining(['cookie', 'authorization']));
+                expect(await art.body()).toEqual(Buffer.from(image, 'base64'));
+                expect((await save(client, 1, null)).status()).toBe(403);
+            }
+
+            const competing = await Promise.all([
+                save(owner!, 1, { ...layout, backdrop: { ...layout.backdrop, opacity: 0.4 } }),
+                save(owner!, 1, { ...layout, backdrop: { ...layout.backdrop, opacity: 0.8 } }),
+            ]);
+            expect(competing.map(response => response.status()).sort()).toEqual([200, 409]);
+            const reset = await save(owner!, 2, null);
+            expect(reset.ok(), await reset.text()).toBe(true);
+            expect(await reset.json()).toMatchObject({ revision: 3, layout: null });
+            expect((await save(owner!, 2, layout)).status()).toBe(409);
+            expect((await viewer!.get(mediaPath)).status()).toBe(404);
+            expect((await workspaceSession(editor!)).workspaceHome).toMatchObject({ revision: 3, layout: null });
+            await info.attach('workspace-home-revisions.json', {
+                contentType: 'application/json',
+                body: JSON.stringify({ published: 1, concurrentStatuses: [200, 409], reset: 3, memberRoles: ['editor', 'viewer'] }),
+            });
+        } finally {
+            await Promise.all(contexts.map(context => context.close()));
+        }
+    });
+
+    test('workspace cloud profile applies the site default template to new workspaces', async ({ page, browser }, info) => {
+        test.setTimeout(120_000);
+        const origin = new URL(info.project.use.baseURL!).origin;
+        const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+        const adminHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
+        const endpoint = '/api/admin/workspace-template-default';
+        const register = async (client: typeof page.request) => {
+            const password = 'DisposableDefault!123';
+            const result = await client.post('/api/basic-auth/register', {
+                headers, data: { email: 'default-' + randomUUID() + '@example.test', password, confirmPassword: password },
+            });
+            expect(result.ok(), await result.text()).toBe(true);
+            return (await (await client.get('/api/auth/session')).json()).session;
+        };
+        const source = await register(page.request);
+        const appearance = { base: 'carbon', light: {}, dark: {} };
+        const models = { defaultModel: 'anthropic/claude', pinned: ['anthropic/claude'] };
+        const published = await page.request.post('/api/workspace-templates/publish', {
+            headers, data: {
+                workspaceId: source.workspace.id, slug: 'new-team', revision: null,
+                page: { title: 'Team starter', headline: 'Welcome', cover: null, byline: '', intro: '', sections: [] },
+                setup: { appearance, models, plugins: [], connectors: [], tools: [],
+                    prompts: [{ id: 'example', title: 'Getting started', text: 'Offer three ideas.' }] },
+            },
+        });
+        expect(published.ok(), await published.text()).toBe(true);
+        const { slug, revision } = await published.json();
+        expect((await page.request.post(endpoint, { headers: adminHeaders, data: { expected: null, next: { slug, revision } } })).ok()).toBe(false);
+        const login = await page.request.post('/api/admin/auth/login', { headers: adminHeaders, data: {
+            username: process.env.OR3_ADMIN_USERNAME, password: process.env.OR3_ADMIN_PASSWORD,
+        } });
+        expect(login.ok(), await login.text()).toBe(true);
+        await page.goto('/admin/workspaces');
+        const panel = page.getByRole('region', { name: 'Default workspace template' });
+        await panel.getByRole('button', { name: 'Choose template' }).click();
+        const templateLink = panel.getByLabel('Published template link');
+        await templateLink.fill('https://unrelated.example.test/s/' + slug);
+        await panel.getByRole('button', { name: 'Review template' }).click();
+        await expect(panel).toContainText('Enter a published template link from this site.');
+        const publicLink = 'https://workspace.example.test/s/' + slug;
+        await templateLink.fill(publicLink);
+        await panel.getByRole('button', { name: 'Review template' }).click();
+        await expect(panel).toContainText('Getting started');
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(panel.getByRole('button', { name: 'Set as default' })).toBeVisible();
+        expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await info.attach('review-default-mobile', { body: await panel.screenshot(), contentType: 'image/png' });
+        const recipient = await browser.newContext({ baseURL: origin });
+        const client = recipient.request;
+        try {
+            await panel.getByRole('button', { name: 'Set as default' }).click();
+            await page.setViewportSize({ width: 1280, height: 800 });
+            await expect(panel.getByRole('button', { name: 'Clear default' })).toBeVisible();
+            await page.reload();
+            await expect(panel.getByRole('link', { name: 'Team starter' })).toBeVisible();
+            await expect(panel.getByRole('link', { name: 'Team starter' })).toHaveAttribute('href', publicLink);
+            await info.attach('workspace-default', { body: await panel.screenshot(), contentType: 'image/png' });
+            const pending = '/api/workspace-templates/pending';
+            expect((await page.request.get(pending)).status()).toBe(204);
+            const viaLink = await browser.newContext({ baseURL: origin });
+            try {
+                const intent = await viaLink.request.post('/api/workspace-templates/public/' + slug + '/start', {
+                    headers, data: { signup: true },
+                });
+                expect(intent.ok()).toBe(true);
+                const linked = await register(viaLink.request);
+                expect(await (await viaLink.request.get(pending)).json()).toMatchObject({
+                    target: linked.workspace.id, siteDefault: false, slug,
+                });
+            } finally { await viaLink.close(); }
+            const user = await register(client);
+            const first = user.workspace.id;
+            const firstSetup = await (await client.get(pending)).json();
+            expect(firstSetup).toMatchObject({ account: user.user.id, target: first, slug, siteDefault: true });
+            // Hold one tab's pending check until another tab has finished setup.
+            // Its initial settings read must be refreshed even when pending returns 204.
+            const early = await recipient.newPage();
+            let releasePending!: () => void;
+            const delayed = new Promise<void>(resolve => { releasePending = resolve; });
+            await early.route('**/api/workspace-templates/pending', async route => {
+                await delayed;
+                await route.continue();
+            });
+            const initial = early.waitForResponse(r => r.url().endsWith('/api/workspace-templates/defaults'));
+            await early.goto('/chat');
+            expect((await (await initial).json()).appearance).toBeNull();
+            const observedModels: string[] = [];
+            early.on('response', async response => {
+                if (response.url().includes('/api/workspaces/models') && response.ok()) {
+                    const policy = await response.json().catch(() => null);
+                    if (policy?.defaultModel) observedModels.push(policy.defaultModel);
+                }
+            });
+            const chat = await recipient.newPage();
+            await chat.goto('/chat');
+            const defaults = async () => (await client.get('/api/workspace-templates/defaults')).json();
+            await expect.poll(defaults, { timeout: 30_000 }).toEqual({ workspace: first, appearance });
+            await expect.poll(async () => (await client.get(pending)).status()).toBe(204);
+            expect(await (await client.get('/api/workspaces/models')).json()).toMatchObject(models);
+            const checked = early.waitForResponse(r => r.url().endsWith(pending));
+            releasePending();
+            expect((await checked).status()).toBe(204);
+            await expect(chat.locator('html')).toHaveAttribute('data-theme', appearance.base);
+            await expect(early.locator('html')).toHaveAttribute('data-theme', appearance.base);
+            await expect.poll(() => observedModels).toContain(models.defaultModel);
+            await info.attach('default-in-second-tab', { body: await early.screenshot(), contentType: 'image/png' });
+            await early.close();
+            await chat.close();
+            const create = async (name: string, restore = false) => {
+                const created = await client.post('/api/workspaces', { headers, data: {
+                    name, description: 'My description', ...(restore ? { restore: true } : {}),
+                } });
+                expect(created.ok(), await created.text()).toBe(true);
+                return (await created.json()).id;
+            };
+            const restored = await create('Restored', true);
+            const manual = await create('My team');
+            const admin = await page.request.post('/api/admin/workspaces', { headers: adminHeaders,
+                data: { name: 'Admin team', ownerUserId: source.user.id } });
+            expect(admin.ok(), await admin.text()).toBe(true);
+            const managed = (await admin.json()).workspaceId;
+            const transfer = await page.request.post('/api/admin/workspace/members/upsert', {
+                headers: adminHeaders,
+                data: { workspaceId: managed, emailOrProviderId: user.providerUserId, provider: 'basic-auth', role: 'owner' },
+            });
+            expect(transfer.ok(), await transfer.text()).toBe(true);
+            const removed = await page.request.post('/api/admin/workspace/members/remove', {
+                headers: adminHeaders, data: { workspaceId: managed, userId: source.user.id },
+            });
+            expect(removed.ok(), await removed.text()).toBe(true);
+            await panel.getByRole('button', { name: 'Clear default' }).click();
+            await expect(panel.getByRole('button', { name: 'Choose template' })).toBeVisible();
+            const activate = async (id: string) => {
+                const active = await client.post('/api/workspaces/active', { headers, data: { id } });
+                expect(active.ok(), await active.text()).toBe(true);
+            };
+            await activate(restored);
+            expect((await client.get(pending)).status()).toBe(204);
+            for (const id of [manual, managed]) {
+                await activate(id);
+                const task = await (await client.get(pending)).json();
+                expect(task).toMatchObject({ target: id, slug, siteDefault: true, contentApplied: true });
+                expect(await defaults()).toEqual({ workspace: id, appearance });
+                expect(await (await client.get('/api/workspaces/models')).json()).toMatchObject(models);
+                const data = { account: user.user.id, requestId: task.id, slug, action: 'create', defaultWorkspaceId: id };
+                if (id === manual) {
+                    await activate(restored);
+                    expect((await client.post('/api/workspace-templates/use', { headers, data })).status()).toBe(403);
+                    await activate(id);
+                }
+                const result = await client.post('/api/workspace-templates/use', { headers, data });
+                expect(result.ok(), await result.text()).toBe(true);
+                const duplicate = await client.post('/api/workspace-templates/use', { headers, data });
+                expect(await duplicate.json()).toMatchObject({ target: id });
+                expect(await defaults()).toEqual({ workspace: id, appearance });
+                expect((await client.get(pending)).status()).toBe(204);
+            }
+            const workspaces = (await (await client.get('/api/workspaces')).json()).workspaces;
+            expect(workspaces).toEqual(expect.arrayContaining([
+                expect.objectContaining({ id: manual, name: 'My team', description: 'My description' }),
+                expect.objectContaining({ id: managed, name: 'Admin team' }),
+            ]));
+            await activate(await create('Standard'));
+            expect((await client.get(pending)).status()).toBe(204);
+            expect((await defaults()).appearance).toBeNull();
+            const editor = await (await page.request.get('/api/workspace-templates/editor')).json();
+            expect(editor.stats).toMatchObject({ created: 0, signups: 0 });
+        } finally {
+            await recipient.close();
+            await page.request.post(endpoint, { headers: adminHeaders, data: { expected: revision, next: null } });
+        }
+    });
+
     test('workspace cloud profile curates models and copies them through a template', async ({ page }, info) => {
         test.setTimeout(90_000);
         const origin = new URL(info.project.use.baseURL!).origin;
@@ -285,6 +553,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         const editor = page.getByRole('dialog', { name: 'Edit page' });
         await editor.getByRole('textbox', { name: 'Headline' }).fill('A smaller model menu');
         await editor.getByRole('button', { name: 'Close editor' }).click();
+        await expect(editor).toBeHidden();
         await page.getByRole('button', { name: 'Publish', exact: true }).click();
         const published = page.waitForResponse(response => response.url().endsWith('/api/workspace-templates/publish'));
         await page.getByRole('dialog').getByRole('button', { name: 'Publish', exact: true }).click();
@@ -605,13 +874,13 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await panelHex.press('Escape');
         await editor.getByRole('button', { name: 'Features layout' }).click();
         await page.getByRole('menuitemcheckbox', { name: 'Compact list' }).click();
-        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
         await editor.getByRole('button', { name: 'How it works layout' }).click();
         await page.getByRole('menuitemcheckbox', { name: 'Vertical timeline' }).click();
-        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
         await editor.getByRole('button', { name: 'Testimonials layout' }).click();
         await page.getByRole('menuitemcheckbox', { name: 'Single quote' }).click();
-        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
         await editor.getByRole('button', { name: 'Add testimonial' }).click();
         await editor.getByRole('textbox', { name: 'Testimonial', exact: true }).fill('The entire crew uses it.');
         await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('Jamie');
@@ -637,7 +906,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await media.getByRole('button', { name: 'Apply', exact: true }).click();
         await media.getByRole('button', { name: 'Image and text layout' }).click();
         await page.getByRole('menuitemcheckbox', { name: 'Image right' }).click();
-        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
         await editor.getByRole('button', { name: 'Header settings' }).click();
         await page.getByRole('combobox', { name: 'Second button' }).click();
         await page.getByRole('option', { name: 'Take a look' }).click();
@@ -1046,6 +1315,9 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
                     ),
                 )
                 .toBe('#598251');
+            // Appearance is available before plugin setup finishes and records the signup.
+            await expect.poll(async () => (await guest.request.get('/api/workspace-templates/pending')).status(),
+                { timeout: 30_000 }).toBe(204);
             // A delayed repeat of the browser's original confirmation must reuse the first workspace.
             const signupReplay = await guest.request.post('/api/workspace-templates/use', {
                 headers, data: (await signupCreate).postDataJSON(),
@@ -1479,6 +1751,9 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         const warmPreview = page.getByRole('complementary', { name: 'File preview', exact: true });
         await expect(warmPreview).toContainText('Synced', { timeout: 60_000 });
         await warmPreview.getByRole('button', { name: 'Close', exact: true }).click();
+        // Finish closing the warm-up and wait for file intake to accept another file.
+        await expect(warmPreview).toBeHidden();
+        await expect(page.getByRole('button', { name: 'Upload to Files', exact: true })).toBeEnabled();
         const name = 'queued-' + randomUUID() + '.txt';
         const bytes = Buffer.from('Queued original ' + randomUUID());
         await page.context().setOffline(true);
@@ -1751,3 +2026,76 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         } finally { await second.close(); }
     });
 }
+
+test('Invite email lifecycle', async ({ page }) => {
+    test.skip(!isolatedAdminHarnessReady || process.env.OR3_E2E_INVITE_EMAIL !== '1');
+    test.setTimeout(120000);
+    const origin = new URL((await page.request.get('/api/admin/auth/session')).url()).origin;
+    const headers = { origin, 'x-or3-admin-intent': 'admin' };
+    const url = '/api/admin/plugins/invite-email';
+    expect((await page.request.get(url)).ok()).toBe(false);
+    expect((await page.request.post('/api/admin/auth/login', { headers, data: adminCredentials })).ok()).toBe(true);
+    for (const bad of [{ origin }, { ...headers, origin: 'https://untrusted.example' }]) {
+        expect((await page.request.post(url, { headers: bad, data: { action: 'disable', expectedRevision: 0 } })).status()).toBe(403);
+    }
+    expect((await page.request.post(url, { headers, data: { action: 'install', zipBase64: 'a'.repeat(17000) } })).status()).toBe(413);
+    await page.goto('/admin/plugins');
+    const card = page.getByRole('region', { name: 'Invite email' });
+    page.on('dialog', dialog => dialog.accept());
+    const { zipSync, strToU8 } = await import('fflate');
+    const manifest = { kind: 'invite_email', schema: 1, id: 'or3.cloudflare-invites',
+        version: '1.0.0', workspace: 'join-workspace', signup: 'create-account', appearance: 'teal' };
+    await card.locator('input[type=file]').setInputFiles({ name: 'invites.zip', mimeType: 'application/zip',
+        buffer: Buffer.from(zipSync({ 'or3.manifest.json': strToU8(JSON.stringify(manifest)) })) });
+    await card.getByLabel('Cloudflare account ID').fill('a'.repeat(32));
+    await card.getByLabel('Sender address').fill('invites@example.test');
+    const token = card.getByLabel('Email Sending Write token');
+    await token.fill('only-for-e2e');
+    const save = card.getByText('Save sender');
+    for (const [status, message] of [[400, 'Check the admin ZIP'], [409, 'Settings changed'],
+        [413, 'too large'], [429, 'Too many requests'], [503, 'storage is unavailable']] as const) {
+        await page.route('**' + url, route => route.fulfill({ status, json: {} }), { times: 1 });
+        await save.focus();
+        await save.press('Enter');
+        await expect(card.getByRole('alert')).toContainText(message);
+        await expect(save).toBeFocused();
+        await expect(token).toHaveValue('only-for-e2e');
+    }
+    await save.click();
+    await expect(token).toHaveValue('');
+    await expect(save).toBeFocused();
+    await page.route('**' + url, route => route.fulfill({ status: 422, json: { statusMessage: 'Configure invite signing first.' } }), { times: 1 });
+    await card.getByText('Enable email').click();
+    await expect(card.getByRole('alert')).toContainText('Configure invite signing first.');
+    await card.getByText('Enable email').click();
+    await expect(card.getByText('Disable email')).toBeVisible();
+    const active = await page.request.get(url);
+    expect(active.headers()['cache-control']).toContain('no-store');
+    expect(await active.text()).not.toContain('only-for-e2e');
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('only-for-e2e');
+    expect((await page.request.post(url, { headers, data: { action: 'disable', expectedRevision: 0 } })).status()).toBe(409);
+    const create = async () => {
+        const response = await page.request.post('/api/admin/signup-invites/create', { headers, data: { email: 'recipient@example.test' } });
+        expect(response.ok()).toBe(true);
+    };
+    await create();
+    const receipt = () => readFile(resolve(configuredAdminDataDir, 'mail-test'), 'utf8');
+    expect(await receipt()).toBe('sent\n');
+    await card.getByText('Disable email').click();
+    await expect(card.getByText('Enable email')).toBeVisible();
+    await create();
+    expect(await receipt()).toBe('sent\n');
+    await card.getByText('Uninstall', { exact: true }).click();
+    await expect(card.getByText('Not installed')).toBeVisible();
+    await expect(card.getByRole('heading')).toBeFocused();
+    for (const [data, label] of [
+        [{ storageConfigured: false }, 'Configure the OR3 secrets service'],
+        [{ storageConfigured: true, corrupt: true }, 'Invalid'],
+        [{ storageConfigured: true, enabled: true, version: '1.0.0', blocked: 'Safe mode' }, 'Enabled (blocked)'],
+    ] as const) {
+        await page.route('**' + url, route => route.fulfill({ json: data }), { times: 1 });
+        await page.reload();
+        await expect(card.getByText(label)).toBeVisible();
+        await expect(card.getByRole('alert')).toHaveCount(0);
+    }
+});

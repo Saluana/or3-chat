@@ -1,3 +1,4 @@
+import { notifyFileRefChanges, type FileRefNotification } from '~/db/files';
 import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import type { Post } from '~/db/schema';
 import type { TipTapDocument } from '~/types/database';
@@ -6,8 +7,8 @@ import { captureWorkspaceOperation, type WorkspaceOperationScope } from './works
 import type { ToolExecutionContext } from './types';
 import { readWorkspaceItem, workspaceRevision, type WorkspaceSource } from './workspace-items';
 import { messageData, persistWorkspaceReceipt, readIdentity, type WorkspaceDocumentRead } from './workspace-document-read';
-import { prepareDocumentUpdate } from '~/db/documents';
-import { prepareDocumentRevision, listCompleteDocumentRevisions, pruneDocumentRevisions } from '~/db/document-revisions';
+import { syncDocumentFileRefRows, prepareDocumentUpdate } from '~/db/documents';
+import { prepareDocumentRevision, writePreparedDocumentRevisionInTx, listCompleteDocumentRevisions, pruneDocumentRevisions } from '~/db/document-revisions';
 import { getWriteTxTableNames, nextClock, nowSec } from '~/db/util';
 import { MessageSchema, type Message } from '~/db/schema';
 import { sanitizePayloadForSync } from '~~/shared/sync/sanitize';
@@ -16,6 +17,10 @@ import { leaseWorkspaceDocumentEditors } from '~/composables/documents/useDocume
 
 import { WORKSPACE_CHANGE_KEY } from '~~/shared/posts/document-change';
 export { WORKSPACE_CHANGE_KEY } from '~~/shared/posts/document-change';
+
+class StaleDocumentChange extends Error {
+    readonly code = 'stale_document_change';
+}
 interface ChangeIdentity { version: 1; documentId: string; inputDigest: string }
 export type WorkspaceDocumentChange = ChangeIdentity & (
     | { status: 'pending'; readId: string; baseRevision: string; operations: DocumentAiOperation[] }
@@ -51,7 +56,7 @@ export async function prepareWorkspaceDocumentChange(
         throw new Error('The proposal does not match its document read receipt.');
     }
     const loaded = await readWorkspaceItem(scope, { kind: 'document', id: change.documentId });
-    if (loaded.source.revision !== change.baseRevision) throw new Error('This document changed. Update the proposal from a new read.');
+    if (loaded.source.revision !== change.baseRevision) throw new StaleDocumentChange('This document changed. Update the proposal from a new read.');
     const [{ loadDocumentEditorSchema }, operationsModule, { validateDocumentContent }, { describeDocumentAiOperation }] = await Promise.all([
         import('~/utils/documents/document-editor-schema'), import('~/utils/documents/document-ai-operations'),
         import('~/utils/documents/validate-document-content'), import('~/utils/documents/document-ai-hunks'),
@@ -69,7 +74,7 @@ export async function prepareWorkspaceDocumentChange(
     const candidate = await validateDocumentContent(schema, operationsModule.buildDocumentAiCandidate({ schema }, snapshot, change.operations), scope.db);
     scope.assertCurrent();
     if (JSON.stringify(await scope.db.posts.get(change.documentId)) !== JSON.stringify(loaded.row)) {
-        throw new Error('This document changed. Update the proposal from a new read.');
+        throw new StaleDocumentChange('This document changed. Update the proposal from a new read.');
     }
     scope.assertCurrent();
     return { base: loaded.row as Post, source: loaded.source, content: candidate, schema,
@@ -114,7 +119,7 @@ export async function proposeWorkspaceDocumentEdit(args: Record<string, unknown>
     await persistWorkspaceReceipt(scope, context, key, change);
     scope.assertCurrent('write');
     if (JSON.stringify(await scope.db.posts.get(change.documentId)) !== JSON.stringify(prepared.base)) {
-        throw new Error('This document changed. Update the proposal from a new read.');
+        throw new StaleDocumentChange('This document changed. Update the proposal from a new read.');
     }
     scope.assertCurrent('write');
     return JSON.stringify(changeReceipt(context, scope, changeId, change, prepared.source));
@@ -168,7 +173,7 @@ async function persistDocumentAction(
     } else {
         if (change.status !== 'applied') throw new Error('This change cannot be undone.');
         const current = await readWorkspaceItem(scope, { kind: 'document', id: ref.documentId });
-        if (current.source.revision !== change.afterRevision) throw new Error('This document has later changes. View history to recover earlier content.');
+        if (current.source.revision !== change.afterRevision) throw new StaleDocumentChange('This document has later changes. View history to recover earlier content.');
         const before = (await listCompleteDocumentRevisions(ref.documentId, scope.db))
             .find((revision) => revision.manifest.revisionId === change.beforeRevisionId);
         scope.assertCurrent('write');
@@ -193,6 +198,7 @@ async function persistDocumentAction(
         : { version: 1, inputDigest: change.inputDigest, documentId: base.id, status: 'undone' };
     scope.assertCurrent('write');
     const lease = leaseWorkspaceDocumentEditors(base.id, scope.db, { title: base.title, content: JSON.parse(base.content) as TipTapDocument });
+    let refs: FileRefNotification[] = [];
     let committed = false;
     try {
         const result = await scope.db.transaction('rw', getWriteTxTableNames(scope.db, ['posts', 'messages'], { include: ['file_meta'] }), async () => {
@@ -203,7 +209,7 @@ async function persistDocumentAction(
             if (mode === 'apply' && currentChange.status === 'applied' || mode === 'undo' && currentChange.status === 'undone') return currentChange;
             if (JSON.stringify(currentChange) !== JSON.stringify(change)
                 || JSON.stringify(await scope.db.posts.get(base.id)) !== JSON.stringify(base)) {
-                throw new Error('This document changed. Update the proposal or view history.');
+                throw new StaleDocumentChange('This document changed. Update the proposal or view history.');
             }
             for (const hash of JSON.parse(prepared.row.file_hashes || '[]') as string[]) {
                 const file = await scope.db.file_meta.get(hash);
@@ -211,9 +217,10 @@ async function persistDocumentAction(
             }
             scope.assertCurrent('write');
             const action = receiptRow(currentMessage, key, next);
-            await scope.db.posts.bulkPut(checkpoint.rows);
+            await writePreparedDocumentRevisionInTx(scope.db, checkpoint);
             scope.assertCurrent('write');
             await scope.db.posts.put(prepared.row);
+            refs = await syncDocumentFileRefRows(scope.db, base, prepared.row);
             await scope.db.messages.put(action);
             scope.assertCurrent('write');
             return next;
@@ -222,6 +229,7 @@ async function persistDocumentAction(
         if (committed) {
             // Accept synchronously before notification hooks can navigate or initiate another read.
             lease.accept(prepared.row);
+            await notifyFileRefChanges(refs);
             emitWorkspaceAction(['ai.document.edit:action:reviewed', { workspaceId: scope.workspaceId, origin: 'chat',
                 documentId: ref.documentId, messageId: ref.messageId, changeId: ref.changeId, outcome: mode === 'apply' ? 'applied' : 'undone' }]);
             try { await prepared.afterCommit(); } catch (error) { console.warn('Document change saved; notification failed.', error); }

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import crossSpawn from 'cross-spawn';
+import { spawn as crossSpawn } from 'cross-spawn';
 import { configDotenv as loadDotenv } from 'dotenv';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +63,38 @@ function activeDevServerPid(root: string): number | undefined {
     return lock.pid;
 }
 
+/**
+ * Default V8 heap of the type checker in MiB: half of physical memory, at least 4 GiB and
+ * at most the 6 GiB that CI sets. Node's own default can run out of memory on this app.
+ */
+export function defaultTypeCheckHeapLimitMb(totalMemBytes: number): number {
+    return Math.min(6144, Math.max(4096, Math.floor(totalMemBytes / (2 * 1024 * 1024))));
+}
+
+/**
+ * Checks the app and shared projects with vue-tsc. `bun run type-check` checks the server and
+ * node projects with native tsc afterwards, so a build of the whole solution would check them
+ * twice. Shared code needs vue-tsc too: it imports app modules, which import `.vue` files.
+ */
+async function typeCheck(
+    runtime: string,
+    nuxtEntry: string,
+    vueTsc: string,
+    env: NodeJS.ProcessEnv,
+): Promise<void> {
+    const devPid = activeDevServerPid(process.cwd());
+    if (devPid !== undefined && existsSync(resolve(process.cwd(), '.nuxt/tsconfig.app.json'))) {
+        console.info(`[or3] A dev server (PID ${devPid}) keeps .nuxt types current; type-checking them without regenerating.`);
+    } else {
+        await run(runtime, [nuxtEntry, 'prepare'], env);
+    }
+    // Build info goes to each generated config's tsBuildInfoFile under .nuxt/cache, which
+    // `nuxt prepare` keeps. vue-tsc discards it when its version or Vue options change.
+    for (const project of ['.nuxt/tsconfig.app.json', '.nuxt/tsconfig.shared.json']) {
+        await run(runtime, [vueTsc, '--noEmit', '-p', project, '--incremental'], env);
+    }
+}
+
 export async function runNuxtTask(
     task: Task,
     env: NodeJS.ProcessEnv = process.env,
@@ -80,23 +113,20 @@ export async function runNuxtTask(
     // Prerender has no account credentials. Keep custody out of the build
     // process; application-plan still emits the concrete runtime selection.
     if (task === 'build') taskEnv.NUXT_SECRETS_PROVIDER = '';
-    const nuxtArgs =
-        task === 'build'
-            ? ['build']
-            : task === 'generate-static'
-              ? ['generate']
-              : task === 'preview'
-                ? ['preview', ...args]
-                : ['typecheck'];
-
     // Node accepts underscore aliases and double-quoted NODE_OPTIONS tokens.
     // A percentage cap is also an operator-selected limit; never override it.
     const explicitHeapLimit = /(?:^|[\s"])--max[-_]old[-_]space[-_]size(?:[-_]percentage)?(?:=|\s|"|$)/
         .test(taskEnv.NODE_OPTIONS ?? '');
-    if (task === 'build' && !explicitHeapLimit) {
+    const defaultHeapLimitMb =
+        task === 'build'
+            ? 4096
+            : task === 'type-check'
+              ? defaultTypeCheckHeapLimitMb(totalmem())
+              : undefined;
+    if (defaultHeapLimitMb !== undefined && !explicitHeapLimit) {
         taskEnv.NODE_OPTIONS = [
             taskEnv.NODE_OPTIONS,
-            '--max-old-space-size=4096',
+            `--max-old-space-size=${defaultHeapLimitMb}`,
         ]
             .filter(Boolean)
             .join(' ');
@@ -112,13 +142,16 @@ export async function runNuxtTask(
     const runtime = task === 'type-check'
         ? (process.versions.bun ? 'node' : process.execPath)
         : nuxtRuntime(taskEnv);
-    const devPid = task === 'type-check' ? activeDevServerPid(process.cwd()) : undefined;
-    if (devPid !== undefined) {
-        console.info(`[or3] A dev server (PID ${devPid}) keeps .nuxt types current; type-checking them without regenerating.`);
-        // The root tsconfig.json is a project-reference solution, as `nuxt typecheck` detects.
-        await run(runtime, [requireFromProject.resolve('vue-tsc/bin/vue-tsc.js'), '-b', '--noEmit'], taskEnv);
+    if (task === 'type-check') {
+        await typeCheck(runtime, nuxtEntry, requireFromProject.resolve('vue-tsc/bin/vue-tsc.js'), taskEnv);
         return;
     }
+    const nuxtArgs =
+        task === 'build'
+            ? ['build']
+            : task === 'generate-static'
+              ? ['generate']
+              : ['preview', ...args];
     const secrets = task === 'preview'
         ? await prepareSourceSecrets(process.cwd(), taskEnv)
         : undefined;

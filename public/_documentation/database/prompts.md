@@ -88,6 +88,10 @@ generation; an old continuation cannot replace a freshly opened context. These U
 guards do not define the lifetime of editor saves, mutation actions or caller
 selection callbacks.
 
+The prompt editor saves pending changes before going back or closing the
+modal. If the save fails, **Retry** saves your edits and **Discard** leaves
+without saving them. Keep the page open until the save completes.
+
 ---
 
 ## Usage tips

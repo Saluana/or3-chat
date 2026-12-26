@@ -1,8 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { admitChatContext, estimateChatRequest } from '../context-budget';
+import { admitProviderRequest, admitChatContext, estimateChatRequest } from '../context-budget';
 
 describe('provider context admission', () => {
     const model = { context_length: 1_000_000, top_provider: { context_length: 128_000, max_completion_tokens: 65_536 } };
+    it('counts identical input regardless of reply allowance', async () => {
+        const input = { messages: [], countText: async (text: string) => text.length };
+        const estimate = await estimateChatRequest({ ...input, configuration: { model: 'test' } });
+        expect(await estimateChatRequest({ ...input, configuration: { model: 'test', max_tokens: 65536 } })).toEqual(estimate);
+    });
+    it('sets the output allowance without recounting input', async () => {
+        let estimates = 0;
+        const body = await admitProviderRequest({ messages: [], max_tokens: undefined },
+            { model, source: 'openrouter-live', userMaxContextTokens: 100 }, async () => 0, undefined,
+            async () => {
+                estimates++;
+                return { input_tokens: 30, basis: 'estimated', media_cost: 'none' };
+            });
+        expect(body.max_tokens).toBe(70);
+        expect(estimates).toBe(1);
+    });
     it('uses the full advertised model window and only the remaining actual reply capacity', () => {
         expect(admitChatContext({ model, inputTokens: 970_000 })).toMatchObject({ ok: true,
             budget: { model_context_tokens: 1_000_000, effective_context_tokens: 1_000_000,

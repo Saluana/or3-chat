@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ref,
+  provide,
   computed,
   watch,
   onMounted,
@@ -9,23 +10,29 @@ import {
 } from "vue";
 import type { ToolCardTheme } from "@or3/plugin-sdk/cards";
 import { liveQuery, type Subscription } from "dexie";
-import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from "~/db/client";
+import { retryLiveQuery } from "~/utils/db/live-query-retry";
+import { mediaKindForTool } from "~~/shared/or-media/registry";
+import { nudgeWorkspaceSyncPull } from "~/core/sync/pull-nudge";
+import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from "~/db/client";
 import { pluginError, pluginOk, type PluginResult } from "@or3/plugin-sdk";
 import type { ToolCardBinding } from "~/composables/chat/tool-cards";
 import {
   captureCardChatScope,
+  toolCardStartedAt,
   useToolCardChatBridge,
 } from "~/composables/chat/tool-card-chat-bridge";
 import {
   createToolCardContext,
+  reloadCardResultKey,
   type ToolCardMessage,
 } from "~/utils/chat/tool-card-context";
-import { readToolCardTheme } from "~/utils/chat/tool-card-theme";
+import { observeRootTheme } from "~/core/theme/root-theme-observer";
 import { utf8Bytes, readToolCardStates } from "~~/shared/chat/tool-card-data";
 import { matchesToolResultStorage, parseToolResultArtifact, readToolResultStorage } from "~~/shared/chat/tool-result-artifact";
 import type { ToolCallInfo } from "~/utils/chat/uiMessages";
 import { useHooks } from "~/core/hooks/useHooks";
 import ToolCallIndicator from "../ToolCallIndicator.vue";
+import { rememberHeight, previousHeight } from "./widget-size";
 import ToolCardPageHost from "./ToolCardPageHost.vue";
 const ToolCardFrameHost = defineAsyncComponent(
   () => import("./ToolCardFrameHost.vue"),
@@ -37,12 +44,42 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ resize: [] }>();
 const bridge = useToolCardChatBridge();
-const scope = captureCardChatScope(bridge?.threadId.value ?? null, props.message.sourceThreadId ?? bridge?.threadId.value ?? null);
+provide(toolCardStartedAt, computed(() => props.call.executionReceipt?.startedAt ?? props.call.startedAt));
+// A cold pane may acquire its thread after mount. Never transfer an existing
+// card's write authority to another pane thread or workspace.
+const scope = captureCardChatScope(bridge?.threadId.value || null);
+const sourceThreadId = computed(() => props.message.sourceThreadId || bridge?.threadId.value || null);
+if (bridge && !scope.threadId) watch(bridge.threadId, id => {
+  if (id && !scope.threadId) scope.threadId = id;
+}, { flush: "sync" });
+const actionScope = () => ({ ...scope, sourceThreadId: sourceThreadId.value });
 const root = ref<HTMLElement>();
 const CARD_PRELOAD_PX = 600;
-const near = ref(false);
+// Internal widget cards have their own visibility and frame budget. Start
+// resolving their saved result without another IntersectionObserver round.
+const widget = props.binding.ownerPluginId === null && props.binding.source.kind === "page" &&
+  ["create_home_widget", "update_home_widget"].includes(props.call.name);
+const media = props.binding.ownerPluginId === null && props.binding.source.kind === "page" &&
+  mediaKindForTool(props.call.name) !== undefined;
+const near = ref(widget || media);
 const mountMs = ref<number>();
-let mountStarted = 0;
+let mountStarted = near.value ? performance.now() : 0;
+const heightKey = computed(() => props.call.id
+  ? JSON.stringify([scope.generation, sourceThreadId.value, props.message.id, props.call.id])
+  : undefined);
+let lastBox: { key: string; width: number; height: number } | undefined;
+const reservedHeight = ref<number>();
+// Other cards have no ready marker. Hold their previous height while they
+// mount and their first content arrives, then let the content decide.
+const CARD_SETTLE_MS = 600;
+const settling = ref(true);
+let settleTimer: ReturnType<typeof setTimeout> | undefined;
+const reserved = computed(() => {
+  if (failure.value || !reservedHeight.value) return undefined;
+  if (widget) return "widget";
+  if (media) return props.call.status === "complete" ? "media" : undefined;
+  return settling.value ? "card" : undefined;
+});
 const visible = ref(false);
 const failure = ref("");
 const theme = ref<ToolCardTheme>({ mode: "light", tokens: {} });
@@ -52,8 +89,10 @@ const label = computed(
 const hooks = useHooks();
 let reported = false;
 function report(event: "mounted" | "failed", code?: string) {
-  if (event === "mounted")
+  if (event === "mounted") {
     mountMs.value = Math.round((performance.now() - mountStarted) * 100) / 100;
+    if (!widget && !media) settleTimer = setTimeout(() => { settling.value = false; }, CARD_SETTLE_MS);
+  }
   const payload = {
     pluginId: props.binding.ownerPluginId,
     tool: props.call.name,
@@ -143,7 +182,7 @@ async function send(
       message_id: props.message.id,
       label: label.value,
     },
-    scope,
+    actionScope(),
   );
 }
 async function openLink(
@@ -189,12 +228,12 @@ const stateCallId = props.call.id ?? "";
 let persistedRevision = 0;
 const workspaceCurrent = () =>
   scope.db === getDb() && scope.generation === getWorkspaceGeneration();
-async function readPersistedState() {
+async function readPersistedState(source: string | null) {
   const row = await scope.db.messages.get(stateMessageId);
   const data = row?.data;
   return row &&
     !row.deleted &&
-    row.thread_id === scope.sourceThreadId &&
+    row.thread_id === source &&
     row.role === "assistant" &&
     data &&
     typeof data === "object" &&
@@ -209,21 +248,24 @@ const live = createToolCardContext({
   theme: theme.value,
   runtime: props.binding.source.kind === "page" ? "page" : "frame",
   setState: async (value) => {
+    const target = actionScope();
+    if (!target.threadId || !target.sourceThreadId)
+      return pluginError("stale-context", "The card conversation changed");
     const result = await (bridge?.writeState(
       props.message.id,
       props.call.id ?? "",
       value,
-      scope,
+      target,
     ) ??
       Promise.resolve(
         pluginError("unsupported", "This card is outside a chat pane"),
       ));
-    if (bridge && workspaceCurrent() && !live.card.signal.aborted) {
+    if (bridge && workspaceCurrent() && !live.card.signal.aborted && target.sourceThreadId === sourceThreadId.value) {
       try {
         // Hooks may normalize the input or delay completion after another
         // write. Reconcile from storage even when liveQuery has not fired yet.
         const revision = persistedRevision;
-        const saved = await readPersistedState();
+        const saved = await readPersistedState(target.sourceThreadId);
         if (
           workspaceCurrent() &&
           !live.card.signal.aborted &&
@@ -244,20 +286,43 @@ const live = createToolCardContext({
 });
 const savedResult = ref<{ reference: string; value: string }>();
 const readSavedResult = computed(() => props.binding.source.kind === "page" && props.binding.source.readSavedResult === true);
-watch([near, readSavedResult, () => props.call.result, () => props.call.id], ([loaded, enabled, reference, callId], _, onCleanup) => {
+const reload = ref(0);
+if (media) provide(reloadCardResultKey, () => { reload.value++; });
+watch([near, readSavedResult, sourceThreadId, reload, () => props.call.result, () => props.call.id, () => props.call.status], ([loaded, enabled, source, , reference, callId, status], _, onCleanup) => {
   savedResult.value = undefined;
-  if (!loaded || !enabled || !reference || !callId || !scope.sourceThreadId) return;
-  if (parseToolResultArtifact(reference)?.threadId !== scope.sourceThreadId) return;
-  const identity = { threadId: scope.sourceThreadId, parentAssistantId: props.message.id, callId };
+  if (!loaded || !enabled || !reference || !callId || !source || !workspaceCurrent() || live.card.signal.aborted) return;
+  if (parseToolResultArtifact(reference)?.threadId !== source) return;
+  const identity = { threadId: source, parentAssistantId: props.message.id, callId };
+  let nudged = false;
+  const wake = () => {
+    if (!nudged && status === "complete" && workspaceCurrent() && !live.card.signal.aborted) {
+      nudged = true;
+      nudgeWorkspaceSyncPull(getActiveWorkspaceId());
+    }
+  };
   // Storage may synchronize after the assistant row that references it.
-  const subscription = liveQuery(() => readToolResultStorage(reference, id => scope.db.kv.get(id)).catch(() => undefined))
+  const subscription = retryLiveQuery(async () => {
+    // A failed storage read must not invalidate a previously verified result.
+    // Missing, deleted or corrupt chunks still clear it and stay observable.
+    let interrupted = false;
+    try {
+      return await readToolResultStorage(reference, async id => {
+        try { return await scope.db.kv.get(id); }
+        catch (cause) { interrupted = true; throw cause; }
+      });
+    } catch (cause) {
+      if (interrupted) throw cause;
+      return undefined;
+    }
+  }, scope.db, () => workspaceCurrent() && !live.card.signal.aborted)
     .subscribe({
       next(value) {
         if (!workspaceCurrent() || live.card.signal.aborted) return;
+        if (value === undefined) wake();
         savedResult.value = value !== undefined && matchesToolResultStorage(reference, value, identity)
           ? { reference, value } : undefined;
       },
-      error() { savedResult.value = undefined; },
+      error() { savedResult.value = undefined; wake(); },
     });
   onCleanup(() => subscription.unsubscribe());
 }, { immediate: true });
@@ -280,7 +345,7 @@ watch(
 let lazyObserver: IntersectionObserver | undefined;
 let visibilityObserver: IntersectionObserver | undefined;
 let resizeObserver: ResizeObserver | undefined;
-let themeObserver: MutationObserver | undefined;
+let stopTheme: (() => void) | undefined;
 let stopWorkspace: (() => void) | undefined;
 function stopLiveResources() {
   stopWorkspace?.();
@@ -288,7 +353,7 @@ function stopLiveResources() {
   stateSubscription?.unsubscribe();
   lazyObserver?.disconnect();
   visibilityObserver?.disconnect();
-  themeObserver?.disconnect();
+  stopTheme?.();
 }
 onMounted(() => {
   if (!root.value) return;
@@ -305,19 +370,27 @@ onMounted(() => {
     return;
   }
   if (bridge && props.call.id) {
-    stateSubscription = liveQuery(readPersistedState).subscribe({
-      next: (value) => {
-        if (workspaceCurrent()) {
-          persistedRevision++;
-          live.updateState(value);
-        }
-      },
-      error: () => fail("state-unavailable"),
-    });
+    watch(sourceThreadId, (source, previous) => {
+      stateSubscription?.unsubscribe();
+      persistedRevision++;
+      if (previous) live.updateState(null);
+      if (!source || !workspaceCurrent() || live.card.signal.aborted) return;
+      stateSubscription = liveQuery(() => readPersistedState(source)).subscribe({
+        next: (value) => {
+          if (workspaceCurrent() && source === sourceThreadId.value && !live.card.signal.aborted) {
+            persistedRevision++;
+            live.updateState(value);
+          }
+        },
+        error: () => fail("state-unavailable"),
+      });
+    }, { immediate: true });
   }
-  theme.value = readToolCardTheme(root.value);
+  stopTheme = observeRootTheme(({ card }) => {
+    if (theme.value !== card) theme.value = card;
+  });
   const scrollRoot = root.value.closest(".chat-message-list");
-  lazyObserver = new IntersectionObserver(
+  if (!near.value) lazyObserver = new IntersectionObserver(
     (entries) => {
       if (live.card.signal.aborted) return;
       if (entries.some((entry) => entry.isIntersecting)) {
@@ -346,7 +419,7 @@ onMounted(() => {
     },
     { root: scrollRoot, rootMargin: `${CARD_PRELOAD_PX}px` },
   );
-  lazyObserver.observe(root.value);
+  lazyObserver?.observe(root.value);
   visibilityObserver = new IntersectionObserver(
     (entries) => {
       visible.value = (entries[0]?.intersectionRatio ?? 0) >= 0.25;
@@ -354,18 +427,41 @@ onMounted(() => {
     { root: scrollRoot, threshold: [0.25] },
   );
   visibilityObserver.observe(root.value);
-  resizeObserver = new ResizeObserver(() => emit("resize"));
+  watch(heightKey, key => {
+    reservedHeight.value = key && root.value ? previousHeight(key, root.value.clientWidth) : undefined;
+  }, { immediate: true });
+  resizeObserver = new ResizeObserver(([entry]) => {
+    const slot = root.value;
+    const key = heightKey.value;
+    if (key && entry && slot?.clientWidth) {
+      const width = slot.clientWidth;
+      if (widget) {
+        if (slot.querySelector('[data-widget-ready]') && !slot.querySelector('[data-widget-pending]')) {
+          rememberHeight(key, width, slot.offsetHeight);
+        }
+      } else if (media || mountMs.value !== undefined) {
+        lastBox = { key, width, height: slot.offsetHeight };
+      }
+      // Hidden panes can mount at zero width. Check again on reveal and
+      // release stale measurements when the pane is resized.
+      reservedHeight.value = previousHeight(key, width);
+    }
+    emit("resize");
+  });
   resizeObserver.observe(root.value);
-  themeObserver = new MutationObserver(() => {
-    if (root.value) theme.value = readToolCardTheme(root.value);
-  });
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    subtree: false,
-  });
-  themeObserver.observe(document.body, { attributes: true });
 });
+function mediaShown() {
+  const shown = root.value?.querySelector<HTMLImageElement | HTMLVideoElement>('[data-media-ready] :is(img, video)');
+  if (shown instanceof HTMLVideoElement) return !shown.error && (shown.videoWidth > 0 || !!shown.poster);
+  return !!shown?.complete && shown.naturalWidth > 0;
+}
 onBeforeUnmount(() => {
+  // An exact placeholder match produces no resize on load. Retain the last
+  // observed box, but for media only once it shows, never a loading or error row.
+  clearTimeout(settleTimer);
+  if (lastBox && lastBox.key === heightKey.value && !failure.value && (!media || mediaShown())) {
+    rememberHeight(lastBox.key, lastBox.width, lastBox.height);
+  }
   stopLiveResources();
   live.dispose();
   resizeObserver?.disconnect();
@@ -378,10 +474,14 @@ onBeforeUnmount(() => {
     class="tool-card-slot min-w-0 max-w-full"
     role="group"
     :aria-label="label"
+    :data-widget-reserved="reserved === 'widget' || undefined"
+    :data-media-reserved="reserved === 'media' || undefined"
+    :data-card-reserved="reserved === 'card' || undefined"
     :data-tool-card="call.name"
     :data-card-mount-ms="mountMs"
     :style="{
       minHeight: failure ? undefined : (binding.minHeight ?? 64) + 'px',
+      '--card-reserve': !failure && reservedHeight ? reservedHeight + 'px' : undefined,
     }"
     :data-card-chrome="binding.chrome ?? 'card'"
   >
@@ -418,6 +518,21 @@ onBeforeUnmount(() => {
 .tool-card-slot {
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+/* Reserve the entire preview (including source rows) during virtualization.
+   Release the floor immediately when the new content is measurable. */
+.tool-card-slot[data-widget-reserved]:has([data-widget-pending]),
+.tool-card-slot[data-widget-reserved]:not(:has([data-widget-ready])) {
+  min-height: var(--card-reserve) !important;
+}
+/* Hold the exact previous media + controls footprint while the component,
+   file access check and decode settle. Release on ready or error. */
+.tool-card-slot[data-media-reserved]:not(:has([data-media-card])),
+.tool-card-slot[data-media-reserved]:has([data-media-restoring]) {
+  height: var(--card-reserve);
+}
+.tool-card-slot[data-card-reserved] {
+  min-height: var(--card-reserve) !important;
 }
 .tool-card-slot[data-card-chrome="card"] {
   background: var(--md-surface-container-low);

@@ -2,10 +2,11 @@ import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import type { BackgroundJob, BackgroundJobProvider } from "./types";
 import { getChatJobExecution } from './types';
 import { getSyncGatewayAdapter } from "../../sync/gateway/registry";
-import type { CanonicalGenerationSnapshot } from "~~/shared/chat/background-history";
+import type { AdmitChatGenerationResult, CanonicalGenerationSnapshot } from "~~/shared/chat/background-history";
 import { readRequestUsage } from '~~/shared/chat/compaction';
 import { normalizeHistoryProviderFailure, BackgroundHistoryUnsupportedError } from '../../sync/gateway/history-errors';
 import { checkDelegationAccess } from './delegation-access';
+import { logBackgroundEvent } from './logging';
 
 function historyAdapterFor(job: BackgroundJob) {
   if (!job.syncProviderId) return null;
@@ -79,7 +80,32 @@ export async function reconcileBackgroundJobHistory(
 ): Promise<"ready" | "committed" | "superseded" | "settled" | "blocked" | "unchanged"> {
   const execution = getChatJobExecution(job);
   const admission = execution?.history;
-  if (!admission || !job.syncProviderId) return "unchanged";
+  if (!admission) return "unchanged";
+  if (!job.syncProviderId?.trim()) {
+    if (
+      job.historyPhase === "admission_pending" ||
+      job.historyPhase === "finalization_pending" ||
+      (job.historyPhase === "ready" && job.status !== "streaming")
+    ) {
+      logBackgroundEvent("warn", "background.history.missing-sync-provider", {
+        jobId: job.id,
+        historyPhase: job.historyPhase,
+        status: job.status,
+      });
+      await provider.setHistoryPhase?.(job.id, "blocked", {
+        from: ["admission_pending", "finalization_pending", "ready"],
+      });
+      return "blocked";
+    }
+    return "unchanged";
+  }
+  // Repair legacy providers that raced cancellation with admission.
+  if (job.historyPhase === 'ready' && job.status !== 'streaming') {
+    if (!await provider.setHistoryPhase?.(job.id, 'finalization_pending', { from: ['ready'] })) return 'unchanged';
+    const current = await provider.getJob(job.id, job.userId);
+    return current?.historyPhase === 'finalization_pending'
+      ? reconcileBackgroundJobHistory(provider, current) : 'unchanged';
+  }
   // A stopped parent still needs its child links and outcomes inserted into
   // its terminal snapshot. Finalizing first would make the history receipt
   // immutable and strand the evidence hold indefinitely.
@@ -125,41 +151,47 @@ export async function reconcileBackgroundJobHistory(
     const adapter = assertHistoryContract(job);
     if (terminalWait && projectionReady && adapter.capabilities?.delegationTerminalHistory !== 'v1') return 'unchanged';
     if (job.historyPhase === "admission_pending") {
-      const result = await callHistoryAdapter(() => adapter.admitChatGeneration(actor, admission));
+      const result = await callHistoryAdapter<AdmitChatGenerationResult | null | undefined>(
+        () => adapter.admitChatGeneration(actor, admission)
+      );
       // Older sync adapters cannot tell a replay after cleanup from an admission
       // retried before dispatch. Leave the row recoverable when the adapter upgrades.
-      if (result.replayed && !adapter.hasSettledChatGeneration && !result.settled) return 'unchanged';
-      if (result.settled) {
+      if (result?.replayed && !adapter.hasSettledChatGeneration && !result.settled) return 'unchanged';
+      if (result?.settled) {
         // The admission_pending row cannot be claimed. An interrupted cleanup
         // retries this branch without writing the existing canonical message.
         if (job.status === 'streaming') await provider.abortJob(job.id, job.userId);
         await provider.setHistoryPhase?.(job.id, 'superseded', { from: ['admission_pending'] });
         return 'settled';
       }
-      if (terminalWait && !projectionReady || execution.delegationRecoveryPolicy === 'v1' && job.status !== 'streaming') {
-        await provider.setHistoryPhase?.(job.id, 'finalization_pending', { from: ['admission_pending'] });
+      let current: BackgroundJob | null;
+      if (provider.completeAdmissionHistoryPhase) {
+        current = await provider.completeAdmissionHistoryPhase(job.id, job.userId);
+      } else {
+        current = await provider.getJob(job.id, job.userId);
+        if (!current) return 'unchanged';
+        await provider.setHistoryPhase?.(job.id, current.status === 'streaming' ? 'ready' : 'finalization_pending',
+          { from: ['admission_pending'] });
+        current = await provider.getJob(job.id, job.userId);
+      }
+      if (!current || current.historyPhase === 'admission_pending') return 'unchanged';
+      if (current.historyPhase === 'ready' && current.status === 'streaming') return 'ready';
+      if (current.historyPhase === 'committed' || current.historyPhase === 'superseded') return current.historyPhase;
+      const currentExecution = getChatJobExecution(current);
+      const currentTerminalWait = current.status !== 'streaming' && currentExecution?.delegationWait !== undefined;
+      const currentProjection = currentExecution?.delegationTerminalProjection;
+      const currentParentUnavailable: unknown = currentProjection?.parentThreadUnavailable;
+      const currentProjectionReady = currentProjection?.version === 1 && typeof currentProjection.workspaceRevision === 'string' &&
+        currentProjection.workspaceRevision.length <= 16 && /^(0|[1-9][0-9]*)$/.test(currentProjection.workspaceRevision) &&
+        (currentParentUnavailable === undefined || currentParentUnavailable === true);
+      if (current.historyPhase === 'finalization_pending' && (
+        (currentTerminalWait && !currentProjectionReady) ||
+        currentExecution?.delegationRecoveryPolicy === 'v1'
+      )) {
         return 'ready';
       }
-      const snapshot = terminalSnapshot(job, checkedRevision, checkedThreadUnavailable);
-      if (snapshot) {
-        await provider.setHistoryPhase?.(job.id, "finalization_pending", {
-          from: ["admission_pending"],
-        });
-        const result = await callHistoryAdapter(() => adapter.finalizeChatGeneration(actor, {
-          admission,
-          snapshot,
-        }));
-        const phase =
-          result.status === "committed" ? "committed" : "superseded";
-        await provider.setHistoryPhase?.(job.id, phase, {
-          from: ["finalization_pending"],
-        });
-        return phase;
-      }
-      await provider.setHistoryPhase?.(job.id, "ready", {
-        from: ["admission_pending"],
-      });
-      return "ready";
+      // Re-enter with the persisted terminal snapshot for ordinary generations.
+      return reconcileBackgroundJobHistory(provider, current);
     }
 
     if (job.historyPhase === "finalization_pending") {
@@ -196,27 +228,55 @@ export async function reconcilePendingBackgroundHistory(
   if (!provider.getPendingHistoryJobs) return 0;
   const jobs = await provider.getPendingHistoryJobs(Math.max(1, limit));
   let settled = 0;
-  let firstError: unknown;
-  let hadError = false;
+  const errors: unknown[] = [];
   for (const job of jobs) {
-    const phase = job.historyPhase;
-    const mayDefer = getChatJobExecution(job)?.delegationRecoveryPolicy === 'v1' && !!job.generationId &&
-      (phase === 'admission_pending' || phase === 'finalization_pending') && !!provider.deferDelegationHistory;
-    const defer = () => provider.deferDelegationHistory!({ jobId: job.id, userId: job.userId,
-      generationId: job.generationId!, phase: phase as 'admission_pending' | 'finalization_pending' });
-    let result: Awaited<ReturnType<typeof reconcileBackgroundJobHistory>>;
     try {
-      result = await reconcileBackgroundJobHistory(provider, job);
+      const result = await reconcileBackgroundJobHistory(provider, job);
+      if (result !== 'unchanged') {
+        settled++;
+        continue;
+      }
     } catch (error) {
-      if (!mayDefer) throw error;
-      await defer();
-      if (!hadError) { hadError = true; firstError = error; }
-      continue;
+      errors.push(error);
     }
-    if (result !== "unchanged") settled += 1;
-    else if (mayDefer) await defer();
+    try {
+      const current = await provider.getJob(job.id, job.userId);
+      if (!current) continue;
+      const phase = current.historyPhase;
+      if (
+        phase === 'committed' ||
+        phase === 'superseded' ||
+        phase === 'blocked' ||
+        (phase === 'ready' && current.status === 'streaming')
+      ) {
+        continue;
+      }
+      const isDelegation = getChatJobExecution(current)?.delegationRecoveryPolicy === 'v1';
+      if (isDelegation && current.generationId &&
+          provider.deferDelegationHistory && (phase === 'admission_pending' || phase === 'finalization_pending')) {
+        const deferred = await provider.deferDelegationHistory({ jobId: current.id, userId: current.userId,
+          generationId: current.generationId, phase });
+        if (!deferred) {
+          const latest = await provider.getJob(job.id, job.userId);
+          if (latest && latest.generationId && latest.historyPhase !== phase &&
+              (latest.historyPhase === 'admission_pending' || latest.historyPhase === 'finalization_pending')) {
+            await provider.deferDelegationHistory({ jobId: latest.id, userId: latest.userId,
+              generationId: latest.generationId, phase: latest.historyPhase });
+          }
+        }
+      } else {
+        await provider.deferHistoryRetry?.(
+          current.id,
+          current.userId,
+          isDelegation ? { minDelayMs: 30_000 } : undefined,
+        );
+      }
+    } catch (error) {
+      errors.push(error);
+    }
   }
-  if (hadError) throw firstError;
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, 'Background history delivery failed');
   return settled;
 }
 

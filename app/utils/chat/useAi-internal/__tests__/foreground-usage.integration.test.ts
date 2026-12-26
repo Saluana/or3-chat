@@ -1,4 +1,8 @@
 import Dexie from 'dexie';
+import { shallowRef } from 'vue';
+import { AssistantWriteConflict } from '~/utils/chat/generation-lease';
+import { createChatRequest } from '../requestController';
+import { finalizeTurnFailure } from '../turnFailure';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { makeAssistantPersister } from '../persistence';
@@ -73,6 +77,59 @@ it('flushes measured usage before a provider interruption without bypassing the 
     expect(storedMessagesToCanonicalTranscript([row])[0]?.usage).toMatchObject({ prompt_tokens: 77, completion_tokens: 0, request_id: 'interrupted' });
     expect(row.data).toMatchObject({ plugin_owned: 'preserve', generation_id: 'generation', generation_lease_id: 'request-lease' });
     expect(ctx.toolRegistry.executeTool).not.toHaveBeenCalled();
+});
+
+it('stops during reasoning without retrying usage or a tool after losing the assistant row', async () => {
+    const db = getDb();
+    const initial = (await db.messages.get('assistant'))! as StoredMessage;
+    const persist = vi.fn(makeAssistantPersister(db, initial, [], 'request-lease'));
+    const executeTool = vi.fn();
+    provider.mockImplementation(async function* (request: Parameters<typeof openRouterStream>[0]): AsyncGenerator<ORStreamEvent> {
+        const prefix = await captureUsagePrefix({ model: request.model, messages: request.orMessages, countText: countTokensApprox });
+        const usage = { prompt_tokens: 77, completion_tokens: 0 };
+        yield { type: 'usage', usage, requestUsage: attachRequestUsage(prefix, usage, { requestId: 'host', iteration: 1, measuredAt: 123 }) };
+        await db.messages.delete('assistant');
+        yield { type: 'reasoning', text: 'x'.repeat(16 * 1024) };
+        await vi.waitFor(() => expect(persist).toHaveBeenCalled());
+        await new Promise(resolve => setTimeout(resolve, 10));
+        yield { type: 'reasoning', text: 'more' };
+        yield { type: 'tool_call', tool_call: { id: 'call', type: 'function', function: { name: 'lookup', arguments: '{}' } } };
+    });
+    await expect(runForegroundStreamLoop({
+        apiKey: 'scripted', modelId: 'model', orMessages: [], modalities: ['text'], tools: [],
+        abortSignal: new AbortController().signal, assistantId: 'assistant', streamId: 'generation',
+        threadId: 'thread', workspaceId: workspace, originDb: db,
+        streamAcc: { append: vi.fn() }, hooks: useHooks(), toolRegistry: { executeTool }, persistAssistant: persist,
+        assistantFileHashes: [], activeToolCalls: new Map(), tailAssistant: { value: null }, rawMessages: { value: [] },
+    })).rejects.toMatchObject({ reason: 'missing' });
+    expect(persist).toHaveBeenCalledOnce();
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(await db.messages.get('assistant')).toBeUndefined();
+});
+
+it.each(['missing', 'preserved', 'deleted', 'replaced'] as const)('handles a lost stream with %s history without writing over it', async state => {
+    const db = getDb();
+    const request = createChatRequest({ requestId: 'r', originDb: db, workspaceId: workspace, threadId: 'thread',
+        accumulator: { reset: vi.fn(), append: vi.fn(), finalize: vi.fn(), state: { finalized: false } } });
+    request.ownsView = () => true;
+    request.assistantMessageId = 'assistant';
+    request.userMessageId = 'turn';
+    request.persistAssistant = vi.fn();
+    if (state !== 'replaced') await db.messages.delete('assistant');
+    if (state === 'deleted') await db.threads.update('thread', { deleted: true });
+    if (state === 'preserved') await db.messages.put({ id: 'turn', role: 'user', thread_id: 'thread',
+        index: 0, clock: 1, created_at: 1, updated_at: 1, pending: false, deleted: false, data: { content: 'Prompt' } });
+    const before = await db.messages.toArray();
+    const result = await finalizeTurnFailure({
+        hooks: useHooks(), reportFinalization: vi.fn(), isStaleDevModuleError: () => false,
+        view: { visibleRequest: shallowRef(request), tailAssistant: shallowRef(null), abortController: shallowRef(null),
+            loading: shallowRef(true), activeRequest: () => request, isDetached: () => false, resetStream: vi.fn() },
+    }, request, new AssistantWriteConflict(state === 'replaced' ? 'replaced' : 'missing'),
+    { phase: 'native', requestId: 'r', threadId: 'thread', userMessageId: 'turn', modelId: 'model' });
+    expect(result.status === 'failed' && !!result.recoverPrompt).toBe(state === 'missing');
+    expect(result).toMatchObject({ status: 'failed', error: expect.not.stringContaining('was saved') });
+    expect(request.persistAssistant).not.toHaveBeenCalled();
+    expect(await db.messages.toArray()).toEqual(before);
 });
 
 it('closes the provider when a progress save loses its conversation', async () => {

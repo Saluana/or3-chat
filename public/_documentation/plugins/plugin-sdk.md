@@ -27,9 +27,15 @@ export default createPortablePlugin({
 Identity, workspace, generation, features, and grants come from the host.
 Do not construct a production context or set identity on outbound requests.
 `context.features.has(id)` checks a feature; `require(id)` throws if it is missing.
-`context.signal` ends with the activation. Use `onCleanup()` for listeners and
-registration handles. The host removes portable contributions on termination;
-worker cleanup callbacks cannot be assumed to run after abrupt termination.
+The host supplies the portable release version and fixes trust to
+`isolated-client`. Older hosts without a version report `unknown`. Use
+`onCleanup()` for local teardown. Disabling, restarting or unloading a portable
+worker can terminate it immediately, even during an ordinary shutdown. Save
+important state before shutdown. The host removes portable registrations.
+
+The portable log panel keeps the latest 50 messages. It accepts up to 20 per
+second and retains the level and first 2,000 characters. Extra context objects
+are discarded. Keep credentials and private data out of messages.
 
 ## Supported operations
 
@@ -48,12 +54,18 @@ A namespace in the SDK type definitions does not prove the operation is supporte
 | `media.listCaptures({ id?, limit? })` | `media.captures.metadata.read` | Yes, current workspace | — |
 | Dashboard `contributions.register()` with `ui.dashboard.card` | `ui.dashboard.register` | Host-rendered view only | Use a qualified host surface |
 | `ui.registerSidebar()`, `ui.registerPane()` | `ui.sidebar.register` / `ui.pane.register` | No generic adapter; host registers portable surfaces automatically | Yes |
-| `workspace.id`, `workspace.onChange(listener)` | `workspace.read` for the listener | Yes | Yes |
+| `workspace.id` | Activation identity | Yes | Yes |
+| `workspace.onChange(listener)` | `workspace.read` | No | Yes |
+| `workspace.connections.status/list`, `events.on('connections.changed', listener)` | `workspace.connections.read` | No | Yes, list includes access tokens |
+| `workspace.connections.remove` | `workspace.connections.manage` | No | Yes, where Connect is enabled |
+| Chat reads and scoped message writes | `chat.read`, `chat.message.write` | No | Yes, see below |
+| Toast notifications | `ui.toast` | No | Yes |
+| `files.pick()` | `files.pick` admitted for older trusted packages | No | Returns `unsupported` |
 | `panes.open(input)` | `panes.open` | No generic adapter | Yes |
 | `commands.register(definition, handler)` | `commands.register` | No generic adapter | Yes |
 | Post-source contribution | `ui.command-palette.register` | Not via `createPortablePlugin().contributions` | Yes |
 | Chat tools via `runtime.tools` / `runtime.tool` | `tools.register.client` | Yes | Use the package's qualified tool surface |
-| `ai.models()`, `ai.complete({ model, prompt, maxOutputTokens? })` | Portable `network.http`; trusted completion `ai.provider` | Yes, governed calls | Cloud completion uses server-selected billing; local trusted code uses `ai.provider()` |
+| `ai.models()`, `ai.complete({ model, prompt, maxOutputTokens? })` | Portable `network.http`; trusted catalog `ai.models`, completion `ai.provider` | Yes, governed calls | Cloud completion uses server-selected billing; local trusted code uses `ai.provider()` |
 | `hooks.onAction()` / `onFilter()`, including [tool calls and async MCP job completion](/documentation/hooks/reference#tool-calls-and-asynchronous-results) | `hooks.register` | No | Yes |
 | `activity.registerSource()` | `activity.register` | No | Yes |
 | Chat renderer / editor contribution | `chat.message.renderer` / `chat.editor.extension` | No Vue objects | Yes |
@@ -62,12 +74,12 @@ A namespace in the SDK type definitions does not prove the operation is supporte
 | `files.catalog.save/update/enableText/remove` | `files.catalog.write` | No | Yes |
 | `files.registerAction()` | `files.actions.register` + `files.catalog.read` | No | Yes |
 
-The current host does not qualify general `chat.create`, `chat.read`,
-`chat.message.write`, `workspace.switch`, workspace connection management,
-`events.register`, `commands.run.public`, or generic UI toast/confirm/progress
-registrations. Portable approved document writes and chat handoffs use host
-UI actions rather than those generic methods. The standalone `ai.models` and
-`ai.complete` grant names are also unqualified; portable AI uses `network.http`.
+The current host does not qualify `chat.create`, `workspace.switch`,
+`events.register`, `commands.run.public`, `ui.card.register`, `ui.action.register`,
+`ui.confirm`, `ui.progress` or the standalone `ai.complete` grant. Portable
+workers can receive the host's `settings.changed` event through the lower-level
+client. Generic `context.events.on()` subscriptions are unavailable there.
+Portable document writes and chat handoffs use host UI actions.
 An unqualified requested grant blocks review instead of enabling a typed method.
 
 The qualification registry is maintained in
@@ -105,6 +117,16 @@ for example `grant-denied` becomes `permission-denied` and `budget-exceeded`
 becomes `quota-exceeded`. Preserve actionable errors in the UI. Never
 automatically retry an uncertain paid call or external write.
 
+Network failures return retryable `network-error` and deadlines return
+`timeout`. Backpressure maps to retryable `host-unavailable`. Unknown failures
+return `internal`. Safe refusal details such as a conflicting revision can
+appear in `error.details`. Unknown trusted model limits are omitted.
+
+The portable SDK sends up to eight calls at a time per transport and queues
+up to 1,000 more in arrival order. Pass `{ signal, deadlineMs }` as the third
+argument to `client.call()` to cancel a request or limit its total wait,
+including queue time. An expired queued call never reaches the host.
+
 ## Settings
 
 ```ts
@@ -125,6 +147,12 @@ version and validate its live activation. A conflict or stale activation must
 be surfaced rather than treated as a successful save.
 
 ## Storage
+
+Trusted and portable runtimes use separate storage namespaces and settings
+stores. A trust change leaves the previous records in place. The new runtime
+cannot see them and there is no automatic migration. Plan an explicit export
+and import before switching. In trusted storage, when dotted plugin IDs
+overlap, the most specific installed plugin owns its namespace.
 
 ```ts
 get(key): Promise<Result<JsonValue | null>>
@@ -156,12 +184,17 @@ Storage is host-mediated; plugin code should not import database tables.
 
 ## Portable UI and requests
 
+A portable stack with `direction: 'row'` can set `gridColumns` to an integer
+from 2 to 7 for aligned, equal-width tracks. The calendar example uses seven
+tracks for weekday headers and dates. An ordinary `ui.row()` wraps its contents.
+
 `context.render(definePortableUi({ title?, key?, navigation?, nodes }))` sends
-validated UI data to the host. The `ui` helpers include text, headings, Markdown,
-rows/columns, forms, fields, tables, lists, items, buttons, and progress.
-`ui.openDocument()` performs authorized document navigation; `ui.openPane()`
-is currently refused by the portable renderer because it has no portable pane-ID
-mapping.
+validated UI data to the host, which draws it in the active theme. The
+[portable UI reference](/documentation/plugins/portable-ui) lists every node,
+helper, field, and styling option. `ui.openDocument()` performs authorized
+document navigation. The `ui.openPane()` node is not rendered yet because the
+portable renderer has no pane-ID mapping; a chat home widget opens its plugin's
+pane with a `chat-home.open-pane` action instead.
 
 `context.onRequest('runtime.ui-event', handler)` receives actions and form values.
 Return `{ ok: true, fieldValues: { fieldId: newValue } }` to explicitly replace
@@ -231,10 +264,23 @@ Internal revision post types are forbidden. Search is local to the active
 workspace over non-deleted posts; this does not expose a raw Dexie handle or a
 remote search provider. Disable removes the source and aliases.
 
-The declarative `ui.command-palette.command` contribution supplies metadata;
-it does not take your handler as a serializable field. Use the qualified
-command registration API for executable trusted-host behavior. The current
-portable adapter's `contributions.register()` accepts only dashboard cards.
+A trusted `ui.command-palette.command` contribution needs
+`ui.command-palette.register` and a definition with `id`, `label` and a
+`handler({ commandId, signal })` returning a plugin result. Omit `handler` to
+show a command you already registered with `commands.register` under that id. Dashboard,
+sidebar and pane contributions require a Vue `component`. The portable
+adapter accepts only dashboard cards with a host-rendered view.
+
+## Testing host compatibility
+
+For worker-only TypeScript, annotate the parameter as `setup(context: PortableSetupContext)`
+to catch trusted-only APIs in the editor. Existing shared definitions can
+continue using `PluginContext` and the broader `PortablePluginContext`.
+
+Use `createPortableTestHost()` with `createPortablePlugin()` for worker code
+and `createPluginTestHost()` for trusted code. Both follow the qualified grants
+for their runtime. The trusted harness can opt into synthetic fixtures with
+`simulateUnqualified: true`. That option does not establish host compatibility.
 
 ## Trusted chat contributions
 
@@ -245,9 +291,52 @@ Register through `context.contributions.register()` and dispose on cleanup:
 | `chat.message.renderer` | `{ match, component }` with a package-owned Vue renderer | `chat.message.renderer` |
 | `editor.extension` | `{ extension, suggestion?, onSlashCommand? }` with a package-owned TipTap extension | `chat.editor.extension` |
 
+A trusted package can also add a start screen widget with
+`context.ui.registerChatHomeWidget({ id, label, icon, preferredColumns?, settings?, component })`.
+It requires `ui.pane.register`. The component receives `PluginChatHomeWidgetProps`
+(`placementId`, `width`, `settings`, `preview`). See
+[trusted Vue widgets](/documentation/plugins/chat-home-widgets#trusted-vue-widgets).
+
 These integrations do not themselves grant message writes or model calls.
 Custom trusted components import `vue` as the host singleton; no app aliases,
 Nuxt auto-imports, or second bundled Vue instance are allowed.
+
+### Provider clients
+
+Check the SDK README and provider clients in `packages/plugin-sdk/src` first. Both `ctx.openrouter` and `ctx.openai` expose `models.list()` and `chat.completions.create()` for an approved model and one user text message. A provider name chooses a route. A missing capability fails on that route. Chat keeps its own selected model. The host owns billing, credentials, model policy and outbound transport. There is no generic HTTP pass-through.
+
+Direct OpenAI image requests use `ctx.openai.images.generate()`. They require `ai.images.generate`, an allowed model and configured prices including an upper bound per request. The SDK README lists the limits. Direct OpenAI has no managed video registration. Portable plugins can use supported operations through the existing capability bridge. Never request host trust as a fallback when a grant is missing.
+
+### Trusted OpenRouter media operations
+
+Video v2 tools can declare the optional `appendTo` field using the same reference schema as `videoReference` on hosts with scene support. Deploy the updated host before enabling this field. Use `generate` and describe only the new scene. The host resolves the original MP4 under chat file grants and joins it with the new output. Omit `source` and `videoReference`. Check `separateScene` before describing a joined result. Static clients cannot join clips.
+
+For continuous motion, use `extend` with one `source`, additional seconds and no framing parameters. Leave `model` unset unless the user picked one. The server can reuse a recent matching job for a supported model. The cache is process-local and scoped to the credential, user, workspace, provider, model and content hash. A cache miss uses the authorized inline MP4. Never accept job IDs from chat or automatically resubmit a failed request.
+
+A reviewed trusted client can register a managed chat tool. Require `or3-trusted-host-v2` and the matching feature, with `tools.register.client`, `chat.tool.card`, `ai.provider` and `jobs.background`. Include two JSON files at the archive root. Use the same contents in the bundled client.
+
+| SDK registration | Feature | provider-tool.json operation |
+| --- | --- | --- |
+| `ctx.openrouter.images.registerTool` | `or3-openrouter-image-v2` | `openrouter.image` |
+| `ctx.openrouter.videos.registerTool` | `or3-openrouter-video-v2` | `openrouter.video` |
+
+`tool.json` contains a unique function name, description and strict object parameters with required `prompt`. Choose optional fields from `operationParameters` in `shared/or-media/operations.ts`. Each field must retain its constraints. Supply your own descriptions. `provider-tool.json` contains the operation, defaultModel, label, Lucide icon and an actions array. Each action declares its label, icon, draft prompt and target kind. Use an empty array for no actions.
+
+```js
+// Bundle tool.json as tool and provider-tool.json as provider.
+const handle = ctx.openrouter.images.registerTool({
+    kind: 'chat.tool.client',
+    id: tool.name,
+    definition: {
+        ...provider,
+        function: tool,
+        execute: args => ({ ...args, prompt: args.prompt.trim() })
+    }
+})
+ctx.onCleanup(() => handle.dispose())
+```
+
+The host runs shared normalization in both execution modes. Keep the client hook synchronous and free of side effects. Background execution reads only the declaration from the selected, reviewed package. It never evaluates the package's JavaScript on the server. The host checks grants, package identity and workspace access, resolves references and handles file saves, cards and recovery. See [media usage and limits](/documentation/plugins/or-media).
 
 ## Exports and development-only helpers
 
@@ -361,3 +450,32 @@ Storage and settings accept bounded JSON values; non-finite numbers are rejected
 See [Interactive tool cards](/documentation/plugins/tool-cards) for cards attached to tool calls, state, chat actions, embeds and browser qualification.
 
 Trusted plugins can observe approvals, persisted jobs, document reviews, project knowledge, answer selections, forks, recovery and delegation. They can also narrow the tools offered for one turn. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).
+
+### Chat home widget requests
+
+Declare widgets in the [package manifest](/documentation/plugins/manifest#chat-home-widgets).
+[Chat home widgets](/documentation/plugins/chat-home-widgets) walks through a
+complete portable widget and a trusted Vue widget.
+Handle `runtime.chat-home-widget` with `context.onRequest()`. Each request
+includes the `widgetId`, `placementId`, `viewId`, `width` (`compact` or
+`regular`), and validated `settings`. The `phase` identifies the operation.
+
+- `mount` initializes a view or updates the width and settings of an existing
+  view. Store temporary state by `viewId` and call `context.render(view, viewId)`
+  before returning. One plugin can serve multiple placements and an open pane
+  simultaneously. Use `context.render(view)` for the pane.
+- `unmount` releases temporary state for that `viewId`.
+- `action` runs on an explicit click of an action widget. Return
+  `{ openPane: true }` to ask OR3 to open the plugin's registered pane.
+
+A widget's portable `runtime.ui-event` includes its `viewId`. Route the event
+to that view before rendering again. An action named `chat-home.open-pane` or
+prefixed with `chat-home.open-pane:` opens the plugin's registered pane after
+the event succeeds. The plugin can use the suffix to select what to show in its
+pane. Existing pane events omit `viewId`.
+
+Preview mode displays the manifest tree without sending plugin requests. Keep
+per-view state in memory, clear it on unmount, and use mediated capabilities for
+workspace data.
+
+See the maintained [Workspace Calendar example](https://github.com/Saluana/or3-chat/tree/or3-cloud/examples/plugins/workspace-calendar) for two independently mounted views and a pane.

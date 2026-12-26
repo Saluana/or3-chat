@@ -143,6 +143,7 @@ async function pollJobViewers(jobId: string, current: JobReconciler): Promise<vo
     const source = current.viewers.values().next().value;
     if (!source || current.active) return;
     const controller = new AbortController();
+    const isCurrent = () => current.active?.controller === controller;
     current.active = { source, controller };
     let job: BackgroundJob | null | undefined;
     let failure: Error | undefined;
@@ -156,18 +157,19 @@ async function pollJobViewers(jobId: string, current: JobReconciler): Promise<vo
     // Each viewer reads under its own request scope. If that viewer left
     // during the read, let the next connected viewer supply the snapshot.
     let terminal = false;
-    if (current.viewers.has(source) && job !== undefined) {
+    if (!controller.signal.aborted && current.viewers.has(source) && job !== undefined) {
         terminal = job !== null && job.status !== 'streaming';
-        for (const { listener } of [...current.viewers]) {
+        // A failed read belongs to its request scope. Only successful reads
+        // can establish shared state for the other connected viewers.
+        const recipients = failure || job === null ? [source] : [...current.viewers];
+        for (const { listener } of recipients) {
             try {
                 if (failure) listener(null, failure);
                 else listener(job);
             } catch { /* isolate viewers */ }
         }
     }
-    // Another viewer can replace or clear this read while the poll awaits.
-    const stillOwnsRead = () => current.active?.controller === controller;
-    if (!stillOwnsRead()) return;
+    if (!isCurrent()) return;
     current.active = undefined;
     if (jobReconcilers.get(jobId) !== current) return;
     if (terminal || !current.viewers.size) {

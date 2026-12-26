@@ -6,21 +6,48 @@
         :items="items"
         :compact="isMobile"
         :select-props="projectSelect"
-        list-id="plugin-library-results"
+        :list-id="resultsId"
     >
         <template #search>
             <!-- Same frame and field as Home's title filter, so every theme spaces it alike. -->
-            <div id="nav-header" class="side-nav-content-header pt-2 pb-2">
+            <div :id="inPane ? undefined : 'nav-header'" class="side-nav-content-header pt-2 pb-2">
                 <SidebarSearchField
                     v-model="query"
-                    input-id="plugin-library-search"
+                    :input-id="inPane ? paneId : 'plugin-library-search'"
                     placeholder="Search plugins…"
                     aria-label="Search all plugins"
-                    aria-controls="plugin-library-results"
+                    :aria-controls="resultsId"
                     autocomplete="off"
                     @escape="blurSearch"
                 />
             </div>
+            <UButton
+                v-if="session?.session?.authenticated && session.shopEnabled"
+                class="mx-2 mt-2"
+                color="neutral"
+                variant="ghost"
+                icon="i-lucide-shopping-bag"
+                @pointerenter="prefetchPaneApp(SHOP_PANE_ID)"
+                @focus="prefetchPaneApp(SHOP_PANE_ID)"
+                @pointerdown="prefetchPaneApp(SHOP_PANE_ID)"
+                @click="openShopPane(SHOP_PANE_ID)"
+            >
+                Shop
+            </UButton>
+            <UButton
+                v-if="session?.session?.authenticated"
+                class="mx-2 mt-2"
+                color="neutral"
+                variant="ghost"
+                icon="i-lucide-blocks"
+                @pointerenter="prefetchPaneApp(MY_PLUGINS_PANE_ID)"
+                @focus="prefetchPaneApp(MY_PLUGINS_PANE_ID)"
+                @pointerdown="prefetchPaneApp(MY_PLUGINS_PANE_ID)"
+                @click="openShopPane(MY_PLUGINS_PANE_ID)"
+            >
+                My plugins
+            </UButton>
+            <hr v-if="session?.session?.authenticated" class="plugin-divider mx-3 my-2 shrink-0 border-0 border-t border-(--ui-border)" />
         </template>
         <template #row="{ item: page, category: pageCategory }">
             <li
@@ -28,6 +55,8 @@
                 :class="{ 'is-current': activePageId === page.id }"
                 :data-plugin-page="page.id"
                 :data-library-category="pageCategory"
+                @pointerenter="prefetchSidebarPage(page.id)"
+                @focusin="prefetchSidebarPage(page.id)"
                 @pointerdown="onRowPointerDown($event, page)"
                 @dragstart.prevent
             >
@@ -41,13 +70,14 @@
                         <AppIcon :image="page.image" :icon="page.icon || 'i-lucide-puzzle'" :class="page.image ? 'size-6' : 'size-5'" />
                     </span>
                     <span class="plugin-library-name">{{ page.label }}</span>
-                    <span v-if="sectionCount(page) > 1" class="plugin-library-sections">
-                        <span class="sr-only">, opens {{ sectionCount(page) }} sections in the sidebar</span>
+                    <span v-if="hasSidebarNavigation(page)" class="plugin-library-sections">
+                        <span class="sr-only">, opens in the sidebar</span>
                         <UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
                     </span>
                 </button>
                 <button
                     type="button"
+                    v-if="!isMobile"
                     class="plugin-library-pin"
                     :aria-pressed="isPinned(page)"
                     :aria-label="isPinned(page) ? `Unpin ${page.label} from the side rail` : `Pin ${page.label} to the side rail`"
@@ -68,14 +98,29 @@ import { computed, onMounted, ref, shallowRef } from 'vue';
 import { useToast } from '#imports';
 import AppIcon from '~/components/ui/AppIcon.vue';
 import PluginLibraryBrowser from '~/components/plugins/PluginLibraryBrowser.vue';
+import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
+import type { PortableUiNode } from '~~/shared/plugins/isolation/ui-primitives';
 import SidebarSearchField from '~/components/sidebar/SidebarSearchField.vue';
-import type { RegisteredSidebarPage } from '~/composables/sidebar/useSidebarPages';
+import { usePaneApps } from '~/composables/core/usePaneApps';
+import { useSidebarPages, type RegisteredSidebarPage } from '~/composables/sidebar/useSidebarPages';
 import { openSidebarPlugin, sidebarPluginPages, useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { railPageKey, useRailLayout } from '~/composables/sidebar/useRailLayout';
 import { startLibraryRailDrag } from '~/composables/sidebar/useRailDrag';
 import { useSidebarThemeProps } from '~/composables/sidebar/useSidebarThemeProps';
 import { isMobile } from '~/state/global';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID } from '~/composables/shop/useShopNavigation';
 
+const props = defineProps<{ inPane?: boolean }>();
+const paneId = useId();
+const resultsId = computed(() => props.inPane ? paneId + '-results' : 'plugin-library-results');
+
+const session = useRuntimeConfig().public.ssrAuthEnabled
+    ? useSessionContext({ autoLoad: false }).data
+    : null;
+
+const { prefetchSidebarPage } = useSidebarPages();
+const { prefetchPaneApp } = usePaneApps();
 const { activePageId } = useActiveSidebarPage();
 const rail = useRailLayout();
 const toast = useToast();
@@ -118,24 +163,30 @@ async function launch(page: RegisteredSidebarPage): Promise<void> {
 }
 
 function onRowPointerDown(event: PointerEvent, page: RegisteredSidebarPage): void {
+    void prefetchSidebarPage(page.id);
     if (isMobile.value || (event.target instanceof Element && event.target.closest('.plugin-library-pin'))) return;
     const row = event.currentTarget as HTMLElement;
     const art = row.querySelector<HTMLElement>('[data-library-art]');
     if (art) startLibraryRailDrag(event, railPageKey(page.id), art);
 }
 
-/** Navigation entry counts of running portable plugins, for the multi-section hint. */
-const activations = shallowRef<ReadonlyMap<string, { view?: { navigation?: readonly unknown[] } | null }> | null>(null);
+/** Match the launch behavior for plugins that have rendered their navigation. */
+const activations = shallowRef<ReadonlyMap<string, { view?: { navigation?: readonly PortableUiNode[] } | null }> | null>(null);
 onMounted(async () => {
     const { usePortableActivations } = await import('~/composables/plugins/portable-client-runtime');
     activations.value = usePortableActivations();
 });
-function sectionCount(page: RegisteredSidebarPage): number {
-    return page.pluginId ? activations.value?.get(page.pluginId)?.view?.navigation?.length ?? 0 : 0;
+function hasSidebarNavigation(page: RegisteredSidebarPage): boolean {
+    const navigation = page.pluginId ? activations.value?.get(page.pluginId)?.view?.navigation : undefined;
+    return !!navigation?.length && !isPaneShortcut(navigation);
 }
 </script>
 
 <style scoped>
+/* The two-column library already draws a full-width rule. */
+@container (width > 365px) {
+    .sidebar-plugin-library:not(.is-compact) > .plugin-divider { display: none; }
+}
 .side-nav-content-header {
     min-height: 56px;
     flex-shrink: 0;

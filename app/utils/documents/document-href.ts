@@ -5,6 +5,9 @@
 export function isAllowedDocumentHref(href: string): boolean {
     const trimmed = href.trim();
     if (!trimmed) return false;
+    // Browsers ignore control characters around and inside a scheme, so
+    // "\u0001javascript:" would otherwise pass as a relative path.
+    if (/[\u0000-\u001f\u007f]/u.test(trimmed)) return false;
 
     // In-document / site-relative targets without a scheme.
     if (

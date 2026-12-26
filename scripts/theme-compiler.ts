@@ -22,7 +22,26 @@ import {
     discoverThemeSourceFiles,
     importThemeSourceModule,
 } from './theme-discovery';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { flattenThemeIcons } from '../app/theme/_shared/icon-map';
+import { readThemeSwatch } from '../app/core/theme/theme-swatch';
+
+async function writeGenerated(path: string, content: string) {
+    await mkdir(dirname(path), { recursive: true });
+    const previous = await readFile(path, 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+    });
+    if (previous === content) return;
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+        await writeFile(temporary, content, { flag: 'wx' });
+        await rename(temporary, path);
+    } finally {
+        await rm(temporary, { force: true });
+    }
+}
 
 /**
  * Theme Compiler
@@ -68,11 +87,34 @@ export class ThemeCompiler {
             }
         }
 
-        // Generate type definitions
-        if (results.some((r) => r.success)) {
-            const successful = results.filter((r) => r.success);
-            await this.generateTypes(successful);
-            await this.generateMetadataManifest(successful);
+        const owners = new Map<string, ThemeCompilationResult>();
+        for (const result of results) {
+            if (!result.success) continue;
+            const claim = (key: string, code: string) => {
+                const first = owners.get(key);
+                if (!first) {
+                    owners.set(key, result);
+                    return;
+                }
+                const message = `Duplicate ${key} in ${first.dirName} and ${result.dirName}`;
+                for (const conflict of new Set([first, result])) {
+                    conflict.success = false;
+                    conflict.errors.push({
+                        severity: 'error', code, message,
+                        file: `app/theme/${conflict.dirName}/theme.ts`,
+                    });
+                }
+            };
+            claim(`theme name "${result.name}"`, 'COMPILER_005');
+            if (result.theme.isDefault) claim('isDefault: true', 'COMPILER_006');
+            for (const profile of result.theme.workspaceProfiles ?? []) {
+                claim(`bundled workspace profile id "${profile.id}"`, 'COMPILER_007');
+            }
+        }
+
+        if (results.length && results.every((r) => r.success)) {
+            await this.generateTypes(results);
+            await this.generateMetadataManifest(results);
         }
 
         const totalErrors = results.reduce(
@@ -128,7 +170,6 @@ export class ThemeCompiler {
         }
 
         // Load and validate icons.config.ts if present
-        const { join } = await import('path');
         const { existsSync } = await import('fs');
         const iconConfigPath = join(themeDir, 'icons.config.ts');
         let themeIcons: Record<string, string> | undefined;
@@ -144,31 +185,7 @@ export class ThemeCompiler {
                 const validTokens = new Set(Object.keys(DEFAULT_ICONS));
                 const invalidTokens: string[] = [];
 
-                // Flatten nested structure if necessary, or assume flat map
-                // The plan suggests a nested structure in icons.config.ts but the registry expects a flat map.
-                // Let's support both or enforce one. The plan example showed:
-                // { shell: { 'new-pane': '...' } }
-                // But the registry expects 'shell.new-pane'.
-                // We should flatten it here.
-
-                const flattenedIcons: Record<string, string> = {};
-
-                const flatten = (obj: Record<string, unknown>, prefix = '') => {
-                    for (const key in obj) {
-                        const value = obj[key];
-                        const newKey = prefix ? `${prefix}.${key}` : key;
-                        if (typeof value === 'string') {
-                            flattenedIcons[newKey] = value;
-                        } else if (
-                            typeof value === 'object' &&
-                            value !== null
-                        ) {
-                            flatten(value as Record<string, unknown>, newKey);
-                        }
-                    }
-                };
-
-                flatten(icons);
+                const flattenedIcons = flattenThemeIcons(icons);
 
                 for (const token of Object.keys(flattenedIcons)) {
                     if (!validTokens.has(token)) {
@@ -256,9 +273,6 @@ export class ThemeCompiler {
     private async generateTypes(
         results: ThemeCompilationResult[]
     ): Promise<void> {
-        const { writeFile, mkdir, readFile } = await import('fs/promises');
-        const { join } = await import('path');
-
         const identifiers = new Set<string>();
         const themeNames = new Set<string>();
         const contexts = new Set<string>();
@@ -340,18 +354,8 @@ export type ThemeDirectiveValue = ThemeIdentifier | ThemeDirective;
 `;
 
         const typesDir = join(this.generatedOutputRoot, 'types');
-        await mkdir(typesDir, { recursive: true });
-
         const typesPath = join(typesDir, 'theme-generated.d.ts');
-        let previous = '';
-        try {
-            previous = await readFile(typesPath, 'utf-8');
-        } catch {
-            // File does not exist yet.
-        }
-        if (previous !== typeFile) {
-            await writeFile(typesPath, typeFile, 'utf-8');
-        }
+        await writeGenerated(typesPath, typeFile);
 
         console.log(`[theme-compiler] Generated types at ${typesPath}`);
         console.log(`[theme-compiler] - ${themeNames.size} themes`);
@@ -363,14 +367,16 @@ export type ThemeDirectiveValue = ThemeIdentifier | ThemeDirective;
     private async generateMetadataManifest(
         results: ThemeCompilationResult[]
     ): Promise<void> {
-        const { writeFile, readFile, mkdir } = await import('fs/promises');
-        const { dirname, join } = await import('path');
         const metadata = results
             .map((result) => ({
                 name: result.name,
                 dirName: result.dirName ?? result.name,
                 displayName: result.theme.displayName,
                 description: result.theme.description,
+                swatches: {
+                    light: readThemeSwatch(result.theme.cssVariables, 'light'),
+                    dark: readThemeSwatch(result.theme.cssVariables, 'dark'),
+                },
                 isDefault: Boolean(result.theme.isDefault),
                 stylesheets: result.theme.stylesheets ?? [],
                 hasCssSelectorStyles: Boolean(result.theme.hasStyleSelectors),
@@ -379,6 +385,7 @@ export type ThemeDirectiveValue = ThemeIdentifier | ThemeDirective;
             }))
             .sort((a, b) => a.name.localeCompare(b.name));
         const source = `/** Auto-generated metadata-only theme manifest. Do not edit manually. */
+import type { ThemeSwatches } from '../../core/theme/theme-swatch';
 import type { WorkspaceProfileV1 } from '../../core/workspace-profiles/schema';
 
 export interface GeneratedThemeMetadata {
@@ -386,6 +393,7 @@ export interface GeneratedThemeMetadata {
     dirName: string;
     displayName?: string;
     description?: string;
+    swatches?: ThemeSwatches;
     isDefault: boolean;
     stylesheets: readonly string[];
     hasCssSelectorStyles: boolean;
@@ -399,13 +407,6 @@ export const GENERATED_THEME_METADATA: readonly GeneratedThemeMetadata[] = ${JSO
             this.generatedOutputRoot,
             'app/theme/_shared/theme-manifest.generated.ts'
         );
-        await mkdir(dirname(outputPath), { recursive: true });
-        let previous = '';
-        try {
-            previous = await readFile(outputPath, 'utf8');
-        } catch {
-            // Generated file does not exist yet.
-        }
-        if (previous !== source) await writeFile(outputPath, source, 'utf8');
+        await writeGenerated(outputPath, source);
     }
 }

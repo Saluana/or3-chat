@@ -1,4 +1,5 @@
-import { shallowRef, type ShallowRef, type Ref } from 'vue';
+import { activeChatRuns } from '~/state/chatActivity';
+import { shallowRef, triggerRef, type ShallowRef, type Ref } from 'vue';
 import type { Or3DB } from '~/db/client';
 import type { Message } from '~/db';
 import { getWriteTxTableNames } from '~/db/util';
@@ -12,8 +13,8 @@ import { ensureUiMessage, type UiChatMessage, type ToolCallInfo } from '~/utils/
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
 import type { ToolLedgerEntry } from '~~/shared/chat/tool-ledger';
-import type { AssistantPersister, StoredMessage } from './types';
-import { updateMessageRecord } from './persistence';
+import type { StoredMessage } from './types';
+import { updateMessageRecord, type RequestPersister } from './persistence';
 import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
 import { isStaleForegroundGeneration } from '~/utils/chat/generation-lease';
 import { tryGetHooks } from '~/core/hooks/useHooks';
@@ -60,7 +61,7 @@ export type RequestTerminal = {
     /** Ordinary failed/aborted sends remove a genuinely empty placeholder. */
     deleteEmpty?: boolean;
     /** The existing tracker owns background persistence and its retry queue. */
-    persistence?: 'request' | 'tracker' | 'canonical';
+    persistence?: 'request' | 'tracker' | 'canonical' | 'superseded';
     /** Re-read already-finalized local canonical history before projecting UI. */
     canonicalFinalized?: boolean;
     attempt?: number;
@@ -104,7 +105,7 @@ export type ChatRequest = {
     cancelled: boolean;
     abortController: AbortController | null;
     toolLedger: Map<string, ToolLedgerEntry>;
-    persistAssistant?: AssistantPersister;
+    persistAssistant?: RequestPersister;
     readonly phase: ShallowRef<
         'admitted' | 'persisted' | 'streaming' | 'finalizing' | 'terminal'
     >;
@@ -171,11 +172,18 @@ export function publishRequest(
     request: ChatRequest,
     state: ChatRequestState
 ): void {
+    if (request.threadId && (state.status === 'persisted' || state.status === 'streaming')) {
+        activeChatRuns.set(request.requestId, {
+            workspaceId: request.workspaceId, userId: request.originUserId, threadId: request.threadId,
+            starting: request.kind === 'send' && (state.status === 'persisted' || !state.providerAccepted),
+        });
+    }
     request.publicState.value = state;
     if (state.status !== 'idle') request.phase.value = state.status;
 }
 
 export function settleRequest(request: ChatRequest, result: SendResult): void {
+    activeChatRuns.delete(request.requestId);
     request.publicState.value = {
         status: 'terminal',
         requestId: request.requestId,
@@ -282,6 +290,8 @@ export function projectTerminalMessages(
         !view.messages.value.some((message) => message.id === id)
     )
         view.messages.value.push(target);
+    if (view.tailAssistant.value?.id === id)
+        triggerRef(view.tailAssistant);
     view.messages.value = [...view.messages.value];
 }
 
@@ -406,7 +416,10 @@ export function finalizeRequest(
             result.effectError = error;
         }
         try {
-            if (terminal.persistence === 'tracker') {
+            if (terminal.persistence === 'superseded') {
+                result.superseded = true;
+                request.persistence.value = 'superseded';
+            } else if (terminal.persistence === 'tracker') {
                 request.persistence.value = 'tracker';
                 if (terminal.canonicalFinalized && request.assistantMessageId) {
                     let row: StoredMessage | undefined;
@@ -483,7 +496,7 @@ export function finalizeRequest(
                             : undefined;
                     const generation = data?.generation_id;
                     if (
-                        !latest || latest.deleted ||
+                        !latest || latest.pending !== true || latest.deleted ||
                         data?.generation_state === 'superseded' ||
                         typeof data?.superseded_by === 'string' ||
                         (typeof data?.background_job_id === 'string' && data.background_job_id !== request.jobId) ||
@@ -541,60 +554,45 @@ export function finalizeRequest(
                                 : terminal.outcome === 'aborted'
                                   ? 'aborted'
                                   : 'failed');
-                        await request.persistAssistant?.({
-                            content: terminal.content,
-                            reasoning: terminal.reasoning,
-                            toolCalls: terminal.toolCalls,
-                            finalize: true,
-                            terminalState:
-                                terminal.outcome === 'completed'
-                                    ? 'complete'
-                                    : terminal.outcome,
-                            ifCurrent,
-                        });
-                        // Written only on failure, or to clear a stale envelope
-                        // once a retry/continue ends differently.
                         const envelope = terminalErrorEnvelope(terminal);
                         const staleEnvelope =
                             typeof (latest?.data as Record<string, unknown> | null | undefined)?.error_envelope === 'string';
-                        // These helpers prepare hooks outside their own write
-                        // transactions, then check ownership on the fresh row.
-                        if (!result.superseded)
-                            await updateMessageRecord(
-                                request.originDb,
-                                request.assistantMessageId!,
-                                {
-                                    pending: false,
-                                    error: terminal.messageError ?? null,
-                                    data: {
-                                        content: terminal.content,
-                                        reasoning_text: terminal.reasoning,
-                                        tool_calls: terminal.toolCalls,
-                                        generation_state: generationState,
-                                        error: terminal.messageError ?? null,
-                                        ...(envelope || staleEnvelope
-                                            ? { error_envelope: envelope }
-                                            : {}),
-                                        ...(request.backgroundAdmissionId
-                                            ? {
-                                                  background_job_status:
-                                                      terminal.outcome ===
-                                                      'completed'
-                                                          ? 'complete'
-                                                          : terminal.outcome ===
-                                                              'aborted'
-                                                            ? 'aborted'
-                                                            : 'error',
-                                                  background_job_error:
-                                                      terminal.error?.message ??
-                                                      null,
-                                              }
-                                            : {}),
-                                    },
+                        const terminalPatch: { error: string | null; data: NonNullable<StoredMessage['data']> } = {
+                            error: terminal.messageError ?? null,
+                            data: {
+                                generation_state: generationState,
+                                error: terminal.messageError ?? null,
+                                ...(envelope || staleEnvelope
+                                    ? { error_envelope: envelope }
+                                    : {}),
+                                ...(request.backgroundAdmissionId ? {
+                                    background_job_status: terminal.outcome === 'completed'
+                                        ? 'complete' : terminal.outcome === 'aborted' ? 'aborted' : 'error',
+                                    background_job_error: terminal.error?.message ?? null,
+                                } : {}),
+                            },
+                        };
+                        if (request.persistAssistant) {
+                            await request.persistAssistant({
+                                content: terminal.content,
+                                reasoning: terminal.reasoning,
+                                toolCalls: terminal.toolCalls,
+                                finalize: true,
+                                terminalPatch,
+                                ifCurrent,
+                            });
+                        } else {
+                            await updateMessageRecord(request.originDb, request.assistantMessageId, {
+                                pending: false,
+                                error: terminalPatch.error,
+                                data: {
+                                    ...terminalPatch.data,
+                                    content: terminal.content,
+                                    reasoning_text: terminal.reasoning,
+                                    tool_calls: terminal.toolCalls,
                                 },
-                                latest as StoredMessage,
-                                ifCurrent
-                            );
+                            }, latest, ifCurrent);
+                        }
                     }
                     if (!result.superseded) request.persistence.value = 'saved';
                 }

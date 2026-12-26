@@ -5,7 +5,8 @@ import { $fetch } from 'ofetch';
 
 interface Health {
     environment: 'live' | 'test';
-    offer: { amount: number; currency: string; interval: string; trialDays: number; paidStorageGb: number; trialStorageGb: number };
+    managedPayments: boolean;
+    offer: { monthlyAmount: number | null; amount: number; currency: string; interval: string; trialDays: number; paidStorageGb: number; trialStorageGb: number };
     priceCheck: null | { checkedAt: number; result: string; code: string | null };
     reconciliation: { lastAt: number | null; failedAccounts: number };
     counts: { paid: number; trial: number; attention: number; accounts: number };
@@ -52,6 +53,8 @@ onMounted(() => load());
                 <div class="tile">
                     <div class="font-semibold">Offer</div>
                     <p class="text-lg font-semibold">${{ health.offer.amount }} {{ health.offer.currency }} / {{ health.offer.interval }}</p>
+                    <p v-if="health.offer.monthlyAmount">${{ health.offer.monthlyAmount }} USD / month</p>
+                    <p>{{ health.managedPayments ? 'Managed Payments requested' : 'Standard Checkout' }}</p>
                     <p class="text-sm">{{ health.offer.paidStorageGb }} GB per account · {{ health.offer.trialDays }}-day trial with {{ health.offer.trialStorageGb }} GB</p>
                     <p class="text-xs text-muted">The price is fixed by configuration and validated before Checkout.</p>
                 </div>

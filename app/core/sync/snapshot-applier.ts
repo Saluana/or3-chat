@@ -14,10 +14,11 @@ import type { Transaction } from 'dexie';
 import type { Or3DB, SnapshotStageRow, StagedUnavailableRecord } from '~/db/client';
 import type { Message } from '~/db/schema';
 import type { PendingOp, SnapshotItem, SnapshotResponse, SyncScope, SyncState } from '~~/shared/sync/types';
+import { isLocalOnlyKvChange } from '~~/shared/sync/local-only-kv';
 import { compareSyncRevision } from '~~/shared/sync/revision';
 import { SYNCED_TABLES, getHookBridge, getLocalOnlyKvNames } from './hook-bridge';
 import { normalizeSyncPayload, retainedExplorerPost } from './sync-payload-normalizer';
-import { QUARANTINE_SUPPORT_TABLES, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
+import { QUARANTINE_SUPPORT_TABLES, archiveUnattributedOp, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
 
 const STAGE_BATCH_SIZE = 300;
 
@@ -114,10 +115,13 @@ function validReceipt(receipt: SnapshotReceipt | undefined, scopeId: string, bin
         (receipt.nextPageToken !== null || Boolean(receipt.lastPageToken));
 }
 
+/** Cancellation by the owner is distinct from a dropped IDB transaction. */
+export class SnapshotCancelledError extends Error {
+    constructor() { super('Snapshot apply was cancelled'); this.name = 'AbortError'; }
+}
+
 function abortSnapshotApply(): never {
-    const error = new Error('Snapshot apply was cancelled');
-    error.name = 'AbortError';
-    throw error;
+    throw new SnapshotCancelledError();
 }
 
 function revisionOf(value: unknown): { clock: number; hlc: string; opId: string } | null {
@@ -132,11 +136,9 @@ function revisionOf(value: unknown): { clock: number; hlc: string; opId: string 
 
 function isLocalOnlyKv(item: SnapshotItem | StagedUnavailableRecord, names: Set<string>): boolean {
     if (item.tableName !== 'kv') return false;
-    const payload = item.kind === 'row' && item.payload && typeof item.payload === 'object'
-        ? item.payload as { name?: unknown }
-        : null;
-    const name = typeof payload?.name === 'string' ? payload.name : item.pk.replace(/^kv:/, '');
-    return names.has(name);
+    const payload = item.kind === 'row' ? item.payload :
+        item.kind === 'unavailable' ? (item.record as { payload?: unknown } | undefined)?.payload : undefined;
+    return isLocalOnlyKvChange(item.tableName, item.pk, payload, names);
 }
 
 export async function applyPendingOp(
@@ -285,15 +287,10 @@ export class SnapshotStager {
         if (page.workspaceId !== this.scope.workspaceId) {
             throw new Error('Snapshot workspace does not match the requested scope');
         }
-        if (this.snapshotId === null) {
-            this.historyIncarnation = page.historyIncarnation;
-        } else if (page.historyIncarnation !== this.historyIncarnation) {
+        if (this.snapshotId !== null && page.historyIncarnation !== this.historyIncarnation) {
             throw new Error('Snapshot history incarnation changed');
         }
-        if (this.snapshotId === null) {
-            this.snapshotId = page.snapshotId;
-            this.highWatermark = page.highWatermark;
-        } else if (page.snapshotId !== this.snapshotId || page.highWatermark !== this.highWatermark) {
+        if (this.snapshotId !== null && (page.snapshotId !== this.snapshotId || page.highWatermark !== this.highWatermark)) {
             throw new Error('Snapshot page identity or high-watermark changed');
         }
 
@@ -387,6 +384,9 @@ export class SnapshotStager {
             if (!shouldContinue()) abortSnapshotApply();
         });
         // Update local state only after the rows and receipt commit together.
+        this.snapshotId = page.snapshotId;
+        this.highWatermark = page.highWatermark;
+        this.historyIncarnation = page.historyIncarnation;
         this.receipt = receipt;
         this.previousKey = previousKey;
         this.previousLogicalKey = previousLogicalKey;
@@ -466,12 +466,18 @@ export class SnapshotStager {
                     evidenceSequence = row.sequence + 1;
                     const item = row.item;
                     if (item?.kind !== 'unavailable') continue;
-                    await retainIncomingEvidenceInTx(tx, { ...item, source: 'incoming_snapshot',
+                    await retainIncomingEvidenceInTx(tx, { ...item, source: 'incoming_snapshot', principalId: this.scope.principalId,
                         historyIncarnation: this.historyIncarnation, reference: item.snapshotId, record: item.record ?? item });
                     // Evidence is deduplicated across retries. Its archived local
                     // copy may predate edits/deletes made before this installation.
-                    if (!crossHistory && isSyncTable(item.tableName)) preserved.push({ tableName: item.tableName, pk: item.pk,
-                        row: await tx.table(item.tableName).get(item.pk),
+                    if (holdHistory || !isSyncTable(item.tableName)) continue;
+                    const intents = await tx.table<PendingOp>('pending_ops').where('[tableName+pk]')
+                        .equals([item.tableName, item.pk]).toArray();
+                    if (intents.some(op => op.accountId !== this.scope.principalId)) continue;
+                    if (firstBind && !intents.length) continue;
+                    const local = await tx.table<{ user_id?: string }>(item.tableName).get(item.pk);
+                    if (item.tableName === 'notifications' && local?.user_id !== this.scope.principalId) continue;
+                    preserved.push({ tableName: item.tableName, pk: item.pk, row: local,
                         tombstone: await tx.table('tombstones').get(`${item.tableName}:${item.pk}`) });
                 }
             }
@@ -482,11 +488,26 @@ export class SnapshotStager {
             // restored too: replacing the table would otherwise erase the only
             // copy of that content. Corrupt operations are quarantined and
             // rebuilt from the still-present local rows before anything is cleared.
+            const unattributed: PendingOp[] = [];
             const pendingOps = holdHistory ? [] : await collectReplayableOps(
                 tx,
                 (tableName, pk) => tableNames.includes(tableName) && !this.unavailableKeys.has(JSON.stringify([tableName, pk])),
-                deviceId
+                deviceId,
+                this.scope.principalId,
+                unattributed
             );
+            // A partial bootstrap only overwrites individual incoming keys.
+            const legacyByKey = new Map<string, PendingOp[]>();
+            for (const op of unattributed) {
+                if (replacementTables.includes(op.tableName)) {
+                    await archiveUnattributedOp(tx, op);
+                } else {
+                    const key = JSON.stringify([op.tableName, op.pk]);
+                    const ops = legacyByKey.get(key) ?? [];
+                    ops.push(op);
+                    legacyByKey.set(key, ops);
+                }
+            }
             // Streaming assistants intentionally have no sync operation. Their
             // local progress and lease must survive the same atomic replacement
             // as the outbox, including expired leases recoverable after reload.
@@ -500,6 +521,25 @@ export class SnapshotStager {
                         && data.generation_state !== 'superseded';
                 }).toArray()
                 : [];
+            // A compact wire copy must never overwrite the matching full
+            // workflow. Keep only identifiers in memory. Temporary copies are
+            // outside the page sequence and live for this transaction only.
+            const workflowKeys: string[] = [];
+            if (!holdHistory && tableNames.includes('messages')) {
+                await this.db.messages.where('data.type').equals('workflow-execution').each(row => {
+                    if (row.op_id && row.hlc && !row.deleted && syncJsonByteLength(row) > MAX_SYNC_PAYLOAD_BYTES) {
+                        workflowKeys.push(row.id);
+                    }
+                });
+            }
+            const workflowKey = (id: string) => JSON.stringify([this.generation, 'workflow', id]);
+            const staging = tx.table('snapshot_staging');
+            for (const id of workflowKeys) {
+                if (!shouldContinue()) abortSnapshotApply();
+                const local = await this.db.messages.get(id);
+                if (!local) abortSnapshotApply();
+                await staging.add({ id: workflowKey(id), generation: this.generation, sequence: -2, local });
+            }
             const fileRefCounts = new Map<string, number>();
             for (const op of pendingOps) {
                 if (
@@ -519,7 +559,7 @@ export class SnapshotStager {
                 if (!shouldContinue()) abortSnapshotApply();
                 if (tableName === 'kv') {
                     await tx.table('kv').toCollection()
-                        .filter((row: { name?: string }) => !localOnlyKv.has(row.name ?? ''))
+                        .filter((row: { name?: string; id?: string }) => !isLocalOnlyKvChange('kv', row.id ?? '', row, localOnlyKv))
                         .delete();
                 } else if (!crossHistory && tableName === 'notifications' && this.scope.principalId) {
                     await tx.table(tableName).filter(row => row.user_id === this.scope.principalId).delete();
@@ -567,6 +607,11 @@ export class SnapshotStager {
                         continue;
                     }
                     if (isLocalOnlyKv(item, localOnlyKv)) continue;
+                    if (legacyByKey.size) {
+                        const key = JSON.stringify([item.tableName, item.pk]);
+                        for (const op of legacyByKey.get(key) ?? []) await archiveUnattributedOp(tx, op);
+                        legacyByKey.delete(key);
+                    }
                     if (item.kind === 'row') {
                         if (!item.payload || typeof item.payload !== 'object' || Array.isArray(item.payload)) {
                             throw new Error(`Snapshot row payload is invalid for ${item.tableName}:${item.pk}`);
@@ -626,6 +671,19 @@ export class SnapshotStager {
             for (const op of pendingOps) {
                 if (!shouldContinue()) abortSnapshotApply();
                 await applyPendingOp(tx, op, fileRefCounts.get(op.pk));
+            }
+            for (const id of workflowKeys) {
+                if (!shouldContinue()) abortSnapshotApply();
+                const key = workflowKey(id);
+                const { local } = await staging.get(key) as { local: Message };
+                await staging.delete(key);
+                const installed = await this.db.messages.get(id);
+                if (!installed || installed.deleted || installed.op_id !== local.op_id ||
+                    installed.clock !== local.clock || installed.hlc !== local.hlc) continue;
+                if (await this.db.tombstones.get(`messages:${local.id}`)) continue;
+                const foreign = await this.db.pending_ops.where('[tableName+pk]').equals(['messages', local.id])
+                    .filter(op => op.accountId !== this.scope.principalId && (op as Partial<PendingOp>).stamp?.opId === local.op_id).first();
+                if (!foreign) await this.db.messages.update(local.id, { data: local.data });
             }
             for (const row of foregroundRows) {
                 if (!shouldContinue()) abortSnapshotApply();

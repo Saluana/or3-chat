@@ -78,10 +78,12 @@ import type { StoredAttachmentSource } from '~/components/chat/file-upload-utils
 interface ChatInputImperativeApi {
     tabId?: string;
     setText(t: string): void;
+    canUseMediaTool?: (name: string) => boolean;
+    appendWidgetPrompt?: (text: string) => Promise<void>;
     focus(): void;
     triggerSend(): Promise<SendResult>; // send current text/attachments
     sendText?: (text: string) => Promise<SendResult>; // submit without changing the draft
-    insertReference?: (reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string) => boolean;
+    insertReference?: (reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string) => Promise<boolean>;
     attachFile?: (file: File) => Promise<boolean>;
     attachStoredFile?: (reference: StoredAttachmentSource) => Promise<boolean>;
 }
@@ -172,6 +174,17 @@ export async function programmaticSend(
     }
 }
 
+export function paneHasMediaTool(paneId: string, tabId: string | undefined, name: string) {
+    const input = find(paneId)?.api;
+    return !!input && input.tabId === tabId && !!input.canUseMediaTool?.(name);
+}
+
+/** Append plain text only to the tab that displayed the widget. */
+export function appendHomePrompt(paneId: string, tabId: string | undefined, text: string) {
+    const input = find(paneId)?.api;
+    if (input && input.tabId === tabId) return input.appendWidgetPrompt?.(text);
+}
+
 /** Focus the originating composer without changing its text, attachments, or tab. */
 export function focusPaneInput(paneId: string): boolean {
     const registered = find(paneId);
@@ -198,13 +211,13 @@ export function programmaticPrefill(
 }
 
 /** Insert a removable mention without replacing the user's current draft. */
-export function programmaticInsertReference(paneId: string,
+export async function programmaticInsertReference(paneId: string,
     reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string):
-    { status: 'ready' } | { status: 'unavailable' } {
+    Promise<{ status: 'ready' } | { status: 'unavailable' }> {
     const registered = find(paneId);
-    const inserted = afterText === undefined ? registered?.api.insertReference?.(reference)
-        : registered?.api.insertReference?.(reference, afterText);
-    if (!inserted || !registered) return { status: 'unavailable' };
+    const inserted = afterText === undefined ? await registered?.api.insertReference?.(reference)
+        : await registered?.api.insertReference?.(reference, afterText);
+    if (!inserted || !registered || find(paneId) !== registered) return { status: 'unavailable' };
     registered.api.focus();
     return { status: 'ready' };
 }
@@ -219,12 +232,16 @@ export async function programmaticAttachFile(paneId: string, file: File): Promis
 }
 
 /** Attach a saved original through native intake without hashing unchanged bytes again. */
-export async function programmaticAttachStoredFile(paneId: string, reference: StoredAttachmentSource): Promise<{ status: 'ready' } | { status: 'unavailable' }> {
+export async function programmaticAttachStoredFile(
+    paneId: string,
+    reference: StoredAttachmentSource,
+    { focus = true } = {},
+): Promise<{ status: 'ready' } | { status: 'unavailable' }> {
     const registered = find(paneId);
     if (!registered?.api.attachStoredFile) return { status: 'unavailable' };
     try {
         if (!await registered.api.attachStoredFile(reference) || find(paneId) !== registered) return { status: 'unavailable' };
-        registered.api.focus();
+        if (focus) registered.api.focus();
         return { status: 'ready' };
     } catch {
         return { status: 'unavailable' };

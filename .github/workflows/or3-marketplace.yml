@@ -1,0 +1,244 @@
+name: Prepare an OR3 Marketplace draft
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        type: string
+        required: true
+      root:
+        type: string
+        default: '.'
+      origin:
+        type: string
+        default: https://marketplace.or3.chat
+      tags:
+        type: boolean
+        default: false
+      cli-sha256:
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  OR3_PROJECT: ${{ inputs.project }}
+  OR3_ROOT: ${{ inputs.root }}
+  OR3_ORIGIN: ${{ inputs.origin }}
+  OR3_DIGEST: ${{ inputs.cli-sha256 }}
+  OR3_TAGS: ${{ inputs.tags }}
+  OR3_DEFAULT: ${{ github.event.repository.default_branch }}
+  OR3_PROTECTED: ${{ github.ref_protected }}
+
+jobs:
+  build:
+    # A relative call pins the build to the same commit as this workflow.
+    uses: ./.github/workflows/or3-marketplace-check.yml
+    permissions:
+      contents: read
+    with:
+      project: ${{ inputs.project }}
+      root: ${{ inputs.root }}
+      origin: ${{ inputs.origin }}
+      tags: ${{ inputs.tags }}
+      cli-sha256: ${{ inputs.cli-sha256 }}
+      save-artifact: true
+
+  upload:
+    needs: build
+    if: >-
+      needs.build.outputs.artifact != '' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+       (github.event_name == 'push' && inputs.tags && github.ref_protected && startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+
+      # Recompute eligibility on each runner. Never take authorization from the build.
+      - name: Validate project and event
+        id: gate
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs'
+          const { OR3_PROJECT, OR3_ROOT, OR3_ORIGIN, OR3_DIGEST, OR3_TAGS, OR3_DEFAULT,
+            OR3_PROTECTED, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_OUTPUT } = process.env
+          const segment = s => /^[a-zA-Z0-9_.-]+$/.test(s) && !s.startsWith('-') &&
+            !['.', '..', '.git'].includes(s.toLowerCase())
+          if (!['https://marketplace.or3.chat', 'https://staging.marketplace.or3.chat'].includes(OR3_ORIGIN) ||
+              !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(OR3_PROJECT) ||
+              !/^[0-9a-f]{64}$/.test(OR3_DIGEST) || OR3_ROOT.length > 240 ||
+              (OR3_ROOT !== '.' && !OR3_ROOT.split('/').every(segment))) {
+            throw Error('Check the OR3 project, root, origin and CLI digest in the calling workflow.')
+          }
+          const version = GITHUB_REF.slice('refs/tags/v'.length)
+          const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][a-zA-Z0-9-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][a-zA-Z0-9-]*))*)?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/
+          const tag = GITHUB_EVENT_NAME === 'push' && OR3_TAGS === 'true' && OR3_PROTECTED === 'true' &&
+            GITHUB_REF.startsWith('refs/tags/v') && version.length <= 64 && semver.test(version)
+          const manual = GITHUB_EVENT_NAME === 'workflow_dispatch' && GITHUB_REF === 'refs/heads/' + OR3_DEFAULT
+          appendFileSync(GITHUB_OUTPUT, 'eligible=' + (manual || tag) + '\n')
+          NODE
+
+      - name: Require one artifact from this build
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
+          ELIGIBLE: ${{ steps.gate.outputs.eligible }}
+        run: |
+          [[ "$ELIGIBLE" == true && "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+
+      # Keep the outer ZIP opaque until its entries and sizes have been checked.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/or3-download
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Read a bounded candidate without extracting paths or executing code
+        run: |
+          python3 -I - <<'PY'
+          import os, stat, sys, zipfile
+          from pathlib import Path
+          temp = Path(os.environ['RUNNER_TEMP'])
+          limits = {'receipt.json': 65536, 'package.zip': 33554432, 'source.zip': 33554432}
+          try:
+              directory = temp / 'or3-download'
+              if directory.is_symlink():
+                  raise ValueError()
+              archive, = directory.iterdir()
+              if not stat.S_ISREG(archive.lstat().st_mode) or archive.stat().st_size > 65 * 1024 * 1024:
+                  raise ValueError()
+              out = temp / 'or3-data'
+              out.mkdir(mode=0o700)
+              with zipfile.ZipFile(archive) as bundle:
+                  if sorted(bundle.namelist()) != sorted(limits):
+                      raise ValueError()
+                  for name, limit in limits.items():
+                      entry = bundle.getinfo(name)
+                      if (entry.orig_filename != name or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
+                              or not 0 < entry.file_size <= limit or entry.compress_type not in (0, 8)):
+                          raise ValueError()
+                      with bundle.open(entry) as stream:
+                          data = stream.read(limit + 1)
+                          if len(data) != entry.file_size:
+                              raise ValueError()
+                          (out / name).write_bytes(data)
+          except Exception:
+              sys.exit('Invalid candidate. Rebuild package.zip, source.zip and receipt.json.')
+          PY
+
+      - name: Create or resume a private draft
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs'
+          const { OR3_PROJECT: projectId, OR3_ROOT: root, OR3_ORIGIN: origin, RUNNER_TEMP,
+            ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN, GITHUB_STEP_SUMMARY } = process.env
+          const base = origin + '/api/v1/github/actions/'
+          let stage = 'reading the receipt'
+          // Only local text is safe for the runner log and Markdown summary.
+          const advice = new Map([
+            ['version-published', 'This version is already published. Bump the manifest version, commit it and start a new run.'],
+            ['github-tag-moved', 'This tag previously identified another commit. Choose a new version and create a new protected tag.'],
+            ['github-tag-mismatch', 'Create a protected v tag matching the manifest version, for example v1.2.3 for 1.2.3.'],
+            ['github-ref-changed', 'The branch or tag moved. Start a new run from the latest default branch or a new protected version tag.'],
+            ['github-default-branch-changed', 'Reconnect the repository with its current default branch and run the updated workflow there.'],
+            ['github-repository-changed', 'Check the default branch, repository visibility and GitHub App access, then reconnect the repository.'],
+            ['github-project-inactive', 'Check for a paused connection or inactive developer profile. Reconnect the project and commit the latest generated workflow.'],
+            ['github-project-paused', 'The connection is paused. Reconnect this project in OR3 and commit its generated workflow.'],
+            ['github-workflow-update', 'Copy the latest workflow from the OR3 project, commit it and start a new run.'],
+            ['github-workflow-denied', 'Use the latest generated workflow on a GitHub-hosted runner from the default branch or a protected version tag.'],
+            ['github-build-conflict', 'This commit already has different build inputs or files. Review the changes and make a new commit.'],
+            ['github-build-invalid', 'Check the linked project ID and keep each archive between 1 byte and 32 MiB.'],
+            ['github-files-mismatch', 'Check .gitattributes for line-ending conversion and make sure checkout bytes match Git. Rebuild both archives and the receipt from one clean checkout.'],
+            ['github-package-mismatch', 'Check that the portable package matches the linked plugin ID, version and permissions. Rebuild with the pinned OR3 CLI.'],
+            ['github-receipt-invalid', 'Regenerate the receipt and both archives together with the pinned OR3 CLI.'],
+            ['github-receipt-mismatch', 'Check the linked plugin ID, commit the lockfile and rebuild from a clean checkout of this commit.'],
+            ['github-root-missing', 'Reconnect the project using the package directory present at this commit.'],
+            ['github-root-ineligible', 'Run or3-marketplace check . --github in the package directory. Pin the SDK, use standalone registry dependencies and remove custom install or build scripts.'],
+            ['github-tree-incomplete', 'GitHub could not list the complete source tree. Use the CLI to upload the package directly.'],
+            ['source-credentials', 'Remove credentials from tracked source, rotate any exposed keys and commit the cleanup before rebuilding.'],
+            ['package-credentials', 'Remove credentials from the build output and source, rotate any exposed keys and rebuild from a new commit.'],
+            ['source-invalid', 'Rebuild source.zip with the pinned CLI. Keep expanded source within 32 MiB and remove unsafe paths.'],
+            ['package-unreadable', 'Rebuild package.zip with the pinned CLI and check the ZIP contents before retrying.'],
+            ['upload-quota-bytes', 'Your outstanding uploads reached the storage limit. Wait for unused uploads to expire or contact Marketplace support before starting a new run.'],
+            ['upload-quota-open', 'Too many uploads are in progress. Wait for the other uploads to finish before starting a new run.'],
+            ['github-build-complete', 'This draft already exists. Rerun the workflow to recover its link.'],
+            ['github-grant-invalid', 'The upload grant expired or was replaced. Rerun the workflow to obtain a fresh grant.'],
+            ['github-grant-changed', 'Check that the repository connection, version and tag are current, then start a new run of the latest workflow.'],
+            ['github-upload-changed', 'Check that the connection is active, then rerun the latest workflow once.'],
+            ['github-upload-incomplete', 'One or both archives are missing. Rerun the workflow to upload both files.'],
+            ['github-identity-expired', 'The GitHub identity expired. Rerun the workflow to request a fresh identity.'],
+            ['github-identity-used', 'This GitHub identity was already used. Rerun the workflow to request another.'],
+            ['github-rate-limited', 'GitHub is limiting requests. Wait before retrying this workflow.'],
+            ['github-unavailable', 'GitHub App access is temporarily unavailable. Retry in a few minutes or use the CLI to upload directly.'],
+            ['github-keys-unavailable', 'GitHub signing keys are temporarily unavailable. Retry in a few minutes or use the CLI to upload directly.'],
+            ['github-response-invalid', 'GitHub returned incomplete data. Retry in a few minutes or use the CLI to upload directly.'],
+          ])
+          let diagnosis
+          async function request(url, method, headers, body) {
+            const response = await fetch(url, { method, headers, body, redirect: 'error',
+              signal: AbortSignal.timeout(method === 'PUT' ? 120000 : 30000) })
+            if (response.ok && method === 'PUT') return response.body?.cancel()
+            const chunks = []
+            let size = 0
+            for await (const chunk of response.body) {
+              size += chunk.length
+              if (size > 65536) throw Error()
+              chunks.push(chunk)
+            }
+            const result = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+            if (!response.ok) {
+              if (typeof url === 'string' && url.startsWith(base)) {
+                const code = result?.data?.error?.code ?? result?.error?.code ?? result?.statusMessage
+                if (advice.has(code)) diagnosis = '[' + code + '] ' + advice.get(code)
+              }
+              throw Error()
+            }
+            return result
+          }
+          try {
+            const read = name => readFileSync(RUNNER_TEMP + '/or3-data/' + name)
+            const receipt = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(read('receipt.json')))
+            if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) throw Error()
+            const files = { package: read('package.zip'), source: read('source.zip') }
+            const payload = JSON.stringify({ projectId, root, receipt, cliSha256: process.env.OR3_DIGEST,
+              packageBytes: files.package.length, sourceBytes: files.source.length })
+            stage = 'requesting the GitHub Actions identity'
+            const url = new URL(ACTIONS_ID_TOKEN_REQUEST_URL)
+            if (url.protocol !== 'https:' || !ACTIONS_ID_TOKEN_REQUEST_TOKEN) throw Error()
+            url.searchParams.set('audience', base + projectId)
+            const { value } = await request(url, 'GET', { authorization: 'Bearer ' + ACTIONS_ID_TOKEN_REQUEST_TOKEN })
+            if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) throw Error()
+            stage = 'verifying this workflow and repository'
+            const exchange = await request(base + 'exchange', 'POST', {
+              'X-OR3-GitHub-Identity': value, 'content-type': 'application/json',
+            }, payload)
+            let { draftId } = exchange
+            if (draftId === undefined) {
+              if (typeof exchange.grant !== 'string' || !/^[!-~]{1,4096}$/.test(exchange.grant)) throw Error()
+              const grant = { 'X-OR3-Build-Grant': exchange.grant }
+              for (const [kind, data] of Object.entries(files)) {
+                stage = 'uploading the ' + kind + ' archive'
+                await request(base + 'transfer?kind=' + kind, 'PUT',
+                  { ...grant, 'content-type': 'application/octet-stream' }, data)
+              }
+              stage = 'validating the draft'
+              draftId = (await request(base + 'complete', 'POST', grant)).draftId
+            }
+            if (typeof draftId !== 'string' || !/^sub_[a-zA-Z0-9_-]{1,96}$/.test(draftId)) throw Error()
+            appendFileSync(GITHUB_STEP_SUMMARY, '[Review your private OR3 draft](' +
+              origin + '/developer/submissions/' + draftId + ')\n')
+          } catch {
+            // Never print credentials, caller-controlled data, exception text or remote response bodies.
+            const message = 'OR3 failed while ' + stage + '. ' +
+              (diagnosis ?? 'Check the project connection and retry this run.')
+            console.error('::error::' + message)
+            appendFileSync(GITHUB_STEP_SUMMARY, message + '\n')
+            process.exitCode = 1
+          }
+          NODE

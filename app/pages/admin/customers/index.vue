@@ -1,9 +1,9 @@
 <template>
     <div class="space-y-6">
-        <div>
+        <header>
             <h1 class="text-2xl font-semibold">Customers</h1>
-            <p class="text-sm opacity-70">Find an account and see its access, payment and storage situation.</p>
-        </div>
+            <p class="mt-1 text-sm opacity-70">Find an account and see its access, payments and storage.</p>
+        </header>
 
         <div v-if="billingEnabled" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div v-for="card in cards" :key="card.label" class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">
@@ -72,7 +72,8 @@
                             <div class="font-mono text-xs opacity-60 break-all">{{ row.userId }}</div>
                         </td>
                         <td v-if="billingEnabled" class="p-3 align-top">
-                            <template v-if="row.billing">
+                            <USkeleton v-if="billingPending" class="or3-loading-delay h-5 w-24" />
+                            <template v-else-if="row.billing">
                                 <UBadge :color="row.billing.access.allowed ? 'success' : row.billing.access.blockers.includes('review_required') ? 'warning' : 'neutral'" variant="soft">
                                     {{ row.billing.access.allowed ? 'Allowed' : blockerLabels[row.billing.access.blockers[0] ?? ''] ?? 'Blocked' }}
                                 </UBadge>
@@ -80,13 +81,15 @@
                             <span v-else class="opacity-60">Unknown</span>
                         </td>
                         <td v-if="billingEnabled" class="p-3 align-top">
-                            <template v-if="row.billing">
+                            <USkeleton v-if="billingPending" class="or3-loading-delay h-5 w-24" />
+                            <template v-else-if="row.billing">
                                 <div>{{ row.billing.state === 'cloud_not_started' ? 'Cloud not started' : sourceLabels[row.billing.access.source] }}</div>
                                 <div v-if="row.billing.access.expiresAt" class="text-xs opacity-70">Until {{ formatTime(row.billing.access.expiresAt) }}</div>
                             </template>
                         </td>
                         <td v-if="billingEnabled" class="p-3 align-top">
-                            <template v-if="row.billing && row.billing.state !== 'cloud_not_started'">
+                            <USkeleton v-if="billingPending" class="or3-loading-delay h-5 w-24" />
+                            <template v-else-if="row.billing && row.billing.state !== 'cloud_not_started'">
                                 {{ formatBytes(row.billing.storageUsedBytes) }} of {{ formatBytes(row.billing.access.nominalStorageLimitBytes) }}
                                 <div v-if="row.billing.storageUsedBytes === null" class="text-xs opacity-70">Accounting unavailable</div>
                             </template>
@@ -140,6 +143,7 @@ const debounced = refDebounced(search, 300);
 const filter = ref<Filter>(['attention', 'trial', 'paid'].includes(String(route.query.filter)) && billingEnabled ? route.query.filter as Filter : 'all');
 const rows = ref<Row[]>([]);
 const pending = ref(true);
+const billingPending = ref(false);
 const error = ref('');
 const unavailable = ref(false);
 const missingCanonical = ref(0);
@@ -167,29 +171,34 @@ let request = 0;
 async function load() {
     const id = ++request;
     pending.value = true;
+    billingPending.value = false;
     error.value = '';
     try {
         if (filter.value === 'all') {
-            const page = await $fetch<{ available: boolean; items: Row[]; nextCursor: string | null }>('/api/admin/customers', {
+            const page = await $fetch<{ available: boolean; items: Row[]; nextCursor: string | null }, '/api/admin/customers'>('/api/admin/customers', {
                 credentials: 'include', query: { q: debounced.value.trim() || undefined, cursor: cursor.value ?? undefined },
             });
-            let items = page.items;
-            if (billingEnabled && items.length) {
-                try {
-                    const billing = await $fetch<{ items: Array<BillingSummary & { userId: string }> }>('/api/admin/hosted-billing/accounts', {
-                        credentials: 'include', query: { ids: items.map(item => item.userId).join(',') },
-                    });
-                    const byId = new Map(billing.items.map(item => [item.userId, item]));
-                    items = items.map(item => ({ ...item, billing: byId.get(item.userId) }));
-                } catch { /* Canonical rows remain; billing columns show Unknown. */ }
-            }
             if (id !== request) return;
+            const items = page.items;
             unavailable.value = !page.available;
             missingCanonical.value = 0;
             rows.value = items;
             nextCursor.value = page.nextCursor;
+            pending.value = false;
+            if (billingEnabled && items.length) {
+                billingPending.value = true;
+                try {
+                    const billing = await $fetch<{ items: Array<BillingSummary & { userId: string }> }, '/api/admin/hosted-billing/accounts'>('/api/admin/hosted-billing/accounts', {
+                        credentials: 'include', query: { ids: items.map(item => item.userId).join(',') },
+                    });
+                    const byId = new Map(billing.items.map(item => [item.userId, item]));
+                    if (id !== request) return;
+                    rows.value = items.map(item => ({ ...item, billing: byId.get(item.userId) }));
+                } catch { /* Canonical rows remain; billing columns show Unknown. */ }
+                finally { if (id === request) billingPending.value = false; }
+            }
         } else {
-            const page = await $fetch<{ available: boolean; items: Row[]; nextCursor: string | null; missingCanonical: number; counts: Record<string, number> }>('/api/admin/hosted-billing/accounts', {
+            const page = await $fetch<{ available: boolean; items: Row[]; nextCursor: string | null; missingCanonical: number; counts: Record<string, number> }, '/api/admin/hosted-billing/accounts'>('/api/admin/hosted-billing/accounts', {
                 credentials: 'include', query: { filter: filter.value, cursor: cursor.value ?? undefined },
             });
             if (id !== request) return;
@@ -210,7 +219,7 @@ async function load() {
 
 async function loadCounts() {
     if (!billingEnabled) return;
-    try { counts.value = (await $fetch<{ counts: Record<string, number> }>('/api/admin/hosted-billing/accounts', { credentials: 'include', query: { counts: '1' } })).counts; }
+    try { counts.value = (await $fetch<{ counts: Record<string, number> }, '/api/admin/hosted-billing/accounts'>('/api/admin/hosted-billing/accounts', { credentials: 'include', query: { counts: '1' } })).counts; }
     catch { counts.value = null; }
 }
 

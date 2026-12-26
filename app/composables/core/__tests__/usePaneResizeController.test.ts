@@ -5,8 +5,17 @@ import { usePaneResizeController } from '../usePaneResizeController';
 describe('usePaneResizeController', () => {
     const scopes: ReturnType<typeof effectScope>[] = [];
 
+    // Pointer capture requires a connected target in browsers and jsdom 31.3.
+    const targets: HTMLElement[] = [];
+    function createTarget() {
+        const target = document.body.appendChild(document.createElement('div'));
+        targets.push(target);
+        return target;
+    }
+
     afterEach(() => {
         for (const scope of scopes.splice(0)) scope.stop();
+        for (const target of targets.splice(0)) target.remove();
         vi.restoreAllMocks();
     });
 
@@ -23,7 +32,7 @@ describe('usePaneResizeController', () => {
             minPaneWidth: 280, recalculateWidths: vi.fn(), resize, persist: vi.fn(),
         }))!;
         controller.onPaneResizeStart({ button: 0, isPrimary: true, pointerId: 1, clientX: 100,
-            currentTarget: document.createElement('div') } as unknown as PointerEvent, 0);
+            currentTarget: createTarget() } as unknown as PointerEvent, 0);
         const move = new Event('pointermove');
         Object.defineProperties(move, { pointerId: { value: 1 }, clientX: { value: 120 } });
         window.dispatchEvent(move);
@@ -78,7 +87,7 @@ describe('usePaneResizeController', () => {
                 persist,
             })
         )!;
-        const target = document.createElement('div');
+        const target = createTarget();
 
         controller.onPaneResizeStart(
             {
@@ -130,7 +139,7 @@ describe('usePaneResizeController', () => {
             resize,
             persist: vi.fn(),
         }))!;
-        const container = document.createElement('div');
+        const container = createTarget();
         Object.defineProperty(container, 'clientWidth', { value: 1000 });
         vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ width: 900 } as DOMRect);
         controller.paneContainerRef.value = container;

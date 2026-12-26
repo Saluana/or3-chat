@@ -98,9 +98,8 @@ function preflightResponse(overrides: Record<string, unknown> = {}) {
 
 function responseFor(url: string): unknown {
     if (url.startsWith('/api/admin/plugins-page')) return {workspaceId: 'ws-1', role: 'owner', canManageSitePlugins: true, plugins: [], packagePlugins: [], enabledPlugins: []};
-    // The real admin session contract: a principal kind, not a role.
-    if (url.startsWith('/api/admin/auth/session')) {
-        return { authenticated: true, kind: 'super_admin' };
+    if (url.startsWith('/api/admin/auth/marketplace')) {
+        return { canInstall: true };
     }
     if (url.startsWith('/api/plugins/marketplace/catalog')) {
         return {
@@ -191,8 +190,8 @@ function twoPluginFetch(options: {
 }): void {
     fetchMock.mockImplementation((url: string, init?: MockInit) => {
         const target = String(url);
-        if (target.startsWith('/api/admin/auth/session')) {
-            return Promise.resolve({ authenticated: true, kind: 'super_admin' });
+        if (target.startsWith('/api/admin/auth/marketplace')) {
+            return Promise.resolve({ canInstall: true });
         }
         if (target.startsWith('/api/plugins/marketplace/catalog')) {
             return Promise.resolve({
@@ -287,6 +286,22 @@ describe('MarketplaceDiscover', () => {
         await error.get('button').trigger('click');
         await flush();
         expect(catalogRequests()).toBe(beforeRetry + 1);
+        wrapper.unmount();
+    });
+
+    it('shows one next step when the catalog is disconnected and the installed check fails', async () => {
+        fetchMock.mockImplementation((url: string) => {
+            if (url.startsWith('/api/plugins/marketplace/catalog')) {
+                return Promise.resolve({ configured: false, catalog: null });
+            }
+            if (url.startsWith('/api/admin/plugins-page')) return Promise.reject({ statusCode: 500 });
+            return Promise.resolve(responseFor(url));
+        });
+        const wrapper = mount(MarketplaceDiscover, { global: { stubs } });
+        await flush();
+        expect(wrapper.get('[data-testid="marketplace-unconfigured"]').text()).toContain('Check again');
+        expect(wrapper.find('[data-testid="marketplace-installed-error"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="marketplace-search"]').exists()).toBe(false);
         wrapper.unmount();
     });
 
@@ -517,6 +532,7 @@ describe('MarketplaceDiscover', () => {
         await wrapper.get('[data-testid="marketplace-card"]').trigger('click');
         await flush();
 
+        expect(wrapper.find('[data-testid="marketplace-installed-open"]').exists()).toBe(false);
         expect(wrapper.get('[data-testid="marketplace-installed-actions"]').text()).toContain(
             'Configure'
         );
@@ -815,17 +831,15 @@ describe('MarketplaceDiscover', () => {
         // package was observed running here.
         expect(
             wrapper.get('[data-testid="marketplace-activation-confirmation"]').text()
-        ).toContain('Running here');
+        ).toContain('Ready to use in this workspace');
+        expect(wrapper.find('[data-testid="marketplace-retry-confirmation"]').exists()).toBe(false);
         expect(wrapper.get('[data-testid="rollout-guide"]').text()).toContain('or3.sample-utility 1.0.0');
     });
 
     it('offers a copyable admin request when the account cannot install', async () => {
         fetchMock.mockImplementation((url: string) => {
-            // A plain member is refused by the admin session route (403).
-            if (url.startsWith('/api/admin/auth/session')) {
-                return Promise.reject(
-                    Object.assign(new Error('Forbidden'), { statusCode: 403 })
-                );
+            if (url.startsWith('/api/admin/auth/marketplace')) {
+                return Promise.resolve({ canInstall: false });
             }
             return Promise.resolve(responseFor(url));
         });

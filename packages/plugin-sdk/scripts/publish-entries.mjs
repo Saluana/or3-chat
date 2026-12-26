@@ -1,7 +1,7 @@
 /**
  * The published surface of @or3/plugin-sdk, in one place.
  *
- * `SUBPATH_ENTRIES` is what `prepack` rewrites into `exports` (dist JS +
+ * `SUBPATH_ENTRIES` determines the staged `exports` (dist JS +
  * declarations). The JavaScript build entries derive from those same subpaths,
  * plus the CLI entry, so every exported module is compiled.
  */
@@ -29,3 +29,13 @@ export const BUILD_ENTRIES = [
     ...Object.values(SUBPATH_ENTRIES).map((entry) => `src/${entry}.ts`),
     'src/cli/index.ts',
 ];
+
+/** Exact bytes shared by local packing and both marketplace CLI distributions. */
+export function packedSdkManifest(source) {
+    const manifest = JSON.parse(source);
+    manifest.exports = Object.fromEntries(Object.entries(SUBPATH_ENTRIES).map(([key, path]) =>
+        [key, { types: `./dist/${path}.d.ts`, import: `./dist/${path}.js` }]));
+    delete manifest.private;
+    delete manifest.scripts;
+    return JSON.stringify(manifest, null, 2) + '\n';
+}

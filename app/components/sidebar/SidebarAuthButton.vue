@@ -28,8 +28,12 @@
                             aria-hidden="true"
                         />
                     </span>
+                    <!-- The SSR caption is always "Connect"; the hydrated label can be
+                         "Disconnect". A zero-height pseudo-element reserves the longest
+                         label so the caption box never resizes on hydration. -->
                     <span
-                        class="sidebar-rail-caption text-[7px] uppercase tracking-wider whitespace-nowrap"
+                        class="sidebar-rail-caption inline-flex flex-col items-center text-[7px] uppercase tracking-wider whitespace-nowrap after:invisible after:block after:h-0 after:overflow-hidden after:content-[attr(data-reserve-label)]"
+                        data-reserve-label="Disconnect"
                     >
                         <template v-if="hydrated">{{ connectionLabel }}</template>
                         <template v-else>Connect</template>
@@ -37,7 +41,7 @@
                     <span
                         class="sidebar-connection-status-bar w-[54%] h-[3px] opacity-50"
                         :class="
-                            isConnected
+                            hydrated && isConnected
                                 ? 'bg-[var(--md-success)] opacity-100'
                                 : 'bg-[var(--md-error)]'
                         "

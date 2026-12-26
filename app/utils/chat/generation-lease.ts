@@ -1,5 +1,13 @@
 export const FOREGROUND_GENERATION_LEASE_MS = 30_000;
 
+/** A rejected ownership check is terminal for this stream, even during cleanup. */
+export class AssistantWriteConflict extends Error {
+    constructor(readonly reason: 'missing' | 'deleted' | 'settled' | 'replaced') {
+        super('The assistant write was not acknowledged: ' + reason);
+        this.name = 'AssistantWriteConflict:' + reason;
+    }
+}
+
 export type ForegroundGenerationLease = {
     generation_lease_id: string;
     generation_heartbeat_at: number;

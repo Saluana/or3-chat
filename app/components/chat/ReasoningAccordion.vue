@@ -3,9 +3,9 @@
     Reusable reasoning display component.
     Requirements: R2 (display), R4 (streaming), R5 (reusable), NFR4 (accessible), NFR6 (no layout shift)
   -->
-    <div id="reasoning-accordion-root" v-if="visible" class="reasoning-wrap">
+    <div :id="`reasoning-accordion-root-${id}`" v-if="visible" class="reasoning-wrap">
         <button
-            id="btn-reasoning-toggle"
+            :id="`btn-reasoning-toggle-${id}`"
             :class="[
                 'reasoning-toggle retro-reasoning-toggle',
                 toggleButtonProps?.class || '',
@@ -17,7 +17,7 @@
             :aria-controls="`reasoning-${id}`"
             type="button"
         >
-            <UIcon :name="hoistedChatReasoningIcon" class="mr-1" />
+            <UIcon :name="reasoningIcon" class="mr-1" />
             <span class="reasoning-toggle-text" v-if="!pending || content">
                 {{
                     expanded
@@ -33,10 +33,10 @@
             </span>
             <span v-if="streaming" class="pulse ml-2" aria-hidden="true"></span>
         </button>
-        <pre
+        <div
             :id="`reasoning-${id}`"
             :class="[
-                'reasoning-box text-black dark:text-white font-[inherit] text-wrap overflow-x-hidden flex flex-col items-start gap-1 bg-(--md-surface-container-low) text-start border-[length:var(--md-border-width)] border-(--md-inverse-surface) rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
+                'reasoning-box text-(--md-on-surface) font-[inherit] whitespace-pre-wrap wrap-anywhere overflow-x-hidden bg-(--md-surface-container-low) text-start border-[length:var(--md-border-width)] border-(--md-inverse-surface) rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
                 'grid transition-[grid-template-rows] duration-[var(--app-motion-duration-medium,200ms)] ease-[var(--app-motion-easing-standard,ease-in-out)]',
                 expanded
                     ? 'grid-rows-[1fr] mt-2! mb-4! px-3 py-1 opacity-100'
@@ -46,15 +46,13 @@
             :tabindex="expanded ? 0 : -1"
         >
             <div class="overflow-hidden min-h-0" v-text="content"></div>
-        </pre>
+        </div>
         <slot name="footer" />
     </div>
 </template>
 
 <script setup lang="ts">
-const hoistedChatReasoningIcon = useIcon('chat.reasoning');
-
-import { ref, computed } from 'vue';
+import { ref, computed, useId } from 'vue';
 import LoadingGenerating from './LoadingGenerating.vue';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
@@ -74,21 +72,22 @@ const props = withDefaults(defineProps<Props>(), {
     expandedLabel: 'Hide reasoning',
 });
 
+const reasoningIcon = useIcon('chat.reasoning');
 const expanded = ref(false);
-const id = Math.random().toString(36).substr(2, 9);
+const id = useId();
 
 const visible = computed(() => !!props.content || props.pending);
 
 // Theme overrides for reasoning toggle button
-const toggleButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
+const toggleButtonPropsOverrides = useThemeOverrides({
         component: 'button',
         context: 'message',
         identifier: 'message.reasoning-toggle',
         isNuxtUI: false,
     });
+const toggleButtonProps = computed(() => {
 
-    return overrides.value;
+    return toggleButtonPropsOverrides.value;
 });
 </script>
 

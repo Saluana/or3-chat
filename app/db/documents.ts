@@ -13,9 +13,14 @@
  * - Rich-text editor state management
  * - Server-side document synchronization
  */
+import { cmp } from 'dexie';
 import { getDb, type Or3DB } from './client';
-import { dbTry, dbRequired } from './dbTry';
+import { computeDocumentReferenceKey } from './derived-indexes';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { newId, nowSec, nextClock } from './util';
+import { changeFileRefRows, notifyFileRefChanges, type FileRefNotification } from './files';
+import { isValidHash } from '~/utils/hash';
 import { withPostWrite } from './post-write';
 import { useHooks } from '../core/hooks/useHooks';
 import type {
@@ -95,25 +100,46 @@ export interface DocumentRecord {
 
 const DOCUMENT_TABLE = 'documents';
 
-/**
- * Writes a document row in one transaction. When `unchanged` is given it runs
- * inside that transaction first, so nothing can land between the check and the
- * put; the row is not written (and false is returned) if it reports a change.
- */
+/** Transfer intake references into one ownership reference per live document. */
+export async function syncDocumentFileRefRows(
+    db: Or3DB, previous?: Post, next?: Post, provisional?: ReadonlyMap<string, number>,
+): Promise<FileRefNotification[]> {
+    const owned = (row?: Post) => new Set(parseDocumentFileHashes(row?.deleted ? null : row?.file_hashes));
+    const before = owned(previous);
+    const after = owned(next);
+    const changes: FileRefNotification[] = [];
+    for (const hash of new Set([...before, ...after, ...(provisional?.keys() ?? [])])) {
+        if (after.has(hash) && !before.has(hash)) {
+            const meta = await db.file_meta.get(hash);
+            if (meta?.deleted || (!meta && isValidHash(hash))) throw new Error('A document image is unavailable.');
+        }
+        const delta = Number(after.has(hash)) - Number(before.has(hash)) - (provisional?.get(hash) ?? 0);
+        if (!delta) continue;
+        const changed = await changeFileRefRows(hash, delta, db);
+        if (changed) changes.push(changed.notification);
+    }
+    return changes;
+}
+
+/** Compare the prior row and commit document ownership in the same transaction. */
 async function putDocumentPostRow(
     db: Or3DB,
     row: Post,
-    includeTombstones = false,
-    unchanged?: () => Promise<boolean>,
+    previous?: Post,
+    provisional?: ReadonlyMap<string, number>,
     assertWritable?: () => void,
 ): Promise<boolean> {
-    return withPostWrite(db, includeTombstones, async () => {
-        if (unchanged && !(await unchanged())) return false;
+    const changes = await withPostWrite(db, true, async () => {
+        if (previous && JSON.stringify(await db.posts.get(row.id)) !== JSON.stringify(previous)) return false;
         assertWritable?.();
         await db.posts.put(row);
+        const refs = await syncDocumentFileRefRows(db, previous, row, provisional);
         assertWritable?.();
-        return true;
-    });
+        return refs;
+    }, ['file_meta']);
+    if (!changes) return false;
+    if (changes.length) await notifyFileRefChanges(changes);
+    return true;
 }
 
 function toDocumentRow(post: Post): DocumentRow {
@@ -309,14 +335,17 @@ export async function createDocumentInDb(
     db: Or3DB,
     input: CreateDocumentInput = {},
     assertWritable?: () => void,
+    provisional?: ReadonlyMap<string, number>,
 ): Promise<DocumentRecord> {
     assertWritable?.();
     const prepared = await prepareDocumentCreate(input);
-    const commit = () => putDocumentPostRow(db, prepared.row, false, undefined, assertWritable);
+    const commit = () => putDocumentPostRow(db, prepared.row, undefined, provisional, assertWritable);
     // Scoped callers report access changes themselves, without a duplicate database notification.
     if (assertWritable) await commit();
     else await dbRequired(commit, { op: 'write', entity: 'posts', action: 'createDocument' });
-    await prepared.afterCommit();
+    // A failed observer must not cause the editor to release transferred references.
+    try { await prepared.afterCommit(); }
+    catch (error) { console.warn('Document saved; notification failed.', error); }
     return rowToRecord(prepared.row);
 }
 
@@ -431,9 +460,10 @@ export async function getDocumentInDb(
 export async function listDocuments(limit = 100): Promise<DocumentRecord[]> {
     const hooks = useHooks();
     // Filter by postType (indexed) and non-deleted
-    const rows = await dbTry(
-        () =>
-            getDb().posts
+    const rows = await dbRead(
+        getDb(),
+        db =>
+            db.posts
                 .where('postType')
                 .equals('doc')
                 .and(isVisibleWorkspaceItem)
@@ -466,9 +496,8 @@ export async function listDocuments(limit = 100): Promise<DocumentRecord[]> {
  * List the unique file hashes referenced by persisted, active documents.
  *
  * Behavior:
- * Enumerates sparse `document_reference_key` index keys only; no post values
- * are fetched and no document content is parsed or filtered through the
- * full-document output hooks.
+ * Reads sparse `document_reference_key` keys, falling back to document rows
+ * only if the index fails. Neither path parses document content.
  *
  * Constraints:
  * - Missing, deleted, non-doc, and empty `file_hashes` rows are excluded.
@@ -481,16 +510,28 @@ export async function listDocumentFileHashes(): Promise<string[]> {
     const hashes = new Set<string>();
     await dbRequired(
         async () => {
-            await getDb()
-                .posts.orderBy('document_reference_key')
-                .eachKey((key) => {
-                    if (!Array.isArray(key) || typeof key[0] !== 'string') {
-                        return;
-                    }
-                    for (const hash of parseDocumentFileHashes(key[0])) {
-                        hashes.add(hash);
-                    }
+            const { posts } = getDb();
+            try {
+                await posts.orderBy('document_reference_key')
+                    .eachKey((key) => {
+                        if (!Array.isArray(key) || typeof key[0] !== 'string') {
+                            return;
+                        }
+                        for (const hash of parseDocumentFileHashes(key[0])) {
+                            hashes.add(hash);
+                        }
+                    });
+            } catch {
+                hashes.clear();
+                const keys: NonNullable<ReturnType<typeof computeDocumentReferenceKey>>[] = [];
+                await posts.where('postType').equals('doc').each(row => {
+                    const key = computeDocumentReferenceKey(row);
+                    if (key) keys.push(key);
                 });
+                for (const [serialized] of keys.sort(cmp)) {
+                    for (const hash of parseDocumentFileHashes(serialized)) hashes.add(hash);
+                }
+            }
         },
         { op: 'read', entity: 'posts', action: 'listDocumentFileHashes' }
     );
@@ -567,7 +608,8 @@ export async function updateDocumentInDb(
     db: Or3DB,
     id: string,
     patch: UpdateDocumentPatch,
-    expected?: Pick<DocumentRecord, 'title' | 'content'>
+    expected?: Pick<DocumentRecord, 'title' | 'content'>,
+    provisional?: ReadonlyMap<string, number>,
 ): Promise<DocumentRecord | undefined> {
     const existing = await dbRequired(() => db.posts.get(id), {
         op: 'read',
@@ -579,7 +621,6 @@ export async function updateDocumentInDb(
         || JSON.stringify(rowToRecord(existing).content) !== JSON.stringify(expected.content))) {
         throw new DocumentConflictError('This document changed in another tab. Your draft is retained; reconcile it before saving.');
     }
-    const snapshot = JSON.stringify(existing);
     const prepared = await prepareDocumentUpdate(existing, patch);
     // The hooks above are asynchronous, so another writer may have edited or
     // deleted the row since it was read. Callers without an editor snapshot (for
@@ -590,13 +631,15 @@ export async function updateDocumentInDb(
         () => putDocumentPostRow(
             db,
             prepared.row,
-            false,
-            async () => JSON.stringify(await db.posts.get(id)) === snapshot
+            existing,
+            provisional,
         ),
         { op: 'write', entity: 'posts', action: 'updateDocument' }
     );
     if (!written) throw new DocumentConflictError();
-    await prepared.afterCommit();
+    // A failed observer must not cause the editor to release transferred references.
+    try { await prepared.afterCommit(); }
+    catch (error) { console.warn('Document saved; notification failed.', error); }
     return rowToRecord(prepared.row);
 }
 
@@ -699,7 +742,6 @@ async function deleteDocumentInDb(db: Or3DB, id: string, kind: 'soft' | 'hard'):
         op: 'read', entity: 'posts', action: 'getDocument',
     });
     if (!isDocumentPost(existing) || (kind === 'soft' && existing.deleted)) return;
-    const snapshot = kind === 'soft' ? JSON.stringify(existing) : undefined;
     const row = toDocumentRow(existing);
     const payload: DbDeletePayload<DocumentEntity> = {
         entity: toDocumentEntity(row), id: row.id, tableName: DOCUMENT_TABLE,
@@ -712,15 +754,17 @@ async function deleteDocumentInDb(db: Or3DB, id: string, kind: 'soft' | 'hard'):
     if (kind === 'soft') {
         const post = { ...existing, updated_at: nowSec(), deleted: true, clock: nextClock(row.clock) };
         deleted = await dbRequired(
-            () => putDocumentPostRow(db, post, true, async () => JSON.stringify(await db.posts.get(id)) === snapshot),
+            () => putDocumentPostRow(db, post, existing),
             { op: 'write', entity: 'posts', action: 'softDeleteDocument' }
         );
     } else {
-        deleted = await dbRequired(() => withPostWrite(db, true, async () => {
+        const refs = await dbRequired(() => withPostWrite(db, true, async () => {
             if (JSON.stringify(await db.posts.get(id)) !== JSON.stringify(existing)) return false;
             await db.posts.delete(id);
-            return true;
-        }), { op: 'write', entity: 'posts', action: 'hardDeleteDocument' });
+            return syncDocumentFileRefRows(db, existing);
+        }, ['file_meta']), { op: 'write', entity: 'posts', action: 'hardDeleteDocument' });
+        deleted = refs !== false;
+        if (refs) await notifyFileRefChanges(refs);
     }
     if (!deleted) {
         throw new DocumentConflictError(

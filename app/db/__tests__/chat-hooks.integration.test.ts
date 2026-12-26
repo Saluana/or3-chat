@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { Blob as NodeBlob } from 'node:buffer';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { setActiveWorkspaceDb, getDb, evictWorkspaceDb } from '../client';
@@ -7,7 +8,7 @@ import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import { softDeleteMessage, hardDeleteMessage, moveMessage, copyMessage, insertMessageAfter, normalizeThreadIndexes } from '../messages';
-import { softDeleteThread, hardDeleteThread, updateThreadSystemPrompt, upsertThread } from '../threads';
+import { forkThread, softDeleteThread, hardDeleteThread, updateThreadSystemPrompt, upsertThread } from '../threads';
 
 let workspace: string;
 beforeEach(async () => {
@@ -34,3 +35,64 @@ const cases = [
     ['thread system prompt', async () => { await updateThreadSystemPrompt('source', 'prompt'); expect((await getDb().threads.get('source'))?.system_prompt_id).toBe('prompt'); }],
 ] as const;
 it.each(cases)('commits %s with real asynchronous plugin actions', async (_name, run) => { await run(); });
+
+it('counts each copied attachment once per live message in both fork paths', async () => {
+    const db = getDb();
+    const hash = `sha256:${'f'.repeat(64)}`;
+    await db.file_meta.put({ hash, kind: 'file', name: 'file', mime_type: 'text/plain', size_bytes: 1, ref_count: 2,
+        created_at: 1, updated_at: 1, clock: 1, deleted: false });
+    await db.messages.toCollection().modify({ file_hashes: JSON.stringify([...Array(100).fill('historical'), hash, hash]) });
+    const branching = await import('../branching');
+    const branch = await branching.forkThread({ sourceThreadId: 'source', anchorMessageId: 'second', mode: 'copy' });
+    expect((await db.file_meta.get(hash))?.ref_count).toBe(4);
+    await db.messages.update('first', { pending: true });
+    await expect(forkThread('source', {}, { copyMessages: true })).rejects.toThrow(/streaming/);
+    expect(await db.threads.count()).toBe(3);
+    await db.messages.update('first', { deleted: true });
+    const copy = await forkThread('source', {}, { copyMessages: true });
+    expect(await db.messages.where('thread_id').equals(copy.id).count()).toBe(1);
+    expect((await db.file_meta.get(hash))?.ref_count).toBe(5);
+    await hardDeleteThread(copy.id);
+    expect((await db.file_meta.get(hash))?.ref_count).toBe(4);
+    await hardDeleteThread(branch.thread.id);
+    expect((await db.file_meta.get(hash))?.ref_count).toBe(2);
+});
+
+it('removes only the deleted conversation from legacy project membership', async () => {
+    const db = getDb();
+    const retained = { kind: 'chat', id: 'target', name: 'Keep' };
+    await db.projects.put({ id: 'p', name: 'Project', data: [retained, { kind: 'chat', id: 'source' }],
+        created_at: 1, updated_at: 1, clock: 1, deleted: false });
+    await softDeleteThread('source');
+    await hardDeleteThread('source');
+    expect((await db.projects.get('p'))?.data).toEqual([retained]);
+    expect(await db.projects.where('chat_ids').equals('source').count()).toBe(0);
+});
+
+it.each(['branch', 'copy'])('keeps attachment bytes readable in a %s when deleting the original', async mode => {
+    const db = getDb();
+    const hash = `sha256:${'a'.repeat(64)}`;
+    await db.file_meta.put({ hash, kind: 'file', name: 'shared.txt', mime_type: 'text/plain', size_bytes: 6,
+        ref_count: 1, created_at: 1, updated_at: 1, clock: 1, deleted: false });
+    await db.file_blobs.put({ hash, blob: new NodeBlob(['shared']) as Blob });
+    await db.messages.update('first', { file_hashes: JSON.stringify([hash]) });
+    let destination = 'target';
+    if (mode === 'branch') {
+        const branching = await import('../branching');
+        const branch = await branching.forkThread({ sourceThreadId: 'source', anchorMessageId: 'second', mode: 'copy' });
+        destination = branch.thread.id;
+    } else {
+        await copyMessage('first', destination);
+    }
+    await softDeleteThread('source');
+    if (mode === 'branch') {
+        await expect(hardDeleteThread('source')).rejects.toMatchObject({ name: 'ThreadHasDescendantsError' });
+    } else {
+        await hardDeleteThread('source');
+        expect(await db.threads.get('source')).toBeUndefined();
+    }
+    const rows = await db.messages.where('thread_id').equals(destination).toArray();
+    expect(rows.some(row => row.file_hashes === JSON.stringify([hash]))).toBe(true);
+    expect((await db.file_meta.get(hash))?.ref_count).toBe(mode === 'branch' ? 2 : 1);
+    expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('shared');
+});

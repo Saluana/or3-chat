@@ -1,6 +1,7 @@
 import type { Editor, JSONContent } from '@tiptap/core';
 import { Fragment, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
+import { documentNodeText } from './document-content';
 import { isAllowedDocumentHref } from './document-href';
 
 import { MAX_DOCUMENT_AI_OPERATIONS } from './document-ai-tool-definitions';
@@ -73,11 +74,6 @@ export function parseDocumentAiOperations(value: unknown): DocumentAiOperation[]
     });
 }
 
-function textOf(node: JSONContent): string {
-    if (typeof node.text === 'string') return node.text;
-    return (node.content ?? []).map(textOf).join(node.type === 'paragraph' ? '' : ' ');
-}
-
 export function freezeDocumentForAi(editor: Editor): DocumentAiFrozenSnapshot {
     const content: JSONContent = editor.getJSON();
     const { blocks } = freezeDocumentContentForAi(content);
@@ -101,7 +97,7 @@ export function freezeDocumentContentForAi(content: JSONContent): DocumentAiFroz
         ref: `b${index + 1}`,
         index,
         type: node.type ?? 'unknown',
-        text: textOf(node).trim(),
+        text: documentNodeText(node).trim(),
         node,
     }));
     return { content, blocks, selection: null };
@@ -269,10 +265,10 @@ export function summarizeDocumentAiDiff(
     for (let index = 0; index < count; index += 1) {
         const beforeNode = left[index];
         const afterNode = right[index];
-        if (!beforeNode && afterNode) entries.push({ kind: 'added', after: textOf(afterNode) });
-        else if (beforeNode && !afterNode) entries.push({ kind: 'removed', before: textOf(beforeNode) });
+        if (!beforeNode && afterNode) entries.push({ kind: 'added', after: documentNodeText(afterNode) });
+        else if (beforeNode && !afterNode) entries.push({ kind: 'removed', before: documentNodeText(beforeNode) });
         else if (JSON.stringify(beforeNode) !== JSON.stringify(afterNode)) {
-            entries.push({ kind: 'changed', before: textOf(beforeNode!), after: textOf(afterNode!) });
+            entries.push({ kind: 'changed', before: documentNodeText(beforeNode!), after: documentNodeText(afterNode!) });
         }
     }
     return {

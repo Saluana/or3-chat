@@ -12,6 +12,7 @@ import {
 } from '../../../../utils/background-jobs/store';
 import { claimAndRunBackgroundJob } from '../../../../utils/background-jobs/lifecycle';
 import { executeBackgroundJob } from '../../../../utils/background-jobs/stream-handler';
+import { projectViewerToolCalls } from '../../../../utils/background-jobs/job-view';
 import { emitJobStatus } from '../../../../utils/background-jobs/viewers';
 import { readLimitedJsonBody } from '../../../../utils/security/limited-json-body';
 import { requireSameOriginMutation } from '../../../../utils/security/mutation-guard';
@@ -176,7 +177,7 @@ export default defineEventHandler(async (event) => {
         content: job.content,
         contentLength: job.content.length,
         chunksReceived: job.chunksReceived,
-        tool_calls: nextToolCalls,
+        tool_calls: projectViewerToolCalls(nextToolCalls),
         attempt: job.attempts ?? 0,
     });
     await claimAndRunBackgroundJob(jobId, {

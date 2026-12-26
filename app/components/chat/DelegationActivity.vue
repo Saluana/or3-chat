@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import SideChatBatch from './SideChatBatch.vue';
+import { duration, outcomeLabel, type ChildOutcome } from '~/utils/chat/delegation-display';
+import { deriveThreadTitle } from '~/utils/chat/thread-title';
+import { retryDelegatedTurn } from '~/utils/chat/retry-delegated-turn';
 import { presentError } from '~~/shared/errors';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
 import { getWorkspaceResourceNavigationApi } from '~/utils/workspaceResourceNavigation';
@@ -13,6 +17,8 @@ import { resolveChatProject } from '~/db/project-workspace';
 import type { ToolCallInfo } from '~/utils/chat/uiMessages';
 import { DelegationDisplayActivitySchema } from '~~/shared/chat/delegation-checkpoint';
 
+const emit = defineEmits<{ resize: [] }>();
+const retrying = ref(new Set<string>());
 const props = defineProps<{ call: ToolCallInfo; messageId: string }>();
 const { isMobile } = useResponsiveState();
 const session = useSessionContext({ autoLoad: false });
@@ -43,13 +49,17 @@ const activity = computed(() => {
     const parsed = DelegationDisplayActivitySchema.safeParse(props.call.delegation);
     return parsed.success && parsed.data.callId === props.call.id ? parsed.data : null;
 });
-const taskCount = computed(() => {
+const tasks = computed<string[]>(() => {
     try {
-        if (!props.call.args || props.call.args.length > 64 * 1024) return 0;
+        if (!props.call.args || props.call.args.length > 64 * 1024) return [];
         const args = JSON.parse(props.call.args);
-        return Array.isArray(args?.tasks) && args.tasks.length >= 1 && args.tasks.length <= 4 ? args.tasks.length : 0;
-    } catch { return 0; }
+        return Array.isArray(args?.tasks) && args.tasks.length >= 1 && args.tasks.length <= 4 ? args.tasks.map((item: { task?: string } | null) => {
+            const text = typeof item?.task === 'string' ? item.task.trim().replace(/\s+/g, ' ') : '';
+            return text.match(/^([^:]{2,48}):(?:\s|$)/)?.[1] ?? deriveThreadTitle(text, '');
+        }) : [];
+    } catch { return []; }
 });
+const taskCount = computed(() => tasks.value.length);
 const isBatch = computed(() => taskCount.value > 0 || (activity.value?.children.length ?? 0) > 1);
 
 function subscribe() {
@@ -117,13 +127,6 @@ watch(() => props.call.status, status => {
     }
 }, { immediate: true });
 
-function duration(ms: number): string {
-    const seconds = Math.max(0, Math.floor(ms / 1000));
-    const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
-    if (hours) return `${hours}h${minutes}m`;
-    if (minutes) return `${minutes}m${seconds % 60}s`;
-    return `${seconds}s`;
-}
 const label = computed(() => {
     const canonical = activity.value?.children[0];
     const model = canonical?.modelName || receipt.value?.modelName || 'Chat';
@@ -133,12 +136,6 @@ const label = computed(() => {
     const elapsed = receipt.value ? duration(end - receipt.value.startedAt) : '0s';
     return `${model} ${props.call.status === 'complete' ? 'worked' : 'working'} for ${elapsed}`;
 });
-type ChildOutcome = 'complete' | 'failed' | 'stopped' | 'unknown' | 'unavailable' | 'waiting' | 'working' | 'saving';
-function outcomeLabel(outcome: ChildOutcome, executionUncertain = false) {
-    if (outcome === 'unavailable' && executionUncertain) return 'result unavailable; outcome unknown';
-    return ({ complete: 'completed', failed: 'could not finish', stopped: 'stopped',
-        unknown: 'outcome unknown', unavailable: 'result unavailable', waiting: 'waiting', working: 'working', saving: 'saving' })[outcome];
-}
 const batchItems = computed(() => {
     let results: Array<Record<string, unknown>> = [];
     if (props.call.status === 'complete' && props.call.result && props.call.result.length <= 256 * 1024) {
@@ -150,17 +147,38 @@ const batchItems = computed(() => {
         const local = childReceipts.value[index];
         const result = results.find(item => item && typeof item === 'object' && item.index === index);
         const resultStatus = result?.status;
-        const outcome: ChildOutcome = canonical?.outcome ?? (resultStatus === 'complete' || resultStatus === 'failed' ||
+        const busy = !!local && retrying.value.has(local.threadId);
+        const outcome: ChildOutcome = canonical?.outcome ?? (busy ? 'working' : local?.retriedAt ? local.outcome ?? 'unknown' :
+            resultStatus === 'complete' || resultStatus === 'failed' ||
             resultStatus === 'stopped' || resultStatus === 'unknown' || resultStatus === 'unavailable' ? resultStatus :
-            typeof result?.error === 'string' ? 'failed' :
-            props.call.status === 'complete' || props.call.status === 'error' ? 'unknown' : 'working');
+            typeof result?.error === 'string' ? 'failed' : local?.outcome ?? (
+            props.call.status === 'complete' || props.call.status === 'error' ? 'unknown' : 'working'));
         const threadId = activity.value ? canonical?.threadId : local?.threadId;
-        return { index, threadId, modelName: canonical?.modelName || local?.modelName || `Chat ${index + 1}`,
+        const restricted = !canonical && result?.code === 'workspace_model_unavailable' && outcome === 'failed';
+        const canRetry = !activity.value && !restricted && outcome === 'failed' && !!local?.retryMessageId &&
+            origin?.writable && props.call.status === 'complete' && !!threadId && availableThreads.value.has(threadId);
+        return { index, threadId, restricted, canRetry, task: tasks.value[index], modelName: canonical?.modelName || local?.modelName || `Chat ${index + 1}`,
             outcome, executionUncertain: canonical ? 'executionUncertain' in canonical && canonical.executionUncertain === true
                 : result?.executionUncertain === true,
             available: Boolean(threadId && availableThreads.value.has(threadId)) };
     });
 });
+const started = computed(() => props.call.executionReceipt?.startedAt ?? childReceipts.value.find(child => child)?.startedAt);
+async function retry(index: number) {
+    const local = childReceipts.value[index];
+    const scope = origin;
+    if (!scope || !current() || !local || !batchItems.value[index]?.canRetry || !props.call.id || retrying.value.has(local.threadId)) return;
+    const epoch = subscriptionEpoch;
+    retrying.value.add(local.threadId);
+    error.value = '';
+    try {
+        await retryDelegatedTurn(scope, props.messageId, props.call.id, index, local);
+    } catch {
+        if (current() && epoch === subscriptionEpoch) error.value = 'Could not retry this turn. Open the side chat to check it.';
+    } finally {
+        retrying.value.delete(local.threadId);
+    }
+}
 const singleThreadId = computed(() => activity.value ? activity.value.children[0]?.threadId : receipt.value?.threadId);
 const singleAvailable = computed(() => Boolean(singleThreadId.value && availableThreads.value.has(singleThreadId.value)));
 async function openChat(threadId?: string) {
@@ -183,7 +201,10 @@ async function openChat(threadId?: string) {
             const result = await getWorkspaceResourceNavigationApi()?.openResource({ kind: 'chat', threadId: thread.id }, 'new-tab', { reuseExisting: true });
             if (!result || result.status !== 'activated') throw new Error('Could not open the chat tab.');
         } else {
-            const result = await getPaletteHostContext()?.openChat(thread.id, 'new-pane');
+            const host = await ensurePaletteHostContext();
+            scope.assertCurrent();
+            if (!current() || epoch !== subscriptionEpoch) return;
+            const result = await host?.openChat(thread.id, 'new-pane');
             if (!result || !result.ok) throw new Error('Could not open another pane.');
         }
         if (current() && epoch === subscriptionEpoch) error.value = '';
@@ -191,15 +212,9 @@ async function openChat(threadId?: string) {
 }
 </script>
 <template>
-    <div v-if="scopeActive" class="my-3 text-sm text-[var(--md-on-surface-variant)]">
-        <template v-if="isBatch">
-            <div v-for="child in batchItems" :key="child.index">
-                <button v-if="child.available" type="button" :aria-label="`Open ${child.modelName} chat in a new ${isMobile ? 'tab' : 'pane'}`"
-                    class="inline-flex max-w-full items-center gap-2 rounded-sm py-1 text-left hover:text-[var(--md-on-surface)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                    @click="openChat(child.threadId)"><UIcon name="i-lucide-messages-square" class="size-4 shrink-0" /><span class="truncate">{{ child.modelName }} {{ outcomeLabel(child.outcome, child.executionUncertain) }}</span></button>
-                <span v-else class="inline-flex items-center gap-2 py-1"><UIcon name="i-lucide-messages-square" class="size-4" />{{ child.modelName }} {{ outcomeLabel(child.outcome, child.executionUncertain) }}</span>
-            </div>
-        </template>
+    <div v-if="scopeActive" :class="isBatch ? '' : 'my-3 text-sm text-[var(--md-on-surface-variant)]'">
+        <SideChatBatch v-if="isBatch" :call="call" :items="batchItems" :is-mobile="isMobile" :now="now" :started="started"
+            @open="openChat" @retry="retry" @resize="emit('resize')" />
         <button v-else-if="singleAvailable" type="button" :aria-label="`Open ${activity?.children[0]?.modelName || receipt?.modelName || 'delegated'} chat in a new ${isMobile ? 'tab' : 'pane'}`"
             class="inline-flex max-w-full items-center gap-2 rounded-sm py-1 text-left hover:text-[var(--md-on-surface)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
             @click="openChat(singleThreadId)"><UIcon name="i-lucide-messages-square" class="size-4 shrink-0" /><span class="truncate">{{ label }}</span></button>

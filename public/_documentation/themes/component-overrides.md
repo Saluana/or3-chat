@@ -95,6 +95,17 @@ assume `$attrs` forwards instance methods. Prefer a direct core import plus a
 small presentational change; a full fork owns the behavior and maintenance cost.
 Use stable class hooks rather than descendant chains or generated utility order.
 
+## Chat input overrides
+
+Built-in themes render `ChatInputDropper` directly in a shared shell without
+wrapper components. Third-party `customComponents['chat-input']` wrappers must
+use `defineExpose` to forward these methods to the inner `ChatInputDropper` ref,
+preserving arguments and return values. Forward `captureDraft`, `getSendOptions`,
+`focus`, `setText`, `triggerSend`, `sendText`, `insertReference`, `attachFile`
+and `attachStoredFile`.
+
+For a visual wrapper, forward `$attrs` to the core composer once, including event listeners. If you implement your own sender, import `ChatInputSendPayload` from `~/components/chat/chat-input/send-payload`. Forward `registerResult`, the editor document and any confirmation fields so the composer can track the send outcome. Supply files in `attachments`. An empty array explicitly sends no files. The older `images` field is used only when `attachments` is absent or null.
+
 ## Dialogs and accessibility
 
 Keep shared dialogs on `~/components/ui/AppModal.vue`. It wraps `UModal` and
@@ -137,6 +148,6 @@ Render ChatToolBlock for ordered and legacy tool blocks, and ChatToolCardsEnd af
 
 A trusted theme may register `customComponents: { 'chat-empty-state': './components/Welcome.vue' }` with `componentContractVersion: 1`. It must also opt in with `chatEmptyState: {}` (or a configured object). Registering a replacement alone does not enable it.
 
-The version-1 contract supplies `appearance: ResolvedChatEmptyState` and readonly `actions: EmptyChatAction[]`. Render the supplied available actions and emit `action` with only the selected ID (`start-chat`, `start-project`, or `create-document`). The host rechecks availability and owns focus, writes, forms, and navigation. Do not implement a parallel creation path in the presenter. Preserve accessible labels and keyboard behavior. Configuration opt-out still applies to replacements.
+The version-1 contract supplies `appearance: ResolvedChatEmptyState` and readonly `actions: EmptyChatAction[]`. Render the supplied available actions and emit `action` with only the selected ID (`start-chat`, `start-project`, `create-document`, or a command shortcut such as `open-dashboard`). The host rechecks availability and owns focus, writes, forms, and navigation. Do not implement a parallel creation path in the presenter. Preserve accessible labels and keyboard behavior. Configuration opt-out still applies to replacements.
 
 Themes replacing the entire `chat-page` own that surface; use the core ChatContainer wrapper or explicitly integrate the shared empty-state behavior. It is not injected into arbitrary replacement markup.

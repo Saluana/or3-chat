@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { EXTENSIONS_BASE_DIR } from './paths';
@@ -61,26 +62,30 @@ export async function syncInstalledThemeToApp(
         );
     }
 
-    await fs.rm(targetDir, { recursive: true, force: true });
     await fs.mkdir(APP_THEME_ROOT, { recursive: true });
-
+    const token = randomUUID();
+    const staged = join(APP_THEME_ROOT, `.or3-stage-${themeId}-${token}`);
+    const backup = join(APP_THEME_ROOT, `.or3-backup-${themeId}-${token}`);
     try {
-        await fs.symlink(
-            sourceDir,
-            targetDir,
-            process.platform === 'win32' ? 'junction' : 'dir'
-        );
-        return;
-    } catch {
-        // Fallback for environments where symlink creation is not permitted.
-    }
+        try {
+            await fs.symlink(sourceDir, staged, process.platform === 'win32' ? 'junction' : 'dir');
+        } catch {
+            // Some hosts do not permit symlinks.
+            await fs.cp(sourceDir, staged, { recursive: true, force: false, errorOnExist: true });
+            await fs.writeFile(join(staged, EXTENSION_THEME_MARKER), 'or3-extension-theme\n');
+        }
 
-    await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
-    await fs.writeFile(
-        join(targetDir, EXTENSION_THEME_MARKER),
-        'or3-extension-theme\n',
-        'utf8'
-    );
+        if (managedTarget) await fs.rename(targetDir, backup);
+        try {
+            await fs.rename(staged, targetDir);
+        } catch (error) {
+            if (managedTarget) await fs.rename(backup, targetDir);
+            throw error;
+        }
+    } finally {
+        await fs.rm(staged, { recursive: true, force: true });
+    }
+    if (managedTarget) await fs.rm(backup, { recursive: true, force: true });
 }
 
 export async function removeSyncedThemeFromApp(themeId: string): Promise<void> {

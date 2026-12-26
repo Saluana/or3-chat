@@ -72,3 +72,8 @@
         display: block;
     }
 }
+
+/* The mobile header already draws the divider above the editor. */
+.pane-container.pane-container--mobile-header :deep(.workspace-pane > .document-editor-shell) {
+    border-top: 0 !important;
+}

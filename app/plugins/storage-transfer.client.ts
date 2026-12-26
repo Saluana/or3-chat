@@ -1,3 +1,5 @@
+import { retryBootImport } from '~/utils/retry-boot-import';
+import { cancelFilePolicyRequests, subscribeVerifiedFilePolicy } from '~/core/storage/file-policy';
 import {
     registerStorageProvider,
     listStorageProviderIds,
@@ -6,7 +8,9 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { watch, effectScope } from 'vue';
 import { canUseOfflineWorkspaceDb } from '~/composables/auth/offline-workspace';
 import { useCloudAccess } from '~/core/cloud/access';
-import { subscribeActiveWorkspaceDb } from '~/db/client';
+import { getActiveWorkspaceId, getDb, subscribeActiveWorkspaceDb } from '~/db/client';
+import { trimImagePreviews } from '~/db/image-previews';
+import { deferPostPaintBootTask, deferSessionBootTask, isSignedOutSsrBoot } from '~/utils/boot-session';
 
 export default defineNuxtPlugin(async (nuxtApp) => {
     if (import.meta.server) return;
@@ -19,65 +23,102 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         return;
     }
 
-    try {
-        const { createGatewayStorageProvider } = await import('~/core/storage/providers/gateway-storage-provider');
-        const providerId = runtimeConfig.public.storage.provider ?? 'gateway';
-        if (!listStorageProviderIds().includes(providerId)) {
-            registerStorageProvider({
-                id: providerId,
-                create: () =>
-                    createGatewayStorageProvider({
-                        id: providerId,
-                        displayName: `Gateway (${providerId})`,
-                    }),
-            });
-        }
-    } catch (error) {
-        console.error('[storage] Failed to register storage provider:', error);
+    // Both modules load together.
+    const loadStorageModules = () => Promise.all([
+        import('~/core/storage/providers/gateway-storage-provider'),
+        import('~/core/storage/transfer-queue'),
+    ]);
+    const { start: startDeferred, cancel } = retryBootImport(
+        loadStorageModules,
+        modules => nuxtApp.runWithContext(() => startStorageTransfers(modules)),
+        error => console.error('[storage] Failed to start storage transfers:', error),
+    );
+    nuxtApp.vueApp.onUnmount(cancel);
+    import.meta.hot?.dispose(cancel);
+    if (isSignedOutSsrBoot(nuxtApp)) {
+        void deferSessionBootTask(nuxtApp, 'storage transfers', startDeferred);
         return;
     }
-
-    const { getStorageTransferQueue } = await import('~/core/storage/transfer-queue');
-    const queue = getStorageTransferQueue();
-    const accessScope = effectScope();
-    const cloudEnabled = accessScope.run(() => useCloudAccess())!;
-    const { data: sessionData } = useSessionContext();
-
-    const stop = watch(
-        () => ({ session: sessionData.value?.appAccessAllowed === false ? null : sessionData.value?.session, enabled: cloudEnabled.value }),
-        ({ session, enabled }) => {
-            const workspaceId = session?.authenticated && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
-                ? session.workspace?.id ?? null
-                : null;
-            // Bind first: re-enabling uploads requeues deferred admissions in
-            // the queue's current workspace, which access and session often
-            // change together.
-            queue?.setWorkspaceId(workspaceId, session?.authenticated ? session.user?.id ?? null : null);
-            queue?.setUploadsEnabled(enabled);
-            if (workspaceId && queue && enabled) {
-                void (async () => {
-                    const [{ getDb }, { getActiveStorageProvider }, { loadFilePolicy }, { cleanupFileCache }] = await Promise.all([
-                        import('~/db/client'), import('~/core/storage/provider-registry'),
-                        import('~/core/storage/file-policy'), import('~/core/storage/file-cache'),
-                    ]);
-                    const db = getDb();
-                    const policy = await loadFilePolicy(workspaceId);
-                    const provider = getActiveStorageProvider();
-                    if (cloudEnabled.value && provider && queue.getWorkspaceId() === workspaceId && getDb() === db) {
-                        await cleanupFileCache(db, workspaceId, provider, policy);
-                    }
-                })().catch(() => {}); // Offline/settings failure preserves every local copy.
-            }
-        },
-        { immediate: true }
-    );
-    const stopDb = subscribeActiveWorkspaceDb(() => {
-        const session = sessionData.value?.appAccessAllowed === false ? null : sessionData.value?.session;
-        queue?.setWorkspaceId(session?.authenticated && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
-            ? session.workspace.id : null,
-            session?.authenticated ? session.user?.id ?? null : null);
+    if (deferPostPaintBootTask(nuxtApp, 'storage transfers', startDeferred)) return;
+    // No post-paint scheduler: transfers still render nothing on first paint,
+    // so they start without holding up mount.
+    void startDeferred().catch((error: unknown) => {
+        console.error('[storage] Failed to start storage transfers:', error);
     });
-    const dispose = () => { stop(); stopDb(); accessScope.stop(); queue?.dispose(); };
-    nuxtApp.vueApp.onUnmount(dispose);
-    import.meta.hot?.dispose(dispose);
+
+    function startStorageTransfers([{ createGatewayStorageProvider }, { getStorageTransferQueue }]:
+        Awaited<ReturnType<typeof loadStorageModules>>): void {
+        try {
+            const providerId = runtimeConfig.public.storage?.provider ?? 'gateway';
+            if (!listStorageProviderIds().includes(providerId)) {
+                registerStorageProvider({
+                    id: providerId,
+                    create: () =>
+                        createGatewayStorageProvider({
+                            id: providerId,
+                            displayName: `Gateway (${providerId})`,
+                        }),
+                });
+            }
+        } catch (error) {
+            console.error('[storage] Failed to register storage provider:', error);
+            return;
+        }
+
+        const queue = getStorageTransferQueue();
+        const accessScope = effectScope();
+        const cloudEnabled = accessScope.run(() => useCloudAccess())!;
+        const { data: sessionData } = useSessionContext();
+        const stopPolicy = subscribeVerifiedFilePolicy((id, policy) => {
+            if (id === getActiveWorkspaceId()) void trimImagePreviews(getDb(), policy).catch(() => {});
+        });
+
+        let generation = 0;
+        let previousScope: string | undefined;
+        const stop = watch(
+            () => ({ session: sessionData.value?.appAccessAllowed === false ? null : sessionData.value?.session, enabled: cloudEnabled.value }),
+            ({ session, enabled }) => {
+                const workspaceId = session?.authenticated && session.user?.id && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
+                    ? session.workspace?.id ?? null
+                    : null;
+                const scope = JSON.stringify([workspaceId, session?.user?.id, enabled]);
+                if (scope === previousScope) return;
+                if (previousScope !== undefined) cancelFilePolicyRequests();
+                previousScope = scope;
+                const current = ++generation;
+                // Bind first: re-enabling uploads requeues deferred admissions in
+                // the queue's current workspace, which access and session often
+                // change together.
+                queue?.setWorkspaceId(workspaceId, session?.authenticated ? session.user?.id ?? null : null);
+                queue?.setUploadsEnabled(enabled);
+                if (workspaceId && queue && enabled) {
+                    void (async () => {
+                        const [{ getDb }, { getActiveStorageProvider }, { loadFilePolicy }, { cleanupFileCache }] = await Promise.all([
+                            import('~/db/client'), import('~/core/storage/provider-registry'),
+                            import('~/core/storage/file-policy'), import('~/core/storage/file-cache'),
+                        ]);
+                        if (generation !== current) return;
+                        const db = getDb();
+                        const policy = await loadFilePolicy(workspaceId);
+                        const provider = getActiveStorageProvider();
+                        const guard = () => {
+                            if (generation !== current || !cloudEnabled.value || queue.getWorkspaceId() !== workspaceId ||
+                                getDb() !== db || provider !== getActiveStorageProvider()) throw new Error('Storage scope changed');
+                        };
+                        if (provider) await cleanupFileCache(db, workspaceId, provider, policy, guard);
+                    })().catch(() => {}); // Offline/settings failure preserves every local copy.
+                }
+            },
+            { immediate: true }
+        );
+        const stopDb = subscribeActiveWorkspaceDb(() => {
+            const session = sessionData.value?.appAccessAllowed === false ? null : sessionData.value?.session;
+            queue?.setWorkspaceId(session?.authenticated && session.user?.id && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
+                ? session.workspace.id : null,
+                session?.authenticated ? session.user?.id ?? null : null);
+        });
+        const dispose = () => { generation++; cancelFilePolicyRequests(); stopPolicy(); stop(); stopDb(); accessScope.stop(); queue?.dispose(); };
+        nuxtApp.vueApp.onUnmount(dispose);
+        import.meta.hot?.dispose(dispose);
+    }
 });

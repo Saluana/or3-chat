@@ -172,7 +172,7 @@ export function createPluginAiCompleteMethod(
                     prompt,
                     maxOutputTokens: admission.maxOutputTokens,
                 },
-                { timeoutMs: admission.deadlineMs, signal: context.signal }
+                { timeoutMs: context.deadlineMs > 0 ? Math.min(context.deadlineMs, admission.deadlineMs) : admission.deadlineMs, signal: context.signal }
             );
 
             // Reconcile the reservation with the real usage, then attribute it.

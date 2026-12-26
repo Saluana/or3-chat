@@ -1,3 +1,5 @@
+import { canReusePollTools } from '~~/shared/chat/poll-tools';
+import { getWorkspaceGeneration } from '~/db/client';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /** Host job admission, status and browser-tool transport. */
 import { shallowRef, watch } from 'vue';
@@ -167,6 +169,8 @@ export interface BackgroundJobStatus {
         result?: string;
         error?: string;
         runtime?: 'client' | 'server' | 'hybrid';
+        waitingOtherDevice?: boolean;
+        startedAt?: number;
         /** Server metadata is validated against the call before display. */
         delegation?: import('~~/shared/chat/delegation-checkpoint').DelegationDisplayActivity;
         /** Length of the assistant text when this call's results arrived. */
@@ -201,6 +205,10 @@ export type BackgroundJobStreamEvent = {
     status: BackgroundJobStatus;
     stateDeltas?: 1;
 };
+
+function isJobStatus(value: unknown): value is BackgroundJobStatus['status'] {
+    return value === 'streaming' || value === 'complete' || value === 'error' || value === 'aborted';
+}
 
 function normalizeBackgroundJobUsage(status: BackgroundJobStatus): BackgroundJobStatus {
     const { usage: candidate, ...rest } = status;
@@ -241,6 +249,10 @@ async function readErrorPayload(
     const data = (await response.json().catch(() => null)) as unknown;
     if (data && typeof data === 'object') {
         const error = (data as { error?: unknown }).error;
+        if (error && typeof error === 'object') {
+            const metadata = normalizeError({ data, status: response.status });
+            return { ...metadata, error: presentError(metadata).message };
+        }
         const code = (data as { code?: unknown }).code;
         return {
             error: typeof error === 'string' ? error : undefined,
@@ -329,6 +341,7 @@ export async function startBackgroundStream(params: {
     contextPolicy?: ContextRequestPolicy;
     delegationDefaults?: import('~~/shared/chat/delegation-checkpoint').DelegationDefaults;
     durableDelegation?: boolean;
+    mediaDefaults?: Awaited<ReturnType<typeof import('~/utils/or-media/models').captureMediaDefaults>>;
     streamedFieldMode?: StreamedFieldMode;
     signal?: AbortSignal;
     responseTimeoutMs?: number;
@@ -339,6 +352,7 @@ export async function startBackgroundStream(params: {
     const admission = routed ? { ...routed, tools: buildOpenRouterRequestBody(params).tools } : await prepareOpenRouterRequest(params);
     const body: OpenRouterRequestBody & {
         _toolRouting?: ToolRoutingAdmission;
+        _mediaDefaults?: typeof params.mediaDefaults;
         _maxToolRounds?: number;
         _background: true;
         _threadId: string;
@@ -369,6 +383,7 @@ export async function startBackgroundStream(params: {
     }
     if (params.delegationDefaults) body._delegationDefaults = params.delegationDefaults;
     if (params.durableDelegation) body._durableDelegation = 1;
+    if (params.mediaDefaults) body._mediaDefaults = params.mediaDefaults;
     if (params.streamedFieldMode) {
         body._streamedFieldMode = params.streamedFieldMode;
     }
@@ -437,7 +452,7 @@ export async function startBackgroundStream(params: {
                 }
                 const metadata = normalizeError({ data: payload, status: resp.status,
                     retryAfterMs: parseRetryAfter(resp.headers.get('retry-after')) });
-                const retryable = metadata.retryable === true;
+                const retryable = resp.status !== 429 && metadata.retryable === true;
                 const error = makeBackgroundAdmissionError(presentError(metadata).message, { retryable });
                 Object.assign(error, metadata);
                 if (!retryable || attempt === 2) throw error;
@@ -577,11 +592,25 @@ export async function recoverBackgroundJob(
     if (!result || typeof result.jobId !== 'string' || !result.jobId ||
         typeof result.threadId !== 'string' || typeof result.messageId !== 'string' ||
         result.historyVersion !== 1 ||
-        !['streaming', 'complete', 'error', 'aborted'].includes(String(result.status))) {
+        !isJobStatus(result.status)) {
         throw new Error('Malformed admission recovery response');
     }
-    return { jobId: result.jobId, status: result.status as BackgroundJobStatus['status'],
+    return { jobId: result.jobId, status: result.status,
         threadId: result.threadId, messageId: result.messageId, historyVersion: 1 };
+}
+
+const TOOL_VALIDATOR = /^[a-f0-9]{64}$/;
+
+// Owned by one sequential poll loop. Keep the wire snapshot isolated from
+// subscriber edits and local pending-tool projections.
+export interface PollToolState {
+    disabled?: boolean;
+    snapshot?: {
+        jobId: string;
+        attempt: number;
+        validator: string;
+        calls: NonNullable<BackgroundJobStatus['tool_calls']>;
+    };
 }
 
 /**
@@ -595,7 +624,8 @@ export async function pollJobStatus(
     offset?: number,
     signal?: AbortSignal,
     attempt?: number,
-    reasoningOffset?: number
+    reasoningOffset?: number,
+    tools?: PollToolState
 ): Promise<BackgroundJobStatus> {
     const query = new URLSearchParams();
     if (typeof offset === 'number' && Number.isFinite(offset) && offset >= 0) {
@@ -611,11 +641,16 @@ export async function pollJobStatus(
     ) {
         query.set('attempt', String(Math.floor(attempt)));
     }
+    const previous = tools?.snapshot;
+    const retained = previous && previous.jobId === jobId && previous.attempt === attempt &&
+        TOOL_VALIDATOR.test(previous.validator) && previous.calls.length
+        ? previous : undefined;
+    if (tools && !tools.disabled) query.set('tv', retained?.validator ?? '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     const url = `/api/jobs/${jobId}/status${suffix}`;
     let resp: Response;
     try {
-        resp = await fetchWithResponseDeadline(url, {}, { signal });
+        resp = await fetchWithResponseDeadline(url, { credentials: 'include' }, { signal });
     } catch (error) {
         if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
             throw error;
@@ -684,7 +719,7 @@ export async function pollJobStatus(
     if (
         !decoded ||
         typeof decoded !== 'object' ||
-        typeof (decoded as { status?: unknown }).status !== 'string'
+        !isJobStatus((decoded as { status?: unknown }).status)
     ) {
         throw new BackgroundJobPollError(
             'Malformed job status response',
@@ -692,7 +727,35 @@ export async function pollJobStatus(
             false
         );
     }
-    return normalizeBackgroundJobUsage(decoded as BackgroundJobStatus);
+    const status = decoded as BackgroundJobStatus & { tool_validator?: unknown; tools_unchanged?: unknown };
+    if (!tools || tools.disabled) {
+        if (status.tools_unchanged !== undefined) {
+            throw new BackgroundJobPollError('Unexpected tool delta', 'protocol', false);
+        }
+        return normalizeBackgroundJobUsage(status);
+    }
+    if (!previous && !('tool_validator' in status) && !('tools_unchanged' in status)) {
+        return normalizeBackgroundJobUsage(status);
+    }
+
+    const { tool_validator, tools_unchanged, ...snapshot } = status;
+    delete tools.snapshot;
+    const eligible = snapshot.id === jobId && snapshot.status === 'streaming' &&
+        !snapshot.content_reset && !snapshot.reasoning_reset && snapshot.attempt === attempt;
+    if (tools_unchanged !== undefined) {
+        if (!eligible || !retained || tools_unchanged !== retained.validator ||
+            'tool_calls' in snapshot || tool_validator !== undefined) {
+            // Fall back to legacy polls for this run. Never retry a bad delta indefinitely.
+            tools.disabled = true;
+            throw new BackgroundJobPollError('Invalid tool delta', 'protocol', true);
+        }
+        snapshot.tool_calls = retained.calls.map(call => ({ ...call }));
+        tools.snapshot = retained;
+    } else if (eligible && attempt !== undefined && typeof tool_validator === 'string' &&
+        TOOL_VALIDATOR.test(tool_validator) && Array.isArray(snapshot.tool_calls) && canReusePollTools(snapshot.tool_calls)) {
+        tools.snapshot = { jobId, attempt, validator: tool_validator, calls: snapshot.tool_calls.map(call => ({ ...call })) };
+    }
+    return normalizeBackgroundJobUsage(snapshot);
 }
 
 /**
@@ -708,6 +771,7 @@ export async function abortBackgroundJob(
     onOutcome?: (state: BackgroundAbortState) => void
 ): Promise<boolean> {
     const resp = await fetch(`/api/jobs/${jobId}/abort`, {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
         body: '{}',
@@ -750,7 +814,8 @@ export async function validateBackgroundClientToolClaim(params: {
 
 export async function claimBackgroundClientTool(
     jobId: string,
-    callId: string
+    callId: string,
+    onDeviceMismatch?: () => void
 ): Promise<BackgroundClientToolClaim | null> {
     const response = await fetch(`/api/jobs/${jobId}/client-tool/claim`, {
         method: 'POST',
@@ -761,28 +826,70 @@ export async function claimBackgroundClientTool(
         },
         body: JSON.stringify({ callId, deviceId: getDeviceId() }),
     });
-    if (response.status === 409) return null;
+    if (response.status === 409) {
+        const body = await response.json().catch(() => null) as {
+            data?: { code?: string };
+            code?: string;
+            statusMessage?: string;
+            message?: string;
+        } | null;
+        if (body?.data?.code === 'device_mismatch' || body?.code === 'device_mismatch' ||
+            /another browser device/i.test(body?.statusMessage || body?.message || '')) {
+            onDeviceMismatch?.();
+        }
+        return null;
+    }
     if (!response.ok) throw new Error(`Client tool claim failed: ${response.status}`);
     return (await response.json()) as BackgroundClientToolClaim;
 }
 
 /** Defaults capture and durable delegation are independently versioned. */
-export async function getBackgroundClientToolCapability(signal?: AbortSignal): Promise<{ available: boolean; defaultsCapture: boolean; durableDelegation: boolean; serverModelSearch: boolean }> {
-    try {
-        const response = await fetchWithResponseDeadline(
-            '/api/jobs/client-tool/capability',
-            { credentials: 'include', cache: 'no-store' },
-            { signal, timeoutMs: 3_000 }
-        );
-        if (!response.ok) return { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
-        const body = await readResponseJsonWithIdleDeadline<{ available?: unknown; delegationDefaultsCaptureVersion?: unknown; durableDelegationVersion?: unknown; serverModelSearchVersion?: unknown } | null>(response,
-            { signal, timeoutMs: 3_000 });
-        return { available: body?.available === true, defaultsCapture: body?.delegationDefaultsCaptureVersion === 1,
-            durableDelegation: body?.durableDelegationVersion === 1, serverModelSearch: body?.serverModelSearchVersion === 1 };
-    } catch (error) {
-        if (signal?.aborted) throw error;
-        return { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
+type Capability = { durableMedia?: boolean; available: boolean; defaultsCapture: boolean; durableDelegation: boolean; serverModelSearch: boolean };
+const unavailable: Capability = { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
+let capabilityCache: { session: NonNullable<ReturnType<typeof getCachedSessionPayload>>['session'] | null; generation: number;
+    expires: number; result: Promise<Capability> } | undefined;
+
+export function clearBackgroundClientToolCapability() {
+    capabilityCache = undefined;
+}
+
+async function fetchCapability(): Promise<Capability | undefined> {
+    const response = await fetchWithResponseDeadline('/api/jobs/client-tool/capability',
+        { credentials: 'include', cache: 'no-store' }, { timeoutMs: 3_000 });
+    if (!response.ok) return;
+    const body = await readResponseJsonWithIdleDeadline<{ available?: unknown; delegationDefaultsCaptureVersion?: unknown;
+        durableMediaVersion?: unknown; durableDelegationVersion?: unknown; serverModelSearchVersion?: unknown } | null>(response, { timeoutMs: 3_000 });
+    if (typeof body?.available !== 'boolean') return;
+    return { available: body.available, ...(body.durableMediaVersion === 1 && { durableMedia: true }), defaultsCapture: body.delegationDefaultsCaptureVersion === 1,
+        durableDelegation: body.durableDelegationVersion === 1, serverModelSearch: body.serverModelSearchVersion === 1 };
+}
+
+export async function getBackgroundClientToolCapability(signal?: AbortSignal, options: { force?: boolean; onNetwork?: () => void } = {}): Promise<Capability> {
+    signal?.throwIfAborted();
+    const session = getCachedSessionPayload()?.session ?? null;
+    const generation = getWorkspaceGeneration();
+    if (options.force || !capabilityCache || capabilityCache.session !== session || capabilityCache.generation !== generation ||
+        Date.now() >= capabilityCache.expires) {
+        const result = fetchCapability().catch(() => undefined).then(value => {
+            if (capabilityCache?.result === result) {
+                if (value) capabilityCache.expires = Date.now() + 300_000;
+                else clearBackgroundClientToolCapability();
+            }
+            return value ?? unavailable;
+        });
+        capabilityCache = { session, generation, expires: Infinity, result };
     }
+    if (capabilityCache.expires === Infinity) options.onNetwork?.();
+    const { result } = capabilityCache;
+    // A cancelled send must not cancel a probe shared with another pane.
+    if (!signal) return { ...await result };
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+    });
+    try { return { ...await Promise.race([result, cancelled]) }; }
+    finally { signal.removeEventListener('abort', abort); }
 }
 
 export async function isBackgroundClientToolBridgeAvailable(): Promise<boolean> {
@@ -881,6 +988,7 @@ export async function abortBackgroundAdmission(
  */
 export function subscribeBackgroundJobStream(params: {
     jobId: string;
+    inactivityTimeoutMs?: number;
     offset?: number;
     attempt?: number;
     onStatus: (status: BackgroundJobStatus) => void;
@@ -907,15 +1015,39 @@ export function subscribeBackgroundJobStream(params: {
     const url = `/api/jobs/${params.jobId}/stream${suffix}`;
 
     const es = new EventSource(url);
-    let receivedTerminal = false;
+    let closed = false;
+    let watchdog: ReturnType<typeof setTimeout>;
+    function close() {
+        if (closed) return;
+        closed = true;
+        clearTimeout(watchdog);
+        es.removeEventListener('heartbeat', resetWatchdog);
+        es.close();
+    }
+    function fail(error: Error) {
+        if (closed) return;
+        close();
+        params.onError?.(error);
+    }
+    function resetWatchdog() {
+        if (closed) return;
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => fail(new Error('Background SSE connection stalled')),
+            params.inactivityTimeoutMs ?? 45_000);
+    }
+    es.addEventListener('heartbeat', resetWatchdog);
+    resetWatchdog();
     let lastTools: BackgroundJobStatus['tool_calls'];
     let lastWorkflow: BackgroundJobStatus['workflow_state'];
     let lastAttempt: number | undefined;
 
     es.onmessage = (event) => {
+        if (closed) return;
+        resetWatchdog();
         try {
             const parsed = JSON.parse(event.data) as BackgroundJobStreamEvent;
-            const raw = parsed.status as BackgroundJobStatus & { tool_calls?: BackgroundJobStatus['tool_calls'] | null; workflow_state?: BackgroundJobStatus['workflow_state'] | null };
+            const raw = parsed.status as undefined | BackgroundJobStatus & { tool_calls?: BackgroundJobStatus['tool_calls'] | null; workflow_state?: BackgroundJobStatus['workflow_state'] | null };
+            if (!raw || !isJobStatus(raw.status)) throw new Error('Malformed SSE job status');
             const compact = parsed.stateDeltas === 1 && parsed.event === 'delta' && raw.attempt === lastAttempt && !raw.content_reset;
             const toolCalls = compact && !('tool_calls' in raw) ? lastTools : raw.tool_calls ?? undefined;
             const workflowState = compact && !('workflow_state' in raw) ? lastWorkflow : raw.workflow_state ?? undefined;
@@ -923,31 +1055,13 @@ export function subscribeBackgroundJobStream(params: {
             lastTools = toolCalls;
             lastWorkflow = workflowState;
             lastAttempt = status.attempt;
-            if (status.status !== 'streaming') {
-                receivedTerminal = true;
-                es.close();
-            }
+            if (status.status !== 'streaming') close();
             params.onStatus(status);
         } catch (err) {
-            if (params.onError) {
-                params.onError(
-                    err instanceof Error ? err : new Error('Invalid SSE payload')
-                );
-            }
+            fail(err instanceof Error ? err : new Error('Invalid SSE payload'));
         }
     };
 
-    es.onerror = () => {
-        if (!receivedTerminal && params.onError) {
-            params.onError(new Error('Background SSE connection failed'));
-        }
-    };
-
-    return () => {
-        try {
-            es.close();
-        } catch {
-            /* intentionally empty */
-        }
-    };
+    es.onerror = () => fail(new Error('Background SSE connection failed'));
+    return close;
 }

@@ -7,20 +7,19 @@ import { registerMessageAction } from '~/composables/chat/useMessageActions';
 import { isMobile } from '~/state/global';
 import type { markdownToTipTapDoc } from '~/utils/chat/markdownToTipTapDoc';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { documentNodeText } from '~/utils/documents/document-content';
 import type { JSONContent } from '@tiptap/core';
 
 const MAX_TITLE_CHARS = 80;
 
 /** First heading, else first prose paragraph, as a one-line title. */
 function titleFromDoc(doc: JSONContent): string {
-    const textOf = (node: JSONContent): string =>
-        node.text ?? (node.content ?? []).map(textOf).join('');
     const isProse = (text: string) => text.trim() && !/^\$\$[\s\S]*\$\$$/.test(text.trim());
     const blocks = doc.content ?? [];
     const source =
-        blocks.find((block) => block.type === 'heading' && textOf(block).trim()) ??
-        blocks.find((block) => block.type === 'paragraph' && isProse(textOf(block)));
-    const line = source ? textOf(source).replace(/\s+/g, ' ').trim() : '';
+        blocks.find((block) => block.type === 'heading' && documentNodeText(block).trim()) ??
+        blocks.find((block) => block.type === 'paragraph' && isProse(documentNodeText(block)));
+    const line = source ? documentNodeText(source).replace(/\s+/g, ' ').trim() : '';
     if (!line) return 'Untitled';
     return line.length > MAX_TITLE_CHARS
         ? `${line.slice(0, MAX_TITLE_CHARS - 1)}…`

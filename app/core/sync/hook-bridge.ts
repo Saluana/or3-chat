@@ -11,16 +11,16 @@
  */
 import { type Transaction } from 'dexie';
 import { generateHLC, getDeviceId, hlcToOrderKey } from './hlc';
-import { LOCAL_ONLY_KV_NAMES } from '~~/shared/sync/local-only-kv';
+import { isLocalOnlyKvChange, LOCAL_ONLY_KV_NAMES } from '~~/shared/sync/local-only-kv';
 import type { PendingOp, ChangeStamp, Tombstone } from '~~/shared/sync/types';
 import { logicalStoreName, type Or3DB } from '~/db/client';
 import { useHooks } from '~/core/hooks/useHooks';
-import { nowSec } from '~/db/util';
+import { nextClock, nowSec } from '~/db/util';
 import { sanitizePayloadForSync, SyncPayloadTooLargeError } from '~~/shared/sync/sanitize';
 import { getPkField } from '~~/shared/sync/table-metadata';
 import { markRecentOpId } from './recent-op-cache';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
-import { compareSyncRevision } from '~~/shared/sync/revision';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 
 /** Tables that should be captured for sync */
 export const SYNCED_TABLES = [
@@ -91,10 +91,11 @@ function deepClone<T>(obj: T): T {
  */
 function setNestedValue(obj: unknown, path: string, value: unknown): void {
     const parts = path.split('.');
+    if (parts.some(part => part === '__proto__' || part === 'constructor' || part === 'prototype')) return;
     let current = obj as Record<string, unknown>;
     for (let i = 0; i < parts.length - 1; i++) {
         const key = parts[i]!;
-        if (current[key] === undefined || typeof current[key] !== 'object') {
+        if (current[key] == null || typeof current[key] !== 'object') {
             current[key] = {};
         }
         current = current[key] as Record<string, unknown>;
@@ -133,7 +134,6 @@ export class HookBridge {
     private deviceId: string;
     private syncTransactionTokens = new WeakSet<object>();
     private captureEnabled = true;
-    private coalesceUnsent = false;
     private hooksInstalled = false;
     private hookUnsubscribers: Array<() => void> = [];
 
@@ -143,10 +143,14 @@ export class HookBridge {
     }
 
     /**
-     * Start capturing writes to synced tables
+     * Start capturing writes to synced tables. Free Local still passes a legacy
+     * coalescing hint. Protected stores retain every revision before binding.
+     * Only the outbox coalesces after checking account and history ownership.
      */
-    start(options: { coalesceUnsent?: boolean } = {}): void {
-        this.coalesceUnsent = options.coalesceUnsent ?? false;
+    belongsTo(db: Or3DB) { return this.db === db; }
+
+    start(_options: { coalesceUnsent?: boolean } = {}): void {
+        (this.db as Partial<Or3DB>).markCaptureInstalled?.();
         if (this.hooksInstalled) {
             this.captureEnabled = true;
             return;
@@ -200,13 +204,7 @@ export class HookBridge {
                 const safeModifications = toRecord(modifications);
                 const modificationEntries = Object.entries(safeModifications);
                 for (const [key, value] of modificationEntries) {
-                    if (key.includes('.')) {
-                        // Handle dot-notation key like 'data.content'
-                        setNestedValue(merged, key, value);
-                    } else {
-                        // Simple top-level key
-                        (merged as Record<string, unknown>)[key] = value;
-                    }
+                    setNestedValue(merged, key, value);
                 }
 
                 const isSoftDelete =
@@ -343,14 +341,7 @@ export class HookBridge {
         }
 
         // Filter out blocked KV keys (large caches, secrets, device-local data)
-        if (tableName === 'kv') {
-            const kvName = (safePayload.name as string | undefined) ?? pk.replace('kv:', '');
-
-            // Allow plugins to extend the blocklist (untyped hook, use raw engine)
-            if (getLocalOnlyKvNames().has(kvName)) {
-                return; // Skip this key, don't capture for sync
-            }
-        }
+        if (tableName === 'kv' && isLocalOnlyKvChange(tableName, pk, safePayload, getLocalOnlyKvNames())) return;
 
         // Skip messages that are still streaming (pending: true)
         // This avoids race conditions and reduces bandwidth - only sync finalized messages
@@ -385,7 +376,7 @@ export class HookBridge {
             hlc,
             // Soft-delete helpers already increment the materialized row clock.
             // A physical delete has no new row revision, so advance it here.
-            clock: operation === 'delete' && !softDelete ? baseClock + 1 : baseClock,
+            clock: operation === 'delete' && !softDelete ? nextClock(baseClock) : baseClock,
         };
 
         // Persist the same tuple that is queued in the outbox. Creating hooks
@@ -428,8 +419,13 @@ export class HookBridge {
             payloadError = error;
         }
 
-
+        // Offline workspace edits retain their local owner even when the
+        // network session is unavailable. Never borrow another workspace's ID.
+        const session = getLocalWorkspaceSession();
+        const sameWorkspace = !session?.workspace || this.db.name === `or3-db-${session.workspace.id}`;
+        const accountId = session?.authenticated && sameWorkspace ? session.user?.id : undefined;
         const pendingOp: PendingOp = {
+            ...(accountId ? { accountId } : {}),
             id: createRuntimeUuid(),
             tableName,
             operation,
@@ -477,16 +473,7 @@ export class HookBridge {
 
         if (hasPendingOps) {
             const request = transaction.table('pending_ops').add(pendingOp);
-            void Promise.resolve(request).then(async () => {
-                if (this.db.syncHistoryAtOpen !== undefined || !this.coalesceUnsent || pendingOp.status !== 'pending') return;
-                const table = transaction.table<PendingOp, string>('pending_ops');
-                // Never replace an operation already attempted/claimed by another tab.
-                // Its id must remain available for the server's idempotent replay.
-                const unsent = await table.where('[tableName+pk]').equals([tableName, pk])
-                    .filter(op => op.status === 'pending' && op.attempts === 0 && !op.claimId).toArray();
-                const winner = unsent.reduce((a, b) => compareSyncRevision(a.stamp, b.stamp) >= 0 ? a : b, pendingOp);
-                await table.bulkDelete(unsent.filter(op => op.id !== winner.id).map(op => op.id));
-            }).catch((error: unknown) => {
+            void Promise.resolve(request).catch((error: unknown) => {
                 console.error('[HookBridge] Atomic outbox write failed; aborting transaction', error);
                 transaction.abort();
             });
@@ -577,6 +564,7 @@ const hookBridgeInstances = new Map<string, HookBridge>();
  * - Singleton is held in module state; use cleanup/reset in tests and HMR
  */
 export function getHookBridge(db: Or3DB): HookBridge {
+    if (db.isRetired) throw new DOMException('Workspace connection retired', 'AbortError');
     const key = db.name;
     const existing = hookBridgeInstances.get(key);
     if (existing) return existing;
@@ -602,8 +590,9 @@ export function _resetHookBridge(): void {
  * Purpose:
  * Stop and remove the HookBridge instance for a specific DB name.
  */
-export function cleanupHookBridge(dbName: string): void {
+export function cleanupHookBridge(dbName: string, expected?: Or3DB): void {
     const bridge = hookBridgeInstances.get(dbName);
+    if (bridge && expected && !bridge.belongsTo(expected)) return;
     if (bridge) {
         bridge.stop();
     }

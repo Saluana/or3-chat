@@ -1,7 +1,7 @@
 import type { H3Event } from 'h3';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ConnectorAccess } from '../access';
-import { approveActions, checkConnectorJob, createService, listConnectors, readCloudConnectorOffers, renameService, savePastedKey, setActionPermission, setChatGrants, useService, verifyCloudConnectorTools } from '../service';
+import { approveActions, checkConnectorJob, createService, disconnectMember, listConnectors, readCloudConnectorOffers, renameService, savePastedKey, setActionPermission, setChatGrants, useService, verifyCloudConnectorTools } from '../service';
 import { cloudConnectorDefinition, connectorApprovalSchema, connectorJobResultSchema, connectorPermission } from '~~/shared/chat/cloud-connectors';
 import { connectorFetch } from '../destination';
 import type { SecretMeta } from '../../secrets/registry';
@@ -319,4 +319,55 @@ it('tracks an approved async write once, with one read-only check across concurr
         await setChatGrants(event, owner, 'thread', [{ id, grant: row!.grant!, enabled: false }], signal);
         await expect(observe()).rejects.toMatchObject({ statusCode: 403 });
     } finally { later.mockRestore(); }
+});
+
+it('runs an approved widget read using the Dashboard vault and rejects revoked or changed grants', async () => {
+    const { id } = await createService(event, owner, original);
+    await savePastedKey(event, owner, id, oldKey, signal);
+    await useService(event, owner, id, signal);
+    const [before] = await list();
+    await approveActions(event, owner, id, before!.revision, ['search_notes']);
+    const [row] = await list();
+    const action = row!.actions[0]!;
+    const connector = { id, tool: action.name, args: {}, bindings: [{ path: 'title' }] };
+    const invocation = { threadId: '', grant: row!.grant!, revision: row!.revision, toolName: action.toolName, args: connector.args };
+    const fallback = vi.mocked(connectorFetch).getMockImplementation()!;
+    let calls = 0;
+    let leak = false;
+    vi.mocked(connectorFetch).mockImplementation(async (url, init = {}, opts) => {
+        if (typeof init.body === 'string') {
+            const rpc = JSON.parse(init.body);
+            if (rpc.method === 'tools/call') {
+                calls++;
+                expect(new Headers(init.headers).get('authorization')).toBe('Bearer ' + oldKey);
+                if (leak) {
+                    const escaped = Array.from(oldKey, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+                    return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { content: [
+                        { type: 'text', text: '{"title":"' + escaped + '"}' },
+                    ] } });
+                }
+                return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { structuredContent: {
+                    title: 'My note', private: 'extra',
+                } } });
+            }
+        }
+        return fallback(url, init, opts);
+    });
+    await expect(useService(event, owner, id, signal, invocation)).rejects.toThrow();
+    const response = await useService(event, owner, id, signal, invocation, connector);
+    expect(JSON.parse(response.result!)).toEqual({ ':title': ['My note'] });
+    expect(calls).toBe(1);
+    leak = true;
+    await expect(useService(event, owner, id, signal, invocation, connector)).rejects.toThrow();
+    expect(calls).toBe(2);
+    await expect(useService(event, owner, id, signal, { ...invocation, grant: crypto.randomUUID() }, connector)).rejects.toThrow();
+    await setActionPermission(event, owner, id, row!.revision, action.name, 'ask');
+    const [changed] = await list();
+    await expect(useService(event, owner, id, signal, invocation, connector)).rejects.toThrow();
+    await expect(useService(event, owner, id, signal, { ...invocation, revision: changed!.revision }, connector)).rejects.toThrow();
+    await setActionPermission(event, owner, id, changed!.revision, action.name, 'auto');
+    const [reconnected] = await list();
+    await disconnectMember(event, owner, id);
+    await expect(useService(event, owner, id, signal, { ...invocation, revision: reconnected!.revision }, connector)).rejects.toThrow();
+    expect(calls).toBe(2);
 });

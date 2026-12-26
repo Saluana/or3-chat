@@ -1,5 +1,6 @@
 import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
-import { LIBRARY_PAGE_ID } from '~/composables/sidebar/useRailLayout';
+import { usePaneApps } from '~/composables/core/usePaneApps';
+import { LIBRARY_PAGE_ID, LIBRARY_PANE_ID } from '~/composables/sidebar/useRailLayout';
 
 /** Installed plugins live in this sidebar page until the user pins them to the rail. */
 export default defineNuxtPlugin(() => {
@@ -12,5 +13,9 @@ export default defineNuxtPlugin(() => {
         component: () => import('~/components/sidebar/SidebarPluginLibrary.vue'),
         usesDefaultHeader: false,
     });
-    if (import.meta.hot) import.meta.hot.dispose(dispose);
+    const pane = usePaneApps().registerPaneApp({
+        id: LIBRARY_PANE_ID, label: 'Plugins', icon: 'i-lucide-box',
+        component: () => import('~/components/plugins/PluginLibraryPane.vue'),
+    });
+    if (import.meta.hot) import.meta.hot.dispose(() => { dispose(); pane.dispose(); });
 });

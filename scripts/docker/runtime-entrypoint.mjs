@@ -117,6 +117,18 @@ setDefault('NUXT_ADMIN_AUTH_PASSWORD', adminPassword);
 setDefault('NUXT_ADMIN_AUTH_JWT_SECRET', adminJwtSecret);
 setDefault('NUXT_ADMIN_AUTH_JWT_EXPIRY', adminJwtExpiry);
 setDefault('NUXT_ADMIN_ALLOW_RESTART', firstDefined(env.OR3_ADMIN_ALLOW_RESTART, 'false'));
+if (env.OR3_SHOP_ENABLED !== undefined) {
+    setDefault('NUXT_PUBLIC_FEATURES_SHOP_ENABLED', String(env.OR3_SHOP_ENABLED === 'true'));
+}
+for (const [setting, runtimeKey] of [
+    ['OR3_PLUGIN_MODULE_LOADER_V2_ENABLED', 'NUXT_ADMIN_PLUGIN_MODULE_LOADER_V2_ENABLED'],
+    ['OR3_PLUGIN_RUNTIME_V2_ENABLED', 'NUXT_ADMIN_PLUGIN_RUNTIME_V2_ENABLED'],
+    ['OR3_PLUGIN_ISOLATION_ENABLED', 'NUXT_ADMIN_PLUGIN_ISOLATION_ENABLED'],
+]) {
+    const value = env[setting]?.trim().toLowerCase();
+    if (['true', '1', 'yes', 'on'].includes(value)) setDefault(runtimeKey, 'true');
+    if (['false', '0', 'no', 'off'].includes(value)) setDefault(runtimeKey, 'false');
+}
 setDefault('NITRO_SHUTDOWN_TIMEOUT', '20000');
 setDefault(
     'NUXT_BACKGROUND_JOBS_ENCRYPTION_KEY',

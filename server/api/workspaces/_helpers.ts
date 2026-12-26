@@ -5,7 +5,7 @@
  * Shared helpers for workspace SSR endpoints.
  */
 import type { H3Event } from 'h3';
-import { createError } from 'h3';
+import { createError, getHeader } from 'h3';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import { resolveSessionContext } from '../../auth/session';
 import { requireCan } from '../../auth/can';
@@ -22,6 +22,10 @@ export async function requireWorkspaceSession(
     }
 
     const session = await resolveSessionContext(event);
+    const owner = getHeader(event, 'x-or3-account-id');
+    if (owner !== undefined && owner !== session.user?.id) {
+        throw createError({ statusCode: 401, statusMessage: 'Workspace session changed' });
+    }
     requireCan(session, 'workspace.read', {
         kind: 'workspace',
         id: session.workspace?.id,

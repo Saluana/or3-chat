@@ -47,6 +47,8 @@ export interface PresignUploadRequest {
     expiresInMs?: number;
     /** Optional disposition hint (e.g. inline/attachment). Provider may honor. */
     disposition?: string;
+    /** A restore must reuse this exact verified generation, never allocate a successor. */
+    expectedStorageId?: string;
     /** Optional hard workspace quota. Providers with reservation support enforce this atomically. */
     workspaceQuotaBytes?: number;
 }
@@ -63,6 +65,8 @@ export interface PresignUploadRequest {
  * - `storageId`: Optional backend-specific storage identifier
  */
 export interface PresignUploadResponse {
+    /** A verified reuse has no upload credentials. Skip both PUT and commit. */
+    reused?: true;
     url: string;
     expiresAt?: number;
     headers?: Record<string, string>;
@@ -139,7 +143,7 @@ export interface DeleteObjectRequest {
  * - Should use short-lived presigned URLs (< 1 hour)
  * - Must ensure uploaded files are not publicly accessible
  */
-/** Private objects exclusively created for published template media. IDs never come from a visitor. */
+/** Private objects for host-managed media. Read and removal IDs come from trusted server records. */
 export interface TemplateMediaStorage {
     put(bytes: Uint8Array, mimeType: string): Promise<string>;
     read(id: string): Promise<Uint8Array>;
@@ -153,9 +157,11 @@ export interface StorageGatewayAdapter {
      * any upload authority. Logical deletion/receipt expiry cannot release bytes.
      */
     atomicUploadQuota?: 'retained-v1';
-    /** Dormant external immutable-generation pairing. Never set solely because
+    /** Opt-in external immutable-generation pairing. Never set solely because
      * canonical queries or native-provider deletion coordination are present. */
     externalStorageGenerations?: { version: 1; syncProviderId: string;
+        /** Separate cursor for interrupted uploads. A cleanup selection never implicitly widens its scope. */
+        recoverUploads?: (input: { workspaceId: string; retentionSeconds: number; limit: number; cursor?: string }, coordinator: ExternalStorageGenerationCoordinatorV1) => Promise<StorageReclamationProgress>;
         /** Only a qualified pair may expose this destructive operation. It must
          * recheck canonical eligibility and remove only the specified IDs. */
         reclaimBatch?: (input: { workspaceId: string; retentionSeconds: number; limit: number; cursor?: string; generationIds: string[] }, coordinator: ExternalStorageGenerationCoordinatorV1) => Promise<StorageReclamationProgress>;
@@ -204,11 +210,12 @@ export interface StorageGatewayAdapter {
      * including retained Trash. Recheck current membership and object identity
      * before returning bytes. Never publish native URLs or modify/delete data.
      * Providers whose ordinary downloads already include retained originals
-     * can continue using presignDownload for backups.
+     * can continue using presignDownload for backups. Forward the host signal
+     * to the upstream fetch. It covers connection, read stalls and disconnects.
      */
     readBackupFile?(
         event: H3Event,
-        input: { workspaceId: string; hash: string; storageId: string }
+        input: { workspaceId: string; hash: string; storageId: string; signal?: AbortSignal }
     ): Promise<Response>;
 
     /** Server-only read of one live, committed original for chat. The provider

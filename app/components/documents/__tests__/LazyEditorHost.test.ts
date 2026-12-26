@@ -42,7 +42,7 @@ describe('LazyEditorHost', () => {
         wrapper.unmount();
     });
 
-    it('hides the old document while switching in place', async () => {
+    it('keeps the mounted editor visible without flashing a skeleton on warm switches', async () => {
         const wrapper = mount(LazyEditorHost, {
             props: { documentId: 'doc1', paneId: 'pane-a', tabId: 'tab-a' },
         });
@@ -59,15 +59,19 @@ describe('LazyEditorHost', () => {
             'data-pane-id': 'pane-a',
             'data-tab-id': 'tab-b',
         });
-        expect(wrapper.find('.document-editor-skeleton').exists()).toBe(true);
+        expect(wrapper.find('.document-editor-skeleton').exists()).toBe(false);
+        expect(wrapper.get('.mock-editor').classes()).not.toContain('invisible');
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
 
         editor.vm.$emit('ready', 'doc1');
         await wrapper.vm.$nextTick();
-        expect(wrapper.find('.document-editor-skeleton').exists()).toBe(true);
+        expect(wrapper.find('.document-editor-skeleton').exists()).toBe(false);
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
 
         editor.vm.$emit('ready', 'doc2');
         await wrapper.vm.$nextTick();
         expect(wrapper.find('.document-editor-skeleton').exists()).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
 
         wrapper.unmount();
     });

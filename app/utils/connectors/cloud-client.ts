@@ -2,6 +2,8 @@ import { tryGetHooks } from '~/core/hooks/useHooks';
 import { abortableDelay } from '~~/shared/openrouter/deadlines';
 import type { ToolExecutionContext } from '~/utils/chat/types';
 import { liveQuery } from 'dexie';
+import { cloudMode } from './cloud-mode';
+export { cloudMode };
 import { computed, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useToolRegistry, type RegisteredTool } from '~/utils/chat/tool-registry';
@@ -17,7 +19,7 @@ import { CONNECTOR_APPROVAL_WAIT_MS, cloudConnectorChangedText, connectorApprova
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { claimInterruptedConnectorRead, interruptedConnectorReads, interruptedReadKey, onConnectorReadInterrupted,
     resumeConnectorReadBinding, saveConnectorReadSignIn, type ConnectorReadContext, type PendingConnectorRead } from './read-recovery';
-import { onConnectorWriteDispatched, showConnectorApproval, withConnectorReview, type ConnectorReviewContext } from './action-review';
+import { afterConnectorExecution, onConnectorWriteDispatched, showConnectorApproval, withConnectorReview, type ConnectorReviewContext } from './action-review';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { readChatFile, saveConnectorImages } from './chat-files';
 import type { ConnectorImage } from './connector-result';
@@ -36,7 +38,6 @@ const supported = ref(false);
 const error = ref('');
 const cloudPlanRequired = ref(false);
 const canManage = ref(false);
-export const cloudMode = ref(false);
 export const cloudCalendarOwner = shallowRef<string>();
 
 export class CloudConnectorError extends Error {
@@ -58,7 +59,7 @@ class UnconfirmedCloudWrite extends Error {}
 type CloudConnectorReply = { result: string; lastUsedAt?: number; images?: (ConnectorImage & { data: string })[]; catalogChanged?: true };
 
 async function request<T>(body: object, options: { oauth?: boolean; signal?: AbortSignal;
-    approval?: 'calendar' | 'action'; write?: boolean; confirm?: (value: unknown) => boolean;
+    approval?: 'calendar' | 'action' | 'widget'; write?: boolean; confirm?: (value: unknown) => boolean;
     onDispatch?: () => void; upload?: boolean } = {}): Promise<T> {
     const current = owner;
     if (!current) throw new CloudConnectorError('Sign in to use connectors.');
@@ -71,7 +72,7 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
         throw error;
     };
     options.onDispatch?.();
-    const response = await fetch(options.oauth ? '/api/connectors/oauth' : '/api/connectors', {
+    const response = await fetch(options.approval === 'widget' ? '/api/workspaces/home-connector' : options.oauth ? '/api/connectors/oauth' : '/api/connectors', {
         method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
             ...(options.approval ? { 'x-or3-connector-approval': options.approval } : {}),
@@ -182,6 +183,14 @@ function synchronizeTools() {
             const resumeRead = readContext[resumeConnectorReadBinding];
             try {
                 const foreground = context as ConnectorReviewContext;
+                const refreshCatalog = () => {
+                    const refresh = async () => {
+                        if (owner === current) await reload();
+                    };
+                    const defer = foreground[afterConnectorExecution];
+                    if (defer) defer(refresh);
+                    else void refresh();
+                };
                 const write = action.calendar !== 'calendar-invitation' && !isConnectorRead(action);
                 const onDispatch = write ? foreground[onConnectorWriteDispatched] : undefined;
                 assertCurrent();
@@ -210,7 +219,7 @@ function synchronizeTools() {
                         updateLastUse(row.id, reply.lastUsedAt);
                         void observeAcceptedJob(reply.result, current, context, name).catch(() => {});
                         await saveConnectorImages(reply.images, assertCurrent);
-                        if (decision === 'always' || reply.catalogChanged) await reload();
+                        if (decision === 'always' || reply.catalogChanged) refreshCatalog();
                         return reply.result;
                     }, async () => {
                         // Stop aborts the tool's signal. Use the originating account's signal for cleanup.
@@ -222,7 +231,7 @@ function synchronizeTools() {
                 if (owner === current) updateLastUse(row.id, lastUsedAt);
                 await saveConnectorImages(images, assertCurrent);
                 // The service changed its tools and the server saved the new list. Pick it up for the next request.
-                if (catalogChanged && owner === current) void reload();
+                if (catalogChanged) refreshCatalog();
                 if (lastCloudConnectorFailure.value?.connectorId === row.id) lastCloudConnectorFailure.value = null;
                 return result;
             } catch (failure) {
@@ -263,6 +272,18 @@ function setStatus(id: string, status: CloudConnectorFailure) {
     if (current) rows.set(id, { ...current, status });
 }
 
+let initialList: Promise<void> | undefined;
+
+export function ensureCloudConnectorsLoaded() {
+    if (!owner || (ready.value && !error.value)) return Promise.resolve();
+    if (initialList) return initialList;
+    const current = owner;
+    initialList = reload().finally(() => {
+        if (owner === current) initialList = undefined;
+    });
+    return initialList;
+}
+
 async function reload() {
     if (!owner) return;
     const current = owner;
@@ -301,6 +322,7 @@ export function startCloudConnectors(session: Readonly<Ref<SessionContext | null
     const unsubscribe = subscribeActiveWorkspaceDb(() => { activeWorkspace.value = getActiveWorkspaceId(); });
     const clear = () => {
         owner = undefined;
+        initialList = undefined;
         cloudCalendarOwner.value = undefined;
         controller?.abort();
         rows.clear();
@@ -322,7 +344,7 @@ export function startCloudConnectors(session: Readonly<Ref<SessionContext | null
             controller = new AbortController();
             owner = { userId, provider, workspaceId, signal: controller.signal };
             cloudCalendarOwner.value = ownerKey(owner);
-            void reload();
+            void ensureCloudConnectorsLoaded();
         } else ready.value = true;
     }, { immediate: true, flush: 'sync' });
     return () => {
@@ -502,6 +524,13 @@ export function finishPendingConnectorSignIn(complete: string, signal: AbortSign
 }
 
 export const cloudConnectors = {
+    widgetRows: computed(() => [...rows.values()]),
+    async readWidget(body: object, userId: string, workspaceId: string, signal: AbortSignal) {
+        if (!owner || owner.userId !== userId || owner.workspaceId !== workspaceId) throw new Error('Session changed');
+        const result = await request<{ values: import('~~/shared/workspace-chat-home/source').BindingValues }>(
+            body, { signal, approval: 'widget' });
+        return result.values;
+    },
     ready, supported, error, cloudPlanRequired, canManage, list, reload, test,
     selected(id: string, preferences: ChatToolPreferences) {
         const grant = rows.get(id)?.grant;

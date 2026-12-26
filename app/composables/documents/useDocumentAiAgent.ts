@@ -132,24 +132,12 @@ export function resolveDocumentAiCursorBlockIndex(
     editor: Editor,
     snapshot: DocumentAiFrozenSnapshot,
 ): number {
-    if (!snapshot.blocks.length) return -1;
-    const cursor = editor.state.selection.head;
-    let selectedIndex = 0;
-    editor.state.doc.forEach((node, position, index) => {
-        const end = position + node.nodeSize;
-        if (cursor >= position && cursor <= end) selectedIndex = index;
-    });
-    return Math.min(selectedIndex, snapshot.blocks.length - 1);
+    // index(0) is one past the last block when the cursor sits at the document end.
+    return Math.min(editor.state.selection.$head.index(0), snapshot.blocks.length - 1);
 }
 
 function currentSectionBlocks(editor: Editor, snapshot: DocumentAiFrozenSnapshot) {
-    let selectedIndex = 0;
-    const selection = editor.state.selection.from;
-    editor.state.doc.forEach((node, position, index) => {
-        const end = position + node.nodeSize;
-        if (selection >= position && selection <= end) selectedIndex = index;
-    });
-    let start = selectedIndex;
+    let start = Math.max(0, Math.min(editor.state.selection.$from.index(0), snapshot.blocks.length - 1));
     while (start > 0 && snapshot.blocks[start]?.node.type !== 'heading') start -= 1;
     const startLevel = snapshot.blocks[start]?.node.type === 'heading'
         ? Number(snapshot.blocks[start]?.node.attrs?.level ?? 1)
@@ -317,6 +305,13 @@ export function useDocumentAiAgent(options: {
     const error = ref('');
     const tokenEstimate = ref(0);
     const proposal = ref<DocumentAiProposal | null>(null);
+    // Only a completed review resolves the composer instruction. Navigation
+    // also drops the live proposal, but its editor snapshot cannot be replayed.
+    const resolvedReview = ref(0);
+    function finishReview() {
+        if (proposal.value && !chatPreviewRequestId) resolvedReview.value++;
+        proposal.value = null;
+    }
     function ownsProposal(documentId: string): boolean { return proposal.value?.documentId === documentId; }
     const chatToolRuns = new Map<string, {
         snapshotId: string;
@@ -1086,7 +1081,7 @@ export function useDocumentAiAgent(options: {
             if (!proposalStillOwned(applied)) return;
             savedReview = { snapshot: current.snapshot, count: operations.length };
             reportReview(current, operations.length);
-            proposal.value = null;
+            finishReview();
             retireChatRuns();
             chatPreviewRequestId = null;
             focusedHunkId.value = null;
@@ -1145,7 +1140,7 @@ export function useDocumentAiAgent(options: {
 
             if (!pending.length) {
                 reportReview(current, accepted.length);
-                proposal.value = null;
+                finishReview();
                 retireChatRuns();
                 chatPreviewRequestId = null;
                 focusedHunkId.value = null;
@@ -1196,7 +1191,7 @@ export function useDocumentAiAgent(options: {
         if (!pendingOps.length) {
             reportReview(next, acceptedOps.length);
             // All remaining were discarded; live doc already reflects accepted hunks.
-            proposal.value = null;
+            finishReview();
             retireChatRuns();
             chatPreviewRequestId = null;
             focusedHunkId.value = null;
@@ -1219,9 +1214,10 @@ export function useDocumentAiAgent(options: {
         if (nextActiveId) focusHunk(nextActiveId);
     }
 
-    function reject() {
+    function reject(resolved = true) {
         const editor = options.editor.value;
-        proposal.value = null;
+        if (resolved) finishReview();
+        else proposal.value = null;
         retireChatRuns();
         chatPreviewRequestId = null;
         focusedHunkId.value = null;
@@ -1252,7 +1248,7 @@ export function useDocumentAiAgent(options: {
     /** Abort in-flight work and clear any preview when switching documents. */
     function reset() {
         abort();
-        reject();
+        reject(false);
         invalidateEstimateCache();
         lastScope.value = 'section';
         clearScopeHighlight();
@@ -1295,6 +1291,7 @@ export function useDocumentAiAgent(options: {
         error: readonly(error),
         tokenEstimate: readonly(tokenEstimate),
         proposal: readonly(proposal),
+        resolvedReview: readonly(resolvedReview),
         agentStatus: readonly(agentStatus),
         pendingHunkCount,
         focusedHunkId: readonly(focusedHunkId),

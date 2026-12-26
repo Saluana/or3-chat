@@ -10,7 +10,6 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "baseUrl": ".",
     "paths": {
       "~/*": ["./app/*"],
       "@/*": ["./app/*"],
@@ -34,8 +33,12 @@
   "exclude": [
     ".nuxt/**",
     ".output/**",
-    "node_modules/**",
-    "dist/**",
+    "**/node_modules/**",
+    "**/dist/**",
+    ".claude/**",
+    "test-results/**",
+    "playwright-report/**",
+    "coverage/**",
     "public/**",
     "tests/**",
     "types/**",

@@ -31,6 +31,7 @@ type CanaryApi = {
         tailRevision: number;
         retainedArray: boolean;
     };
+    setBottomPadding(pixels: number): Promise<void>;
     setOverscan(render: number, prefetch: number): Promise<void>;
     setMutationMode(mode: 'append-prepend' | 'arbitrary'): void;
     scrollToIndex(index: number): Promise<{ hasApi: boolean; scrollTop: number }>;
@@ -608,6 +609,40 @@ test('preserves the visible keyed anchor through a middle mutation', async ({
     expect(after.visibleAnchor).toBe(before.visibleAnchor);
     expect(after.anchorOffset).toBeCloseTo(before.anchorOffset ?? 0, 0);
     expect(after.hasVisibleRows).toBe(true);
+});
+
+test('keeps composer clearance reachable while a reply grows during a touch scroll', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const padding = 280;
+    await page.evaluate(async pixels => {
+        const api = (window as typeof window & { __or3ScrollCanary: CanaryApi }).__or3ScrollCanary;
+        await api.setBottomPadding(pixels);
+        await api.appendStreamingTail();
+        await api.updateTailText('Streaming reply');
+        await api.scrollToBottom();
+    }, padding);
+    await settledBrowsingPosition(page);
+    const result = await page.evaluate(async () => {
+        const root = document.querySelector<HTMLElement>('.canary-scroll')!;
+        const last = root.querySelectorAll<HTMLElement>('.or3-scroll-item');
+        const tail = last[last.length - 1]!;
+        const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        root.dispatchEvent(new Event('touchstart', { bubbles: true }));
+        root.scrollTop -= 350;
+        await frame();
+        const before = root.scrollTop;
+        // One large layout change, such as an image loading in the reply.
+        tail.style.height = `${tail.getBoundingClientRect().height + 410}px`;
+        await frame();
+        const after = root.scrollTop;
+        root.scrollTop = root.scrollHeight;
+        await frame();
+        const clearance = root.getBoundingClientRect().bottom - tail.getBoundingClientRect().bottom;
+        root.dispatchEvent(new Event('touchend', { bubbles: true }));
+        return { before, after, clearance };
+    });
+    expect(result.after).toBe(result.before);
+    expect(Math.abs(result.clearance - padding)).toBeLessThanOrEqual(2);
 });
 
 test('holds track height during a browsing gesture and commits without moving the anchor', async ({

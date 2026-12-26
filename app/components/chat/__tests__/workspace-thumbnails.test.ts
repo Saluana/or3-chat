@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
-import { setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
-import { useMessageThumbnails } from '~/composables/chat/useMessageThumbnails';
+import { getActiveWorkspaceId, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
+import { primeSentAttachmentThumbnails, useMessageThumbnails } from '~/composables/chat/useMessageThumbnails';
 import { createMessageMediaPrefetchController } from '~/composables/chat/useMessageMediaPrefetch';
 import MessageAttachmentsGallery from '../MessageAttachmentsGallery.vue';
 import { resizePreview } from '~/utils/files/resizePreview';
 import ChatMessage from '../ChatMessage.vue';
 import PaletteImageThumb from '../../search/PaletteImageThumb.vue';
+
+vi.mock('@nuxt/ui/components/Icon.vue', () => ({ default: { template: '<span />' } }));
 
 const files = vi.hoisted(() => ({ meta: vi.fn(), blob: vi.fn() }));
 vi.mock('~/db/files', () => ({ getFileMeta: files.meta, getFileBlob: files.blob }));
@@ -78,6 +80,7 @@ describe('mounted thumbnail workspace consumers', () => {
         wrappers.push(wrapper);
         await vi.waitFor(() => expect(wrapper.get('img[alt^="file-hash:"]').attributes('src')).toBe('blob:original'));
         await vi.waitFor(() => expect(wrapper.get('.message-attachment-image').attributes('src')).toBe('blob:small'));
+        expect(wrapper.get('.message-attachment-image').classes()).toContain('object-contain');
     });
 
     it('hydrates a streaming inline image when its thumbnail becomes ready during a quiet throttle window', async () => {
@@ -102,6 +105,27 @@ describe('mounted thumbnail workspace consumers', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it('holds the saved proportions of an inline image while its bytes load', async () => {
+        files.meta.mockResolvedValue({ ...originMeta, width: 768, height: 1024 });
+        let finish!: (blob: Blob) => void;
+        files.blob.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        const wrapper = mount(ChatMessage, {
+            props: { message: { id: 'sized-image', role: 'assistant',
+                text: `![file-hash:${hash}](data:image/gif;base64,R0lGODlhAQABAAAAACw=)`, file_hashes: [hash] } },
+            global: { stubs: { ThreadChildLinks: true, ProjectMessageContext: true } },
+        });
+        wrappers.push(wrapper);
+        const image = () => wrapper.get('img[alt^="file-hash:"]');
+        await vi.waitFor(() => expect(image().attributes('width')).toBe('768'));
+        expect(image().attributes('data-hydrated')).toBeUndefined();
+        expect(image().attributes('height')).toBe('1024');
+        expect((image().element as HTMLElement).style.aspectRatio).toBe('768 / 1024');
+        expect(image().classes()).not.toContain('h-[120px]');
+        finish(raster());
+        await vi.waitFor(() => expect(image().attributes('data-hydrated')).toBe('true'));
+        expect(image().attributes('width')).toBe('768');
     });
 
     // Streaming replaces the message projection on every text frame. A slow
@@ -196,7 +220,9 @@ describe('mounted thumbnail workspace consumers', () => {
     });
 
     it.each(['palette-first', 'prefetch-first'] as const)('does not release a current palette retention when default prefetch resets (%s)', async order => {
-        vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:prefetch-palette-origin').mockReturnValue('blob:prefetch-palette-target');
+        // Palette thumbnails and inline originals may finish in either order.
+        vi.mocked(URL.createObjectURL).mockImplementation(() => getActiveWorkspaceId() === 'consumer-thumbnails-a'
+            ? 'blob:prefetch-palette-origin' : 'blob:prefetch-palette-target');
         const createPrefetch = () => createMessageMediaPrefetchController({
             loadMeta: async () => originMeta, loadBlob: async () => raster(),
         });
@@ -409,5 +435,19 @@ describe('mounted thumbnail workspace consumers', () => {
         finish(new Blob(['origin synthetic attachment'], { type: 'text/plain' }));
         await flushPromises();
         expect(click).not.toHaveBeenCalled();
+    });
+
+    it('renders primed sent attachment thumbnails synchronously on first render without waiting for IndexedDB', async () => {
+        const blob = raster();
+        primeSentAttachmentThumbnails([{ hash, file: blob, kind: 'image', name: 'sent.png', mime: 'image/png', width: 64, height: 64 }]);
+        const state = mountHook();
+        expect(state.thumbnails[hash]).toEqual({
+            status: 'ready',
+            url: 'blob:consumer-origin',
+            width: 64,
+            height: 64,
+        });
+        await flushPromises();
+        expect(files.blob).not.toHaveBeenCalled();
     });
 });

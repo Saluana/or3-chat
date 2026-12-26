@@ -13,6 +13,10 @@ are often all called "updating":
 source changes, use [Normal update](#normal-update). Everything else in this
 guide is reference material for the uncommon cases.
 
+For the custom, operator-managed or3.chat installation only, follow the
+[hosted UI release runbook](production-ui.md). It uses a separate app image
+override and release lock. Never use that helper on a managed installation.
+
 ## Normal update
 
 The repository has two supported deployment shapes:
@@ -151,6 +155,11 @@ Pushing to `or3-cloud` starts the **Checks** workflow
 ghcr.io/saluana/or3-chat:dev-<first-12-characters-of-the-commit>-<arch>
 ghcr.io/saluana/or3-chat:dev-<arch>   (moving tag advanced only after the smoke passes)
 ```
+
+When a merged pull request was up to date and its tested tree is identical to
+the merge, the push reuses those results: the check jobs pass with their steps
+skipped, and the image still builds. Lockfile changes and any doubt run
+everything.
 
 `<arch>` is `amd64` or `arm64`. The immutable tag and the moving tag are
 architecture-scoped, so an AMD64 build can never be reused or served as ARM64.
@@ -495,6 +504,19 @@ prints a maintenance warning, still exits successfully, and never recreates a
 pending operation or restores old data. Re-run `npx @or3/cloud backup list` to
 inspect what cleanup left behind.
 
+### Disk space and old images
+
+An update is refused before any downtime when the backup filesystem has less
+than 2 GiB free (`backup-filesystem-space-insufficient`), and prints a warning
+below 4 GiB. Free space, then retry. Backups and unused Docker images are the
+usual causes.
+
+After a successful update, the updater removes published OR3 images that no
+container on the host uses. It keeps the new release, the rollback release and
+their operator images, never forces a removal, and never fails the update.
+Restoring an older backup downloads its image again. With
+`OR3_CLOUD_SKIP_PULL=true` every image is kept.
+
 ### Compatibility bridge (managed state schema 1 → 2)
 
 The incarnation candidate **reads** managed `state.json` schemas 1 and 2
@@ -680,7 +702,7 @@ is neither reset nor migrated. Arbitrary incapable `restore` remains refused.
 
 **Publication remains blocked** until exact provider, native-image, browser
 downgrade-fence and re-upgrade qualification pass together. Earlier SQLite
-0.0.30 profiles remain incarnation-unqualified; the pinned published 0.0.31
+0.0.30 profiles remain incarnation-unqualified; the pinned published 0.0.39
 Basic profile advertises testable capabilities for this mandatory workflow. The code
 and a fake-Docker test are not a release receipt. Clerk/S3 is not qualified.
 

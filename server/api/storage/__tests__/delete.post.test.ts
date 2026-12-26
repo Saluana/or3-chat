@@ -2,12 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import { requireCloudMutation } from '../../../utils/security/cloud-mutation';
 
+const admit = vi.fn(() => ({ allowed: true }));
+const recheck = vi.fn();
+vi.mock('../../../utils/headers', () => ({ setNoCacheHeaders: vi.fn() }));
+vi.mock('../../../utils/storage/workspace-access', () => ({ requireStorageWorkspaceAccess: recheck }));
+vi.mock('../../../utils/sync/rate-limiter', () => ({ checkAndRecordSyncRateLimit: admit }));
 const readBodyMock = vi.fn();
 vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
 
 vi.mock('h3', async (original) => ({
     ...await original<typeof import('h3')>(),
     defineEventHandler: (handler: unknown) => handler,
+    setResponseHeader: vi.fn(),
     readBody: readBodyMock,
     createError: (opts: { statusCode: number; statusMessage?: string }) =>
         Object.assign(new Error(opts.statusMessage), { statusCode: opts.statusCode }),
@@ -48,12 +54,38 @@ async function handler() {
 }
 
 describe('POST /api/storage/delete', () => {
+    it('rejects a delete from a previous account before dispatch', async () => {
+        const route = await handler();
+        readBodyMock.mockResolvedValue({ workspace_id: 'ws-1', hash: 'sha256:' + 'a'.repeat(64) });
+        const stale = { context: {}, node: { req: { headers: { 'x-or3-account-id': 'previous-editor' } } } } as unknown as H3Event;
+        await expect(route(stale)).rejects.toMatchObject({ statusCode: 401 });
+        expect(deleteObjectMock).not.toHaveBeenCalled();
+    });
+
+    it('normalizes the canonical digest and rechecks access before dispatch', async () => {
+        readBodyMock.mockResolvedValue({ workspace_id: 'ws-1', hash: 'SHA256:' + 'A'.repeat(64) });
+        const route = await handler();
+        recheck.mockRejectedValueOnce(Object.assign(new Error(), { statusCode: 403 }));
+        await expect(route(event)).rejects.toMatchObject({ statusCode: 403 });
+        expect(queryCanonicalStorageMock.mock.calls[0]?.[1].hash).toBe('sha256:' + 'a'.repeat(64));
+        expect(deleteObjectMock).not.toHaveBeenCalled();
+    });
+
+    it('blocks malformed digests and exhausted delete budgets before queries', async () => {
+        const route = await handler();
+        readBodyMock.mockResolvedValueOnce({ workspace_id: 'ws-1', hash: 'sha256:bad' });
+        await expect(route(event)).rejects.toMatchObject({ statusCode: 400 });
+        admit.mockReturnValueOnce({ allowed: false });
+        await expect(route(event)).rejects.toMatchObject({ statusCode: 429 });
+        expect(queryCanonicalStorageMock).not.toHaveBeenCalled();
+    });
+
     beforeEach(() => {
         vi.mocked(requireCloudMutation).mockReset();
         vi.resetModules();
         readBodyMock.mockReset().mockResolvedValue({
             workspace_id: 'ws-1',
-            hash: 'sha256:abc',
+            hash: 'sha256:' + 'a'.repeat(64),
             storage_id: 'ws-1/sha256:abc',
         });
         resolveSessionContextMock.mockReset().mockResolvedValue({
@@ -137,7 +169,7 @@ describe('POST /api/storage/delete', () => {
         );
         expect(deleteObjectMock).toHaveBeenCalledWith(event, {
             workspaceId: 'ws-1',
-            hash: 'sha256:abc',
+            hash: 'sha256:' + 'a'.repeat(64),
             storageId: 'ws-1/sha256:abc',
         });
         expect(requireCanMock.mock.invocationCallOrder[0]).toBeLessThan(
