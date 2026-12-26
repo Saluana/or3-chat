@@ -45,7 +45,7 @@ Turn on **Also lock reading** for a device to ask for the unlock before any chat
 
 ## Blocked
 
-Five wrong PINs in a row block that device. It says to choose **Allow again** on the computer. Do that in the device list there. The device then chooses a new way to unlock. No chats are deleted.
+Five wrong PINs in a row block that device. On the Mac, open **Your devices** and choose **Allow again** beside the blocked device. The device then chooses a new way to unlock. No chats are deleted.
 
 ## Approvals
 
@@ -76,7 +76,7 @@ OR3 never sends a message twice on its own. If a connection drops while sending,
 
 ## Remove a device
 
-On the Mac, **Your devices** on the agents page lists your devices and when each was last used. Choose one to see what it can do.
+On the Mac, **Your devices** on the agents page lists your devices and when each was last used. Click a device row to change its permissions and choose which agents to share.
 
 - **Remove**, under the device, ends its access right away. What it already saw can't be taken back.
 - **Stop all access** ends every device at once. It works even when the OR3 server is down.

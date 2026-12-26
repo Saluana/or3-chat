@@ -396,10 +396,16 @@ describe('linking and devices', () => {
         host.block(host.devices()[0]!.deviceId);
         const wrapper = open();
         await see(() => expect(wrapper.findAll('li')).toHaveLength(2));
-        expect(wrapper.text()).toContain('Blocked after too many wrong PINs.');
+        const blocked = wrapper.get('.devices__row:has([data-allow-again])');
+        expect(blocked.get('[data-access]').text()).toContain('Blocked after too many wrong PINs');
+        await blocked.get('.devices__name').trigger('click');
+        expect(blocked.get('[data-access]').attributes('aria-expanded')).toBe('true');
+        expect(wrapper.text()).not.toContain('passkey every time');
+        await blocked.get('[data-access]').trigger('click');
         await wrapper.get('[data-allow-again]').trigger('click');
         await see(() => expect(wrapper.find('[data-allow-again]').exists()).toBe(false));
 
+        expect(wrapper.find('[data-remove]').exists()).toBe(false);
         await wrapper.findAll('[data-access]')[0]!.trigger('click');
         await wrapper.get('[data-remove]').trigger('click');
         expect(host.devices()).toHaveLength(2);
@@ -467,7 +473,7 @@ describe('a change waiting for macOS', () => {
         await see(() => expect(wrapper.findAll('[data-access]')).toHaveLength(2));
         await wrapper.findAll('[data-access]')[0]!.trigger('click');
         await wrapper.findAll('[role=switch]')[0]!.trigger('click');
-        await see(() => expect(wrapper.text()).toContain('Answer the box on this Mac.'));
+        await see(() => expect(wrapper.text()).toContain('Confirm on this Mac.'));
         // Not shown as on before a person has said yes.
         expect(wrapper.findAll('[role=switch]')[0]!.attributes('aria-checked')).toBe('false');
         await wrapper.findAll('[data-access]')[1]!.trigger('click');
