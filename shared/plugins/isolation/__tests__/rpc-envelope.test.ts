@@ -5,6 +5,7 @@ import {
     createRpcEvent,
     createRpcRequest,
     createRpcResponse,
+    measureWireValue,
     parseRpcEnvelope,
     RPC_ENVELOPE_VERSION,
     RPC_MAX_MESSAGE_BYTES,
@@ -97,6 +98,46 @@ describe('rpc-envelope (8.1)', () => {
         ).toBe(false);
         expect(parseRpcEnvelope(null).ok).toBe(false);
         expect(parseRpcEnvelope('not-json{').ok).toBe(false);
+    });
+
+    it('charges UTF-8 widths and conservative escapes in nested keys and values', () => {
+        const controls = Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)).join('');
+        for (const [text, width] of [
+            ['', 0],
+            [' \x7f', 2],
+            ['\x80\u07ff', 4],
+            ['\u0800\ud7ff\ue000\uffff', 12],
+            ['\u{10000}\u{10ffff}', 8],
+            ['"\\', 4],
+            [controls, 32 * 6],
+            ['\ud800x\udfff', 13],
+        ] as const) {
+            const value = { [text]: [text] };
+            const bytes = 9 + 2 * width; // {"":[""]}
+            expect(measureWireValue(value, { maxBytes: bytes })).toEqual({
+                ok: true, bytes, nodes: 3,
+            });
+            expect(measureWireValue(value, { maxBytes: bytes - 1 })).toMatchObject({
+                ok: false, code: 'oversized',
+            });
+        }
+    });
+
+    it('enforces the byte ceiling for decoded and raw requests independently', () => {
+        const request = createRpcRequest({ id: 'r', method: 'get', params: { key: '😀' } });
+        const raw = serializeRpcEnvelope(request);
+        const measured = measureWireValue(request);
+        if (!measured.ok) throw new Error(measured.message);
+        const rawBytes = new TextEncoder().encode(raw).byteLength;
+        for (const [input, maxBytes] of [[request, measured.bytes], [raw, rawBytes]] as const) {
+            expect(parseRpcEnvelope(input, { maxBytes }).ok).toBe(true);
+            expect(parseRpcEnvelope(input, { maxBytes: maxBytes - 1 })).toMatchObject({
+                ok: false, code: 'oversized',
+            });
+        }
+        expect(parseRpcEnvelope(' ' + raw, { maxBytes: rawBytes })).toMatchObject({
+            ok: false, code: 'oversized',
+        });
     });
 
     it('rejects oversized messages', () => {
