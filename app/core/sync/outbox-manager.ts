@@ -892,7 +892,22 @@ export class OutboxManager {
         }
 
         const valid: PendingOp[] = [];
-        const sanitizedBatch: PendingOp[] = [];
+        const simplePuts = batch.length > 1 && batch.every(op =>
+            op.tableName === 'messages' && op.operation === 'put' &&
+            !(op.payload as { file_hashes?: unknown } | undefined)?.file_hashes);
+        const prepared: PendingOp[] = [];
+        const freeze = async (ops: PendingOp[]) => {
+            // Commit wire intent before provider entry, including on split retries.
+            await this.db.transaction('rw', ['pending_ops', 'sync_state'], async tx => {
+                const pending = tx.table<PendingOp, string>('pending_ops');
+                for (const op of ops) {
+                    if (generation !== this.lifecycleGeneration) return;
+                    if (!await this.ownsClaim(op, tx)) continue;
+                    await pending.put({ ...op, status: 'in_flight' });
+                    valid.push(op);
+                }
+            });
+        };
         let localFailCount = 0;
         const versioned = usesVersionedUploads();
         for (const op of batch) {
@@ -926,17 +941,11 @@ export class OutboxManager {
                 localFailCount++;
                 continue;
             }
-            // Persist before the provider sees the UUID; retries, split batches
-            // and a replacement manager all reuse the exact same wire payload.
-            const owned = await this.db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
-                if (!await this.ownsClaim(op)) return false;
-                await this.db.pending_ops.put({ ...normalized, status: 'in_flight' });
-                return true;
-            });
-            if (!owned) continue;
-            sanitizedBatch.push(stripReadyAt(normalized));
-            valid.push(normalized);
+            if (simplePuts) prepared.push(normalized);
+            else await freeze([normalized]);
         }
+        if (prepared.length) await freeze(prepared);
+        const sanitizedBatch = valid.map(stripReadyAt);
         batch = valid;
         if (!batch.length) return { successCount: 0, failCount: localFailCount, deferred: false, serviceFailure: false };
 
@@ -981,7 +990,22 @@ export class OutboxManager {
             let failCount = localFailCount;
             let serviceFailure = false;
 
-            for (const op of batch) {
+            // Only plain ACKs touch pending_ops alone. Keep winner application,
+            // partial results and failure handling on their per-op paths.
+            const plainAcks = simplePuts && batch.every(op => {
+                const res = resultsById.get(op.stamp.opId);
+                return res?.success && res.applied !== false;
+            });
+            if (plainAcks) {
+                successCount = await this.db.transaction('rw', ['pending_ops', 'sync_state'], async tx => {
+                    let count = 0;
+                    for (const op of batch) {
+                        if (generation !== this.lifecycleGeneration) break;
+                        if (await this.acknowledgeOp(op, undefined, undefined, tx)) count++;
+                    }
+                    return count;
+                });
+            } else for (const op of batch) {
                 if (generation !== this.lifecycleGeneration) {
                     return { successCount: 0, failCount: 0, deferred: false };
                 }
@@ -1199,8 +1223,8 @@ export class OutboxManager {
         return status === 400 || status === 413 || status === 422;
     }
 
-    private async acknowledgeOp(op: PendingOp, winner?: PushWinner, serverVersion?: number): Promise<boolean> {
-        return this.db.transaction('rw', Array.from(new Set(['pending_ops', 'sync_state', 'tombstones', op.tableName])), async (tx) => {
+    private async acknowledgeOp(op: PendingOp, winner?: PushWinner, serverVersion?: number, batchTx?: Transaction): Promise<boolean> {
+        const settle = async (tx: Transaction) => {
             // Keep the ownership read and removal on this transaction even if
             // concurrent database work changes Dexie's ambient transaction.
             if (!await Dexie.waitFor(this.ownsClaim(op, tx))) return false;
@@ -1230,7 +1254,9 @@ export class OutboxManager {
             await this.settleSuperseded(op, tx);
             await pending.delete(op.id);
             return true;
-        });
+        };
+        return batchTx ? settle(batchTx) : this.db.transaction('rw',
+            Array.from(new Set(['pending_ops', 'sync_state', 'tombstones', op.tableName])), settle);
     }
 
     private async applyRemoteWinner(op: PendingOp, winner: PushWinner): Promise<void> {

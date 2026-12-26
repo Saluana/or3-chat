@@ -341,6 +341,79 @@ describe('outbox durable recovery integration', () => {
         } finally { other.close(); }
     });
 
+    it('commits frozen puts before push and skips only the claim replaced by another tab', async () => {
+        await db.sync_state.put({ id: 'sync_history', historyIncarnation: 'I', phase: 'ready',
+            resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
+        const rows = Array.from({ length: 12 }, (_, i) => op('batch-' + i, i + 1));
+        await db.pending_ops.bulkPut(rows);
+        const other = new Or3DB(db.name);
+        await other.open();
+        try {
+            const writes = vi.spyOn(db, 'transaction');
+            const writeCount = () => writes.mock.calls.filter(([mode]) => mode === 'rw').length;
+            let before = 0;
+            let after = 0;
+            let frozen: PendingOp[] = [];
+            const outbox = manager({ ...provider(async ({ ops }) => {
+                before = writeCount();
+                frozen = await other.pending_ops.toArray();
+                await other.pending_ops.update(rows[1]!.id, { claimId: 'replacement' });
+                after = writeCount();
+                return { ...accepted(ops), historyIncarnation: 'I' };
+            }), capabilities: { historyIncarnation: 'v1' } });
+            await outbox.flush();
+            expect(before).toBeGreaterThan(0);
+            expect(before).toBeLessThan(rows.length);
+            expect(writeCount() - after).toBe(1);
+            expect(frozen).toHaveLength(rows.length);
+            expect(frozen.every(row => row.wireNormalized && row.status === 'in_flight')).toBe(true);
+            expect(await db.pending_ops.toArray()).toEqual([
+                expect.objectContaining({ id: rows[1]!.id, claimId: 'replacement' }),
+            ]);
+        } finally { other.close(); }
+    });
+
+    it('rolls back a failed freeze before push and recovers the entire expired batch', async () => {
+        await db.pending_ops.bulkPut([op('first'), op('second')]);
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        let frozen = 0;
+        db.pending_ops.hook('updating', changes => {
+            if ('wireNormalized' in changes && changes.wireNormalized && ++frozen === 2) throw new Error('freeze failed');
+        });
+        await expect(manager(provider(push)).flush()).rejects.toThrow('freeze failed');
+        expect(push).not.toHaveBeenCalled();
+        const abandoned = await db.pending_ops.toArray();
+        expect(abandoned).toHaveLength(2);
+        expect(abandoned.every(row => row.status === 'in_flight' && !row.wireNormalized)).toBe(true);
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+        await manager(provider(push)).flush();
+        expect(push.mock.calls[0]?.[0].ops).toHaveLength(2);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('replays a cancelled batch unchanged and retries only missing and failed results', async () => {
+        await db.pending_ops.bulkPut([op('one'), op('two'), op('three')]);
+        const started = deferred<PendingOp[]>();
+        const first = manager(provider(({ ops }) => {
+            started.resolve(ops);
+            return new Promise<PushResult>(() => {});
+        }));
+        const flushing = first.flush();
+        const sent = await started.promise;
+        first.stop();
+        await flushing;
+        const retry = vi.fn(async ({ ops }: PushBatch) => ({
+            serverVersion: 1,
+            results: [{ opId: ops[0]!.stamp.opId, success: true },
+                { opId: ops[1]!.stamp.opId, success: false, error: 'transient' }],
+        }));
+        await manager(provider(retry)).flush();
+        expect(retry.mock.calls[0]?.[0].ops).toEqual(sent.map(row => ({ ...row, status: 'retry_wait', nextAttemptAt: expect.any(Number) })));
+        const retained = await db.pending_ops.toArray();
+        expect(retained.map(row => row.id).sort()).toEqual(sent.slice(1).map(row => row.id).sort());
+        expect(retained.every(row => row.attempts === 1 && row.status === 'retry_wait')).toBe(true);
+    });
+
     it('does not let a second manager steal a live push', async () => {
         await db.pending_ops.put(op('shared'));
         const response = deferred<PushResult>();
@@ -358,7 +431,7 @@ describe('outbox durable recovery integration', () => {
     });
 
     it('ignores a suspended owner failure after another manager recovers and acknowledges its expired claim', async () => {
-        await db.pending_ops.put(op('suspended'));
+        await db.pending_ops.bulkPut([op('suspended'), op('abandoned')]);
         const late = deferred<PushResult>();
         const started = deferred<void>();
         const first = manager(provider(() => { started.resolve(undefined); return late.promise; })).flush();
