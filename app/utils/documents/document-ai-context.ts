@@ -91,12 +91,15 @@ export async function searchDocumentAiMentions(
     try {
         await mentionApi.initMentionsIndex();
         if (!current()) return [];
-        const indexed = (await mentionApi.searchMentions(query, options)).filter(
+        const normalized = normalizeQuery(query);
+        const results = await mentionApi.searchMentionIndex(query, options, title => matchesQuery(title, normalized));
+        if (!current()) return [];
+        if (results?.length === 0) return [];
+        const indexed = results?.filter(
             (item) => (item.source === 'document' && options.documentsEnabled && item.id !== options.currentDocumentId)
                 || (item.source === 'chat' && options.conversationsEnabled),
         );
-        if (!current()) return [];
-        if (indexed.length) return indexed;
+        if (indexed?.length) return indexed;
     } catch {
         // Fall through to the workspace-scoped Dexie search.
     }
