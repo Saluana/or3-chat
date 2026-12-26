@@ -754,6 +754,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             // an unchanged portrait. Keep sharing the read on ordinary refreshes.
             if (state.status !== 'ready') {
                 for (const key of artwork.keys()) if (key.endsWith('/portrait')) artwork.delete(key);
+                state.decisionErrors = {};
             }
             applySnapshot(snapshot);
             // Restored panes register their thread when its metadata first appears.

@@ -204,7 +204,9 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     /** Why this device can't answer a request, in a sentence. Undefined when it can. */
     function answerElsewhere({ kind }: { kind: 'approval' | 'question' }): string | undefined {
         const current = lock.value;
-        if (!current) return undefined;
+        if (!current || state.asleep || state.connection !== 'open' || session.state.status !== 'ready') {
+            return `You can answer when ${hostName.value} is back.`;
+        }
         if (kind === 'question') return current.state === 'unlocked' ? undefined : 'Unlock to answer.';
         const there = `Answer this on ${hostName.value}.`;
         if (current.state === 'blocked') return there;
@@ -212,6 +214,10 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         if (current.state === 'setup') return 'Choose how to unlock before you answer.';
         return current.method === 'pin' ? `Approving needs a passkey. ${there}` : undefined;
     }
+
+    watch(() => !state.asleep && state.connection === 'open' && session.state.status === 'ready', (online, wasOnline) => {
+        if (online && wasOnline === false) session.state.decisionErrors = {};
+    });
 
     // "Send when it's back" goes as soon as the agent can take it, and only from an unlocked device.
     watch(() => {

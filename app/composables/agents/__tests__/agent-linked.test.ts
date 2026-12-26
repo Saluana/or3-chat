@@ -235,6 +235,23 @@ describe('Send when it’s back', () => {
         connection.state.asleep = false;
         await vi.waitFor(() => expect(host.agents.received).toHaveLength(1), 3000);
     });
+
+    it('hides approval and question controls while asleep or disconnected and clears stale card errors on wake', async () => {
+        const { connection, session, view } = await setUp();
+        connection.state.approvals = true;
+        session.state.decisionErrors['approval-1'] = 'Office Mac is asleep.';
+        connection.state.asleep = true;
+        await nextTick();
+        expect(view.answerElsewhere({ kind: 'approval' })).toBe('You can answer when Office Mac is back.');
+        expect(view.answerElsewhere({ kind: 'question' })).toBe('You can answer when Office Mac is back.');
+
+        connection.state.asleep = false;
+        await nextTick();
+        expect(session.state.decisionErrors['approval-1']).toBeUndefined();
+
+        connection.state.lock = null;
+        expect(view.answerElsewhere({ kind: 'approval' })).toBe('You can answer when Office Mac is back.');
+    });
 });
 
 it('drops everything read from a computer that removes it', async () => {
