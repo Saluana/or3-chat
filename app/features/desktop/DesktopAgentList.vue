@@ -145,7 +145,7 @@ function retry() {
 
             <AgentListSkeleton v-if="!ready || (session.state.detection !== 'ready' && !cards.length)" label="Looking for agents on this Mac…" />
             <p v-else-if="!cards.length" class="desktop-agents__line">
-                No agents here yet. <UButton size="sm" color="neutral" variant="link" class="px-1" @click="session.rescan()">Check again</UButton>
+                No agents found. <UButton size="sm" color="neutral" variant="link" class="px-1" @click="session.rescan()">Check again</UButton>
             </p>
             <AgentConnectList v-else app :actions="actions" :user-enabled="session.state.host?.userEnabled === true"
                 :installs="byRow(installs)" :install-errors="byRow(installErrors)" @sign-in="finishSignIn"
@@ -156,7 +156,7 @@ function retry() {
 
 <style scoped>
 .desktop-agents { display: flex; flex-direction: column; gap: 0.5rem; color: var(--md-on-surface); }
-.desktop-agents__notice { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 1.5rem 0; text-align: center; }
+.desktop-agents__notice { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding-block: 0.5rem; font-size: 0.875rem; }
 .desktop-agents__notice p, .desktop-agents__line, .desktop-agents__error { margin: 0; }
 .desktop-agents__line { font-size: 0.875rem; color: var(--md-on-surface-variant); }
 .desktop-agents__error { font-size: 0.875rem; color: var(--md-error); }

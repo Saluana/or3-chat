@@ -74,7 +74,7 @@ const cardProps = (card: ConnectCard) => ({
 const root = ref<HTMLElement>();
 /** The keyboard is nowhere in particular: on the page, or on the dialog around the rows. */
 const adrift = () => !document.activeElement || document.activeElement.contains(root.value!);
-async function focusProduct(agentKey: string, selector = 'button.connect-row__action:not(.invisible)') {
+async function focusProduct(agentKey: string, selector = 'button.connect-row__action:enabled:not(.invisible)') {
     await nextTick();
     if (!root.value || !adrift()) return;
     [...root.value.querySelectorAll<HTMLElement>('[data-product]')].filter(row => row.dataset.product === agentKey)

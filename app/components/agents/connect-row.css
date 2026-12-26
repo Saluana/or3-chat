@@ -8,10 +8,14 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-rows: auto auto;
-    grid-template-areas: 'avatar title details action' 'avatar summary details action';
+    grid-template-areas: 'avatar title action details' 'avatar summary action details';
     align-content: center;
     column-gap: 0.5rem;
     min-height: 3rem;
+}
+:where(.connect-group, .connect-row--compact) > .connect-row__header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'avatar title action' 'avatar summary action';
 }
 .connect-row__avatar { grid-area: avatar; align-self: center; margin-inline-end: 0.25rem; }
 .connect-row__title { grid-area: title; align-self: end; margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; overflow-wrap: break-word; }
@@ -21,11 +25,14 @@
 .connect-row .connect-row__action { position: relative; z-index: 1; grid-area: action; align-self: center; flex: none; min-width: 6rem; min-height: 2rem; justify-content: center; }
 @container (max-width: 24rem) {
     .connect-row__header {
-        grid-template-areas: 'avatar title details action' 'avatar summary summary summary';
+        grid-template-areas: 'avatar title action details' 'avatar summary summary summary';
         row-gap: 0.125rem;
     }
+    :where(.connect-group, .connect-row--compact) > .connect-row__header {
+        grid-template-areas: 'avatar title action' 'avatar summary summary';
+    }
     .connect-row__title { align-self: center; }
-    .connect-row__avatar { align-self: start; }
+    .connect-row__avatar { align-self: start; grid-row: 1; }
     .connect-row .connect-row__action { min-width: 5.5rem; }
 }
 /* Inside an open list, where the names line up with the product's above them. */

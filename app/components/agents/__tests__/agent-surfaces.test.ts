@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { harnessName } from '~~/shared/agents/names';
+import AgentListSkeleton from '../AgentListSkeleton.vue';
 import AgentConnectCard from '../AgentConnectCard.vue';
 import FeaturesPage from '../../../pages/admin/features.vue';
 import AgentConnectDialog from '../AgentConnectDialog.vue';
@@ -35,6 +36,19 @@ const stubs = { AdminConfigEditor: true, USwitch: {
     emits: ['update:modelValue'],
     template: '<button role="switch" :aria-checked="String(modelValue)" :disabled="disabled" @click="$emit(\'update:modelValue\', !modelValue)" />',
 } };
+
+describe('agent list loading', () => {
+    it('reserves each Mac row and uses the compact layout for sidebar rows', async () => {
+        const wrapper = mount(AgentListSkeleton, { props: { rows: 2, label: 'Looking for agents…' } });
+        expect(wrapper.get('[role=status]').text()).toBe('Looking for agents…');
+        expect(wrapper.findAll('.connect-row__header .connect-row__action')).toHaveLength(2);
+        expect(wrapper.findAll('.connect-row__details')).toHaveLength(2);
+        expect(wrapper.find('button').exists()).toBe(false);
+        await wrapper.setProps({ compact: true });
+        expect(wrapper.findAll('.agent-skeleton__sidebar')).toHaveLength(2);
+        expect(wrapper.find('.connect-row__action').exists()).toBe(false);
+    });
+});
 
 describe('agent connect card', () => {
     const card = {
@@ -76,7 +90,7 @@ describe('agent connect card', () => {
         expect(status()).toBe('Offline');
         await wrapper.setProps({ compact: true, card: { ...card, status: 'missing_prerequisite' }, error: 'Try again.' });
         expect(wrapper.getComponent({ name: 'AgentAvatar' }).props('hideHarness')).toBe(true);
-        expect(status()).toBe('One step left.');
+        expect(status()).toBe('Setup required');
         expect(wrapper.get('[role=alert]').text()).toBe('Try again.');
     });
 
@@ -143,8 +157,8 @@ describe('agent connect card', () => {
         // What the owner agrees to stays in sight: whose account, what it can reach, and a folder of their own.
         expect(cards()[0]!.get('[role=status]').text()).toBe('Uses your OpenClaw account and permissions.');
         expect(cards()[0]!.find('[data-consent]').exists()).toBe(true);
-        expect(cards()[1]!.get('[role=status]').text()).toBe('Sign in to use it.');
-        expect(cards()[3]!.get('[role=status]').text()).toBe('Try it out. Nothing leaves this computer.');
+        expect(cards()[1]!.get('[role=status]').text()).toBe('Signed out');
+        expect(cards()[3]!.get('[role=status]').text()).toBe('Nothing leaves this computer.');
         for (const row of cards()) expect(row.find('dl').exists()).toBe(false);
         const connected = cards()[2]!;
         expect(connected.get('[role=status]').text()).toContain('Offline');

@@ -315,7 +315,10 @@ describe('a row in the Mac app', () => {
     };
 
     it('names the one thing that is missing', () => {
-        expect(button(['install', 'Install Hermes']).label).toBe('Install');
+        const install = button(['install', 'Install Hermes']);
+        expect(install.label).toBe('Install');
+        expect(install.wrapper.get('[role=status]').text()).toBe('Not installed');
+        expect(button(['enable_plugin', 'Enable OR3']).wrapper.get('[role=status]').text()).toBe('OR3 plugin required');
         expect(button(['install', 'Finish installing Hermes']).label).toBe('Finish installing');
         expect(button(['sign_in', 'Sign in with Codex'], true, 'codex').label).toBe('Sign in');
         expect(button(['sign_in', 'Finish OpenClaw setup']).label).toBe('Finish installing');
@@ -488,7 +491,8 @@ describe('Mac app settings', () => {
     it('saves a switch', async () => {
         const { bridge } = await mac();
         const wrapper = mountIn(DesktopSettings);
-        await see(() => expect(wrapper.find('[data-setting=startAtLogin]').exists()).toBe(true));
+        expect(wrapper.get('[data-setting=startAtLogin]').attributes('disabled')).toBeDefined();
+        await see(() => expect(wrapper.get('[data-setting=startAtLogin]').attributes('disabled')).toBeUndefined());
         await wrapper.get('[data-setting=startAtLogin]').trigger('click');
         await see(async () => expect((await bridge.settings()).startAtLogin).toBe(true));
     });
@@ -498,6 +502,7 @@ describe('Mac app settings', () => {
         const wrapper = mountIn(DesktopSettings);
         await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
         expect(wrapper.text()).toContain('No account');
+        expect(wrapper.find('.desktop-settings__hint').exists()).toBe(false);
         await wrapper.get('[data-sign-in]').trigger('click');
         await see(() => expect(wrapper.find('[data-forget-server]').exists()).toBe(true));
         expect(wrapper.text()).toContain('or3.example');
