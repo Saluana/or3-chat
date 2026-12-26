@@ -301,9 +301,8 @@ function foldersForSearch(tree: NonNullable<typeof organization.value>['tree'] |
     return descendants;
 }
 const searchFolders = computed(() => foldersForSearch(organization.value?.tree));
-function compareRows(a: { title: string; updatedAt: number; id: string; type?: string }, b: typeof a) {
+function compareRows(a: { title: string; updatedAt: number; id: string }, b: typeof a) {
     return (sort.value === 'recent' ? b.updatedAt - a.updatedAt : 0)
-        || (sort.value === 'type' ? (a.type ?? '').localeCompare(b.type ?? '', undefined, { sensitivity: 'base' }) : 0)
         || a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
 }
 type ListedFile = { key: string; kind: 'file'; file: FileListRow };
@@ -313,10 +312,13 @@ const fileRows = computed<ListedFile[]>(() => {
     if (trash.value && explorerEnabled.value) return entries.sort((a, b) =>
         b.file.updated_at - a.file.updated_at || b.file.id.localeCompare(a.file.id));
     if (!activeExplorer.value) return entries;
+    const compareType = sort.value === 'type' && entries.length > 1
+        ? new Intl.Collator(undefined, { sensitivity: 'base' }).compare
+        : undefined;
     return entries.map(entry => ({
         id: entry.file.id, title: entry.file.title, updatedAt: entry.file.updated_at,
-        type: sort.value === 'type' ? fileType(entry.file) : undefined, entry,
-    })).sort(compareRows).map(row => row.entry);
+        type: compareType ? fileType(entry.file) : undefined, entry,
+    })).sort((a, b) => compareType?.(a.type ?? '', b.type ?? '') || compareRows(a, b)).map(row => row.entry);
 });
 const rowsByFolder = computed(() => {
     const groups = new Map<string | null, (ListedFile | ListedFolder)[]>();
