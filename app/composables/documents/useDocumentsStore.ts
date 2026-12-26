@@ -484,13 +484,14 @@ async function readDocument(id: string, db: Or3DB, background: boolean) {
 const recoveryCopies = new WeakMap<DocState, Map<string | undefined, {
     snapshot: string;
     write: Promise<Document>;
+    unverified: boolean;
 }>>();
 
 /** Preserve an owned draft as a new document before rebasing its original buffer. */
 export async function saveDocumentRecoveryCopy(
     id: string,
     draft: { title: string; content: TipTapDocument },
-    options: { conflictOwner?: string; isCurrent: () => boolean; onRecoveryCopy?: (copy: Document | null) => void },
+    options: { conflictOwner?: string; isCurrent: () => boolean; onRecoveryCopy?: (copy: Document | 'unverified' | null) => void },
     db = getDb(),
 ): Promise<Document> {
     const st = ensure(id, db);
@@ -530,29 +531,41 @@ export async function saveDocumentRecoveryCopy(
         }
         return copy;
     };
-    const write = reuse ? previous.write : commit();
-    copies.set(owner, { snapshot, write });
+    const receipt = reuse ? previous : { snapshot, write: commit(), unverified: false };
+    copies.set(owner, receipt);
     let copy: Document;
     try {
-        copy = await write;
+        copy = await receipt.write;
     } catch (error) {
-        if (copies.get(owner)?.write === write) copies.delete(owner);
+        if (copies.get(owner) === receipt) copies.delete(owner);
         throw error;
     }
-    options.onRecoveryCopy?.(copy);
+    options.onRecoveryCopy?.(receipt.unverified ? 'unverified' : copy);
     if (!options.isCurrent()) throw new Error('The document changed. Your draft is still retained.');
     const latest = await getDocumentInDb(db, id);
     if (latest && reuse && options.isCurrent()) {
         // The user may have edited or removed the linked copy between attempts.
-        const saved = await getDocumentInDb(db, copy.id);
+        let saved: Document | undefined;
+        try {
+            saved = await getDocumentInDb(db, copy.id);
+        } catch (error) {
+            // Keep the write for retry, but don't resurface its link on another failed reload.
+            receipt.unverified = true;
+            options.onRecoveryCopy?.('unverified');
+            throw error;
+        }
         if (!saved || saved.title !== copy.title || JSON.stringify(saved.content) !== JSON.stringify(copy.content)) {
-            if (copies.get(owner)?.write === write) copies.delete(owner);
+            if (copies.get(owner) === receipt) copies.delete(owner);
             options.onRecoveryCopy?.(null);
             throw new Error('The recovered copy changed or is unavailable. Your draft is still retained.');
         }
+        if (receipt.unverified) {
+            receipt.unverified = false;
+            options.onRecoveryCopy?.(copy);
+        }
     }
     if (!options.isCurrent() || st.nextGeneration !== generation || st.record !== record || st.flushPromise
-        || copies.get(owner)?.write !== write || (owner && st.editorConflicts?.get(owner) !== conflict)) {
+        || copies.get(owner) !== receipt || (owner && st.editorConflicts?.get(owner) !== conflict)) {
         throw new Error(`Recovery copy saved as “${copy.title}”. Newer edits remain in the original buffer.`);
     }
     if (!latest) throw new Error(`Recovery copy saved as “${copy.title}”. The original is unavailable.`);

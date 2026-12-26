@@ -685,7 +685,7 @@ async function recoverLocalCopy() {
     restoring.value = true;
     // A retry can invalidate a previously committed copy. An uncommitted
     // write failure leaves this undefined.
-    let committed: { id: string; title: string } | null | undefined;
+    let committed: { id: string; title: string } | 'unverified' | null | undefined;
     try {
         const copy = await saveDocumentRecoveryCopy(origin.id, { title, content: document.toJSON() }, {
             conflictOwner: owner, isCurrent,
@@ -709,7 +709,10 @@ async function recoverLocalCopy() {
         }
     } catch (caught) {
         if (!origin.isCurrent()) return;
-        if (committed) {
+        if (committed === 'unverified') {
+            recoveredId.value = undefined;
+            recoveryMessage.value = 'The recovered copy could not be verified. Your draft is still retained. Try again to check the copy.';
+        } else if (committed) {
             recoveredId.value = committed.id;
             recoveryMessage.value = `Your local edits were saved as “${committed.title}” in Files. The original could not be reloaded. Your draft is still retained.`;
         } else {

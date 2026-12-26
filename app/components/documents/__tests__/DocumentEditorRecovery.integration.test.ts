@@ -216,6 +216,48 @@ it.each([
     else expect(previous?.content).toContain('Independent edit');
 });
 
+it.each([
+    ['shared', 'intact'], ['pane', 'intact'],
+    ['shared', 'deleted'], ['pane', 'deleted'],
+] as const)('keeps the %s draft when verification throws for a copy marked %s', async (kind, condition) => {
+    const { get, recover, button, saved, link } = await failRecoveryReload(kind);
+    get.mockRestore();
+    const copyId = decodeURIComponent(saved.slice('/docs/'.length));
+    if (condition === 'deleted') await documents.softDeleteDocumentInDb(db, copyId);
+    const read = documents.getDocumentInDb;
+    const verification = vi.spyOn(documents, 'getDocumentInDb').mockImplementation(async (origin, key) => {
+        if (key === copyId) throw new Error('Verification read failed');
+        return read(origin, key);
+    });
+    await recover();
+    expect(verification).toHaveBeenCalledWith(db, copyId);
+    verification.mockRestore();
+    expect(wrapper.find('a[target="_blank"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('in Files');
+    expect(wrapper.text()).toContain('The recovered copy could not be verified. Your draft is still retained.');
+    expect(editor.getText()).toBe('Local draft');
+    expect(await db.posts.count()).toBe(2);
+
+    const originalRead = vi.spyOn(documents, 'getDocumentInDb').mockRejectedValue(new Error('Original still offline'));
+    await recover();
+    originalRead.mockRestore();
+    expect(wrapper.find('a[target="_blank"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('The recovered copy could not be verified');
+    expect(await db.posts.count()).toBe(2);
+
+    if (condition === 'deleted') {
+        await recover();
+        expect(wrapper.text()).toContain('The recovered copy changed or is unavailable');
+        expect(editor.getText()).toBe('Local draft');
+        expect(await db.posts.count()).toBe(2);
+    }
+    await button().trigger('click');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('The original has been reloaded'));
+    if (condition === 'intact') expect(link()).toBe(saved);
+    else expect(link()).not.toBe(saved);
+    expect(await db.posts.count()).toBe(condition === 'intact' ? 2 : 3);
+});
+
 it('recovers a stale buffer into a separate copy, preserves the remote save and resumes editing', async () => {
     await mountEditor();
     const session = getActiveDocumentEditorSession(id, 'audit-tab')!;
