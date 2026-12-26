@@ -1038,8 +1038,10 @@ export class OutboxManager {
             // partial results and failure handling on their per-op paths.
             const plainAcks = simplePuts && batch.every(op => {
                 const res = resultsById.get(op.stamp.opId);
+                // Commit confirmed replays individually so a repeat failure on
+                // one row cannot roll back its already-replayed neighbors again.
                 // Superseded rows would add unbounded work to a group.
-                return res?.success && res.applied !== false && !this.superseded.get(op.id)?.length;
+                return res?.success && !res.replayed && res.applied !== false && !this.superseded.get(op.id)?.length;
             });
             if (plainAcks) {
                 const completed = await this.writeClaimedGroups(batch, generation, async (op, pending) => {
