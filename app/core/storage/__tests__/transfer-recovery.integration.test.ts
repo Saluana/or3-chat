@@ -8,6 +8,7 @@ import { getWriteTxTableNames } from '~/db/util';
 import type { FileTransfer } from '~~/shared/storage/types';
 import { DEFAULT_FILE_POLICY } from '~~/shared/storage/file-policy';
 import { createOrRefFile, softDeleteFile } from '~/db/files';
+import { transferDeadlineMs } from '../transfer-queue-support';
 import * as queues from '../transfer-queue';
 import { createGatewayStorageProvider } from '../providers/gateway-storage-provider';
 import type { ObjectStorageProvider, PresignedUrlResult } from '../types';
@@ -309,6 +310,60 @@ describe('durable storage recovery contracts', () => {
         executor.setWorkspaceId('ws', 'account-a');
         expect(await (await executor.ensureDownloadedBlob(hash))?.text()).toBe('hello');
         expect(requests).toEqual([{ range: null, validator: null }, { range: 'bytes=2-', validator: '"original-v1"' }]);
+        expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('hello');
+    });
+
+    it.each(['second deadline', 'changed validator', 'lease loss'])('recovers from a download deadline followed by %s', async mode => {
+        const db = await database();
+        await db.file_meta.put({ ...meta(), storage_id: 'original' });
+        const storage = provider();
+        let grants = 0;
+        vi.mocked(storage.getPresignedDownloadUrl).mockImplementation(async () => ({
+            url: `/api/storage/fs/download?token=${++grants}`, expiresAt: Date.now() + 60_000,
+        }));
+        const deadlines: Array<() => void> = [];
+        const schedule = globalThis.setTimeout;
+        vi.stubGlobal('setTimeout', (callback: () => void, ms: number, ...args: unknown[]) => {
+            if (ms === transferDeadlineMs(5)) deadlines.push(callback);
+            return schedule(callback, ms, ...args);
+        });
+        const requests: Array<Array<string | null>> = [];
+        vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+            const headers = new Headers(init.headers);
+            requests.push([headers.get('range'), headers.get('if-range')]);
+            const offset = Number(headers.get('range')?.slice(6, -1) ?? 0);
+            const changed = mode === 'changed validator' && requests.length === 2;
+            const body = requests.length < 3 && !changed
+                ? new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('hello'.slice(offset, offset + 2))); } })
+                : 'hello'.slice(offset);
+            return new Response(body, { status: offset ? 206 : 200, headers: {
+                'content-length': String(5 - offset), 'accept-ranges': 'bytes', etag: changed ? '"v2"' : '"v1"',
+                ...(offset ? { 'content-range': `bytes ${offset}-4/5` } : {}),
+            } });
+        });
+        const executor = queue(db, storage, { backoffBaseMs: 1 });
+        executor.setWorkspaceId('ws', 'account-a');
+        const transfer = await executor.enqueue(hash, 'download');
+        const row = () => db.file_transfers.get(transfer!.id);
+        await until(async () => (await row())?.bytes_done === 2);
+        deadlines[0]!();
+        await until(() => requests.length >= 2);
+        expect(requests[1]).toEqual(['bytes=2-', '"v1"']);
+        if (mode !== 'changed validator') {
+            await until(async () => (await row())?.bytes_done === 4);
+            expect(await row()).toMatchObject({ attempts: 0, consecutive_deferrals: 1 });
+            expect(await db.file_blobs.get(hash)).toBeUndefined();
+            if (mode === 'lease loss') {
+                // A replacement claims the row before timeout settlement, then its lease expires.
+                await db.file_transfers.update(transfer!.id, {
+                    lease_owner: 'replacement', lease_token: 'replacement', lease_expires_at: Date.now() + 100,
+                });
+            }
+            deadlines[1]!();
+        }
+        await until(async () => (await row())?.state === 'done');
+        expect(requests.slice(2)).toEqual([mode === 'second deadline' ? ['bytes=4-', '"v1"'] : [null, null]]);
+        expect(grants).toBe(3);
         expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('hello');
     });
 
