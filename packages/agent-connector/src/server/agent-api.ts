@@ -290,7 +290,7 @@ export class AgentApi {
             this.authorize(caller, action, request.proven, body);
             const answer = (value: unknown): ApiResult =>
                 ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.viewer(caller)) : value });
-            if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url));
+            if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url, caller));
             const result = await this.mutate(method, url.pathname, body, client, signal);
             if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result && !('unchanged' in result)))
                 this.#streams.refreshHost();
@@ -439,7 +439,7 @@ export class AgentApi {
         requireApi(t.workspaceId === this.workspaceId, 404, 'not_found');
         return t;
     }
-    private async read(url: URL) {
+    private async read(url: URL, caller: Caller) {
         const { store, ownerId, workspaceId } = this;
         if (url.pathname === '/api/state') {
             const catalog = (await this.runtime?.detectCatalog('state')) ?? [];
@@ -466,8 +466,10 @@ export class AgentApi {
                 catalog,
             };
         }
-        if (url.pathname === '/api/search')
-            return store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId);
+        if (url.pathname === '/api/search') {
+            const allowed = caller.kind === 'device' ? new Set(caller.access()?.agentIds ?? []) : undefined;
+            return store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId, allowed);
+        }
         const send = /^\/api\/threads\/([^/]+)\/sends\/([^/]+)$/.exec(url.pathname);
         if (send) return this.sendOutcome(this.thread(send[1]).id, send[2]);
         const queued = /^\/api\/threads\/([^/]+)\/queue\/([^/]+)$/.exec(url.pathname);

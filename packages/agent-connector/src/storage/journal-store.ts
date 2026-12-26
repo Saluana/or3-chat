@@ -1560,7 +1560,7 @@ export class JournalStore extends ChannelRecords {
         });
     }
     /** `partial` when older messages were left out. */
-    search(ownerId: string, query: string, limit = 50, workspaceId?: string) {
+    search(ownerId: string, query: string, limit = 50, workspaceId?: string, bindingIds?: ReadonlySet<string>) {
         const q = query.trim().toLowerCase();
         const results: Array<{ thread: AgentThread; message?: Message }> = [];
         check(Number.isSafeInteger(limit) && limit > 0 && limit <= 100, 'invalid_limit');
@@ -1570,6 +1570,7 @@ export class JournalStore extends ChannelRecords {
         // synchronous decryption and leave room for more than one chat.
         let remaining = 2000;
         for (const thread of this.listThreads(ownerId)) {
+            if (bindingIds && !bindingIds.has(thread.bindingId)) continue;
             if (workspaceId !== undefined && (thread.workspaceId !== workspaceId || thread.archived)) continue;
             if (thread.title.toLowerCase().includes(q)) results.push({ thread });
             if (results.length >= limit) return { results, partial: true };

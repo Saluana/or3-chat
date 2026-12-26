@@ -476,3 +476,27 @@ test('sends, queue mutations and detached answers are rejected while a chat is b
     }
     assert.equal((await deleting).status, 200);
 });
+
+test('device search skips unshared bindings before applying limits and keeps partial', async t => {
+    const f = await setup(t);
+    f.store.createBinding(binding('private'));
+    const shared = f.store.createThread(owner, { bindingId: 'binding', title: 'Shared needle chat' });
+    f.advance(10);
+    // 55 newer private threads matching the query would exhaust the 50-result cap if scanned first.
+    for (let i = 0; i < 55; i++) {
+        f.store.createThread(owner, { bindingId: 'private', title: `Private needle ${i}` });
+    }
+    const first = await f.ask('GET', connectorApi.search('needle'));
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.results.map((r: { thread: { id: string } }) => r.thread.id), [shared.id]);
+    assert.equal(first.partial, false);
+
+    // 50 more shared matches make the device search partial, and `partial` must survive filtering.
+    for (let i = 0; i < 50; i++) {
+        f.store.createThread(owner, { bindingId: 'binding', title: `Shared needle extra ${i}` });
+    }
+    const capped = await f.ask('GET', connectorApi.search('needle'));
+    assert.equal(capped.status, 200);
+    assert.equal(capped.results.length, 50);
+    assert.equal(capped.partial, true);
+});
