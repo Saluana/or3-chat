@@ -51,7 +51,11 @@ const updatePrompt = vi.hoisted(() =>
 
 vi.mock('~/db/prompts', () => ({
     listPrompts: vi.fn(async () => structuredClone(promptState.prompts)),
-    getPrompt: vi.fn(async (id: string) => structuredClone(promptState.prompts.find(row => row.id === id))),
+    PromptConflictError: class extends Error {},
+    openPromptForEditing: async (id: string) => ({
+        record: structuredClone(promptState.prompts.find(row => row.id === id)),
+        save: (patch: Record<string, unknown>) => updatePrompt(id, patch),
+    }),
     createPrompt: vi.fn(),
     softDeletePrompt: vi.fn(),
     updatePrompt,

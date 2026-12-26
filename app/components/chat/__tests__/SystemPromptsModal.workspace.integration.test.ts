@@ -1,4 +1,6 @@
 import 'fake-indexeddb/auto';
+import PromptEditor from '~/components/prompts/PromptEditor.vue';
+import type { Editor } from '@tiptap/vue-3';
 import Dexie from 'dexie';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
@@ -336,5 +338,83 @@ describe('prompt library workspace continuation with real saved prompts', () => 
             expect(modalState().editingPromptId).toBe(transition === 'switch' ? target.promptId : null);
             expect(modalState().view).toBe(transition === 'switch' ? 'edit' : 'detail');
         } finally { release(); await stopping; }
+    });
+});
+
+describe('saved prompt editing baseline', () => {
+    async function openDraft() {
+        const hooks = createTypedHookEngine(createHookEngine());
+        setHookEngine(hooks);
+        const { id, db, promptId } = await fixture('Draft');
+        setActiveWorkspaceDb(id);
+        wrapper = mount(PromptEditor, {
+            props: { promptId },
+            global: { stubs: { ...stubs, UTooltip: { template: '<span><slot /></span>' } } },
+        });
+        const view = wrapper;
+        await vi.waitFor(() => expect(view.find('[aria-label="Add to favorites"]').exists()).toBe(true));
+        const editor = view.getComponent({ name: 'EditorContent' }).props('editor') as Editor;
+        const flush = () => (view.vm as unknown as { flush(): Promise<boolean> }).flush();
+        const read = () => db.posts.get(promptId);
+        return { view, editor, hooks, promptId, read, flush, db };
+    }
+
+    it('protects a same-second edit from stale autosave, Retry and further typing', async () => {
+        const { editor, view, promptId, read, flush } = await openDraft();
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+        await view.get('[aria-label="Add to favorites"]').trigger('click');
+        expect(await flush()).toBe(true);
+        const baseline = await read();
+        expect((await savedPrompts.getPrompt(promptId))?.favorite).toBe(true);
+        await savedPrompts.updatePrompt(promptId, {
+            content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Peer' }] }] },
+        });
+        const committed = await read();
+        expect(committed?.updated_at).toBe(baseline?.updated_at);
+        editor.commands.insertContent('Local');
+        await vi.waitFor(() => expect(view.text()).toContain('Changes could not be saved'));
+        await view.findAll('button').find(button => button.text() === 'Retry')!.trigger('click');
+        expect(await flush()).toBe(false);
+        editor.commands.insertContent(' more');
+        expect(await flush()).toBe(false);
+        expect(editor.getText()).toBe('Local more');
+        expect(await read()).toEqual(committed);
+    });
+
+    it('recovers after two failed writes and advances only after each commit', async () => {
+        const { view, editor, db, read, flush } = await openDraft();
+        const original = await read();
+        const failure = new DOMException('Full', 'QuotaExceededError');
+        vi.spyOn(db.posts, 'put').mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+        editor.commands.insertContent('Draft');
+        expect(await flush()).toBe(false);
+        await view.get('[aria-label="Prompt title"]').setValue('New title');
+        expect(await flush()).toBe(false);
+        expect(await read()).toEqual(original);
+        expect(editor.getText()).toBe('Draft');
+        expect(await flush()).toBe(true);
+        expect(await read()).toMatchObject({ title: 'New title', content: JSON.stringify(editor.getJSON()) });
+        await view.get('[aria-label="Add to favorites"]').trigger('click');
+        expect(await flush()).toBe(true);
+        editor.commands.insertContent(' again');
+        expect(await flush()).toBe(true);
+        expect((await read())?.content).toBe(JSON.stringify(editor.getJSON()));
+    });
+
+    it('keeps the original baseline after a conflict during the write', async () => {
+        const { editor, hooks, promptId, read, flush } = await openDraft();
+        let intervened = false;
+        hooks.addAction('db.prompts.update:action:before', async () => {
+            if (intervened) return;
+            intervened = true;
+            await savedPrompts.updatePrompt(promptId, { title: 'Peer' });
+        });
+        editor.commands.insertContent('Draft');
+        expect(await flush()).toBe(false);
+        const committed = await read();
+        expect(committed?.title).toBe('Peer');
+        expect(await flush()).toBe(false);
+        expect(editor.getText()).toBe('Draft');
+        expect(await read()).toEqual(committed);
     });
 });

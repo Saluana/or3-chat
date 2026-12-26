@@ -224,7 +224,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Saved prompt APIs, autosave and failure recovery, workspace-owned active selections, default preference updates, and modal library loading and close behavior."
+                    "summary": "Saved prompt APIs, autosave, conflicting edits and draft recovery, workspace-owned active selections, default preference updates, and modal library loading and close behavior."
                 },
                 {
                     "name": "document-revisions.md",
