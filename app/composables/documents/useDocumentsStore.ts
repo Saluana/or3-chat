@@ -114,6 +114,19 @@ function draftData<T>(value: T): T {
     return value;
 }
 
+// A still-open writer can outlive acknowledgement of its journal by another
+// tab. It may keep editing the text, but cannot reuse the transferred intake.
+type ConflictJournal = { conflicts?: ([string, EditorConflictDraft | null] | null)[] };
+const publishedIntake = new WeakMap<object, { key: string; owner: string }>();
+function checkConflictIntake(draft: EditorConflictDraft) {
+    if (!draft.provisionalRefs) return;
+    const published = publishedIntake.get(toRaw(draft.provisionalRefs));
+    if (!published) return;
+    const stored = readDocumentDraft(published.key) as ConflictJournal | undefined;
+    if (!ownsDraft(stored) || !Array.isArray(stored?.conflicts) || !stored.conflicts.some(entry =>
+        entry?.[0] === published.owner && entry[1]?.provisionalRefs)) delete draft.provisionalRefs;
+}
+
 function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
     const staged = st.pendingTitle !== undefined || st.pendingContent !== undefined;
     const recovered = recoveredDrafts.get(st) ?? [];
@@ -126,6 +139,7 @@ function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
         }
     }
     const written = syncLocalDraft(id, st, staged, peerOwners, acknowledgingSave);
+    const transfers = new Map<string, Record<string, number>>();
     for (const source of recovered) {
         // Keep a peer's journal separate. Only acknowledge an unchanged
         // snapshot, and only when its own staged fields have been resolved.
@@ -142,9 +156,34 @@ function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
             conflicts: owners,
         } : undefined;
         if (acknowledgeDocumentDraft(source.key, source.snapshot, remaining)) {
+            // The replacement text is already durable. Only transfer intake
+            // after the original writer no longer claims it.
+            for (const [owner, original] of source.owners) {
+                const current = st.editorConflicts?.get(owner);
+                if (written && current && !peerOwners.has(owner) && original.provisionalRefs && typeof original.provisionalRefs === 'object') {
+                    current.provisionalRefs = original.provisionalRefs;
+                    transfers.set(owner, original.provisionalRefs);
+                }
+            }
             source.snapshot = JSON.stringify(remaining);
             source.pending = keepPending;
             source.owners = new Map(owners);
+        }
+    }
+    if (transfers.size) {
+        // Patch only the transferred counts. A failed metadata write must
+        // leave the text durable and the counts available for the next capture.
+        const key = documentDraftKey(st.scope, id, tabWriterId);
+        const stored = readDocumentDraft(key) as ConflictJournal | undefined;
+        if (!ownsDraft(stored) || !Array.isArray(stored?.conflicts)) return;
+        const snapshot = JSON.stringify(stored);
+        for (const entry of stored.conflicts) {
+            if (!entry?.[1]) continue;
+            const refs = transfers.get(entry[0]);
+            if (refs) entry[1].provisionalRefs = refs;
+        }
+        if (acknowledgeDocumentDraft(key, snapshot, stored)) {
+            for (const [owner, refs] of transfers) publishedIntake.set(toRaw(refs), { key, owner });
         }
     }
 }
@@ -172,13 +211,23 @@ function syncLocalDraft(id: string, st: DocState, staged: boolean, peerOwners: S
         return false;
     }
     if (acknowledgingSave && !ownsDraft(readDocumentDraft(key))) return false;
-    return writeDocumentDraft(key, {
+    for (const [, draft] of conflicts) checkConflictIntake(draft);
+    const written = writeDocumentDraft(key, {
         writer: tabWriterId,
         baseline: staged ? draftData(st.record) : undefined,
         title: st.pendingTitle, content: draftData(st.pendingContent),
         provisionalRefs: st.provisional && Object.fromEntries(st.provisional),
         conflicts,
     }, ownsDraft);
+    for (const [owner, draft] of conflicts) {
+        if (!draft.provisionalRefs || typeof draft.provisionalRefs !== 'object') continue;
+        const refs = toRaw(draft.provisionalRefs);
+        // A quota failure can remove our own stale journal. The live buffer
+        // still owns its counts in that case.
+        if (written) publishedIntake.set(refs, { key, owner });
+        else publishedIntake.delete(refs);
+    }
+    return written;
 }
 
 function readIntake(refs?: Record<string, number>) {
@@ -510,6 +559,7 @@ export async function saveDocumentRecoveryCopy(
     st.debouncedSave?.cancel();
     pendingSaves.delete(st);
     const captured = conflict ? undefined : captureIntake(st);
+    if (conflict) checkConflictIntake(conflict);
     const intake = conflict ? readIntake(conflict.provisionalRefs) : captured?.counts;
     const copy = await createDocumentInDb(db, { title: `${draft.title || 'Untitled'} (recovered copy)`, content: draft.content }, undefined, intake);
     captured?.consume();
@@ -666,19 +716,17 @@ export function discardDocumentDraft(id: string, owner: string | undefined, db: 
 export function setDocumentEditorConflict(id: string, key: string, draft: EditorConflictDraft | undefined, db = getDb()): void {
     const st = ensure(id, db);
     const previous = st.editorConflicts?.get(key);
+    const source = previous && recoveredDrafts.get(st)?.find(item => item.owners.has(key));
     if (draft) {
-        if (previous?.provisionalRefs) {
-            // An advanced peer still owns its intake. Do not claim it a second time.
-            const source = recoveredDrafts.get(st)?.find(item => item.owners.has(key));
-            if (!source || JSON.stringify(readDocumentDraft(source.key)) === source.snapshot)
-                draft.provisionalRefs = previous.provisionalRefs;
-        }
+        if (!source && previous?.provisionalRefs) draft.provisionalRefs = previous.provisionalRefs;
         (st.editorConflicts ??= new Map()).set(key, draft);
         syncDraft(id, st);
-    } else if (st.editorConflicts?.delete(key)) {
-        if (previous?.provisionalRefs && !Array.from(st.editorConflicts.values()).includes(previous))
-            void releaseIntake(db, readIntake(previous.provisionalRefs));
+    } else if (previous && st.editorConflicts?.delete(key)) {
+        checkConflictIntake(previous);
+        const refs = source?.owners.get(key)?.provisionalRefs ?? previous.provisionalRefs;
         syncDraft(id, st);
+        if (refs && !source?.owners.has(key) && !Array.from(st.editorConflicts.values()).includes(previous))
+            void releaseIntake(db, readIntake(refs));
     }
 }
 
