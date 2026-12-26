@@ -29,7 +29,21 @@ describe('normalize', () => {
         expect(tiptapToPlainText(JSON.stringify(doc))).toBe('Hello\nWorld');
     });
 
-    it('falls back to raw string for malformed JSON', () => {
+    it('keeps textless editor documents empty in object and serialized form', () => {
+        for (const doc of [
+            { type: 'doc' },
+            { type: 'doc', content: [] },
+            { type: 'doc', content: [{ type: 'paragraph' }] },
+            { type: 'doc', content: [{ type: 'image', attrs: { src: 'local-image' } }] },
+        ]) {
+            expect(tiptapToPlainText(doc)).toBe('');
+            expect(tiptapToPlainText(JSON.stringify(doc))).toBe('');
+        }
+    });
+
+    it('preserves literal JSON and falls back to raw strings for malformed JSON', () => {
+        expect(tiptapToPlainText('{"example":1}')).toBe('{"example":1}');
+        expect(tiptapToPlainText('["example"]')).toBe('["example"]');
         expect(tiptapToPlainText('{not-json')).toBe('{not-json');
     });
 

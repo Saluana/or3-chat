@@ -146,11 +146,13 @@ test('mobile previews preserve search, reopen safely, and open the selected docu
     await query(page).fill('doc: Mobile preview checklist');
     const result = page.getByRole('option', { name: /Mobile preview checklist/ });
     await expect(result).toBeVisible();
+    await expect(result).not.toContainText('"type":"doc"');
     const scrollBefore = await page.locator('.or3-palette-results').evaluate(element => element.scrollTop);
     await result.click();
     const sheet = page.getByRole('dialog', { name: 'Result preview', exact: true });
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole('heading', { name: 'Mobile preview checklist', exact: true })).toBeVisible();
+    await expect(sheet).not.toContainText('"type":"doc"');
     await expect(query(page)).not.toBeFocused();
     // The visible grab handle must dismiss the sheet, not pan the palette.
     const handle = sheet.locator('span.h-1.w-10');

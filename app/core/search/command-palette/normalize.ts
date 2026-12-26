@@ -17,6 +17,10 @@ export function tiptapToPlainText(content: unknown): string {
                 const text = promptJsonToString(
                     parsed as Parameters<typeof promptJsonToString>[0]
                 );
+                // A valid editor document can have no searchable text. Keep
+                // its serialized nodes out of the result and preview.
+                if (parsed && typeof parsed === 'object' && 'type' in parsed && parsed.type === 'doc' &&
+                    (!('content' in parsed) || Array.isArray(parsed.content))) return text;
                 return text || trimmed;
             } catch {
                 return content;
