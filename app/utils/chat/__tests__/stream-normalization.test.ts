@@ -68,6 +68,29 @@ describe('stream message normalization', () => {
         );
     });
 
+    it('waits for a longer replay even when a shorter suffix matches', () => {
+        const stream = createContinuationDeltaNormalizer('abcabc');
+
+        expect(stream.push('>>abc')).toBe('');
+        expect(stream.push('abc!')).toBe('!');
+        expect(stream.finish()).toBe('');
+    });
+
+    it('emits a single final character immediately when replay cannot grow', () => {
+        const stream = createContinuationDeltaNormalizer('abc');
+
+        expect(stream.push('>>c')).toBe(' c');
+        expect(stream.finish()).toBe('');
+    });
+
+    it('flushes an incomplete replay on disconnect', () => {
+        const stream = createContinuationDeltaNormalizer('abc');
+
+        expect(stream.push('>>ab')).toBe('');
+        expect(stream.finish()).toBe(' ab');
+        expect(stream.finish()).toBe('');
+    });
+
     it('ignores malformed deltas and flushes a short prefix-less final chunk', () => {
         const normalizer = createContinuationDeltaNormalizer('Done.');
 
