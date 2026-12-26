@@ -12,9 +12,12 @@ export function paletteOptionDomId(key: string): string {
 }
 
 /** Short recency label for a palette row (timestamps are epoch seconds). */
-export function paletteTimeLabel(updatedAt?: number): string {
+export function paletteTimeLabel(
+    updatedAt?: number,
+    format = formatTimeDisplay
+): string {
     if (!updatedAt) return '';
-    return formatTimeDisplay(updatedAt, computeTimeGroup(updatedAt));
+    return format(updatedAt, computeTimeGroup(updatedAt));
 }
 
 /** Human-readable metadata key, e.g. `mime_type` -> `Mime type`. */
