@@ -11,7 +11,7 @@ export function canonicalHistoryContext(input: { subject: string; workspaceId: s
         || !adapter.readChatHistory || !store) throw new Error('Canonical history reader is unavailable.');
     const authorize = async () => {
         input.signal.throwIfAborted();
-        const membership = (await store.listUserWorkspaces(input.subject)).find((row) => row.id === input.workspaceId);
+        const membership = (await store.listUserWorkspaces(input.subject, input.workspaceId)).find((row) => row.id === input.workspaceId);
         if (!membership) throw new Error('Workspace access is unavailable.');
         requireCan({ authenticated: true, user: { id: input.subject }, workspace: { id: input.workspaceId, name: membership.name }, role: membership.role },
             input.permission ?? 'workspace.read', { kind: 'workspace', id: input.workspaceId });
