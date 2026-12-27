@@ -292,7 +292,10 @@ From the deployment directory, inspect `npx @or3/cloud status`,
 exact paths and permissions named in the error, then run `npx @or3/cloud recover`
 to retry standalone-backup recovery. Recovery attempts the required service
 restart independently of artifact cleanup; if either fails the operation stays
-pending. It preserves verified backups and the intentionally stopped state.
+pending. If recovery cannot revalidate a previously verified backup, it leaves
+the backup and its export receipt untouched. Check the reported error and fix
+any read access problems before retrying `recover`. A healthy service alone
+does not confirm backup integrity. Recovery preserves an intentionally stopped service.
 Do not manually remove recovery locks or use an unverified partial artifact.
 
 See the [backup consistency design](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/cloud-backup-consistency.md)
