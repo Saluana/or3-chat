@@ -3,6 +3,8 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { nextTick, ref } from 'vue';
 import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
 import { agentBinding, agentThread, approvalRequest, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
+import { setCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
+import { fakeCloud } from '~/composables/agents/cloud/__tests__/fake-cloud';
 import { previewText } from '~/utils/sidebar/agent-history';
 import SidebarAgentsPage from '../SidebarAgentsPage.vue';
 
@@ -11,7 +13,7 @@ vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ useActiveSidebarPage: () => ({}) }));
 const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined }));
 vi.mock('~/composables/agents/linked/useLinkedDevice', () => ({ useLinkedDevice: () => linked.device }));
-vi.mock('~/composables/agents/useAgentAccess', () => ({ useAgentAccess: () => ({}) }));
+vi.mock('~/composables/agents/useAgentAccess', () => ({ useAgentAccess: () => ({ trustedClient: true }) }));
 vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: () => ({}) }));
 vi.mock('~/composables/auth/useViewOnlyAccess', () => ({ useViewOnlyAccess: () => ref(false) }));
 vi.mock('~/components/agents/AgentConnectDialog.vue', () => ({ default: {} }));
@@ -19,7 +21,7 @@ vi.mock('~/components/agents/AgentThreadMenu.vue', () => ({ default: {} }));
 vi.mock('~/components/agents/AgentAvatar.vue', () => ({ default: {} }));
 
 enableAutoUnmount(afterEach);
-afterEach(() => { linked.device = undefined; setAgentSession(null); vi.useRealTimers(); });
+afterEach(() => { linked.device = undefined; setAgentSession(null); setCloudAgents(null); vi.useRealTimers(); });
 async function setup() {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const thread = agentThread({ title: 'Plans', updatedAt: 3 });
@@ -39,6 +41,20 @@ async function setup() {
 }
 
 describe('Agents sidebar', () => {
+    it('shows one empty search result when neither cloud nor local agents match', async () => {
+        const cloud = fakeCloud().open();
+        setCloudAgents(cloud);
+        await cloud.load();
+        const { wrapper, search } = await setup();
+        await search('missing');
+        expect(wrapper.text().match(/No matching agents or chats/g)).toHaveLength(1);
+        await search('grok');
+        expect(wrapper.find('[data-cloud-agent]').exists()).toBe(true);
+        expect(wrapper.text()).not.toContain('No matching');
+        await search('hermes');
+        expect(wrapper.text()).not.toContain('No matching');
+    });
+
     it('adds an agent in place, and in the Mac app also opens the agents page', async () => {
         const here = await setup();
         expect(here.wrapper.find('[data-add-agent]').exists()).toBe(true);

@@ -1,4 +1,8 @@
-import { expect, it } from 'vitest';
+import { recordCipher } from '../adapter';
+import { IncomingMessage, ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
+import { hasWorker, notifyWorker, waitForFollowup } from '../muse-followup';
+import { expect, it, vi } from 'vitest';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -17,7 +21,8 @@ it('takes the test number with words around it, and leaves every other answer al
     const store = { reply: (_: string, __: string, text: string) => { kept.push(text); return crypto.randomUUID(); } } as unknown as InboxStore;
     const grant = { id: 'a', status: 'testing', challenge: '171317' } as Grant;
     const server = new McpServer({ name: 'or3', version: '1' });
-    registerInbox(server, async () => ({ grant, store }), () => undefined);
+    registerInbox(server, async () => ({ grant, store }), () => undefined,
+        { store, origin: 'https://test.invalid', cipher: recordCipher(Buffer.alloc(32), 'test') });
     const client = new Client({ name: 'test', version: '1' });
     const [near, far] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(far), client.connect(near)]);
@@ -30,4 +35,80 @@ it('takes the test number with words around it, and leaves every other answer al
         expect(kept).toEqual(['171317', 'What number?', 'It was 171317 before.']);
         for (const tool of (await client.listTools()).tools) expect(tool.description, tool.name).toBeTruthy();
     } finally { await client.close(); }
+});
+
+it('stores the reply before waiting, then delivers only a newly authenticated follow-up', async () => {
+    const res = new ServerResponse(new IncomingMessage(new Socket()));
+    const grant = { id: 'm', binding: 'muse:1', status: 'active' } as Grant;
+    const receipt = crypto.randomUUID();
+    let queued: string | undefined;
+    let enabled = true;
+    let fresh = true;
+    const store = {
+        replyOnce: () => ({ receipt, fresh }),
+        findIssuer: () => enabled ? { payload: JSON.stringify({ channel: 'one' }) } : undefined,
+        queuedMuse: () => queued,
+        read: vi.fn(() => ({ requestId: queued, text: 'follow up' })),
+    } as unknown as InboxStore;
+    const access = vi.fn(async () => ({ grant, store }));
+    const server = new McpServer({ name: 'or3', version: '1' });
+    registerInbox(server, access, () => undefined,
+        { store, origin: 'https://test.invalid', cipher: recordCipher(Buffer.alloc(32), 'test') }, res);
+    const client = new Client({ name: 'test', version: '1' });
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(far), client.connect(near)]);
+    const reply = () => client.callTool({ name: 'inbox_reply',
+        arguments: { requestId: crypto.randomUUID(), text: 'hi', waitForNext: true } });
+    try {
+        const pending = reply();
+        await vi.waitFor(() => expect(hasWorker('m')).toBe(true));
+        queued = crypto.randomUUID();
+        notifyWorker('m');
+        expect((await pending).structuredContent).toEqual({ replyId: receipt, next: { requestId: queued, text: 'follow up' } });
+        expect(access).toHaveBeenCalledTimes(2);
+        expect(hasWorker('m')).toBe(false);
+        expect(store.read).toHaveBeenCalledWith('m', true);
+        fresh = false;
+        expect((await reply()).structuredContent).toEqual({ replyId: receipt });
+        fresh = true;
+        queued = undefined;
+        const stopped = reply();
+        await vi.waitFor(() => expect(hasWorker('m')).toBe(true));
+        enabled = false;
+        queued = crypto.randomUUID();
+        notifyWorker('m');
+        expect((await stopped).structuredContent).toEqual({ replyId: receipt });
+        expect(store.read).toHaveBeenCalledTimes(1);
+    } finally { await client.close(); }
+});
+
+it('releases idle and disconnected workers and rechecks authorization before a queued read', async () => {
+    vi.useFakeTimers();
+    try {
+        const res = new ServerResponse(new IncomingMessage(new Socket()));
+        const grant = { id: 'idle', binding: 'muse:2', status: 'active' } as Grant;
+        const read = vi.fn();
+        let queued = false;
+        const store = {
+            findIssuer: () => ({ payload: JSON.stringify({ channel: 'two' }) }),
+            queuedMuse: () => queued ? 'pending' : undefined,
+        } as unknown as InboxStore;
+        const access = vi.fn(async () => { throw Error('denied'); });
+        const wait = () => waitForFollowup(store, grant, res, access, read);
+        const idle = wait();
+        expect(hasWorker(grant.id)).toBe(true);
+        await vi.advanceTimersByTimeAsync(22_000);
+        await idle;
+        expect(hasWorker(grant.id)).toBe(false);
+        const disconnected = wait();
+        res.emit('close');
+        await disconnected;
+        expect(hasWorker(grant.id)).toBe(false);
+        expect(access).not.toHaveBeenCalled();
+        queued = true;
+        await expect(wait()).rejects.toThrow('denied');
+        expect(read).not.toHaveBeenCalled();
+        expect(hasWorker(grant.id)).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
 });

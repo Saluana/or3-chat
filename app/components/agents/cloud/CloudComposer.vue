@@ -23,8 +23,8 @@ const text = defineModel<string>({ required: true });
 /** `send` also when it isn't ready, so the pane can say why. */
 const emit = defineEmits<{ send: [] }>();
 
-const { attachButtonProps, attachmentRemoveBtnProps, sendButtonProps, mainContainerProps, editorProps } = useChatInputTheme(useIcon('ui.close'));
-const icons = { attach: useIcon('chat.attach'), file: useIcon('external-agent.file.text'), send: useIcon('chat.send'), busy: useIcon('ui.loading') };
+const icons = { close: useIcon('ui.close'), attach: useIcon('chat.attach'), file: useIcon('external-agent.file.text'), send: useIcon('chat.send'), busy: useIcon('ui.loading') };
+const { attachButtonProps, attachmentRemoveBtnProps, sendButtonProps, mainContainerProps, editorProps } = useChatInputTheme(icons.close);
 const field = ref<HTMLTextAreaElement>();
 const files = defineModel<CloudAttachment[]>('files', { default: () => [] });
 const picker = ref<HTMLInputElement>();
@@ -35,6 +35,11 @@ const controller = new AbortController();
 onBeforeUnmount(() => controller.abort());
 const hasMessage = computed(() => !preparing.value && (!!text.value.trim() || !!files.value.length));
 const canSend = computed(() => props.ready && !props.sending && hasMessage.value);
+
+function remove(index: number) {
+    files.value = files.value.filter((_, i) => i !== index);
+    error.value = '';
+}
 
 async function add(selected: File[]) {
     if (!selected.length || preparing.value || props.sending) return;
@@ -49,7 +54,7 @@ async function add(selected: File[]) {
         for (const file of selected) batch.push(await prepareFile(file, controller.signal));
         if (controller.signal.aborted) return;
         if (!attachments.safeParse(batch).success) {
-            error.value = 'Send fewer files at once. Each message can include 512 KB of images and 32 KB of text.';
+            error.value = 'Send fewer files. Images and downloads share a 512 KB limit.';
             return;
         }
         files.value = batch;
@@ -99,7 +104,7 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
 </script>
 
 <template>
-    <ChatComposerShell size="sm" :class="['cloud-composer chat-input-main--agent chat-input-main--multiline', boxClass, mainContainerProps?.class,
+    <ChatComposerShell data-chat-input size="sm" :class="['cloud-composer chat-input-main--agent chat-input-main--multiline', boxClass, mainContainerProps?.class,
         { 'chat-input-main--has-attachments': files.length, 'ring-2 ring-primary': drag }]"
         :data-theme-target="mainContainerProps?.['data-theme-target']" :data-theme-matches="mainContainerProps?.['data-theme-matches']"
         @dragover.prevent="drag = !!$event.dataTransfer?.types.includes('Files')" @dragleave="drag = false" @drop.stop="drop"
@@ -123,6 +128,13 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
                         <UIcon :name="icons.attach.value" class="size-4" />
                     </UButton>
                 </div>
+                <div v-if="files.length" class="cloud-compact-files">
+                    <button v-for="(file, index) in files" :key="index" type="button" :disabled="preparing"
+                        :aria-label="'Remove ' + file.name" :title="file.name" @click.stop="remove(index)">
+                        <span class="truncate">{{ file.name }}</span>
+                        <UIcon :name="icons.close.value" class="size-4 shrink-0" aria-hidden="true" />
+                    </button>
+                </div>
             </template>
             <template #send>
                 <UButton v-bind="sendButtonProps" type="button" class="chat-input-send-btn" aria-label="Send message"
@@ -141,7 +153,7 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
                     <span class="w-full truncate text-xs">{{ file.name }}</span>
                 </div>
                 <UButton v-bind="attachmentRemoveBtnProps" :aria-label="'Remove ' + file.name" :disabled="preparing"
-                    @click.stop="files = files.filter((_, i) => i !== index); error = ''" />
+                    @click.stop="remove(index)" />
             </div>
         </div>
     </ChatComposerShell>
@@ -163,4 +175,20 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
     resize: none;
 }
 .cloud-composer__text::placeholder { color: var(--md-on-surface-variant); opacity: 1; }
+.cloud-compact-files { display: none; }
+/* The shared composer hides the preview grid with the landscape keyboard open. */
+@container app-viewport (height < 140px) {
+    .cloud-composer :deep(.chat-input-inner-container > p) { grid-column: 1 / -1; }
+    .cloud-compact-files { display: flex; max-width: 40vw; gap: 0.25rem; overflow-x: auto; }
+    .cloud-composer .chat-input-bottom-controls .cloud-compact-files button {
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: 0.25rem;
+        width: auto !important;
+        max-width: 7rem;
+        padding-inline: 0.375rem;
+        font-size: 0.8125rem;
+    }
+}
 </style>

@@ -4,13 +4,12 @@ import { createApp, createRouter, toNodeListener } from 'h3';
 import { createServer } from 'node:http';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { initializeSqliteDb, destroySqliteDb } from '../../../node_modules/or3-provider-sqlite/dist/runtime/server/db/kysely.js';
-import { runMigrations } from '../../../node_modules/or3-provider-sqlite/dist/runtime/server/db/migrate.js';
-import { createInboxStore } from '../../../node_modules/or3-provider-sqlite/dist/runtime/server/mcp/store.js';
+import { openInboxSqlite, sqliteTest } from './sqlite';
 import { cloudInvitation, cloudTurn, cloudTurnsPage } from '../../../shared/mcp/cloud-agents';
 import { registerInboxStore } from '../store';
 import { testRuntimeConfig } from '../../../tests/setup';
 import { ownerRoute } from '../owner';
+import download from '../../api/mcp/attachments/[token]';
 import mcp from '../../api/mcp';
 import oauth from '../../api/mcp-issuer/[...path]';
 import discovery from '../discovery';
@@ -37,14 +36,17 @@ vi.mock('../../secrets/registry', () => ({ accountVaultInventory: () => undefine
 }) }));
 vi.mock('../../utils/rate-limit/store', () => ({ getRateLimitProvider: () => ({ checkAndRecord: async () => ({ allowed: !fixture.limited }) }) }));
 
-it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and revokes', async () => {
+sqliteTest('pairs and answers through HTTP with SQLite, enforces ownership, redacts and revokes', async () => {
+    const sqlite = await openInboxSqlite();
     const config = testRuntimeConfig.value as Record<string, unknown>;
     testRuntimeConfig.value = { ...config, auth: { enabled: true },
         sync: { provider: 'sqlite' }, secrets: { namespace: 'test' }, security: { proxy: {} } };
     const log = vi.spyOn(console, 'info').mockImplementation(() => {});
     const app = createApp();
     const router = createRouter();
-    router.use('/api/mcp', mcp).use('/api/mcp-issuer/**', oauth).use('/.well-known/**', discovery)
+    router.use('/api/mcp/attachments/:token', download).use('/api/mcp', mcp).use('/api/mcp-issuer/**', oauth).use('/.well-known/**', discovery)
+        .get('/owner', ownerRoute('list'))
+        .delete('/owner/:id/setup', ownerRoute('cancelSetup')).delete('/owner/:id/history', ownerRoute('erase'))
         .post('/owner', ownerRoute('invite')).post('/owner/consent', ownerRoute('consent'))
         .post('/owner/:id/confirm', ownerRoute('confirm')).put('/owner/:id/routine', ownerRoute('routine'))
         .post('/owner/:id/turns', ownerRoute('send')).get('/owner/:id/turns', ownerRoute('page'))
@@ -68,17 +70,17 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
     let agent: Awaited<ReturnType<typeof startAgent>> | undefined;
     try {
         expect(await availability()).toBe('no_store');
-        await runMigrations(await initializeSqliteDb({ path: ':memory:' }));
-        const store = createInboxStore();
+        const { store } = sqlite;
         registerInboxStore({ id: 'sqlite', create: () => store });
         const active = await availability();
         expect(typeof active === 'string' ? active : 'ready').toBe('ready');
         expect((await fetch(origin + '/api/mcp', { headers: { cookie: 'session=fake' } })).status).toBe(401);
         agent = await startAgent(origin);
         const jar = new Map<string,string>();
-        async function call(url: string, body?: unknown, method = body ? 'POST' : 'GET') {
+        async function call(url: string, body?: unknown, method = body ? 'POST' : 'GET', current = true) {
             const response = await fetch(new URL(url, origin), {
                 method, redirect: 'manual', body: JSON.stringify(body), headers: {
+                    ...(current ? { 'x-or3-inbox-version': '2' } : {}),
                     origin, accept: 'text/html', 'content-type': 'application/json', 'x-or3-agents-intent': 'link',
                     'x-or3-cloud-intent': 'mutation', cookie: [...jar.values()].join('; '),
                 },
@@ -87,6 +89,13 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
             return response;
         }
         expect((await fetch(origin + '/owner', { method: 'POST' })).status).toBe(403);
+        const cancelled = cloudInvitation.parse(await (await call('/owner', { name: 'cancel', provider: 'grok' })).json());
+        const cancel = '/owner/' + cancelled.agent.id + '/setup';
+        fixture.workspace = 'other';
+        expect((await call(cancel, {}, 'DELETE')).status).toBe(404);
+        fixture.workspace = 'ws';
+        expect((await call(cancel, {}, 'DELETE')).status).toBe(200);
+        expect(store.get(cancelled.agent.id)).toBeUndefined();
         const invitation = cloudInvitation.parse(await (await call('/owner', { name: 'fixture', provider: 'grok' })).json());
         const id = invitation.agent.id;
         const base = '/owner/' + id;
@@ -107,7 +116,8 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
         await agent.answer();
         expect(store.get(id)?.status).toBe('active');
         const turns = base + '/turns';
-        const input = { clientId: 'stable', text: 'SENTINEL' };
+        const file = { name: "bird's 🐦.txt", data: 'z'.repeat(33000) + 'OR3_END', mimeType: 'text/plain' };
+        const input = { clientId: 'stable', text: 'SENTINEL', attachments: [file] };
         expect((await call(turns, { ...input, text: '💡'.repeat(4097) })).status).toBe(413);
         fixture.limited = true;
         expect((await call(turns, input)).status).toBe(429);
@@ -116,6 +126,12 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
         expect((await call(turns, { ...input, text: 'x'.repeat(65536) })).status).toBe(413);
         expect((await call(turns, { ...input, owner: 'other' })).status).toBe(400);
         const turn = cloudTurn.parse(await (await call(turns, input)).json());
+        expect((await call(base, {}, 'DELETE', false)).status).toBe(409);
+        expect(store.get(id)?.status).toBe('active');
+        expect((await call(base + '/setup', {}, 'DELETE')).status).toBe(409);
+        expect((await call(base + '/history', {}, 'DELETE')).status).toBe(409);
+        expect(await (await call('/owner')).json()).toMatchObject({ agents: [{ id, revision: expect.any(Number) }] });
+        expect(JSON.stringify(await (await call('/owner', undefined, 'GET', false)).json())).not.toContain('"revision"');
         expect(cloudTurn.parse(await (await call(turns + '/stable')).json()).requestId).toBe(turn.requestId);
         expect((await call(turns, { ...input, text: 'conflict' })).status).toBe(409);
         // Nothing was sent, so it is tried again instead of staying uncertain.
@@ -127,7 +143,31 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
         await dispatch();
         clock.mockRestore();
         expect(store.status(id, 'stable')?.alert).toBe('accepted');
-        await agent.answer('answer');
+        const item = await agent.answer('answer');
+        const info = item.attachments![0]!;
+        expect(info.sizeBytes).toBe(file.data.length);
+        const url = info.downloadUrl!;
+        expect(new URL(url).origin).toBe(origin);
+        expect(Date.parse(info.expiresAt!)).toBeLessThanOrEqual(Date.now() + 86400000);
+        expect((await fetch(url, { method: 'HEAD' })).status).toBe(200);
+        expect((await fetch(url, { headers: { 'sec-purpose': 'prefetch' } })).status).toBe(404);
+        expect((await fetch(url, { headers: { range: 'bytes=1-' } })).status).toBe(404);
+        const pair = await Promise.all([fetch(url), fetch(url)]);
+        expect(pair.map(r => r.status).sort()).toEqual([200, 404]);
+        const accepted = pair.find(r => r.ok)!;
+        expect(accepted.headers.get('cache-control')).toContain('no-store');
+        expect(accepted.headers.get('content-disposition')).toContain('bird%27s%20');
+        expect(await accepted.text()).toBe(file.data);
+        expect((await fetch(url, { headers: { range: 'bytes=1-', 'if-range': accepted.headers.get('etag')! } })).status).toBe(404);
+        await expect(agent.renew('other.' + info.attachmentId.split('.')[1] + '.0')).rejects.toThrow();
+        await expect(agent.renew(info.attachmentId.slice(0, -1) + '1')).rejects.toThrow();
+        const replaced = await agent.renew(info.attachmentId);
+        const renewed = await agent.renew(info.attachmentId);
+        expect((await fetch(replaced)).status).toBe(404);
+        expect(await (await fetch(renewed)).text()).toBe(file.data);
+        const pending = await agent.renew(info.attachmentId);
+        expect(JSON.stringify(log.mock.calls)).not.toContain(new URL(url).pathname.split('/').pop());
+        expect(JSON.stringify(log.mock.calls)).not.toContain('OR3_END');
         expect(cloudTurnsPage.parse(await (await call(turns)).json()).turns.at(-1)?.reply?.text).toBe('answer');
         fixture.owner = 'other';
         expect((await call(turns)).status).toBe(404);
@@ -137,12 +177,17 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
         fixture.workspace = 'ws';
         expect((await call(turns, { ...input, clientId: 'new' })).status).toBe(200);
         fixture.member = false;
+        expect((await fetch(pending)).status).toBe(404);
         await dispatch();
         expect(store.get(id)?.status).toBe('revoked');
         await expect(agent.assertDenied(turn.requestId)).rejects.toThrow();
         await dispatch();
         expect(fixture.secret).toBe('');
         fixture.member = true;
+        expect((await call(base + '/history', {}, 'DELETE', false)).status).toBe(409);
+        expect(store.status(id, 'stable')?.requestId).toBe(turn.requestId);
+        expect((await call(base + '/history', {}, 'DELETE')).status).toBe(200);
+        expect(store.get(id)).toBeUndefined();
         const actor = { owner: 'owner', workspace: 'ws' };
         const expiring = store.invite(actor, 'expiring', 'test-digest', 1);
         store.pair(actor, 'test-digest', 'test-binding', 'test-challenge', 1);
@@ -167,7 +212,7 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
         await agent?.close();
         http.close();
         http.closeAllConnections();
-        await destroySqliteDb();
+        await sqlite.destroySqliteDb();
         testRuntimeConfig.value = config;
         vi.unstubAllEnvs();
         log.mockRestore();

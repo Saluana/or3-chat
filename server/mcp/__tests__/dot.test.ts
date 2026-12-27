@@ -52,7 +52,9 @@ it('checks the callback, protects subscription secrets, rotates signatures and e
         expect(row).toBeUndefined();
         echo = true;
         const original = await watch();
+        vi.setSystemTime(Date.now() + 10_000);
         expect(await watch()).toEqual(original);
+        expect(subscription(app, grant)?.renewed).toBe(Date.now());
         expect(http).toHaveBeenCalledTimes(2);
         expect(JSON.stringify(row)).not.toContain(first);
         expect(JSON.stringify(row)).not.toContain(url);
@@ -72,10 +74,16 @@ it('checks the callback, protects subscription secrets, rotates signatures and e
         vi.setSystemTime(Date.now() + 30000);
         expect(subscription(app, grant)).toBeUndefined();
         http.mockClear();
-        await deliver();
+        expect(await deliver()).toBe('deferred');
         expect(http).not.toHaveBeenCalled();
         status = 200;
         await watch();
+        http.mockClear();
+        expect(await deliverDot(app, grant, 'one', async () => { row = undefined; })).toBe('deferred');
+        expect(http).not.toHaveBeenCalled();
+        await watch();
+        http.mockRejectedValueOnce(Error('lost response'));
+        expect(await deliver()).toBe('uncertain');
         status = 410;
         expect(await deliver()).toBe('uncertain');
         expect(row).toBeUndefined();

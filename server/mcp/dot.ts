@@ -20,7 +20,7 @@ const subscribe = identity.extend({
     delivery: delivery.extend({ secret }), cursor: z.null().optional(), ttlMs: z.number().int().positive().nullish(),
 });
 type Subscription = {
-    id: string; url: string; secret: string; verified: number; expires: number;
+    id: string; url: string; secret: string; verified: number; renewed?: number; expires: number;
     previous?: { secret: string; until: number };
 };
 type App = { store: InboxStore; cipher: ReturnType<typeof recordCipher>; fixtureCallback?: string };
@@ -90,7 +90,7 @@ export function registerDot(server: McpServer, app: App, access: () => Promise<{
         if (current && current.id !== id) throw new McpError(-32602, 'Stop monitoring in the first chat before connecting another.');
         const now = Date.now();
         const sub: Subscription = {
-            id, url, secret, verified: current?.verified ?? 0,
+            id, url, secret, renewed: now, verified: current?.verified ?? 0,
             expires: Math.min(grant.expires, now + Math.min(params.ttlMs ?? 3600000, 3600000)),
             previous: current && current.secret !== secret ? { secret: current.secret, until: now + 60000 }
                 : current?.previous && current.previous.until > now ? current.previous : undefined,
@@ -127,19 +127,28 @@ export function registerDot(server: McpServer, app: App, access: () => Promise<{
 
 export async function deliverDot(app: App, grant: Grant, requestId: string, beforeSend: () => Promise<void>) {
     const sub = subscription(app, grant);
+    if (!sub) return 'deferred';
     const turn = app.store.page(grant.id).turns.find(t => t.requestId === requestId);
-    if (!sub || !turn) return 'uncertain';
+    if (!turn) return 'uncertain';
+    let failure: 'failed' | 'deferred' | 'uncertain' = 'failed';
     try {
         const { status } = await post(app, sub, requestId, {
             eventId: requestId, name, timestamp: new Date(turn.createdAt).toISOString(), data: { requestId }, cursor: null,
         }, async () => {
             await beforeSend();
             const latest = subscription(app, grant);
-            if (latest?.id !== sub.id || latest.secret !== sub.secret) throw Error('denied');
+            if (latest?.id !== sub.id || latest.secret !== sub.secret) {
+                failure = 'deferred';
+                throw Error('denied');
+            }
+            // Once submitted, a lost response is not proof of a rejected event.
+            failure = 'uncertain';
         });
         if (status >= 200 && status < 300) return 'accepted';
         if (status === 410 && subscription(app, grant)?.verified === sub.verified) app.store.removeIssuer(kind, grant.id);
         // Only "failed" goes through the store's bounded retry queue.
         return status === 429 || status === 408 || status >= 500 ? 'failed' : 'uncertain';
-    } catch { return 'failed'; }
+    } catch {
+        return failure;
+    }
 }

@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import {
     detectPackageManager,
     execPackageCommand,
+    runForegroundCommand,
 } from '../../shared/cloud/wizard/package-manager';
-import { nuxtRuntime } from '../../shared/dev/nuxt-runtime';
+import { nuxtRuntime, usesSqliteProvider } from '../../shared/dev/nuxt-runtime';
+import { buildInboxSqlite } from '../../shared/dev/inbox-sqlite';
 import { prepareSourceSecrets } from '../../shared/dev/secrets';
 import { prepareConvexBackend } from '../../shared/dev/convex-backend';
 
@@ -75,6 +77,19 @@ export async function runNuxtTask(
         loadDotenv({ processEnv: fileEnv, quiet: true });
     }
     const taskEnv = { ...fileEnv, ...env };
+    // Never carry a local artifact into an ordinary build from the environment.
+    delete taskEnv.OR3_INBOX_SQLITE_BUILD;
+    if (task === 'build' && args.includes('--inbox-sqlite')) {
+        const source = taskEnv.OR3_PROJECT_SQLITE_SOURCE;
+        const driver = taskEnv.OR3_SQLITE_DRIVER?.trim().toLowerCase() || 'better-sqlite3';
+        if (!source || !usesSqliteProvider(taskEnv) || taskEnv.OR3_LOCAL_PROVIDERS === 'false' ||
+            !['better-sqlite3', 'better', 'sqlite'].includes(driver)) {
+            throw new Error('--inbox-sqlite requires an SSR better-sqlite3 profile, OR3_PROJECT_SQLITE_SOURCE and local providers enabled.');
+        }
+        taskEnv.OR3_INBOX_SQLITE_BUILD = await buildInboxSqlite(resolve(source), (cwd, label) =>
+            runForegroundCommand({ command: 'bun', args: ['run', 'build'] }, { cwd, label }),
+        );
+    }
     // Apply Nuxt preview's runtime default before the custody preflight.
     if (task === 'preview') taskEnv.NODE_ENV ||= 'production';
     // Prerender has no account credentials. Keep custody out of the build

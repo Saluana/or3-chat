@@ -224,7 +224,13 @@ function toggleHistory(id: string) {
                     </div>
                 </div>
             </section>
-            <CloudAgentRows :query="query" />
+            <CloudAgentRows :query="query">
+                <template #empty>
+                    <p v-if="query && !rows.length && nothingToList" role="status" class="px-2 py-3 text-sm text-muted">
+                        {{ searching ? 'Searching…' : noMatch }}
+                    </p>
+                </template>
+            </CloudAgentRows>
             <AgentListSkeleton v-if="!rows.length && !nothingToList && state.status === 'connecting'" compact label="Connecting…" />
             <div v-else-if="!rows.length && !nothingToList" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
                 <AgentAvatar hide-harness agent-key="hermes" :sleeping="!ready || !state.host?.userEnabled || state.host.paused" />

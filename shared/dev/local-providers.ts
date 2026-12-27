@@ -1,16 +1,27 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runForegroundCommand } from '../cloud/wizard/package-manager';
+import { buildInboxSqlite } from './inbox-sqlite';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Only the dev launcher supplies this map, after successful local builds. */
+/** Local modules must be built by the launcher before selection. */
 export function resolveDevProviderModule(
     moduleId: string,
     env: NodeJS.ProcessEnv = process.env,
 ): string {
+    // An explicitly requested qualification build can replace only SQLite.
+    if (moduleId === 'or3-provider-sqlite/nuxt' && env.OR3_INBOX_SQLITE_BUILD &&
+        env.OR3_PROJECT_SQLITE_SOURCE && env.OR3_LOCAL_PROVIDERS !== 'false') {
+        const entry = env.OR3_INBOX_SQLITE_BUILD;
+        if (entry !== resolve(env.OR3_PROJECT_SQLITE_SOURCE, 'dist/module.mjs')) {
+            throw new Error('Prepared SQLite module does not match OR3_PROJECT_SQLITE_SOURCE.');
+        }
+        if (!existsSync(entry)) throw new Error(`Prepared SQLite module disappeared: ${entry}`);
+        return entry;
+    }
     const requiredForPluginDevelopment = Boolean(
         env.OR3_PLUGIN_WATCH_ROOT && moduleId === 'or3-provider-basic-auth/nuxt'
     );
@@ -21,12 +32,15 @@ export function resolveDevProviderModule(
         const modules = isRecord(parsedModules) ? parsedModules : {};
         const entry = modules[moduleId];
         if (typeof entry === 'string' && existsSync(entry)) return entry;
+        if (entry && moduleId === 'or3-provider-sqlite/nuxt' && env.OR3_PROJECT_SQLITE_SOURCE) {
+            throw new Error('Prepared SQLite module disappeared. Restart development to rebuild it.');
+        }
         if (requiredForPluginDevelopment) {
             throw new Error('Watched plugin development requires the prepared local Basic Auth provider.');
         }
         if (entry) console.warn(`[or3-local] ${moduleId}: local build disappeared; using installed package.`);
     } catch (error) {
-        if (requiredForPluginDevelopment) throw error;
+        if (requiredForPluginDevelopment || (env.OR3_PROJECT_SQLITE_SOURCE && moduleId === 'or3-provider-sqlite/nuxt')) throw error;
         console.warn('[or3-local] Invalid dev provider map; using installed packages.');
     }
     return moduleId;
@@ -54,6 +68,13 @@ export async function prepareLocalProviders(
     for (const name of Object.keys(dependencies).filter((name) =>
         /^or3-provider-[a-z0-9-]+$/.test(name) && (!watchedAuthProvider || name === watchedAuthProvider)
     ).sort()) {
+        if (name === 'or3-provider-sqlite' && env.OR3_PROJECT_SQLITE_SOURCE) {
+            // No fallback to the pre-inbox package for an explicit checkout.
+            modules[`${name}/nuxt`] = await buildInboxSqlite(
+                resolve(projectRoot, env.OR3_PROJECT_SQLITE_SOURCE), build,
+            );
+            continue;
+        }
         const root = resolve(projectRoot, '..', name);
         try {
             const parsedLocal: unknown = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));

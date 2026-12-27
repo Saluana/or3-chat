@@ -4,10 +4,11 @@
  * going to another device carries on at the same step.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
-import { DOT_REQUEST, endsAt, failureText, inHalves, PATIENCE_MS, providerName, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
+import { DOT_REQUEST, MUSE_REQUEST, museSetup, endsAt, failureText, inHalves, PATIENCE_MS, providerName, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
 import { useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { useIcon } from '~/composables/useIcon';
 import type { CloudProvider } from '~~/shared/mcp/cloud-agents';
+import MuseDelivery from './MuseDelivery.vue';
 import CloudCopyField from './CloudCopyField.vue';
 
 const props = defineProps<{ provider: CloudProvider }>();
@@ -19,6 +20,8 @@ const cloud = useCloudAgents();
 const ids = useId();
 const checkIcon = useIcon('ui.check');
 const dot = props.provider === 'chatgpt';
+const muse = props.provider === 'muse';
+const direct = dot || muse;
 const service = providerService(props.provider);
 const agent = computed(() => agentId.value ? cloud.agent(agentId.value) : undefined);
 const name = ref(providerName(props.provider));
@@ -36,7 +39,7 @@ const clock = setInterval(() => { now.value = Date.now(); }, 1000);
 type Step = 'start' | 'code' | 'expired' | 'compare' | 'subscribe' | 'routine' | 'test' | 'done' | 'gone';
 const step = computed<Step>(() => {
     if (!agentId.value) return 'start';
-    if (dot && agent.value && ['pending', 'confirm', 'revoked'].includes(agent.value.status)) return 'start';
+    if (direct && agent.value && ['pending', 'confirm', 'revoked'].includes(agent.value.status)) return 'start';
     switch (agent.value?.status) {
         case 'pending': return invitation.value && invitation.value.expiresAt > now.value ? 'code' : 'expired';
         case 'confirm': return agent.value.inviteExpiresAt && agent.value.inviteExpiresAt <= now.value ? 'gone' : 'compare';
@@ -73,14 +76,14 @@ watch([step, () => Math.floor(now.value / 5000)], ([at]) => {
     if (at === 'test' && !document.hidden) void cloud.refresh(agentId.value!);
 }, { immediate: true });
 
-const dotSetup = computed(() => cloud.state.providers.find(p => p.provider === 'chatgpt')?.setup);
-const waitingForDot = () => dot && step.value === 'start';
-const follow = cloud.followSetup(() => agentId.value, waitingForDot);
+const providerSetup = computed(() => cloud.state.providers.find(p => p.provider === props.provider)?.setup);
+const waitingForApproval = () => direct && step.value === 'start';
+const follow = cloud.followSetup(() => agentId.value, waitingForApproval);
 // The new inbox appears only after approval in the OAuth tab.
 const existing = new Set(cloud.state.agents.map(a => a.id));
 watch(() => cloud.state.agents, agents => {
-    if (!waitingForDot()) return;
-    const connected = agents.find(a => a.provider === 'chatgpt' && !existing.has(a.id) &&
+    if (!waitingForApproval()) return;
+    const connected = agents.find(a => a.provider === props.provider && !existing.has(a.id) &&
         (a.status === 'testing' || a.status === 'active'));
     if (connected) agentId.value = connected.id;
 });
@@ -137,10 +140,10 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
 
 <template>
     <section class="cloud-setup" :data-step="step" :aria-busy="!!busy">
-        <header :class="{ 'sr-only': waitingForDot() }">
-            <p v-if="place && !dot" class="cloud-setup__place">Step {{ place }} of 4</p>
+        <header :class="{ 'sr-only': waitingForApproval() }">
+            <p v-if="place && !direct" class="cloud-setup__place">Step {{ place }} of 4</p>
             <h3 ref="heading" class="cloud-setup__title" tabindex="-1">{{
-                step === 'start' ? dot ? 'Connect your ChatGPT Dot' : `Connect your ${service} Bot`
+                step === 'start' ? muse ? 'Connect Muse' : dot ? 'Connect your ChatGPT Dot' : `Connect your ${service} Bot`
                 : step === 'code' ? `Add OR3 in ${service}`
                 : step === 'expired' ? 'This code can’t be used anymore'
                 : step === 'compare' ? `Is this your ${service}?`
@@ -152,18 +155,30 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
             }}</h3>
         </header>
 
-        <div v-if="step === 'start' && dot" class="cloud-setup__body">
-            <template v-if="dotSetup">
-                <ol class="dot-steps">
+        <div v-if="step === 'start' && muse" class="cloud-setup__body">
+            <ol v-if="providerSetup" class="setup-steps">
+                <li>Send this in <a href="https://muse.ai/" target="_blank" rel="noopener noreferrer" class="underline">Muse</a>.
+                    <CloudCopyField label="Setup message" prose :value="museSetup(providerSetup.endpoint, providerSetup.clientId)" />
+                </li>
+                <li>Choose <b>Connect</b> → <b>Continue</b>. Enter the client ID and choose <b>Add</b>.
+                    <CloudCopyField label="Client ID" :value="providerSetup.clientId" />
+                </li>
+                <li>Choose <b>Connect</b> in OR3. Return to Muse to review the test request.</li>
+            </ol>
+            <p v-else role="status">Muse setup is unavailable. Reopen Agents to try again.</p>
+        </div>
+        <div v-else-if="step === 'start' && dot" class="cloud-setup__body">
+            <template v-if="providerSetup">
+                <ol class="setup-steps">
                     <li>Open <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" class="underline">ChatGPT Plugins</a>
                         and choose <b>+ → Add custom MCP server</b>.</li>
                     <li>Name it <b>OR3 Chat</b>. Paste this URL and keep <b>OAuth</b>.
-                        <CloudCopyField label="Server URL" :value="dotSetup.endpoint" />
+                        <CloudCopyField label="Server URL" :value="providerSetup.endpoint" />
                         <details>
                             <summary>Need a client ID?</summary>
                             <p>Open <b>Advanced OAuth settings</b>. Use <b>CIMD</b> if available, or choose
                                 <b>User-Defined OAuth Client</b> and paste this ID.</p>
-                            <CloudCopyField label="OAuth client ID" :value="dotSetup.clientId" />
+                            <CloudCopyField label="OAuth client ID" :value="providerSetup.clientId" />
                             <p>Leave the secret blank. Keep <b>none</b> for token authentication and both inbox scopes checked.</p>
                         </details>
                     </li>
@@ -252,7 +267,16 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
         </form>
 
         <div v-else-if="step === 'test'" class="cloud-setup__body">
-            <template v-if="dot && (slow || wakeFailed)">
+            <template v-if="muse">
+                <p>Check Muse for approval requests. If it’s connected but hasn’t replied, send this in Muse.</p>
+                <details v-if="slow">
+                    <summary>Did Muse report a 403?</summary>
+                    <p>Muse couldn’t finish signing in. Cancel setup and ask your OR3 admin to check the public token endpoint.</p>
+                </details>
+                <CloudCopyField label="Check inbox" prose :value="MUSE_REQUEST" />
+                <UButton color="neutral" size="lg" :loading="busy === 'check'" @click="check">Check again</UButton>
+            </template>
+            <template v-else-if="dot && (slow || wakeFailed)">
                 <p>Check for approval requests in ChatGPT. If your Dot missed the test, ask it to check the inbox.</p>
                 <CloudCopyField label="Message to your Dot" prose value="Call OR3 inbox_read now. Reply with the six digits using inbox_reply and the same requestId." />
                 <UButton color="neutral" size="lg" :loading="busy === 'check'" @click="check">Check again</UButton>
@@ -276,8 +300,10 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
 
         <div v-else-if="step === 'done'" class="cloud-setup__body">
             <p class="cloud-setup__done"><UIcon :name="checkIcon" class="size-5 shrink-0" aria-hidden="true" />
-                <span>It answered the test. You can now chat from OR3.</span></p>
-            <p v-if="agent?.accessExpiresAt">In this trial the connection lasts until {{ endsAt(agent.accessExpiresAt) }}. Then you can connect again, and this chat stays.</p>
+                <span v-if="muse">Muse answered the test.</span>
+                <span v-else>It answered the test. You can now chat from OR3.</span></p>
+            <MuseDelivery v-if="muse && agent" :agent="agent" />
+            <p v-else-if="agent?.accessExpiresAt">In this trial the connection lasts until {{ endsAt(agent.accessExpiresAt) }}. Then you can connect again, and this chat stays.</p>
             <div class="cloud-setup__actions">
                 <UButton color="primary" size="lg" data-primary @click="emit('open-chat', agentId!)">Open chat</UButton>
             </div>
@@ -304,9 +330,9 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
 .cloud-setup ol { display: flex; flex-direction: column; gap: 1rem; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .cloud-setup li { position: relative; display: block; padding-inline-start: 1.75rem; counter-increment: step; }
 .cloud-setup li::before { content: counter(step) '.'; position: absolute; inset-inline-start: 0; font-weight: 600; color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; }
-.cloud-setup .dot-steps { gap: 1.25rem; }
-.dot-steps li { padding-inline-start: 2rem; }
-.dot-steps li::before {
+.cloud-setup .setup-steps { gap: 1.25rem; }
+.setup-steps li { padding-inline-start: 2rem; }
+.setup-steps li::before {
     content: counter(step);
     display: grid;
     place-items: center;
@@ -316,9 +342,9 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
     background: var(--md-surface-container-low);
     font-size: 0.75rem;
 }
-.dot-steps details { margin-top: 0.625rem; font-size: 0.8125rem; }
-.dot-steps summary { width: fit-content; cursor: pointer; color: var(--md-on-surface-variant); }
-.dot-steps details[open] > * + * { margin-top: 0.625rem; }
+.setup-steps details { margin-top: 0.625rem; font-size: 0.8125rem; }
+.setup-steps summary { width: fit-content; cursor: pointer; color: var(--md-on-surface-variant); }
+.setup-steps details[open] > * + * { margin-top: 0.625rem; }
 .cloud-setup li b { font-weight: 600; }
 .cloud-setup li > :deep(.cloud-copy), .cloud-setup li > .cloud-setup__field { margin-top: 0.5rem; }
 .cloud-setup__field { display: flex; flex-direction: column; gap: 0.25rem; }

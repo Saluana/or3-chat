@@ -1,3 +1,4 @@
+import { isMuse } from './issuer';
 import { useRuntimeConfig } from '#imports';
 import { deliverDot } from './dot';
 import { request } from 'undici';
@@ -97,24 +98,29 @@ export async function dispatch() {
     const cutoff = Number.isSafeInteger(days) && days > 0 ? Date.now() - days * 86400000 : undefined;
     for (const grant of store.maintain(generation, cutoff)) {
         // One stuck vault entry must not hold up everyone else's alerts. The next pass tries again.
-        if (app.dot) { store.cleaned(grant.id); continue; }
+        if (app.dot || app.muse) { store.cleaned(grant.id); continue; }
         try { await removeRoutine(store, grant); }
         catch { audit('cleanup', 'unavailable', grant.id); }
     }
-    if (!dispatchEnabled()) return;
+    if (!dispatchEnabled() || (app.muse && !app.dot)) return;
     const alert = store.claim();
     if (!alert) return;
     let sent = false;
     try {
         const { grant } = await authorize(alert.id);
+        if (isMuse(grant.binding)) {
+            // The shared store schedules all ready grants. Muse only pulls.
+            store.finish(alert, 'accepted');
+            return;
+        }
         const beforeSend = async () => {
             await authorize(grant.id);
             if (!store.pending(alert) || !dispatchEnabled()) throw Error('denied');
         };
-        let outcome: 'accepted' | 'failed' | 'uncertain';
+        let outcome: 'accepted' | 'failed' | 'uncertain' | 'deferred';
         if (app.dot) {
             outcome = await deliverDot(app, grant, alert.request, beforeSend);
-            sent = true;
+            sent = outcome !== 'deferred';
         } else {
             const { secrets, scope, name, context } = vault(grant);
             const entry = await secrets.resolve({ scope, selector: { name } }, context);

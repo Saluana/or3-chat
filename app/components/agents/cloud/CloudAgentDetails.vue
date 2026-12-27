@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /** A connected or ended cloud agent: what it may do, and how to end it. */
-import { computed, nextTick, ref, useId } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
+import { backupOnly } from '~/composables/agents/cloud/museDelivery';
+import MuseDelivery from './MuseDelivery.vue';
 import CloudCopyField from './CloudCopyField.vue';
-import { DOT_REQUEST, endsAt, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
+import { deliveryOffline, DOT_REQUEST, endsAt, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
 import { useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 
 const props = defineProps<{ agentId: string; inChat?: boolean }>();
@@ -12,7 +14,7 @@ const agent = computed(() => cloud.agent(props.agentId));
 const ended = computed(() => agent.value?.status === 'revoked');
 const service = computed(() => agent.value && providerService(agent.value.provider));
 const formId = useId();
-const asking = ref(false);
+const asking = ref<{ id: string; action: 'delete' | 'disconnect' }>();
 const busy = ref(false);
 const error = ref('');
 const url = ref('');
@@ -21,8 +23,14 @@ const changing = ref(false);
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const keep = ref<{ $el?: HTMLElement }>();
 
+watch([() => props.agentId, () => agent.value?.status], () => {
+    asking.value = undefined;
+    changing.value = false;
+    error.value = url.value = key.value = '';
+});
+
 async function ask() {
-    asking.value = true;
+    asking.value = { id: props.agentId, action: ended.value ? 'delete' : 'disconnect' };
     await nextTick();
     keep.value?.$el?.focus?.();
 }
@@ -35,9 +43,14 @@ async function run(work: () => Promise<CloudResult>, after: () => void) {
     if (result.ok) after();
     else error.value = result.error;
 }
-const end = () => ended.value
-    ? run(() => cloud.deleteHistory(props.agentId), () => emit('done'))
-    : run(() => cloud.disconnect(props.agentId), () => { asking.value = false; });
+function end() {
+    const intent = asking.value;
+    if (!intent || intent.id !== props.agentId) return;
+    if (intent.action === 'delete' && ended.value)
+        return run(() => cloud.deleteHistory(intent.id), () => emit('done'));
+    if (intent.action === 'disconnect' && agent.value?.status === 'active')
+        return run(() => cloud.disconnect(intent.id), () => { asking.value = undefined; });
+}
 const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.value), () => {
     url.value = key.value = '';
     changing.value = false;
@@ -48,7 +61,9 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
     <section v-if="agent" class="cloud-details">
         <dl>
             <dt>Status</dt>
-            <dd>{{ ended ? 'Disconnected. The chat is still here to read.' : agent.accessExpiresAt ? `Connected until ${endsAt(agent.accessExpiresAt)}` : 'Connected' }}</dd>
+            <dd v-if="backupOnly(agent)">Backup only</dd>
+            <dd v-else-if="deliveryOffline(agent)">Offline · Automatic delivery paused</dd>
+            <dd v-else>{{ ended ? 'Disconnected. The chat is still here to read.' : agent.provider === 'muse' && agent.accessExpiresAt ? `Renews on use · expires ${endsAt(agent.accessExpiresAt)} if idle` : agent.accessExpiresAt ? `Connected until ${endsAt(agent.accessExpiresAt)}` : 'Connected' }}</dd>
             <template v-if="!ended">
                 <dt>Can</dt>
                 <dd>Read and answer this private chat</dd>
@@ -57,24 +72,26 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
             </template>
             <dt>Privacy</dt>
             <dd>{{ ended ? `Messages already sent stay with ${service} under its own rules.`
+                : agent.provider === 'muse' ? 'Messages and files you send here go to Muse.'
                 : agent.provider === 'chatgpt' ? 'Any ChatGPT conversation with access to this plugin can read and answer this chat.'
                 : `Messages here go to ${service}’s service, under your account there. Every Bot on that account can use the connection.` }}</dd>
             <template v-if="agent.lastContactAt">
-                <dt>Last seen</dt>
+                <dt>Last check-in</dt>
                 <dd>{{ when.format(agent.lastContactAt) }}</dd>
             </template>
         </dl>
 
-        <template v-if="!ended && !asking && agent.delivery.kind === 'events'">
+        <template v-if="!ended && !asking && agent.delivery.kind === 'events' && !agent.delivery.ready">
             <p>To resume monitoring, send this to your Dot in ChatGPT.</p>
             <CloudCopyField label="Message to your Dot" prose :value="DOT_REQUEST" />
         </template>
+        <MuseDelivery v-if="!asking && agent.status === 'active' && agent.provider === 'muse'" :agent="agent" />
         <form v-if="changing" :id="formId" class="cloud-details__form" @submit.prevent="save">
             <p>In {{ service }}, open the routine <b>OR3</b>. Copy these two from its <b>Webhook</b> section.</p>
             <label><span>URL</span><UInput v-model="url" type="url" required maxlength="2048" autocomplete="off" placeholder="https://" size="lg" class="w-full" /></label>
             <label><span>Key</span><UInput v-model="key" type="password" required maxlength="4096" autocomplete="off" data-1p-ignore size="lg" class="w-full" /></label>
         </form>
-        <p v-else-if="asking" role="alert">{{ ended ? 'Delete this chat? It can’t be brought back.'
+        <p v-else-if="asking" role="alert">{{ asking.action === 'delete' ? 'Delete this chat? It can’t be brought back.'
             : `Disconnect ${agent.name}? It can’t read or answer here anymore. It may still finish what it already started. Your chat stays.` }}</p>
         <p v-if="error" role="alert" class="cloud-details__error">{{ error }}</p>
 
@@ -85,8 +102,8 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
                 <UButton color="neutral" variant="ghost" size="lg" :disabled="busy" @click="changing = false">Cancel</UButton>
             </template>
             <template v-else-if="asking">
-                <UButton color="error" size="lg" data-end :loading="busy" :disabled="busy" @click="end">{{ ended ? 'Delete chat' : 'Disconnect' }}</UButton>
-                <UButton ref="keep" color="neutral" variant="ghost" size="lg" :disabled="busy" @click="asking = false">Keep it</UButton>
+                <UButton color="error" size="lg" data-end :loading="busy" :disabled="busy" @click="end">{{ asking.action === 'delete' ? 'Delete chat' : 'Disconnect' }}</UButton>
+                <UButton ref="keep" color="neutral" variant="ghost" size="lg" :disabled="busy" @click="asking = undefined">Keep it</UButton>
             </template>
             <template v-else>
                 <UButton v-if="ended" color="primary" size="lg" data-primary @click="emit('reconnect')">Connect again</UButton>

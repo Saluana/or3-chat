@@ -77,6 +77,35 @@ associations without moving or copying content.
 
 In cloud mode, Files is available when the selected sync provider advertises workspace-item `v1`. Read-only members can inspect and download permitted items; upload and management actions require write access. The inspector reports local, queued, uploading, failed, or synced state separately from successful local intake.
 
+### Share a file
+
+Open **Files → … → Share…** on a single file. Opening the menu leaves your
+checkboxes alone. If several items are checked, the menus on those checked
+items show bulk actions. Clear the selection to share one of them.
+
+- For a synced original, sign in with editing access, choose **Create link**,
+  then **Copy link**. Anyone with the full link can download a copy once
+  within 24 hours. Opening the page or previewing the link leaves the download
+  available. Starting the download uses the link, even if the transfer stops.
+- To cancel access, reopen **Share…** and choose **Revoke link**. Do this
+  before moving a file to Trash. The shared copy is independent of the original.
+  You can create a fresh link after use, expiration or revocation. Once the
+  dialog closes, the original link cannot be copied again.
+- Local files use the device share sheet where supported. Native documents
+  are exported as Markdown. If your browser cannot share files, use **Download**
+  and share the saved file from your device.
+
+Links use the address of the site where you created them. Recipients need
+to be able to reach that site. Use your HTTPS site for other devices.
+The server needs a storage provider that can read committed originals,
+Node SQLite and persistent local admin storage. Link creation uses the
+Cloud attachment size limit (capped at 16 MiB) and SHA-256 originals.
+Each account can have ten active links. The server keeps encrypted copies
+under its admin data directory, with a limit of 100 links and 512 MiB of
+encoded data. It checks the sender’s workspace access again on download.
+Expired links stop working immediately. The server removes expired copies
+on startup and every 15 minutes.
+
 ### Organize Files and projects
 
 Opening a linked file shows its preview. If you select another file while it loads, the latest selection wins. Opening **Files** without a file selected returns to the browser and clears the previous preview.

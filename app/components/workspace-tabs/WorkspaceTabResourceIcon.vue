@@ -9,6 +9,7 @@
 import { computed } from 'vue';
 import { agentPresence } from '~/components/agents/agent-presence';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
+import { deliveryOffline } from '~/composables/agents/cloud/cloudAgents';
 import { CLOUD_PANE, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
@@ -22,7 +23,7 @@ const agent = computed(() => {
     if (resource.kind !== 'app') return;
     if (resource.appId === CLOUD_PANE) {
         const cloud = resource.recordId ? useCloudAgents().agent(resource.recordId) : undefined;
-        return { key: cloud?.provider ?? 'default', online: cloud?.status === 'active' };
+        return { key: cloud?.provider ?? 'default', online: cloud?.status === 'active' && !deliveryOffline(cloud) };
     }
     if (resource.appId !== AGENT_PANE) return;
     // Restored tabs can appear before the connector has loaded the thread.

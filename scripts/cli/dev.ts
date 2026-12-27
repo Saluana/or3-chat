@@ -121,7 +121,7 @@ export function nativeSqliteDependencyTargets(
         ['better-sqlite3', 'better', 'sqlite'].includes(sqliteDriver)
     ) {
         targets.push({
-            cwd: resolve(projectRoot, '..', 'or3-provider-sqlite'),
+            cwd: resolve(projectRoot, env.OR3_PROJECT_SQLITE_SOURCE || '../or3-provider-sqlite'),
             label: 'or3-provider-sqlite',
         });
     }
@@ -339,7 +339,8 @@ async function runNuxtDev(argv: string[]): Promise<number> {
             : [`--host=${host}`, ...argv];
         if (process.platform === 'win32') {
             await runForegroundCommand({ command: nuxtRuntime(startupEnv), args: [entry, 'dev', ...listenArgs] }, {
-                cwd: process.cwd(), env: startupEnv, label: 'Nuxt development',
+                cwd: process.cwd(), env: { ...startupEnv, OR3_DEV_PROVIDER_MODULES: JSON.stringify(localProviders) },
+                label: 'Nuxt development',
             });
             return 0;
         }

@@ -675,6 +675,60 @@ test.describe('Files touch selection', () => {
         })).toBeLessThan(2);
     });
 
+    test('shares only the chosen original from its menu without selecting it', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.addInitScript(() => {
+            Object.defineProperties(navigator, {
+                canShare: { value: (data: ShareData) => data.files?.length === 1 },
+                share: { value: async ({ files }: ShareData) => {
+                    const file = files![0]!;
+                    document.body.dataset.shared = JSON.stringify([file.name, await file.text()]);
+                } },
+            });
+        });
+        await page.goto('/_tests/_test-storage');
+        const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
+        await upload(files, 'List.txt', 'The original file');
+        await files.getByRole('button', { name: 'More actions for List.txt' }).tap();
+        await page.getByRole('menuitem', { name: 'Share…', exact: true }).tap();
+        await expect(page.locator('body')).toHaveAttribute('data-shared', JSON.stringify(['List.txt', 'The original file']));
+        await expect(files.locator('.files-selection-bar')).toHaveCount(0);
+    });
+
+    test('row menus preserve selection and move only the targeted file on touch', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto('/_tests/_test-storage');
+        const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
+        await createFolder(page, files, 'Files', 'Archive');
+        await upload(files, 'Notes.txt', 'Sample text');
+        const folder = files.getByRole('button', { name: 'More actions for Archive' });
+        const file = files.getByRole('button', { name: 'More actions for Notes.txt' });
+        const bar = files.locator('.files-selection-bar');
+        await folder.tap();
+        await expect(page.getByRole('menuitem', { name: 'Rename folder' })).toBeVisible();
+        await expect(bar).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await file.tap();
+        await expect(page.getByRole('menuitem', { name: 'Download original' })).toBeVisible();
+        await expect(bar).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await files.getByRole('button', { name: 'Select', exact: true }).tap();
+        await files.getByRole('button', { name: 'Archive', exact: true }).tap();
+        await expect(bar).toContainText('1 selected');
+        await expect(bar).not.toContainText('Select files and documents');
+        await expect(bar.getByRole('button', { name: 'Move 1 item to Trash' })).toBeDisabled();
+        await file.tap();
+        await expect(files.getByLabel('Select Archive', { exact: true })).toBeChecked();
+        await expect(files.getByLabel('Select Notes.txt', { exact: true })).not.toBeChecked();
+        await page.getByRole('menuitem', { name: 'Move to…' }).tap();
+        const dialog = page.getByRole('dialog', { name: 'Move within Files' });
+        await dialog.getByRole('radio', { name: 'Archive', exact: true }).check();
+        await dialog.getByRole('button', { name: 'Move', exact: true }).tap();
+        await expect(dialog).toBeHidden();
+        await expect(file).toHaveCount(0);
+        await expect(files.getByLabel('Select Archive', { exact: true })).toBeChecked();
+    });
+
     test('selects folders without opening them and exits selection mode', async ({ page }) => {
         await page.setViewportSize({ width: 360, height: 740 });
         await page.goto('/_tests/_test-storage');

@@ -94,6 +94,11 @@ export async function startAgent(baseURL: string) {
             const result = await client.callTool({ name: 'inbox_reply', arguments: { requestId, text: 'done' } });
             if (!result.isError) throw Error('Another grant accepted a reply');
         },
+        async renew(attachmentId: string) {
+            const result = await client.callTool({ name: 'attachment_request', arguments: { attachmentId } });
+            if (result.isError) throw Error('Refused');
+            return z.object({ downloadUrl: z.url() }).parse(result.structuredContent).downloadUrl;
+        },
         async answer(text?: string) {
             const deadline = Date.now() + 20000;
             while (!queue.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
@@ -105,6 +110,7 @@ export async function startAgent(baseURL: string) {
             const reply = async () => replyResult.parse((await client.callTool({ name: 'inbox_reply',
                 arguments: { requestId: reference, text: text ?? item.text } })).structuredContent);
             if ((await reply()).replyId !== (await reply()).replyId) throw Error('Duplicate answer');
+            return item;
         },
         async close() {
             await client.close();

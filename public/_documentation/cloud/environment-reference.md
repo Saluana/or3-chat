@@ -444,15 +444,34 @@ The relay holds the same secret as `OR3_AGENT_RELAY_TOKEN` in its own `.env`. Li
 
 ## Cloud agents (trial)
 
-For an isolated ChatGPT Dot trial, enable MCP, Dot and dispatch together. Use a dedicated HTTPS origin and the exact OAuth redirect below. Keep the plugin private. Any conversation that can use the installed plugin may act on the connected inbox. Grok is restricted to the loopback test harness. Muse is unavailable.
+For one-time downloads, forward GET and HEAD on `/api/mcp/attachments/<token>` at the MCP origin. Exclude this route from access logs, caches and URL analytics. Preserve Range, If-Range, ETag, Content-Range and Content-Disposition. HEAD and requests marked as previews or prefetches do not consume a link. A scanner that performs an ordinary GET can consume it. After a broken transfer detected by OR3, a client can resume once within 60 seconds using `Range: bytes=<offset>-` and the original ETag in If-Range. Otherwise request a fresh link. Audit events record the grant, operation and outcome without the link or file data.
+
+For an isolated ChatGPT Dot trial, enable MCP, Dot and dispatch together. Use a dedicated HTTPS origin and the exact OAuth redirect below. Keep the plugin private. Any conversation that can use the installed plugin may act on the connected inbox. Grok is restricted to the loopback test harness. For a Muse trial, set `OR3_MCP_ENABLED=true` and `OR3_MCP_MUSE_ENABLED=true`. Muse can run alone or alongside Dot. It uses public client ID `or3-muse`, the fixed redirect `https://agent.meta.ai/api/hatch/oauth/callback` and the inbox read and reply scopes. Muse alone needs neither the Dot client settings nor dispatch. It checks on request or through an opt-in hook.
+
+For automatic replies, forward GET requests to `/api/mcp?muse-signal=<32 lowercase hex digits>` on the configured public origin. Also accept the exact suffix `&backup=1` for optional 15-minute backup checks. These return immediately without marking the primary hook online. Preserve the query, disable caching and allow at least 100 seconds upstream. The unauthenticated response reveals only an opaque marker for a waiting message, 204 after 90 idle seconds (immediate for backups) or 410 for an invalidated channel. Markers rotate after 15 and 30 minutes without pickup and can recur for stalled replies using the original request ID. Keep query strings out of logs. The hook needs no credentials. Only the authenticated MCP tools can read and reply. Muse access tokens last 15 minutes. Rotating the refresh token renews the connection for 30 days. Neither polling nor a one-time download extends access.
+
+Allow at least 30 seconds for MCP POST responses. An opted-in Muse `inbox_reply` with `waitForNext=true` saves the reply immediately and can hold the response for 22 seconds. It rechecks access before returning a queued follow-up. Keep signal and MCP requests on the same process for immediate delivery. First retrieval timestamps require SQLite migration 041.
+
+Use a stable HTTPS origin. Verify both discovery GETs and server-to-server POSTs to `/api/mcp-issuer/token` and `/api/mcp`. If Muse reports 403 but no POST appears in the OR3 gateway logs, check with the hosting and connector providers. Log status and path only. Never log authorization headers, query strings or request bodies.
 
 They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
 
-**Dot and local inbox tests** require the SQLite provider’s inbox store. The lockfile still installs `0.0.39`, which lacks it. For a development checkout, build `or3-provider-sqlite` at `38a31a5` with this host beside it as `../or3-chat` so the provider can resolve the host types. Run `bun run build` in the provider and use its `dist` and `package.json` in the host’s local `node_modules/or3-provider-sqlite`. A fresh dependency install can replace this local build. Check for `dist/runtime/server/mcp/store.js` and use `OR3_SQLITE_DRIVER=better-sqlite3`. The published package version alone does not guarantee the inbox is included.
+**Dot, Muse and local inbox tests** require a matching SQLite checkout with migration 041, setup cancellation and Muse recovery. The pinned `0.0.39` package lacks the inbox. From the host checkout with dependencies installed in both repositories, run
+
+```sh
+export OR3_PROJECT_SQLITE_SOURCE=../or3-mcp-sqlite
+(cd "$OR3_PROJECT_SQLITE_SOURCE" && bun run build)
+bun run test server/mcp
+```
+
+Use an authenticated SQLite sync profile with `OR3_SQLITE_DRIVER=better-sqlite3` and a disposable database. With the same variable, `bun run dev` rebuilds the local provider and `bun run build --inbox-sqlite` selects it for an SSR qualification build. Ordinary builds keep the installed package. Never open the migrated database with the older provider.
+
+The built-in client requests `x-or3-inbox-version: 2` for chat revisions and separate backup timestamps. Cancel an unfinished setup with `DELETE /api/agents/cloud/:id/setup`. Once active, disconnect it first. Version 2 is required to disconnect or delete history because older clients also used disconnect to cancel setup. Refresh older tabs before managing connections.
 
 | Variable | Default | Purpose |
 |---|---:|---|
 | `OR3_MCP_ENABLED` | off | `true` turns on the connection address and its sign-in. |
+| `OR3_MCP_MUSE_ENABLED` | off | `true` offers Muse as a private inbox with optional automatic replies. |
 | `OR3_MCP_DOT_ENABLED` | off | `true` enables ChatGPT OAuth and MCP Events. |
 | `OR3_MCP_DISPATCH` | off | `true` lets OR3 notify the subscribed Dot or test routine when a message arrives. Turn it off to stop all calls. Messages are kept. |
 | `OR3_MCP_ORIGIN` | unset | Public `https://` address of this server, without a path. |

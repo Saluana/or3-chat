@@ -12,7 +12,7 @@ vi.unmock('or3-scroll');
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({ value: {} }) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ({ value: name }) }));
 vi.mock('~/components/chat/ChatMessage.vue', () => ({
-    default: { props: ['agent', 'message'], template: '<span>{{ message.text || (message.pending ? "…" : "") }}</span>' },
+    default: { props: ['agent', 'message'], template: '<span>{{ message.text || (message.pending ? "…" : "") }}<slot name="agent-receipt" /></span>' },
 }));
 
 const UButton = {
@@ -97,6 +97,24 @@ describe('setting up a cloud agent', () => {
         await wrapper.get('[data-primary]').trigger('click');
         expect(wrapper.emitted('open-chat')).toEqual([[id]]);
         expect(cloud.agent(id)?.status).toBe('active');
+    });
+
+    it('copies the Muse setup, then follows only a new Muse inbox without event or webhook setup', async () => {
+        const { cloud, server } = await start({ agents: [] });
+        server.providers = [{ provider: 'muse', trial: true, setup: { endpoint: 'https://trial.example.org/api/mcp', clientId: 'or3-muse' } }];
+        await cloud.load();
+        const wrapper = mount(CloudAgentSetup, { props: { provider: 'muse' as const, 'onUpdate:agentId': (agentId?: string) => wrapper.setProps({ agentId }) }, global });
+        const setup = wrapper.get('[aria-label="Copy Setup message"]').text();
+        expect(setup).toContain('https://trial.example.org/api/mcp');
+        expect(setup).toContain('or3-muse');
+        server.agents.push(cloudAgentRow({ provider: 'chatgpt', id: 'dot', status: 'testing', delivery: { kind: 'events', ready: false } }));
+        await tick(11000);
+        expect(step(wrapper)).toBe('start');
+        server.agents.push(cloudAgentRow({ provider: 'muse', id: 'muse', status: 'testing', delivery: { kind: 'manual' } }));
+        await tick(11000);
+        expect(step(wrapper)).toBe('test');
+        expect(wrapper.text()).toContain('inbox_reply');
+        expect(server.invites).toBe(0);
     });
 
     it('shows three Dot steps without starting a timer, then follows the approved chat', async () => {
@@ -199,6 +217,82 @@ describe('setting up a cloud agent', () => {
 });
 
 describe('a cloud chat', () => {
+    it('places the recorded arrival time on the reply separately from the read receipt', async () => {
+        const { server } = await start();
+        const readAt = Date.now() - 60_000;
+        const at = readAt + 14_000;
+        server.add('How many?', { state: 'replied', readAt, reply: { text: '240', at, late: false } });
+        const wrapper = await pane();
+        const times = wrapper.findAll('time');
+        expect(times.map(t => t.attributes('datetime'))).toEqual([readAt, at].map(t => new Date(t).toISOString()));
+        expect(times[0]!.text()).toMatch(/^Read /);
+        expect(times[1]!.attributes('title')).toMatch(/^Received /);
+        expect(times[1]!.text()).toBe(new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(at));
+    });
+
+    it('marks a late reply as seen while a newer message is still waiting in the open chat', async () => {
+        const { server, cloud } = await start();
+        const first = server.add('Question', { state: 'stopped' });
+        server.add('Next');
+        const wrapper = await pane();
+        server.answer(first.requestId, 'Late reply', true);
+        await cloud.refresh('grok-1');
+        await flushPromises();
+        expect(wrapper.text()).toContain('Late reply');
+        expect(cloud.unread('grok-1')).toBe(false);
+    });
+
+    it('offers a one-time Muse check only while a manual message is unread', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse', delivery: { kind: 'manual' } })] });
+        server.add('Hello');
+        const wrapper = await pane();
+        expect(wrapper.find('.cloud-notice').exists()).toBe(false);
+        expect(wrapper.get('.cloud-line button').text()).toBe('Check in Muse');
+        expect(wrapper.text()).not.toContain('inbox_read');
+        await wrapper.get('.cloud-line button').trigger('click');
+        expect(wrapper.get('.cloud-copy').text()).toContain('inbox_read');
+        server.update('r1', { state: 'fetched', readAt: Date.now() });
+        await cloud.refresh('grok-1');
+        await flushPromises();
+        expect(wrapper.find('.cloud-copy').exists()).toBe(false);
+        expect(wrapper.get('.cloud-line button').text()).toBe('Stop waiting');
+    });
+
+    it('opens incomplete Muse setup from the waiting line and hides it once the hook starts', async () => {
+        const hook = { kind: 'hook' as const, ready: false, url: 'https://example.org/api/mcp' };
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse', delivery: hook })] });
+        server.add('Hello');
+        const wrapper = await pane();
+        expect(wrapper.get('.cloud-line button').text()).toBe('Finish setup');
+        await wrapper.get('.cloud-line button').trigger('click');
+        expect(wrapper.get('[role=dialog]').text()).toContain('Muse');
+        server.setAgent('grok-1', { delivery: { ...hook, ready: true }, lastContactAt: Date.now() });
+        await cloud.load();
+        await flushPromises();
+        expect(wrapper.get('.cloud-line button').text()).toBe('Stop waiting');
+    });
+
+    it('keeps Muse cancellation inline without the manual prompt banner', async () => {
+        const { server } = await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse', id: 'grok-1',
+            delivery: { kind: 'hook', ready: true, url: 'https://example.org/api/mcp?muse-signal=' + 'a'.repeat(32) } })] });
+        const wrapper = await pane();
+        await wrapper.get('textarea').setValue('Hello');
+        await wrapper.get('textarea').trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+        expect(wrapper.text()).not.toContain('Show prompt');
+        expect(wrapper.find('.cloud-notice').exists()).toBe(false);
+        await tick(66_000);
+        expect(wrapper.find('.cloud-notice').exists()).toBe(false);
+        const readAt = Date.now();
+        server.update('r1', { state: 'fetched', readAt });
+        await tick(2100);
+        expect(wrapper.get('.cloud-line').text()).toContain('Muse is replying');
+        expect(wrapper.get('time').attributes('datetime')).toBe(new Date(readAt).toISOString());
+        await wrapper.get('.cloud-line button').trigger('click');
+        await flushPromises();
+        expect(wrapper.text()).toContain('You stopped waiting');
+    });
+
     it('allows file-only sends, removes previews and restores rejected files without storing them in localStorage', async () => {
         const { cloud, server, drafts } = await start();
         const wrapper = await pane();
@@ -207,7 +301,11 @@ describe('a cloud chat', () => {
         current.files = [file];
         await flushPromises();
         expect(wrapper.get('[aria-label="Send message"]').attributes('disabled')).toBeUndefined();
-        await wrapper.get('[aria-label="Remove note.txt"]').trigger('click');
+        await wrapper.get('.cloud-compact-files [aria-label="Remove note.txt"]').trigger('click');
+        expect(current.files).toEqual([]);
+        current.files = [file];
+        await flushPromises();
+        await wrapper.get('.chat-input-attachments [aria-label="Remove note.txt"]').trigger('click');
         expect(current.files).toEqual([]);
         expect(wrapper.get('[aria-label="Send message"]').attributes('disabled')).toBeDefined();
         current.files = [file];
@@ -338,6 +436,34 @@ describe('a cloud chat', () => {
 });
 
 describe('the sidebar and details', () => {
+    it('shows offline only for established automatic delivery and recovers without a message', async () => {
+        const hook = { kind: 'hook' as const, ready: false, url: 'https://example.org/api/mcp' };
+        const { server, cloud } = await start({ agents: [
+            cloudAgentRow({ provider: 'muse', name: 'Muse', delivery: hook }),
+            cloudAgentRow({ provider: 'chatgpt', name: 'Dot', id: 'dot', delivery: { kind: 'events', ready: true } }),
+            cloudAgentRow({ provider: 'muse', name: 'Manual', id: 'manual', delivery: { kind: 'manual' } }),
+        ] });
+        const stop = cloud.followPresence();
+        try {
+            const sidebar = mount(CloudAgentRows, { global });
+            const chat = await pane();
+            expect(sidebar.text()).not.toContain('Offline');
+            server.setAgent('grok-1', { lastContactAt: Date.now() - 3_600_000 });
+            server.setAgent('dot', { delivery: { kind: 'events', ready: false } });
+            await tick(60_000);
+            expect(sidebar.text()).toContain('MuseOffline');
+            expect(sidebar.text()).toContain('DotOffline');
+            expect(sidebar.text()).toContain('ManualConnected');
+            expect(chat.get('header').text()).toContain('Offline');
+            server.setAgent('grok-1', { lastContactAt: Date.now(), delivery: { ...hook, ready: true } });
+            server.setAgent('dot', { delivery: { kind: 'events', ready: true } });
+            window.dispatchEvent(new Event('focus'));
+            await flushPromises();
+            expect(sidebar.text()).not.toContain('Offline');
+            expect(chat.get('header').text()).not.toContain('Offline');
+        } finally { stop(); }
+    });
+
     it('lists each agent with its last words, and opens unfinished ones where they were', async () => {
         const { server, cloud } = await start({ agents: [cloudAgentRow(), cloudAgentRow({ id: 'two', name: 'Travel Bot', status: 'testing', delivery: { kind: 'routine', ready: false }, createdAt: 2 })] });
         server.answer(server.add('Q').requestId, 'The last words');
@@ -352,6 +478,44 @@ describe('the sidebar and details', () => {
         expect(wrapper.get('.cloud-setup').attributes('data-step')).toBe('routine');
         await wrapper.setProps({ query: 'travel' });
         expect(wrapper.findAll('[data-cloud-agent]')).toHaveLength(1);
+    });
+
+    it('cancels a pending disconnect when another device disconnects instead of offering deletion in its place', async () => {
+        const { server, cloud } = await start();
+        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
+        await wrapper.get('[data-ask-end]').trigger('click');
+        const disconnect = wrapper.get('[data-end]');
+        server.setAgent('grok-1', { status: 'revoked' });
+        await cloud.load();
+        await flushPromises();
+        expect(wrapper.find('[data-end]').exists()).toBe(false);
+        await disconnect.trigger('click');
+        expect(server.calls.some(c => c.includes('/history'))).toBe(false);
+        await wrapper.get('[data-ask-end]').trigger('click');
+        expect(wrapper.get('[data-end]').text()).toBe('Delete chat');
+        await wrapper.get('[data-end]').trigger('click');
+        await flushPromises();
+        expect(server.agents).toHaveLength(0);
+    });
+
+    it('shows Dot resume instructions only when monitoring has stopped', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ provider: 'chatgpt', delivery: { kind: 'events', ready: true } })] });
+        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
+        expect(wrapper.find('.cloud-copy').exists()).toBe(false);
+        server.setAgent('grok-1', { delivery: { kind: 'events', ready: false } });
+        await cloud.load();
+        await flushPromises();
+        expect(wrapper.text()).toContain('resume monitoring');
+    });
+
+    it('reports a working backup when Muse has stopped primary checks', async () => {
+        await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse', lastContactAt: Date.now() - 3_600_000,
+            lastBackupAt: Date.now(), delivery: { kind: 'hook', ready: false, url: 'https://example.org/api/mcp' } })] });
+        const sidebar = mount(CloudAgentRows, { global });
+        const chat = await pane();
+        expect(sidebar.text()).toContain('Backup only');
+        expect(chat.get('header').text()).toContain('Backup only');
+        expect(chat.get('header').text()).not.toContain('Offline');
     });
 
     it('asks once before disconnecting, in the same dialog', async () => {

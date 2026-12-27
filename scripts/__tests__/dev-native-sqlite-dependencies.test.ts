@@ -382,6 +382,41 @@ describe('local provider dev selection', () => {
         expect(f.warning).toHaveBeenCalledWith(expect.stringContaining('build failed'));
     });
 
+    it('builds the explicitly selected inbox worktree and uses its native binding', async () => {
+        const f = fixture();
+        const env = { OR3_PROJECT_SQLITE_SOURCE: '../matched', SSR_AUTH_ENABLED: 'true', OR3_SYNC_PROVIDER: 'sqlite' };
+        const provider = resolve(f.project, '../matched');
+        const runtime = join(provider, 'dist/runtime/server');
+        mkdirSync(join(runtime, 'mcp'), { recursive: true });
+        mkdirSync(join(runtime, 'db/migrations'), { recursive: true });
+        writeFileSync(join(provider, 'package.json'), JSON.stringify({ name: 'or3-provider-sqlite', type: 'module' }));
+        const entry = join(provider, 'dist/module.mjs');
+        const build = vi.fn(async () => {
+            writeFileSync(entry, 'export default {}');
+            writeFileSync(join(runtime, 'db/migrations/041_inbox_read_time.js'), '');
+            writeFileSync(join(runtime, 'mcp/store.js'), 'export function createInboxStore(){ return {cancelSetup(){},museSignal(){},queuedMuse(){},renewMuse(){},replyOnce(){}} }');
+        });
+        expect(await prepareLocalProviders(f.project, env, build)).toEqual({ 'or3-provider-sqlite/nuxt': entry });
+        expect(build).toHaveBeenCalledWith(provider, 'or3-provider-sqlite');
+        expect(nativeSqliteDependencyTargets(env, f.project)).toContainEqual({ cwd: provider, label: 'or3-provider-sqlite' });
+        expect(resolveDevProviderModule('or3-provider-sqlite/nuxt', {
+            NODE_ENV: 'production', OR3_PROJECT_SQLITE_SOURCE: provider, OR3_INBOX_SQLITE_BUILD: entry,
+        })).toBe(entry);
+        await expect(prepareLocalProviders(f.project, env, async () => { throw new Error('rebuild failed'); })).rejects.toThrow('rebuild failed');
+    });
+
+    it.each(['cancelSetup', 'museSignal', 'queuedMuse'])('rejects an explicitly selected provider missing %s', async missing => {
+        const f = fixture();
+        const runtime = join(f.provider, 'dist/runtime/server');
+        mkdirSync(join(runtime, 'mcp'), { recursive: true });
+        mkdirSync(join(runtime, 'db/migrations'), { recursive: true });
+        writeFileSync(f.entry, 'export default {}');
+        writeFileSync(join(runtime, 'db/migrations/041_inbox_read_time.js'), '');
+        const methods = ['cancelSetup', 'museSignal', 'queuedMuse'].filter(name => name !== missing);
+        writeFileSync(join(runtime, 'mcp/store.js'), `export function createInboxStore(){ return {${methods.map(name => name + '(){}').join(',')}} }`);
+        await expect(prepareLocalProviders(f.project, { OR3_PROJECT_SQLITE_SOURCE: f.provider }, async () => {})).rejects.toThrow(missing);
+    });
+
     it('does not select a stale sibling Convex version for automatic backend updates', async () => {
         const f = fixture();
         const provider = resolve(f.project, '../or3-provider-convex');

@@ -1,11 +1,59 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PATIENCE_MS } from '../cloudAgents';
+import { CLOUD_REQUEST_TIMEOUT, deliveryOffline, endsAt, PATIENCE_MS } from '../cloudAgents';
 import { cloudAgentRow, fakeCloud, refuse } from './fake-cloud';
 
 const lost = () => { throw new Error('Failed to fetch'); };
 const A = 'grok-1';
 
 describe('sending', () => {
+    it('keeps a newer draft through an older tab’s refresh and read receipt', async () => {
+        const { server, open } = fakeCloud();
+        const writer = open();
+        const reader = open();
+        await reader.refresh(A);
+        writer.setDraft(A, 'New text');
+        await reader.refresh(A);
+        expect(open().chat(A).draft).toBe('New text');
+        server.answer(server.add('From another device').requestId, 'A reply');
+        await reader.refresh(A);
+        reader.markSeen(A);
+        const restored = open().chat(A);
+        expect(restored.draft).toBe('New text');
+        expect(restored.seen).toBeGreaterThan(0);
+    });
+
+    it('does not overwrite an unconfirmed receipt from another tab or include its files', async () => {
+        const { server, open, drafts } = fakeCloud();
+        const sender = open();
+        const other = open();
+        await other.refresh(A);
+        server.before = lost;
+        sender.setDraft(A, 'Sending');
+        sender.chat(A).files.push({ name: 'file.txt', mimeType: 'text/plain', data: 'never persist this' });
+        await sender.send(A);
+        server.before = undefined;
+        await other.refresh(A);
+        other.setDraft(A, 'New draft');
+        expect(await other.send(A)).toBe(false);
+        expect(server.calls.filter(c => c.startsWith('POST'))).toHaveLength(1);
+        expect([...drafts.values.values()].join()).not.toContain('never persist this');
+        const restored = open();
+        expect(restored.chat(A)).toMatchObject({ draft: 'New draft', outgoing: { clientId: 'client-1', unsure: true } });
+        await restored.check(A);
+        expect(open().chat(A).draft).toBe('Sending\n\nNew draft');
+    });
+
+    it('patches only the matching receipt on delayed acknowledgement', async () => {
+        const { server, open } = fakeCloud();
+        const sender = open();
+        const other = open();
+        await other.refresh(A);
+        sender.setDraft(A, 'Sending');
+        server.after = method => { if (method === 'POST') other.setDraft(A, 'A different draft'); };
+        expect(await sender.send(A)).toBe(true);
+        expect(open().chat(A)).toMatchObject({ draft: 'A different draft', outgoing: undefined });
+    });
+
     it('keeps the words as written and shows the waiting turn', async () => {
         const { server, open } = fakeCloud();
         const cloud = open();
@@ -167,6 +215,144 @@ describe('looking for an answer', () => {
     afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
     const reads = (calls: string[]) => calls.filter(c => c.includes('/turns')).length;
 
+    it('keeps Muse awake while backup checks are still reaching OR3', () => {
+        const muse = cloudAgentRow({
+            provider: 'muse', delivery: { kind: 'hook', ready: false, url: 'https://example.test/signal' },
+            lastContactAt: Date.now() - 60 * 60_000, lastBackupAt: Date.now(),
+        });
+        expect(deliveryOffline(muse)).toBe(false);
+        vi.advanceTimersByTime(46 * 60_000);
+        expect(deliveryOffline(muse)).toBe(true);
+    });
+
+    it('can recover a closed tab’s receipt without resending its message or dropping a new draft', async () => {
+        const { server, open } = fakeCloud();
+        const other = open();
+        await other.refresh(A);
+        const sender = open();
+        sender.setDraft(A, 'First');
+        server.before = lost;
+        await sender.send(A);
+        server.before = undefined;
+        await vi.advanceTimersByTimeAsync(CLOUD_REQUEST_TIMEOUT);
+        other.setDraft(A, 'Next');
+        expect(await other.send(A)).toBe(false);
+        expect(other.chat(A).outgoing?.unsure).toBe(true);
+        await other.check(A);
+        expect(other.chat(A).draft).toBe('First\n\nNext');
+        expect(server.calls.filter(c => c.startsWith('POST'))).toHaveLength(1);
+    });
+
+    it('detects a change while an earlier transcript read is still in flight', async () => {
+        const { server, open } = fakeCloud({ agents: [cloudAgentRow({ revision: 0 })] });
+        const cloud = open();
+        await cloud.load();
+        const stop = cloud.followPresence();
+        server.after = async (_, path) => {
+            if (!path.includes('/turns')) return;
+            server.after = undefined;
+            cloud.setDraft(A, 'One');
+            await cloud.send(A);
+            await cloud.stopWaiting(A);
+            server.answer('r1', 'Late', true);
+            server.setAgent(A, { revision: server.change });
+            await cloud.load();
+        };
+        try {
+            await cloud.refresh(A);
+            expect(cloud.chat(A).turns[0]?.state).toBe('stopped');
+            await vi.advanceTimersByTimeAsync(60_001);
+            expect(cloud.chat(A).turns[0]?.reply?.late).toBe(true);
+            expect(cloud.unread(A)).toBe(true);
+        } finally { stop(); }
+    });
+
+    it('tracks pending and late replies from the shared list even with no open pane', async () => {
+        const { server, open } = fakeCloud({ agents: [
+            cloudAgentRow({ revision: 0, provider: 'muse', delivery: { kind: 'manual' } }),
+            cloudAgentRow({ id: 'idle', revision: 0 }),
+        ] });
+        const cloud = open();
+        await cloud.load();
+        await cloud.refresh(A);
+        await cloud.refresh('idle');
+        const stop = cloud.followPresence();
+        try {
+            cloud.setDraft(A, 'One');
+            await cloud.send(A);
+            server.answer('r1', 'Hi');
+            server.setAgent(A, { revision: server.change });
+            server.calls.length = 0;
+            await vi.advanceTimersByTimeAsync(10_001);
+            expect(cloud.waitingTurn(A)).toBeUndefined();
+            expect(cloud.unread(A)).toBe(true);
+            expect(reads(server.calls)).toBe(1);
+            cloud.markSeen(A);
+            cloud.setDraft(A, 'Two');
+            await cloud.send(A);
+            await cloud.stopWaiting(A);
+            server.answer('r2', 'Late', true);
+            server.setAgent(A, { revision: server.change });
+            server.calls.length = 0;
+            await vi.advanceTimersByTimeAsync(120_001);
+            expect(cloud.chat(A).turns.at(-1)?.reply?.late).toBe(true);
+            expect(cloud.unread(A)).toBe(true);
+            expect(reads(server.calls)).toBe(1);
+        } finally { stop(); }
+    });
+
+    it('rotates bounded background reads without revisions and retries failed reads', async () => {
+        const agents = Array.from({ length: 6 }, (_, i) => cloudAgentRow({ id: `agent-${i}` }));
+        const { server, open } = fakeCloud({ agents });
+        const cloud = open();
+        await cloud.load();
+        for (const { id } of agents) {
+            const { requestId } = server.add('Waiting', {}, id);
+            await cloud.refresh(id);
+            server.update(requestId, { state: 'replied', reply: { text: 'Answer', at: Date.now(), late: false } }, id);
+        }
+        server.calls.length = 0;
+        server.before = (_, path) => { if (path.startsWith('/agent-0/')) lost(); };
+        const stop = cloud.followPresence();
+        try {
+            await vi.advanceTimersByTimeAsync(10_001);
+            expect(reads(server.calls)).toBe(4);
+            expect(cloud.unread('agent-0')).toBe(false);
+            server.before = undefined;
+            await vi.advanceTimersByTimeAsync(10_001);
+            expect(agents.every(a => cloud.unread(a.id))).toBe(true);
+            expect(reads(server.calls)).toBe(7);
+        } finally { stop(); }
+    });
+
+    it('refreshes delivery once per visible page and keeps the last known state on a failed check', async () => {
+        const { server, open } = fakeCloud({ agents: ['first', 'second'].map(id =>
+            cloudAgentRow({ id, provider: 'chatgpt', delivery: { kind: 'events', ready: true } })) });
+        const cloud = open();
+        await cloud.load();
+        server.calls.length = 0;
+        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        const stop = cloud.followPresence();
+        try {
+            await vi.advanceTimersByTimeAsync(120_000);
+            expect(server.calls).toHaveLength(0);
+            server.before = lost;
+            hidden.mockReturnValue(false);
+            document.dispatchEvent(new Event('visibilitychange'));
+            await vi.advanceTimersByTimeAsync(1);
+            expect(server.calls).toHaveLength(1);
+            expect(cloud.agent('first')?.delivery).toEqual({ kind: 'events', ready: true });
+            server.before = undefined;
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(server.calls).toHaveLength(2);
+            expect(cloud.state.error).toBe('');
+            cloud.reset();
+            await vi.advanceTimersByTimeAsync(60_000);
+            window.dispatchEvent(new Event('focus'));
+            expect(server.calls).toHaveLength(2);
+        } finally { stop(); }
+    });
+
     it('asks only while something is expected and the page is visible', async () => {
         const { server, open } = fakeCloud();
         const cloud = open();
@@ -251,6 +437,29 @@ describe('whose it is', () => {
 });
 
 describe('setting up', () => {
+    it('includes the full date even when a connection expires many weeks later', () => {
+        const at = new Date(2027, 1, 18, 9, 30).getTime();
+        expect(endsAt(at)).toBe(new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(at));
+    });
+
+    it('cancels only unfinished setup and leaves a chat activated on another device intact', async () => {
+        const { server, open, codes } = fakeCloud({ agents: [] });
+        const cloud = open();
+        const { id } = await cloud.invite('grok', 'Chat');
+        expect(await cloud.forget(id!)).toEqual({ ok: true });
+        expect(codes.values.size).toBe(0);
+        expect(cloud.agent(id!)).toBeUndefined();
+        const next = await cloud.invite('grok', 'Chat');
+        server.setAgent(next.id!, { status: 'active' });
+        server.add('From another device', {}, next.id);
+        server.calls.length = 0;
+        expect(await cloud.forget(next.id!)).toMatchObject({ ok: false });
+        expect(server.calls).toEqual([`DELETE /${next.id}/setup`, 'GET ']);
+        expect(cloud.agent(next.id!)?.status).toBe('active');
+        expect(server.agents[0]?.status).toBe('active');
+        expect(server.turns[next.id!]![0]?.text).toBe('From another device');
+    });
+
     it('shows the same code after a reload in this tab, and forgets it once it was used', async () => {
         const { server, open, codes, drafts } = fakeCloud({ agents: [] });
         const cloud = open();

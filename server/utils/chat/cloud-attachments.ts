@@ -1,6 +1,6 @@
 import { maxChatReferenceBytes } from '~~/shared/chat/attachment-limits';
 import { createError, type H3Event } from 'h3';
-import { createHash } from 'node:crypto';
+import { readVerifiedOriginal } from '../storage/live-storage';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
 import { getActiveStorageGatewayAdapter } from '../../storage/gateway/registry';
@@ -75,28 +75,12 @@ export async function resolveCloudAttachments(event: H3Event, session: SessionCo
             outputBytes += ref.prefix.length + 4 * Math.ceil(record.sizeBytes / 3) - marker(index).length;
             if (outputBytes > MODEL_REQUEST_BODY_LIMIT_BYTES) throw createError({ statusCode: 413, statusMessage: 'Chat request too large' });
             const response = await read(event, { workspaceId, hash: ref.hash, storageId: ref.storageId });
-            if (!response.ok || !response.body) throw createError({ statusCode: 404, statusMessage: 'Cloud attachment unavailable' });
-            const reader = response.body.getReader();
-            const chunks: Buffer[] = [];
-            let length = 0;
-            const digest = createHash('sha256');
-            try {
-                for (;;) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    length += value.byteLength;
-                    if (length > record.sizeBytes) { await reader.cancel(); throw createError({ statusCode: 409, statusMessage: 'Cloud attachment size mismatch' }); }
-                    digest.update(value);
-                    chunks.push(Buffer.from(value));
-                }
-            } finally { reader.releaseLock(); }
-            if (length !== record.sizeBytes || digest.digest('hex') !== ref.hash.slice(7))
-                throw createError({ statusCode: 409, statusMessage: 'Cloud attachment integrity mismatch' });
+            const bytes = await readVerifiedOriginal(response, record.sizeBytes, ref.hash);
             await requireStorageWorkspaceAccess(event, session, workspaceId);
             const current = await findCloudAttachmentMetadata(event, sync, workspaceId, ref.hash, ref.storageId, mime);
-            if (!current || current.sizeBytes !== length)
+            if (!current || current.sizeBytes !== bytes.length)
                 throw createError({ statusCode: 404, statusMessage: 'Cloud attachment unavailable' });
-            target[field] = `${ref.prefix}${Buffer.concat(chunks, length).toString('base64')}`;
+            target[field] = `${ref.prefix}${bytes.toString('base64')}`;
         }));
     }
     delete body._cloudAttachments;

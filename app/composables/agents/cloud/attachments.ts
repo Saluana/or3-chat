@@ -1,5 +1,5 @@
 import { extract } from '~/utils/projects/extract-document';
-import { attachment, MAX_TEXT_BYTES, MAX_IMAGE_BYTES, type CloudAttachment } from '~~/shared/mcp/attachments';
+import { attachment, MAX_DOWNLOAD_BYTES, MAX_IMAGE_BYTES, type CloudAttachment } from '~~/shared/mcp/attachments';
 
 const extensions = '.txt,.md,.csv,.json,.log,.ts,.tsx,.js,.jsx,.py,.vue,.html,.css,.yaml,.yml,.xml,.rs,.go,.sql,.sh';
 export const accept = 'image/png,image/jpeg,image/webp,.pdf,.docx,text/plain,' + extensions;
@@ -42,7 +42,7 @@ export async function prepareFile(file: File, signal: AbortSignal): Promise<Clou
     } else {
         if (!file.type.startsWith('text/') && !extensions.split(',').some(ext => name.toLowerCase().endsWith(ext)))
             throw Error('Choose a PNG, JPEG, WebP, PDF, DOCX or text file.');
-        if (file.size > MAX_TEXT_BYTES) throw Error('Choose a text file up to 32 KB.');
+        if (file.size > MAX_DOWNLOAD_BYTES) throw Error('Choose a text file up to 512 KB.');
         data = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
     }
     return attachment.parse({ name, mimeType: 'text/plain', data });

@@ -1,12 +1,13 @@
-import { createError, getHeader, setResponseHeader } from 'h3';
+import { pollMuse } from '../mcp/muse';
+import { defineEventHandler, createError, getHeader, setResponseHeader } from 'h3';
 import { readLimitedJsonBody } from '../utils/security/limited-json-body';
 import { audit, availability, authorize, limit, visitor } from '../mcp/runtime';
 import { registerDot } from '../mcp/dot';
 import { registerInbox } from '../mcp/tools';
 import { mcpHandler } from '../mcp/transport';
-import { scope } from '../mcp/issuer';
+import { isMuse, scope } from '../mcp/issuer';
 
-export default mcpHandler(async event => {
+const handleMcp = mcpHandler(async event => {
     const app = await availability();
     if (typeof app === 'string') return null;
     setResponseHeader(event, 'Cache-Control', 'no-store');
@@ -37,7 +38,12 @@ export default mcpHandler(async event => {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 });
     return { body, register: server => {
         // ChatGPT scans tools at install time. Their calls still require owner confirmation.
-        if (app.dot || grant.status !== 'confirm') registerInbox(server, access, audit);
-        if (app.dot) registerDot(server, app, access);
+        if (app.dot || grant.status !== 'confirm') registerInbox(server, access, audit, app, isMuse(grant.binding) ? event.node.res : undefined);
+        if (app.dot && !isMuse(grant.binding)) registerDot(server, app, access);
     } };
+});
+
+export default defineEventHandler(event => {
+    if (event.method === 'GET' && event.node.req.url?.startsWith('/api/mcp?muse-signal=')) return pollMuse(event);
+    return handleMcp(event);
 });

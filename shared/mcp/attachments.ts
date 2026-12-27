@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 export const MAX_FILES = 4;
 export const MAX_TEXT_BYTES = 32 * 1024;
-export const MAX_IMAGE_BYTES = 512 * 1024;
+export const MAX_DOWNLOAD_BYTES = 512 * 1024;
+export const MAX_IMAGE_BYTES = MAX_DOWNLOAD_BYTES;
 const name = z.string().trim().min(1).max(200).refine(value => !/[\p{Cc}/\\]/u.test(value));
 const mimeType = z.enum(['image/jpeg', 'image/png', 'text/plain']);
 export const attachmentInfo = z.strictObject({
@@ -22,11 +23,16 @@ export function fileSize(file: CloudAttachment) {
     return file.mimeType === 'text/plain' ? new TextEncoder().encode(file.data).length :
         file.data.length / 4 * 3 - (file.data.endsWith('==') ? 2 : file.data.endsWith('=') ? 1 : 0);
 }
-export const attachments = z.array(attachment).min(1).max(MAX_FILES).refine(files => {
-    let images = 0, text = 0;
-    for (const file of files) {
-        if (file.mimeType === 'text/plain') text += fileSize(file);
-        else images += fileSize(file);
-    }
-    return images <= MAX_IMAGE_BYTES && text <= MAX_TEXT_BYTES;
-});
+// Keep small documents whole in the MCP response. The remaining files share
+// the existing image budget so stored questions stay bounded.
+export function attachmentDelivery(files: CloudAttachment[]) {
+    let remaining = MAX_TEXT_BYTES;
+    return files.map(file => {
+        const size = fileSize(file);
+        const inlineText = file.mimeType === 'text/plain' && size <= remaining;
+        if (inlineText) remaining -= size;
+        return { file, inlineText, size };
+    });
+}
+export const attachments = z.array(attachment).min(1).max(MAX_FILES).refine(files =>
+    attachmentDelivery(files).reduce((sum, entry) => entry.inlineText ? sum : sum + entry.size, 0) <= MAX_DOWNLOAD_BYTES);

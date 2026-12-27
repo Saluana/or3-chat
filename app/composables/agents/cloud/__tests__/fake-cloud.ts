@@ -79,7 +79,8 @@ export function fakeCloud({ agents = [cloudAgentRow()], pageSize = 25, scope = '
             if (!setCloudRoutine.safeParse(body).success) throw refuse(400, 'invalid');
             return server.setAgent(id, { delivery: { kind: 'routine', ready: true } });
         }
-        if (part === 'history') {
+        if (part === 'setup' && (agent.status === 'active' || agent.status === 'revoked')) throw refuse(409, 'conflict');
+        if (part === 'history' || part === 'setup') {
             server.agents = server.agents.filter(a => a.id !== id);
             delete turns[id];
             return { ok: true };

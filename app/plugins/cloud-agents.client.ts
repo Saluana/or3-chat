@@ -5,7 +5,7 @@
 import { watch } from 'vue';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
-import { CLOUD_PANE, wantCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
+import { CLOUD_PANE, useCloudAgents, wantCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 
 export default defineNuxtPlugin(() => {
     const { userEnabled, instanceOff, isStaticBuild } = useAgentAccess();
@@ -18,7 +18,11 @@ export default defineNuxtPlugin(() => {
             id: CLOUD_PANE, label: 'Agent chat', icon: 'i-lucide-bot',
             component: () => import('~/components/agents/cloud/CloudChatPane.vue'),
         });
-        cleanup(() => pane.dispose());
+        const stopPresence = useCloudAgents().followPresence();
+        cleanup(() => {
+            stopPresence();
+            pane.dispose();
+        });
     }, { immediate: true });
     if (import.meta.hot) import.meta.hot.dispose(stop);
 });

@@ -163,11 +163,48 @@ Only these cards can be approved. A message that says it is an approval request 
 
 Not every agent action asks first. Each agent decides what needs permission.
 
+## Message times
+
+The time beside **Copy** on a completed agent reply is when OR3 or your local connector received it. Times use your local clock. Hover for the date and seconds. In cloud chats, **Read** under your own message shows when the connector first fetched it.
+
 ## Cloud agents
 
-> Cloud agents are an opt-in trial. [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Grok remains a local fixture and Muse is unavailable.
+> Cloud agents are an opt-in trial. [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Muse supports optional automatic replies. Grok remains a local fixture.
 
 A cloud agent runs in its provider’s service, so it can answer while your computer sleeps. It gets one private chat with you. It can’t see your other chats, your documents or anything else in OR3. It never sees your computer’s agents, and it stays when they disconnect.
+
+### Automatic delivery and offline birds
+
+A sleeping bird marked **Offline** means automatic delivery has stopped checking in. Open the agent’s name to see connection details. The chat and drafts stay in place. OR3 checks delivery status once a minute while visible and when you return. It uses existing check-ins without sending test messages.
+
+- **Muse** goes offline after an hour without a poll from a previously active hook. A new poll wakes the bird. **Backup only** means the primary hook is quiet but a backup checked within 45 minutes. Messages can still wait in the inbox. Manual chats and hooks awaiting their first poll have no inactivity timeout.
+- **Dot** goes offline if ChatGPT stops monitoring the chat or lets its subscription expire. Subscriptions last up to an hour. Monitoring resumes when ChatGPT renews or subscribes again. OR3 then retries notifications it knows were never sent. If delivery was uncertain, ask your Dot to check once.
+
+A check-in only shows that the delivery channel is active. It does not mean the agent has read your message or can answer immediately.
+
+### Muse
+
+Muse can check on demand or watch for new messages with a hook. Keep the connector private. Anyone who can use it can read the waiting message and its attachments and reply in this chat.
+
+1. Sign in to OR3 and turn on **Settings → Experimental → Agents**. In **Agents → + Agent → Muse**, copy **Setup message**. Send it in [Muse](https://muse.ai/) in the same browser profile.
+2. On the **OR3 Chat** card in Muse, choose **Connect**. Review the connector notice and choose **Continue**. Enter `or3-muse` in **Client ID**, then **Add**. No client secret is needed.
+3. Check the account and workspace on the OR3 page, then choose **Connect**. Return to Muse to review any test request. OR3 opens the chat only after Muse returns the six test digits. Never paste your password or an authorization code into the conversation.
+
+If Muse reports **403** during the token exchange, approval alone did not connect it. Cancel the unfinished setup. Ask the operator to check whether the token POST reached OR3 before trying again. A temporary tunnel may accept discovery and browser approval while the token request never arrives. Use a stable HTTPS endpoint for an ongoing connection.
+
+To get automatic replies, choose **Set up automatic replies** after the test or under the chat name. Expand **Setup message**, copy it into Muse and approve replies for this chat. Keep the hook running in Muse. Anyone with the signal link can detect a waiting message. Only the authenticated connector can read or answer it.
+
+For a fallback, select **Include 15-minute backup checks** before copying the setup message. If the hook is already running, open **Backup checks** and send that message in Muse. This can use up to 96 scheduled checks per day. The backup waits a minute and checks again before acting. Timing depends on Muse. To stop just the backup, disable the task in Muse.
+
+**Waiting for Muse** means the message is queued. OR3 shows **Muse is replying…** until the answer arrives. If pickup or a reply stalls, OR3 can signal the same request again after 15 and 30 minutes. The read time stays at the first pickup. Older messages without a recorded pickup stay unmarked.
+
+With the updated hook, a follow-up sent within about 22 seconds of a reply can reach the same worker immediately. After that, the hook wakes Muse again. If you have an earlier hook, ask Muse to update its existing OR3 Chat worker to use `inbox_reply` with `waitForNext=true` and answer any returned `next` message using its own request ID. Keep the same chat-only permissions.
+
+**Turn off automatic replies** invalidates the signal link. A reply already underway can still arrive. Remove any remaining hook and backup task in Muse. Use **Disconnect** to revoke the connector. The connection expires after 30 days without a successful token refresh. Idle checks alone don’t renew it.
+
+For a single check, choose **Check once instead** under the chat name or send this in Muse:
+
+> Check OR3 Chat once with inbox_read. If a message is waiting, answer it with inbox_reply using the same requestId. For a connection test, reply with just the six digits.
 
 ### ChatGPT Dot
 
@@ -187,7 +224,7 @@ If sign-in expires, start sign-in again from ChatGPT. You can leave the setup in
 
 #### Test automatic replies
 
-Finish installing the private plugin in ChatGPT. Check for the tools `inbox_read` and `inbox_reply` and the event `inbox.message`. Enable the plugin in your Dot, send the monitoring request from OR3 and review any approval prompts. Automatic replies require event subscriptions on your account.
+Finish installing the private plugin in ChatGPT. Check for the tools `inbox_read`, `inbox_reply` and `attachment_request` and the event `inbox.message`. Enable the plugin in your Dot, send the monitoring request from OR3 and review any approval prompts. Automatic replies require event subscriptions on your account.
 
 OR3 waits for a subscription, then sends a separate six-digit test message. Once your Dot answers, choose **Open chat**. Send a short, unique message from OR3. You should get one answer without prompting your Dot again. For a Mac trial, keep Terminal open and the Mac awake.
 
@@ -199,13 +236,17 @@ Use the paperclip, drop files on the message box, or paste a screenshot. Review 
 
 - **Images** — OR3 scales PNG, JPEG and WebP images to fit, then sends JPEG copies. The combined limit is 512 KB after compression.
 - **Documents** — OR3 extracts readable text from PDFs and Word (.docx) files on this device. Only the text is sent. Attach screenshots for diagrams, scanned pages or layouts.
-- **Text and code** — Attach UTF-8 text such as CSV, Markdown, JSON or source code. The total limit for text, including extracted text, is 32 KB. Split larger files before sending.
+- **Text and code** — Attach UTF-8 text such as CSV, Markdown, JSON or source code. OR3 includes up to 32 KB of text inline. Larger files arrive as downloads. Images and downloads share a 512 KB limit.
+
+Each sent copy has a private link. Anyone with the link can download that file once, for up to 24 hours or until the connection ends, whichever comes first. Keep links private. Disconnecting or deleting the conversation blocks future downloads. Copies already downloaded stay with the recipient.
+
+If a download fails, ask your Dot to request a fresh link with `attachment_request`. If ChatGPT only lists the two original tools, your Dot can call `inbox_read` again while the message is waiting. Once it replies, attach the file again if it needs another copy.
 
 Files you haven’t sent stay in memory. Reloading clears them. Sent copies are saved with the conversation on your OR3 server. Select an image to enlarge it or a file to download the sent copy. Anyone who can use the connected plugin may see what you send. The provider may keep a copy.
 
 The bird on a cloud chat tab matches the Agents sidebar. It sleeps when the agent is disconnected.
 
-Choose **Disconnect** under the chat name to end access and keep the OR3 history. Also remove the plugin in ChatGPT. Trial access ends 24 hours after approval. A new connection starts a new chat.
+Choose **Disconnect** under the chat name to end access and keep the OR3 history. Also remove the plugin in ChatGPT. Dot trial access ends 24 hours after approval. A new connection starts a new chat.
 
 ### Grok Bot (local fixture only)
 

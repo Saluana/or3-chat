@@ -26,6 +26,7 @@ import {
     chatBottomPadding,
     DEFAULT_INPUT_HEIGHT, inputWrapperClass, innerInputContainerClass,
 } from '~/components/chat/message-layout';
+import AgentMessageTime from './AgentMessageTime.vue';
 import ChatMessage from '~/components/chat/ChatMessage.vue';
 import ReasoningAccordion from '~/components/chat/ReasoningAccordion.vue';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
@@ -379,6 +380,9 @@ watch(() => last.value?.id, (id, previous) => {
                             @retry="composer?.reviewAgentRetry()"
                             @fork="fork"
                             @reuse-text="composer?.reuseAgentText($event)">
+                            <template v-if="message.role === 'assistant' && !message.streaming && !message.incomplete && message.createdAt" #agent-receipt>
+                                <AgentMessageTime :at="message.createdAt" />
+                            </template>
                             <template #agent-media>
                                 <div v-if="message.media?.length" class="not-prose flex flex-wrap items-start gap-2" :class="{ 'mt-3': message.content }">
                                     <AgentMessageMedia v-for="file in message.media" :key="file.id"

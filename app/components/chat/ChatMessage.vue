@@ -437,7 +437,7 @@
             <!-- A streaming reply keeps the row's space but hides its buttons, so
                  nothing flickers or becomes focusable until the reply is done. -->
             <div
-                v-if="!editing && interactive && (!agent || props.message.text || props.canFork || props.canRetry)"
+                v-if="!editing && interactive && (!agent || props.message.text || props.canFork || props.canRetry || $slots['agent-receipt'])"
                 role="group"
                 aria-label="Message actions"
                 :inert="props.message.pending || undefined"
@@ -448,6 +448,7 @@
                     props.message.answerVersions && 'cm-actions-versioned',
                 ]"
             >
+                <slot v-if="agent" name="agent-receipt" />
                 <div
                     class="relative inline-flex bg-(--md-surface) rounded-[var(--md-border-radius-small,var(--md-border-radius))] cm-action-group"
                 >

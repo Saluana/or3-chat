@@ -63,6 +63,7 @@ describe('Nuxt task launcher', () => {
             ssr: process.env.SSR_AUTH_ENABLED,
             auth: process.env.OR3_AUTH_PROVIDER,
             driver: process.env.OR3_SQLITE_DRIVER,
+            inboxSqlite: process.env.OR3_INBOX_SQLITE_BUILD,
             secretsProvider: process.env.NUXT_SECRETS_PROVIDER,
             args: process.argv.slice(2),
         }));`;
@@ -161,6 +162,15 @@ describe('Nuxt task launcher', () => {
     it('keeps vault custody out of builds', () => {
         const result = receipts(launch('build', { NUXT_SECRETS_PROVIDER: 'or3-secrets' }));
         expect(result[0]).toMatchObject({ secretsProvider: '' });
+    });
+
+    it('only builds an inbox checkout when explicitly requested and fails before Nuxt if it is absent', () => {
+        const env = { OR3_PROJECT_SQLITE_SOURCE: 'missing-provider', OR3_INBOX_SQLITE_BUILD: 'stale' };
+        expect(receipts(launch('build', env))[0]).not.toHaveProperty('inboxSqlite');
+        const result = launch('build', env, undefined, { args: ['--inbox-sqlite'] });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('missing-provider');
+        expect(result.stdout).not.toContain('RECEIPT=');
     });
 
     it('stops unattended preview before Nuxt when the selected vault is unconfigured', () => {

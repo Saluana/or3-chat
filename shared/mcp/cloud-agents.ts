@@ -39,6 +39,8 @@ export const cloudAgent = z.strictObject({
     delivery: z.discriminatedUnion('kind', [
         z.strictObject({ kind: z.literal('routine'), ready: z.boolean() }),
         z.strictObject({ kind: z.literal('events'), ready: z.boolean() }),
+        z.strictObject({ kind: z.literal('manual') }),
+        z.strictObject({ kind: z.literal('hook'), ready: z.boolean(), url: z.string().url() }),
         z.strictObject({ kind: z.literal('scheduled'), intervalSeconds: z.number().int().positive() }),
     ]),
     /** Shown on both sides while `confirm`, so the owner can compare them. */
@@ -47,6 +49,8 @@ export const cloudAgent = z.strictObject({
     accessExpiresAt: z.number().optional(),
     createdAt: z.number(),
     lastContactAt: z.number().optional(),
+    lastBackupAt: z.number().optional(),
+    revision: z.number().int().nonnegative().optional(),
 });
 export type CloudAgent = z.infer<typeof cloudAgent>;
 
@@ -64,11 +68,11 @@ export const cloudAgentsState = z.strictObject({
 });
 export type CloudAgentsState = z.infer<typeof cloudAgentsState>;
 
-export const connectDot = z.strictObject({
-    uid: z.string().min(1).max(256), provider: z.literal('chatgpt'),
+export const connectInbox = z.strictObject({
+    uid: z.string().min(1).max(256), provider: z.enum(['chatgpt', 'muse']),
     owner: z.string().min(1), workspace: z.string().min(1), name: z.string().trim().min(1).max(80),
 });
-export type ConnectDot = z.infer<typeof connectDot>;
+export type ConnectInbox = z.infer<typeof connectInbox>;
 
 /** `POST /api/agents/cloud` starts an invitation. The code works once, and only to pair. */
 export const createCloudAgent = z.strictObject({ provider: cloudProvider, name: z.string().trim().min(1).max(80) });
@@ -97,6 +101,7 @@ export const cloudTurn = z.strictObject({
     /** How the wake-up went. `uncertain` is never tried again by itself. */
     alert: z.enum(['none', 'waiting', 'accepted', 'failed', 'uncertain']),
     createdAt: z.number(),
+    readAt: z.number().int().positive().optional(),
     /** Stable order in the chat. Not the same as the change cursor. */
     order: z.number().int(),
     reply: z.strictObject({ text: z.string(), at: z.number(), late: z.boolean() }).optional(),
@@ -123,6 +128,7 @@ export type CloudTurnsPage = z.infer<typeof cloudTurnsPage>;
  * `POST /api/agents/cloud/:id/turns`. The same `clientId` with the same text and files answers with the first receipt.
  * `GET /api/agents/cloud/:id/turns/:clientId` finds out what happened to a send that got no answer.
  * `POST /api/agents/cloud/:id/turns/:requestId/stop` stops waiting.
+ * `DELETE /api/agents/cloud/:id/setup` cancels an unfinished setup only. Activation wins a race with cancellation.
  * `DELETE /api/agents/cloud/:id` disconnects and keeps the chat. `DELETE /api/agents/cloud/:id/history` deletes it.
  */
 export const sendCloudTurn = z.strictObject({

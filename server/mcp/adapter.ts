@@ -1,4 +1,6 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
+import { createHmac } from 'node:crypto';
+import { recordCipher } from '../utils/security/record-cipher';
+export { recordCipher };
 import type { AdapterFactory, AdapterPayload } from 'oidc-provider';
 import type { InboxStore } from './store';
 
@@ -16,6 +18,19 @@ export function issuerAdapter(store: InboxStore, secret: Buffer, issuer: string)
         }
         return {
             async upsert(id, payload, ttl) {
+                // A rotated refresh token gets a fresh lifetime. Match the encrypted OAuth
+                // grant and the inbox to that deadline, including pre-upgrade connections.
+                const binding = payload.grantId;
+                if (kind === 'RefreshToken' && binding?.startsWith('muse:') && payload.clientId === 'or3-muse'
+                    && payload.accountId && payload.exp && store.bound(binding)) {
+                    const key = index(binding);
+                    const row = store.findIssuer('Grant', key);
+                    const grant = row && cipher.open('Grant', row.payload) as AdapterPayload;
+                    if (!grant || grant.clientId !== payload.clientId || grant.accountId !== payload.accountId ||
+                        !grant.exp || grant.exp * 1000 <= Date.now() || !store.renewMuse) throw Error('denied');
+                    store.renewMuse(binding, payload.accountId, payload.exp * 1000, key,
+                        cipher.seal('Grant', { ...grant, exp: payload.exp }));
+                }
                 store.saveIssuer({
                     kind, id: index(id), uid: payload.uid ? index(payload.uid) : null,
                     binding: kind === 'Grant' ? id : payload.grantId ?? null, owner: payload.accountId ?? null,
@@ -28,24 +43,5 @@ export function issuerAdapter(store: InboxStore, secret: Buffer, issuer: string)
             async destroy(id) { store.removeIssuer(kind, index(id)); },
             async revokeByGrantId(binding) { store.invalidate(binding); },
         };
-    };
-}
-
-export function recordCipher(secret: Buffer, issuer: string) {
-    return {
-        open(kind: string, payload: string) {
-            const data = Buffer.from(payload, 'base64');
-            const cipher = createDecipheriv('aes-256-gcm', secret, data.subarray(0, 12));
-            cipher.setAAD(Buffer.from(issuer + ':' + kind));
-            cipher.setAuthTag(data.subarray(12, 28));
-            return JSON.parse(Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString()) as unknown;
-        },
-        seal(kind: string, payload: unknown) {
-            const iv = randomBytes(12);
-            const cipher = createCipheriv('aes-256-gcm', secret, iv);
-            cipher.setAAD(Buffer.from(issuer + ':' + kind));
-            const body = Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final()]);
-            return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64');
-        },
     };
 }
