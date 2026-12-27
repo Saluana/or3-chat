@@ -578,7 +578,7 @@ describe('ChatInputDropper', () => {
         }
     });
 
-    it('restores a saved version into the composer and preserves its current draft', async () => {
+    it.each(['normal', 'idle', 'pagehide', 'edit'] as const)('restores a saved version into the composer and preserves its current draft (%s)', async mode => {
         const previous = process.client; process.client = true;
         const workspace = `draft-restore-choice-${crypto.randomUUID()}`;
         const db = setActiveWorkspaceDb(workspace); await db.open();
@@ -589,17 +589,64 @@ describe('ChatInputDropper', () => {
         const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'here' },
             global: { mocks: { $theme: createThemeMock() } } });
         try {
-            await flushPromises();
-            const vm = wrapper.vm as unknown as { setText: (text: string) => void;
-                $: { setupState: { restoreSavedVersion: (version: typeof row) => Promise<void> } } };
+            const vm = wrapper.vm as unknown as { setText: (text: string) => void; captureDraft: () => void;
+                $: { setupState: { draftRestoration: Promise<void>; restoreSavedVersion: (version: typeof row) => Promise<void> } } };
+            // Start with a hydrated composer so the fallback editor cannot change
+            // the document representation during a timestamp-only recapture.
+            await vm.$.setupState.draftRestoration;
+            await vi.waitFor(() => expect(wrapper.getComponent(EditorContent).props('editor')!.isInitialized).toBe(true));
             vm.setText('live draft');
             await waitForSendEnabled(wrapper);
-            await vm.$.setupState.restoreSavedVersion(row);
+            const recovery = await import('~/db/workspace-draft-recovery');
+            const commit = recovery.commitDraftVersion;
+            let selected = row;
+            if (mode !== 'normal') {
+                await commit(db, { account: row.account_key, tab: 'closed', writer: crypto.randomUUID(),
+                    sequence: 1, draft: row.draft, archiveOnly: true });
+                selected = (await drafts.listVersions()).find(version => version.tab_id === 'closed')!;
+                expect(drafts.isComposerVersion(selected)).toBe(false);
+            }
+            if (mode === 'idle') {
+                const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 1000);
+                try { vm.captureDraft(); } finally { clock.mockRestore(); }
+                await drafts.flush();
+                const saved = (await drafts.listVersions()).find(version => version.tab_id === 'here')?.draft;
+                expect(saved?.text).toBe('live draft');
+                expect(saved?.editorJson).toEqual(wrapper.getComponent(EditorContent).props('editor')!.getJSON());
+            }
+            const restore = () => vm.$.setupState.restoreSavedVersion(selected);
+            const spy = vi.spyOn(recovery, 'commitDraftVersion').mockImplementation(async (database, input) => {
+                const receipt = await commit(database, input);
+                if (input.archiveOnly && mode === 'pagehide') {
+                    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+                    try { window.dispatchEvent(new Event('pagehide')); } finally { clock.mockRestore(); }
+                }
+                if (input.archiveOnly && mode === 'edit') vm.setText('new edit');
+                return receipt;
+            });
+            try {
+                if (mode === 'edit') {
+                    await expect(restore()).rejects.toThrow('Your current draft changed');
+                    spy.mockImplementation(async (database, input) => {
+                        if (input.archiveOnly) throw new Error('archive unavailable');
+                        return commit(database, input);
+                    });
+                    await expect(restore()).rejects.toThrow('archive unavailable');
+                    expect(drafts.read('here')?.text).toBe('new edit');
+                    spy.mockImplementation(commit);
+                }
+                await restore();
+            } finally { spy.mockRestore(); }
+            expect(drafts.hasSaveFailure('here')).toBe(false);
+            const versions = await drafts.listVersions();
+            expect(versions).toContainEqual(selected);
+            if (mode === 'edit') expect(versions.map(version => version.draft?.text)).toContain('new edit');
             expect(drafts.read('here')?.text).toBe('previous version');
-            expect((await drafts.listVersions()).map(version => version.draft?.text)).toContain('live draft');
+            expect(versions.map(version => version.draft?.text)).toContain('live draft');
             expect(wrapper.emitted('send')).toBeUndefined();
         } finally {
             wrapper.unmount(); await clearDraftFixtures();
+            await drafts.listVersions(); // Drain queued discards before switching workspaces.
             setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(db.name);
             process.client = previous;
         }
