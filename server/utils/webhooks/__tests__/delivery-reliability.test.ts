@@ -68,6 +68,36 @@ afterEach(() => {
 });
 
 describe('webhook delivery reliability', () => {
+    it.each([false, true])('checks retention after DNS before sending a payload (redirect %s)', async redirect => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const store = createStore();
+        const webhook = await register(store);
+        await queue(store, webhook.id, 0, { created_at: Date.now() - 3_599_990 });
+        let first = true;
+        const fetchImpl = vi.fn(async () => {
+            if (!redirect || !first) return new Response('ok');
+            first = false;
+            return new Response(null, { status: 307, headers: { location: '/next' } });
+        });
+        let lookups = 0;
+        const dispatcher = dispatcherFor(store, {
+            maxRetryHours: 2, logRetentionHours: 1, blockPrivateIps: true, fetchImpl,
+            urlResolver: async () => {
+                if (++lookups === (redirect ? 2 : 1)) vi.setSystemTime(Date.now() + 20);
+                return [{ address: '1.1.1.1', family: 4 }];
+            },
+        });
+        await dispatcher.claimAndProcess();
+        expect(fetchImpl).toHaveBeenCalledTimes(redirect ? 1 : 0);
+        expect((await store.getDeliveryLogs(webhook.id, 0))[0]).toMatchObject({
+            status: 'failed', attempt: 1, next_retry_at: null, error_message: expect.stringMatching(/retention/i),
+        });
+        // Expiration does not establish a receiver outage.
+        await queue(store, webhook.id, 1);
+        await dispatcher.claimAndProcess();
+        expect(await statuses(store, webhook.id)).toEqual(['failed', 'success']);
+    });
+
     it('fails before scheduling past retention and notifies once per delivery', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         const store = createStore();

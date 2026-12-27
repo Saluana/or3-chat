@@ -220,7 +220,8 @@ export function createWebhookDispatcher(
     async function fetchWithValidatedRedirects(
         targetUrl: string,
         init: RequestInit & { dispatcher?: unknown; signal: AbortSignal },
-        webhook: WebhookRegistration
+        webhook: WebhookRegistration,
+        retryDeadline: number
     ): Promise<Response> {
         let currentUrl = targetUrl;
         let currentInit = init;
@@ -234,6 +235,7 @@ export function createWebhookDispatcher(
             });
             // DNS lookups cannot be cancelled and may answer after the deadline.
             init.signal.throwIfAborted();
+            if (Date.now() > retryDeadline) throw new Error(`Webhook ${limit} passed before dispatch`);
             requireHttps ||= parsedUrl.protocol === 'https:';
             // DNS and each redirect yield control after membership checks.
             // Never start a new request for a user fenced in the meantime.
@@ -297,7 +299,8 @@ export function createWebhookDispatcher(
         body: string,
         signingSecret: string,
         eventType: string,
-        eventId: string
+        eventId: string,
+        retryDeadline = Infinity
     ): Promise<DeliveryAttemptResult> {
         const timestamp = Math.floor(Date.now() / 1000);
         const signature = signPayload(body, signingSecret, timestamp);
@@ -318,7 +321,7 @@ export function createWebhookDispatcher(
                 body,
                 signal: controller.signal,
                 dispatcher: agent as never,
-            }, webhook), timedOut]);
+            }, webhook, retryDeadline), timedOut]);
 
             const success = response.status >= 200 && response.status < 300;
             return {
@@ -419,7 +422,8 @@ export function createWebhookDispatcher(
             log.request_payload,
             signingSecret,
             log.event_type,
-            log.event_id
+            log.event_id,
+            retryDeadline
         );
 
         if (webhook.scope === 'user' && webhook.user_id && isAccountClosed(webhook.user_id)) return;
@@ -438,12 +442,10 @@ export function createWebhookDispatcher(
         }
 
         if (result.statusCode === null) {
-            // Stopping closes the agent, so a delivery it interrupted says
-            // nothing about the receiver.
-            if (stopped) {
-                if (Date.now() > retryDeadline) return fail(`Webhook ${limit} passed during shutdown`);
-                return defer(log, Date.now());
-            }
+            // Work that expired during URL validation or was interrupted by
+            // shutdown is no reason to defer other deliveries to this receiver.
+            if (Date.now() > retryDeadline) return fail(`Webhook ${limit} passed during delivery`, result);
+            if (stopped) return defer(log, Date.now());
             unreachableUntil.set(webhook.id, Date.now() + RETRY_DELAYS[1]);
         }
 
