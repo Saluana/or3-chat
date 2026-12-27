@@ -89,15 +89,22 @@ export function useServer() {
             doing.value = 'checking';
             const found = await ask({ action: 'check' });
             if (mine !== tries) return false;
-            doing.value = '';
             if (!found || found.problem) {
-                failed.value = found;
+                doing.value = '';
+                failed.value = found ?? status.value;
                 return false;
             }
         }
-        await ask({ action: 'open' });
+        doing.value = 'checking';
+        const opened = await ask({ action: 'open' });
+        if (mine !== tries) return false;
+        doing.value = '';
+        if (!opened || opened.problem) {
+            failed.value = opened ?? status.value;
+            return false;
+        }
         await readServer();
-        return true;
+        return mine === tries;
     }
     /** Opens an agent's chat beside the person's other chats. False when the workspace can't. */
     async function openChat(threadId: string) {
