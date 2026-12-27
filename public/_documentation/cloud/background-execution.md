@@ -380,8 +380,10 @@ classifies retryable failures (network, timeout, 429, 5xx), pauses on auth, and
 stops reconnection on malformed protocol responses. A job confirmed missing via
 bounded 404s is projected as `stream_interrupted` so Continue is offered.
 While a viewer reconnects, the chat shows a temporary status without changing
-the saved generation outcome. An offline browser closes its viewer stream;
-tracking resumes from the server when connectivity returns.
+the saved generation outcome. When the browser reports that it is offline,
+the viewer closes its stream and pauses automatic status requests. Tracking
+resumes from the last text and reasoning offsets when connectivity returns.
+Stopping the tracker cancels the wait.
 
 If canonical history has already finalized the same generation, the browser
 ignores late streaming projections and rereads the current message before

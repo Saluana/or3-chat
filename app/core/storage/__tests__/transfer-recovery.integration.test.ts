@@ -86,6 +86,79 @@ afterEach(async () => {
 });
 
 describe('durable storage recovery contracts', () => {
+    it.each(['switch', 'stable', 'fast return', 'cached', 'replacement', 'expired', 'cancel', 'release failure'])(
+        'protects the origin claim at download settlement (%s)', async mode => {
+            policy.cloud = true;
+            policy.cacheBytes = 1;
+            const db = await database();
+            const other = await database();
+            await db.file_meta.put({ ...meta(), storage_id: 'original', storage_provider_id: 'recovery-provider' });
+            const transfer = job({ direction: 'download', account_id: 'A', attempts: 1 });
+            const sibling = { ...transfer, workspace_id: 'other', state: 'running' as const,
+                lease_token: 'other-token', lease_owner: 'other-worker', lease_expires_at: Date.now() + 60_000 };
+            await db.file_transfers.put(transfer);
+            await other.file_transfers.put(sibling);
+            let active = db;
+            const executor = queue(db, provider(), { dbResolver: () => active,
+                leaseDurationMs: mode === 'release failure' ? 500 : 30_000 });
+            const worker = executor as unknown as { running: Set<string>; completedDownloads: Map<string, Blob> };
+            const transfers: { get(id: string): Promise<FileTransfer | undefined> } = db.file_transfers;
+            const read = transfers.get.bind(transfers);
+            let claim: FileTransfer | undefined;
+            const releaseError = new DOMException('Database has been closed', 'DatabaseClosedError');
+            // Switch after verification, while the worker awaits its last read before committing done.
+            vi.spyOn(transfers, 'get').mockImplementation(async key => {
+                const row = await read(key);
+                if (!claim && row && worker.completedDownloads.has(row.id)) {
+                    claim = row;
+                    if (mode === 'stable') return row;
+                    active = other;
+                    executor.setWorkspaceId('other', 'A');
+                    if (mode === 'fast return') {
+                        active = db;
+                        executor.setWorkspaceId('ws', 'A');
+                    }
+                    if (mode === 'cancel') executor.cancelTransfer(row.id);
+                    if (mode === 'replacement') await db.file_transfers.update(row.id, { lease_token: 'new-token' });
+                    if (mode === 'expired') await db.file_transfers.update(row.id, { lease_expires_at: 1 });
+                    if (mode === 'release failure') vi.spyOn(db.file_transfers, 'update').mockRejectedValueOnce(releaseError);
+                }
+                return row;
+            });
+            executor.setWorkspaceId('ws', 'A');
+            await until(() => !!claim && !worker.running.size);
+            expect(await other.file_transfers.get(transfer.id)).toEqual(sibling);
+            const saved = await read(transfer.id);
+            if (mode === 'replacement' || mode === 'expired' || mode === 'cancel') {
+                expect(saved).toEqual({ ...claim, ...(mode === 'replacement' && { lease_token: 'new-token' }),
+                    ...(mode === 'expired' && { lease_expires_at: 1 }) });
+                return;
+            }
+            if (mode === 'stable' || mode === 'fast return') {
+                expect(saved?.state).toBe('done');
+            } else if (mode === 'release failure') {
+                expect(db.file_transfers.update).toHaveBeenCalledExactlyOnceWith(transfer.id, expect.objectContaining({ state: 'queued' }));
+                expect(saved).toEqual(claim);
+            } else {
+                expect(saved).toMatchObject({ state: 'queued', retry_at: 0, attempts: 1 });
+                expect(saved?.lease_owner).toBeUndefined();
+                expect(saved?.lease_token).toBeUndefined();
+                expect(saved?.lease_expires_at).toBeUndefined();
+            }
+            expect(await db.file_blobs.get(hash)).toBeUndefined();
+            if (mode === 'cached') await db.file_blobs.put({ hash, blob: new Blob(['hello']) });
+            active = db;
+            executor.setWorkspaceId('ws', 'A');
+            expect(await (await executor.ensureDownloadedBlob(hash))?.text()).toBe('hello');
+            if (mode === 'cached') {
+                expect(fetch).toHaveBeenCalledOnce();
+                return;
+            }
+            expect(fetch).toHaveBeenCalledTimes(2);
+            if (mode === 'release failure') expect(Date.now()).toBeGreaterThanOrEqual(claim!.lease_expires_at!);
+            else expect(Date.now()).toBeLessThan(claim!.lease_expires_at!);
+        });
+
     it('hands verified bytes to the preview while durable readers wait for cache admission', async () => {
         policy.cloud = true;
         const gate = deferred<void>();
