@@ -114,19 +114,30 @@ function withoutQuestionEcho(text: string, question: ApprovalRequest) {
 const messages = computed(() => {
     if (!thread.value) return [];
     const rows = session.state.messages[thread.value.id] ?? [];
-    const forms = session.state.approvals.filter(a => a.threadId === thread.value?.id && a.kind === 'question' &&
-        a.form?.length && a.status !== 'cancelled');
-    if (!forms.length) return rows;
-    return rows.flatMap(row => {
-        if (row.role !== 'assistant') return [row];
-        let content = row.content;
-        for (const form of forms) {
-            if (form.requestId === row.requestId) content = withoutQuestionEcho(content, form);
+    const formsByRequest = new Map<string, ApprovalRequest[]>();
+    for (const approval of session.state.approvals) {
+        if (approval.threadId !== thread.value.id || approval.kind !== 'question' ||
+            !approval.form?.length || approval.status === 'cancelled') continue;
+        const list = formsByRequest.get(approval.requestId);
+        if (list) list.push(approval);
+        else formsByRequest.set(approval.requestId, [approval]);
+    }
+    if (!formsByRequest.size) return rows;
+    const out: AgentMessage[] = [];
+    for (const row of rows) {
+        const forms = row.role === 'assistant' && row.requestId ? formsByRequest.get(row.requestId) : undefined;
+        if (!forms) {
+            out.push(row);
+            continue;
         }
-        if (content === row.content) return [row];
-        if (!content && !row.media?.length && !row.incomplete && !session.state.reasoning[row.requestId!]) return [];
-        return [{ ...row, content }];
-    });
+        let content = row.content;
+        for (const form of forms) content = withoutQuestionEcho(content, form);
+        if (content === row.content) out.push(row);
+        else if (content || row.media?.length || row.incomplete || session.state.reasoning[row.requestId!]) {
+            out.push({ ...row, content });
+        }
+    }
+    return out;
 });
 const last = computed(() => messages.value.at(-1));
 const waiting = computed(() => working.value && last.value?.role === 'user' && !approvals.value.some(a => !a.detached));
@@ -167,14 +178,32 @@ const requestRow = (request: ApprovalRequest): Row => ({ id: `${request.kind}:${
 /** Whatever is waiting for the owner comes last, so the newest text never pushes it out of reach. */
 const rows = computed<Row[]>(() => {
     const list = displayMessages.value;
+    const closedByRequest = new Map<string, Row[]>();
+    for (const question of closed.value) {
+        const bucket = closedByRequest.get(question.requestId);
+        const item = requestRow(question);
+        if (bucket) bucket.push(item);
+        else closedByRequest.set(question.requestId, [item]);
+    }
+    const lastIndex = new Map<string, number>();
+    if (closedByRequest.size) {
+        for (let i = 0; i < list.length; i++) {
+            const requestId = list[i]!.requestId;
+            if (requestId && closedByRequest.has(requestId)) lastIndex.set(requestId, i);
+        }
+    }
+    const keys = replyKeys.value;
     const result: Row[] = [];
-    list.forEach((message, index) => {
-        result.push({ id: message.id, key: replyKeys.value.get(message.id), message });
+    for (let index = 0; index < list.length; index++) {
+        const message = list[index]!;
+        result.push({ id: message.id, key: keys.get(message.id), message });
         const { requestId } = message;
-        if (requestId && !list.slice(index + 1).some(other => other.requestId === requestId))
-            result.push(...closed.value.filter(question => question.requestId === requestId).map(requestRow));
-    });
-    return [...result, ...approvals.value.map(requestRow)];
+        if (requestId && lastIndex.get(requestId) === index) {
+            result.push(...closedByRequest.get(requestId)!);
+        }
+    }
+    for (const request of approvals.value) result.push(requestRow(request));
+    return result;
 });
 const announcement = computed(() => {
     return waitingFor.value || (waiting.value ? progress.value || `Waiting for ${name.value}` : '');
