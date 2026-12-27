@@ -45,7 +45,7 @@ const mayWait = computed(() => props.controller.hasDraft.value && !session.state
         @act="session.cancelHeld()" />
     <LinkedNotice v-else-if="device.problem" tone="warning" :text="device.problem" data-problem
         :action="mayWait ? 'Send when it’s back' : device.retryLabel"
-        :busy="device.trying" @act="mayWait ? controller.sendWhenBack() : device.tryAgain()" />
+        :busy="device.trying || (mayWait && controller.readingFiles.value)" @act="mayWait ? controller.sendWhenBack() : device.tryAgain()" />
     <LinkedNotice v-else-if="agentTrouble" :text="agentTrouble" />
     <LinkedNotice v-if="heldError && !held" tone="warning" :text="heldError.message" action="OK" data-held-error
         @act="session.state.heldError = null" />

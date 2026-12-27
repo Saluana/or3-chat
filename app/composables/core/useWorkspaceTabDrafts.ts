@@ -733,7 +733,10 @@ export function useWorkspaceTabDrafts() {
         // Autosave may capture the same draft again meanwhile; only a real change stops the restore.
         // A draft too large to save (undefined) can't be archived first, so it stops it too.
         const same = (now: ReturnType<typeof live>) => now !== undefined && before !== undefined && samePersistedContent(now, before);
-        const changed = () => !isCurrent() || drafts.get(key)?.draft.attachments.some(item => item.status !== 'ready' || !item.hash) || !same(live());
+        // Matching content can also be a failed undo. Never replace an
+        // unsaved edit just because it looks like the archived draft.
+        const changed = () => !isCurrent() || failedDrafts.has(key) || dirty.has(key) || inFlightDrafts.has(key)
+            || drafts.get(key)?.draft.attachments.some(item => item.status !== 'ready' || !item.hash) || !same(live());
         markDirty(scope, tabId); await flushWorkspaceTabDrafts();
         const snapshot = live();
         if (snapshot === undefined || !same(snapshot) || !samePersistedContent(snapshot, durableDrafts.get(key) ?? null) || failedDrafts.has(key)) {
