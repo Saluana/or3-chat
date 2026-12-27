@@ -83,8 +83,10 @@ async function openThread(threadId: string) {
             return;
         }
         opening.value = true;
-        const shown = await server.openChat(threadId);
-        const local = !shown && (await noServerInUse() || !!props.offline && await stillOffline(props.offline));
+        // Check explicit offline choice before handing back to a failing workspace, which would clear its problem state.
+        const offlineLocal = !!props.offline && await stillOffline(props.offline);
+        const shown = offlineLocal ? false : await server.openChat(threadId);
+        const local = offlineLocal || (!shown && await noServerInUse());
         opening.value = false;
         // Signed in, the person stays here, unless they chose to work without a server that is failing.
         unopenedThread.value = shown || local ? '' : threadId;

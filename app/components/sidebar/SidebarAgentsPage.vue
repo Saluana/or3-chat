@@ -148,6 +148,13 @@ function toggleHistory(id: string) {
     if (expanded.value.has(id)) expanded.value.delete(id);
     else expanded.value.add(id);
 }
+
+const recoveryError = ref('');
+async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }>) {
+    recoveryError.value = '';
+    const result = await action();
+    if (!result.ok && result.error) recoveryError.value = result.error;
+}
 </script>
 
 <template>
@@ -180,7 +187,7 @@ function toggleHistory(id: string) {
                 <template v-if="inApp">Quit OR3 and open it again to reach your agents.</template>
                 <template v-else>Link this browser again with <code>or3-agent-connector open</code>.</template>
             </p>
-            <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
+            <p v-if="recoveryError || error" role="alert" class="px-2 py-1 text-sm text-error">{{ recoveryError || error }}</p>
             <section v-for="row in rows" :key="row.agent.id" class="mb-1">
                 <div class="agent-row" :class="{ selected: row.active && !(row.history.length && (query || expanded.has(row.agent.id))) }">
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
@@ -199,10 +206,10 @@ function toggleHistory(id: string) {
                             :disabled="creating || linked?.locked" @click="newAgentThread(row.agent.id)">
                             <UIcon :name="plus" class="size-4" />
                         </button>
-                        <UButton v-else-if="row.canManage && row.agent.status === 'paused'" size="xs" variant="soft" @click="session.setPaused(row.agent.id, false)">Resume</UButton>
-                        <UButton v-else-if="row.canManage && row.signIn" size="xs" variant="soft"
-                            :loading="state.signingIn === row.signIn.id" @click="session.signIn(row.signIn.card)">Sign in</UButton>
-                        <UButton v-else-if="row.canManage && row.agent.status !== 'connecting'" size="xs" variant="soft" @click="session.reconnect(row.agent.id)">Reconnect</UButton>
+                        <UButton v-else-if="row.canManage && row.agent.status === 'paused'" size="xs" variant="soft" @click="runRecovery(() => session.setPaused(row.agent.id, false))">Resume</UButton>
+                        <UButton v-else-if="row.canManage && row.signIn && !state.manualSignIn[row.signIn.id]" size="xs" variant="soft"
+                            :loading="state.signingIn === row.signIn.id" @click="runRecovery(() => session.signIn(row.signIn!.card))">Sign in</UButton>
+                        <UButton v-else-if="row.canManage && row.agent.status !== 'connecting'" size="xs" variant="soft" @click="runRecovery(() => session.reconnect(row.agent.id))">Reconnect</UButton>
                         <button v-if="!query && row.history.length" type="button" class="agent-row-icon"
                             :aria-label="'Conversations with ' + row.name" :aria-expanded="expanded.has(row.agent.id)"
                             title="Conversations" @click="toggleHistory(row.agent.id)">
@@ -210,6 +217,9 @@ function toggleHistory(id: string) {
                         </button>
                     </div>
                 </div>
+                <p v-if="row.canManage && row.signIn && state.manualSignIn[row.signIn.id] && row.signIn.card.signIn?.displayCommand" role="status" class="px-2 pb-1 text-xs text-(--md-on-surface-variant)">
+                    Sign in with <code>{{ row.signIn.card.signIn.displayCommand }}</code>, then choose Reconnect.
+                </p>
                 <div v-if="row.history.length && (query || expanded.has(row.agent.id))" class="agent-history">
                     <div v-for="{ thread, title, snippet } in row.history" :key="thread.id" class="history-row"
                         :class="{ selected: thread.id === state.activeThreadId }">

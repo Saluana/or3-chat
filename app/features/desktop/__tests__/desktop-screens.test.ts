@@ -677,6 +677,30 @@ describe('the first screen and the server', () => {
         }
     });
 
+    it('opens the local chat directly when offline even if workspaceAgents is enabled and open() would clear problem', async () => {
+        openAgentThread.mockClear();
+        const openCalls: unknown[] = [];
+        const { wrapper } = await open('#or3-mac=offline', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.setProblem('unreachable');
+            const real = bridge.server.bind(bridge);
+            bridge.server = async request => {
+                if (request?.action === 'open') {
+                    openCalls.push(request);
+                    bridge.setProblem(undefined);
+                    return { ...(await real({ action: 'status' })), workspaceAgents: true };
+                }
+                return { ...(await real(request)), workspaceAgents: true };
+            };
+        });
+        await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
+        await wrapper.get('[data-open-agents]').trigger('click');
+        await see(() => expect(row(wrapper, 'Codex')?.text()).toContain('Open chat'));
+        await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await see(() => expect(openAgentThread).toHaveBeenCalledTimes(1));
+        expect(openCalls).toHaveLength(0);
+    });
+
     it('says when a server is too old for agents', async () => {
         const { wrapper } = await open('#or3-mac=agents', async bridge => {
             bridge.servers.set('https://or3.example', { name: 'OR3', old: true });

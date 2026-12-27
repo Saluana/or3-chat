@@ -281,4 +281,19 @@ describe('Agents sidebar', () => {
         expect(previewText('## **Heading**\n> [link](url)\n- snake_case file_name.txt 2 * 3 C#\n```js\nx\n```\n| a | b |\n| --- | --- |\n| c | d |'))
             .toBe('Heading link snake_case file_name.txt 2 * 3 C# x a | b c | d');
     });
+
+    it('surfaces sidebar recovery failures and clears them on retry', async () => {
+        const { session, wrapper, connector } = await setup();
+        session.state.bindings[0]!.status = 'paused';
+        await nextTick();
+        connector.on('POST /api/bindings/binding-1/resume', () => { throw new Error('boom'); });
+        await wrapper.findAll('button').find(b => b.text() === 'Resume')!.trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role="alert"]').text()).toBeTruthy();
+
+        connector.on('POST /api/bindings/binding-1/resume', () => ({ binding: agentBinding({ status: 'connected' }) }));
+        await wrapper.findAll('button').find(b => b.text() === 'Resume')!.trigger('click');
+        await flushPromises();
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    });
 });
