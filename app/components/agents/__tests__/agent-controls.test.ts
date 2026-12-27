@@ -43,6 +43,9 @@ describe('Native agent controls', () => {
             ] },
         };
         session.state.modelCatalogs[THREAD] = catalog;
+        session.state.threads[0]!.workingDirectory = {
+            ...session.state.bindings[0]!.workingDirectory, path: '/Users/x/Private', isDefaultSafeDir: false,
+        };
         const wrapper = mount(AgentPermissionSelector, {
             props: { threadId: THREAD },
             global: { stubs: {
@@ -54,6 +57,8 @@ describe('Native agent controls', () => {
         connector.on('POST ' + route + '/permission', () => ({ ...catalog, permission: { ...catalog.permission, current: 'session' } }));
         await wrapper.get('button[aria-pressed=false]').trigger('click');
         expect(wrapper.text()).toContain('Allow session edits');
+        expect(wrapper.text()).toContain('/Users/x/Private');
+        expect(wrapper.text()).not.toContain(session.state.bindings[0]!.workingDirectory.path);
         expect(connector.calls.some(c => c.method === 'POST')).toBe(false);
         await wrapper.get('button:last-child').trigger('click');
         await flushPromises();
