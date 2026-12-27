@@ -205,7 +205,9 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     function answerElsewhere({ kind }: { kind: 'approval' | 'question' }): string | undefined {
         const current = lock.value;
         if (!current || state.asleep || state.connection !== 'open' || session.state.status !== 'ready') {
-            return `You can answer when ${hostName.value} is back.`;
+            return kind === 'approval'
+                ? `Waiting for ${hostName.value} to reconnect.`
+                : `You can answer when ${hostName.value} is back.`;
         }
         if (kind === 'question') return current.state === 'unlocked' ? undefined : 'Unlock to answer.';
         const there = `Answer this on ${hostName.value}.`;

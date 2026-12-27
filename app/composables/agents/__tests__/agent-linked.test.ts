@@ -247,7 +247,7 @@ describe('Send when it’s back', () => {
         session.state.decisionErrors['approval-1'] = 'Office Mac is asleep.';
         connection.state.asleep = true;
         await nextTick();
-        expect(view.answerElsewhere({ kind: 'approval' })).toBe('You can answer when Office Mac is back.');
+        expect(view.answerElsewhere({ kind: 'approval' })).toBe('Waiting for Office Mac to reconnect.');
         expect(view.answerElsewhere({ kind: 'question' })).toBe('You can answer when Office Mac is back.');
 
         connection.state.asleep = false;
@@ -255,7 +255,7 @@ describe('Send when it’s back', () => {
         expect(session.state.decisionErrors['approval-1']).toBeUndefined();
 
         connection.state.lock = null;
-        expect(view.answerElsewhere({ kind: 'approval' })).toBe('You can answer when Office Mac is back.');
+        expect(view.answerElsewhere({ kind: 'approval' })).toBe('Waiting for Office Mac to reconnect.');
     });
 });
 

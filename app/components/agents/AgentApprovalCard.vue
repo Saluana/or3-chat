@@ -70,6 +70,7 @@ const repeated = computed(() => {
 });
 const ids = useId();
 const decisions = computed(() => decisionOptions(props.approval));
+const hasDescriptions = computed(() => !isQuestion.value && decisions.value.some(choice => !!choice.description));
 const denyOnly = computed(() => !isQuestion.value && !decisions.value.some(({ option }) => option.kind === 'allow_once'));
 const details = computed(() => {
     const { summary, action, target } = props.approval;
@@ -159,7 +160,7 @@ function choose(optionId: string, values?: AgentAnswers) {
                 <span v-if="replyable && !denyOnly">{{ APPROVAL_CHAT_NOTE }}</span>
                 <span v-if="hurry">Expires in {{ countdown }}</span>
             </span>
-            <div class="approval__buttons" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
+            <div class="approval__buttons" :class="{ 'approval__buttons--described': hasDescriptions }" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
                 <template v-if="isQuestion">
                     <UButton v-for="option in answers" :key="option.id" type="button" color="neutral" variant="outline" size="sm"
                         :disabled="locked" :loading="chosen === option.id" @click="choose(option.id)">{{ option.label }}</UButton>
@@ -232,6 +233,11 @@ function choose(optionId: string, values?: AgentAnswers) {
     .approval--permission .approval__buttons { width: 100%; }
     .approval__choice { flex: 1 1 6rem; }
     .approval__button { width: 100%; min-height: 2.75rem; }
+    .approval__buttons--described { flex-direction: column; align-items: stretch; margin-inline-start: 0; }
+    .approval__buttons--described .approval__choice { flex: 0 0 auto; width: 100%; gap: 0.625rem; }
+    .approval__buttons--described .approval__choice:has([data-decision='deny']) { order: 1; }
+    .approval__buttons--described .approval__button { width: auto; flex: none; min-width: 6.5rem; }
+    .approval__buttons--described .approval__scope { flex: 1 1 auto; }
 }
 /* In the base layer so it beats the app's smaller height for every button on a phone. */
 @media (pointer: coarse) {
