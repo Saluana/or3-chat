@@ -73,6 +73,10 @@ export interface EditableMessage {
     updated_at?: number;
 }
 
+// Panes in this page must not adopt a live writer's recovery entry. Once its
+// scope closes, an unfinished edit is available for recovery as usual.
+const activeDraftWriters = new Set<string>();
+
 type EditableMessageSource =
     | EditableMessage
     | Ref<EditableMessage | undefined>
@@ -114,8 +118,11 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
     function removeUnloadGuard() {
         if (typeof window !== 'undefined') window.removeEventListener('beforeunload', guardPendingSave);
     }
-    if (getCurrentScope()) onScopeDispose(() => {
+    const scoped = !!getCurrentScope();
+    let writeKey = '';
+    if (scoped) onScopeDispose(() => {
         disposed = true;
+        activeDraftWriters.delete(writeKey);
         removeUnloadGuard();
     });
     // Capture scalar authorization fields: session objects may update in place.
@@ -140,7 +147,6 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
     const conflict = shallowRef<MessageEditBaseline>();
     let baseline: MessageEditBaseline | undefined;
     let reading: Promise<void> | undefined;
-    let writeKey = '';
     let key = '';
     let journal: string | null = null;
     let storageFailed = false;
@@ -150,6 +156,7 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
     }
 
     function clearDraft() {
+        activeDraftWriters.delete(writeKey);
         try {
             if (key && journal && localStorage.getItem(key) === journal) localStorage.removeItem(key);
         } catch (error) { reportStorageError(error); }
@@ -188,6 +195,7 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
             const target = refreshBaseline ? key : writeKey;
             localStorage.setItem(target, next);
             if (key !== target) clearDraft();
+            if (scoped && target === writeKey) activeDraftWriters.add(target);
             key = target;
             journal = next;
         } catch (error) {
@@ -224,7 +232,7 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
                 const candidates = [legacy];
                 for (let i = 0; i < localStorage.length; i++) {
                     const candidate = localStorage.key(i);
-                    if (candidate?.startsWith(sessionPrefix)) candidates.push(candidate);
+                    if (candidate?.startsWith(sessionPrefix) && !activeDraftWriters.has(candidate)) candidates.push(candidate);
                 }
                 for (const candidate of candidates.sort()) {
                     const raw = localStorage.getItem(candidate);

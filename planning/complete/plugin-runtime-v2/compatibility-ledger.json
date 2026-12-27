@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "e5e803600f411e5f14ccffaac7637606f7beb574d74eb86125a0031cdd8afa7f",
+      "apiSha256": "fd1dbbc829993cb52f4f7d561bacdb195bdf26ec02babf0b2dbade2de5aa3d14",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -7451,7 +7451,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useMessageEditing.ts",
-                "line": 100,
+                "line": 104,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined,\n    onStorageError?: (error: unknown) => void);"
               }
@@ -7460,7 +7460,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useMessageEditing.ts",
-              "line": 100,
+              "line": 104,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined,\n    onStorageError?: (error: unknown) => void);"
             }

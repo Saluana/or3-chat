@@ -290,6 +290,25 @@ describe('independent message edits', () => {
         expect((await db.messages.get('message'))?.data).toMatchObject({ content: 'correction' });
     });
 
+    it('keeps a still-open pane’s correction when a later pane edits and cancels', async () => {
+        const { id, db } = await fixture('A');
+        setActiveWorkspaceDb(id);
+        const first = open();
+        first.editor.draft.value = 'correction';
+        await abortSave(db, first.editor);
+
+        const later = open();
+        later.editor.draft.value = 'tentative';
+        later.editor.cancelEdit();
+        later.scope.stop();
+        first.scope.stop();
+
+        const recovered = open();
+        expect(recovered.editor.draft.value).toBe('correction');
+        recovered.editor.cancelEdit();
+        recovered.scope.stop();
+    });
+
     it('offers both drafts through Edit and requires review after the first save', async () => {
         const { id, db } = await fixture('A');
         setActiveWorkspaceDb(id);
