@@ -48,7 +48,12 @@ onBeforeUnmount(() => {
                 <p class="linked-linking__text">Check your computer shows the same code, then choose Allow there.</p>
             </template>
             <p v-else-if="device.linking.step === 'connecting'" class="linked-linking__text">Connecting to your computer…</p>
-            <p v-else-if="device.linking.step === 'failed'" class="linked-linking__text">{{ device.linking.message }}</p>
+            <template v-else-if="device.linking.step === 'failed' && !device.offer">
+                <p class="linked-linking__text">{{ device.linking.message }}</p>
+                <p v-if="device.linking.reason === 'link_refused'" class="linked-linking__hint">
+                    To try again, choose <strong>OR3 → Link your device</strong> in your Mac’s menu bar.
+                </p>
+            </template>
             <p v-else-if="device.offer" class="linked-linking__text">
                 {{ device.removed ? linkErrorText('removed') : 'A computer is ready to link.' }}
             </p>
@@ -93,4 +98,5 @@ onBeforeUnmount(() => {
     @layer base { .linked-linking__button { min-height: calc(44px / var(--app-ui-zoom, 1)) !important; } }
 }
 .linked-linking__trust { margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); text-wrap: balance; }
+.linked-linking__hint { margin: 0; max-width: 18rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
 </style>
