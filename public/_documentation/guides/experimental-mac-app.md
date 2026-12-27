@@ -62,7 +62,7 @@ Without an account, that page is in the dashboard, over your chats. Signed in, i
 The page has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row.
 
 - **Connect** links the agent and opens a chat with it. Later, **Open chat** goes back to it.
-- **Sign in** opens the agent's own sign-in, or shows a command to run. OR3 never sees your password.
+- **Sign in** opens the agent's own sign-in, or shows a command to run. If **Copy command** fails, select the command and press **⌘C**. OR3 never sees your password.
 - **Set up** shows steps to do yourself.
 
 If a row says **3 agents**, **Connect** opens a list. Untick any you don’t want, then choose **Add 3 agents**. Agents you make later are not added for you. A line such as **2 more in OpenClaw** offers them, with **Add** beside it.
