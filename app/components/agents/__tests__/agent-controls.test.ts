@@ -8,12 +8,51 @@ import AgentPermissionSelector from '../AgentPermissionSelector.vue';
 import AgentModelSelector from '../AgentModelSelector.vue';
 import LinkedPinInput from '../link/LinkedPinInput.vue';
 import AgentCommandMenu from '../AgentCommandMenu.vue';
+import AgentCommand from '../AgentCommand.vue';
 import AgentToolActivity from '../AgentToolActivity.vue';
 
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({}) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 enableAutoUnmount(afterEach);
 afterEach(() => setAgentSession(null));
+
+it('explains how to copy a command when clipboard access is denied and clears the error on retry', async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+        const wrapper = mount(AgentCommand, {
+            props: { command: 'codex login' },
+            global: { stubs: { UButton: { template: '<button />' } } },
+        });
+        await wrapper.get('button').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role="status"]').text()).toContain('copy it manually');
+        await wrapper.get('button').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role="status"]').text()).toBe('Copied');
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it('ignores an earlier clipboard failure after a successful retry or a new command', async () => {
+    let fail!: () => void;
+    const writeText = vi.fn().mockImplementationOnce(() => new Promise((_, reject) => {
+        fail = () => reject(new Error('denied'));
+    })).mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+        const wrapper = mount(AgentCommand, {
+            props: { command: 'codex login' },
+            global: { stubs: { UButton: { template: '<button />' } } },
+        });
+        await wrapper.get('button').trigger('click');
+        await wrapper.get('button').trigger('click');
+        fail();
+        await flushPromises();
+        expect(wrapper.get('[role="status"]').text()).toBe('Copied');
+        await wrapper.setProps({ command: 'other command' });
+        expect(wrapper.get('[role="status"]').text()).toBe('');
+    } finally { vi.unstubAllGlobals(); }
+});
 
 describe('Native agent controls', () => {
     it('filters and inserts a command without executing it', async () => {
