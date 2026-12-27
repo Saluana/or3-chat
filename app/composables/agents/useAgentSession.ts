@@ -202,7 +202,7 @@ export interface ConnectorState {
     pastBindings?: AgentBinding[];
     threads: AgentThread[];
     pastThreads?: AgentThread[];
-    needsYou: { threadId?: string }[];
+    needsYou: { threadId?: string; kind?: string }[];
     catalog: unknown;
     birdIds?: string[];
     birdPresetIds?: string[];
@@ -1180,7 +1180,8 @@ export function createAgentSession(options: AgentSessionOptions) {
                 return { ok: false, error: '' };
             }
             // Without an answer it may be out already, and this is then the only copy.
-            const lost = !result.ok && result.error && (result.status === null || (result.status ?? 0) >= 500);
+            const status = !result.ok && 'status' in result ? result.status : undefined;
+            const lost = !result.ok && result.error && (status === null || (typeof status === 'number' && status >= 500));
             const sent = state.messages[threadId]?.some(m => m.id === id);
             const reconciled = 'reconciled' in result ? result.reconciled === true : false;
             if (lost && item && !sent && (!reconciled || state.status !== 'ready' || !state.queue[threadId]?.some(entry => entry.id === id)))

@@ -104,7 +104,7 @@ describe('setting up a cloud agent', () => {
         server.providers = [{ provider: 'muse', trial: true, setup: { endpoint: 'https://trial.example.org/api/mcp', clientId: 'or3-muse' } }];
         await cloud.load();
         const wrapper = mount(CloudAgentSetup, { props: { provider: 'muse' as const, 'onUpdate:agentId': (agentId?: string) => wrapper.setProps({ agentId }) }, global });
-        expect(wrapper.get('[aria-label="Copy Setup message"]').exists()).toBe(true);
+        expect(wrapper.find('[aria-label="Copy Setup message"]').exists()).toBe(true);
         const setup = wrapper.get('.cloud-copy').text();
         expect(setup).toContain('https://trial.example.org/api/mcp');
         expect(setup).toContain('or3-muse');
