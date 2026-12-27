@@ -200,12 +200,16 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     }
     const restoreText = (text: string, draft = '') => draft.trim() ? `${text}\n\n${draft}` : text;
 
+    const ANOTHER_TAB_SENDING = 'Another tab is sending a message. Try again shortly.';
+    const REATTACH_FILES = 'Your message wasn’t sent. Attach the files again.';
+
     function chat(id: string): CloudChat {
         if (!state.chats[id]) {
             const saved = savedChat(id);
             returned[id] = saved.returned;
             state.chats[id] = {
-                turns: [], loaded: false, loading: false, loadingOlder: false, error: '', sendError: '',
+                turns: [], loaded: false, loading: false, loadingOlder: false, error: '',
+                sendError: saved.returned?.hadFiles && saved.draft ? REATTACH_FILES : '',
                 checking: false, stopping: false, seen: savedSeen(id) ?? saved.seen ?? 0, draft: saved.draft ?? '', files: [],
                 // The tab closed while it was on its way, so nobody knows yet.
                 outgoing: saved.outgoing && { ...saved.outgoing, unsure: true },
@@ -348,7 +352,9 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     // ---- One chat
     /** Two reads can cross, so a turn never goes back a step. */
     function merge(id: string, current: CloudChat, turns: CloudTurn[]) {
+        if (!turns.length) return;
         const known = new Map(current.turns.map(turn => [turn.requestId, turn]));
+        const savedOutgoing = savedChat(id).outgoing;
         for (const turn of turns) {
             const old = known.get(turn.requestId);
             if (!old || (STEPS.indexOf(turn.state) >= STEPS.indexOf(old.state) && (turn.reply || !old.reply)))
@@ -356,6 +362,10 @@ export function createCloudAgents(options: CloudAgentsOptions) {
             if (current.outgoing?.clientId === turn.clientId) {
                 resolveReceipt(id, current.outgoing);
                 current.outgoing = undefined;
+            }
+            if (savedOutgoing?.clientId === turn.clientId) {
+                resolveReceipt(id, savedOutgoing);
+                if (current.sendError === ANOTHER_TAB_SENDING) current.sendError = '';
             }
         }
         current.turns = [...known.values()].sort((a, b) => a.order - b.order);
@@ -386,6 +396,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
             }
             if (firstVisit) current.seen = lastReplyAt(current);
             if (!current.loaded) rememberSeen(id, current.seen);
+            if (current.sendError === ANOTHER_TAB_SENDING && !savedChat(id).outgoing) current.sendError = '';
             current.revision = observed;
             current.loaded = true;
             current.error = '';
@@ -450,9 +461,18 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     function setDraft(id: string, text: string) {
         const current = chat(id);
         if (text === current.draft) return;
-        current.sendError = '';
-        current.draft = text;
-        writeStored(options.drafts, draftKey(id), { ...savedChat(id), draft: text });
+        const saved = savedChat(id);
+        let next = text;
+        let nextError = '';
+        // Another tab may have returned a failed send into storage while this tab was editing.
+        if (saved.returned && saved.returned.clientId !== returned[id]?.clientId) {
+            returned[id] = saved.returned;
+            next = restoreText(saved.returned.text, text);
+            if (saved.returned.hadFiles) nextError = REATTACH_FILES;
+        }
+        current.sendError = nextError;
+        current.draft = next;
+        writeStored(options.drafts, draftKey(id), { ...saved, draft: next });
     }
 
     /** Back in the box, before whatever was written since. */
@@ -464,7 +484,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         current.outgoing = undefined;
         current.draft = restoreText(sent.text, current.draft);
         if (sent.files) current.files = [...sent.files, ...current.files];
-        current.sendError = sent.hadFiles && !sent.files ? 'Your message wasn’t sent. Attach the files again.' : error;
+        current.sendError = sent.hadFiles && !sent.files ? REATTACH_FILES : error;
         resolveReceipt(id, sent, true);
     }
 
@@ -492,7 +512,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
             } else if (Date.now() - pending.at >= CLOUD_REQUEST_TIMEOUT) {
                 current.sendError = '';
                 current.outgoing = { ...pending, unsure: true };
-            } else current.sendError = 'Another tab is sending a message. Try again shortly.';
+            } else current.sendError = ANOTHER_TAB_SENDING;
             return false;
         }
         const before = returned[id];
@@ -529,7 +549,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     }
 
     /** Asks what became of a message nobody confirmed. It is never sent again by itself. */
-    async function settle(id: string): Promise<void> {
+    async function settle(id: string, background = false): Promise<void> {
         const current = chat(id);
         const { outgoing } = current;
         if (!outgoing) return;
@@ -540,7 +560,14 @@ export function createCloudAgents(options: CloudAgentsOptions) {
             merge(id, current, [turn]);
         } catch (error) {
             if (started !== epoch || current.outgoing?.clientId !== outgoing.clientId) return;
-            if (readFailure(error).code === 'missing') return giveBack(id, 'Your message wasn’t sent. It’s back in the box.');
+            if (readFailure(error).code === 'missing') {
+                // During background polling, another tab's POST may still be in flight until the timeout elapses.
+                if (background && Date.now() - outgoing.at < CLOUD_REQUEST_TIMEOUT) {
+                    current.outgoing = { ...outgoing, unsure: true };
+                    return;
+                }
+                return giveBack(id, 'Your message wasn’t sent. It’s back in the box.');
+            }
             current.outgoing = { ...outgoing, unsure: true };
         }
     }
@@ -574,19 +601,22 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     }
 
     // ---- Looking again by itself, only while somebody is looking and something is expected
-    function follow(pending: () => boolean, look: () => Promise<boolean>, since: () => number, interval?: number) {
+    function follow(pending: () => boolean, look: () => Promise<boolean>, since: () => number, interval?: number | ((polls: number) => number | undefined)) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         let failures = 0;
+        let polls = 0;
         let ended = false;
         const plan = () => {
             clearTimeout(timer);
-            if (ended || document.hidden || !pending()) return;
-            const wait = interval ?? (Date.now() - since() < PATIENCE_MS ? 2.5 * SECOND : 10 * SECOND);
+            if (ended || document.hidden || !pending()) { polls = 0; return; }
+            const custom = typeof interval === 'function' ? interval(polls) : interval;
+            const wait = custom ?? (Date.now() - since() < PATIENCE_MS ? 2.5 * SECOND : 10 * SECOND);
             timer = setTimeout(run, Math.min(wait * 2 ** failures, 60 * SECOND));
         };
         async function run() {
             clearTimeout(timer);
             if (ended || document.hidden) return;
+            polls++;
             failures = await look() ? 0 : failures + 1;
             plan();
         }
@@ -609,11 +639,11 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     const followChat = (id: string) => follow(
         () => !!waitingTurn(id) || !!state.chats[id]?.outgoing?.unsure,
         async () => {
-            if (state.chats[id]?.outgoing?.unsure) await settle(id);
+            if (state.chats[id]?.outgoing?.unsure) await settle(id, true);
             return refresh(id);
         },
         () => waitingTurn(id)?.createdAt ?? 0,
-        agent(id)?.provider === 'muse' ? 2 * SECOND : undefined,
+        (polls) => agent(id)?.provider === 'muse' ? (polls < 60 ? 2 * SECOND : 10 * SECOND) : undefined,
     );
     /** Share one list check across the page. Even after Stop, a late answer
      * advances the agent's revision. Rotate the read budget so a failed chat
@@ -621,6 +651,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     function followPresence() {
         let last = '';
         const interval = () => {
+            if (!state.loaded && state.error) return 15 * SECOND;
             if (!state.agents.some(a => a.status === 'active')) return 0;
             return state.agents.some(a => a.status === 'active' && waitingTurn(a.id)) ? 10 * SECOND : 60 * SECOND;
         };

@@ -509,4 +509,49 @@ describe('setting up', () => {
         await cloud.deleteHistory(A);
         expect(cloud.agent(A)).toBeUndefined();
     });
+
+    it('preserves returned drafts across tabs, keeps reattach warnings after reload, clears stale contention errors and skips empty turn rebuilds', async () => {
+        const { server, open } = fakeCloud();
+        const tabA = open();
+        const tabB = open();
+        await tabA.load();
+        await tabB.load();
+        await tabB.refresh(A);
+
+        // 1) Empty incremental refresh keeps turns array identity stable (no wasted render thrash).
+        const turnsBefore = tabB.chat(A).turns;
+        await tabB.refresh(A);
+        expect(tabB.chat(A).turns).toBe(turnsBefore);
+
+        // 2) Tab A rejects with files -> Tab B typing merges returned text instead of overwriting it, and reload keeps warning.
+        server.before = method => { if (method === 'POST') throw refuse(429, 'limited'); };
+        tabA.setDraft(A, 'First');
+        tabA.chat(A).files.push({ name: 'doc.txt', mimeType: 'text/plain', data: 'abc' });
+        tabB.setDraft(A, 'Second');
+        await tabA.send(A);
+        tabB.setDraft(A, 'Second edited');
+        expect(tabB.chat(A).draft).toBe('First\n\nSecond edited');
+        expect(open().chat(A).sendError).toContain('Attach the files again');
+
+        // 3) Stale another-tab contention error clears once the accepted turn arrives.
+        server.before = undefined;
+        let releasePost!: () => void;
+        const postDone = new Promise<void>(r => { releasePost = r; });
+        const tabC = open();
+        const tabD = open();
+        await tabC.load();
+        await tabD.load();
+        await tabD.refresh(A);
+        tabC.setDraft(A, 'Live send');
+        server.before = async method => { if (method === 'POST') await postDone; };
+        const sending = tabC.send(A);
+        await Promise.resolve();
+        tabD.setDraft(A, 'Other draft');
+        expect(await tabD.send(A)).toBe(false);
+        expect(tabD.chat(A).sendError).toContain('Another tab is sending');
+        releasePost();
+        await sending;
+        await tabD.refresh(A);
+        expect(tabD.chat(A).sendError).toBe('');
+    });
 });
