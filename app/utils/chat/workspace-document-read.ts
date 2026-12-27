@@ -1,3 +1,4 @@
+import { jsonTextPage } from './workspace-text-page';
 import type { JSONContent } from '@tiptap/core';
 import type { Message, Post } from '~/db/schema';
 import { patchMessageInDb } from '~/db/messages';
@@ -54,15 +55,6 @@ export async function persistWorkspaceReceipt(
 }
 
 function byteLength(value: unknown): number { return new TextEncoder().encode(JSON.stringify(value)).byteLength; }
-function textPage(text: string, offset: number, budget: number): string {
-    let result = ''; let bytes = 0;
-    for (const char of text.slice(offset)) {
-        const size = new TextEncoder().encode(JSON.stringify(char).slice(1, -1)).byteLength;
-        if (bytes + size > budget) break;
-        result += char; bytes += size;
-    }
-    return result;
-}
 
 /** Page actual native blocks; a partial block never receives a writable reference. */
 export async function readWorkspaceDocumentPage(
@@ -97,7 +89,7 @@ export async function readWorkspaceDocumentPage(
         }
         if (blocks.length) break;
         // Large structural blocks are readable as text pages, never replaceable unseen content.
-        const text = textPage(block.text, offset, Math.floor(PAGE_BYTES / 2) - 512);
+        const text = jsonTextPage(block.text, offset, Math.floor(PAGE_BYTES / 2) - 512);
         blocks.push({ ref: null, type: block.type, text, partial: true });
         selectionEditRequired = true;
         offset += text.length;

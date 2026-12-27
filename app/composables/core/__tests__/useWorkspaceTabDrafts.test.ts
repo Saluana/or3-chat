@@ -287,6 +287,93 @@ describe('durable workspace tab drafts', () => {
         expect((await drafts.listVersions()).find(row => row.tab_id === 'pending-choice')?.draft?.attachments[0]?.hash).toBe('missing-hash');
     });
 
+    it('keeps a pending file added during archive even when the persisted capture is unchanged', async () => {
+        const { drafts, flush } = await reload();
+        drafts.write('choice', draft('alternative'));
+        drafts.write('live', draft('unchanged text', { updatedAt: 1 }));
+        await flush();
+        const selected = (await drafts.listVersions()).find(row => row.tab_id === 'choice')!;
+        const file = new File(['pending bytes'], 'new.png', { type: 'image/png' });
+        const recovery = await import('~/db/workspace-draft-recovery');
+        const commit = recovery.commitDraftVersion;
+        vi.spyOn(recovery, 'commitDraftVersion').mockImplementation(async (db, input) => {
+            const receipt = await commit(db, input);
+            if (input.archiveOnly) drafts.write('live', draft('unchanged text', { updatedAt: 2,
+                attachments: [{ file, name: file.name, url: '', mime: file.type, kind: 'image', status: 'pending' }] }));
+            return receipt;
+        });
+
+        await expect(drafts.restoreVersion('live', selected)).rejects.toThrow('Your current draft changed');
+        expect(drafts.read('live')?.attachments[0]?.file).toBe(file);
+        expect(drafts.needsUnloadConfirmation()).toBe(true);
+        await expect(drafts.restoreVersion('live', selected)).rejects.toThrow('attachments');
+        expect(await drafts.listVersions()).toContainEqual(selected);
+    });
+
+    it.each(['text', 'attachment'] as const)('protects a failed %s undo during archive from a late save receipt', async change => {
+        const { drafts, flush, client } = await reload();
+        const table = client.getDb().workspace_tab_drafts;
+        const ref = { hash: 'original', name: 'same.png', kind: 'image' as const, mime: 'image/png' };
+        const live = draft('original', { attachmentRefs: [ref], updatedAt: 1 });
+        const edit = change === 'text' ? { ...live, text: 'edited' } : { ...live, attachmentRefs: [{ ...ref, hash: 'replacement' }] };
+        drafts.write('choice', draft('alternative'));
+        drafts.write('live', live);
+        await flush();
+        const selected = (await drafts.listVersions()).find(row => row.tab_id === 'choice')!;
+        const recovery = await import('~/db/workspace-draft-recovery');
+        const commit = recovery.commitDraftVersion;
+        const writes = vi.spyOn(recovery, 'commitDraftVersion').mockImplementation(async (db, input) => {
+            const receipt = await commit(db, input);
+            if (!input.archiveOnly) return receipt;
+
+            // The edit commits, but the composer still knows only the original receipt.
+            const committed = Promise.withResolvers<void>();
+            const release = Promise.withResolvers<void>();
+            writes.mockImplementationOnce(async (database, pending) => {
+                const result = await commit(database, pending);
+                committed.resolve();
+                await release.promise;
+                return result;
+            });
+            drafts.write('live', edit);
+            const saving = flush();
+            await Promise.race([committed.promise, saving]);
+            const quota = new DOMException('Undo failed', 'QuotaExceededError');
+            const fault = vi.spyOn(table, 'put').mockRejectedValueOnce(quota).mockRejectedValueOnce(quota);
+            try {
+                drafts.write('live', { ...live, updatedAt: 2 });
+                await flush();
+                expect(drafts.hasSaveFailure('live')).toBe(true);
+            } finally {
+                release.resolve();
+                await saving;
+            }
+            expect(drafts.hasSaveFailure('live')).toBe(true);
+            drafts.write('live', { ...live, updatedAt: 3 });
+            await flush();
+            expect(fault).toHaveBeenCalledTimes(2);
+            return receipt;
+        });
+
+        await expect(drafts.restoreVersion('live', selected)).rejects.toThrow('Your current draft changed');
+        expect(drafts.hasSaveFailure('live')).toBe(true);
+        expect(drafts.read('live')).toEqual({ ...live, updatedAt: 3 });
+        expect(JSON.parse(localStorage.getItem(journalKeys()[0]!)!).draft).toMatchObject({
+            text: live.text, attachments: [ref], updatedAt: 3,
+        });
+        expect((await table.toArray()).find(row => row.tab_id === 'live')?.draft).toMatchObject({
+            text: edit.text, attachments: edit.attachmentRefs,
+        });
+        writes.mockRestore();
+        await flush();
+        expect(drafts.hasSaveFailure('live')).toBe(false);
+        expect(journalKeys()).toEqual([]);
+        expect((await table.toArray()).find(row => row.tab_id === 'live')?.draft).toMatchObject({
+            text: live.text, attachments: [ref], updatedAt: 3,
+        });
+        expect(await drafts.listVersions()).toContainEqual(selected);
+    });
+
     it('restoring a version preserves the current buffer and exact removal rejects a changed version', async () => {
         const { drafts, flush } = await reload();
         drafts.write('restore-current', draft('current buffer to preserve')); await flush();

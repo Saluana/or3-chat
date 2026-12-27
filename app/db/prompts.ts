@@ -104,6 +104,12 @@ function assertPromptWorkspace(db: Or3DB, generation: number) {
         throw new Error('The workspace changed before the prompt was saved.');
 }
 
+export class PromptConflictError extends Error {
+    constructor() {
+        super('Prompt conflict. Reload the prompt before saving.');
+    }
+}
+
 async function putPromptPostRow(db: Or3DB, generation: number, baseline: Post, row?: Post) {
     assertPromptWorkspace(db, generation);
     await withPostWrite(db, !row || row.deleted, async () => {
@@ -111,7 +117,7 @@ async function putPromptPostRow(db: Or3DB, generation: number, baseline: Post, r
         assertPromptWorkspace(db, generation);
         if (!isPromptPost(current) || (row && current.deleted) || JSON.stringify(current) !== JSON.stringify(baseline)
             || (row && row.id !== baseline.id)) {
-            throw new Error('Prompt conflict. Reload the prompt before saving.');
+            throw new PromptConflictError();
         }
         if (row) await db.posts.put(row);
         else await db.posts.delete(baseline.id);
@@ -403,8 +409,12 @@ export async function createPrompt(
  * - Does not resolve linked entities.
  */
 export async function getPrompt(id: string): Promise<PromptRecord | undefined> {
+    return (await readPrompt(getDb(), id))?.record;
+}
+
+async function readPrompt(db: Or3DB, id: string) {
     const hooks = useHooks();
-    const row = await getDb().posts.get(id);
+    const row = await db.posts.get(id);
     if (!isPromptPost(row) || row.deleted) return undefined;
     const baseRow = toPromptRow(row);
     const filteredEntity = await hooks.applyFilters(
@@ -413,7 +423,27 @@ export async function getPrompt(id: string): Promise<PromptRecord | undefined> {
     );
     if (!filteredEntity) return undefined;
     const mergedRow = promptEntityToRow(filteredEntity, baseRow);
-    return rowToRecord(mergedRow);
+    return { row, record: rowToRecord(mergedRow) };
+}
+
+// Keep the raw row behind the editor's filtered view. Only this editor's
+// successful writes can advance its baseline, including metadata-only saves.
+export async function openPromptForEditing(id: string) {
+    const db = getDb();
+    const generation = getWorkspaceGeneration();
+    const opened = await readPrompt(db, id);
+    if (!opened || opened.record.id !== id) return undefined;
+    let baseline = JSON.stringify(opened.row);
+    return {
+        record: opened.record,
+        async save(patch: UpdatePromptPatch) {
+            assertPromptWorkspace(db, generation);
+            const result = await writePrompt(id, patch, baseline);
+            if (!result) return undefined;
+            baseline = JSON.stringify(result.row);
+            return result.record;
+        },
+    };
 }
 
 /**
@@ -488,11 +518,18 @@ export async function updatePrompt(
     id: string,
     patch: UpdatePromptPatch
 ): Promise<PromptRecord | undefined> {
+    return (await writePrompt(id, patch))?.record;
+}
+
+async function writePrompt(id: string, patch: UpdatePromptPatch, baseline?: string) {
     const hooks = useHooks();
     const db = getDb();
     const generation = getWorkspaceGeneration();
     const existing = await db.posts.get(id);
     if (!isPromptPost(existing) || existing.deleted) return undefined;
+    if (baseline !== undefined && JSON.stringify(existing) !== baseline) {
+        throw new PromptConflictError();
+    }
     const existingRow = toPromptRow(existing);
     const existingMeta = parsePromptMeta(existingRow.meta);
     const updatedRow: PromptRow = {
@@ -541,13 +578,14 @@ export async function updatePrompt(
 
     await hooks.doAction('db.prompts.update:action:before', actionPayload);
     const persistedRow = promptEntityToRow(actionPayload.updated, mergedRow);
-    await putPromptPostRow(db, generation, existing, { ...persistedRow, clock: persistedRow.clock ?? 0 });
+    const row = { ...persistedRow, clock: persistedRow.clock ?? 0 };
+    await putPromptPostRow(db, generation, existing, row);
     actionPayload = {
         ...actionPayload,
         updated: toPromptEntity(persistedRow),
     };
     await hooks.doAction('db.prompts.update:action:after', actionPayload);
-    return rowToRecord(persistedRow);
+    return { row, record: rowToRecord(persistedRow) };
 }
 
 export function softDeletePrompt(id: string): Promise<void> {

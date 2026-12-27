@@ -227,6 +227,11 @@ blocked, or failure) and route all progress to stderr. Post-commit maintenance
 warnings (a failed mirror delete, deferred or failed retention, a failed handoff
 schedule) are persisted into the authoritative receipt, so a reload or the
 dashboard still sees them.
+
+If `recover` cannot revalidate a previously verified standalone backup, it
+preserves the backup and export receipt and leaves recovery pending even if
+OR3 restarts successfully. Resolve the reported error before retrying `recover`.
+
 `backup list` classifies every backup-store entry instead of skipping or
 aborting on the unusual ones: `verified`, `legacy-unsigned` (no
 `manifest.auth`), `legacy-adoption` (`adopt-source-*`), `unsupported` (a newer

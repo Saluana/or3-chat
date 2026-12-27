@@ -5,7 +5,7 @@ import { billingUser, billingOperation } from './helpers';
 import { useBillingService } from '../runtime';
 
 export default defineEventHandler(async event => {
-    const userId = await billingUser(event, true);
+    const userId = await billingUser(event, 'checkout');
     const input = z.object({
         interval: z.enum(['month', 'year']).default('year'),
         offerId: z.string().uuid().optional(),

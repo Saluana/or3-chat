@@ -50,18 +50,15 @@ export function createContinuationDeltaNormalizer(
 
     const resolveOverlap = (atEnd: boolean): string => {
         if (!overlapPending || !overlapBuffer) return '';
-        const possibleSuffixes: string[] = [];
-        for (let start = 0; start < overlapSource.length; start += 1) {
-            const suffix = overlapSource.slice(start);
-            if (suffix.startsWith(overlapBuffer)) possibleSuffixes.push(suffix);
-        }
-        if (
-            !atEnd &&
-            possibleSuffixes.some(
-                (suffix) => suffix.length > overlapBuffer.length
-            )
-        ) {
-            return '';
+        if (!atEnd) {
+            // The earliest match leaves the most room for a longer replay.
+            const start = overlapSource.indexOf(overlapBuffer);
+            if (
+                start !== -1 &&
+                start + overlapBuffer.length < overlapSource.length
+            ) {
+                return '';
+            }
         }
         let overlap = 0;
         const max = Math.min(overlapSource.length, overlapBuffer.length);

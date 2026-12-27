@@ -828,7 +828,12 @@ export class FileTransferQueue {
             if (transfer.direction === 'download') {
                 const latest = await context.db.file_transfers.get(transfer.id);
                 if (!await this.safeUpdateTransfer(transfer.id, this.completed(latest?.bytes_total ?? transfer.bytes_total),
-                    context.db, transfer.lease_token)) return;
+                    context.db, transfer.lease_token)) {
+                    // A workspace pause can race the final read or commit. Let the
+                    // abort handler release only our still-valid claim on the origin DB.
+                    if (controller.signal.aborted && this.requeueOnAbort.has(transfer.id)) throw createAbortError();
+                    return;
+                }
             }
             const underPressure = !!admission.work;
             if (admission.work) {

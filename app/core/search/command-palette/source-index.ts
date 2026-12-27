@@ -53,6 +53,9 @@ export class PaletteSourceIndex {
     private oramaAvailable = true;
     private readonly resources = new Map<string, PaletteResource>();
     private readonly tracker = new ResourceChunkTracker();
+    // Keep references to the documents Orama accepted. The resource objects
+    // returned by getResource can be mutated before the next delta arrives.
+    private chatChunks = new Map<string, PaletteIndexDocument[]>();
     private disposed = false;
     private revision = 0;
 
@@ -94,14 +97,18 @@ export class PaletteSourceIndex {
         }
     ): Promise<void> {
         this.revision += 1;
+        const revision = this.revision;
         this.resources.clear();
         this.tracker.clear();
+        this.chatChunks.clear();
         this.db = null;
         for (const resource of resources) {
             this.resources.set(resource.key, resource);
         }
+        const pending = new Map<string, PaletteIndexDocument[]>();
         const docs = resources.flatMap((resource) => {
             const documents = resourceToIndexDocuments(resource);
+            if (this.isBuiltinChat(resource)) pending.set(resource.key, documents);
             this.tracker.set(
                 resource.key,
                 documents.map((doc) => doc.id)
@@ -116,6 +123,9 @@ export class PaletteSourceIndex {
                 signal: options?.signal,
                 onBatchComplete: options?.onBatchComplete,
             });
+            if (db === this.db && revision === this.revision && !options?.signal?.aborted) {
+                this.chatChunks = pending;
+            }
         } catch (error) {
             if (isAbortError(error)) throw error;
             this.oramaAvailable = false;
@@ -123,13 +133,29 @@ export class PaletteSourceIndex {
         }
     }
 
+    private isBuiltinChat(resource: PaletteResource): boolean {
+        return this.sourceId === 'chat' && resource.sourceId === 'chat' &&
+            resource.categoryId === 'chat' && resource.pluginGeneration === undefined;
+    }
+
     async upsertResource(
         resource: PaletteResource,
         options?: { signal?: AbortSignal }
     ): Promise<void> {
         throwIfAborted(options?.signal);
+        const previous = this.isBuiltinChat(resource) && this.db
+            ? this.chatChunks.get(resource.key) : undefined;
+        const candidate = previous && resourceToIndexDocuments(resource);
+        if (candidate && previous.length === candidate.length &&
+            previous.every((doc, i) => sameChunk(doc, candidate[i]!))) {
+            // Preserve empty-query tie order and invalidate in-flight searches.
+            this.revision += 1;
+            this.resources.delete(resource.key);
+            this.resources.set(resource.key, resource);
+            return;
+        }
         await this.removeResource(resource.key);
-        const docs = resourceToIndexDocuments(resource);
+        const docs = candidate ?? resourceToIndexDocuments(resource);
         const db = await this.ensureDb();
         if (db) {
             try {
@@ -150,6 +176,9 @@ export class PaletteSourceIndex {
         throwIfAborted(options?.signal);
         this.revision += 1;
         this.resources.set(resource.key, resource);
+        if (db && db === this.db && this.isBuiltinChat(resource)) {
+            this.chatChunks.set(resource.key, docs);
+        }
         if (this.oramaAvailable) this.tracker.set(resource.key, docs.map(doc => doc.id));
     }
 
@@ -173,6 +202,7 @@ export class PaletteSourceIndex {
     async removeResource(resourceKey: string): Promise<void> {
         this.revision += 1;
         this.resources.delete(resourceKey);
+        this.chatChunks.delete(resourceKey);
         const chunkIds = this.tracker.remove(resourceKey);
         const db = this.db;
         if (!db || !this.oramaAvailable) return;
@@ -299,6 +329,7 @@ export class PaletteSourceIndex {
                     assertIndexCurrent();
                     if (isAbortError(error)) throw error;
                     this.oramaAvailable = false;
+                    this.chatChunks.clear();
                     this.db = null;
                 }
             }
@@ -316,6 +347,7 @@ export class PaletteSourceIndex {
         this.db = null;
         this.resources.clear();
         this.tracker.clear();
+        this.chatChunks.clear();
     }
 
     /** When the entire scope fits, filtering inside Orama avoids scoring page
@@ -369,6 +401,13 @@ export class PaletteSourceIndex {
             })
         );
     }
+}
+
+function sameChunk(a: PaletteIndexDocument, b: PaletteIndexDocument): boolean {
+    return a.id === b.id && a.resourceKey === b.resourceKey &&
+        a.recordId === b.recordId && a.chunkIndex === b.chunkIndex &&
+        a.updatedAt === b.updatedAt && a.title === b.title &&
+        a.subtitle === b.subtitle && a.keywords === b.keywords && a.body === b.body;
 }
 
 function resourcesEqual(

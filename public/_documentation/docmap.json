@@ -224,7 +224,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Saved prompt APIs, autosave and failure recovery, workspace-owned active selections, default preference updates, and modal library loading and close behavior."
+                    "summary": "Saved prompt APIs, autosave, conflicting edits and draft recovery, workspace-owned active selections, default preference updates, and modal library loading and close behavior."
                 },
                 {
                     "name": "document-revisions.md",
@@ -314,7 +314,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and restore with file hash and workspace history checks. Explains slow Cloud downloads."
+                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and restore with file hash and workspace history checks. Explains save picker cancellation, file save errors and slow Cloud downloads."
                 }
             ]
         },
@@ -425,7 +425,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Open the Files tab during startup, preview files, browse and search within folders, find an item's Files and project locations, and use bulk selection and Trash in narrow panes. Covers workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
+                    "summary": "Open the Files tab during startup, preview files, browse and search within folders, find an item's Files and project locations, and use bulk selection and Trash in narrow panes. Covers waiting for text imports before sending in chat, workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
                 },
                 {
                     "name": "errors.md",
@@ -629,7 +629,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 4,
-                    "summary": "Understand automatic media uploads and recovery, server-side jobs, admission recovery, deferred history retries, heartbeat timeouts, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, reuse of unchanged tool results, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
+                    "summary": "Understand automatic media uploads and recovery, server-side jobs, admission recovery, deferred history retries, heartbeat timeouts, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, offline pauses and reconnects, reuse of unchanged tool results, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
                 },
                 {
                     "name": "notifications.md",
@@ -735,7 +735,7 @@
                     "category": "Operations",
                     "categoryOrder": 3,
                     "order": 14,
-                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.39 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
+                    "summary": "Managed operations with standalone backup revalidation on recovery, recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.39 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
                 },
                 {
                     "name": "troubleshooting.md",
@@ -860,7 +860,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 24,
-                    "summary": "Opt-in hosted billing with Free Local, Cloud trials, monthly and annual offers, Stripe Managed Payments, safe Checkout retries, reconciliation health, owner-paid workspace sharing and storage allowances, and sync pause/resume."
+                    "summary": "Opt-in hosted billing with Free Local, Cloud trials, monthly and annual offers, Stripe Managed Payments, required account checks for Checkout and the customer portal, safe Checkout retries, reconciliation health, owner-paid workspace sharing and storage allowances, and sync pause/resume."
                 }
             ]
         },
@@ -893,7 +893,7 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, per-reply image limits, project iteration history, synced answer selections, tool estimates and saved request recovery after tools reload, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, cleanup of saved draft versions, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab when refresh drops browser history state."
+                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, per-reply image limits, project iteration history, synced answer selections, tool estimates and saved request recovery after tools reload, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, cleanup of saved draft versions, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, Mermaid cache isolation and diagram image policy checks, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab when refresh drops browser history state."
                 },
                 {
                     "name": "ai-preferences.md",

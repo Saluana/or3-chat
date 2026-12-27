@@ -1,6 +1,7 @@
+import { resolve } from 'node:path';
 import { restoreVolumeArchive } from '../backup/archive';
 import { createPreMutationSnapshot, cleanupJournaledPartialBackup, inspectUnclaimedBackupArtifacts } from '../backup/create';
-import { readManifest, resolveBackup, recordedBackupPath } from '../backup/manifests';
+import { BACKUP_ID_PATTERN, readManifest, resolveBackup, recordedBackupPath } from '../backup/manifests';
 import { restorePreMutationSnapshot } from '../backup/restore';
 import { assertVaultVolumesExist } from '../backup/vault';
 import { boolFlag, type Flags } from '../cli/args';
@@ -216,6 +217,16 @@ async function runRecovery(
           // have the same journal. Observation must never grant deletion rights,
           // including when a failed service restart keeps this operation pending.
           artifactDetail = await inspectUnclaimedBackupArtifacts(loaded.directory, pending.backupId, pending.backupPath) ?? '';
+        } else if (artifact === 'verified') {
+          // Prior verification rules out partial cleanup, even if this read fails.
+          const { backupId, backupPath } = pending;
+          if (!backupId || !BACKUP_ID_PATTERN.test(backupId) || !backupPath
+            || resolve(backupPath) !== resolve(backupDirectory(loaded.directory, backupId))) {
+            throw new Error('Cannot revalidate the backup because its recorded ID or path is missing or inconsistent.');
+          }
+          const manifest = await readManifest(backupPath, loaded.directory);
+          if (manifest.backupId !== backupId) throw new Error('The backup manifest does not match the recorded backup ID.');
+          report(`Verified backup retained at ${backupPath}.`);
         } else {
           const cleanup = await cleanupJournaledPartialBackup(loaded.directory, pending.backupId, pending.backupPath);
           if (cleanup) {
@@ -224,7 +235,8 @@ async function runRecovery(
           }
         }
       } catch (error) {
-        if (artifact !== 'not-created') artifact = 'unknown';
+        if (artifact === 'verified') artifactDetail = 'Backup revalidation failed. No cleanup was attempted. Check the backup and retry recovery.';
+        else if (artifact !== 'not-created') artifact = 'unknown';
         failures.push(error instanceof Error ? error : new Error(String(error)));
       }
       const serviceDetail = service === 'healthy' ? 'OR3 is deeply healthy.'

@@ -2384,7 +2384,12 @@ const toolPolicyPending = computed(() => !agentMode.value && needsToolCompatibil
     && (!composerTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
 // Like `loading`, busy states start after mount so the server and client render the same button.
-const sendBusy = computed(() => agentMode.value ? agentComposer.sending.value : composerMounted.value && (props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
+const sendBusy = computed(() => agentMode.value
+    ? agentComposer.sending.value || agentComposer.readingFiles.value
+    : composerMounted.value && (
+        props.historyLoading || loading.value || toolPolicyPending.value ||
+        pendingTextImports.value > 0 || getPendingAttachmentCount(attachments.value) > 0
+    ));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
     if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true
@@ -2577,7 +2582,8 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         return { status: 'rejected', reason: 'missing_credentials' };
     }
     if (
-        !guardPendingAttachmentSend(independent ? [] : attachments.value, toast, {
+        !independent && !guardPendingAttachmentSend(attachments.value, toast, {
+            pendingTextImports: pendingTextImports.value,
             description: 'Please wait for attachments to finish before sending.',
             duration: 2600,
         })

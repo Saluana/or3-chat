@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { OpenRouterModel } from '~/core/auth/models-service';
 import {
+    countByCapability,
     countByProvider,
     formatModalities,
     formatPerMillion,
@@ -155,6 +156,55 @@ describe('matchesCapability', () => {
     it('tools filter', () => {
         expect(matchesCapability(visionTools, 'tools')).toBe(true);
         expect(matchesCapability(plainText, 'tools')).toBe(false);
+    });
+});
+
+describe('countByCapability', () => {
+    const keys = [
+        'text', 'vision', 'tools', 'reasoning', 'long-context', 'free',
+        'image-output', 'json', 'embedding', 'all',
+    ] as const;
+    const categories = keys.map((key) => ({ key, label: key, icon: 'icon-' + key }));
+
+    it('preserves category order and matches individual filters across mixed models', () => {
+        const models = [
+            makeModel(),
+            makeModel({ id: 'a/embed', pricing: { prompt: 'invalid', completion: '0' } }),
+            makeModel({ architecture: { output_modalities: ['embeddings'] } }),
+            makeModel({
+                architecture: { input_modalities: ['image'], output_modalities: ['image'] },
+                supported_parameters: ['tools', 'include_reasoning', 'structured_outputs'],
+                top_provider: { context_length: 128_000 },
+                pricing: { prompt: '0', completion: '0' },
+            }),
+        ];
+        for (const list of [[], models.slice(0, 1), models]) {
+            expect(countByCapability(list, categories)).toEqual(
+                categories.map((category) => ({
+                    ...category,
+                    count: list.filter((m) => matchesCapability(m, category.key)).length,
+                }))
+            );
+        }
+    });
+
+    it('reads supported parameters once per row and picks up subsequent edits', () => {
+        let reads = 0;
+        const params = ['tools'];
+        const model = {
+            ...makeModel(),
+            get supported_parameters() {
+                reads++;
+                return params;
+            },
+        };
+        const before = countByCapability([model], categories);
+        expect(reads).toBe(1);
+        params.pop();
+        const after = countByCapability([model], categories);
+        expect(reads).toBe(2);
+        expect(before.find((entry) => entry.key === 'tools')?.count).toBe(1);
+        expect(after.find((entry) => entry.key === 'tools')?.count).toBe(0);
     });
 });
 

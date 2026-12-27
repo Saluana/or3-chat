@@ -367,17 +367,33 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
             };
 
             if (typeof showSaveFilePicker === 'function') {
-                const fileHandle = await showSaveFilePicker({
-                    suggestedName,
-                    types: [
-                        {
-                            description: 'OR3 Workspace Backup',
-                            accept: {
-                                [exportCloud ? 'application/octet-stream' : 'application/json']: exportCloud ? ['.or3cloud'] : ['.or3.jsonl', '.jsonl'],
+                let fileHandle: FileSystemFileHandle;
+                try {
+                    fileHandle = await showSaveFilePicker({
+                        suggestedName,
+                        types: [
+                            {
+                                description: 'OR3 Workspace Backup',
+                                accept: {
+                                    [exportCloud ? 'application/octet-stream' : 'application/json']: exportCloud ? ['.or3cloud'] : ['.or3.jsonl', '.jsonl'],
+                                },
                             },
-                        },
-                    ],
-                });
+                        ],
+                    });
+                } catch (cause) {
+                    // A writer can also raise AbortError after the picker succeeds.
+                    if ((cause as { name?: unknown } | null)?.name !== 'AbortError') throw cause;
+                    state.currentStep.value = 'idle';
+                    state.progress.value = 0;
+                    await hooks.doAction(
+                        'workspace.backup.export:action:cancelled',
+                        {
+                            ...exportTelemetry,
+                            durationMs: Date.now() - exportStartedAt,
+                        }
+                    );
+                    return;
+                }
 
                 assertExportOrigin?.();
                 if (exportCloud) {
@@ -486,33 +502,20 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                 durationMs: Date.now() - exportStartedAt,
             });
         } catch (e) {
-            const error = e as DOMException;
-            if (error.name === 'AbortError') {
-                state.currentStep.value = 'idle';
-                state.progress.value = 0;
-                await hooks.doAction(
-                    'workspace.backup.export:action:cancelled',
-                    {
-                        ...exportTelemetry,
-                        durationMs: Date.now() - exportStartedAt,
-                    }
-                );
-            } else {
-                state.error.value = backupError(e);
-                state.currentStep.value = 'error';
-                // The Backup page shows this failure beside its control.
-                reportError(state.error.value, {
-                    code: 'ERR_DB_READ_FAILED',
-                    message: 'Failed to export workspace.',
-                    tags: { domain: 'db', action: 'export' },
-                    toast: false,
-                });
-                await hooks.doAction('workspace.backup.export:action:error', {
-                    ...exportTelemetry,
-                    durationMs: Date.now() - exportStartedAt,
-                    error: state.error.value,
-                });
-            }
+            state.error.value = backupError(e);
+            state.currentStep.value = 'error';
+            // The Backup page shows this failure beside its control.
+            reportError(state.error.value, {
+                code: 'ERR_DB_READ_FAILED',
+                message: 'Failed to export workspace.',
+                tags: { domain: 'db', action: 'export' },
+                toast: false,
+            });
+            await hooks.doAction('workspace.backup.export:action:error', {
+                ...exportTelemetry,
+                durationMs: Date.now() - exportStartedAt,
+                error: state.error.value,
+            });
         } finally {
             state.isExporting.value = false;
         }

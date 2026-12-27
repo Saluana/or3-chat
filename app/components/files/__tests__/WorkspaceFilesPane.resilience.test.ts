@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { nextTick, ref } from 'vue';
+import { nextTick, ref, type ComponentPublicInstance } from 'vue';
 import { renewExpiredSessionKey } from '~/composables/auth/session-renewal';
 import WorkspaceFilesPane from '../WorkspaceFilesPane.vue';
 
@@ -101,6 +101,33 @@ async function mountPane(recordId: string | null) {
 }
 
 const snapshot = { projects: [], rows: [row('Existing')], metadata: {}, more: false };
+it('orders files by type then title and reacts to sort changes', async () => {
+    explorer.value = true;
+    await mountPane(null);
+    observers[0]!.next({
+        ...snapshot,
+        rows: [
+            { ...row('Alpha'), postType: 'or3:file', file_hashes: '["pdf"]' },
+            row('Zulu'), { ...row('Beta'), updated_at: 2 },
+            { ...row('Gamma'), postType: 'or3:file' },
+        ],
+        metadata: { pdf: { mime_type: 'application/pdf' } },
+    });
+    await nextTick();
+    const titles = () => pane.findAll('.files-name-button').map(button => button.text());
+    const select = pane.getComponent<ComponentPublicInstance>('[aria-label="Sort Files"]');
+    expect(titles()).toEqual(['Beta', 'Alpha', 'Gamma', 'Zulu']);
+    select.vm.$emit('update:modelValue', 'type');
+    await nextTick();
+    expect(titles()).toEqual(['Beta', 'Zulu', 'Gamma', 'Alpha']);
+    select.vm.$emit('update:modelValue', 'name');
+    await nextTick();
+    expect(titles()).toEqual(['Alpha', 'Beta', 'Gamma', 'Zulu']);
+    select.vm.$emit('update:modelValue', 'recent');
+    await nextTick();
+    expect(titles()).toEqual(['Beta', 'Alpha', 'Gamma', 'Zulu']);
+});
+
 it('holds the loading state through both retries and retains rows on a later transient failure', async () => {
     await mountPane(null);
     vi.advanceTimersByTime(3000);

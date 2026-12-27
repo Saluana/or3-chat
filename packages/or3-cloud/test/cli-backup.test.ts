@@ -2004,6 +2004,35 @@ test('restart failure retains the verified backup and recovery preserves it', as
   expect(await fixture.backupIds()).toEqual(ids);
 });
 
+test('recovery retains a verified backup across repeated read errors and revalidates on retry', async () => {
+  const { readManifest } = await import('../src/backup/manifests');
+  const fixture = await sandbox();
+  await fixture.configure({ failures: [{ match: 'up -d', message: 'fixture restart failure' }] });
+  await inProcess(fixture, async () => {
+    await expect(backupCommand(fixture.directory, [], {})).rejects.toThrow('Verified backup retained');
+    const path = (await fixture.readState()).incompleteOperation!.backupPath!;
+    const manifest = await readManifest(path, fixture.directory);
+    const receipt = join(fixture.cloud, 'exports', `${manifest.backupId}.json`);
+    await mkdir(join(fixture.cloud, 'exports'), { recursive: true });
+    await writeFile(receipt, 'fixture receipt');
+
+    lifecycleFaults.beforeArchiveRead = () => { throw new Error('fixture archive EIO'); };
+    for (const service of ['unknown', 'healthy']) {
+      if (service === 'healthy') await fixture.configure({ failures: [] });
+      const failure = service === 'unknown' ? /fixture restart failure[\s\S]*fixture archive EIO/ : /fixture archive EIO/;
+      await expect(recoverCommand(fixture.directory)).rejects.toThrow(failure);
+      expect((await fixture.readState()).incompleteOperation?.backupProgress).toMatchObject({ stage: 'failed', service, artifact: 'verified' });
+      expect(await fixture.backupIds()).toEqual([manifest.backupId]);
+      expect(await readFile(receipt, 'utf8')).toBe('fixture receipt');
+    }
+
+    delete lifecycleFaults.beforeArchiveRead;
+    await recoverCommand(fixture.directory);
+    expect((await fixture.readState()).incompleteOperation).toBeUndefined();
+    expect(await readManifest(path, fixture.directory)).toEqual(manifest);
+  });
+});
+
 test('recovery attempts restart even when partial artifact cleanup fails', async () => {
   const fixture = await sandbox();
   await fixture.configure({ failures: [{ match: 'tar czf', message: 'fixture archive failure' }] });

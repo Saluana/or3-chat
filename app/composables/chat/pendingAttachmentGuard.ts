@@ -36,12 +36,13 @@ export function guardPendingAttachmentSend(
     attachments: AttachmentLike[] | null | undefined,
     toast: ToastLike | null | undefined,
     options?: {
+        pendingTextImports?: number;
         title?: string;
         description?: string;
         duration?: number;
     }
 ): boolean {
-    const pendingCount = getPendingAttachmentCount(attachments);
+    const pendingCount = getPendingAttachmentCount(attachments) + (options?.pendingTextImports ?? 0);
     const failedCount = getFailedAttachmentCount(attachments);
     if (pendingCount === 0 && failedCount === 0) return true;
 
