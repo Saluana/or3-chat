@@ -63,6 +63,7 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
             <dt>Status</dt>
             <dd v-if="backupOnly(agent)">Backup only</dd>
             <dd v-else-if="deliveryOffline(agent)">Offline · Automatic delivery paused</dd>
+            <dd v-else-if="agent.status === 'active' && agent.provider === 'muse' && agent.delivery.kind === 'hook' && !agent.delivery.ready && !agent.lastContactAt">Automatic replies awaiting setup</dd>
             <dd v-else>{{ ended ? 'Disconnected. The chat is still here to read.' : agent.provider === 'muse' && agent.accessExpiresAt ? `Renews on use · expires ${endsAt(agent.accessExpiresAt)} if idle` : agent.accessExpiresAt ? `Connected until ${endsAt(agent.accessExpiresAt)}` : 'Connected' }}</dd>
             <template v-if="!ended">
                 <dt>Can</dt>

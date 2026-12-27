@@ -104,7 +104,8 @@ describe('setting up a cloud agent', () => {
         server.providers = [{ provider: 'muse', trial: true, setup: { endpoint: 'https://trial.example.org/api/mcp', clientId: 'or3-muse' } }];
         await cloud.load();
         const wrapper = mount(CloudAgentSetup, { props: { provider: 'muse' as const, 'onUpdate:agentId': (agentId?: string) => wrapper.setProps({ agentId }) }, global });
-        const setup = wrapper.get('[aria-label="Copy Setup message"]').text();
+        expect(wrapper.get('[aria-label="Copy Setup message"]').exists()).toBe(true);
+        const setup = wrapper.get('.cloud-copy').text();
         expect(setup).toContain('https://trial.example.org/api/mcp');
         expect(setup).toContain('or3-muse');
         server.agents.push(cloudAgentRow({ provider: 'chatgpt', id: 'dot', status: 'testing', delivery: { kind: 'events', ready: false } }));
@@ -516,6 +517,18 @@ describe('the sidebar and details', () => {
         expect(sidebar.text()).toContain('Backup only');
         expect(chat.get('header').text()).toContain('Backup only');
         expect(chat.get('header').text()).not.toContain('Offline');
+    });
+
+    it('surfaces awaiting Muse setup with an open keyboard-scrollable copy field', async () => {
+        await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse',
+            delivery: { kind: 'hook', ready: false, url: 'https://example.org/api/mcp' } })] });
+        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
+        expect(wrapper.text()).toContain('Automatic replies awaiting setup');
+        const setupDetails = wrapper.findAll('details')[0]!;
+        expect(setupDetails.attributes('open')).toBeDefined();
+        const copyButton = setupDetails.get('button[aria-label="Copy Muse setup message"]');
+        const proseRegion = setupDetails.get('[role="region"][tabindex="0"]');
+        expect(copyButton.element.contains(proseRegion.element)).toBe(false);
     });
 
     it('asks once before disconnecting, in the same dialog', async () => {
