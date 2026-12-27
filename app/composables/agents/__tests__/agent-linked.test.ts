@@ -57,6 +57,18 @@ function composer(thread: string, text = '') {
 }
 
 describe('linking', () => {
+    it('distinguishes a failed check from an empty list and recovers on the next check', async () => {
+        const { connection, view } = await setUp({ link: false });
+        const lookup = vi.spyOn(connection, 'offers').mockRejectedValueOnce(new Error('offline'));
+        expect(view.offerStatus).toBe('checking');
+        await Promise.all([view.lookForOffer(), view.lookForOffer()]);
+        expect(lookup).toHaveBeenCalledOnce();
+        expect(view.offerStatus).toBe('unavailable');
+        await view.lookForOffer();
+        expect(view.offerStatus).toBe('ready');
+        expect(view.offer).toBeNull();
+    });
+
     it('shows the code, then connects once the computer allows it', async () => {
         const { host, session, view } = await setUp({ link: false });
         await vi.waitFor(() => expect(view.saved).toBeNull());

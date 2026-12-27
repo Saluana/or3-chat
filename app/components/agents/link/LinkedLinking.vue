@@ -52,6 +52,8 @@ onBeforeUnmount(() => {
             <p v-else-if="device.offer" class="linked-linking__text">
                 {{ device.removed ? linkErrorText('removed') : 'A computer is ready to link.' }}
             </p>
+            <p v-else-if="device.offerStatus === 'checking'" class="linked-linking__text">Looking for your computer…</p>
+            <p v-else-if="device.offerStatus === 'unavailable'" class="linked-linking__text">Couldn’t check for your computer. Trying again…</p>
             <p v-else class="linked-linking__text">
                 {{ device.removed ? 'This device was removed. To link it again' : 'To chat with your agents here' }},
                 choose Link your device on your computer.
