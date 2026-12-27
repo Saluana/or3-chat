@@ -855,6 +855,22 @@ export function setDocumentEditorConflict(id: string, key: string, draft: Editor
     const previous = st.editorConflicts?.get(key);
     const source = previous && recoveredDrafts.get(st)?.find(item => item.owners.has(key));
     if (draft) {
+        // A reopened pane can adopt the same recovered object under a new tab
+        // id. Move its ownership before capture so a failed local write keeps
+        // the peer snapshot, and an advanced peer keeps its own image claims.
+        if (!previous && st.editorConflicts?.size) {
+            for (const peer of recoveredDrafts.get(st) ?? []) {
+                const adopted = Array.from(peer.owners).find(([owner, original]) =>
+                    original === toRaw(draft) && st.editorConflicts?.get(owner) === draft);
+                if (!adopted) continue;
+                const [owner, original] = adopted;
+                st.editorConflicts.delete(owner);
+                peer.owners.delete(owner);
+                peer.owners.set(key, original);
+                draft = { ...draft, provisionalRefs: undefined };
+                break;
+            }
+        }
         if (!source && previous?.provisionalRefs) draft.provisionalRefs = previous.provisionalRefs;
         (st.editorConflicts ??= new Map()).set(key, draft);
         syncDraft(id, st);
