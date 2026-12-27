@@ -89,8 +89,13 @@ guards do not define the lifetime of editor saves, mutation actions or caller
 selection callbacks.
 
 The prompt editor saves pending changes before going back or closing the
-modal. If the save fails, **Retry** saves your edits and **Discard** leaves
-without saving them. Keep the page open until the save completes.
+modal. If a save fails, keep the page open to preserve your draft. **Retry**
+tries the pending edits again. **Discard** leaves without saving them.
+
+If someone saved the prompt elsewhere since you opened it or last saved it,
+even a change to tags or favorites can block the save. Typing more or choosing
+**Retry** keeps the same conflict check. Copy your edits before choosing
+**Discard**, then reopen the prompt and apply them to the latest version.
 
 ---
 

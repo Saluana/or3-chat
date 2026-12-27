@@ -3,14 +3,14 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
-import { persistAttachment } from '../file-upload-utils';
+import { importChatTextAttachment, persistAttachment } from '../file-upload-utils';
 import { config, mount, enableAutoUnmount, flushPromises, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import ChatInputDropper from '../ChatInputDropper.vue';
 import { ref } from 'vue';
 import { EditorContent, type Editor } from '@tiptap/vue-3';
-import type { AnyExtension } from '@tiptap/core';
+import type { AnyExtension, JSONContent } from '@tiptap/core';
 import Mention from '@tiptap/extension-mention';
 import type { SendResult } from '~/utils/chat/types';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
@@ -129,6 +129,8 @@ vi.mock('~/core/hooks/useHooks', () => ({
 }));
 
 vi.mock('../file-upload-utils', () => ({
+    importChatTextAttachment: vi.fn(),
+    getMaxFileBytes: () => 1024,
     validateFile: () => ({ ok: true, kind: 'image' }),
     persistAttachment: vi.fn().mockResolvedValue({ hash: 'test-hash' })
 }));
@@ -384,6 +386,61 @@ describe('ChatInputDropper', () => {
         useWorkspaceTabDrafts().clear();
     });
 
+    it('waits for every picked CSV before sending the prompt and pasted block', async () => {
+        const client = process.client;
+        process.client = true;
+        editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
+        const last = deferred<void>();
+        const importFile = vi.mocked(importChatTextAttachment);
+        importFile.mockImplementation(async file => {
+            if (file.name === 'second.csv') await last.promise;
+            return { id: file.name, title: file.name } as Awaited<ReturnType<typeof importChatTextAttachment>>;
+        });
+        const wrapper = mount(ChatInputDropper, {
+            props: { loading: false, paneId: 'csv-pane', threadId: 'existing-chat' },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            editor.commands.setContent('Compare rows');
+            const paste = new Event('paste', { bubbles: true, cancelable: true });
+            Object.assign(paste, { clipboardData: {
+                items: [], getData: (type: string) => type === 'text/plain' ? 'notes '.repeat(700) : '',
+            } });
+            editor.view.dom.dispatchEvent(paste);
+            await waitForSendEnabled(wrapper);
+            const names = ['first.csv', 'second.csv'];
+            mockFiles.value = names.map(name => new NativeFile(['a,b'], name, { type: 'text/csv' })) as unknown as FileList;
+            await vi.waitFor(() => expect(importFile).toHaveBeenCalledTimes(2));
+            const send = wrapper.get<HTMLButtonElement>('[aria-label="Send message"]');
+            expect(send.element.disabled).toBe(true);
+            expect(send.attributes('aria-busy')).toBe('true');
+            send.element.click();
+            editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            await flushPromises();
+            expect(mockToastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: 'Files are still uploading' }));
+            expect(wrapper.emitted('send')).toBeUndefined();
+
+            last.resolve();
+            await waitForSendEnabled(wrapper);
+            expect(wrapper.emitted('send')).toBeUndefined();
+            await send.trigger('click');
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+            const payload = wrapper.emitted('send')![0]![0];
+            expect(payload.text).toContain('Compare rows');
+            expect(payload.largeTexts).toHaveLength(1);
+            const doc: JSONContent | undefined = payload.editorDoc;
+            const mentions = doc?.content?.[0]?.content?.filter(node => node.type === 'mention');
+            expect(mentions?.map(node => node.attrs?.label)).toEqual(names);
+        } finally {
+            last.resolve();
+            importFile.mockReset();
+            wrapper.unmount();
+            process.client = client;
+        }
+    });
+
     it.each(['accepted', 'rejected', 'busy'] as const)('preserves the entire draft when a plugin send is %s', async outcome => {
         const client = process.client; process.client = true;
         editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
@@ -578,7 +635,7 @@ describe('ChatInputDropper', () => {
         }
     });
 
-    it('restores a saved version into the composer and preserves its current draft', async () => {
+    it.each(['normal', 'idle', 'pagehide', 'edit'] as const)('restores a saved version into the composer and preserves its current draft (%s)', async mode => {
         const previous = process.client; process.client = true;
         const workspace = `draft-restore-choice-${crypto.randomUUID()}`;
         const db = setActiveWorkspaceDb(workspace); await db.open();
@@ -589,17 +646,64 @@ describe('ChatInputDropper', () => {
         const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'here' },
             global: { mocks: { $theme: createThemeMock() } } });
         try {
-            await flushPromises();
-            const vm = wrapper.vm as unknown as { setText: (text: string) => void;
-                $: { setupState: { restoreSavedVersion: (version: typeof row) => Promise<void> } } };
+            const vm = wrapper.vm as unknown as { setText: (text: string) => void; captureDraft: () => void;
+                $: { setupState: { draftRestoration: Promise<void>; restoreSavedVersion: (version: typeof row) => Promise<void> } } };
+            // Start with a hydrated composer so the fallback editor cannot change
+            // the document representation during a timestamp-only recapture.
+            await vm.$.setupState.draftRestoration;
+            await vi.waitFor(() => expect(wrapper.getComponent(EditorContent).props('editor')!.isInitialized).toBe(true));
             vm.setText('live draft');
             await waitForSendEnabled(wrapper);
-            await vm.$.setupState.restoreSavedVersion(row);
+            const recovery = await import('~/db/workspace-draft-recovery');
+            const commit = recovery.commitDraftVersion;
+            let selected = row;
+            if (mode !== 'normal') {
+                await commit(db, { account: row.account_key, tab: 'closed', writer: crypto.randomUUID(),
+                    sequence: 1, draft: row.draft, archiveOnly: true });
+                selected = (await drafts.listVersions()).find(version => version.tab_id === 'closed')!;
+                expect(drafts.isComposerVersion(selected)).toBe(false);
+            }
+            if (mode === 'idle') {
+                const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 1000);
+                try { vm.captureDraft(); } finally { clock.mockRestore(); }
+                await drafts.flush();
+                const saved = (await drafts.listVersions()).find(version => version.tab_id === 'here')?.draft;
+                expect(saved?.text).toBe('live draft');
+                expect(saved?.editorJson).toEqual(wrapper.getComponent(EditorContent).props('editor')!.getJSON());
+            }
+            const restore = () => vm.$.setupState.restoreSavedVersion(selected);
+            const spy = vi.spyOn(recovery, 'commitDraftVersion').mockImplementation(async (database, input) => {
+                const receipt = await commit(database, input);
+                if (input.archiveOnly && mode === 'pagehide') {
+                    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+                    try { window.dispatchEvent(new Event('pagehide')); } finally { clock.mockRestore(); }
+                }
+                if (input.archiveOnly && mode === 'edit') vm.setText('new edit');
+                return receipt;
+            });
+            try {
+                if (mode === 'edit') {
+                    await expect(restore()).rejects.toThrow('Your current draft changed');
+                    spy.mockImplementation(async (database, input) => {
+                        if (input.archiveOnly) throw new Error('archive unavailable');
+                        return commit(database, input);
+                    });
+                    await expect(restore()).rejects.toThrow('archive unavailable');
+                    expect(drafts.read('here')?.text).toBe('new edit');
+                    spy.mockImplementation(commit);
+                }
+                await restore();
+            } finally { spy.mockRestore(); }
+            expect(drafts.hasSaveFailure('here')).toBe(false);
+            const versions = await drafts.listVersions();
+            expect(versions).toContainEqual(selected);
+            if (mode === 'edit') expect(versions.map(version => version.draft?.text)).toContain('new edit');
             expect(drafts.read('here')?.text).toBe('previous version');
-            expect((await drafts.listVersions()).map(version => version.draft?.text)).toContain('live draft');
+            expect(versions.map(version => version.draft?.text)).toContain('live draft');
             expect(wrapper.emitted('send')).toBeUndefined();
         } finally {
             wrapper.unmount(); await clearDraftFixtures();
+            await drafts.listVersions(); // Drain queued discards before switching workspaces.
             setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(db.name);
             process.client = previous;
         }

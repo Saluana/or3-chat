@@ -108,7 +108,6 @@ vi.mock('~/utils/workspace-backup-stream', async () => {
     return {
         ...actual,
         streamWorkspaceExportToWritable,
-        streamWorkspaceExport: vi.fn(),
     };
 });
 
@@ -306,6 +305,62 @@ describe('useWorkspaceBackup stream export', () => {
         ]);
     });
 
+    it('releases the export after repeated native aborts during verification', async () => {
+        const { db } = await importFixture('stream');
+        const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+        const backup = useWorkspaceBackup();
+        const lines: string[] = [];
+        const sink = {
+            write: async (bytes: Uint8Array) => {
+                lines.push(JSON.parse(new TextDecoder().decode(bytes)).type);
+            },
+            close: vi.fn(),
+            abort: vi.fn().mockRejectedValue(new Error('Cleanup failed')),
+        };
+        Object.defineProperty(window, 'showSaveFilePicker', {
+            configurable: true,
+            value: async () => ({ createWritable: async () => sink }),
+        });
+        const waitFor = Dexie.waitFor.bind(Dexie);
+        let armed = false;
+        const wait = vi.spyOn(Dexie, 'waitFor').mockImplementation((input, timeout) => {
+            const pending = waitFor(input, timeout);
+            const tx = Dexie.currentTransaction;
+            if (armed && tx?.db === db) {
+                armed = false;
+                // Abort after Dexie starts keeping the verification read alive.
+                queueMicrotask(() => tx.idbtrans.abort());
+            }
+            return pending;
+        });
+        try {
+            for (const interrupt of [true, true, false]) {
+                armed = interrupt;
+                lines.length = 0;
+                vi.clearAllMocks();
+                await backup.exportWorkspace();
+                expect(backup.state.isExporting.value).toBe(false);
+                expect(lines).toEqual(['meta', 'table-start', 'rows', 'table-end', ...(interrupt ? [] : ['end'])]);
+                if (interrupt) {
+                    expect(backup.state.currentStep.value).toBe('error');
+                    expect(backup.state.error.value?.message).toMatch(/verification/i);
+                    expect(sink.abort).toHaveBeenCalledExactlyOnceWith(backup.state.error.value);
+                    expect(sink.close).not.toHaveBeenCalled();
+                    expect(backupContext.doAction).toHaveBeenCalledWith(
+                        'workspace.backup.export:action:error', expect.anything()
+                    );
+                } else {
+                    expect(backup.state.currentStep.value).toBe('done');
+                    expect(sink.close).toHaveBeenCalledOnce();
+                    expect(sink.abort).not.toHaveBeenCalled();
+                }
+            }
+            expect(await db.table('messages').get('existing')).toMatchObject({ text: 'Keep this message' });
+        } finally {
+            wait.mockRestore();
+        }
+    });
+
     it('exports the local database on request while Cloud access is active', async () => {
         backupContext.cloud = true;
         const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
@@ -319,6 +374,56 @@ describe('useWorkspaceBackup stream export', () => {
         expect(streamWorkspaceExportToWritable).toHaveBeenCalledOnce();
     });
 
+    it.each(['picker', 'createWritable', 'write', 'close'] as const)(
+        'classifies AbortError during %s and allows a fresh export',
+        async phase => {
+            const { db } = await importFixture('stream');
+            const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+            const { reportError } = await import('~/utils/errors');
+            const backup = useWorkspaceBackup();
+            const failure = new DOMException('Operation aborted', 'AbortError');
+            const sink = {
+                write: vi.fn(async () => {}),
+                close: vi.fn(async () => {}),
+                abort: vi.fn(async () => { throw new Error('Cleanup failed'); }),
+            };
+            const createWritable = vi.fn(async () => sink);
+            const picker = vi.fn(async () => ({ createWritable }));
+            Object.defineProperty(window, 'showSaveFilePicker', {
+                configurable: true, value: picker,
+            });
+            const stages = { picker, createWritable, write: sink.write, close: sink.close };
+            stages[phase].mockRejectedValueOnce(failure);
+
+            await within(backup.exportWorkspace({ localOnly: true }));
+            expect(backup.state.isExporting.value).toBe(false);
+            const cancelled = phase === 'picker';
+            expect(backup.state.currentStep.value).toBe(cancelled ? 'idle' : 'error');
+            expect(backupContext.doAction.mock.calls.map(([name]) => name)).toEqual([
+                'workspace.backup.export:action:before',
+                cancelled ? 'workspace.backup.export:action:cancelled' : 'workspace.backup.export:action:error',
+            ]);
+            if (cancelled) {
+                expect(createWritable).not.toHaveBeenCalled();
+                expect(backup.state.progress.value).toBe(0);
+                expect(backup.state.error.value).toBeNull();
+                expect(reportError).not.toHaveBeenCalled();
+            } else {
+                expect(backup.state.error.value).toBe(failure);
+                expect(reportError).toHaveBeenCalledWith(failure, expect.objectContaining({ toast: false }));
+            }
+            if (phase === 'write' || phase === 'close') {
+                expect(sink.abort).toHaveBeenCalledWith(failure);
+            }
+
+            await within(backup.exportWorkspace({ localOnly: true }));
+            expect(backup.state.currentStep.value).toBe('done');
+            expect(backup.state.error.value).toBeNull();
+            expect(sink.close).toHaveBeenCalledTimes(phase === 'close' ? 2 : 1);
+            expect(await db.table('messages').count()).toBe(1);
+        }
+    );
+
     it('leaves the selected file untouched when Cloud local recovery returns to an obsolete workspace selection', async () => {
         backupContext.cloud = true;
         const entered = deferred();
@@ -330,7 +435,6 @@ describe('useWorkspaceBackup stream export', () => {
             return { createWritable };
         } });
         const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
-        const { streamWorkspaceExport } = await import('~/utils/workspace-backup-stream');
         const backup = useWorkspaceBackup();
 
         const exporting = backup.exportWorkspace({ localOnly: true });
@@ -342,7 +446,7 @@ describe('useWorkspaceBackup stream export', () => {
 
         expect(backup.state.currentStep.value).toBe('error');
         expect(backup.state.error.value?.message).toMatch(/account or workspace changed/i);
-        expect(streamWorkspaceExport).not.toHaveBeenCalled();
+        expect(createWritable).not.toHaveBeenCalled();
     });
 
     it('rolls back a streamed import if the account changes before the final read finishes', async () => {

@@ -25,6 +25,89 @@ describe('background job transport', () => {
     const delta = { ...status, tools_unchanged: token };
     const validator = (url: string) => new URL(url, 'http://test').searchParams.get('tv');
 
+    it('waits through a brief reconnect and resumes the tracked poll at its original offsets', async () => {
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        const request = vi.fn().mockResolvedValue(Response.json(status));
+        vi.stubGlobal('fetch', request);
+        const controller = new AbortController();
+        try {
+            const pending = pollJobStatus('job', 5, controller.signal, 1, 2);
+            online.mockReturnValue(true);
+            window.dispatchEvent(new Event('online'));
+            online.mockReturnValue(false);
+            window.dispatchEvent(new Event('offline'));
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(request).not.toHaveBeenCalled();
+            online.mockReturnValue(true);
+            window.dispatchEvent(new Event('online'));
+            await expect(pending).resolves.toEqual(status);
+            expect(request).toHaveBeenCalledTimes(1);
+            expect(request.mock.calls[0]![0]).toBe('/api/jobs/job/status?offset=5&reasoning_offset=2&attempt=1');
+        } finally {
+            controller.abort();
+            online.mockRestore();
+        }
+    });
+
+    it('removes offline poll listeners on cancellation and never fetches on later reconnect', async () => {
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        const controller = new AbortController();
+        const listen = vi.spyOn(window, 'addEventListener');
+        const remove = vi.spyOn(window, 'removeEventListener');
+        const removeAbort = vi.spyOn(controller.signal, 'removeEventListener');
+        const request = vi.fn().mockResolvedValue(Response.json(status));
+        vi.stubGlobal('fetch', request);
+        try {
+            const pending = pollJobStatus('job', 0, controller.signal);
+            controller.abort();
+            await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+            const listener = listen.mock.calls.find(([name]) => name === 'online')?.[1];
+            expect(listener).toBeTypeOf('function');
+            expect(remove).toHaveBeenCalledWith('online', listener);
+            expect(removeAbort).toHaveBeenCalledWith('abort', expect.any(Function));
+            online.mockReturnValue(true);
+            window.dispatchEvent(new Event('online'));
+            await Promise.resolve();
+            expect(request).not.toHaveBeenCalled();
+        } finally {
+            listen.mockRestore();
+            remove.mockRestore();
+            removeAbort.mockRestore();
+            online.mockRestore();
+        }
+    });
+
+    it('reports transport and server failures after reconnect before a normal poll succeeds', async () => {
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        const request = vi.fn()
+            .mockRejectedValueOnce(new TypeError('connection dropped'))
+            .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+            .mockResolvedValueOnce(Response.json(status));
+        vi.stubGlobal('fetch', request);
+        const controller = new AbortController();
+        const poll = () => pollJobStatus('job', 0, controller.signal);
+        try {
+            const first = poll();
+            const offlineCalls = request.mock.calls.length;
+            online.mockReturnValue(true);
+            window.dispatchEvent(new Event('online'));
+            await expect(first).rejects.toMatchObject({ kind: 'transport', retryable: true });
+            await expect(poll()).rejects.toMatchObject({ kind: 'server', statusCode: 503, retryable: true });
+            await expect(poll()).resolves.toEqual(status);
+            expect(offlineCalls).toBe(0);
+            expect(request).toHaveBeenCalledTimes(3);
+        } finally {
+            controller.abort();
+            online.mockRestore();
+        }
+    });
+
+    it('keeps one-off status checks independent of the tracker connectivity wait', async () => {
+        vi.stubGlobal('navigator', { onLine: false });
+        vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('disconnected')));
+        await expect(pollJobStatus('job')).rejects.toMatchObject({ kind: 'transport', retryable: true });
+    });
+
     it('isolates retained fields and arrays across transport errors, edits and legacy resets', async () => {
         const changed = [{ ...calls[0], result: 'updated'.repeat(1024) }];
         const request = vi.fn()

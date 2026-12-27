@@ -590,8 +590,18 @@ async function streamWorkspaceExportCore({
         // Prove the streamed records equal one consistent database snapshot.
         // The validation sink performs no I/O: a stalled destination never
         // holds a database read lock or blocks chat persistence in other tabs.
-        await db.transaction('r', db.tables, async () => {
-            const verified = await snapshot();
+        await db.transaction('r', db.tables, async tx => {
+            // An abort stops the keepalive reads Dexie.waitFor uses to deliver
+            // digest and Blob results. Reject inside the scope Dexie awaits.
+            const native = tx.idbtrans;
+            const aborted = new Promise<never>((_, reject) => {
+                native.addEventListener('abort', () => {
+                    reject(new Error('Backup verification was interrupted.', {
+                        cause: native.error,
+                    }));
+                }, { once: true });
+            });
+            const verified = await Promise.race([snapshot(), aborted]);
             if (!exported.every((byte, index) => byte === verified[index])) {
                 throw new Error(
                     'Workspace changed during export. Wait for current chat or sync activity to finish, then export again.'
