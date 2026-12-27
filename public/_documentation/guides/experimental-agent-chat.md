@@ -64,7 +64,7 @@ To try a different direction after a reply, use the fork button under the latest
 
 When the agent reports context usage, select the ring beside **Send** to see the percentage and token count from its last report. This measures the space used in the conversation’s context window. It does not measure account credits.
 
-When the agent shares a task plan, the checklist opens as it works. Expand the step count to review the plan later. OR3 enables the native checklist tool for Codex without changing your global settings or read-only permissions. Both Codex and Hermes decide when to send a plan. For longer tasks, ask them to track progress with their planning tool. Checkboxes in ordinary replies stay in the message.
+When the agent shares a task plan, expand the step count to see the checklist and tool activity together. OR3 enables the native checklist tool for Codex without changing your global settings or read-only permissions. Both Codex and Hermes decide when to send a plan. For longer tasks, ask them to track progress with their planning tool. Checkboxes in ordinary replies stay in the message.
 
 If the agent offers no choices, the composer shows its current model or **Agent default**. Availability and cost depend on your agent’s provider and account.
 

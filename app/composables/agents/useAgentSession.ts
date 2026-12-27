@@ -383,7 +383,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (!requestId) return;
         const calls = state.activityByRequest[requestId] ??= [];
         const index = calls.findIndex(call => call.toolCallId === toolCallId);
-        const call: AgentActivity = { toolCallId, toolName, status, summary, seq, subagent, parentToolCallId };
+        const call: AgentActivity = { timestamp: event.timestamp, toolCallId, toolName, status, summary, seq, subagent, parentToolCallId };
         // A snapshot can arrive after a newer live update.
         if (index < 0) calls.push(call);
         else if (calls[index]!.seq < seq) calls[index] = call;

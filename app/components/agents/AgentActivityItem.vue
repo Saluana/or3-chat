@@ -30,8 +30,7 @@ const issue = computed(() => status.value === 'denied' || status.value === 'fail
 </script>
 
 <template>
-    <component :is="children?.length ? 'details' : 'div'" class="min-w-0 text-sm leading-5"
-        :open="children?.length && active || undefined">
+    <component :is="children?.length ? 'details' : 'div'" class="min-w-0 text-sm leading-5">
         <component :is="children?.length ? 'summary' : 'div'" class="flex min-w-0 items-start gap-2"
             :class="{ 'cursor-pointer list-none hover:text-(--md-on-surface)': children?.length }">
             <UIcon :name="running ? loader : status === 'completed' ? 'i-lucide-check' : status === 'waiting' ? 'i-lucide-clock' : 'i-lucide-circle-alert'"
@@ -39,7 +38,7 @@ const issue = computed(() => status.value === 'denied' || status.value === 'fail
             <span class="min-w-0 flex-1 wrap-anywhere">
                 <span v-if="agent" class="flex flex-wrap items-center gap-x-2">
                     <span class="font-medium text-(--md-on-surface)">{{ delegated ? summary : agent.name }}</span>
-                    <span class="text-xs" :class="{ 'text-error': issue }">{{ delegated && status === 'completed' ? 'Delegated' : labels[status] }}</span>
+                    <span class="text-xs" :class="{ 'text-error': issue, 'sr-only': status === 'completed' && !delegated }">{{ delegated && status === 'completed' ? 'Delegated' : labels[status] }}</span>
                     <UIcon v-if="children?.length" name="i-lucide-chevron-right" class="toggle size-3.5 transition-transform motion-reduce:transition-none" />
                 </span>
                 <span v-if="!agent || (!delegated && call.summary && summary !== agent.name)" :class="{ 'text-xs': agent }">{{ summary }}</span>

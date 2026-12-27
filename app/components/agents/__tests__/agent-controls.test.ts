@@ -106,14 +106,19 @@ describe('Native agent controls', () => {
         const child = { seq: 1, toolName: 'read', summary: 'Read notes', status: 'completed' as const,
             toolCallId: 'a:read', parentToolCallId: 'subagent:a', subagent };
         const wrapper = mount(AgentToolActivity, {
-            props: { calls: [child], active: true, awaitingDecision: false },
-            global: { stubs: { UIcon: true, ToolCallIndicator: { template: '<div><slot/></div>' } } },
+            props: { calls: [child], active: true, awaitingDecision: false, steps: [{ content: 'Verify files', status: 'in_progress' }] },
+            global: { stubs: { UIcon: true, ToolCallIndicator: {
+                props: ['activity'], template: '<details :open="activity.expanded"><summary>{{ activity.label }}</summary><slot/></details>',
+            } } },
         });
         expect(wrapper.text()).toContain('Read notes');
         await wrapper.setProps({ calls: [child, {
             seq: 2, toolName: 'subagent', summary: 'Check count', status: 'running', toolCallId: 'subagent:a', subagent,
         }] });
-        expect(wrapper.get('details summary').text()).toContain('Verifier');
+        expect(wrapper.get('details summary').text()).toContain('0 of 1 steps · Subagents');
+        expect(wrapper.get('details details summary').text()).toContain('Verifier');
+        expect(wrapper.findAll('details[open]')).toHaveLength(0);
+        expect(wrapper.get('ol').text()).toContain('Verify files');
         expect(wrapper.get('details').text()).toContain('Read notes');
     });
 });
