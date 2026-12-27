@@ -9,6 +9,12 @@ to install that dependency.
 See [Hosted billing setup](../../public/_documentation/cloud/hosted-billing.md)
 for activation, Stripe configuration, storage accounting and operational limits.
 
+The billing client sends the displayed account's internal ID in `x-or3-account-id`
+on status, refresh, Checkout and portal requests. A mismatch with the authenticated
+session returns HTTP 401 before trial or Stripe work. Checkout and portal also
+return 401 (`Workspace session changed`) when the header is missing. Status and
+refresh still accept requests without it. Reload older tabs before opening Stripe.
+
 A declared server action from an installed Shop plugin uses the user's Shop
 entitlement and the dispatcher's workspace authorization. Free and kept access
 therefore covers these actions after Cloud plan expiry. Cloud storage, sync
