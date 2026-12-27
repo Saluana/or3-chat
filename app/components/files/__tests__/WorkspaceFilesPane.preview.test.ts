@@ -9,6 +9,7 @@ const explorer = ref(false);
 const writable = ref(false);
 const backfill = vi.fn();
 const upload = vi.fn();
+const move = vi.fn();
 const lookup = vi.fn();
 const onWorkspaceChange = vi.fn();
 const read = vi.fn();
@@ -41,7 +42,10 @@ vi.mock('~/db/client', () => ({
     getActiveWorkspaceId: () => 'workspace',
     subscribeActiveWorkspaceDb: (callback: () => void) => { onWorkspaceChange.mockImplementation(callback); return vi.fn(); },
 }));
-vi.mock('~/db/explorer', () => ({ importPreviewExplorerRecords: () => backfill() }));
+vi.mock('~/db/explorer', () => ({
+    importPreviewExplorerRecords: () => backfill(),
+    moveExplorerRows: (...args: unknown[]) => move(...args),
+}));
 vi.mock('~/db/explorer-items', () => ({}));
 vi.mock('~/db/explorer-admission', () => ({}));
 vi.mock('~/utils/errors', () => ({ reportError: (_: unknown, options: { message: string }) => options }));
@@ -352,4 +356,43 @@ it('starts catalog backfill once after the current workspace has rendered its fi
     observers[1]!.next(snapshot);
     await nextTick();
     expect(backfill).toHaveBeenCalledOnce();
+});
+
+it('retries a failed drop into its original subfolder while browsing Files root', async () => {
+    explorer.value = true;
+    writable.value = true;
+    move.mockReset();
+    upload.mockReset().mockRejectedValueOnce(new Error('offline'));
+    await mountPane(null);
+    const folder = { id: 'child', payload: { name: 'Notes' }, deleted: false, updatedAt: 1 };
+    const state = { tree: {
+        folders: new Map([[folder.id, folder]]), children: new Map([[null, [folder]]]),
+        placements: new Map(), folderLocations: new Map(), path: () => [], label: () => 'Notes',
+    } };
+    observers[0]!.next({ rows: [], projects: [], metadata: {}, more: false, foldersResult: { state, message: '' } });
+    await nextTick();
+    const file = new File(['hello'], 'note.txt', { type: 'text/plain' });
+    await pane.get('[data-list-index="0"]').trigger('drop', {
+        dataTransfer: { types: ['Files'], items: [], files: [file] },
+    });
+    await vi.waitFor(() => expect(pane.text()).toContain('Retry upload'));
+    // The same File object can also have a failed drop in a different folder.
+    upload.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ post: { id: 'saved' } });
+    await flushPromises();
+    await pane.get('.files-list').trigger('drop', {
+        dataTransfer: { types: ['Files'], items: [], files: [file] },
+    });
+    await flushPromises();
+    expect(pane.findAll('[aria-label="Failed uploads"] button')).toHaveLength(2);
+    await pane.get('[aria-label="Failed uploads"] button').trigger('click');
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    await flushPromises();
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(move.mock.calls[0]![3]).toBe('child');
+    expect(pane.findAll('[aria-label="Failed uploads"] button')).toHaveLength(1);
+    await pane.get('[aria-label="Failed uploads"] button').trigger('click');
+    await flushPromises();
+    expect(upload).toHaveBeenCalledTimes(3);
+    expect(move).toHaveBeenCalledOnce();
+    expect(pane.text()).not.toContain('Retry upload');
 });

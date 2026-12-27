@@ -178,7 +178,7 @@ const rename = ref(false);
 const newTitle = ref('');
 const uploadInput = ref<HTMLInputElement | null>(null);
 let nextFailureId = 0;
-const failures = ref<Array<{ id: number; file: File; error: string }>>([]);
+const failures = ref<Array<{ id: number; file: File; error: string; destination: string | null }>>([]);
 const uploadStatus = ref<{ name: string; index: number; total: number; uploading: boolean } | null>(null);
 const uploadResult = ref('');
 const uploadReveal = shallowRef<Post>();
@@ -582,7 +582,7 @@ function dropFiles(event: DragEvent, destination: string | null) {
         organizationError.value = 'Choose individual files to upload. Folder upload is unavailable.';
         return;
     }
-    void intake([...transfer.files], false, destination);
+    void intake([...transfer.files], null, destination);
 }
 function createMoveDestination(name: string, parent: string | null) {
     return createExplorerFolder(scope ?? capture(), filesScope, parent, name);
@@ -1114,7 +1114,7 @@ async function run(action: (origin: WorkspaceOperationScope) => Promise<void>, f
     finally { busy.value = false; }
 }
 
-async function intake(files: File[], retry = false, destination = activeExplorer.value ? folderId.value : null) {
+async function intake(files: File[], retryId: number | null, destination: string | null) {
     if (!files.length) return;
     clearTimeout(uploadResultTimer); uploadResult.value = ''; uploadReveal.value = undefined;
     await run(async origin => {
@@ -1123,7 +1123,8 @@ async function intake(files: File[], retry = false, destination = activeExplorer
         uploadStatus.value = { name: files[0]!.name, index: 1, total: files.length, uploading: false };
         try {
             const { importWorkspaceFile } = await import('~/db/workspace-files');
-            if (retry) failures.value = failures.value.filter(failure => !files.includes(failure.file));
+            origin.assertCurrent('write');
+            if (retryId !== null) failures.value = failures.value.filter(failure => failure.id !== retryId);
             let saved = 0; let background = 0; let note = '';
             for (const [index, file] of files.entries()) {
                 origin.assertCurrent('write');
@@ -1147,7 +1148,7 @@ async function intake(files: File[], retry = false, destination = activeExplorer
                     }
                 } catch (caught) {
                     origin.assertCurrent('write');
-                    failures.value.push({ id: ++nextFailureId, file, error: fileErrorMessage(caught, 'The file could not be uploaded. Try again.') });
+                    failures.value.push({ id: ++nextFailureId, file, destination, error: fileErrorMessage(caught, 'The file could not be uploaded. Try again.') });
                 }
             }
             origin.assertCurrent();
@@ -1172,7 +1173,7 @@ async function upload(event: Event) {
     input.value = '';
     // A native picker can outlive the workspace that opened it.
     if (!selection || selection.origin !== scope) return;
-    await intake(files, false, selection.destination);
+    await intake(files, null, selection.destination);
 }
 async function change(row: Post, changes: { title?: string; trashed?: boolean }) {
     await run(async origin => {
@@ -1799,7 +1800,7 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                 <li v-for="failure in failures" :key="failure.id" class="files-upload files-upload-line" data-state="failed">
                     <UIcon :name="icons.warning.value" class="files-upload-icon size-4" />
                     <span class="files-upload-text"><strong>Couldn’t upload {{ failure.file.name }}</strong> <span class="files-upload-reason">{{ failure.error }}</span></span>
-                    <UButton size="workspace" label="Retry upload" color="neutral" variant="outline" :disabled="busy || readOnly" @click="intake([failure.file], true)" />
+                    <UButton size="workspace" label="Retry upload" color="neutral" variant="outline" :disabled="busy || readOnly" @click="intake([failure.file], failure.id, failure.destination)" />
                 </li>
             </ul>
             <template v-if="activeExplorer">
