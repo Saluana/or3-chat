@@ -73,6 +73,10 @@ export interface EditableMessage {
     updated_at?: number;
 }
 
+// Panes in this page must not adopt a live writer's recovery entry. Once its
+// scope closes, an unfinished edit is available for recovery as usual.
+const activeDraftWriters = new Set<string>();
+
 type EditableMessageSource =
     | EditableMessage
     | Ref<EditableMessage | undefined>
@@ -93,9 +97,12 @@ type EditableMessageSource =
  * ```
  *
  * @param message - Message to edit (EditableMessage, Ref<EditableMessage>, or undefined)
+ * @param threadId - Conversation fallback for projected messages
+ * @param onStorageError - Report unavailable local recovery once per edit
  * @returns Object with reactive state and control functions
  */
-export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined) {
+export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined,
+    onStorageError?: (error: unknown) => void) {
     // Support passing a Ref so caller can swap underlying message object (e.g., streaming tail -> finalized)
     const getMessage = (): EditableMessage | undefined =>
         isRef(message) ? message.value : message;
@@ -111,8 +118,11 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
     function removeUnloadGuard() {
         if (typeof window !== 'undefined') window.removeEventListener('beforeunload', guardPendingSave);
     }
-    if (getCurrentScope()) onScopeDispose(() => {
+    const scoped = !!getCurrentScope();
+    let writeKey = '';
+    if (scoped) onScopeDispose(() => {
         disposed = true;
+        activeDraftWriters.delete(writeKey);
         removeUnloadGuard();
     });
     // Capture scalar authorization fields: session objects may update in place.
@@ -139,16 +149,23 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
     let reading: Promise<void> | undefined;
     let key = '';
     let journal: string | null = null;
+    let storageFailed = false;
+    function reportStorageError(error: unknown) {
+        if (!storageFailed) onStorageError?.(error);
+        storageFailed = true;
+    }
 
     function clearDraft() {
+        activeDraftWriters.delete(writeKey);
         try {
             if (key && journal && localStorage.getItem(key) === journal) localStorage.removeItem(key);
-        } catch { /* Storage may be blocked. */ }
+        } catch (error) { reportStorageError(error); }
         journal = null;
     }
 
     function persistDraft(refreshBaseline = false) {
         if (!editing.value || disposed || !origin || origin.identity !== identity()
+            || origin.db !== getDb() || origin.generation !== getWorkspaceGeneration()
             || origin.id !== getMessage()?.id) return;
         if (draft.value === original.value) {
             clearDraft();
@@ -156,18 +173,36 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
             return;
         }
         if (typeof window !== 'undefined') window.addEventListener('beforeunload', guardPendingSave);
-        if (!key) return;
+        if (!writeKey) return;
         try {
             // A delayed baseline read must not replace another tab's newer draft
             // or recreate one that was explicitly cleared while the read waited.
-            if (refreshBaseline && localStorage.getItem(key) !== journal) return;
             const next = JSON.stringify({ text: draft.value, original: original.value, baseline });
-            localStorage.setItem(key, next);
+            if (refreshBaseline) {
+                if (storageFailed) return;
+                const current = localStorage.getItem(key);
+                if (current !== journal) {
+                    // Another reader may have filled in exactly the same revision.
+                    // Only adopt that snapshot so Save or Cancel can retire it.
+                    if (journal && current === next) journal = current;
+                    return;
+                }
+            }
+            if (next === journal) return;
+            // Two editors can resume the same snapshot. Write privately before
+            // retiring the exact snapshot shown to this editor.
+            // A guarded baseline-only refresh keeps older keys in place.
+            const target = refreshBaseline ? key : writeKey;
+            localStorage.setItem(target, next);
+            if (key !== target) clearDraft();
+            if (scoped && target === writeKey) activeDraftWriters.add(target);
+            key = target;
             journal = next;
-        } catch {
-            // Never recover an older version as the latest after a quota error.
-            // Keep the unload guard for the current in-memory edit.
-            clearDraft();
+        } catch (error) {
+            reportStorageError(error);
+            // Never advertise outdated typing as current after a quota error.
+            // A recovered snapshot stays intact if its replacement failed.
+            if (key === writeKey && !refreshBaseline) clearDraft();
         }
     }
     watch(draft, () => persistDraft(), { flush: 'sync' });
@@ -182,34 +217,53 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
         original.value = draft.value = base;
         baseline = conflict.value = undefined;
         journal = null;
-        key = '';
+        key = writeKey = '';
+        storageFailed = false;
         const account = getLocalWorkspaceSession()?.user?.id ?? null;
         function restore(thread: string) {
-            key = 'or3:message-edit:v1:' + JSON.stringify([account, owner.db.name, thread, owner.id]);
+            const scope = [account, owner.db.name, thread, owner.id];
+            const prefix = 'or3:message-edit:v1:';
+            const legacy = prefix + JSON.stringify(scope);
+            const sessionPrefix = legacy.slice(0, -1) + ',';
+            key = writeKey = prefix + JSON.stringify([...scope, newId()]);
+            if (draft.value !== base) return;
             try {
-                journal = localStorage.getItem(key);
-                const parsed: unknown = journal ? JSON.parse(journal) : null;
-                const saved = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
-                if (typeof saved?.text === 'string' && typeof saved.original === 'string' && draft.value === base) {
-                    original.value = saved.original;
-                    baseline = (saved.baseline && typeof saved.baseline === 'object'
-                        ? saved.baseline as MessageEditBaseline
-                        : undefined);
-                    draft.value = saved.text;
+                // Offer one draft at a time in stable order, including old keys.
+                const candidates = [legacy];
+                for (let i = 0; i < localStorage.length; i++) {
+                    const candidate = localStorage.key(i);
+                    if (candidate?.startsWith(sessionPrefix) && !activeDraftWriters.has(candidate)) candidates.push(candidate);
                 }
-            } catch { /* Ignore unreadable local drafts. */ }
+                for (const candidate of candidates.sort()) {
+                    const raw = localStorage.getItem(candidate);
+                    if (!raw) continue;
+                    let saved: Record<string, unknown> | null;
+                    try {
+                        saved = JSON.parse(raw) as Record<string, unknown> | null;
+                    } catch { continue; } // A corrupt entry must not hide other drafts.
+                    if (typeof saved?.text !== 'string' || typeof saved.original !== 'string') continue;
+                    key = candidate;
+                    journal = raw;
+                    original.value = saved.original;
+                    baseline = saved.baseline && typeof saved.baseline === 'object'
+                        ? saved.baseline as MessageEditBaseline : undefined;
+                    draft.value = saved.text;
+                    return;
+                }
+            } catch (error) { reportStorageError(error); }
         }
         const thread = m.sourceThreadId ?? m.thread_id ?? threadId?.();
         if (thread && m.id) restore(thread);
         editing.value = true;
-        persistDraft();
+        if (draft.value !== original.value && typeof window !== 'undefined') window.addEventListener('beforeunload', guardPendingSave);
         // UI projections may omit clocks. Start the read at edit entry, never at submit.
         reading = m.id ? owner.db.messages.get(m.id).then(row => {
             if (!row || row.deleted || disposed || !editing.value || origin !== owner) return;
             assertCurrent();
             if (!key) restore(row.thread_id);
+            if (baseline) return;
             const revision = messageEditBaseline(row);
-            baseline ??= {
+            baseline = {
                 ...revision,
                 thread_id: thread ?? row.thread_id,
                 clock: clock ?? row.clock,

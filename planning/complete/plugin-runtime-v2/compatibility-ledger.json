@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "5bc2edf5e49f440e13e72625f2bb4910e598556011ef911ec537cdfa0ed11d62",
+      "apiSha256": "be59e5f59d0c9f5950ad004a2bf5d64c50c88931141eb05366af5d0ca07928b8",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -7446,23 +7446,23 @@
           "nuxtAutoImport": false,
           "signatures": [
             {
-              "signature": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined);",
+              "signature": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined,\n    onStorageError?: (error: unknown) => void);",
               "declaredReturnType": null,
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useMessageEditing.ts",
-                "line": 98,
+                "line": 104,
                 "syntaxKind": "FunctionDeclaration",
-                "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined);"
+                "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined,\n    onStorageError?: (error: unknown) => void);"
               }
             }
           ],
           "declarations": [
             {
               "source": "app/composables/chat/useMessageEditing.ts",
-              "line": 98,
+              "line": 104,
               "syntaxKind": "FunctionDeclaration",
-              "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined);"
+              "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined,\n    onStorageError?: (error: unknown) => void);"
             }
           ]
         },

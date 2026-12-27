@@ -1114,7 +1114,13 @@ function flushFocusedEdit() {
 }
 
 function createEditor() {
-    const instance = useMessageEditing(messageRef, () => props.threadId);
+    const instance = useMessageEditing(messageRef, () => props.threadId, error => {
+        toast.add({
+            title: 'Message draft recovery unavailable',
+            description: presentError(error, { code: 'ERR_DB_WRITE_FAILED' }).message,
+            color: 'error',
+        });
+    });
     watch(instance.editing, (active, _, cleanup) => {
         if (!active) return;
         window.addEventListener('beforeunload', flushFocusedEdit, true);
