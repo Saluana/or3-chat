@@ -210,6 +210,28 @@ describe('agent transcript', () => {
         expect(wrapper.get('[data-msg-id="u2"]').text()).toContain('Unfinished');
     });
 
+    it('retries unavailable history without suggesting a new conversation', async () => {
+        const connector = fakeConnector();
+        connector.snapshot.threads[0]!.updatedAt++;
+        const session = createAgentSession({ transport: connector.transport });
+        setAgentSession(session);
+        await session.connect();
+        const path = `GET /api/threads/${THREAD}/messages`;
+        connector.on(path, () => { throw new Error('timeout'); });
+        const wrapper = mount(AgentChatPane, {
+            props: { recordId: THREAD, paneId: 'pane' },
+            global: { stubs: { AgentAvatar: true, UButton: { template: '<button><slot /></button>' } } },
+        });
+        await flushPromises();
+        expect(wrapper.text()).not.toContain('Message Hermes');
+        expect(wrapper.text()).toContain('Couldn’t load this conversation.');
+        connector.on(path, () => ({ messages: [], turns: [], approvals: [], queue: [], partials: [] }));
+        await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
+        await flushPromises();
+        expect(wrapper.text()).toContain('Message Hermes');
+        expect(wrapper.text()).not.toContain('Couldn’t load');
+    });
+
     it('looks like a conversation, not a new chat, while one with a past is read', async () => {
         const connector = fakeConnector();
         connector.snapshot.threads[0]!.updatedAt = connector.snapshot.threads[0]!.createdAt + 1;

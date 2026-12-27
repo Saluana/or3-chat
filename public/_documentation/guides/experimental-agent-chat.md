@@ -149,6 +149,8 @@ Not every agent action asks first. Each agent decides what needs permission.
 
 ## When something goes wrong
 
+If the chat opens with **Couldn’t load this conversation**, choose **Try again** to reload its messages. This won’t resend anything.
+
 OR3 never sends a message again on its own.
 
 If the agent can’t resume a conversation, choose **Start a new chat**. The old chat stays in the sidebar. In the new one, the agent starts without earlier messages, and nothing is sent automatically.
