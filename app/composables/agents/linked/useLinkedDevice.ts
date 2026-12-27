@@ -3,7 +3,7 @@
  * connection, and linking. One per page. The computer decides everything; this only follows.
  */
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
-import { linkErrorText, type LinkAttempt, type LinkOffer, type LockState } from '../../../../packages/agent-link/src/contract';
+import { linkErrorText, type LinkAttempt, type LinkOffer, type LinkRefusal, type LockState } from '../../../../packages/agent-link/src/contract';
 import { nameThisDevice } from '../../../../packages/agent-link/src/secure/passkey';
 import { agentClientKind } from '../agentTransport';
 import { useLinkedConnection, type LinkedConnection, type UnlockResult } from '../linkedTransport';
@@ -14,7 +14,7 @@ export type Linking =
     | { step: 'ready' }
     | { step: 'connecting' }
     | { step: 'code'; code: string }
-    | { step: 'failed'; message: string };
+    | { step: 'failed'; reason: LinkRefusal | 'code_mismatch'; message: string };
 
 /** When this tab last heard from the computer. A time, and nothing about it. */
 const CONTACT_KEY = 'or3:agents:linked-contact';
@@ -118,6 +118,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
                 await session.connect();
             } else linking.value = outcome.reason === 'cancelled' ? { step: 'ready' } : {
                 step: 'failed',
+                reason: outcome.reason,
                 message: !thisMac || outcome.reason === 'remote_off' ? linkErrorText(outcome.reason, hostName.value)
                     : outcome.reason === 'link_refused' ? 'Not allowed. Your agents stay in the OR3 app.' : 'That didn’t work. Try again.',
             };
