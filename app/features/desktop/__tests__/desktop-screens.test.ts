@@ -266,6 +266,20 @@ describe('linking and devices', () => {
         return JSON.parse(atob(text)) as LinkOffer;
     };
 
+    it('recovers the link button after an initial device list failure', async () => {
+        let reads = 0;
+        await mac({}, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/devices' && ++reads === 1) return { status: 503, body: {} };
+                return request(message, signal);
+            };
+        });
+        const wrapper = open();
+        await see(() => expect(wrapper.find('[data-link-device]').exists()).toBe(true));
+        expect(reads).toBe(2);
+    });
+
     it('opens the site with the offer, shows the code, and lists the device', async () => {
         let allow!: (value: boolean) => void;
         const { host, bridge } = await mac({ dialog: () => new Promise<boolean>(resolve => { allow = resolve; }) });
@@ -532,6 +546,57 @@ describe('the first screen and the server', () => {
         await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
         expect(bridge.asked.at(-1)).toEqual({ action: 'cancel' });
         finish();
+    });
+
+    it('ignores a late server check after choosing local agents', async () => {
+        let finish!: () => void;
+        const { bridge, wrapper } = await open('#or3-mac=offline', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.setProblem('unreachable');
+            const real = bridge.server.bind(bridge);
+            bridge.server = async request => {
+                if (request?.action !== 'check') return real(request);
+                await new Promise<void>(resolve => { finish = resolve; });
+                return { origin: 'https://or3.example', inUse: true, old: false };
+            };
+        });
+        await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
+        await wrapper.get('[data-try-server]').trigger('click');
+        await wrapper.get('[data-open-agents]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Agents on this Mac'));
+        finish();
+        await flushPromises();
+        expect(bridge.asked.some(item => item.action === 'open')).toBe(false);
+    });
+
+    it('keeps retry disabled while the native open is pending and reports a failed check', async () => {
+        let finish!: () => void;
+        const { wrapper } = await open('#or3-mac=offline', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.setProblem('unreachable');
+            const real = bridge.server.bind(bridge);
+            let first = true;
+            bridge.server = async request => {
+                if (request?.action === 'check' && first) {
+                    first = false;
+                    throw new Error('offline');
+                }
+                if (request?.action === 'open') {
+                    await new Promise<void>(resolve => { finish = resolve; });
+                    throw new Error('offline');
+                }
+                return real(request);
+            };
+        });
+        await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
+        await wrapper.get('[data-try-server]').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role=alert]').text()).toBe('It still doesn’t answer.');
+        await wrapper.get('[data-try-server]').trigger('click');
+        await see(() => expect(finish).toBeDefined());
+        expect(wrapper.get('[data-try-server]').attributes('disabled')).toBeDefined();
+        finish();
+        await see(() => expect(wrapper.get('[data-try-server]').attributes('disabled')).toBeUndefined());
     });
 
     it('keeps retry available if opening the server fails after a successful check', async () => {

@@ -46,6 +46,10 @@ const title = computed(() => {
     }
 });
 const show = (next: Screen) => router.replace(screenRoute(next));
+function openOfflineAgents() {
+    server.abandonCheck();
+    void show('agents');
+}
 async function ownServer() {
     server.failed.value = undefined;
     await show('server');
@@ -117,7 +121,7 @@ async function forgotten() {
             <h1 v-if="!panel" ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
 
             <DesktopServer v-if="screen === 'server' || screen === 'offline'" :key="screen" class="desktop-screen__server" :server="server" :mode="screen"
-                @agents="show('agents')" @done="show('agents')" />
+                @agents="openOfflineAgents" @done="show('agents')" />
             <template v-else-if="screen === 'agents'">
                 <p v-if="status?.old" class="desktop-screen__note">Update your OR3 server to use agents at {{ host }}.</p>
                 <DesktopAgentsPage />
