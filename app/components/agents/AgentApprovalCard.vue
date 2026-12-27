@@ -175,7 +175,7 @@ function choose(optionId: string, values?: AgentAnswers) {
                             class="approval__button" :disabled="locked" :loading="chosen === choice.option.id"
                             :aria-describedby="choice.description ? `${ids}-${index}` : undefined"
                             @click="choose(choice.option.id)">{{ choice.verb }}</UButton>
-                        <span v-if="choice.description" :id="`${ids}-${index}`" class="approval__hint">{{ choice.description }}</span>
+                        <span v-if="choice.description" :id="`${ids}-${index}`" class="approval__scope">{{ choice.description }}</span>
                     </div>
                 </template>
             </div>
@@ -202,7 +202,7 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval__title { margin: 0; font-size: 0.9375rem; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approval__facts { display: grid; gap: 0.5rem; margin: 0; }
 .approval__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.approval__host, .approval__meta, .approval__hint { color: var(--md-on-surface-variant); }
+.approval__host, .approval__meta, .approval__scope { color: var(--md-on-surface-variant); }
 .approval__target + .approval__target { margin-top: 0.5rem; }
 .approval__target {
     max-height: 10rem;
@@ -218,19 +218,19 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval__footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .approval__meta { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .approval__about { margin-inline-start: -0.25rem; color: var(--md-on-surface-variant); }
-.approval__buttons { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem; margin-inline-start: auto; }
+.approval__buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-inline-start: auto; }
 .approval--question .approval__buttons { margin-inline-start: 0; }
-.approval__choice { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 0.25rem; }
+.approval__choice { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
 /* Allow stays first for a screen reader and ends up on the outside edge. */
 .approval__choice:has([data-decision='deny']) { order: -1; }
 .approval__button { min-width: 5rem; justify-content: center; }
-.approval__hint { font-size: 0.75rem; overflow-wrap: anywhere; }
+.approval__scope { font-size: 0.75rem; overflow-wrap: anywhere; }
 .approval__outcome { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .approval__error { margin: 0; font-size: 0.8125rem; color: var(--md-error); }
 .approval__elsewhere { margin: 0; font-size: 0.8125rem; font-weight: 500; }
 @media (width < 640px), (pointer: coarse) {
     .approval--permission .approval__buttons { width: 100%; }
-    .approval__choice { flex: 1 1 8rem; }
+    .approval__choice { flex: 1 1 6rem; }
     .approval__button { width: 100%; min-height: 2.75rem; }
 }
 /* In the base layer so it beats the app's smaller height for every button on a phone. */

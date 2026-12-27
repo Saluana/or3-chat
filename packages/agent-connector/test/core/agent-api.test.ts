@@ -403,3 +403,100 @@ test('a completed hatch saved before restart renders locally and on a linked dev
     assert.equal(store.readBird(owner, 'binding', id, 'recipe'), recipe);
     assert.equal(store.readBird(owner, 'binding', id, 'poses'), 'saved strip');
 });
+
+test('sends, queue mutations and detached answers are rejected while a chat is being deleted', async t => {
+    const f = fixture(t);
+    let releaseDelete!: () => void;
+    let enteredDelete!: () => void;
+    const deleteStarted = new Promise<void>(resolve => { enteredDelete = resolve; });
+    const waitDelete = new Promise<void>(resolve => { releaseDelete = resolve; });
+    const slowRuntime = {
+        ...runtime,
+        removeThread: async () => { enteredDelete(); await waitDelete; },
+    } as unknown as AdapterRuntime;
+    const api = new AgentApi({ store: f.store, runtime: slowRuntime });
+    await api.start();
+    t.after(() => api.close());
+    const host = api.connect({ kind: 'local' });
+    const device = api.connect({ kind: 'device', deviceId: 'tablet',
+        access: () => ({ agentIds: ['binding'], unlocked: true, approvals: false, lockReading: false }) });
+    const generations = { hostGeneration: 1, bindingGeneration: 1 };
+    const thread = f.thread;
+    const prev = f.queue();
+    f.store.markDispatched(owner, prev.requestId);
+    const question = {
+        kind: 'question' as const,
+        approvalId: 'detached-q',
+        requestId: prev.requestId,
+        bindingId: 'binding',
+        threadId: thread.id,
+        hostName: 'Test Computer',
+        hostGeneration: 1,
+        bindingGeneration: 1,
+        status: 'pending' as const,
+        detached: true as const,
+        createdAt: 1000,
+        expiresAt: 10_000,
+        action: 'Ask',
+        target: 'Pick one',
+        summary: 'Pick one',
+        options: [{ id: 'answer', label: 'Send', kind: 'answer' as const }],
+        form: [{ id: 'q1', type: 'text' as const, label: 'Pick one', required: true }],
+    };
+    f.store.createApproval(owner, question);
+    f.store.markCompleted(owner, prev.requestId);
+
+    const deleting = host.request({ method: 'DELETE', path: connectorApi.thread(thread.id), body: generations });
+    await deleteStarted;
+    try {
+        const sent = await device.request({
+            method: 'POST',
+            path: connectorApi.messages(thread.id),
+            body: { text: 'do not lose me', idempotencyKey: 'key-during-delete', ...generations },
+            proven: { signed: true },
+        });
+        const queued = await device.request({
+            method: 'POST',
+            path: connectorApi.queue(thread.id),
+            body: { text: 'also do not lose me', idempotencyKey: 'queue-during-delete', ...generations },
+            proven: { signed: true },
+        });
+        const answered = await device.request({
+            method: 'POST',
+            path: connectorApi.resolveApproval(question.approvalId),
+            body: { optionId: 'answer', action: 'Ask', target: 'Pick one', answers: { q1: 'Yes' }, ...generations },
+            proven: { signed: true },
+        });
+        assert.equal(sent.status, 409);
+        assert.equal(queued.status, 409);
+        assert.equal(answered.status, 409);
+        assert.equal(f.store.listQueued(owner, thread.id).length, 0);
+    } finally {
+        releaseDelete();
+    }
+    assert.equal((await deleting).status, 200);
+});
+
+test('device search skips unshared bindings before applying limits and keeps partial', async t => {
+    const f = await setup(t);
+    f.store.createBinding(binding('private'));
+    const shared = f.store.createThread(owner, { bindingId: 'binding', title: 'Shared needle chat' });
+    f.advance(10);
+    // 55 newer private threads matching the query would exhaust the 50-result cap if scanned first.
+    for (let i = 0; i < 55; i++) {
+        f.store.createThread(owner, { bindingId: 'private', title: `Private needle ${i}` });
+    }
+    const first = await f.ask('GET', connectorApi.search('needle'));
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.results.map((r: { thread: { id: string } }) => r.thread.id), [shared.id]);
+    assert.equal(first.partial, false);
+
+    // 50 more shared matches make the device search partial, and `partial` must survive filtering.
+    for (let i = 0; i < 50; i++) {
+        f.store.createThread(owner, { bindingId: 'binding', title: `Shared needle extra ${i}` });
+    }
+    const capped = await f.ask('GET', connectorApi.search('needle'));
+    assert.equal(capped.status, 200);
+    assert.equal(capped.results.length, 50);
+    assert.equal(capped.partial, true);
+});

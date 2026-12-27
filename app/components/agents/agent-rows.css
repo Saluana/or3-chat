@@ -18,6 +18,7 @@
 
 /* An action at the end of a sidebar row: square, with a highlight the size of what can be pressed. */
 .agent-row-icon {
+    cursor: pointer;
     display: flex;
     width: 32px;
     height: 32px;
@@ -28,6 +29,8 @@
     color: var(--md-on-surface-variant);
 }
 .agent-row-icon:hover:enabled { background: var(--md-surface-active); color: var(--md-on-surface); }
+.agent-row-icon:focus-visible { outline: 2px solid var(--md-focus-ring); }
+.agent-row-icon:disabled { opacity: 0.38; cursor: not-allowed; }
 @media (pointer: coarse) { .agent-row-icon { width: 40px; height: 40px; } }
 
 /* A row in a column of plain text. Its highlight reaches a little past the words on both sides. */

@@ -27,24 +27,27 @@ onBeforeUnmount(() => {
     <!-- Inside the Mac app there is no other device and no code. The app's own list is where agents are chosen. -->
     <section v-if="device.showAgents" class="linked-linking" :data-step="device.linking.step">
         <h3 class="linked-linking__title">Agents on this Mac</h3>
-        <p role="status" aria-live="polite" class="linked-linking__text">{{
-            device.linking.step === 'connecting' || device.linking.step === 'code' ? 'Answer the question from OR3 on your screen.'
-            : device.linking.step === 'failed' ? device.linking.message
-            : 'Choose an agent and start chatting.'
-        }}</p>
+        <p v-if="device.linking.step !== 'ready'" role="status" class="linked-linking__text">
+            {{ device.linking.step === 'failed' ? device.linking.message : 'Confirm in the OR3 dialog.' }}
+        </p>
         <UButton v-if="device.linking.step === 'code' || device.linking.step === 'connecting'" variant="ghost"
             color="neutral" class="linked-linking__button" @click="device.cancelLinking()">Cancel</UButton>
         <UButton v-else class="linked-linking__button" data-choose-agents @click="device.showAgents()">Choose agents</UButton>
     </section>
     <section v-else class="linked-linking" :data-step="device.linking.step">
-        <h3 class="linked-linking__title">Link your device</h3>
+        <h3 v-if="!device.offer || device.linking.step !== 'ready'" class="linked-linking__title">Link your device</h3>
         <div role="status" aria-live="polite" class="linked-linking__body">
             <template v-if="device.linking.step === 'code'">
                 <p class="linked-linking__code">{{ device.linking.code }}</p>
-                <p class="linked-linking__text">Check your computer shows the same code, then choose Allow there.</p>
+                <p class="linked-linking__text">If the codes match, choose Allow on your computer.</p>
             </template>
             <p v-else-if="device.linking.step === 'connecting'" class="linked-linking__text">Connecting to your computer…</p>
-            <p v-else-if="device.linking.step === 'failed'" class="linked-linking__text">{{ device.linking.message }}</p>
+            <template v-else-if="device.linking.step === 'failed'">
+                <p class="linked-linking__text">{{ device.linking.message }}</p>
+                <p v-if="!device.offer" class="linked-linking__hint">
+                    In your Mac’s menu bar, choose <strong>OR3 → Link your device</strong>, then choose it again under <strong>Your devices</strong>.
+                </p>
+            </template>
             <p v-else-if="device.offer" class="linked-linking__text">
                 {{ device.removed ? linkErrorText('removed') : 'A computer is ready to link.' }}
             </p>
@@ -90,4 +93,5 @@ onBeforeUnmount(() => {
     @layer base { .linked-linking__button { min-height: calc(44px / var(--app-ui-zoom, 1)) !important; } }
 }
 .linked-linking__trust { margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); text-wrap: balance; }
+.linked-linking__hint { margin: 0; max-width: 18rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
 </style>

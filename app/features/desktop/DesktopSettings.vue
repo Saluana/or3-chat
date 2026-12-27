@@ -60,7 +60,7 @@ const switches = computed(() => [
             <section class="desktop-settings__server" :aria-labelledby="`${ids}-server`" :aria-busy="doing !== ''">
                 <div class="desktop-settings__text">
                     <span :id="`${ids}-server`" class="desktop-settings__label">{{ inUse ? host : 'No account' }}</span>
-                    <span class="desktop-settings__hint" role="status">{{ doing === 'signing-in' ? 'Finish signing in in your browser.' : '' }}</span>
+                    <span v-if="doing === 'signing-in'" class="desktop-settings__hint" role="status">Continue in your browser.</span>
                     <span v-if="problem" role="alert" class="desktop-settings__error">{{ problem }}</span>
                 </div>
                 <div class="desktop-settings__actions">
@@ -76,13 +76,13 @@ const switches = computed(() => [
                 </div>
             </section>
             <ul class="desktop-settings__list">
-                <li v-for="item in switches" :key="item.key" class="agent-wide-row">
+                <li v-for="item in switches" :key="item.key" :class="{ 'agent-wide-row': settings }">
                     <label class="desktop-settings__text" :for="`${ids}-${item.key}-switch`">
                         <span :id="`${ids}-${item.key}`" class="desktop-settings__label">{{ item.label }}</span>
                         <span v-if="item.hint" :id="`${ids}-${item.key}-hint`" class="desktop-settings__hint">{{ item.hint }}</span>
                     </label>
                     <!-- Its place is kept while the settings are read, so nothing moves. -->
-                    <USwitch :id="`${ids}-${item.key}-switch`" :class="{ invisible: !settings }" :data-setting="item.key" :aria-labelledby="`${ids}-${item.key}`"
+                    <USwitch :id="`${ids}-${item.key}-switch`" :class="{ invisible: !settings }" :disabled="!settings" :data-setting="item.key" :aria-labelledby="`${ids}-${item.key}`"
                         :aria-describedby="item.hint ? `${ids}-${item.key}-hint` : undefined" :model-value="settings?.[item.key] === true"
                         @update:model-value="apply({ [item.key]: $event })" />
                 </li>
@@ -99,14 +99,13 @@ const switches = computed(() => [
 .desktop-settings__server { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
 .desktop-settings__server .desktop-settings__label { overflow-wrap: anywhere; }
 .desktop-settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.desktop-settings__server .desktop-settings__text::after { content: none; }
 .desktop-settings__list { margin: 0; padding: 0; list-style: none; }
-.desktop-settings__list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; }
+.desktop-settings__list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.25rem; padding-block: 0.625rem; }
 /* On its own, so the row's round corners don't bend it. */
 .desktop-settings__list, .desktop-settings__list li { position: relative; }
 .desktop-settings__list::before, .desktop-settings__list li::before { content: ''; position: absolute; inset: auto 0 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
 .desktop-settings__list::before { inset: 0 0 auto; }
-.desktop-settings__text::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.agent-wide-row .desktop-settings__text::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
 .desktop-settings__text { display: flex; flex-direction: column; min-width: 0; }
 .desktop-settings__label { font-size: 0.9375rem; font-weight: 500; }
 .desktop-settings__hint { font-size: 0.8125rem; line-height: 1.45; color: var(--md-on-surface-variant); }

@@ -6,9 +6,10 @@ import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import LinkedLinking from './LinkedLinking.vue';
 import LinkedNotice from './LinkedNotice.vue';
-import LinkedUnlink from './LinkedUnlink.vue';
+import { useLinkedPrompt } from './useLinkedPrompt';
 import LinkedUnlock from './LinkedUnlock.vue';
 
+const shownInChat = useLinkedPrompt();
 const device = useLinkedDevice()!;
 const session = useAgentSession();
 const iconLock = useIcon('ui.lock');
@@ -22,20 +23,16 @@ const unlinked = computed(() => device.saved === null && device.linking.step !==
 
 <template>
     <LinkedLinking v-if="unlinked || device.linking.step !== 'ready'" />
-    <template v-else>
-        <template v-if="device.problem">
-            <LinkedNotice class="mb-2" tone="warning" :text="device.problem" :action="device.retryLabel"
-                :busy="device.trying" @act="device.tryAgain()" />
-            <!-- The computer may be gone for good. -->
-            <LinkedUnlink v-if="!device.mustReload" class="mb-2" />
-        </template>
+    <template v-else-if="!shownInChat">
+        <LinkedNotice v-if="device.problem" class="mb-2" :text="device.problem" :action="device.retryLabel"
+            :busy="device.trying" @act="device.tryAgain()" />
         <!-- With nothing to read or send yet, there is nothing to unlock. -->
         <div v-else-if="session.state.readingLocked || device.lock?.state === 'setup' || (device.covered && session.state.bindings.length)" class="linked-sidebar__lock">
             <LinkedUnlock v-if="asking" :now="unlocking" :title="session.state.readingLocked ? 'Unlock to read and send' : 'Unlock to send'" />
             <template v-else>
                 <UIcon :name="iconLock" class="size-4 shrink-0" aria-hidden="true" />
                 <span class="linked-sidebar__text">Locked. You can still read.</span>
-                <UButton size="sm" variant="soft" color="neutral" class="linked-sidebar__button" data-unlock
+                <UButton size="sm" variant="ghost" color="neutral" class="linked-sidebar__button" data-unlock
                     @click="unlocking = true">Unlock</UButton>
             </template>
         </div>
@@ -45,19 +42,15 @@ const unlinked = computed(() => device.saved === null && device.linking.step !==
 <style scoped>
 .linked-sidebar__lock {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
     margin-bottom: 0.5rem;
-    padding: 0.625rem 0.75rem;
-    border: var(--md-border-width) solid var(--md-border-color);
-    border-radius: var(--md-border-radius);
-    background: var(--md-surface);
+    padding: 0.25rem 0.5rem;
     color: var(--md-on-surface);
     font-size: 0.8125rem;
 }
-.linked-sidebar__text { flex: 1; min-width: 8rem; }
+.linked-sidebar__text { flex: 1; min-width: 0; }
 .linked-sidebar__button { min-height: 2.25rem; }
 /* In the base layer so it beats the app's smaller height for every button on a phone. */
 @media (pointer: coarse) {

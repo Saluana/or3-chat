@@ -88,7 +88,7 @@ const folder = computed(() => props.card.workingDirectory.path);
 const existingProject = computed(() => !props.card.workingDirectory.isDefaultSafeDir);
 watch(folder, () => { confirmed.value = false; });
 
-const SETUP = { install: 'Not installed yet.', sign_in: 'Sign in to use it.', enable_plugin: 'One step left.', update: 'Needs an update.' };
+const SETUP = { install: 'Not installed', sign_in: 'Signed out', enable_plugin: 'OR3 plugin required', update: 'Update required' };
 /** Before connecting, this sentence is what the owner agrees to: whose account, and what it can reach. */
 const summary = computed(() => {
     if (installing.value || failed.value) return props.install!.sentence;
@@ -99,13 +99,15 @@ const summary = computed(() => {
         const parts = fullName.value.split(' · ').map(part => part.trim().toLowerCase());
         return harness && !parts.includes(harness.toLowerCase()) ? `${harness} · Connected` : 'Connected';
     }
-    if (props.signingIn) return 'Finish signing in on the page that opened.';
+    if (props.signingIn) return 'Finish signing in on the browser page.';
     if (needsSetup.value) {
         if (props.install?.phase === 'needs_sign_in' || props.install?.phase === 'ready') return props.install.sentence;
-        return finishing.value ? 'Installing didn’t finish.' : SETUP[props.card.recoveryAction?.kind ?? 'enable_plugin'];
+        if (finishing.value || finishInApp.value) return 'Installation incomplete';
+        const kind = props.card.recoveryAction?.kind;
+        return kind ? SETUP[kind] : 'Setup required';
     }
     if (props.install?.phase === 'ready') return props.install.sentence;
-    if (practice.value) return 'Try it out. Nothing leaves this computer.';
+    if (practice.value) return 'Nothing leaves this computer.';
     return `Uses your ${product.value} account and permissions.`;
 });
 const progress = computed(() => props.install?.progress === undefined ? undefined : Math.round(props.install.progress * 100));
@@ -185,7 +187,7 @@ function connect() {
 
 <template>
     <article ref="row" class="connect-row" :class="{ 'connect-row--compact': compact }" :aria-labelledby="`${ids}-title`">
-        <header class="connect-row__header agent-wide-row">
+        <header class="connect-row__header" :class="{ 'agent-wide-row': !compact && !editing }">
             <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar" :bird="card.bird" :hide-harness="compact"
                 :sleeping="presence ? !presence.online : needsSetup && !installing" />
             <form v-if="editing" class="connect-row__rename" data-rename-form @submit.prevent="saveName" @keydown.esc.stop.prevent="endRename">
@@ -200,9 +202,9 @@ function connect() {
                 {{ summary }}
             </p>
             <UButton v-if="!compact && !editing" color="neutral" variant="ghost" size="sm" square :aria-label="`About ${fullName}`" title="Details"
-                class="connect-row__details max-md:px-0!" data-details :aria-expanded="detailsOpen"
+                class="connect-row__details size-8 justify-center max-md:px-0!" data-details :aria-expanded="detailsOpen"
                 :aria-controls="detailsOpen ? `${ids}-details` : undefined" @click="detailsOpen = !detailsOpen">
-                <UIcon :name="iconMore" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': detailsOpen }" />
+                <UIcon aria-hidden="true" :name="iconMore" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': detailsOpen }" />
             </UButton>
             <template v-if="editing" />
             <UButton v-else-if="installing" size="sm" color="neutral" variant="soft" class="connect-row__action"
@@ -268,7 +270,7 @@ function connect() {
         </dl>
         <div v-if="app && detailsOpen && card.connectedBindingId" class="connect-row__disconnect">
             <template v-if="disconnecting">
-                <p>{{ product }}, its sign-in and your files stay as they are. Your chats come back when you connect it again.</p>
+                <p>Disconnect {{ fullName }}? Your files and sign-in won’t change. Reconnect to see your chats again.</p>
                 <UButton size="sm" color="error" data-confirm-disconnect :loading="busy" :disabled="busy"
                     @click="emit('disconnect', card.connectedBindingId)">Disconnect</UButton>
                 <UButton size="sm" color="neutral" variant="ghost" :disabled="busy" @click="disconnecting = false">Keep connected</UButton>
@@ -289,7 +291,8 @@ function connect() {
 .connect-row__warning { width: 0.875rem; height: 0.875rem; margin-inline-end: 0.25rem; vertical-align: -0.125rem; color: var(--md-error); }
 /* Stretch the disclosure over the header, keeping the separate action above it. */
 .connect-row__details { position: static; scale: none !important; grid-area: details; align-self: center; background: transparent !important; color: var(--md-on-surface-variant); }
-.connect-row__details::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.connect-row__details::after { content: ''; position: absolute; inset: 0; cursor: pointer; border-radius: var(--md-border-radius-small); }
+.connect-row__details:focus-visible::after { outline: 2px solid var(--md-focus-ring); }
 .connect-row__rename { position: relative; z-index: 1; display: flex; grid-column: 2 / -1; grid-row: 1 / -1; align-items: center; gap: 0.375rem; min-width: 0; }
 .connect-row__name-input { flex: 1; min-width: 0; }
 .connect-row__progress {

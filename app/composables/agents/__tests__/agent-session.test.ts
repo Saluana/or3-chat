@@ -438,6 +438,24 @@ describe('agent session', () => {
         expect(connector.sends()).toHaveLength(1);
     });
 
+    it('reconciles a queued send during Check result instead of telling the user to resend', async () => {
+        const { session, connector } = await connected();
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => {
+            throw new AgentRequestError(null);
+        });
+        await session.sendMessage(THREAD, { text: 'Ship the order' });
+        connector.on(`GET ${connectorApi.sendOutcome(THREAD, 'local-1')}`, () => ({
+            outcome: 'queued',
+            queue: [{ id: 'local-1', text: 'Ship the order', state: 'waiting', fileNames: [] }],
+            queueRevision: 2,
+        }));
+        const result = await session.checkResult(THREAD);
+        expect(result).toMatchObject({ ok: true });
+        expect(session.state.queue[THREAD]?.map(item => item.id)).toEqual(['local-1']);
+        expect(session.state.messages[THREAD]?.some(m => m.id === 'local:local-1')).toBe(false);
+        expect(session.activeTurn(THREAD)).toBeUndefined();
+    });
+
     it('keeps history isolated and starts fresh with only the reviewed summary', async () => {
         const connector = fakeConnector();
         connector.snapshot.pastThreads = [agentThread({ id: 'old-thread', bindingId: 'gone' })];
@@ -476,6 +494,22 @@ describe('agent session', () => {
         const { requestId } = await session.sendMessage(THREAD, { text: 'A long job' });
         connector.on('POST ' + connectorApi.cancelTurn(THREAD, requestId!), () => { throw new AgentRequestError(409, 'agent_still_running'); });
         await expect(session.cancelTurn(THREAD)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('has not stopped yet') });
+    });
+
+    it('cancels the connector turn when Stop is pressed before Send returns its requestId', async () => {
+        const { session, connector } = await connected();
+        let finishSend!: (value: unknown) => void;
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => new Promise(resolve => { finishSend = resolve; }));
+
+        const sending = session.sendMessage(THREAD, { text: 'Slow link prompt' });
+        await Promise.resolve();
+        await expect(session.cancelTurn(THREAD)).resolves.toEqual({ ok: true });
+        expect(connector.calls.some(c => c.path === connectorApi.cancelTurn(THREAD, 'local-1'))).toBe(false);
+
+        finishSend({ turn: { requestId: 'server-99', state: 'dispatched' } });
+        await sending;
+        await Promise.resolve();
+        expect(connector.calls.some(c => c.method === 'POST' && c.path === connectorApi.cancelTurn(THREAD, 'server-99'))).toBe(true);
     });
 
     it('tells unavailable detection apart from finding nothing', async () => {

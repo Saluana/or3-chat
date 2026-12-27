@@ -6,6 +6,7 @@
 import { computed, ref } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { useChatInputTheme } from '~/composables/chat/useChatInputTheme';
+import { useLinkedPrompt } from './useLinkedPrompt';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import LinkedUnlock from './LinkedUnlock.vue';
@@ -20,6 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{ stop: [] }>();
 const device = useLinkedDevice();
 const covered = computed(() => !!device?.covered);
+if (device) useLinkedPrompt(() => covered.value && !device.problem);
 const under = ref<HTMLElement>();
 const iconStop = useIcon('chat.stop');
 const { stopButtonProps } = useChatInputTheme(useIcon('ui.close'));

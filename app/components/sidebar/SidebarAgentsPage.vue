@@ -20,6 +20,7 @@ import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentIdentity from '~/components/agents/AgentIdentity.vue';
 import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
 import '~/components/agents/agent-rows.css';
+import LinkedUnlink from '~/components/agents/link/LinkedUnlink.vue';
 import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
 import { dashboardOf } from '~/features/desktop/shell';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
@@ -42,7 +43,7 @@ const cloudOffered = useCloudOffered();
 const cloudOnly = computed(() => cloudOffered.value && !access.trustedClient && !access.visible.value);
 /** Until it is linked, and while reading is locked, there is nothing of the computer's to list. */
 const nothingToList = computed(() => cloud.state.agents.length > 0 || cloudOnly.value || (!!linked &&
-    (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked)));
+    (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked || !!linked.problem)));
 const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
 /** Inside the Mac app and not linked: the one button for that is in the list itself. */
 const macUnlinked = computed(() => !!linked?.showAgents && linked.saved === null);
@@ -183,6 +184,7 @@ function toggleHistory(id: string) {
             <section v-for="row in rows" :key="row.agent.id" class="mb-1">
                 <div class="agent-row" :class="{ selected: row.active && !(row.history.length && (query || expanded.has(row.agent.id))) }">
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
+                        :title="!row.target && linked?.locked ? 'Unlock to start a conversation' : undefined"
                         @pointerenter="row.target && session.preload(row.target.id)"
                         @click="openAgent(row.agent.id, row.target?.id)">
                         <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :bird="row.agent.bird" :sleeping="!row.online" :preview="row.preview"
@@ -193,7 +195,7 @@ function toggleHistory(id: string) {
                     <span v-if="row.unread" class="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="New activity" />
                     <div class="agent-actions">
                         <button v-if="row.online && !viewOnly" type="button" class="agent-row-icon new-thread"
-                            :aria-label="'New chat with ' + row.name" title="New chat"
+                            :aria-label="'New chat with ' + row.name" :title="linked?.locked ? 'Unlock to start a new chat' : 'New chat'"
                             :disabled="creating || linked?.locked" @click="newAgentThread(row.agent.id)">
                             <UIcon :name="plus" class="size-4" />
                         </button>
@@ -224,6 +226,7 @@ function toggleHistory(id: string) {
                     </div>
                 </div>
             </section>
+            <LinkedUnlink v-if="linked?.problem && !linked.mustReload && !cloudOnly" class="mt-2" />
             <CloudAgentRows :query="query">
                 <template #empty>
                     <p v-if="query && !rows.length && nothingToList" role="status" class="px-2 py-3 text-sm text-muted">
@@ -283,7 +286,7 @@ function toggleHistory(id: string) {
     color: var(--md-on-surface);
 }
 .agent-row.selected, .history-row.selected { background: var(--md-surface-active); }
-.agent-row:hover, .history-row:hover { background: var(--md-surface-hover); }
+.agent-row:has(> .agent-open:enabled):hover, .history-row:hover { background: var(--md-surface-hover); }
 .agent-open {
     display: flex;
     flex: 1;
@@ -292,20 +295,13 @@ function toggleHistory(id: string) {
     text-align: start;
     padding-block: 9px;
 }
+.agent-open:disabled { opacity: 0.45; cursor: not-allowed; }
 .agent-preview { font-size: 13px; line-height: 18px; color: var(--md-on-surface-variant); }
 .agent-actions { display: flex; align-items: center; flex: none; }
 button:enabled { cursor: pointer; }
 button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); border-radius: var(--md-border-radius-small); }
-/* Hung from a line under the middle of the agent's picture, which is 40px wide and 8px in. */
-.agent-history { position: relative; margin-block-end: 6px; padding-inline-start: 34px; }
-.agent-history::before {
-    content: '';
-    position: absolute;
-    inset-block: 4px;
-    inset-inline-start: 27.5px;
-    border-inline-start: 1px solid var(--md-outline-variant);
-    pointer-events: none;
-}
+/* Align history titles with the agent name. */
+.agent-history { margin-block-end: 6px; padding-inline-start: 50px; }
 .history-row { gap: 0; padding-inline: 0 2px; }
 .history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding-block: 7px; padding-inline: 8px 4px; font-size: 13px; text-align: start; }
 </style>

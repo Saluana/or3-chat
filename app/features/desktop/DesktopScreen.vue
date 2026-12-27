@@ -116,12 +116,12 @@ async function forgotten() {
         <FocusScope as="main" class="desktop-screen" :class="{ 'desktop-screen--panel': panel }" :trapped="panel" :loop="panel"
             @mount-auto-focus.prevent @unmount-auto-focus.prevent @keydown.esc="closePanel">
             <header v-if="panel" class="desktop-screen__bar">
-                <UButton v-if="screen !== 'agents'" color="neutral" variant="ghost" size="sm" square class="max-md:px-0!" :icon="iconBack" :aria-label="screen === 'server' ? 'Back to settings' : 'Back to agents'" data-back
+                <UButton v-if="screen !== 'agents'" color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconBack" :aria-label="screen === 'server' ? 'Back to settings' : 'Back to agents'" data-back
                     @click="show(screen === 'server' ? 'settings' : 'agents')" />
                 <h1 ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
-                <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" size="sm" square class="max-md:px-0!" :icon="iconSettings" aria-label="Settings" data-settings
+                <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconSettings" aria-label="Settings" data-settings
                     @click="show('settings')" />
-                <UButton color="neutral" variant="ghost" size="sm" square class="max-md:px-0!" :icon="iconClose" aria-label="Close" data-workspace @click="server.open()" />
+                <UButton color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconClose" aria-label="Close" data-workspace @click="server.open()" />
             </header>
             <nav v-else class="desktop-screen__nav" aria-label="OR3">
                 <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" :icon="iconBack" data-back @click="show('offline')">Back</UButton>
@@ -177,7 +177,7 @@ async function forgotten() {
 /* The dashboard's look, since that is where these are without a server. The shell rounds the corners. */
 .desktop-screen__bar {
     position: sticky;
-    z-index: 1;
+    z-index: 2;
     top: 0;
     display: flex;
     flex: none;
@@ -198,7 +198,7 @@ async function forgotten() {
     padding: clamp(1.5rem, 8vh, 5rem) 1.5rem 3rem;
 }
 .desktop-screen--panel .desktop-screen__column { padding-block: 1.5rem 2rem; }
-.desktop-screen__title { margin: 0; font-size: clamp(1.375rem, 4vw, 1.75rem); font-weight: 650; line-height: 1.25; text-align: center; text-wrap: balance; }
+.desktop-screen__title { margin: 0; font-size: clamp(1.375rem, 4vw, 1.75rem); font-weight: 650; line-height: 1.25; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
 .desktop-screen__bar .desktop-screen__title { flex: 1; padding-inline-start: 0.5rem; font-size: 1.0625rem; text-align: start; }
 .desktop-screen__title:focus { outline: none; }
 .desktop-screen__server { max-width: 21rem; margin-inline: auto; }

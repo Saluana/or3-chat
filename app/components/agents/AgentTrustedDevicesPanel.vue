@@ -23,6 +23,7 @@ const session = useAgentSession();
 const onHost = isHostClient();
 const bridge = desktopBridge();
 const ids = useId();
+const iconLock = useIcon('ui.lock');
 const iconNext = useIcon('ui.chevron.down');
 const iconShield = useIcon('ui.shield');
 
@@ -176,7 +177,7 @@ const linked = computed(() => {
             <ul v-if="devices.length" class="devices__list" aria-label="Linked devices">
                 <li v-for="device in devices" :key="device.deviceId" class="devices__item">
                     <div v-if="confirmingRemove === device.deviceId" class="devices__confirm">
-                        <p>Remove {{ device.name }}? It stops right away. What it already saw can’t be taken back.</p>
+                        <p>Remove {{ device.name }}? Access ends now. What it already saw can’t be taken back.</p>
                         <div class="devices__actions">
                             <UButton size="sm" color="error" variant="soft" data-confirm-remove @click="removeDevice(device)">Remove</UButton>
                             <UButton size="sm" color="neutral" variant="ghost" data-keep-device
@@ -185,34 +186,31 @@ const linked = computed(() => {
                     </div>
                     <template v-else>
                         <div class="devices__row agent-wide-row">
-                            <div class="devices__who">
-                                <p class="devices__name">{{ device.name }}</p>
-                                <p v-if="device.blocked" class="devices__blocked">Blocked after too many wrong PINs.</p>
-                                <p v-else class="devices__muted">
-                                    {{ lastUsed(device) }}{{ device.approvals ? ' · Can approve' : '' }}
-                                </p>
-                            </div>
-                            <UButton color="neutral" variant="ghost" size="sm" square class="max-md:px-0!" data-access
-                                :aria-label="`Access for ${device.name}`" title="Access"
+                            <button type="button" class="devices__disclosure" data-access
                                 :aria-expanded="openDevice === device.deviceId"
                                 :aria-controls="openDevice === device.deviceId ? `${ids}-${device.deviceId}` : undefined"
                                 @click="openDevice = openDevice === device.deviceId ? '' : device.deviceId">
-                                <UIcon :name="iconNext" class="size-4 transition-transform motion-reduce:transition-none"
-                                    :class="{ 'rotate-180': openDevice === device.deviceId }" />
-                            </UButton>
-                        </div>
-                        <div v-if="device.blocked" class="devices__actions">
-                            <UButton size="sm" color="primary" variant="soft" data-allow-again :loading="busy === device.deviceId"
+                                <span class="devices__name">{{ device.name }}</span>
+                                <span v-if="device.blocked" class="devices__blocked">
+                                    <UIcon :name="iconLock" class="size-3.5 shrink-0" aria-hidden="true" />
+                                    Blocked after too many wrong PINs
+                                </span>
+                                <span v-else class="devices__muted">
+                                    {{ lastUsed(device) }}{{ device.approvals ? ' · Can approve' : '' }}
+                                </span>
+                            </button>
+                            <UButton v-if="device.blocked" size="sm" color="neutral" variant="soft" data-allow-again
+                                class="relative z-1 shrink-0" :loading="busy === device.deviceId" :disabled="busy !== ''"
+                                :aria-label="`Allow again for ${device.name}`"
                                 @click="run(device.deviceId, () => allowAgain(device.deviceId))">Allow again</UButton>
+                            <UIcon :name="iconNext" aria-hidden="true" class="size-4 shrink-0 transition-transform motion-reduce:transition-none"
+                                :class="{ 'rotate-180': openDevice === device.deviceId }" />
                         </div>
                         <div v-if="openDevice === device.deviceId" :id="`${ids}-${device.deviceId}`" class="devices__access">
                             <div class="devices__switch agent-wide-row">
                                 <label :for="`${ids}-approve-switch`">
                                     <span :id="`${ids}-approve`" class="devices__label">Approvals from this device</span>
-                                    <span class="devices__muted">
-                                        {{ asking === device.deviceId ? `Answer the box on ${here}.`
-                                            : device.thisMac ? 'Asks for your Mac’s password or Touch ID every time.' : 'Asks for its passkey every time.' }}
-                                    </span>
+                                    <span v-if="asking === device.deviceId" role="status" class="devices__muted">Confirm on {{ here }}.</span>
                                 </label>
                                 <USwitch :id="`${ids}-approve-switch`" :aria-labelledby="`${ids}-approve`" :model-value="device.approvals"
                                     :disabled="asking !== ''" @update:model-value="update(device, { approvals: $event })" />
@@ -225,8 +223,8 @@ const linked = computed(() => {
                                     @update:model-value="update(device, { lockReading: $event })" />
                             </div>
                             <fieldset v-if="agents.length" class="devices__agents">
-                                <legend class="devices__label">Agents it can use</legend>
-                                <label v-for="agent in agents" :key="agent.id">
+                                <legend class="devices__label">Shared agents</legend>
+                                <label v-for="agent in agents" :key="agent.id" class="agent-wide-row">
                                     <input type="checkbox" :checked="device.agentIds.includes(agent.id)"
                                         :disabled="device.agentIds.length === 1 && device.agentIds[0] === agent.id"
                                         @change="toggleAgent(device, agent.id, ($event.target as HTMLInputElement).checked)" />
@@ -262,7 +260,7 @@ const linked = computed(() => {
                     <p :id="`${ids}-code`" class="devices__match-name">{{ link.deviceName }}</p>
                     <p class="devices__code" :aria-label="`Matching code ${link.code.replace(/\D/g, '').split('').join(' ')}`">{{ link.code }}</p>
                     <p class="devices__muted">
-                        If your other device shows the same code, choose Allow in the box on {{ here }}.
+                        If the codes match, choose Allow on {{ here }}.
                     </p>
                     <div class="devices__actions">
                         <UButton size="sm" color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
@@ -279,7 +277,7 @@ const linked = computed(() => {
                             @click="startLinking">{{ retryLabel }}</UButton>
                     </div>
                     <p v-if="bridge && !signedIn" class="devices__muted">
-                        This opens {{ site }} in your browser, so your account can find this Mac.
+                        This opens {{ site }} in your browser.
                     </p>
                 </template>
 
@@ -295,7 +293,7 @@ const linked = computed(() => {
 
             <div v-if="devices.length" class="devices__stop">
                 <div v-if="confirmingStop" class="devices__confirm">
-                    <p>Stop all access? Every linked device stops right away. To use one again, you have to link it again.</p>
+                    <p>Stop access for all devices? You’ll need to link them again.</p>
                     <div class="devices__actions">
                         <UButton size="sm" color="error" variant="soft" data-confirm-stop @click="stopEverything">Stop all access</UButton>
                         <UButton size="sm" color="neutral" variant="ghost" data-keep-all @click="askStop(false)">Keep</UButton>
@@ -337,22 +335,24 @@ const linked = computed(() => {
 .devices__code { font-size: clamp(2.25rem, 12vw, 3rem); font-weight: 700; line-height: 1.15; letter-spacing: 0.08em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .devices__match .devices__muted { max-width: 22rem; text-wrap: balance; }
 .devices__list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.devices__item { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 0; border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.devices__item { display: flex; flex-direction: column; padding-block: 0.375rem; border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
 .devices__item:last-child { border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
-.devices__row { position: relative; display: flex; align-items: center; gap: 0.25rem; }
-.devices__row [data-access] { position: static; scale: none !important; }
-.devices__row [data-access]::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
-.devices__who { flex: 1; min-width: 0; }
+.devices__row { position: relative; display: flex; align-items: center; gap: 0.75rem; padding-inline-end: 0.5rem; }
+.devices__disclosure { display: grid; flex: 1; min-width: 0; gap: 0.125rem; padding-block: 0.5rem; text-align: start; }
+.devices__disclosure::after { content: ''; position: absolute; inset: 0; cursor: pointer; border-radius: var(--md-border-radius-small); }
+.devices__disclosure:focus-visible { outline: none; }
+.devices__disclosure:focus-visible::after { outline: var(--md-border-width) solid var(--md-focus-ring); }
 .devices__name { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
-.devices__blocked { font-size: 0.8125rem; color: var(--md-warning); }
-.devices__access { display: flex; flex-direction: column; gap: 1rem; padding: 0.25rem 0 0.25rem; }
-.devices__switch { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.devices__blocked { display: flex; align-items: center; gap: 0.375rem; color: var(--md-on-surface); font-size: 0.8125rem; line-height: 1.45; }
+.devices__access { display: flex; flex-direction: column; padding-block: 0.25rem 0.5rem; }
+.devices__switch { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; gap: 1rem; }
 .devices__switch > label::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
 .devices__switch > label { display: flex; flex-direction: column; min-width: 0; }
 .devices__label { font-size: 0.875rem; font-weight: 500; }
-.devices__agents { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; border: 0; }
+.devices__agents { display: flex; flex-direction: column; margin: 0.75rem 0; min-width: 0; padding: 0; border: 0; }
 .devices__agents legend { margin-bottom: 0.25rem; padding: 0; }
-.devices__agents label { display: flex; align-items: center; gap: 0.625rem; min-height: 1.75rem; font-size: 0.875rem; }
+.devices__agents label { display: flex; align-items: center; gap: 0.625rem; min-height: 2.25rem; overflow-wrap: anywhere; font-size: 0.875rem; cursor: pointer; }
+.devices__agents label:has(input:disabled) { cursor: default; background: none; box-shadow: none; }
 .devices__agents input { width: 1.125rem; height: 1.125rem; flex: none; accent-color: var(--md-primary); }
 .devices__confirm { display: flex; flex-direction: column; gap: 0.625rem; font-size: 0.875rem; }
 </style>

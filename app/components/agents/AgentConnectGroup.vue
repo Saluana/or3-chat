@@ -70,12 +70,12 @@ function escape(event: KeyboardEvent) {
 
 <template>
     <section ref="root" class="connect-row connect-group" :class="{ 'connect-group--more': more }" :aria-labelledby="`${ids}-title`">
-        <header class="connect-row__header agent-wide-row">
+        <header class="connect-row__header" :class="{ 'agent-wide-row': !open && !disabled }">
             <AgentAvatar v-if="!more" class="connect-row__avatar" :agent-key="cards[0]!.agentKey" />
             <h3 :id="`${ids}-title`" class="connect-row__title">{{ title }}</h3>
             <p v-if="!more" class="connect-row__summary">{{ agentListCopy.count(cards.length) }}</p>
             <UButton size="sm" :color="more ? 'neutral' : 'primary'" :variant="more ? 'soft' : 'solid'"
-                class="connect-row__action connect-group__open" :class="{ invisible: open }" data-open-list aria-expanded="false"
+                class="connect-row__action connect-group__open" :class="{ invisible: open }" data-open-list :aria-expanded="open"
                 :aria-label="more ? `Add ${title}` : `Connect ${product}, ${agentListCopy.count(cards.length)}`"
                 :disabled="disabled" @click="emit('open')">{{ more ? 'Add' : 'Connect' }}</UButton>
         </header>

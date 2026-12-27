@@ -141,10 +141,7 @@ onBeforeUnmount(() => {
         <DesktopAgentList @open-thread="openThread" />
         <!-- Not before the agents, so it never jumps down as they load. -->
         <section v-if="settled && (available || devices.length)" ref="section" class="desktop-agents-page__devices" :aria-labelledby="`${ids}-devices`">
-            <div>
-                <h3 :id="`${ids}-devices`">Your devices</h3>
-                <p>Use your agents from another computer, tablet or browser.</p>
-            </div>
+            <h3 :id="`${ids}-devices`">Your devices</h3>
             <AgentTrustedDevicesPanel />
         </section>
     </div>
@@ -156,8 +153,7 @@ onBeforeUnmount(() => {
 .desktop-agents-page__choice { display: grid; justify-items: start; gap: 0.75rem; margin-bottom: -1.5rem; font-size: 0.875rem; color: var(--md-on-surface-variant); }
 .desktop-agents-page__unopened { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: -1.5rem; font-size: 0.875rem; color: var(--md-error); }
 .desktop-agents-page__unopened p { flex: 1 1 14rem; margin: 0; overflow-wrap: anywhere; }
-.desktop-agents-page__devices { display: flex; flex-direction: column; gap: 1.25rem; }
+.desktop-agents-page__devices { display: flex; flex-direction: column; gap: 0.75rem; }
 /* Below the page's title in size, also where a theme's headings are wide. */
 .desktop-agents-page__devices h3 { --app-font-heading-current: var(--app-font-sans-current, var(--font-sans)); margin: 0; font-size: 1.125rem; font-weight: 600; line-height: 1.35; }
-.desktop-agents-page__devices p { margin: 0.25rem 0 0; font-size: 0.875rem; line-height: 1.45; color: var(--md-on-surface-variant); }
 </style>

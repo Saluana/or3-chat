@@ -120,23 +120,28 @@ describe('the lock', () => {
     });
 
     it('lets typed words approve nothing from a device that may not approve', async () => {
-        const { host, session, view, thread, deviceId } = await setUp();
+        const { host, connection, session, view, thread, deviceId } = await setUp();
         await session.sendMessage(thread, { text: 'approve this' });
         await vi.waitFor(() => expect(session.state.approvals.some(item => item.status === 'pending')).toBe(true));
         await session.openThread(thread);
-        expect(view.answerElsewhere({ kind: 'approval' })).toBe('Answer this on Office Mac. To answer from here, allow it for this device there.');
+        // A PIN device is told right away that approving needs a passkey, even before enabling approvals on the Mac.
+        const pinMessage = 'Approving needs a passkey. Answer this on Office Mac. To use one, unlink this browser and link it again.';
+        expect(view.answerElsewhere({ kind: 'approval' })).toBe(pinMessage);
         const { draft, controller, notify } = composer(thread, 'yes');
         await controller.send();
-        expect(notify).toHaveBeenCalledWith('Answer this on Office Mac. To answer from here, allow it for this device there.');
+        expect(notify).toHaveBeenCalledWith(pinMessage);
         expect(draft.value.text).toBe('yes');
         expect(session.state.approvals[0]!.status).toBe('pending');
         expect(host.agents.received).toHaveLength(1);
-        // Allowed to approve, but a PIN is not enough for it.
+        // A passkey device with approvals off is pointed to the exact Mac setting.
+        connection.state.lock = { state: 'unlocked', method: 'passkey', until: Date.now() + 60_000, remainingMs: 60_000 };
+        expect(view.answerElsewhere({ kind: 'approval' }))
+            .toBe('Answer this on Office Mac. To approve from here, turn on Approvals from this device under Agents → Your devices there.');
+        // Allowed to approve on the Mac: still blocked for a PIN after reconnecting.
         host.change(deviceId, { approvals: true });
         session.disconnect();
         await session.connect();
-        await vi.waitFor(() => expect(view.answerElsewhere({ kind: 'approval' }))
-            .toBe('Approving needs a passkey. Answer this on Office Mac.'));
+        await vi.waitFor(() => expect(view.answerElsewhere({ kind: 'approval' })).toBe(pinMessage));
     });
 });
 
@@ -221,6 +226,36 @@ describe('Send when it’s back', () => {
         host.wake();
         await vi.waitFor(() => expect(session.state.status).toBe('ready'), 3000);
         expect(host.agents.received).toEqual([]);
+    });
+
+    it('waits until wake instead of sending immediately into a sleeping Mac', async () => {
+        const { host, connection, session, thread } = await setUp();
+        connection.state.asleep = true;
+        await nextTick();
+        const { controller } = composer(thread, 'Wait for wake');
+        controller.sendWhenBack();
+        await nextTick();
+        expect(session.state.held?.sending).toBe(false);
+        expect(host.agents.received).toEqual([]);
+        connection.state.asleep = false;
+        await vi.waitFor(() => expect(host.agents.received).toHaveLength(1), 3000);
+    });
+
+    it('hides approval and question controls while asleep or disconnected and clears stale card errors on wake', async () => {
+        const { connection, session, view } = await setUp();
+        connection.state.approvals = true;
+        session.state.decisionErrors['approval-1'] = 'Office Mac is asleep.';
+        connection.state.asleep = true;
+        await nextTick();
+        expect(view.answerElsewhere({ kind: 'approval' })).toBe('You can answer when Office Mac is back.');
+        expect(view.answerElsewhere({ kind: 'question' })).toBe('You can answer when Office Mac is back.');
+
+        connection.state.asleep = false;
+        await nextTick();
+        expect(session.state.decisionErrors['approval-1']).toBeUndefined();
+
+        connection.state.lock = null;
+        expect(view.answerElsewhere({ kind: 'approval' })).toBe('You can answer when Office Mac is back.');
     });
 });
 
