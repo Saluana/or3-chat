@@ -36,17 +36,25 @@ export function useBilling() {
     let reconciling = false;
     let identity = new AbortController();
 
-    // Observe the auth owner's commit without starting or superseding its request.
-    // A rejected or vetoed check can leave the previous account in the cache.
+    // applyWorkspaceHome may replace the payload during a vetoed check. Only
+    // a committed validation replaces the nested session. Fence work spanning
+    // a veto or error, even if the check finishes before billing responds.
+    let checkingSession = session.data.value?.session;
+    let failedChecks = 0;
+    watch(session.pending, pending => {
+        if (pending) checkingSession = session.data.value?.session;
+        else if (session.error.value || session.data.value?.session === checkingSession) failedChecks++;
+    }, { flush: 'sync' });
+
+    // Leave the auth owner's request in charge and bound the time we wait.
     function waitForCommit(signal: AbortSignal) {
         if (signal.aborted) return false;
-        const previous = session.data.value;
         return new Promise<boolean>(resolve => {
             const finish = () => {
                 stop();
                 clearTimeout(timer);
                 signal.removeEventListener('abort', finish);
-                resolve(!signal.aborted && !session.pending.value && session.data.value !== previous);
+                resolve(!signal.aborted && !session.pending.value);
             };
             const stop = watch(session.pending, pending => { if (!pending) finish(); });
             const timer = setTimeout(finish, BILLING_RESULT_WAIT_MS);
@@ -89,6 +97,7 @@ export function useBilling() {
         controller?.abort();
         controller = new AbortController();
         const { signal } = controller;
+        const failuresAtStart = failedChecks;
         reconciling = reconcile;
         try {
             const next = await $fetch<BillingStatus>(`/api/billing/${reconcile ? 'refresh' : 'status'}`, {
@@ -102,7 +111,7 @@ export function useBilling() {
             const joining = session.pending.value;
             const confirmed = !joining || await waitForCommit(signal);
             if (request !== generation || userId.value !== owner) return;
-            if (!confirmed || session.pending.value || session.error.value) throw new Error('Session not confirmed');
+            if (!confirmed || session.pending.value || failedChecks !== failuresAtStart) throw new Error('Session not confirmed');
             receivedStatus.value = next;
             error.value = '';
             const access = session.data.value?.cloudAccess;
@@ -139,6 +148,7 @@ export function useBilling() {
         if (busy.value || !userId.value) return;
         const owner = userId.value;
         const { signal } = identity;
+        const failuresAtStart = failedChecks;
         busy.value = true;
         error.value = '';
         try {
@@ -148,7 +158,7 @@ export function useBilling() {
             });
             const confirmed = !session.pending.value || await waitForCommit(signal);
             if (owner !== userId.value || signal.aborted) return;
-            if (!confirmed || session.pending.value || session.error.value) throw new Error('Session not confirmed');
+            if (!confirmed || session.pending.value || failedChecks !== failuresAtStart) throw new Error('Session not confirmed');
             const url = new URL(result.url);
             if (url.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(url.hostname)) throw new Error('Unexpected billing URL');
             window.location.assign(url.href);

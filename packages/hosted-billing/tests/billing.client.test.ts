@@ -4,7 +4,7 @@ import type { BillingStatus } from '../runtime/types';
 import { useBilling } from '../runtime/composables/useBilling';
 
 const fetch = vi.hoisted(() => vi.fn());
-const account = (id: string) => ({ session: { user: { id } }, cloudAccess: { enabled: false, expiresAt: 0 } });
+const account = (id: string) => ({ session: { user: { id } }, workspaceHome: { revision: 1 }, cloudAccess: { enabled: false, expiresAt: 0 } });
 const session = ref(account('alice'));
 const checking = ref(false);
 const sessionError = ref<Error | null>(null);
@@ -76,6 +76,46 @@ describe('billing account switching', () => {
         await result;
         expect(billing.status.value?.userId).toBe('alice');
         expect(refreshSession).not.toHaveBeenCalled();
+    });
+
+    it.each(['checkout', 'portal', 'status', 'refresh'] as const)('rejects %s after a workspace home update and a veto', async action => {
+        const { billing, assign } = mountBilling();
+        fetch.mockResolvedValueOnce({ userId: 'alice', url: 'https://billing.stripe.com/session' });
+        const redirect = action === 'checkout' || action === 'portal';
+        const result = redirect ? billing.redirect(action) : billing.refresh(action === 'refresh');
+        checking.value = true;
+        await nextTick();
+        // applyWorkspaceHome replaces the payload without committing a new session.
+        session.value = { ...session.value, workspaceHome: { revision: 2 } };
+        checking.value = false;
+        await result;
+        expect(assign).not.toHaveBeenCalled();
+        expect(billing.status.value).toBeNull();
+        expect(billing.error.value).toContain(redirect ? 'Could not open billing' : 'Could not check your subscription');
+        expect(refreshSession).not.toHaveBeenCalled();
+    });
+
+    it.each(['checkout', 'portal', 'status', 'refresh'] as const)('allows a fresh %s after an earlier failed session check', async action => {
+        const { billing, assign } = mountBilling();
+        const url = 'https://billing.stripe.com/session';
+        const late = Promise.withResolvers<{ url: string; userId: string }>();
+        fetch.mockReturnValueOnce(late.promise).mockResolvedValueOnce({ userId: 'alice', url });
+        const redirect = action === 'checkout' || action === 'portal';
+        const request = () => redirect ? billing.redirect(action) : billing.refresh(action === 'refresh');
+        const first = request();
+        checking.value = true;
+        sessionError.value = new Error('offline');
+        checking.value = false;
+        late.resolve({ url, userId: 'alice' });
+        await first;
+        expect(assign).not.toHaveBeenCalled();
+        expect(billing.status.value).toBeNull();
+        expect(billing.error.value).toContain('Could not');
+        await request();
+        expect(billing.error.value).toBe('');
+        if (redirect) expect(assign).toHaveBeenCalledExactlyOnceWith(url);
+        else expect(billing.status.value?.userId).toBe('alice');
+        expect(fetch).toHaveBeenCalledTimes(3);
     });
 
     it('fails closed on a failed check and reports a second failed attempt without replay', async () => {
