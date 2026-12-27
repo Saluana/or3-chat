@@ -94,6 +94,6 @@ onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'ma
 .linked-unlock__button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
 .linked-unlock__note, .linked-unlock__blocked { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
 .linked-unlock__note:empty { display: none; }
-.linked-unlock__note--error { color: var(--md-error); }
+.linked-unlock__note--error { color: color-mix(in srgb, var(--md-error) 76%, var(--md-on-surface)); }
 .linked-unlock__blocked { padding-block: 0.75rem; color: var(--md-on-surface); }
 </style>

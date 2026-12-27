@@ -877,6 +877,49 @@ describe('where the Mac app opens', () => {
         await see(() => expect(wrapper.find('[data-link-device]').exists()).toBe(true));
     });
 
+    it('restores keyboard focus after unblocking, removing, or stopping all linked devices', async () => {
+        const devices = [
+            { deviceId: 'dev-1', name: 'Phone', agentIds: [], connected: false, blocked: true, approvals: false, lockReading: false },
+            { deviceId: 'dev-2', name: 'Tablet', agentIds: [], connected: false, blocked: false, approvals: false, lockReading: false },
+        ];
+        const { host } = await mac({}, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/link') return { status: 200, body: { link: { phase: 'off' }, available: true } };
+                if (message.path === '/api/devices' && message.method === 'GET') return { status: 200, body: { devices: [...devices] } };
+                if (message.path === '/api/devices/dev-1/allow-again' && message.method === 'POST') {
+                    devices[0] = { ...devices[0]!, blocked: false };
+                    host.agents.changed('devices');
+                    return { status: 200, body: { ok: true } };
+                }
+                if (message.path === '/api/devices/dev-1' && message.method === 'DELETE') {
+                    devices.splice(0, 1);
+                    host.agents.changed('devices');
+                    return { status: 200, body: { ok: true } };
+                }
+                if (message.path === '/api/remote/stop-all' && message.method === 'POST') {
+                    devices.length = 0;
+                    host.agents.changed('devices');
+                    return { status: 200, body: { ok: true } };
+                }
+                return request(message, signal);
+            };
+        });
+        const wrapper = mountIn(DesktopAgentsPage);
+        await see(() => expect(wrapper.find('[data-allow-again]').exists()).toBe(true));
+        await wrapper.get('[data-allow-again]').trigger('click');
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-access="dev-1"]').element));
+
+        await wrapper.get('[data-access="dev-1"]').trigger('click');
+        await wrapper.get('[data-remove="dev-1"]').trigger('click');
+        await wrapper.get('[data-confirm-remove]').trigger('click');
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-access="dev-2"]').element));
+
+        await wrapper.get('[data-stop-all]').trigger('click');
+        await wrapper.get('[data-confirm-stop]').trigger('click');
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-link-device]').element));
+    });
+
     it('opens the chat of a clicked notification, again and again', async () => {
         const router = await app();
         await router.push('/');

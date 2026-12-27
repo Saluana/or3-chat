@@ -101,6 +101,11 @@ const switches = computed(() => [
 .desktop-settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .desktop-settings__list { margin: 0; padding: 0; list-style: none; }
 .desktop-settings__list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.25rem; padding-block: 0.625rem; }
+.desktop-settings__list :deep([data-slot='base'][data-state='unchecked']) {
+    padding: 1px;
+    background: color-mix(in srgb, var(--md-on-surface) 16%, var(--md-surface));
+    border: 1px solid color-mix(in srgb, var(--md-on-surface) 48%, var(--md-surface));
+}
 /* On its own, so the row's round corners don't bend it. */
 .desktop-settings__list, .desktop-settings__list li { position: relative; }
 .desktop-settings__list::before, .desktop-settings__list li::before { content: ''; position: absolute; inset: auto 0 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
@@ -109,6 +114,6 @@ const switches = computed(() => [
 .desktop-settings__text { display: flex; flex-direction: column; min-width: 0; }
 .desktop-settings__label { font-size: 0.9375rem; font-weight: 500; }
 .desktop-settings__hint { font-size: 0.8125rem; line-height: 1.45; color: var(--md-on-surface-variant); }
-.desktop-settings__error { font-size: 0.8125rem; color: var(--md-error); }
+.desktop-settings__error { font-size: 0.8125rem; color: color-mix(in srgb, var(--md-error) 76%, var(--md-on-surface)); }
 .desktop-settings__version { font-size: 0.75rem; color: var(--md-on-surface-variant); }
 </style>

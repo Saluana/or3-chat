@@ -150,15 +150,28 @@ function toggleAgent(device: LinkedDevice, agentId: string, on: boolean) {
     if (next.length) void update(device, { agentIds: next });
 }
 
+async function unblockDevice(device: LinkedDevice) {
+    if (await run(device.deviceId, () => allowAgain(device.deviceId)))
+        void focusOn(`[data-access="${device.deviceId}"]`);
+}
+
 async function removeDevice(device: LinkedDevice) {
+    const list = devices.value;
+    const index = list.findIndex(item => item.deviceId === device.deviceId);
+    const fallbackId = list[index + 1]?.deviceId ?? list[index - 1]?.deviceId;
     confirmingRemove.value = '';
-    if (await run(device.deviceId, () => remove(device.deviceId)))
+    if (await run(device.deviceId, () => remove(device.deviceId))) {
         notice.value = `${device.name} was removed. What it already saw can’t be taken back.`;
+        void focusOn(fallbackId ? `[data-access="${fallbackId}"]` : '[data-link-device]');
+    }
 }
 
 async function stopEverything() {
     confirmingStop.value = false;
-    if (await run('stop', stopAll)) notice.value = 'All access stopped.';
+    if (await run('stop', stopAll)) {
+        notice.value = 'All access stopped.';
+        void focusOn('[data-link-device]');
+    }
 }
 
 /** Not once that device is gone again. */
@@ -186,7 +199,7 @@ const linked = computed(() => {
                     </div>
                     <template v-else>
                         <div class="devices__row agent-wide-row">
-                            <button type="button" class="devices__disclosure" data-access
+                            <button type="button" class="devices__disclosure" :data-access="device.deviceId"
                                 :aria-expanded="openDevice === device.deviceId"
                                 :aria-controls="openDevice === device.deviceId ? `${ids}-${device.deviceId}` : undefined"
                                 @click="openDevice = openDevice === device.deviceId ? '' : device.deviceId">
@@ -202,7 +215,7 @@ const linked = computed(() => {
                             <UButton v-if="device.blocked" size="sm" color="neutral" variant="soft" data-allow-again
                                 class="relative z-1 shrink-0" :loading="busy === device.deviceId" :disabled="busy !== ''"
                                 :aria-label="`Allow again for ${device.name}`"
-                                @click="run(device.deviceId, () => allowAgain(device.deviceId))">Allow again</UButton>
+                                @click="unblockDevice(device)">Allow again</UButton>
                             <UIcon :name="iconNext" aria-hidden="true" class="size-4 shrink-0 transition-transform motion-reduce:transition-none"
                                 :class="{ 'rotate-180': openDevice === device.deviceId }" />
                         </div>
@@ -231,7 +244,7 @@ const linked = computed(() => {
                                     {{ agent.name }}
                                 </label>
                             </fieldset>
-                            <UButton size="sm" color="error" variant="ghost" class="-ms-3 self-start" :data-remove="device.deviceId" :disabled="busy === device.deviceId"
+                            <UButton size="sm" color="error" variant="ghost" class="devices__danger -ms-3 self-start" :data-remove="device.deviceId" :disabled="busy === device.deviceId"
                                 :aria-label="`Remove ${device.name}`" @click="askRemove(device.deviceId)">Remove</UButton>
                         </div>
                     </template>
@@ -299,7 +312,7 @@ const linked = computed(() => {
                         <UButton size="sm" color="neutral" variant="ghost" data-keep-all @click="askStop(false)">Keep</UButton>
                     </div>
                 </div>
-                <UButton v-else size="sm" color="error" variant="ghost" class="-ms-3" data-stop-all :disabled="busy !== ''"
+                <UButton v-else size="sm" color="error" variant="ghost" class="devices__danger -ms-3" data-stop-all :disabled="busy !== ''"
                     @click="askStop(true)">Stop all access</UButton>
             </div>
         </template>
@@ -310,10 +323,11 @@ const linked = computed(() => {
 .devices { display: flex; flex-direction: column; gap: 1.25rem; color: var(--md-on-surface); }
 .devices p { margin: 0; }
 .devices__muted { font-size: 0.8125rem; line-height: 1.45; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
-.devices__error { font-size: 0.875rem; color: var(--md-error); }
+.devices__error { font-size: 0.875rem; color: color-mix(in srgb, var(--md-error) 76%, var(--md-on-surface)); }
+.devices__danger { color: color-mix(in srgb, var(--md-error) 76%, var(--md-on-surface)); }
 .devices__link { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 .devices__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.devices__success { font-size: 0.9375rem; color: var(--md-success); }
+.devices__success { font-size: 0.9375rem; color: color-mix(in srgb, var(--md-success) 65%, var(--md-on-surface)); }
 .devices__steps { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding-inline-start: 1.375rem; list-style: decimal; font-size: 0.9375rem; line-height: 1.45; }
 .devices__steps li { padding-inline-start: 0.25rem; }
 .devices__steps li::marker { color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; }
@@ -346,6 +360,11 @@ const linked = computed(() => {
 .devices__blocked { display: flex; align-items: center; gap: 0.375rem; color: var(--md-on-surface); font-size: 0.8125rem; line-height: 1.45; }
 .devices__access { display: flex; flex-direction: column; padding-block: 0.25rem 0.5rem; }
 .devices__switch { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; gap: 1rem; }
+.devices__switch :deep([data-slot='base'][data-state='unchecked']) {
+    padding: 1px;
+    background: color-mix(in srgb, var(--md-on-surface) 16%, var(--md-surface));
+    border: 1px solid color-mix(in srgb, var(--md-on-surface) 48%, var(--md-surface));
+}
 .devices__switch > label::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
 .devices__switch > label { display: flex; flex-direction: column; min-width: 0; }
 .devices__label { font-size: 0.875rem; font-weight: 500; }
