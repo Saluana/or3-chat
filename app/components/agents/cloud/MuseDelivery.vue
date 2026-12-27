@@ -78,4 +78,11 @@ details :deep(.cloud-copy__value--prose) {
     max-height: 10rem;
     overflow-y: auto;
 }
+@media (pointer: coarse) {
+    details > summary {
+        display: flex;
+        align-items: center;
+        min-height: calc(44px / var(--app-ui-zoom, 1));
+    }
+}
 </style>

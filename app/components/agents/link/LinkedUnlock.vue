@@ -43,7 +43,11 @@ async function unlock(value?: string) {
     pin.value?.clear();
     pin.value?.focus();
 }
-onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'mac')) void unlock(); });
+onMounted(() => {
+    if (!now) return;
+    if (method.value === 'passkey' || method.value === 'mac') void unlock();
+    else if (method.value === 'pin') void nextTick(() => pin.value?.focus());
+});
 </script>
 
 <template>

@@ -314,4 +314,8 @@ button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus
 .agent-history { margin-block-end: 6px; padding-inline-start: 50px; }
 .history-row { gap: 0; padding-inline: 0 2px; }
 .history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding-block: 7px; padding-inline: 8px 4px; font-size: 13px; text-align: start; }
+@media (pointer: coarse) {
+    .agent-actions { gap: 4px; }
+    .history-open { min-height: calc(44px / var(--app-ui-zoom, 1)); }
+}
 </style>

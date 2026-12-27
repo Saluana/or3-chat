@@ -31,7 +31,12 @@
 .agent-row-icon:hover:enabled { background: var(--md-surface-active); color: var(--md-on-surface); }
 .agent-row-icon:focus-visible { outline: 2px solid var(--md-focus-ring); }
 .agent-row-icon:disabled { opacity: 0.38; cursor: not-allowed; }
-@media (pointer: coarse) { .agent-row-icon { width: 40px; height: 40px; } }
+@media (pointer: coarse) {
+    .agent-row-icon {
+        width: calc(44px / var(--app-ui-zoom, 1));
+        height: calc(44px / var(--app-ui-zoom, 1));
+    }
+}
 
 /* A row in a column of plain text. Its highlight reaches a little past the words on both sides. */
 .agent-wide-row { border-radius: var(--md-border-radius-small); }
