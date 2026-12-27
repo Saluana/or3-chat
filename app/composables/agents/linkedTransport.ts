@@ -87,6 +87,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
         state.connection = 'connecting';
         let live: DeviceSession | undefined;
         let onEnd = (end: SessionEnd) => { state.end = end; };
+        const onAbort = () => live?.close();
         try {
             const pipe = await access.open(link, signal);
             live = new DeviceSession(pipe, {
@@ -97,7 +98,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
                 route: route => void access.saveRoute(route).catch(() => { /* The old one may still work. */ }),
                 ended: end => onEnd(end),
             });
-            signal.addEventListener('abort', () => live?.close(), { once: true });
+            signal.addEventListener('abort', onAbort, { once: true });
             const welcome = await live.welcome;
             signal.throwIfAborted();
             session = { link, live, welcome };
@@ -106,6 +107,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
                 lockReading: welcome.lockReading === true, asleep: false, end: null,
             } satisfies Partial<LinkedState>);
             onEnd = (end) => {
+                signal.removeEventListener('abort', onAbort);
                 if (session?.live !== live) return;
                 session = undefined;
                 Object.assign(state, { connection: 'closed', lock: null, end } satisfies Partial<LinkedState>);
@@ -119,6 +121,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
             onEnd(live.end);
             throw refused(409, 'host_unreachable', link.hostName);
         } catch (error) {
+            signal.removeEventListener('abort', onAbort);
             live?.close();
             if (!signal.aborted) state.connection = 'closed';
             if (error instanceof AgentRequestError) throw error;

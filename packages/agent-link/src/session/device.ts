@@ -135,6 +135,8 @@ export class DeviceSession {
         this.#welcomed?.reject(new NoAnswer(end));
         for (const { reject } of this.#waiting.values()) reject(new NoAnswer(end));
         this.#waiting.clear();
+        this.#bodies.clear();
+        this.#statuses.clear();
         this.#handlers.ended?.(end);
     }
     #open<T>(send: (id: number) => Promise<void>, signal?: AbortSignal): Promise<T> {
