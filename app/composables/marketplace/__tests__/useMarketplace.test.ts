@@ -831,6 +831,18 @@ it('blocks duplicate retries and ignores a retry response after selection change
     expect(reconcileMock).not.toHaveBeenCalled();
 });
 
+it('clears a failed retry message when the next retry succeeds', async () => {
+    const install = useMarketplaceInstall();
+    fetchMock.mockResolvedValueOnce({ operations: [statusView({ status: 'paused', retryable: true })] });
+    await install.restore('sample.plugin');
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    await install.retry('sample.plugin');
+    expect(install.error.value).toBeTruthy();
+    fetchMock.mockResolvedValue({ operation: statusView() });
+    expect((await install.retry('sample.plugin'))?.status).toBe('completed');
+    expect(install.error.value).toBeNull();
+});
+
 it('keeps cancellation in control when Continue or Install is pressed before it returns', async () => {
     const install = useMarketplaceInstall();
     const paused = statusView({ status: 'paused', retryable: true, resumable: true });

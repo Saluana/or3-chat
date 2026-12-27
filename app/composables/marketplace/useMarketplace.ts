@@ -803,6 +803,7 @@ export function useMarketplaceInstall() {
         const id = operationId.value;
         const workspaceId = status.value.workspaceId;
         const generation = ++operationGeneration;
+        error.value = null;
         running.value = true;
         try {
             const response = await apiPost<AcquisitionResponse>(

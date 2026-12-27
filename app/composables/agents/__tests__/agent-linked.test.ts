@@ -141,6 +141,31 @@ describe('the lock', () => {
 });
 
 describe('Send when it’s back', () => {
+    it('rechecks a waiting message when an earlier attachment finishes after wake', async () => {
+        const { host, session, view, thread } = await setUp();
+        let rejectRead!: () => void;
+        const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (this: FileReader) {
+            rejectRead = () => this.dispatchEvent(new ProgressEvent('error'));
+        });
+        try {
+            const pending = session.sendMessage(thread, { text: 'First', files: [new File(['one'], 'one.txt', { type: 'text/plain' })] });
+            expect(read).toHaveBeenCalledOnce();
+            await host.sleep();
+            await vi.waitFor(() => expect(view.problem).toBe('Office Mac is asleep.'));
+            composer(thread, 'Second').controller.sendWhenBack();
+            host.wake();
+            await vi.waitFor(() => expect(session.state.status).toBe('ready'), 3000);
+            await vi.waitFor(() => expect(view.locked).toBe(false));
+            expect(session.state.held?.sending).toBe(false);
+            rejectRead();
+            expect((await pending).outcome).toBe('rejected');
+            await vi.waitFor(() => expect(host.agents.received).toHaveLength(1));
+            await vi.waitFor(() => expect(session.state.held).toBeNull());
+        } finally {
+            read.mockRestore();
+        }
+    });
+
     it('waits, then sends once', async () => {
         const { host, session, view, thread } = await setUp();
         await host.sleep();
