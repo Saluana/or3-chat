@@ -6,6 +6,7 @@ import { THREAD, agentThread, fakeConnector } from '../../../composables/agents/
 import { agentCommandWarning } from '../../../../shared/agents/commands';
 import AgentPermissionSelector from '../AgentPermissionSelector.vue';
 import AgentModelSelector from '../AgentModelSelector.vue';
+import LinkedPinInput from '../link/LinkedPinInput.vue';
 import AgentCommandMenu from '../AgentCommandMenu.vue';
 import AgentToolActivity from '../AgentToolActivity.vue';
 
@@ -116,4 +117,20 @@ describe('Native agent controls', () => {
         expect(wrapper.get('details summary').text()).toContain('Verifier');
         expect(wrapper.get('details').text()).toContain('Read notes');
     });
+});
+
+it('keeps the hidden PIN cursor on the highlighted box after a tap or arrow key', async () => {
+    const wrapper = mount(LinkedPinInput, { props: { label: 'PIN' } });
+    const field = wrapper.get('input');
+    await field.setValue('1234');
+    for (const event of ['click', 'keyup']) {
+        field.element.setSelectionRange(3, 3);
+        await field.trigger(event);
+        expect(field.element.selectionStart).toBe(4);
+    }
+    field.element.select();
+    await field.trigger('keyup');
+    expect(field.element.selectionStart).toBe(0);
+    await field.setValue('654 321');
+    expect(wrapper.emitted('complete')).toEqual([['654321']]);
 });
