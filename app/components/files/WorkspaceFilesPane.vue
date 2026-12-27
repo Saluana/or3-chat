@@ -186,7 +186,7 @@ const projectReveal = useProjectExplorerReveal();
 const filesReveal = useFilesExplorerReveal();
 const { openProjectSidebar } = useProjectSidebar();
 let revealId: string | undefined;
-let uploadDestination: string | null = null;
+let uploadSelection: { origin: WorkspaceOperationScope; destination: string | null } | undefined;
 let uploadResultTimer: ReturnType<typeof setTimeout> | undefined;
 const readOnly = ref(false);
 const typeFilter = ref('all');
@@ -567,7 +567,8 @@ async function moveSelection(destination: string | null) {
     });
 }
 function chooseUpload() {
-    uploadDestination = activeExplorer.value ? folderId.value : null;
+    if (!scope) return;
+    uploadSelection = { origin: scope, destination: activeExplorer.value ? folderId.value : null };
     uploadInput.value?.click();
 }
 function dropFiles(event: DragEvent, destination: string | null) {
@@ -1165,10 +1166,12 @@ async function intake(files: File[], retry = false, destination = activeExplorer
 async function upload(event: Event) {
     const input = event.target as HTMLInputElement;
     const files = Array.from(input.files ?? []);
-    const destination = uploadDestination;
-    uploadDestination = null;
+    const selection = uploadSelection;
+    uploadSelection = undefined;
     input.value = '';
-    await intake(files, false, destination);
+    // A native picker can outlive the workspace that opened it.
+    if (!selection || selection.origin !== scope) return;
+    await intake(files, false, selection.destination);
 }
 async function change(row: Post, changes: { title?: string; trashed?: boolean }) {
     await run(async origin => {
@@ -1547,6 +1550,7 @@ function resetScope(resumePreviewId?: string) {
     moveMounted.value = false;
     inspectorScope.value++;
     releaseInspectors();
+    uploadSelection = undefined;
     generation++; scope = null; pendingBackfill.value = null; organization.value = undefined;
     filesWorkspace.value = getActiveWorkspaceId() ?? 'local';
     clearSelection(); revealId = undefined; rows.value = []; fileDetails.value = {}; clearPreview(); rename.value = false;
