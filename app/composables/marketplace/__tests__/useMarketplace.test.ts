@@ -830,3 +830,22 @@ it('blocks duplicate retries and ignores a retry response after selection change
     expect(install.operationId.value).toBeNull();
     expect(reconcileMock).not.toHaveBeenCalled();
 });
+
+it('keeps cancellation in control when Continue or Install is pressed before it returns', async () => {
+    const install = useMarketplaceInstall();
+    const paused = statusView({ status: 'paused', retryable: true, resumable: true });
+    fetchMock.mockResolvedValueOnce({ operations: [paused] });
+    await install.restore('sample.plugin');
+    let finish!: (value: unknown) => void;
+    fetchMock.mockClear().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+        .mockResolvedValue({ operation: statusView() });
+    const cancel = install.cancel();
+    expect(install.canceling.value).toBe(true);
+    await install.retry('sample.plugin');
+    await install.start({ pluginId: 'sample.plugin' });
+    finish({ operation: statusView({ status: 'canceled', canceled: true }) });
+    await cancel;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(install.status.value?.status).toBe('canceled');
+    expect(install.canceling.value).toBe(false);
+});
