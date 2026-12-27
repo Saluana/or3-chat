@@ -683,28 +683,44 @@ async function recoverLocalCopy() {
     const owner = paneConflict.value ? conflictKey() : undefined;
     const isCurrent = () => origin.isCurrent() && current.state.doc === document && titleDraft.value === title;
     restoring.value = true;
-    recoveredId.value = undefined;
-    recoveryMessage.value = '';
+    // A retry can invalidate a previously committed copy. An uncommitted
+    // write failure leaves this undefined.
+    let committed: { id: string; title: string } | 'unverified' | null | undefined;
     try {
-        const copy = await saveDocumentRecoveryCopy(origin.id, { title, content: document.toJSON() }, { conflictOwner: owner, isCurrent }, origin.db);
+        const copy = await saveDocumentRecoveryCopy(origin.id, { title, content: document.toJSON() }, {
+            conflictOwner: owner, isCurrent,
+            onRecoveryCopy(saved) { committed = saved; },
+        }, origin.db);
         if (!origin.isCurrent()) return;
         captureSave.cancel();
         ai.reset();
         if (owner) {
             if (!isCurrent()) return;
             paneConflict.value = false;
-            await loadActiveDocument(origin.id);
+            await loadActiveDocument(origin.id, true);
         } else {
             // The shared store acknowledgement refreshes clean buffers. Do not
             // mistake that owned refresh for intervening user typing.
             await nextTick();
         }
-        if (editorDb.value === origin.db && props.documentId === origin.id) {
+        if (origin.inScope() && documentLoaded.value && !switchingDocument.value) {
             recoveredId.value = copy.id;
             recoveryMessage.value = `Your local edits were saved as “${copy.title}” in Files. The original has been reloaded.`;
         }
     } catch (caught) {
-        if (origin.isCurrent()) recoveryMessage.value = presentError(caught, { fallbackMessage: 'The copy could not be saved. Your draft is still retained.' }).message;
+        if (!origin.isCurrent()) return;
+        if (committed === 'unverified') {
+            recoveredId.value = undefined;
+            recoveryMessage.value = 'The recovered copy could not be verified. Your draft is still retained. Try again to check the copy.';
+        } else if (committed) {
+            recoveredId.value = committed.id;
+            recoveryMessage.value = `Your local edits were saved as “${committed.title}” in Files. The original could not be reloaded. Your draft is still retained.`;
+        } else {
+            recoveredId.value = undefined;
+            recoveryMessage.value = committed === null
+                ? 'The recovered copy changed or is unavailable. Your draft is still retained. Save a local copy again to keep your edits.'
+                : presentError(caught, { fallbackMessage: 'The copy could not be saved. Your draft is still retained.' }).message;
+        }
     } finally {
         restoring.value = false;
     }
@@ -792,10 +808,10 @@ function revisionOrigin() {
     const generation = getWorkspaceGeneration();
     const account = getLocalWorkspaceSession()?.user?.id;
     const load = loadGeneration;
-    return { db, id, current, isCurrent: () => !didUnmount && editorDb.value === db && getDb() === db
-        && props.documentId === id && editor.value === current && !current?.isDestroyed && load === loadGeneration
-        && !switchingDocument.value
-        && getWorkspaceGeneration() === generation && getLocalWorkspaceSession()?.user?.id === account };
+    const inScope = () => !didUnmount && editorDb.value === db && getDb() === db && props.documentId === id
+        && getWorkspaceGeneration() === generation && getLocalWorkspaceSession()?.user?.id === account;
+    return { db, id, current, inScope, isCurrent: () => inScope() && editor.value === current && !current?.isDestroyed
+        && load === loadGeneration && !switchingDocument.value };
 }
 
 async function saveAutomaticRevision(token: number) {
@@ -1206,7 +1222,7 @@ function registerActiveSession(id: string): void {
     });
 }
 
-async function loadActiveDocument(id: string) {
+async function loadActiveDocument(id: string, alreadyRead = false) {
     captureSave.cancel();
     const db = editorDb.value;
     if (documentOwnership?.id !== id || documentOwnership.db !== db) {
@@ -1227,7 +1243,7 @@ async function loadActiveDocument(id: string) {
         editorDb.value === db && loadGeneration === generation;
     try {
         const [record, extensions] = await Promise.all([
-            loadDocument(id, db),
+            alreadyRead ? state.value.record : loadDocument(id, db),
             warm ? undefined : loadDocumentEditorExtensions(),
         ]);
         if (!isCurrent()) return;

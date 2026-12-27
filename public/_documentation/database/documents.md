@@ -30,9 +30,21 @@ The original stored content is preserved, with **Download original document** an
 
 When a save conflicts, **Save local copy and reload** first saves the local draft
 as a separate document in Files, then reloads the original with the other tab
-or pane’s saved edits. Use **Open recovered copy** to review your local edits. It preserves the
-committed version and other panes' pending drafts. If the copy cannot be saved or
-the draft changes during recovery, the original pending draft remains retained.
+or pane’s saved edits. Use **Open recovered copy** to review your local edits.
+If the original cannot reload, the link stays available and your draft stays open.
+Retrying in the same session reuses the saved copy if both the draft and the copy
+are unchanged. If verification fails, the editor hides the link and keeps your
+draft. Retry to check the same copy again. If the copy changed or was deleted,
+the editor removes the link and keeps the draft. Choose **Save local copy and
+reload** again to save a new copy.
+New edits and other panes’ pending drafts stay separate. If saving
+the copy fails, your draft remains available to retry.
+
+A saved recovery copy keeps its own references to embedded images, even if
+reloading the original fails and you later discard the draft in another tab.
+The editor clears only matching draft image claims before releasing their counts.
+An interruption at that point can leave an extra count. File deletion also checks
+saved documents and unsaved drafts directly.
 
 Native documents remain local-first. A saved row exceeding the shared 256 KiB
 sync payload ceiling shows a size warning; its content is never truncated. Use

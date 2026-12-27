@@ -143,6 +143,56 @@ describe('document storage integrity and reference reads', () => {
         expect((await db.posts.get(id))?.title).toBe('Concurrent title');
     });
 
+    it.each(['before acknowledgement', 'after acknowledgement', 'blocked acknowledgement', 'reload failure'])(
+        'keeps independent copy ownership through recovery interruption (%s)', async mode => {
+            const store = await import('~/composables/documents/useDocumentsStore');
+            const storage = await import('~/db/documents');
+            const files = await import('~/db/files');
+            const journal = await import('~/utils/documents/document-recovery');
+            const hash = `sha256:${'f'.repeat(64)}`;
+            const content = { type: 'doc' as const, content: [{ type: 'or3Image', attrs: { hash } }] };
+            const { id, title } = await createDocumentInDb(db, { title: 'Original' });
+            await store.loadDocument(id, db);
+            await db.file_meta.put({ hash, kind: 'image', name: 'image', mime_type: 'image/png', size_bytes: 1,
+                ref_count: 1, created_at: 1, updated_at: 1, clock: 1, deleted: false });
+            store.setDocumentContent(id, content, db);
+            store.registerDocumentIntake(id, hash, db);
+            const key = journal.documentDraftKeys(journal.documentRecoveryScope(db.name), id)[0]!;
+            const before = localStorage.getItem(key)!;
+            const create = storage.createDocumentInDb;
+            if (mode === 'before acknowledgement') {
+                vi.spyOn(storage, 'createDocumentInDb').mockImplementationOnce(async (...args) => {
+                    await create(...args);
+                    throw new Error('Interrupted after IndexedDB commit');
+                });
+            }
+            if (mode === 'blocked acknowledgement') vi.spyOn(journal, 'acknowledgeDocumentDraft').mockReturnValueOnce(false);
+            if (mode === 'after acknowledgement') vi.spyOn(files, 'changeRefCount').mockRejectedValueOnce(new Error('Interrupted before decrement'));
+            const read = vi.spyOn(storage, 'getDocumentInDb').mockRejectedValue(new Error('Reload failed'));
+            try {
+                await expect(store.saveDocumentRecoveryCopy(id, { title, content }, { isCurrent: () => true }, db))
+                    .rejects.toThrow(mode === 'before acknowledgement' ? 'Interrupted after IndexedDB commit' : 'Reload failed');
+                const copy = (await db.posts.toArray()).find(row => row.id !== id)!;
+                expect(copy.file_hashes).toContain(hash);
+                const pending = mode === 'before acknowledgement' || mode === 'blocked acknowledgement';
+                expect(localStorage.getItem(key)).toBe(pending ? before : JSON.stringify({ ...JSON.parse(before), provisionalRefs: undefined }));
+                expect((await db.file_meta.get(hash))?.ref_count).toBe(mode === 'reload failure' ? 1 : 2);
+                if (mode !== 'before acknowledgement') {
+                    await expect(store.saveDocumentRecoveryCopy(id, { title, content }, { isCurrent: () => true }, db))
+                        .rejects.toThrow('Reload failed');
+                    expect(read).toHaveBeenCalledTimes(2);
+                    expect(await db.posts.count()).toBe(2);
+                }
+                localStorage.removeItem(key);
+                await expect(files.softDeleteMany([hash])).rejects.toThrow('retained workspace content');
+                await expect(files.hardDeleteMany([hash])).rejects.toThrow('retained workspace content');
+            } finally {
+                vi.restoreAllMocks();
+                localStorage.removeItem(key);
+            }
+        },
+    );
+
     // A sidebar rename calls updateDocument without an expected editor snapshot;
     // the editor supplies one. Another writer can delete or edit the row while
     // the async hooks prepare the update.
