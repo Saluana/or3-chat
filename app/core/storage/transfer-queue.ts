@@ -857,7 +857,10 @@ export class FileTransferQueue {
                 await cleanupFileCache(context.db, context.workspaceId, this.provider, settings, guard, transfer.direction === 'download');
             })().catch(() => {}); // Cache maintenance cannot fail a committed transfer.
         } catch (error) {
-            if ((error as Error | undefined)?.name === 'LeaseLostError' || (controller.signal.reason as Error | undefined)?.name === 'LeaseLostError') return;
+            if ((error as Error | undefined)?.name === 'LeaseLostError' || (controller.signal.reason as Error | undefined)?.name === 'LeaseLostError') {
+                this.partialDownloads.delete(transfer.id);
+                return;
+            }
             if (this.isDatabaseClosedError(error)) {
                 await this.requeueTransferAfterDatabaseClose(transfer, context);
                 return;
@@ -950,9 +953,7 @@ export class FileTransferQueue {
                 lease_expires_at: undefined,
                 lease_token: undefined,
             }, context.db, transfer.lease_token);
-            if (!updated) {
-                return;
-            }
+            if (!updated) return;
 
             if (failed) {
                 this.rejectWaiters(transfer.id, Object.assign(new Error(message), metadata));
@@ -1657,7 +1658,26 @@ export class FileTransferQueue {
         const chunks: BlobPart[] = partial ? [partial.blob] : [];
         let received = partial?.blob.size ?? 0;
         let lastUpdate = 0;
-        const abort = () => { void reader.cancel('transfer aborted').catch(() => {}); };
+        const retainPrefix = () => {
+            if (received <= 0 || received >= total || this.scopeGeneration !== scopeGeneration) return;
+            const blob = new Blob(chunks);
+            this.partialDownloads.delete(transfer.id);
+            let used = [...this.partialDownloads.values()].reduce((sum, item) => sum + item.blob.size, 0);
+            while (used + blob.size > MAX_PARTIAL_DOWNLOAD_BYTES && this.partialDownloads.size) {
+                const oldest = this.partialDownloads.keys().next().value!;
+                used -= this.partialDownloads.get(oldest)!.blob.size;
+                this.partialDownloads.delete(oldest);
+            }
+            this.partialDownloads.set(transfer.id, { blob, etag: etag!, total, storageId, hash: transfer.hash });
+        };
+        const abort = () => {
+            // The deadline race can release the claim before reader cleanup finishes.
+            // Capture synchronously so late cleanup cannot undo cancellation or a scope change.
+            if (signal.reason?.name === 'TimeoutError' && transfer.lease_token &&
+                this.claims.get(transfer.id)?.token === transfer.lease_token &&
+                this.abortControllers.get(transfer.id)?.signal.aborted === false) retainPrefix();
+            void reader.cancel('transfer aborted').catch(() => {});
+        };
         signal.addEventListener('abort', abort, { once: true });
         try {
             for (;;) {
@@ -1677,18 +1697,11 @@ export class FileTransferQueue {
             return { blob: new Blob(chunks, { type: mime }), bytesTotal: total };
         } catch (error) {
             await reader.cancel().catch(() => {});
-            if ((error as Error | undefined)?.name !== 'LeaseLostError' && received > 0 && received < total && this.scopeGeneration === scopeGeneration &&
-                (!signal.aborted || this.requeueOnAbort.has(transfer.id))) {
-                const blob = new Blob(chunks);
-                this.partialDownloads.delete(transfer.id);
-                let used = [...this.partialDownloads.values()].reduce((sum, item) => sum + item.blob.size, 0);
-                while (used + blob.size > MAX_PARTIAL_DOWNLOAD_BYTES && this.partialDownloads.size) {
-                    const oldest = this.partialDownloads.keys().next().value!;
-                    used -= this.partialDownloads.get(oldest)!.blob.size;
-                    this.partialDownloads.delete(oldest);
-                }
-                this.partialDownloads.set(transfer.id, { blob, etag: etag!, total, storageId, hash: transfer.hash });
-            }
+            // Deadlines already captured their prefix synchronously. A later claim
+            // can pause under the same transfer ID while this reader cleans up.
+            const paused = signal.reason === OFFLINE_ABORT && this.requeueOnAbort.has(transfer.id) &&
+                this.claims.get(transfer.id)?.token === transfer.lease_token;
+            if ((error as Error | undefined)?.name !== 'LeaseLostError' && (!signal.aborted || paused)) retainPrefix();
             throw error;
         } finally {
             signal.removeEventListener('abort', abort);
@@ -1900,6 +1913,9 @@ export class FileTransferQueue {
             await this.updateTransfer(id, patch, db, claimToken);
             return true;
         } catch (error) {
+            // Only a successful settlement can carry a prefix into a retry.
+            // An offline pause can lose its lease just like a deadline.
+            this.partialDownloads.delete(id);
             if ((error as Error | undefined)?.name === 'LeaseLostError') return false;
             if (!this.isDatabaseClosedError(error)) {
                 throw error;

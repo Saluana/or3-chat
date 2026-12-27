@@ -131,6 +131,20 @@ describe('webhook Nitro plugin runtime', () => {
         vi.restoreAllMocks();
     });
 
+    it.each([[2, 1, 1], [1, 72, 0], [2, 2, 0]])('warns only at startup for retry %i and retention %i', async (maxRetryHours, logRetentionHours, warnings) => {
+        const config = baseConfig();
+        Object.assign(config.webhooks, { maxRetryHours, logRetentionHours });
+        useRuntimeConfigMock.mockReturnValue(config);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { startWebhookRuntime } = await import('../20.webhooks');
+        const runtime = startWebhookRuntime(createNitroApp());
+        expect(warn).toHaveBeenCalledTimes(warnings);
+        await vi.advanceTimersByTimeAsync(7_200_000);
+        expect(warn).toHaveBeenCalledTimes(warnings);
+        expect(createWebhookDispatcherMock.mock.calls[0]?.[1]).toMatchObject({ maxRetryHours, logRetentionHours });
+        runtime?.stop();
+    });
+
     it('starts the bridge and dispatcher when enabled', async () => {
         const { startWebhookRuntime } = await import('../20.webhooks');
         const nitroApp = createNitroApp();

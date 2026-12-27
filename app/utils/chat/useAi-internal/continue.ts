@@ -78,6 +78,7 @@ import {
     CONTINUATION_PREFIX,
     CONTINUE_TAIL_CHARS,
     createContinuationDeltaNormalizer,
+    readContinuationEvents,
 } from '~~/shared/chat/continuation';
 import type { BackgroundJobTracker } from './types';
 import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
@@ -760,7 +761,10 @@ export async function continueMessageImpl(
         let skippedImages = 0;
         let finalProgressStarted = false;
         try {
-            for await (const ev of stream) {
+            const events = readContinuationEvents(stream, () => {
+                if (ownsThread() && !isStopped()) appendTextDelta(continuationNormalizer.finish('interrupted'));
+            });
+            for await (const ev of events) {
                 if (!ownsThread()) throw new ContinuationOwnershipLost();
                 if (ev.type === 'done') {
                     outputBudget = reduceNormalizedStreamEvent(outputBudget, ev);
@@ -817,6 +821,7 @@ export async function continueMessageImpl(
             }
 
             stopHeartbeat();
+            if (!request.ownsView()) throw new ContinuationOwnershipLost();
             appendTextDelta(continuationNormalizer.finish());
             if (skippedImages) {
                 const note = `\n\n${skippedImages} generated ${skippedImages === 1 ? 'image was' : 'images were'} not saved. This workspace allows ${chatLimits.generatedImages} per reply.`;

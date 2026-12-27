@@ -79,7 +79,7 @@ describe('stream message normalization', () => {
     it('emits a single final character immediately when replay cannot grow', () => {
         const stream = createContinuationDeltaNormalizer('abc');
 
-        expect(stream.push('>>c')).toBe(' c');
+        expect(stream.push('>>c')).toBe('c');
         expect(stream.finish()).toBe('');
     });
 
@@ -87,7 +87,7 @@ describe('stream message normalization', () => {
         const stream = createContinuationDeltaNormalizer('abc');
 
         expect(stream.push('>>ab')).toBe('');
-        expect(stream.finish()).toBe(' ab');
+        expect(stream.finish()).toBe('ab');
         expect(stream.finish()).toBe('');
     });
 
@@ -108,15 +108,28 @@ describe('stream message normalization', () => {
         ['M', ' stood', ' stood'],
     ])('joins a split stream after %s', (previous, next, expected) => {
         const stream = createContinuationDeltaNormalizer(previous);
-        const result = stream.push('>') + stream.push('>' + next.slice(0, 1))
+        const result = stream.push(next.slice(0, 1))
             + stream.push(next.slice(1)) + stream.finish();
         expect(result).toBe(expected);
+    });
+
+    it.each([
+        ['revolu', 'tion', 'revolution'],
+        ['12', '345', '12345'],
+        ['Hello', ' world', 'Hello world'],
+        ['Hello', 'world', 'Helloworld'],
+        ['The dog', 'dog walked.', 'The dog walked.'],
+    ])('honors the explicit marker after %s with %j', (base, delta, expected) => {
+        const stream = createContinuationDeltaNormalizer(base);
+        const result = stream.push('>') + stream.push('>' + delta[0])
+            + stream.push(delta.slice(1)) + stream.finish();
+        expect(base + result).toBe(expected);
     });
 
     it('adds continuation boundary spacing exactly once across chunks', () => {
         const normalizer = createContinuationDeltaNormalizer('Hello');
 
-        expect(normalizer.push('>>world')).toBe(' world');
+        expect(normalizer.push('world')).toBe(' world');
         expect(normalizer.push(' again')).toBe(' again');
         expect(normalizer.finish()).toBe('');
     });

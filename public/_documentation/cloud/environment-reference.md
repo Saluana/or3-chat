@@ -363,8 +363,8 @@ encryption key is required before webhook creation.
 | `OR3_WEBHOOKS_RATE_LIMIT_PER_MINUTE` | `120` | Delivery rate limit. |
 | `OR3_WEBHOOKS_DELIVERY_TIMEOUT_MS` | `10000` | HTTP delivery timeout. |
 | `OR3_WEBHOOKS_BLOCK_PRIVATE_IPS` | `true` | Block private, loopback, link-local, multicast, and reserved target addresses. Set to `false` only for intentional local development. |
-| `OR3_WEBHOOKS_MAX_RETRY_HOURS` | `1` | Retry horizon. |
-| `OR3_WEBHOOKS_LOG_RETENTION_HOURS` | `72` | Delivery-log retention. |
+| `OR3_WEBHOOKS_MAX_RETRY_HOURS` | `1` | Hours from enqueue to the delivery deadline, capped by log retention. |
+| `OR3_WEBHOOKS_LOG_RETENTION_HOURS` | `72` | Hours to retain delivery logs and queued payloads. Cleanup runs hourly. Shorter retention limits retries and triggers a startup warning. |
 
 ## Admin, plugins, and persistent paths
 

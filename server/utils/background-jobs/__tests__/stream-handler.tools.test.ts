@@ -1,3 +1,4 @@
+import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES } from '~~/shared/chat/tool-limits';
 import { createNormalizedStreamState } from '~~/shared/chat/normalized-stream-reducer';
 import { readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import { useRuntimeConfig } from '#imports';
@@ -1406,6 +1407,46 @@ describe('background usage through terminal history', () => {
         expect(delivered[0]?.status).toBe(job.status);
         return { job: reloaded, snapshot: delivered[0]! };
     }
+
+    it.each([
+        [false, 'disconnect'], [true, 'disconnect'],
+        [false, 'partial marker'], [true, 'partial marker'],
+        [false, 'lease loss'], [true, 'lease loss'],
+        [false, 'budget'], [true, 'budget'],
+    ] as const)('fences interrupted continuation text (tools %s, %s)', async (tools, scenario) => {
+        const { jobId, context } = await admitted(tools);
+        const contentBase = 'She opened the door and he';
+        Object.assign(context.execution, {
+            contentBase, continuation: { prefix: '>>' },
+            reasoningBase: scenario === 'budget' ? 'x'.repeat(MAX_CANONICAL_MESSAGE_OUTPUT_BYTES) : '',
+        });
+        context.execution.history.kind = 'continuation';
+        const parts = scenario === 'partial marker' ? ['>'] : ['>', '> opened', ' the door'];
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({
+            async pull(controller) {
+                if (!parts.length) {
+                    if (scenario === 'lease loss') {
+                        const now = Date.now();
+                        await memoryJobProvider.claimJob!(jobId, 'successor', now + 60001, now + 120000);
+                    }
+                    return controller.error(new Error('Provider disconnected'));
+                }
+                const event = { choices: [{ delta: { content: parts.shift() } }] };
+                controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+            },
+        }))));
+        const run = executeBackgroundJob(jobId, context, memoryJobProvider);
+        if (scenario === 'lease loss') {
+            await expect(run).rejects.toMatchObject({ name: 'BackgroundJobLeaseLostError' });
+            expect(getJobLiveState(jobId)?.content).toBe(contentBase);
+            expect(finalize).not.toHaveBeenCalled();
+            return;
+        }
+        await expect(run).rejects.toThrow();
+        const { job, snapshot } = await terminal(jobId);
+        expect(job.status).toBe('error');
+        expect(snapshot.content).toBe(scenario === 'disconnect' ? contentBase + ' opened the door' : contentBase);
+    });
 
     it('classifies history failures from structured metadata, not their wording', async () => {
         const { jobId } = await admitted(false);

@@ -100,9 +100,12 @@ changes reject stale saves; completed work cannot update a replaced presentation
 row or a disposed editor.
 
 Reopen **Edit** after a reload to recover an unfinished message edit in the same
-account, workspace and conversation. If someone changed the message while you
-were editing it, review their version first. Choose **Save my version** only
-if you want to replace it with yours.
+account, workspace and conversation. A second pane in the same browser tab
+leaves an open pane’s draft alone. After the panes close, you can recover
+their unfinished edits one at a time. **Save** or **Cancel** resolves only the draft
+you see. Open **Edit** again to review the next one. If the saved message has
+changed, review its latest version first. Choose **Save my version** only if
+you want to replace it with yours.
 
 User-message edits preserve plain text, including literal Markdown, angle brackets,
 ampersands, entity spellings and line breaks. They do not parse or serialize that
@@ -163,6 +166,15 @@ When a model reaches its output limit, **Output limit reached** appears at the e
 A reply with text offers **Continue** to append to the same message, including
 after reload. Another cutoff keeps the action available. A normal completion
 clears the notice. Filtered replies and empty output offer no Continue action.
+
+When a provider starts a continuation with `>>`, the next character joins the
+reply exactly as written. For example, `revolu` followed by `>>tion` becomes
+`revolution`. Without the marker, Continue can supply a missing space. It removes
+a replayed suffix in either case. If the provider disconnects while the request
+still owns the reply, Continue keeps received text within the output budget,
+including text still being checked for replay. If the stream breaks between the
+two marker characters, the first `>` is discarded. The reply stays interrupted
+and can be continued again.
 
 Continuation claims the assistant's current revision and live parent in one write
 transaction before provider dispatch. Another pane preparing that same revision

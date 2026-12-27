@@ -8,6 +8,7 @@ import { getWriteTxTableNames } from '~/db/util';
 import type { FileTransfer } from '~~/shared/storage/types';
 import { DEFAULT_FILE_POLICY } from '~~/shared/storage/file-policy';
 import { createOrRefFile, softDeleteFile } from '~/db/files';
+import { transferDeadlineMs } from '../transfer-queue-support';
 import * as queues from '../transfer-queue';
 import { createGatewayStorageProvider } from '../providers/gateway-storage-provider';
 import type { ObjectStorageProvider, PresignedUrlResult } from '../types';
@@ -383,6 +384,140 @@ describe('durable storage recovery contracts', () => {
         expect(await (await executor.ensureDownloadedBlob(hash))?.text()).toBe('hello');
         expect(requests).toEqual([{ range: null, validator: null }, { range: 'bytes=2-', validator: '"original-v1"' }]);
         expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('hello');
+    });
+
+    it.each(['second deadline', 'changed validator', 'lease loss'])('recovers from a download deadline followed by %s', async mode => {
+        const db = await database();
+        await db.file_meta.put({ ...meta(), storage_id: 'original' });
+        const storage = provider();
+        let grants = 0;
+        vi.mocked(storage.getPresignedDownloadUrl).mockImplementation(async () => ({
+            url: `/api/storage/fs/download?token=${++grants}`, expiresAt: Date.now() + 60_000,
+        }));
+        const deadlines: Array<() => void> = [];
+        const schedule = globalThis.setTimeout;
+        vi.stubGlobal('setTimeout', (callback: () => void, ms: number, ...args: unknown[]) => {
+            if (ms === transferDeadlineMs(5)) deadlines.push(callback);
+            return schedule(callback, ms, ...args);
+        });
+        const requests: Array<Array<string | null>> = [];
+        vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+            const headers = new Headers(init.headers);
+            requests.push([headers.get('range'), headers.get('if-range')]);
+            const offset = Number(headers.get('range')?.slice(6, -1) ?? 0);
+            const changed = mode === 'changed validator' && requests.length === 2;
+            const body = requests.length < 3 && !changed
+                ? new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('hello'.slice(offset, offset + 2))); } })
+                : 'hello'.slice(offset);
+            return new Response(body, { status: offset ? 206 : 200, headers: {
+                'content-length': String(5 - offset), 'accept-ranges': 'bytes', etag: changed ? '"v2"' : '"v1"',
+                ...(offset ? { 'content-range': `bytes ${offset}-4/5` } : {}),
+            } });
+        });
+        const executor = queue(db, storage, { backoffBaseMs: 1 });
+        executor.setWorkspaceId('ws', 'account-a');
+        const transfer = await executor.enqueue(hash, 'download');
+        const row = () => db.file_transfers.get(transfer!.id);
+        await until(async () => (await row())?.bytes_done === 2);
+        deadlines[0]!();
+        await until(() => requests.length >= 2);
+        expect(requests[1]).toEqual(['bytes=2-', '"v1"']);
+        if (mode !== 'changed validator') {
+            await until(async () => (await row())?.bytes_done === 4);
+            expect(await row()).toMatchObject({ attempts: 0, consecutive_deferrals: 1 });
+            expect(await db.file_blobs.get(hash)).toBeUndefined();
+            if (mode === 'lease loss') {
+                // A replacement claims the row before timeout settlement, then its lease expires.
+                await db.file_transfers.update(transfer!.id, {
+                    lease_owner: 'replacement', lease_token: 'replacement', lease_expires_at: Date.now() + 100,
+                });
+            }
+            deadlines[1]!();
+        }
+        await until(async () => (await row())?.state === 'done');
+        expect(requests.slice(2)).toEqual([mode === 'second deadline' ? ['bytes=4-', '"v1"'] : [null, null]]);
+        expect(grants).toBe(3);
+        expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('hello');
+    });
+
+    it.each(['retained', 'replaced', 'lost on pause'])('checks deadline prefix reuse across an offline pause (lease %s)', async mode => {
+        const db = await database();
+        await db.file_meta.put({ ...meta(), storage_id: 'original' });
+        const storage = provider();
+        vi.mocked(storage.getPresignedDownloadUrl).mockResolvedValue({
+            url: '/api/storage/fs/download?token=test', expiresAt: Date.now() + 60_000,
+        });
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+        const cleanup = deferred<void>();
+        const release = deferred<void>();
+        let deadline!: () => void;
+        const schedule = globalThis.setTimeout;
+        vi.stubGlobal('setTimeout', (callback: () => void, ms: number, ...args: unknown[]) => {
+            if (ms === transferDeadlineMs(5)) deadline = callback;
+            return schedule(callback, ms, ...args);
+        });
+        if (mode === 'replaced') {
+            db.file_transfers.hook('updating', patch => {
+                if ('bytes_done' in patch && patch.bytes_done === 2) throw new Error('Progress write failed');
+            });
+        }
+        const requests: Array<Array<string | null>> = [];
+        vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+            const headers = new Headers(init.headers);
+            requests.push([headers.get('range'), headers.get('if-range')]);
+            if (requests.length === 1) return new Response(new ReadableStream({
+                start(controller) { controller.enqueue(new TextEncoder().encode('he')); },
+                cancel() { cleanup.resolve(); return release.promise; },
+            }), { headers: { 'content-length': '5', 'accept-ranges': 'bytes', etag: '"v1"' } });
+            if (requests.length === 2) return new Promise<Response>((_, reject) => {
+                init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+            });
+            if (headers.has('range')) return new Response('llo', { status: 206, headers: {
+                'content-length': '3', 'content-range': 'bytes 2-4/5', etag: '"v1"',
+            } });
+            return new Response('hello');
+        });
+        const executor = queue(db, storage, { backoffBaseMs: 1 });
+        executor.setWorkspaceId('ws', 'account-a');
+        const transfer = await executor.enqueue(hash, 'download');
+        const row = () => db.file_transfers.get(transfer!.id);
+        if (mode === 'replaced') {
+            await cleanup.promise;
+            await db.file_transfers.update(transfer!.id, {
+                lease_owner: 'other', lease_token: 'other', lease_expires_at: Date.now() + 100,
+            });
+        } else {
+            await until(async () => (await row())?.bytes_done === 2);
+        }
+        deadline();
+        await until(() => requests.length === 2);
+        if (mode === 'lost on pause') {
+            await db.file_transfers.update(transfer!.id, {
+                lease_owner: 'other', lease_token: 'other', lease_expires_at: Date.now() + 100,
+            });
+        }
+        // Let the stream finish cancellation just as the next claim pauses.
+        release.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        online.mockReturnValue(false);
+        window.dispatchEvent(new Event('offline'));
+        if (mode === 'lost on pause') {
+            const worker = executor as unknown as { running: Set<string> };
+            await until(() => !worker.running.size);
+            expect(await row()).toMatchObject({ state: 'running', lease_token: 'other' });
+        } else {
+            await until(async () => (await row())?.state === 'queued');
+            expect(await row()).toMatchObject({ attempts: 0, retry_at: 0 });
+        }
+        expect(await db.file_blobs.get(hash)).toBeUndefined();
+        online.mockReturnValue(true);
+        window.dispatchEvent(new Event('online'));
+        await until(async () => (await row())?.state === 'done');
+        expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('hello');
+        const full = [null, null];
+        const resume = ['bytes=2-', '"v1"'];
+        expect(requests).toEqual([full, mode === 'replaced' ? full : resume, mode === 'retained' ? resume : full]);
     });
 
     it.each(['full', 'bad-range'] as const)('safely restarts when the server returns %s after a partial download', async mode => {

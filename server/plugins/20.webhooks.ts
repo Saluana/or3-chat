@@ -51,6 +51,14 @@ export function startWebhookRuntime(
         return null;
     }
 
+    const maxRetryHours = Math.max(1, Number(config.webhooks.maxRetryHours));
+    const logRetentionHours = Math.max(1, Number(config.webhooks.logRetentionHours));
+    if (logRetentionHours < maxRetryHours) {
+        console.warn(
+            `[webhooks] Log retention (${logRetentionHours}h) limits the configured retry window (${maxRetryHours}h). Deliveries will fail if the next retry would exceed retention.`
+        );
+    }
+
     const workerId = randomUUID();
     const dispatcher = createWebhookDispatcher(
         store,
@@ -60,7 +68,8 @@ export function startWebhookRuntime(
             blockPrivateIps: config.webhooks.blockPrivateIps !== false,
             requireHttps: Boolean(config.security.forceHttps),
             encryptionKey,
-            maxRetryHours: Number(config.webhooks.maxRetryHours),
+            maxRetryHours,
+            logRetentionHours,
             canStartWork: () => controller.canStartWork(),
             trackWork: work => controller.track(work),
         },
@@ -69,8 +78,7 @@ export function startWebhookRuntime(
     const bridge = createWebhookEventBridge(store, dispatcher, nitroApp);
 
     const hourlyCleanup = setInterval(() => {
-        const retentionHours = Math.max(1, Number(config.webhooks.logRetentionHours));
-        const cutoff = Date.now() - retentionHours * ONE_HOUR_MS;
+        const cutoff = Date.now() - logRetentionHours * ONE_HOUR_MS;
         void store.purgeExpiredLogs(cutoff).catch(error => console.warn('[webhooks] Log cleanup failed', error));
     }, ONE_HOUR_MS);
     hourlyCleanup.unref();

@@ -119,7 +119,7 @@ import {
     assertBackgroundHistoryProvider,
     reconcileBackgroundJobHistory,
 } from './history';
-import { createContinuationDeltaNormalizer } from '~~/shared/chat/continuation';
+import { createContinuationDeltaNormalizer, readContinuationEvents } from '~~/shared/chat/continuation';
 import { canonicalHistoryContext } from '../chat/canonical-history-context';
 import { createHistoryRetrievalService } from '~~/shared/chat/history-retrieval';
 import { HISTORY_TOOL_NAMES } from '~~/shared/chat/history-tools';
@@ -842,6 +842,13 @@ function createStreamProgress(
 
     return {
         check, delta, flush, recover,
+        async drainOnReadFailure(error: unknown, drain: (reason: 'interrupted') => void) {
+            if (isBackgroundJobLeaseLost(error)) return;
+            check();
+            await assertModelDispatchLease(jobId, context, provider, params.abortSignal);
+            check();
+            drain('interrupted');
+        },
         markToolsDirty() { toolRevision++; },
         async saveUsage() {
             // Event consumption pauses here, so no progress can race this write.
@@ -904,7 +911,22 @@ export async function consumeBackgroundStream(params: {
     initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
 
     try {
-        for await (const evt of readBackgroundModelEvents(params.stream, params.context.body.model, params.streamedFieldMode, params.abortSignal)) {
+        const drainContinuation = (reason?: 'interrupted') => {
+            const continuationTail = continuationNormalizer?.finish(reason) ?? '';
+            if (continuationTail) {
+                normalizedState = reduceNormalizedStreamEvent(normalizedState, {
+                    type: 'text',
+                    text: continuationTail,
+                });
+                fullContent = contentBase + normalizedState.cumulativeText;
+                chunks = normalizedState.chunks;
+            }
+        };
+        const events = readBackgroundModelEvents(params.stream, params.context.body.model, params.streamedFieldMode, params.abortSignal);
+        const stream = continuationNormalizer
+            ? readContinuationEvents(events, error => progress.drainOnReadFailure(error, drainContinuation))
+            : events;
+        for await (const evt of stream) {
             progress.check();
             const usage = evt.type === 'usage' ? normalizeOpenAiUsage(evt.usage, usagePrefix?.model ?? '') : undefined;
             const measuredEvent = evt.type === 'usage' && usage
@@ -933,16 +955,7 @@ export async function consumeBackgroundStream(params: {
             }
         }
 
-        const continuationTail = continuationNormalizer?.finish() ?? '';
-        if (continuationTail) {
-            normalizedState = reduceNormalizedStreamEvent(normalizedState, {
-                type: 'text',
-                text: continuationTail,
-            });
-            fullContent = contentBase + normalizedState.cumulativeText;
-            chunks = normalizedState.chunks;
-        }
-
+        drainContinuation();
         await progress.flush();
         normalizedState = finishNormalizedIteration(
             normalizedState,
@@ -1592,7 +1605,20 @@ export async function consumeBackgroundStreamWithTools(params: {
             const pendingToolCalls: ToolCall[] = [];
             let loopContent = '';
             let providerState: Record<string, unknown>[] = [];
-            for await (const evt of readBackgroundModelEvents(upstream.body, params.body.model, params.streamedFieldMode, params.abortSignal)) {
+            const drainContinuation = (reason?: 'interrupted') => {
+                const tail = normalizer?.finish(reason);
+                if (tail) {
+                    normalizedState = reduceNormalizedStreamEvent(normalizedState, { type: 'text', text: tail });
+                    fullContent = contentBase + normalizedState.cumulativeText;
+                    loopContent = normalizedState.iterationText;
+                    chunks = normalizedState.chunks;
+                }
+            };
+            const events = readBackgroundModelEvents(upstream.body, params.body.model, params.streamedFieldMode, params.abortSignal);
+            const stream = normalizer
+                ? readContinuationEvents(events, error => progress.drainOnReadFailure(error, drainContinuation))
+                : events;
+            for await (const evt of stream) {
                 progress.check();
                 if (evt.type === 'provider_state') { providerState = evt.items; continue; }
                 const usage = evt.type === 'usage' ? normalizeOpenAiUsage(evt.usage, usagePrefix?.model ?? '') : undefined;
@@ -1654,13 +1680,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                 }
             }
 
-            const tail = normalizer?.finish();
-            if (tail) {
-                normalizedState = reduceNormalizedStreamEvent(normalizedState, { type: 'text', text: tail });
-                fullContent = contentBase + normalizedState.cumulativeText;
-                loopContent = normalizedState.iterationText;
-                chunks = normalizedState.chunks;
-            }
+            drainContinuation();
             await progress.flush();
 
             if (normalizedState.iterationToolCallIds.length === 0) {

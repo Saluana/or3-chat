@@ -3,7 +3,7 @@ export const CONTINUATION_PREFIX = '>>';
 
 export interface ContinuationDeltaNormalizer {
     push(value: unknown): string;
-    finish(): string;
+    finish(reason?: 'interrupted'): string;
 }
 
 function needsContinuationBoundarySpace(
@@ -79,6 +79,8 @@ export function createContinuationDeltaNormalizer(
         prefixBuffer += value;
         if (!atEnd && prefixBuffer.length < prefix.length) return '';
         if (prefixBuffer.startsWith(prefix)) {
+            // The marker promises the exact next character, including any space.
+            boundaryPending = false;
             prefixBuffer = prefixBuffer.slice(prefix.length);
         }
         prefixPending = false;
@@ -96,10 +98,27 @@ export function createContinuationDeltaNormalizer(
             overlapBuffer += unprefixed;
             return resolveOverlap(false);
         },
-        finish(): string {
+        finish(reason): string {
+            // A disconnect between the two marker characters must not append
+            // a stray ">" to the saved reply. Keep other one-character text.
+            if (reason === 'interrupted' && prefixPending && prefix.startsWith(prefixBuffer)) prefixBuffer = '';
             const unprefixed = consumePrefix('', true);
             if (unprefixed) overlapBuffer += unprefixed;
             return resolveOverlap(true);
         },
     };
+}
+
+/** Only a failed provider read should drain pending text. Errors in the
+ * consuming loop (budget, persistence, ownership) close this iterator instead. */
+export async function* readContinuationEvents<T>(
+    events: AsyncIterable<T>,
+    onReadFailure: (error: unknown) => void | Promise<void>
+): AsyncGenerator<T> {
+    try {
+        yield* events;
+    } catch (error) {
+        await onReadFailure(error);
+        throw error;
+    }
 }
