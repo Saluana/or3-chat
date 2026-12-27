@@ -30,7 +30,8 @@ const SENTENCES = {
     ask: 'Link a device to this computer?',
     sending: 'Getting this computer ready.',
     ready: 'This computer is ready to link. Open OR3 on your other device.',
-    expired: 'This took too long, so choose Link your device on your computer again.',
+    expired: 'This link expired. Choose Link your device on your computer again.',
+    ended: 'Check Your devices on your Mac. If you see a code, finish linking there.',
     missing: 'To link a computer, choose Link your device on it.',
     signedOut: 'Sign in to link this computer.',
     off: 'Agents is turned off on this site.',
@@ -62,15 +63,15 @@ const action = computed(() => {
 
 function expireAt(expiresAt: number) {
     clearTimeout(expiry);
-    expiry = setTimeout(() => { state.value = 'expired'; }, Math.max(0, expiresAt - Date.now()));
+    expiry = setTimeout(() => { state.value = state.value === 'ready' ? 'ended' : 'expired'; }, Math.max(0, expiresAt - Date.now()));
 }
 
 /** What was kept for this tab, or null after saying what is wrong with it. */
 function waiting() {
     const stored = readLinkOffer();
     // A static build has no server to tell.
-    if (stored && stored !== 'expired' && config.public.ssrAuthEnabled === true) return stored;
-    state.value = stored === 'expired' ? 'expired' : stored ? 'failed' : 'missing';
+    if (stored && stored !== 'expired' && stored !== 'ended' && config.public.ssrAuthEnabled === true) return stored;
+    state.value = typeof stored === 'string' ? stored : stored ? 'failed' : 'missing';
     return null;
 }
 function begin() {

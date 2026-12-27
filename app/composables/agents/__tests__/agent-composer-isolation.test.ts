@@ -221,7 +221,16 @@ describe('agent thread composer', () => {
         expect(draft.value.text).toBe('stay');
         expect(controller.unsupported.value).toBeNull();
         undo!();
+        undo!();
+        expect(draft.value.attachments.map(item => item.file)).toEqual([first, last]);
         expect(draft.value.attachments[1]!.file).toBe(last);
+        const staleUndo = controller.removeUnsupported();
+        session.disconnect();
+        staleUndo!();
+        expect(draft.value.attachments).toHaveLength(1);
+        expect(draft.value.attachments[0]!.file).toBe(first);
+        await flushPromises();
+        expect(draft.value.attachments).toHaveLength(0);
         wrapper.unmount();
     });
 

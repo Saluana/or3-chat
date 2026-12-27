@@ -122,19 +122,20 @@ describe('/agents/link', () => {
 
     it('says when the offer took too long, whether the browser or the server notices', async () => {
         keepLinkOffer(fragment(offer({ expiresAt: Date.now() - 1 })));
-        expect((await open()).text()).toContain('took too long');
+        expect((await open()).text()).toContain('link expired');
         expect(post).not.toHaveBeenCalled();
         keepLinkOffer(fragment(offer()));
         post.mockRejectedValueOnce({ statusCode: 410 });
-        expect((await open()).text()).toContain('took too long');
+        expect((await open()).text()).toContain('link expired');
     });
 
-    it('stops saying ready when the offer ends', async () => {
+    it('lets the Mac report the result after an offer that was already posted ends', async () => {
         vi.useFakeTimers();
         keepLinkOffer(fragment(offer()));
         const page = await open();
         await vi.advanceTimersByTimeAsync(101_000);
-        expect(page.text()).toContain('took too long');
+        expect(page.text()).toContain('Check Your devices');
+        expect((await open()).text()).toContain('Check Your devices');
     });
 
     it('offers one way on when posting fails', async () => {

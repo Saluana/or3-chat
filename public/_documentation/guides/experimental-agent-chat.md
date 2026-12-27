@@ -139,7 +139,7 @@ Type a message and press **Enter** or **Send**. On a phone-sized screen, **Enter
 Sometimes the agent stops and asks you something. The request appears at the end of the conversation:
 
 - A **Permission request** is asking to do something. It shows the action and the exact target, such as the command or file. Choose **Allow once** or **Deny**, or type a short reply such as "yes", "go ahead" or "no". Allowing once never grants standing access.
-- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. It may be a set of choices or a short form. Tap a choice, write your own answer where there is room for one, or choose **Skip**. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
+- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. It may be a set of choices or a short form. When the question says your answer sends immediately, tap a choice to send it. If you write a note first, you can select a choice and then send both together. You can also choose **Skip**. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
 
 A typed reply answers the open permission request while its card is on screen, and the agent never sees the words. If you have scrolled away, OR3 takes you to the card first. It counts only when it is the whole message. "Yes, but use the other folder" goes to the agent as an ordinary message. When several requests are open, use their buttons. If a request appears while you are already typing, OR3 asks you to check it and send your reply again.
 
@@ -148,6 +148,8 @@ Only these cards can be approved. A message that says it is an approval request 
 Not every agent action asks first. Each agent decides what needs permission.
 
 ## When something goes wrong
+
+If the chat opens with **Couldn’t load this conversation**, choose **Try again** to reload its messages. This won’t resend anything.
 
 OR3 never sends a message again on its own.
 

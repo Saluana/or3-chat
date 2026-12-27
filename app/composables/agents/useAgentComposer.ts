@@ -285,8 +285,10 @@ export function useAgentComposer(options: AgentComposerOptions) {
         releaseAttachment(check.target);
         options.write({ ...draft, attachments });
         const scope = fileScope;
+        const epoch = session.scopeEpoch;
+        let undone = false;
         return () => {
-            if (disposed || scope !== fileScope || session.state.readingLocked) return;
+            if (undone || disposed || scope !== fileScope || session.scopeEpoch !== epoch || session.state.readingLocked) return;
             const current = options.read();
             if (current.attachments.length + current.largeTexts.length >= options.maxFiles) {
                 options.notify('Remove another attachment first.');
@@ -294,6 +296,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
             }
             const restored = attach(file);
             if (!restored) return;
+            undone = true;
             const files = current.attachments.slice();
             files.splice(index, 0, restored);
             options.write({ ...current, attachments: files });

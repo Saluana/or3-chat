@@ -41,7 +41,8 @@ const note = (field: AgentQuestionField) => props.fields.find((other) => other.n
 /** One choice is one tap. */
 const oneTap = computed(() => {
     const [field, ...others] = questions.value;
-    return !!field && !others.length && field.default === undefined && field.type !== 'multiselect' && pills(field);
+    const written = field && note(field);
+    return !!field && !(written && values[written.id]) && !others.length && field.default === undefined && field.type !== 'multiselect' && pills(field);
 });
 
 const inputTypes = { email: 'email', uri: 'url', date: 'date', 'date-time': 'datetime-local' };
@@ -49,7 +50,7 @@ const inputTypes = { email: 'email', uri: 'url', date: 'date', 'date-time': 'dat
 const pills = (field: AgentQuestionField) => field.type === 'boolean' || (!!field.options && field.options.length <= 6);
 const long = (field: AgentQuestionField) => field.type === 'text' && !field.format && (field.max ?? 1000) > 200;
 const describedBy = (field: AgentQuestionField, index: number) => [
-    field.description && `${ids}-${index}-hint`, problem(field) && `${ids}-${index}-error`,
+    oneTap.value && `${ids}-immediate`, field.description && `${ids}-${index}-hint`, problem(field) && `${ids}-${index}-error`,
 ].filter(Boolean).join(' ') || undefined;
 const choices = (field: AgentQuestionField) => field.type === 'boolean'
     ? [{ value: true, label: 'Yes' }, { value: false, label: 'No' }]
@@ -73,8 +74,7 @@ function choose(field: AgentQuestionField, event: Event) {
 const isPicked = (field: AgentQuestionField, value: string | boolean) => field.type === 'multiselect'
     ? (values[field.id] as string[]).includes(value as string) : values[field.id] === value;
 function pick(field: AgentQuestionField, value: string | boolean) {
-    const written = note(field);
-    if (oneTap.value && !(written && values[written.id])) {
+    if (oneTap.value) {
         values[field.id] = value;
         return submit();
     }
@@ -105,9 +105,10 @@ async function submit() {
             </component>
             <p v-if="field.description" :id="`${ids}-${index}-hint`" class="question__hint">{{ field.description }}</p>
 
+            <p v-if="oneTap" :id="`${ids}-immediate`" class="question__hint">Choosing an option sends your answer immediately.</p>
             <div v-if="pills(field)" class="question__choices" :class="{ 'question__choices--list': field.options }">
                 <button v-for="choice in choices(field)" :key="String(choice.value)" type="button" class="question__pill" :data-many="field.type === 'multiselect' || undefined"
-                    :aria-pressed="isPicked(field, choice.value)" :disabled="disabled"
+                    :aria-pressed="oneTap ? undefined : isPicked(field, choice.value)" :disabled="disabled"
                     @click="pick(field, choice.value)"><span>{{ choice.label }}</span><span v-if="'description' in choice && choice.description"
                         class="question__hint">{{ choice.description }}</span></button>
             </div>
@@ -137,7 +138,7 @@ async function submit() {
             <span class="question__gap" />
             <slot />
             <!-- One tap answers. Only written words need sending. -->
-            <UButton v-if="!oneTap || (note(questions[0]!) && values[note(questions[0]!)!.id])" type="submit" color="primary" size="sm" data-answer :disabled="disabled" :loading="busy">{{ submitLabel }}</UButton>
+            <UButton v-if="!oneTap" type="submit" color="primary" size="sm" data-answer :disabled="disabled" :loading="busy">{{ submitLabel }}</UButton>
         </div>
     </form>
 </template>
