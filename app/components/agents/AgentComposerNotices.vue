@@ -23,6 +23,11 @@ const AgentConnectionBanner = defineAsyncComponent(
     () => import('~/components/agents/AgentConnectionBanner.vue')
 );
 
+function removeAttachment() {
+    const undo = agentComposer.removeUnsupported();
+    if (undo) toast.add({ title: 'Attachment removed', actions: [{ label: 'Undo', onClick: undo }] });
+}
+
 async function remove(id: string) {
     const undo = await agentComposer.removeQueued(id);
     if (undo) toast.add({ title: 'Message removed', actions: [{ label: 'Undo', onClick: undo }] });
@@ -52,7 +57,7 @@ async function resumeAgent() {
             @retry="agentComposer.retry()" @reconnect="agentComposer.reconnect()"
             @check-result="agentComposer.checkResult()" @acknowledge="agentComposer.acknowledge()"
             @sign-in="agentComposer.signIn()" @cancel-sign-in="agentSession.cancelSignIn()" @resume="resumeAgent"
-            @remove-attachment="agentComposer.removeUnsupported()" />
+            @remove-attachment="removeAttachment" />
         <AgentQueuedMessages v-if="queue.length" class="agent-notice" :items="queue"
             :busy="!agentComposer.reachable.value || agentComposer.sending.value || linked?.locked"
             @send="agentComposer.sendQueued" @edit="agentComposer.editQueued" @remove="remove" />

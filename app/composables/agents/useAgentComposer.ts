@@ -102,7 +102,13 @@ export function useAgentComposer(options: AgentComposerOptions) {
         if (!isolation.isAgent.value) return null;
         const { attachments } = options.read();
         const check = isolation.checkAttachments(attachments.map((a) => a.file));
-        return check.ok ? null : check;
+        if (check.ok) return null;
+        const target = attachments[check.blockedIndex]!;
+        const name = target.file.name;
+        const duplicate = attachments.some((a, i) => i !== check.blockedIndex && a.file.name === name);
+        const removeLabel = attachments.length === 1 ? undefined
+            : duplicate || name.length > 22 ? `Remove file ${check.blockedIndex + 1}` : `Remove ${name}`;
+        return { target, removeLabel, message: check.message };
     });
     const modelBusy = computed(() => !!session.state.modelBusy[options.threadId() ?? '']);
     /** A busy agent can still take a message: into the running reply, or after it. */
@@ -112,7 +118,10 @@ export function useAgentComposer(options: AgentComposerOptions) {
         if (!isolation.isAgent.value) return null;
         const state = isolation.banner.value;
         if (state?.kind === 'uncertain') return { ...state, checking: checking.value };
-        if (unsupported.value) return { kind: 'unsupported_attachment', message: unsupported.value.message };
+        if (unsupported.value) {
+            const { message, removeLabel } = unsupported.value;
+            return { kind: 'unsupported_attachment', message, removeLabel };
+        }
         if (state) return state;
         return sendError.value ? { kind: 'send_failed', message: sendError.value } : null;
     });
@@ -268,9 +277,27 @@ export function useAgentComposer(options: AgentComposerOptions) {
         const check = unsupported.value;
         if (!check) return;
         const draft = options.read();
-        const removed = draft.attachments.filter((a) => check.blockedNames.includes(a.file.name));
-        removed.forEach(releaseAttachment);
-        options.write({ ...draft, attachments: draft.attachments.filter((a) => !removed.includes(a)) });
+        const index = draft.attachments.indexOf(check.target);
+        if (index < 0) return;
+        const attachments = draft.attachments.slice();
+        attachments.splice(index, 1);
+        const file = check.target.file;
+        releaseAttachment(check.target);
+        options.write({ ...draft, attachments });
+        const scope = fileScope;
+        return () => {
+            if (disposed || scope !== fileScope || session.state.readingLocked) return;
+            const current = options.read();
+            if (current.attachments.length + current.largeTexts.length >= options.maxFiles) {
+                options.notify('Remove another attachment first.');
+                return;
+            }
+            const restored = attach(file);
+            if (!restored) return;
+            const files = current.attachments.slice();
+            files.splice(index, 0, restored);
+            options.write({ ...current, attachments: files });
+        };
     }
 
     function reviewRetry() {
