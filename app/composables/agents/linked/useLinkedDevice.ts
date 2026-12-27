@@ -96,15 +96,33 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     const offer = shallowRef<LinkOffer | null>(null);
     const removed = ref(false);
     let attempt: LinkAttempt | undefined;
-    async function lookForOffer() {
-        const found = await connection.offers().catch(() => []);
-        // OR3 leaves out the ones that ended. This device's clock may be wrong.
-        offer.value = found.sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
+    const offerStatus = ref<'checking' | 'ready' | 'unavailable'>('checking');
+    let lookup: Promise<void> | undefined;
+    function lookForOffer(): Promise<void> {
+        if (attempt) return Promise.resolve();
+        if (lookup) return lookup;
+        const current = connection.offers().then(found => {
+            if (lookup !== current) return;
+            // OR3 leaves out the ones that ended. This device's clock may be wrong.
+            offer.value = found.sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
+            // A later empty poll must not bring back a previous attempt’s refusal.
+            if (offer.value && linking.value.step === 'failed') linking.value = { step: 'ready' };
+            offerStatus.value = 'ready';
+        }).catch(() => {
+            if (lookup !== current) return;
+            offer.value = null;
+            offerStatus.value = 'unavailable';
+        }).finally(() => {
+            if (lookup === current) lookup = undefined;
+        });
+        return lookup = current;
     }
+    onScopeDispose(() => { lookup = undefined; });
     function startLinking() {
         const chosen = offer.value;
         if (!chosen || attempt) return;
         linking.value = { step: 'connecting' };
+        lookup = undefined;
         const mine = attempt = connection.link(chosen, nameThisDevice());
         void mine.code.then(code => { if (attempt === mine) linking.value = { step: 'code', code }; }, () => {});
         void mine.outcome.then(async outcome => {
@@ -125,6 +143,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         });
     }
     function cancelLinking() {
+        lookup = undefined;
         attempt?.cancel();
         attempt = undefined;
         offer.value = null;
@@ -233,7 +252,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         saved, hostName, lock, locked, busy,
         /** The message box stays the unlock button until the unlock has finished. */
         covered: computed(() => locked.value || busy.value),
-        problem, mustReload, trying, tryAgain, removed, linking, offer,
+        problem, mustReload, trying, tryAgain, removed, linking, offer, offerStatus,
         /** What the button beside the problem says. */
         retryLabel: computed(() => mustReload.value ? 'Reload' : 'Try again'),
         /** Opens the app's own agent screens. Only inside the Mac app. */

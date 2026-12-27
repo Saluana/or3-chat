@@ -28,6 +28,6 @@ export default defineNuxtPlugin(() => {
         // The relay lets in only the IDs OR3 knows.
         beforeConnect: ({ host, device }, signal) =>
             Promise.all([register(host, 'host', signal), register(device, 'device', signal)]),
-        readOffers: () => $fetch('/api/agents/link-offers', { cache: 'no-store' }),
+        readOffers: () => $fetch('/api/agents/link-offers', { cache: 'no-store', timeout: 8000, retry: 0 }),
     }));
 });

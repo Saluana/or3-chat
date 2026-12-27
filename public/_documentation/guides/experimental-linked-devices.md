@@ -24,6 +24,8 @@ You have two minutes, and each try uses up the offer. If the browser says the of
 
 The new device can use every agent that is connected when you link it. Approvals are off. An agent you connect later is not shared until you tick it on the Mac.
 
+If OR3 can’t check for your computer, it retries while the page is open. Check the connection on this device before restarting the link.
+
 ## Choose how to unlock
 
 The new device asks once how you want to unlock it.
