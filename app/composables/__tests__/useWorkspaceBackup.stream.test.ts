@@ -108,7 +108,6 @@ vi.mock('~/utils/workspace-backup-stream', async () => {
     return {
         ...actual,
         streamWorkspaceExportToWritable,
-        streamWorkspaceExport: vi.fn(),
     };
 });
 
@@ -310,10 +309,6 @@ describe('useWorkspaceBackup stream export', () => {
         const { db } = await importFixture('stream');
         const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
         const backup = useWorkspaceBackup();
-        const { streamWorkspaceExport } = await import('~/utils/workspace-backup-stream');
-        const actual = await vi.importActual<typeof import('~/utils/workspace-backup-stream')>(
-            '~/utils/workspace-backup-stream'
-        );
         const lines: string[] = [];
         const sink = {
             write: async (bytes: Uint8Array) => {
@@ -343,7 +338,6 @@ describe('useWorkspaceBackup stream export', () => {
                 armed = interrupt;
                 lines.length = 0;
                 vi.clearAllMocks();
-                vi.mocked(streamWorkspaceExport).mockImplementationOnce(actual.streamWorkspaceExport);
                 await backup.exportWorkspace();
                 expect(backup.state.isExporting.value).toBe(false);
                 expect(lines).toEqual(['meta', 'table-start', 'rows', 'table-end', ...(interrupt ? [] : ['end'])]);
@@ -391,7 +385,6 @@ describe('useWorkspaceBackup stream export', () => {
             return { createWritable };
         } });
         const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
-        const { streamWorkspaceExport } = await import('~/utils/workspace-backup-stream');
         const backup = useWorkspaceBackup();
 
         const exporting = backup.exportWorkspace({ localOnly: true });
@@ -403,7 +396,7 @@ describe('useWorkspaceBackup stream export', () => {
 
         expect(backup.state.currentStep.value).toBe('error');
         expect(backup.state.error.value?.message).toMatch(/account or workspace changed/i);
-        expect(streamWorkspaceExport).not.toHaveBeenCalled();
+        expect(createWritable).not.toHaveBeenCalled();
     });
 
     it('rolls back a streamed import if the account changes before the final read finishes', async () => {
