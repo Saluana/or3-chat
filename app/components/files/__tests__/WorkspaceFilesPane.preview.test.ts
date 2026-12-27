@@ -8,6 +8,7 @@ const observers: Observer[] = [];
 const explorer = ref(false);
 const writable = ref(false);
 const backfill = vi.fn();
+const upload = vi.fn();
 const lookup = vi.fn();
 const onWorkspaceChange = vi.fn();
 const read = vi.fn();
@@ -33,6 +34,7 @@ vi.mock('~/utils/chat/workspace-access', () => ({
 vi.mock('~/utils/chat/workspace-items', () => ({
     readWorkspaceItem: (...args: unknown[]) => read(...args),
 }));
+vi.mock('~/db/workspace-files', () => ({ importWorkspaceFile: (...args: unknown[]) => upload(...args) }));
 vi.mock('~/db/files', () => ({ getFileBlob: vi.fn() }));
 vi.mock('~/utils/files/image-previews', () => ({ imagePreview: async () => new Blob() }));
 vi.mock('~/db/client', () => ({
@@ -195,6 +197,27 @@ it('invalidates a pending read on navigation back to generic Files', async () =>
     await flushPromises();
     expect(pane.find('aside').exists()).toBe(false);
     expect(read).not.toHaveBeenCalled();
+});
+
+it('discards a file picked for a previous workspace and accepts a fresh selection', async () => {
+    writable.value = true;
+    upload.mockReset().mockResolvedValue({ post: { id: 'saved' } });
+    await mountPane(null);
+    const select = async (name: string) => {
+        const input = pane.get('input[type="file"]');
+        Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['test'], name)] });
+        await input.trigger('change');
+        await flushPromises();
+    };
+    await pane.get('[aria-label="Upload"]').trigger('click');
+    onWorkspaceChange();
+    await flushPromises();
+    await select('previous.txt');
+    expect(upload).not.toHaveBeenCalled();
+    await pane.get('[aria-label="Upload"]').trigger('click');
+    await select('current.txt');
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    expect(upload.mock.calls[0]![2]).toBe('current.txt');
 });
 
 it('ignores the old workspace completion even when the new workspace opens the same ID', async () => {
