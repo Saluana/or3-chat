@@ -79,6 +79,8 @@ In cloud mode, Files is available when the selected sync provider advertises wor
 
 ### Organize Files and projects
 
+**Retry upload** uses the folder you originally chose, even if you have since opened another folder. If the original folder is no longer available, check the Files root for the saved upload.
+
 Opening a linked file shows its preview. If you select another file while it loads, the latest selection wins. Opening **Files** without a file selected returns to the browser and clears the previous preview.
 
 Files shows folders alongside documents and uploads. Click a row to open it,

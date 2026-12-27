@@ -177,7 +177,7 @@ let previewGeneration = 0;
 const rename = ref(false);
 const newTitle = ref('');
 const uploadInput = ref<HTMLInputElement | null>(null);
-const failures = ref<Array<{ file: File; error: string }>>([]);
+const failures = ref<Array<{ file: File; error: string; destination: string | null }>>([]);
 const uploadStatus = ref<{ name: string; index: number; total: number; uploading: boolean } | null>(null);
 const uploadResult = ref('');
 const uploadReveal = shallowRef<Post>();
@@ -1145,7 +1145,7 @@ async function intake(files: File[], retry = false, destination = activeExplorer
                     }
                 } catch (caught) {
                     origin.assertCurrent('write');
-                    failures.value.push({ file, error: fileErrorMessage(caught, 'The file could not be uploaded. Try again.') });
+                    failures.value.push({ file, destination, error: fileErrorMessage(caught, 'The file could not be uploaded. Try again.') });
                 }
             }
             origin.assertCurrent();
@@ -1794,7 +1794,7 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                 <li v-for="failure in failures" :key="failure.file.name" class="files-upload files-upload-line" data-state="failed">
                     <UIcon :name="icons.warning.value" class="files-upload-icon size-4" />
                     <span class="files-upload-text"><strong>Couldn’t upload {{ failure.file.name }}</strong> <span class="files-upload-reason">{{ failure.error }}</span></span>
-                    <UButton size="workspace" label="Retry upload" color="neutral" variant="outline" :disabled="busy || readOnly" @click="intake([failure.file], true)" />
+                    <UButton size="workspace" label="Retry upload" color="neutral" variant="outline" :disabled="busy || readOnly" @click="intake([failure.file], true, failure.destination)" />
                 </li>
             </ul>
             <template v-if="activeExplorer">
