@@ -118,6 +118,26 @@ describe('setting up a cloud agent', () => {
         expect(server.invites).toBe(0);
     });
 
+    it('lets cancelled or missing Muse setup restart instead of showing Grok code recovery', async () => {
+        const { cloud, server } = await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse', id: 'muse-1', status: 'testing', delivery: { kind: 'manual' } })] });
+        server.providers = [{ provider: 'muse', trial: true, setup: { endpoint: 'https://trial.example.org/api/mcp', clientId: 'or3-muse' } }];
+        await cloud.load();
+        const wrapper = mount(CloudAgentSetup, {
+            props: { provider: 'muse' as const, agentId: 'muse-1', 'onUpdate:agentId': (agentId?: string) => wrapper.setProps({ agentId }) },
+            global,
+        });
+        expect(step(wrapper)).toBe('test');
+        server.agents.length = 0;
+        await cloud.load();
+        await flushPromises();
+        expect(step(wrapper)).toBe('gone');
+        expect(wrapper.text()).not.toContain('eight-character code');
+        expect(wrapper.get('[data-primary]').text()).toBe('Start again');
+        await wrapper.get('[data-primary]').trigger('click');
+        await flushPromises();
+        expect(step(wrapper)).toBe('start');
+    });
+
     it('shows three Dot steps without starting a timer, then follows the approved chat', async () => {
         const { cloud, server } = await start({ agents: [] });
         server.providers = [{ provider: 'chatgpt', trial: true, setup: { endpoint: 'https://trial.example.org/api/mcp', clientId: 'trial-client' } }];

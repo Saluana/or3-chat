@@ -198,7 +198,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         }
         writeStored(options.drafts, draftKey(id), saved);
     }
-    const restoreText = (text: string, draft = '') => draft.trim() ? `${text}\n\n${draft}` : text;
+    const restoreText = (text: string, draft = '') => !text.trim() ? draft : draft.trim() ? `${text}\n\n${draft}` : text;
 
     const ANOTHER_TAB_SENDING = 'Another tab is sending a message. Try again shortly.';
     const REATTACH_FILES = 'Your message wasn’t sent. Attach the files again.';
@@ -402,7 +402,19 @@ export function createCloudAgents(options: CloudAgentsOptions) {
             current.error = '';
             return true;
         } catch (error) {
-            if (started === epoch) current.error = failureText(error);
+            if (started === epoch) {
+                if (readFailure(error).code === 'missing') {
+                    writeStored(options.drafts, draftKey(id), undefined);
+                    writeStored(options.drafts, seenKey(id), undefined);
+                    dropInvitation(id);
+                    state.agents = state.agents.filter(a => a.id !== id);
+                    delete state.chats[id];
+                    delete returned[id];
+                    void load();
+                } else {
+                    current.error = failureText(error);
+                }
+            }
             return false;
         } finally {
             current.loading = false;
@@ -472,7 +484,15 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         }
         current.sendError = nextError;
         current.draft = next;
-        writeStored(options.drafts, draftKey(id), { ...saved, draft: next });
+        const { returned: prevReturned, ...rest } = saved;
+        if (!next.trim()) {
+            returned[id] = undefined;
+            writeStored(options.drafts, draftKey(id), { ...rest, draft: next });
+        } else {
+            // Keep only the file-reattach flag on reload; never re-prepend stale text in another tab.
+            const keptReturned = prevReturned?.hadFiles ? { ...prevReturned, text: '' } : undefined;
+            writeStored(options.drafts, draftKey(id), { ...rest, draft: next, ...(keptReturned && { returned: keptReturned }) });
+        }
     }
 
     /** Back in the box, before whatever was written since. */

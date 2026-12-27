@@ -554,4 +554,29 @@ describe('setting up', () => {
         await tabD.refresh(A);
         expect(tabD.chat(A).sendError).toBe('');
     });
+
+    it('does not resurrect a discarded returned draft in another tab and clears deleted chats on 404 missing', async () => {
+        const { server, open } = fakeCloud();
+        const tabA = open();
+        const tabB = open();
+        await tabA.load();
+        await tabB.load();
+
+        server.before = method => { if (method === 'POST') throw refuse(400, 'invalid'); };
+        tabA.setDraft(A, 'Discarded');
+        tabA.chat(A).files.push({ name: 'doc.txt', mimeType: 'text/plain', data: 'abc' });
+        await tabA.send(A);
+        tabA.setDraft(A, '');
+        tabB.setDraft(A, 'Fresh message');
+        expect(tabB.chat(A).draft).toBe('Fresh message');
+        expect(tabB.chat(A).sendError).toBe('');
+
+        server.before = undefined;
+        await tabA.disconnect(A);
+        await tabB.refresh(A);
+        await tabA.deleteHistory(A);
+        expect(await tabB.refresh(A)).toBe(false);
+        expect(tabB.agent(A)).toBeUndefined();
+        expect(tabB.state.chats[A]).toBeUndefined();
+    });
 });

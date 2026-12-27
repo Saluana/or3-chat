@@ -151,6 +151,7 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
                 : step === 'routine' ? `Let ${service} know when you write`
                 : step === 'test' ? wakeFailed ? `${service} didn’t answer the call` : 'Testing the connection'
                 : step === 'done' ? `${shownName} is connected`
+                : direct || !agent ? 'Setup ended'
                 : 'Setup ran out of time'
             }}</h3>
         </header>
@@ -310,10 +311,18 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
         </div>
 
         <div v-else class="cloud-setup__body">
-            <p>The invitation expired. Get a new eight-character code to finish signing in.</p>
-            <div class="cloud-setup__actions">
-                <UButton color="primary" size="lg" data-primary :loading="busy === 'invite'" :disabled="!!busy" @click="invite(true)">Get a new code</UButton>
-            </div>
+            <template v-if="direct || !agent">
+                <p>Setup was cancelled or expired. Start again to connect.</p>
+                <div class="cloud-setup__actions">
+                    <UButton color="primary" size="lg" data-primary @click="agentId = undefined">Start again</UButton>
+                </div>
+            </template>
+            <template v-else>
+                <p>The invitation expired. Get a new eight-character code to finish signing in.</p>
+                <div class="cloud-setup__actions">
+                    <UButton color="primary" size="lg" data-primary :loading="busy === 'invite'" :disabled="!!busy" @click="invite(true)">Get a new code</UButton>
+                </div>
+            </template>
         </div>
 
         <p v-if="error && step !== 'start'" role="alert" class="cloud-setup__error">{{ error }}</p>
