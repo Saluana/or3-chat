@@ -3,7 +3,7 @@
  * connection, and linking. One per page. The computer decides everything; this only follows.
  */
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
-import { linkErrorText, type LinkAttempt, type LinkOffer, type LockState } from '../../../../packages/agent-link/src/contract';
+import { linkErrorText, type LinkAttempt, type LinkOffer, type LinkRefusal, type LockState } from '../../../../packages/agent-link/src/contract';
 import { nameThisDevice } from '../../../../packages/agent-link/src/secure/passkey';
 import { agentClientKind } from '../agentTransport';
 import { useLinkedConnection, type LinkedConnection, type UnlockResult } from '../linkedTransport';
@@ -14,7 +14,7 @@ export type Linking =
     | { step: 'ready' }
     | { step: 'connecting' }
     | { step: 'code'; code: string }
-    | { step: 'failed'; message: string };
+    | { step: 'failed'; reason: LinkRefusal | 'code_mismatch'; message: string };
 
 /** When this tab last heard from the computer. A time, and nothing about it. */
 const CONTACT_KEY = 'or3:agents:linked-contact';
@@ -105,6 +105,8 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
             if (lookup !== current) return;
             // OR3 leaves out the ones that ended. This device's clock may be wrong.
             offer.value = found.sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
+            // A later empty poll must not bring back a previous attempt’s refusal.
+            if (offer.value && linking.value.step === 'failed') linking.value = { step: 'ready' };
             offerStatus.value = 'ready';
         }).catch(() => {
             if (lookup !== current) return;
@@ -134,6 +136,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
                 await session.connect();
             } else linking.value = outcome.reason === 'cancelled' ? { step: 'ready' } : {
                 step: 'failed',
+                reason: outcome.reason,
                 message: !thisMac || outcome.reason === 'remote_off' ? linkErrorText(outcome.reason, hostName.value)
                     : outcome.reason === 'link_refused' ? 'Not allowed. Your agents stay in the OR3 app.' : 'That didn’t work. Try again.',
             };
@@ -222,7 +225,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     // "Send when it's back" goes as soon as the agent can take it, and only from an unlocked device.
     watch(() => {
         const { held, status, host, modelBusy } = session.state;
-        if (!held || held.sending || status !== 'ready' || lock.value?.state !== 'unlocked') return '';
+        if (!held || held.sending || session.isSending(held.threadId) || status !== 'ready' || lock.value?.state !== 'unlocked') return '';
         const binding = session.bindingFor(held.threadId);
         return [held.id, binding?.status, binding?.pausedAt, host?.paused, !!modelBusy[held.threadId]].join('|');
     }, key => { if (key) void session.sendHeld(); });
