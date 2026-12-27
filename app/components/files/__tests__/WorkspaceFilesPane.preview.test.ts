@@ -231,6 +231,27 @@ it('ignores the old workspace completion even when the new workspace opens the s
     expect(pane.find('[role="alert"]').exists()).toBe(false);
 });
 
+it('keeps an unrelated failed upload available after another upload succeeds', async () => {
+    writable.value = true;
+    upload.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ post: { id: 'saved' } });
+    await mountPane(null);
+    const first = new File(['first'], 'notes.txt');
+    const second = new File(['second'], 'other.txt');
+    for (const file of [first, second]) {
+        await pane.get('[aria-label="Upload"]').trigger('click');
+        const input = pane.get('input[type="file"]');
+        Object.defineProperty(input.element, 'files', { configurable: true, value: [file] });
+        await input.trigger('change');
+        await flushPromises();
+    }
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(pane.text()).toContain('Couldn’t upload notes.txt');
+    await pane.get('[aria-label="Failed uploads"] button').trigger('click');
+    await flushPromises();
+    expect(upload.mock.calls[2]![1]).toBe(first);
+    expect(pane.text()).not.toContain('Retry upload');
+});
+
 it('does not replace a newer preview when the original content read fails', async () => {
     let fail!: (error: Error) => void;
     read.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
