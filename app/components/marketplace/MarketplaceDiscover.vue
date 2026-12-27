@@ -1287,7 +1287,7 @@ function blockActionLabel(block: { action: string }): string | null {
             <div v-if="!selectedIsInstalled" class="flex flex-wrap items-center gap-3">
                 <UButton
                     v-if="!selectedIsInstalled && installSupported && account.canInstall.value && browserQualified"
-                    :disabled="!installTarget || install.running.value || consentOutstanding"
+                    :disabled="!installTarget || install.running.value || install.canceling.value || consentOutstanding"
                     :loading="install.running.value || consent.saving.value"
                     icon="i-lucide-download"
                     data-testid="marketplace-install"
@@ -1391,6 +1391,7 @@ function blockActionLabel(block: { action: string }): string | null {
                         variant="soft"
                         icon="i-lucide-rotate-ccw"
                         :loading="install.running.value"
+                        :disabled="install.canceling.value"
                         data-testid="marketplace-continue"
                         @click="retryInstall"
                     >
@@ -1399,7 +1400,7 @@ function blockActionLabel(block: { action: string }): string | null {
                     <UButton
                         v-if="install.canCancel.value"
                         :loading="install.canceling.value"
-                        :disabled="install.status.value.canceled && !install.status.value.interrupted"
+                        :disabled="install.canceling.value || (install.status.value.canceled && !install.status.value.interrupted)"
                         size="sm"
                         color="error"
                         variant="ghost"

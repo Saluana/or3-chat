@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Find plugin panes, chat tools and setup options. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators can install the exact approved release from Marketplace Updates. Check source ZIP identifiers and URL installation limits."
+                    "summary": "Find plugin panes, chat tools and setup options. Resume or cancel an interrupted installation. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators can install the exact approved release from Marketplace Updates. Check source ZIP identifiers and URL installation limits."
                 },
                 {
                     "name": "library.md",

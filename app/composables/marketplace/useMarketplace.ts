@@ -753,7 +753,7 @@ export function useMarketplaceInstall() {
         readonly access?: AcquisitionStatusView['access'];
         readonly expectedRelease?: Pick<AcquisitionStatusView['release'], 'releaseId' | 'packageTreeSha256'>;
     }): Promise<AcquisitionStatusView | null> => {
-        if (running.value) return null;
+        if (running.value || canceling.value) return null;
         const generation = ++operationGeneration;
         running.value = true;
         error.value = null;
@@ -799,7 +799,7 @@ export function useMarketplaceInstall() {
     };
 
     const retry = async (pluginId: string): Promise<AcquisitionStatusView | null> => {
-        if (!operationId.value || running.value || status.value?.pluginId !== pluginId) return null;
+        if (!operationId.value || running.value || canceling.value || status.value?.pluginId !== pluginId) return null;
         const id = operationId.value;
         const workspaceId = status.value.workspaceId;
         const generation = ++operationGeneration;
