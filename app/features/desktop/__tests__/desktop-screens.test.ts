@@ -266,6 +266,20 @@ describe('linking and devices', () => {
         return JSON.parse(atob(text)) as LinkOffer;
     };
 
+    it('recovers the link button after an initial device list failure', async () => {
+        let reads = 0;
+        await mac({}, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/devices' && ++reads === 1) return { status: 503, body: {} };
+                return request(message, signal);
+            };
+        });
+        const wrapper = open();
+        await see(() => expect(wrapper.find('[data-link-device]').exists()).toBe(true));
+        expect(reads).toBe(2);
+    });
+
     it('opens the site with the offer, shows the code, and lists the device', async () => {
         let allow!: (value: boolean) => void;
         const { host, bridge } = await mac({ dialog: () => new Promise<boolean>(resolve => { allow = resolve; }) });
