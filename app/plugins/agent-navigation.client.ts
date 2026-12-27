@@ -53,7 +53,7 @@ export default defineNuxtPlugin(() => {
         window.addEventListener('or3-prepare-agent-chat', onPrepare);
     }
     const stop = watch(() => trustedClient || visible.value || (cloud.value && 'cloud'), (enabled, _, cleanup) => {
-        if (!enabled || (mac && clientKind === 'none')) {
+        if (!enabled || (!cloud.value && mac && clientKind === 'none')) {
             if (mac) cleanup(registerSidebarPage({
                 ...page, component: { render: () => null },
                 async canActivate(): Promise<'handled'> {

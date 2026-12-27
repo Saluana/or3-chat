@@ -36,6 +36,8 @@ vi.mock('~/composables/agents/linkedTransport', () => ({
     useLinkedConnection: () => ({ saved: async () => saved }),
     hasLinkedSupport: () => false,
 }));
+const cloudOffered = ref(false);
+vi.mock('~/composables/agents/cloud/useCloudAgents', () => ({ useCloudOffered: () => cloudOffered }));
 vi.mock('~/composables/agents/linked/useLinkedDevice', () => ({ useLinkedDevice: () => undefined }));
 const setActiveSidebarPage = vi.hoisted(() => vi.fn());
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ setActiveSidebarPage }));
@@ -218,6 +220,31 @@ it('reports signed-out Mac chat requests before enabling Agents on an account se
         scope.stop();
         isStaticBuild = trustedClient = true;
         clientKind = 'none';
+        vi.unstubAllGlobals();
+    }
+});
+
+it('keeps the Agents sidebar open for Cloud Agents in the Mac window when workspaceAgents is off', async () => {
+    vi.stubGlobal('defineNuxtPlugin', (plugin: unknown) => plugin);
+    const showAgents = vi.fn();
+    vi.stubGlobal('__OR3_THIS_MAC__', { version: 1, showAgents });
+    const { default: navigation } = await import('../agent-navigation.client');
+    const scope = effectScope();
+    try {
+        trustedClient = false;
+        clientKind = 'none';
+        visible.value = false;
+        cloudOffered.value = true;
+        pages.length = 0;
+        scope.run(() => navigation({} as never));
+        expect(pages).toHaveLength(1);
+        expect(typeof pages[0]!.component).toBe('function');
+        expect(pages[0]!.canActivate).toBeUndefined();
+        expect(showAgents).not.toHaveBeenCalled();
+    } finally {
+        scope.stop();
+        cloudOffered.value = false;
+        trustedClient = true;
         vi.unstubAllGlobals();
     }
 });

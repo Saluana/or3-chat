@@ -23,6 +23,7 @@ import '~/components/agents/agent-rows.css';
 import LinkedUnlink from '~/components/agents/link/LinkedUnlink.vue';
 import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
 import { dashboardOf } from '~/features/desktop/shell';
+import { findThisMac } from '../../../packages/agent-link/src/providers/this-mac/device';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import CloudAgentRows from '~/components/agents/cloud/CloudAgentRows.vue';
 import { useCloudAgents, useCloudOffered } from '~/composables/agents/cloud/useCloudAgents';
@@ -40,12 +41,13 @@ const linked = useLinkedDevice();
 const cloud = useCloudAgents();
 const cloudOffered = useCloudOffered();
 /** Only cloud agents are offered here: this site can't reach anyone's computer. */
-const cloudOnly = computed(() => cloudOffered.value && !access.trustedClient && !access.visible.value);
+const cloudOnly = computed(() => cloudOffered.value && ((!access.trustedClient && !access.visible.value) || (!inApp && !linked && !access.trustedClient)));
 /** Until it is linked, and while reading is locked, there is nothing of the computer's to list. */
 const nothingToList = computed(() => cloud.state.agents.length > 0 || cloudOnly.value || (!!linked &&
     (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked || !!linked.problem)));
 const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
 /** Inside the Mac app and not linked: the one button for that is in the list itself. */
+const showMacAgents = linked?.showAgents ?? (typeof window !== 'undefined' ? findThisMac(window)?.showAgents : undefined);
 const macUnlinked = computed(() => !!linked?.showAgents && linked.saved === null);
 const addOpen = ref(false);
 /** In a server's own page the Mac app shows its agents over the chats. */
@@ -162,11 +164,11 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
         <div class="px-3 py-2 flex items-center justify-between shrink-0">
             <UButton variant="ghost" color="neutral" size="sm" :icon="back" class="theme-btn" @click="setActivePage('sidebar-home')">Home</UButton>
             <div class="flex items-center gap-1">
-                <UTooltip v-if="inApp || (linked?.showAgents && !macUnlinked)" text="Manage agents" :delay-duration="0">
+                <UTooltip v-if="inApp || (showMacAgents && !macUnlinked)" text="Manage agents" :delay-duration="0">
                     <UButton v-if="inApp" variant="ghost" color="neutral" size="sm" square :icon="manage" class="theme-btn" aria-label="Manage agents" data-manage-agents
                         :to="{ query: { ...route.query, ...dashboardOf('agents') }, hash: route.hash }" replace />
                     <UButton v-else variant="ghost" color="neutral" size="sm" square :icon="manage" class="theme-btn" aria-label="Manage agents" data-manage-agents
-                        @click="linked?.showAgents?.()" />
+                        @click="showMacAgents?.()" />
                 </UTooltip>
                 <!-- A server's own page can't add an agent, so in the Mac app that happens on the agents page. -->
                 <UButton v-if="cloudOffered ? !viewOnly : linked ? linked.showAgents && !macUnlinked : ready && !viewOnly" variant="ghost" size="sm" :icon="plus" class="theme-btn whitespace-nowrap bg-[color:var(--md-primary)]/5"

@@ -44,15 +44,11 @@ const compact = {
     },
 };
 
-/** The server the person chose to do without, on the trouble screen. Only that choice lets chats open here. */
-const offline = ref<string>();
+/** While the server in use has a trouble state, chats can open locally in this window. */
+const offline = computed(() => status.value?.inUse && status.value.problem ? status.value.origin : undefined);
 function openOfflineAgents() {
-    offline.value = status.value?.problem ? status.value.origin : undefined;
     void show('agents');
 }
-watch(status, now => {
-    if (!now?.inUse || !now.problem || now.origin !== offline.value) offline.value = undefined;
-});
 const title = computed(() => {
     switch (screen.value) {
         case 'server': return 'Switch server';

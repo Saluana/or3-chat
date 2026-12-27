@@ -717,8 +717,9 @@ static const CGFloat dimmed = .4;
     [self workspacePainted];
 }
 - (void)screen:(NSString *)name {
-    // Beneath it, so the panel has something to stand on.
-    if (self.inUse && !_workspace && ![name isEqual:@"offline"])
+    // Beneath it, so the panel has something to stand on. Keep an existing offline problem intact
+    // until the user explicitly retries or switches servers.
+    if (self.inUse && !_workspace && !_problem && ![name isEqual:@"offline"])
         [self showWorkspace];
     [_view callAsyncJavaScript:@"location.hash='or3-mac='+name"
                      arguments:@{@"name" : self.inUse ? [name stringByAppendingString:@"&server"] : name}

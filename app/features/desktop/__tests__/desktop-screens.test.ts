@@ -701,6 +701,25 @@ describe('the first screen and the server', () => {
         expect(openCalls).toHaveLength(0);
     });
 
+    it('keeps offline agents full-window and local when opened directly via #or3-mac=agents while unreachable', async () => {
+        openAgentThread.mockClear();
+        const openCalls: unknown[] = [];
+        const { wrapper } = await open('#or3-mac=agents', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.setProblem('unreachable');
+            const real = bridge.server.bind(bridge);
+            bridge.server = async request => {
+                if (request?.action === 'open') openCalls.push(request);
+                return real(request);
+            };
+        });
+        await see(() => expect(title(wrapper)).toBe('Agents on this Mac'));
+        expect(wrapper.find('.desktop-screen--panel').exists()).toBe(false);
+        await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await see(() => expect(openAgentThread).toHaveBeenCalledTimes(1));
+        expect(openCalls).toHaveLength(0);
+    });
+
     it('says when a server is too old for agents', async () => {
         const { wrapper } = await open('#or3-mac=agents', async bridge => {
             bridge.servers.set('https://or3.example', { name: 'OR3', old: true });
