@@ -647,7 +647,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Configure signed webhook delivery and understand sync changes, event data, replay handling, authorization, retries, redirects, restarts, and network protections. Covers concurrent signup events and serialized public chat errors."
+                    "summary": "Configure signed webhook delivery and understand sync changes, event data, replay handling, authorization, retry deadlines and payload retention, redirects, restarts, and network protections. Covers concurrent signup events and serialized public chat errors."
                 },
                 {
                     "name": "providers.md",
@@ -771,7 +771,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, signing setup, and deployment overrides."
+                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, webhook retry and retention settings, signing setup, and deployment overrides."
                 },
                 {
                     "name": "capability-matrix.md",
