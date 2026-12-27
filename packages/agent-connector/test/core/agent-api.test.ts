@@ -500,3 +500,38 @@ test('device search skips unshared bindings before applying limits and keeps par
     assert.equal(capped.results.length, 50);
     assert.equal(capped.partial, true);
 });
+
+test('device state projection resolves access once and notifies subscribers when a failed turn holds queued follow-ups', async t => {
+    const f = fixture(t);
+    for (let i = 0; i < 40; i++) f.store.createThread(owner, { bindingId: 'binding', title: `Chat ${i}` });
+    const api = new AgentApi({ store: f.store, runtime });
+    await api.start();
+    t.after(() => api.close());
+
+    let accessReads = 0;
+    const device = api.connect({
+        kind: 'device',
+        deviceId: 'tablet',
+        access: () => {
+            accessReads++;
+            return { agentIds: ['binding'], unlocked: true, approvals: false, lockReading: false };
+        },
+    });
+    const state = await device.request({ method: 'GET', path: connectorApi.state() });
+    assert.equal(state.status, 200);
+    // Once for authorization, once for projecting the entire 41-thread response.
+    assert.ok(accessReads <= 3, `expected constant access reads, got ${accessReads}`);
+
+    const events: ApiEvent[] = [];
+    const unsubscribe = device.subscribe({ send: (event) => { events.push(event); }, end() {} });
+    t.after(unsubscribe);
+    const turn = f.queue('turn-fail-hold');
+    f.store.markDispatched(owner, turn.requestId);
+    f.store.enqueue(owner, f.thread.id, { id: 'follow-up-1', text: 'Next step', files: [], state: 'waiting' });
+    events.length = 0;
+
+    f.store.markFailed(owner, turn.requestId, 'agent_error');
+    await wait(20);
+    assert.ok(events.some(e => e.type === 'reset'));
+    assert.equal(f.store.listQueued(owner, f.thread.id)[0]?.state, 'held');
+});

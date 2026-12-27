@@ -289,7 +289,7 @@ export class AgentApi {
             const url = new URL(path, 'http://connector');
             this.authorize(caller, action, request.proven, body);
             const answer = (value: unknown): ApiResult =>
-                ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.viewer(caller)) : value });
+                ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.snapshotViewer(caller)) : value });
             if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url, caller));
             const result = await this.mutate(method, url.pathname, body, client, signal);
             if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result && !('unchanged' in result)))
@@ -350,6 +350,11 @@ export class AgentApi {
     private viewer(caller: Extract<Caller, { kind: 'device' }>): Viewer {
         return { deviceId: caller.deviceId, shared: (id) => caller.access()?.agentIds.includes(id) === true };
     }
+    /** Resolves a device's allowed bindings once per response projection instead of re-reading storage per row. */
+    private snapshotViewer(caller: Extract<Caller, { kind: 'device' }>): Viewer {
+        const allowed = new Set(caller.access()?.agentIds ?? []);
+        return { deviceId: caller.deviceId, shared: (id) => allowed.has(id) };
+    }
     private readHost(path: string) {
         if (path === '/api/installs') return { installs: this.#installs.list() };
         if (path === '/api/prompts') return { prompts: this.prompts.list() };
@@ -376,7 +381,13 @@ export class AgentApi {
                 this.#cursor = event.seq;
                 if (this.store.getThread(this.ownerId, event.threadId).workspaceId !== this.workspaceId) continue;
                 this.#streams.publish(event);
-                if (event.type === 'turn.state') queueMicrotask(() => this.advanceQueue(event.threadId));
+                if (event.type === 'turn.state') {
+                    if ((event.state === 'failed' || event.state === 'uncertain') &&
+                        this.store.listQueued(this.ownerId, event.threadId).some(item => item.state === 'held')) {
+                        this.queueChanged();
+                    }
+                    queueMicrotask(() => this.advanceQueue(event.threadId));
+                }
                 if (
                     event.type === 'approval.resolved' &&
                     (event.status === 'expired' || event.status === 'cancelled')
@@ -462,7 +473,7 @@ export class AgentApi {
                 threads: threads.filter((t) => ids.has(t.bindingId) && !t.archived),
                 pastThreads: threads.filter((t) => !ids.has(t.bindingId) || t.archived),
                 lastEventId: store.latestSeq(),
-                needsYou: store.getNeedsYouItems(ownerId).filter((i) => ids.has(i.bindingId)),
+                needsYou: store.getNeedsYouItems(ownerId, { bindings: all, threads }).filter((i) => ids.has(i.bindingId)),
                 catalog,
             };
         }

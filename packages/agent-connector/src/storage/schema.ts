@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS agent_messages (
   message_id TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(thread_id,message_id)
 );
 CREATE INDEX IF NOT EXISTS transcript ON agent_messages(owner_id,thread_id,seq);
+CREATE INDEX IF NOT EXISTS turns_owner_state ON delivery_journal(owner_id,state,thread_id);
 CREATE UNIQUE INDEX IF NOT EXISTS media_owner_thread ON agent_threads(owner_id,id);
 CREATE TABLE IF NOT EXISTS agent_media (
   id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, thread_id TEXT NOT NULL, payload TEXT NOT NULL,
