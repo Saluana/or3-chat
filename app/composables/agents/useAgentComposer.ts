@@ -392,9 +392,9 @@ export function useAgentComposer(options: AgentComposerOptions) {
         session.setDraft(threadId, null);
     }
 
-    async function takeQueued(id: string) {
+    async function takeQueued(id: string, purpose: 'edit' | 'remove') {
         const threadId = options.threadId();
-        const result = threadId && (await session.takeQueued(threadId, id));
+        const result = threadId && (await session.takeQueued(threadId, id, purpose));
         if (!result) return;
         if (!result.ok) {
             if (result.error) options.notify(result.error);
@@ -408,13 +408,13 @@ export function useAgentComposer(options: AgentComposerOptions) {
 
     /** Puts a queued message back in the composer, after anything already written there. */
     async function editQueued(id: string) {
-        const taken = await takeQueued(id);
+        const taken = await takeQueued(id, 'edit');
         if (taken && giveBack(taken.threadId, taken.draft, false)) options.focus?.();
     }
 
     /** Returns a way to get the message back. */
     async function removeQueued(id: string) {
-        const taken = await takeQueued(id);
+        const taken = await takeQueued(id, 'remove');
         if (!taken) return;
         const { threadId, draft } = taken;
         draft.attachments.forEach(releaseAttachment);

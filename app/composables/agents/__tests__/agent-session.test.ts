@@ -625,4 +625,33 @@ describe('agent session', () => {
             vi.useRealTimers();
         }
     });
+
+    it('rejects queued edit/remove while offline and avoids false removal on lost DELETE responses', async () => {
+        const { session, connector } = await connected();
+        session.state.queue[THREAD] = [{ id: 'q-off', text: 'Queued item', state: 'held', fileNames: [] }];
+
+        session.state.status = 'reconnecting';
+        expect(await session.takeQueued(THREAD, 'q-off', 'remove')).toMatchObject({ ok: false });
+        expect(await session.takeQueued(THREAD, 'q-off', 'edit')).toMatchObject({ ok: false });
+
+        session.state.status = 'ready';
+        connector.on(`DELETE ${connectorApi.queued(THREAD, 'q-off')}`, () => { throw new AgentRequestError(null); });
+        connector.on(`GET ${connectorApi.messages(THREAD)}`, () => { throw new AgentRequestError(null); });
+        expect(await session.takeQueued(THREAD, 'q-off', 'remove')).toMatchObject({ ok: false });
+    });
+
+    it('drops phantom local user bubble and turn when Check result confirms outcome none', async () => {
+        const { session, connector } = await connected();
+        connector.on(`POST ${connectorApi.messages(THREAD)}`, () => { throw new AgentRequestError(null); });
+        const sent = await session.sendMessage(THREAD, { text: 'Never reached' });
+        expect(sent.outcome).toBe('uncertain');
+        const requestId = sent.requestId!;
+        expect(session.state.messages[THREAD]?.some(m => m.id === `local:${requestId}`)).toBe(true);
+
+        connector.on(`GET ${connectorApi.sendOutcome(THREAD, requestId)}`, () => ({ outcome: 'none' }));
+        const checked = await session.checkResult(THREAD);
+        expect(checked).toMatchObject({ ok: false, error: expect.stringContaining('never reached') });
+        expect(session.state.messages[THREAD]?.some(m => m.id === `local:${requestId}`)).toBe(false);
+        expect(session.state.turns[requestId]).toBeUndefined();
+    });
 });

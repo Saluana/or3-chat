@@ -1151,7 +1151,14 @@ export function createAgentSession(options: AgentSessionOptions) {
         changeQueued('POST', threadId, id, 'Couldn’t send that message. Try again.');
 
     /** Takes a message back out, to edit it or to remove it. */
-    async function takeQueued(threadId: string, id: string): Promise<AgentActionResult<{ draft?: AgentDraft; text: string; files: File[]; restore?: () => Promise<boolean> }>> {
+    async function takeQueued(
+        threadId: string,
+        id: string,
+        purpose: 'edit' | 'remove' = 'edit',
+    ): Promise<AgentActionResult<{ draft?: AgentDraft; text: string; files: File[]; restore?: () => Promise<boolean> }>> {
+        if (state.status !== 'ready') {
+            return { ok: false, error: purpose === 'remove' ? 'Couldn’t remove that message. Try again.' : 'Couldn’t open that message. Try again.' };
+        }
         const epoch = scopeEpoch;
         // Taken first: a refresh must not free previews that are about to be shown again.
         const kept = queuedDrafts.get(id);
@@ -1173,18 +1180,19 @@ export function createAgentSession(options: AgentSessionOptions) {
                 return { ok: false, error: error instanceof AgentRequestError && error.status === 404 ? '' : 'Couldn’t open that message. Try again.' };
             }
         }
-        const result = await changeQueued('DELETE', threadId, id, 'Couldn’t open that message. Try again.');
+        const failure = purpose === 'remove' ? 'Couldn’t remove that message. Try again.' : 'Couldn’t open that message. Try again.';
+        const result = await changeQueued('DELETE', threadId, id, failure);
         if (!result.ok || !result.value.message) {
             if (!current(epoch)) {
                 releaseDraft(kept?.draft);
                 return { ok: false, error: '' };
             }
-            // Without an answer it may be out already, and this is then the only copy.
+            // Without an answer it may be out already, and for edits this is then the only copy.
             const status = !result.ok && 'status' in result ? result.status : undefined;
             const lost = !result.ok && result.error && (status === null || (typeof status === 'number' && status >= 500));
             const sent = state.messages[threadId]?.some(m => m.id === id);
             const reconciled = 'reconciled' in result ? result.reconciled === true : false;
-            if (lost && item && !sent && (!reconciled || state.status !== 'ready' || !state.queue[threadId]?.some(entry => entry.id === id)))
+            if (purpose === 'edit' && lost && item && !sent && (!reconciled || state.status !== 'ready' || !state.queue[threadId]?.some(entry => entry.id === id)))
                 return { ok: true, draft: kept?.draft, text: item.text, files };
             if (kept) queuedDrafts.set(id, kept);
             return result.ok ? { ok: false, error: '' } : result;
@@ -1475,7 +1483,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 return { ok: true, state: 'completed' };
             }
             if (outcome?.outcome === 'none') {
-                setTurn(threadId, turn.requestId, 'failed');
+                dropLocal();
                 return { ok: false, error: 'It never reached the agent. Send it again if you still want to.' };
             }
             let detail: ConnectorThreadDetail;
@@ -1498,7 +1506,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                     applyDetail(threadId, detail);
                     return { ok: true, state: 'completed' };
                 }
-                setTurn(threadId, turn.requestId, 'failed');
+                dropLocal();
                 return { ok: false, error: 'It never reached the agent. Send it again if you still want to.' };
             }
             if (turn.requestId !== record.requestId) adoptRequestId(threadId, turn.requestId, record.requestId);

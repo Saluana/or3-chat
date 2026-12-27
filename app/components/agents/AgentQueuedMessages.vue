@@ -37,9 +37,9 @@ const settled = (item: AgentQueuedMessage) => item.state === 'held' || item.stat
                 <UButton v-if="settled(item)" type="button" color="neutral" variant="soft" size="xs" class="agent-queue__send"
                     :disabled="busy" :aria-label="item.state === 'unsure' ? 'Send again' : undefined" data-queue-send @click="emit('send', item.id)">Send</UButton>
                 <UButton type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="editIcon"
-                    aria-label="Edit queued message" title="Edit" @click="emit('edit', item.id)" />
+                    :disabled="busy" aria-label="Edit queued message" title="Edit" @click="emit('edit', item.id)" />
                 <UButton type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="removeIcon"
-                    aria-label="Remove queued message" title="Remove" @click="emit('remove', item.id)" />
+                    :disabled="busy" aria-label="Remove queued message" title="Remove" @click="emit('remove', item.id)" />
             </template>
         </li>
     </ul>
