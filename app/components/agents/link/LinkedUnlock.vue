@@ -74,6 +74,7 @@ onMounted(() => {
             <p :id="`${ids}-note`" class="linked-unlock__note" :class="{ 'linked-unlock__note--error': error }"
                 :role="error ? 'alert' : undefined">{{ error || tries }}</p>
         </template>
+        <p v-else class="linked-unlock__note" role="status">Reconnecting to {{ device.hostName }}…</p>
     </div>
 </template>
 

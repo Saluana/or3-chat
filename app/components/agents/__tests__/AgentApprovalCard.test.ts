@@ -114,4 +114,16 @@ describe('AgentApprovalCard', () => {
         expect(labels(wrapper)).toEqual(['Allow once', 'Deny']);
         expect(wrapper.text()).toContain('<button data-decision="allow">');
     });
+
+    it('re-enables buttons if busy clears without an error while the request is still pending', async () => {
+        const wrapper = mount(AgentApprovalCard, {
+            props: { approval: approvalRequest(), busy: false },
+        });
+        await wrapper.get('[data-decision="allow"]').trigger('click');
+        expect(wrapper.emitted('decide')).toHaveLength(1);
+        await wrapper.setProps({ busy: true });
+        expect(wrapper.get('[data-decision="allow"]').attributes('disabled')).toBeDefined();
+        await wrapper.setProps({ busy: false, error: undefined });
+        expect(wrapper.get('[data-decision="allow"]').attributes('disabled')).toBeUndefined();
+    });
 });

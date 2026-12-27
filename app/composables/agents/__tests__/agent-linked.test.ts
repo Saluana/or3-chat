@@ -257,6 +257,21 @@ describe('Send when it’s back', () => {
         connection.state.lock = null;
         expect(view.answerElsewhere({ kind: 'approval' })).toBe('Waiting for Office Mac to reconnect.');
     });
+
+    it('surfaces an offline problem and resumes reconnect when lockReading is active and the host stops', async () => {
+        const { connection, session, view } = await setUp();
+        const connectSpy = vi.spyOn(session, 'connect').mockResolvedValue(false);
+        session.state.readingLocked = true;
+        session.state.status = 'unavailable';
+        connection.state.connection = 'open';
+        await nextTick();
+        connection.state.end = 'stopping';
+        connection.state.lock = null;
+        connection.state.connection = 'closed';
+        await nextTick();
+        expect(view.problem).toBe('OR3 isn’t open on Office Mac.');
+        expect(connectSpy).toHaveBeenCalled();
+    });
 });
 
 it('drops everything read from a computer that removes it', async () => {

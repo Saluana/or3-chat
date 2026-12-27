@@ -39,9 +39,12 @@ onBeforeUnmount(() => clearInterval(timer));
 
 /** Set on the first tap, before any request goes out. */
 const chosen = ref<string | null>(null);
-watch(() => [props.approval.approvalId, props.busy, props.error] as const, ([id, busy, error], [oldId]) => {
-    if (id !== oldId || (!busy && error)) chosen.value = null;
-});
+watch(
+    () => [props.approval.approvalId, props.busy, props.error, props.approval.status, props.elsewhere] as const,
+    ([id, busy, error, status, elsewhere], [oldId, oldBusy]) => {
+        if (id !== oldId || (oldBusy && !busy) || (!busy && error) || status !== 'pending' || elsewhere) chosen.value = null;
+    },
+);
 
 const isQuestion = computed(() => props.approval.kind === 'question');
 const agent = computed(() => props.agentName || 'Your agent');

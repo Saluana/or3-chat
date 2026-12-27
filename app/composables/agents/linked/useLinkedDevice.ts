@@ -187,7 +187,9 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     /** The one thing wrong with reaching the computer, as a sentence, or null. */
     const problem = computed<string | null>(() => {
         const { status } = session.state;
-        const lost = status === 'reconnecting' || (status === 'connecting' && failures.value > 0);
+        const lost = status === 'reconnecting'
+            || (status === 'connecting' && failures.value > 0)
+            || (state.connection === 'closed' && session.state.readingLocked);
         if (!state.saved || !(lost || state.asleep)) return null;
         const name = hostName.value;
         if (mustReload.value) return `This page can’t reach ${name} any more. Copy any unsent message, then reload.`;
@@ -220,6 +222,14 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
 
     watch(() => !state.asleep && state.connection === 'open' && session.state.status === 'ready', (online, wasOnline) => {
         if (online && wasOnline === false) session.state.decisionErrors = {};
+    });
+
+    // While reading is locked, the session stays at 'unavailable' with no event listener,
+    // so if the host drops we still kick off reconnect backoff.
+    watch(() => state.connection, (now, before) => {
+        if (before === 'open' && now === 'closed' && state.saved && session.state.readingLocked) {
+            void session.connect();
+        }
     });
 
     // "Send when it's back" goes as soon as the agent can take it, and only from an unlocked device.
