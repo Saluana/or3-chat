@@ -1410,6 +1410,7 @@ describe('background usage through terminal history', () => {
 
     it.each([
         [false, 'disconnect'], [true, 'disconnect'],
+        [false, 'partial marker'], [true, 'partial marker'],
         [false, 'lease loss'], [true, 'lease loss'],
         [false, 'budget'], [true, 'budget'],
     ] as const)('fences interrupted continuation text (tools %s, %s)', async (tools, scenario) => {
@@ -1420,7 +1421,7 @@ describe('background usage through terminal history', () => {
             reasoningBase: scenario === 'budget' ? 'x'.repeat(MAX_CANONICAL_MESSAGE_OUTPUT_BYTES) : '',
         });
         context.execution.history.kind = 'continuation';
-        const parts = ['>', '> opened', ' the door'];
+        const parts = scenario === 'partial marker' ? ['>'] : ['>', '> opened', ' the door'];
         vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({
             async pull(controller) {
                 if (!parts.length) {
@@ -1444,7 +1445,7 @@ describe('background usage through terminal history', () => {
         await expect(run).rejects.toThrow();
         const { job, snapshot } = await terminal(jobId);
         expect(job.status).toBe('error');
-        expect(snapshot.content).toBe(scenario === 'budget' ? contentBase : contentBase + ' opened the door');
+        expect(snapshot.content).toBe(scenario === 'disconnect' ? contentBase + ' opened the door' : contentBase);
     });
 
     it('classifies history failures from structured metadata, not their wording', async () => {

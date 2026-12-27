@@ -842,12 +842,12 @@ function createStreamProgress(
 
     return {
         check, delta, flush, recover,
-        async drainOnReadFailure(error: unknown, drain: () => void) {
+        async drainOnReadFailure(error: unknown, drain: (reason: 'interrupted') => void) {
             if (isBackgroundJobLeaseLost(error)) return;
             check();
             await assertModelDispatchLease(jobId, context, provider, params.abortSignal);
             check();
-            drain();
+            drain('interrupted');
         },
         markToolsDirty() { toolRevision++; },
         async saveUsage() {
@@ -911,8 +911,8 @@ export async function consumeBackgroundStream(params: {
     initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
 
     try {
-        const drainContinuation = () => {
-            const continuationTail = continuationNormalizer?.finish() ?? '';
+        const drainContinuation = (reason?: 'interrupted') => {
+            const continuationTail = continuationNormalizer?.finish(reason) ?? '';
             if (continuationTail) {
                 normalizedState = reduceNormalizedStreamEvent(normalizedState, {
                     type: 'text',
@@ -1605,8 +1605,8 @@ export async function consumeBackgroundStreamWithTools(params: {
             const pendingToolCalls: ToolCall[] = [];
             let loopContent = '';
             let providerState: Record<string, unknown>[] = [];
-            const drainContinuation = () => {
-                const tail = normalizer?.finish();
+            const drainContinuation = (reason?: 'interrupted') => {
+                const tail = normalizer?.finish(reason);
                 if (tail) {
                     normalizedState = reduceNormalizedStreamEvent(normalizedState, { type: 'text', text: tail });
                     fullContent = contentBase + normalizedState.cumulativeText;

@@ -762,7 +762,7 @@ export async function continueMessageImpl(
         let finalProgressStarted = false;
         try {
             const events = readContinuationEvents(stream, () => {
-                if (ownsThread() && !isStopped()) appendTextDelta(continuationNormalizer.finish());
+                if (ownsThread() && !isStopped()) appendTextDelta(continuationNormalizer.finish('interrupted'));
             });
             for await (const ev of events) {
                 if (!ownsThread()) throw new ContinuationOwnershipLost();

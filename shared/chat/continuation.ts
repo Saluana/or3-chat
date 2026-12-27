@@ -3,7 +3,7 @@ export const CONTINUATION_PREFIX = '>>';
 
 export interface ContinuationDeltaNormalizer {
     push(value: unknown): string;
-    finish(): string;
+    finish(reason?: 'interrupted'): string;
 }
 
 function needsContinuationBoundarySpace(
@@ -98,7 +98,10 @@ export function createContinuationDeltaNormalizer(
             overlapBuffer += unprefixed;
             return resolveOverlap(false);
         },
-        finish(): string {
+        finish(reason): string {
+            // A disconnect between the two marker characters must not append
+            // a stray ">" to the saved reply. Keep other one-character text.
+            if (reason === 'interrupted' && prefixPending && prefix.startsWith(prefixBuffer)) prefixBuffer = '';
             const unprefixed = consumePrefix('', true);
             if (unprefixed) overlapBuffer += unprefixed;
             return resolveOverlap(true);

@@ -65,6 +65,18 @@ it.each(['disconnect', 'lost view', 'complete'])('handles buffered continuation 
     expect(accumulator.append.mock.calls.map(([text]) => text).join('')).toBe(expected);
 });
 
+it.each([['>', 'Hello'], ['!', 'Hello!']])('handles a disconnect after just %s', async (text, expected) => {
+    const { db, ctx } = continuationFixture();
+    provider.mockImplementation(async function* () {
+        yield { type: 'text', text };
+        throw new Error('Provider disconnected');
+    });
+    await continueMessageImpl(ctx, 'assistant');
+    const stored = (await db.messages.get('assistant'))!;
+    expect(stored.error).toBe('stream_interrupted');
+    expect(storedMessagesToCanonicalTranscript([stored])[0]?.content).toBe(expected);
+});
+
 it('deduplicates replay after a second disconnect and recovers on the same reply', async () => {
     const db = getDb();
     const base = 'She opened the door and he';

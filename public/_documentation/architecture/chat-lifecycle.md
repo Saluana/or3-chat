@@ -169,8 +169,9 @@ reply exactly as written. For example, `revolu` followed by `>>tion` becomes
 `revolution`. Without the marker, Continue can supply a missing space. It removes
 a replayed suffix in either case. If the provider disconnects while the request
 still owns the reply, Continue keeps received text within the output budget,
-including text still being checked for replay. The reply stays interrupted and
-can be continued again.
+including text still being checked for replay. If the stream breaks between the
+two marker characters, the first `>` is discarded. The reply stays interrupted
+and can be continued again.
 
 Continuation claims the assistant's current revision and live parent in one write
 transaction before provider dispatch. Another pane preparing that same revision
