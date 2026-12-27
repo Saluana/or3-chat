@@ -35,13 +35,13 @@ vi.mock('~/utils/chat/workspace-access', () => ({
 vi.mock('~/utils/chat/workspace-items', () => ({
     readWorkspaceItem: (...args: unknown[]) => read(...args),
 }));
+vi.mock('~/db/workspace-files', () => ({ importWorkspaceFile: (...args: unknown[]) => upload(...args) }));
 vi.mock('~/db/files', () => ({ getFileBlob: vi.fn() }));
 vi.mock('~/utils/files/image-previews', () => ({ imagePreview: async () => new Blob() }));
 vi.mock('~/db/client', () => ({
     getActiveWorkspaceId: () => 'workspace',
     subscribeActiveWorkspaceDb: (callback: () => void) => { onWorkspaceChange.mockImplementation(callback); return vi.fn(); },
 }));
-vi.mock('~/db/workspace-files', () => ({ importWorkspaceFile: (...args: unknown[]) => upload(...args) }));
 vi.mock('~/db/explorer', () => ({
     importPreviewExplorerRecords: () => backfill(),
     moveExplorerRows: (...args: unknown[]) => move(...args),
@@ -203,6 +203,27 @@ it('invalidates a pending read on navigation back to generic Files', async () =>
     expect(read).not.toHaveBeenCalled();
 });
 
+it('discards a file picked for a previous workspace and accepts a fresh selection', async () => {
+    writable.value = true;
+    upload.mockReset().mockResolvedValue({ post: { id: 'saved' } });
+    await mountPane(null);
+    const select = async (name: string) => {
+        const input = pane.get('input[type="file"]');
+        Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['test'], name)] });
+        await input.trigger('change');
+        await flushPromises();
+    };
+    await pane.get('[aria-label="Upload"]').trigger('click');
+    onWorkspaceChange();
+    await flushPromises();
+    await select('previous.txt');
+    expect(upload).not.toHaveBeenCalled();
+    await pane.get('[aria-label="Upload"]').trigger('click');
+    await select('current.txt');
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    expect(upload.mock.calls[0]![2]).toBe('current.txt');
+});
+
 it('ignores the old workspace completion even when the new workspace opens the same ID', async () => {
     const held = holdLookup();
     await mountPane('A');
@@ -212,6 +233,27 @@ it('ignores the old workspace completion even when the new workspace opens the s
     await flushPromises();
     expect(pane.get('aside').text()).toContain('A');
     expect(pane.find('[role="alert"]').exists()).toBe(false);
+});
+
+it('keeps an unrelated failed upload available after another upload succeeds', async () => {
+    writable.value = true;
+    upload.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ post: { id: 'saved' } });
+    await mountPane(null);
+    const first = new File(['first'], 'notes.txt');
+    const second = new File(['second'], 'other.txt');
+    for (const file of [first, second]) {
+        await pane.get('[aria-label="Upload"]').trigger('click');
+        const input = pane.get('input[type="file"]');
+        Object.defineProperty(input.element, 'files', { configurable: true, value: [file] });
+        await input.trigger('change');
+        await flushPromises();
+    }
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(pane.text()).toContain('Couldn’t upload notes.txt');
+    await pane.get('[aria-label="Failed uploads"] button').trigger('click');
+    await flushPromises();
+    expect(upload.mock.calls[2]![1]).toBe(first);
+    expect(pane.text()).not.toContain('Retry upload');
 });
 
 it('does not replace a newer preview when the original content read fails', async () => {
@@ -319,7 +361,8 @@ it('starts catalog backfill once after the current workspace has rendered its fi
 it('retries a failed drop into its original subfolder while browsing Files root', async () => {
     explorer.value = true;
     writable.value = true;
-    upload.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ post: { id: 'saved' } });
+    move.mockReset();
+    upload.mockReset().mockRejectedValueOnce(new Error('offline'));
     await mountPane(null);
     const folder = { id: 'child', payload: { name: 'Notes' }, deleted: false, updatedAt: 1 };
     const state = { tree: {
@@ -333,9 +376,23 @@ it('retries a failed drop into its original subfolder while browsing Files root'
         dataTransfer: { types: ['Files'], items: [], files: [file] },
     });
     await vi.waitFor(() => expect(pane.text()).toContain('Retry upload'));
+    // The same File object can also have a failed drop in a different folder.
+    upload.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ post: { id: 'saved' } });
+    await flushPromises();
+    await pane.get('.files-list').trigger('drop', {
+        dataTransfer: { types: ['Files'], items: [], files: [file] },
+    });
+    await flushPromises();
+    expect(pane.findAll('[aria-label="Failed uploads"] button')).toHaveLength(2);
     await pane.get('[aria-label="Failed uploads"] button').trigger('click');
     await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
     await flushPromises();
     expect(move).toHaveBeenCalledTimes(1);
     expect(move.mock.calls[0]![3]).toBe('child');
+    expect(pane.findAll('[aria-label="Failed uploads"] button')).toHaveLength(1);
+    await pane.get('[aria-label="Failed uploads"] button').trigger('click');
+    await flushPromises();
+    expect(upload).toHaveBeenCalledTimes(3);
+    expect(move).toHaveBeenCalledOnce();
+    expect(pane.text()).not.toContain('Retry upload');
 });
