@@ -948,10 +948,7 @@ export class FileTransferQueue {
                 lease_expires_at: undefined,
                 lease_token: undefined,
             }, context.db, transfer.lease_token);
-            if (!updated) {
-                this.partialDownloads.delete(transfer.id);
-                return;
-            }
+            if (!updated) return;
 
             if (failed) {
                 this.rejectWaiters(transfer.id, Object.assign(new Error(message), metadata));
@@ -1911,6 +1908,9 @@ export class FileTransferQueue {
             await this.updateTransfer(id, patch, db, claimToken);
             return true;
         } catch (error) {
+            // Only a successful settlement can carry a prefix into a retry.
+            // An offline pause can lose its lease just like a deadline.
+            this.partialDownloads.delete(id);
             if ((error as Error | undefined)?.name === 'LeaseLostError') return false;
             if (!this.isDatabaseClosedError(error)) {
                 throw error;

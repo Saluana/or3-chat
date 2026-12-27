@@ -367,7 +367,7 @@ describe('durable storage recovery contracts', () => {
         expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('hello');
     });
 
-    it.each(['retained', 'replaced'])('checks deadline prefix reuse after an offline pause with a %s lease', async mode => {
+    it.each(['retained', 'replaced', 'lost on pause'])('checks deadline prefix reuse across an offline pause (lease %s)', async mode => {
         const db = await database();
         await db.file_meta.put({ ...meta(), storage_id: 'original' });
         const storage = provider();
@@ -418,14 +418,25 @@ describe('durable storage recovery contracts', () => {
         }
         deadline();
         await until(() => requests.length === 2);
+        if (mode === 'lost on pause') {
+            await db.file_transfers.update(transfer!.id, {
+                lease_owner: 'other', lease_token: 'other', lease_expires_at: Date.now() + 100,
+            });
+        }
         // Let the stream finish cancellation just as the next claim pauses.
         release.resolve();
         await Promise.resolve();
         await Promise.resolve();
         online.mockReturnValue(false);
         window.dispatchEvent(new Event('offline'));
-        await until(async () => (await row())?.state === 'queued');
-        expect(await row()).toMatchObject({ attempts: 0, retry_at: 0 });
+        if (mode === 'lost on pause') {
+            const worker = executor as unknown as { running: Set<string> };
+            await until(() => !worker.running.size);
+            expect(await row()).toMatchObject({ state: 'running', lease_token: 'other' });
+        } else {
+            await until(async () => (await row())?.state === 'queued');
+            expect(await row()).toMatchObject({ attempts: 0, retry_at: 0 });
+        }
         expect(await db.file_blobs.get(hash)).toBeUndefined();
         online.mockReturnValue(true);
         window.dispatchEvent(new Event('online'));
@@ -433,7 +444,7 @@ describe('durable storage recovery contracts', () => {
         expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('hello');
         const full = [null, null];
         const resume = ['bytes=2-', '"v1"'];
-        expect(requests).toEqual(mode === 'replaced' ? [full, full, full] : [full, resume, resume]);
+        expect(requests).toEqual([full, mode === 'replaced' ? full : resume, mode === 'retained' ? resume : full]);
     });
 
     it.each(['full', 'bad-range'] as const)('safely restarts when the server returns %s after a partial download', async mode => {
