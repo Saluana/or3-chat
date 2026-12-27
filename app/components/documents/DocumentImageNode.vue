@@ -56,14 +56,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { NodeViewWrapper, type NodeViewProps } from '@tiptap/vue-3';
+import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3';
 import { getFileBlob } from '~/db/files';
 import { imagePreview } from '~/utils/files/image-previews';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useIcon } from '~/composables/useIcon';
 
-const props = defineProps<NodeViewProps>();
+const props = defineProps(nodeViewProps);
 const objectUrl = ref('');
 const aspectRatio = ref<string>();
 const loading = ref(false);

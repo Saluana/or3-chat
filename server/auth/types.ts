@@ -72,6 +72,19 @@ export interface AuthProvider {
     name: string;
     /** Resolves a provider session from a request event. */
     getSession(event: H3Event): Promise<ProviderSession | null>;
+    /**
+     * Optional. Starts a separate session for the same person in OR3's Mac app, after they agreed in
+     * their own browser. `userId` is `ProviderUser.id`. Either sets the provider's usual cookies on
+     * `event`, or returns a one-time `ticket` that the provider's own `finishAppSignIn` uses in the
+     * page. Null when the account can't sign in any more. Without this method the app shows the
+     * server's own sign-in page.
+     */
+    startAppSession?(event: H3Event, userId: string): Promise<{ ticket?: string } | null>;
+    /**
+     * Changes whenever everything that person was signed in to stops counting, as after a new password. It is
+     * read when they agree in the browser and again just before `startAppSession`, and the two must match.
+     */
+    appSessionVersion?(userId: string): Promise<string | null>;
 }
 
 /**

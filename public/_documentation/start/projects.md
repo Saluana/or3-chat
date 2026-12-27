@@ -132,7 +132,7 @@ Project Home opens in **Explorer** by default. Scroll the sidebar to reach the r
 
 Explorer announces successful item removals to screen readers. If any selected items remain after a removal, Explorer shows how many it couldn’t remove.
 
-Under **Recent projects** on Home, use the arrow beside a project to show or hide its shortcuts. The list expands once its folders and items are ready. Collapsing it leaves the project contents intact.
+Home shows **Recent projects** only when there are projects to list. To create your first project, choose **+ → New project**. Use the arrow beside a project to show or hide its shortcuts. The list expands once its folders and items are ready. Collapsing it leaves the project contents intact.
 
 Open a project’s **⋯** menu and choose **New folder** to create a folder at the project root. The shortcut expands so you can see the folder without leaving Home.
 

@@ -1,0 +1,163 @@
+<script setup lang="ts">
+/**
+ * The agents on this Mac, one row and one button each. Used by the Mac app's agents page and by its
+ * Add agent dialog. The order never changes, so a row doesn't move under the pointer as it installs.
+ */
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { until } from '@vueuse/core';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { useAgentAccess } from '~/composables/agents/useAgentAccess';
+import AgentConnectList from '~/components/agents/AgentConnectList.vue';
+import AgentListSkeleton from '~/components/agents/AgentListSkeleton.vue';
+import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
+import { useAgentCardActions } from './useAgentCardActions';
+import { useInstalls } from './useInstalls';
+import { takeOver, terminalConnectorRunning } from './shell';
+
+const emit = defineEmits<{ 'open-thread': [threadId: string] }>();
+
+const session = useAgentSession();
+const access = useAgentAccess();
+const actions = useAgentCardActions(id => emit('open-thread', id));
+const { busyCard, errors, connect, connectQuietly, openList, signIn } = actions;
+
+const cards = computed(() => session.state.detected.filter(card => card.agentKey !== 'simulated'));
+const ready = computed(() => session.state.status === 'ready');
+/** An agent made since the last look is offered too. What is already known stays on screen meanwhile. */
+void until(ready).toBe(true).then(() => session.rescan());
+
+/** Installers know only the product, so its news is shown on the row whose button was pressed. */
+const pressed = ref<Record<string, string>>({});
+const rowOf = (agentKey: string) => {
+    const own = cards.value.filter(card => card.agentKey === agentKey).map(detectedCardId);
+    return own.find(id => id === pressed.value[agentKey]) ?? own[0] ?? agentKey;
+};
+const byRow = <T,>(news: Record<string, T>) => Object.fromEntries(Object.entries(news).map(([agentKey, item]) => [rowOf(agentKey), item]));
+
+/** Installing and signing in are for using the agent, so it is connected next without asking again. */
+async function connectNext({ agentKey, profileId }: { agentKey: string; profileId?: string }, open = false) {
+    const waiting = cards.value.filter(card => card.agentKey === agentKey && card.status === 'ready' &&
+        (!profileId || card.profileId === profileId) &&
+        !session.state.bindings.some(b => b.agentKey === agentKey && b.profileId === card.profileId));
+    // It may turn out to have several agents, and which to add is the person's choice. So is a folder of their own.
+    if (waiting.length > 1) return open && openList(agentKey);
+    if (waiting[0]?.workingDirectory.isDefaultSafeDir) await (open ? connect : connectQuietly)(waiting[0]);
+}
+/** Agents whose button said Connect. Only that one also opens a chat. */
+const openAfter = new Set<string>();
+const { installs, errors: installErrors, start, cancel } = useInstalls(async state => {
+    const { agentKey, phase } = state;
+    if (phase === 'failed') return void openAfter.delete(agentKey);
+    // The row still shows the old button until the agents are looked at again, so it spins meanwhile.
+    busyCard.value = rowOf(agentKey);
+    await session.rescan();
+    busyCard.value = null;
+    const open = openAfter.delete(agentKey);
+    if (phase === 'ready') await connectNext(state, open);
+});
+
+async function install(card: DetectedAgentCard, thenConnect: boolean) {
+    // Installed and only signed out: "Try again" means sign in. OpenClaw signs in inside its own installer.
+    if (!thenConnect && card.recoveryAction?.kind === 'sign_in' && card.agentKey !== 'openclaw') return finishSignIn(card);
+    pressed.value[card.agentKey] = detectedCardId(card);
+    if (thenConnect) openAfter.add(card.agentKey);
+    delete errors.value[detectedCardId(card)];
+    await start(card.agentKey);
+}
+
+/** A finished install line has nothing more to say once someone has signed in. */
+async function finishSignIn(card: DetectedAgentCard) {
+    pressed.value[card.agentKey] = detectedCardId(card);
+    if (!await signIn(card)) return;
+    if (installs.value[card.agentKey]) await cancel(card.agentKey);
+    await connectNext(card);
+}
+
+/** Opening this screen is the choice to use agents, so there is no second switch to find. */
+let turningOn = false;
+watch(() => [access.userEnabled.value, session.state.status, session.state.host?.userEnabled] as const, async () => {
+    if (turningOn) return;
+    turningOn = true;
+    try {
+        if (!access.userEnabled.value) await access.setUserEnabled(true);
+        if (session.state.status === 'idle' || session.state.status === 'disabled') await session.connect();
+        // Changes made while this runs don't start it again, so look once more after connecting.
+        if (session.state.status === 'ready' && session.state.host?.userEnabled === false) await session.setUserEnabled(true);
+    } catch {
+        errors.value.optin = 'Couldn’t turn on agents. Try again.';
+    } finally {
+        turningOn = false;
+    }
+}, { immediate: true });
+
+const terminal = ref(false);
+const takingOver = ref(false);
+/** The first answer may take a moment. After that, silence is a problem worth saying. */
+const slow = ref(false);
+let slowTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => session.state.status, async status => {
+    clearTimeout(slowTimer);
+    slow.value = false;
+    if (status === 'ready') {
+        terminal.value = false;
+        return;
+    }
+    slowTimer = setTimeout(() => { slow.value = true; }, 8_000);
+    if (status === 'reconnecting' || status === 'unavailable') terminal.value = await terminalConnectorRunning();
+}, { immediate: true });
+onBeforeUnmount(() => clearTimeout(slowTimer));
+
+async function takeControl() {
+    takingOver.value = true;
+    delete errors.value.optin;
+    if (await takeOver()) {
+        terminal.value = false;
+        session.disconnect();
+        await session.connect();
+    }
+    takingOver.value = false;
+}
+
+const stuck = computed(() => !ready.value && (slow.value || session.state.status === 'reconnecting' || session.state.status === 'unavailable'));
+function retry() {
+    slow.value = false;
+    void session.connect();
+}
+</script>
+
+<template>
+    <div class="desktop-agents">
+        <div v-if="terminal" class="desktop-agents__notice" role="status">
+            <p>OR3 is already running from Terminal.</p>
+            <UButton color="primary" data-take-over :loading="takingOver" :disabled="takingOver" @click="takeControl">
+                Let this app take over
+            </UButton>
+        </div>
+        <div v-else-if="stuck" class="desktop-agents__notice" role="status">
+            <p>OR3 couldn’t start your agents.</p>
+            <UButton color="primary" data-retry-connector @click="retry">Try again</UButton>
+        </div>
+        <template v-else>
+            <p v-if="session.state.host?.paused" class="desktop-agents__line" role="status">
+                OR3 is paused. Choose Resume in the menu bar.
+            </p>
+            <p v-if="errors.optin" class="desktop-agents__error" role="alert">{{ errors.optin }}</p>
+
+            <AgentListSkeleton v-if="!ready || (session.state.detection !== 'ready' && !cards.length)" label="Looking for agents on this Mac…" />
+            <p v-else-if="!cards.length" class="desktop-agents__line">
+                No agents here yet. <UButton color="neutral" variant="link" class="px-1" @click="session.rescan()">Check again</UButton>
+            </p>
+            <AgentConnectList v-else app :actions="actions" :user-enabled="session.state.host?.userEnabled === true"
+                :installs="byRow(installs)" :install-errors="byRow(installErrors)" @sign-in="finishSignIn"
+                @install="install" @cancel-install="cancel($event.agentKey)" />
+        </template>
+    </div>
+</template>
+
+<style scoped>
+.desktop-agents { display: flex; flex-direction: column; gap: 0.5rem; color: var(--md-on-surface); }
+.desktop-agents__notice { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 1.5rem 0; text-align: center; }
+.desktop-agents__notice p, .desktop-agents__line, .desktop-agents__error { margin: 0; }
+.desktop-agents__line { font-size: 0.875rem; color: var(--md-on-surface-variant); }
+.desktop-agents__error { font-size: 0.875rem; color: var(--md-error); }
+</style>

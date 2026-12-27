@@ -1,0 +1,739 @@
+/** The Mac app's screens against the pretend computer, over the pretend bridge. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import type { Component } from 'vue';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import { DESKTOP_BRIDGE_KEY, type LinkOffer } from '../../../../packages/agent-link/src/contract';
+import { pretendDesktop, pretendInstaller, PretendConnector, type PretendDesktop } from '../../../../packages/agent-link/test-kit';
+import { createDesktopTransport } from '~/composables/agents/desktopTransport';
+import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
+import AgentTrustedDevicesPanel from '~/components/agents/AgentTrustedDevicesPanel.vue';
+import AgentConnectCard from '~/components/agents/AgentConnectCard.vue';
+import DesktopAccountItem from '../DesktopAccountItem.vue';
+import DesktopAgentList from '../DesktopAgentList.vue';
+import DesktopAgentsPage from '../DesktopAgentsPage.vue';
+import DesktopScreen from '../DesktopScreen.vue';
+import DesktopSettings from '../DesktopSettings.vue';
+import { registerDesktopApp } from '../register';
+import { listDashboardPluginPages } from '~/composables/dashboard/useDashboardPlugins';
+import { linkAsked, SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash } from '../shell';
+import { finishSignIn, needsSignIn } from '../start';
+
+vi.mock('~/composables/useIcon', async () => {
+    const { ref } = await import('vue');
+    return { useIcon: (name: string) => ref(name) };
+});
+vi.mock('~/composables/agents/useAgentAccess', async () => {
+    const { ref } = await import('vue');
+    return { useAgentAccess: () => ({ userEnabled: ref(true), setUserEnabled: vi.fn() }) };
+});
+
+const openAgentThread = vi.hoisted(() => vi.fn());
+vi.mock('~/composables/agents/useAgentNavigation', async original => {
+    const actual = await original<typeof import('~/composables/agents/useAgentNavigation')>();
+    return { ...actual, useAgentNavigation: () => ({ ...actual.useAgentNavigation(), openAgentThread }) };
+});
+
+/** The development page on 127.0.0.1:3000 counts as the host, which a test build can't be. */
+const terminal = vi.hoisted(() => ({ host: false }));
+vi.mock('~/composables/agents/agentTransport', async original => {
+    const actual = await original<typeof import('~/composables/agents/agentTransport')>();
+    return { ...actual, isHostClient: () => terminal.host || actual.isHostClient() };
+});
+
+enableAutoUnmount(afterEach);
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+    setAgentSession(null);
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    linkAsked.value = false;
+    terminal.host = false;
+    Reflect.deleteProperty(window, DESKTOP_BRIDGE_KEY);
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const stubs = {
+    USwitch: {
+        props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
+        template: '<button type="button" role="switch" :aria-checked="String(modelValue)" :disabled="disabled" @click="$emit(\'update:modelValue\', !modelValue)" />',
+    },
+    UInput: {
+        props: ['modelValue'], emits: ['update:modelValue', 'blur'],
+        template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @blur="$emit(\'blur\')" />',
+    },
+};
+
+async function mac(options: ConstructorParameters<typeof PretendConnector>[0] = {}, prepare?: (bridge: PretendDesktop) => void) {
+    const host = await new PretendConnector({ pace: 1, dialog: async () => true, ...options }).start();
+    cleanups.push(() => host.stop());
+    const bridge = pretendDesktop(host);
+    prepare?.(bridge);
+    Object.assign(window, { [DESKTOP_BRIDGE_KEY]: bridge });
+    vi.stubGlobal('location', { protocol: 'tauri:', origin: 'tauri://localhost' });
+    const session = createAgentSession({ transport: createDesktopTransport(bridge) });
+    cleanups.push(() => session.disconnect());
+    setAgentSession(session);
+    await session.connect();
+    return { host, bridge, session };
+}
+/** On its own route, as the app shows it. */
+function mountIn(component: Component, hash = '') {
+    const history = createMemoryHistory();
+    history.replace(SCREEN_PATH + hash);
+    const router = createRouter({ history, routes: [{ path: '/:any(.*)*', component }] });
+    return mount(component, { attachTo: document.body, global: { stubs, plugins: [router] } });
+}
+/** The pretend computer answers after real timers, so wait for the screen instead of guessing. */
+const see = (check: () => unknown) => vi.waitFor(check, { timeout: 4000, interval: 10 });
+
+const openclaw = (ends: 'ready' | 'failed' = 'ready', stepMs = 5) => pretendInstaller('openclaw', 'OpenClaw', { ends, stepMs });
+const row = (wrapper: ReturnType<typeof mount>, name: string) => wrapper.findAll('article').find(item => item.get('h3').text() === name)!;
+
+describe('agents on this Mac', () => {
+    it('gives each agent one button, installs and connects in place, then opens a chat', async () => {
+        const { host } = await mac({ installers: [openclaw()] });
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        expect(wrapper.findAll('article').map(item => item.get('h3').text())).toEqual(['Codex', 'Hermes', 'OpenClaw']);
+        expect(row(wrapper, 'Codex').text()).toContain('Open chat');
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        await see(() => expect(row(wrapper, 'OpenClaw').find('[role=progressbar]').exists()).toBe(true));
+        await see(() => expect(row(wrapper, 'OpenClaw').text()).toContain('Open chat'));
+        expect(host.agents.bindings.map(item => item.agentKey)).toContain('openclaw');
+        // Nobody is taken away from what they are doing.
+        expect(wrapper.emitted('open-thread')).toBeUndefined();
+        await row(wrapper, 'OpenClaw').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await see(() => expect(wrapper.emitted('open-thread')).toHaveLength(1));
+
+        await row(wrapper, 'OpenClaw').get('[data-details]').trigger('click');
+        await row(wrapper, 'OpenClaw').get('[data-disconnect]').trigger('click');
+        expect(host.agents.bindings.map(item => item.agentKey)).toContain('openclaw');
+        await row(wrapper, 'OpenClaw').get('[data-confirm-disconnect]').trigger('click');
+        await see(() => expect(host.agents.bindings.map(item => item.agentKey)).not.toContain('openclaw'));
+    });
+
+    it('says one sentence after a failure and tries again', async () => {
+        const installer = openclaw('failed');
+        await mac({ installers: [installer] });
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        await see(() => expect(row(wrapper, 'OpenClaw').find('[data-retry]').exists()).toBe(true));
+        expect(row(wrapper, 'OpenClaw').get('[role=status]').text()).toContain('The download stopped.');
+        installer.ends = 'ready';
+        await row(wrapper, 'OpenClaw').get('[data-retry]').trigger('click');
+        await see(() => expect(row(wrapper, 'OpenClaw').text()).toContain('Open chat'));
+    });
+
+    it('stops an install and goes back to the first button', async () => {
+        await mac({ installers: [openclaw('ready', 200)] });
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        await see(() => expect(row(wrapper, 'OpenClaw').find('[data-cancel-install]').exists()).toBe(true));
+        await row(wrapper, 'OpenClaw').get('[data-cancel-install]').trigger('click');
+        await see(() => expect(row(wrapper, 'OpenClaw').find('[data-install]').exists()).toBe(true));
+    });
+
+    it('offers to take over from a connector started in Terminal', async () => {
+        let terminal = true;
+        const asked: string[] = [];
+        await mac({}, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                asked.push(`${message.method} ${message.path}`);
+                if (message.path === '/api/desktop/take-over') {
+                    terminal = false;
+                    return { status: 200, body: {} };
+                }
+                return terminal ? { status: 409, body: { code: TERMINAL_RUNNING } } : request(message, signal);
+            };
+        });
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(wrapper.text()).toContain('OR3 is already running from Terminal.'));
+        expect(wrapper.findAll('article')).toHaveLength(0);
+        await wrapper.get('[data-take-over]').trigger('click');
+        await see(() => expect(wrapper.findAll('article').length).toBeGreaterThan(0));
+        expect(asked).toContain('POST /api/desktop/take-over');
+    });
+});
+
+describe('several agents of one product on this Mac', () => {
+    /** The pretend OpenClaw, which has more agents once it is there. */
+    async function claw(options: ConstructorParameters<typeof PretendConnector>[0], change: (card: Record<string, unknown>) => Record<string, unknown> = card => card) {
+        const connects: unknown[] = [];
+        const { host } = await mac({ ...options }, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/bindings' && message.method === 'POST') connects.push(message.body);
+                const answer = await request(message, signal);
+                const body = answer.body as { catalog?: Record<string, unknown>[] };
+                return body?.catalog ? { ...answer, body: { ...body, catalog: body.catalog.map(change).flatMap(card =>
+                    card.agentKey === 'openclaw' && card.status === 'ready'
+                        ? [card, { ...card, profileId: 'default/research', agentName: 'Research', connectedBindingId: undefined }] : [card]) } } : answer;
+            };
+        });
+        const wrapper = mount(DesktopAgentList, { attachTo: document.body, global: { stubs } });
+        return { host, wrapper, connects };
+    }
+    const claws = (wrapper: VueWrapper) => wrapper.findAll('[data-product=openclaw] h3').map(item => item.text());
+
+    it('shows the list after an install that said Connect, instead of picking one', async () => {
+        const { wrapper, connects } = await claw({ installers: [openclaw()] }, card => card.agentKey === 'openclaw' && card.status !== 'ready'
+            ? { ...card, recoveryAction: { kind: 'enable_plugin', label: 'Add OR3', instructions: '', requiresConfirmation: true } } : card);
+        await see(() => expect(claws(wrapper)).toEqual(['OpenClaw']));
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        await see(() => expect(wrapper.findAll('[data-pick]')).toHaveLength(2));
+        expect(wrapper.get('[data-add-agents]').text()).toBe('Add 2 agents');
+        expect(connects).toEqual([]);
+    });
+
+    it('waits to be asked after an install that didn’t', async () => {
+        const { wrapper } = await claw({ installers: [openclaw()] });
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        await see(() => expect(wrapper.get('[data-product=openclaw]').text()).toContain('2 agents'));
+        expect(wrapper.find('form').exists()).toBe(false);
+        await wrapper.get('[data-open-list]').trigger('click');
+        expect(wrapper.findAll('[data-pick]')).toHaveLength(2);
+    });
+
+    it('has one row to install a product that several profiles are waiting for', async () => {
+        const { wrapper } = await mac({ installers: [openclaw()] }, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                const answer = await request(message, signal);
+                const body = answer.body as { catalog?: Record<string, unknown>[] };
+                return body?.catalog ? { ...answer, body: { ...body, catalog: body.catalog.flatMap(card =>
+                    card.agentKey === 'openclaw' ? [card, { ...card, profileId: 'work' }] : [card]) } } : answer;
+            };
+        }).then(() => ({ wrapper: mount(DesktopAgentList, { global: { stubs } }) }));
+        await see(() => expect(claws(wrapper)).toEqual(['OpenClaw']));
+        expect(wrapper.findAll('[data-install]')).toHaveLength(1);
+    });
+});
+
+describe('a row in the Mac app', () => {
+    const card = {
+        agentKey: 'openclaw', profileId: 'default', profileLabel: 'Default', displayName: 'OpenClaw', hostName: 'Mac',
+        status: 'missing_prerequisite' as const, billingAccountSummary: '', dataDestinationSummary: '', effectiveAccessSummary: '',
+        workingDirectory: { path: '/x', isDefaultSafeDir: true, hostConfirmed: true, accessScopeLabel: '' },
+    };
+    const action = (kind: 'install' | 'sign_in' | 'enable_plugin' | 'update', label: string) =>
+        ({ ...card, recoveryAction: { kind, label, instructions: '', requiresConfirmation: true } });
+    const button = (patch: Parameters<typeof action>, app = true, agentKey = 'openclaw') => {
+        const wrapper = mount(AgentConnectCard, { props: { card: { ...action(...patch), agentKey }, app, userEnabled: true }, global: { stubs } });
+        const main = wrapper.findAll('button').find(item => item.attributes('data-details') === undefined)!;
+        return { wrapper, label: main.text(), main };
+    };
+
+    it('names the one thing that is missing', () => {
+        expect(button(['install', 'Install Hermes']).label).toBe('Install');
+        expect(button(['install', 'Finish installing Hermes']).label).toBe('Finish installing');
+        expect(button(['sign_in', 'Sign in with Codex'], true, 'codex').label).toBe('Sign in');
+        expect(button(['sign_in', 'Finish OpenClaw setup']).label).toBe('Finish installing');
+        expect(button(['update', 'Update the Codex adapter']).label).toBe('Update');
+        // Outside the Mac app nothing can be installed, so the command is shown instead.
+        expect(button(['install', 'Install Hermes'], false).label).toBe('Set up');
+    });
+
+    it('keeps the keyboard on the button as Install becomes Cancel', async () => {
+        const wrapper = mount(AgentConnectCard, {
+            props: { card: action('install', 'Install Hermes'), app: true, userEnabled: true }, attachTo: document.body, global: { stubs },
+        });
+        wrapper.get<HTMLButtonElement>('[data-install]').element.focus();
+        await wrapper.setProps({ install: { agentKey: 'openclaw', phase: 'downloading', sentence: 'Downloading.', canCancel: true } });
+        await flushPromises();
+        expect(document.activeElement).toBe(wrapper.get('[data-cancel-install]').element);
+    });
+
+    it('connects after adding OR3 only when the button said Connect', async () => {
+        const plugin = button(['enable_plugin', 'Enable the OR3 plugin']);
+        await plugin.main.trigger('click');
+        expect(plugin.wrapper.emitted('install')).toEqual([[true]]);
+        const install = button(['install', 'Install Hermes']);
+        await install.main.trigger('click');
+        expect(install.wrapper.emitted('install')).toEqual([[false]]);
+    });
+});
+
+describe('linking and devices', () => {
+    const open = (computerName = 'Office Mac') =>
+        mount(AgentTrustedDevicesPanel, { props: { computerName }, attachTo: document.body, global: { stubs } });
+    const offerIn = (url: string): LinkOffer => {
+        const text = url.split('#offer=')[1]!.replaceAll('-', '+').replaceAll('_', '/');
+        return JSON.parse(atob(text)) as LinkOffer;
+    };
+
+    it('opens the site with the offer, shows the code, and lists the device', async () => {
+        let allow!: (value: boolean) => void;
+        const { host, bridge } = await mac({ dialog: () => new Promise<boolean>(resolve => { allow = resolve; }) });
+        const wrapper = open();
+        await see(() => expect(wrapper.find('[data-link-device]').exists()).toBe(true));
+        expect(wrapper.text()).toContain('Only link devices on an OR3 site you trust.');
+        // Said before the browser opens.
+        await see(() => expect(wrapper.text()).toContain('This opens or3.example in your browser'));
+        await wrapper.get('[data-link-device]').trigger('click');
+        await see(() => expect(bridge.opened).toHaveLength(1));
+        expect(bridge.opened[0]).toContain('https://or3.example/agents/link#offer=');
+        expect(wrapper.findAll('.devices__steps li').map(item => item.text())).toEqual([
+            'In the browser page that opened on this Mac, sign in and choose Link your device.',
+            'On your other device, open or3.example and sign in with the same account.',
+            'Choose Agents, then Link your device.',
+            'Come back here to compare the code.',
+        ]);
+
+        const attempt = host.device().link(offerIn(bridge.opened[0]!), 'Safari on iPad');
+        const code = await attempt.code;
+        await see(() => expect(wrapper.text()).toContain(code));
+        expect(wrapper.text()).toContain('Safari on iPad');
+        expect(wrapper.text()).toContain('choose Allow');
+        // The page has no Allow of its own: only the dialog can say yes.
+        expect(wrapper.findAll('button').map(item => item.text())).not.toContain('Allow');
+        allow(true);
+        await see(() => expect(wrapper.find('[aria-label="Linked devices"]').text()).toContain('Safari on iPad'));
+        expect(wrapper.text()).toContain('Safari on iPad is linked.');
+        // Off is how every device starts, so only a device that can approve says so.
+        expect(wrapper.text()).not.toContain('Can approve');
+        expect(wrapper.text()).not.toContain('Only link devices on an OR3 site you trust.');
+    });
+
+    it('allows a blocked device again, removes after asking, and stops everything', async () => {
+        const { host } = await mac();
+        const linkOne = async (name: string) => {
+            const offer = await host.startLink();
+            await host.device().link(offer, name).outcome;
+        };
+        await linkOne('Work laptop');
+        await linkOne('Kitchen tablet');
+        host.block(host.devices()[0]!.deviceId);
+        const wrapper = open();
+        await see(() => expect(wrapper.findAll('li')).toHaveLength(2));
+        expect(wrapper.text()).toContain('Blocked after too many wrong PINs.');
+        await wrapper.get('[data-allow-again]').trigger('click');
+        await see(() => expect(wrapper.find('[data-allow-again]').exists()).toBe(false));
+
+        await wrapper.findAll('[data-access]')[0]!.trigger('click');
+        await wrapper.get('[data-remove]').trigger('click');
+        expect(host.devices()).toHaveLength(2);
+        // The keyboard lands on the harmless choice, not back at the top of the page.
+        await see(() => expect(document.activeElement?.textContent?.trim()).toBe('Keep'));
+        await wrapper.get('[data-confirm-remove]').trigger('click');
+        await see(() => expect(wrapper.findAll('li')).toHaveLength(1));
+        expect(wrapper.text()).toContain('can’t be taken back');
+
+        await wrapper.get('[data-stop-all]').trigger('click');
+        await wrapper.get('[data-confirm-stop]').trigger('click');
+        await see(() => expect(host.devices()).toHaveLength(0));
+        expect(wrapper.text()).toContain('All access stopped.');
+    });
+
+    it('leaves opening the page to the person when OR3 was started from a terminal', async () => {
+        const { host } = await mac();
+        Reflect.deleteProperty(window, DESKTOP_BRIDGE_KEY);
+        vi.stubGlobal('location', { protocol: 'http:', origin: 'http://127.0.0.1:3000' });
+        terminal.host = true;
+        const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+        cleanups.push(() => opened.mockRestore());
+        const wrapper = open();
+        await see(() => expect(wrapper.find('[data-link-device]').exists()).toBe(true));
+        await wrapper.get('[data-link-device]').trigger('click');
+        await see(() => expect(wrapper.find('[data-open-page]').exists()).toBe(true));
+        expect(opened).not.toHaveBeenCalled();
+        await wrapper.get('[data-open-page]').trigger('click');
+        await see(() => expect(opened).toHaveBeenCalledTimes(1));
+        expect(String(opened.mock.calls[0]![0])).toContain('http://127.0.0.1:3000/agents/link#offer=');
+        await wrapper.get('[data-cancel-link]').trigger('click');
+        await see(() => expect(wrapper.text()).toContain('Linking was cancelled.'));
+        expect(host.devices()).toHaveLength(0);
+    });
+
+    it('keeps at least one agent for a device and sends each switch to the connector', async () => {
+        const { host } = await mac();
+        await host.device().link(await host.startLink(), 'Work laptop').outcome;
+        const wrapper = open();
+        await see(() => expect(wrapper.find('[data-access]').exists()).toBe(true));
+        await wrapper.get('[data-access]').trigger('click');
+        const boxes = () => wrapper.findAll<HTMLInputElement>('fieldset input');
+        await see(() => expect(boxes()).toHaveLength(2));
+        await boxes()[1]!.setValue(false);
+        await see(() => expect(host.devices()[0]!.agentIds).toHaveLength(1));
+        // The last agent left can't be unticked.
+        await see(() => expect(boxes().map(box => box.element.disabled)).toEqual([true, false]));
+        // Two quick presses both count, and both show before the connector has answered.
+        await boxes()[1]!.setValue(true);
+        await wrapper.findAll('[role=switch]')[1]!.trigger('click');
+        expect(boxes().map(box => box.element.checked)).toEqual([true, true]);
+        expect(wrapper.findAll('[role=switch]')[1]!.attributes('aria-checked')).toBe('true');
+        await see(() => expect(host.devices()[0]!.agentIds).toHaveLength(2));
+        await see(() => expect(host.devices()[0]!.lockReading).toBe(true));
+    });
+});
+
+describe('a change waiting for macOS', () => {
+    it('doesn’t hold up a change to another device', async () => {
+        let answer!: (value: boolean) => void;
+        let asks = 0;
+        const { host } = await mac({ dialog: () => ++asks < 3 ? Promise.resolve(true) : new Promise<boolean>(resolve => { answer = resolve; }) });
+        for (const name of ['Work laptop', 'Kitchen tablet']) await host.device().link(await host.startLink(), name).outcome;
+        const wrapper = mount(AgentTrustedDevicesPanel, { attachTo: document.body, global: { stubs } });
+        await see(() => expect(wrapper.findAll('[data-access]')).toHaveLength(2));
+        await wrapper.findAll('[data-access]')[0]!.trigger('click');
+        await wrapper.findAll('[role=switch]')[0]!.trigger('click');
+        await see(() => expect(wrapper.text()).toContain('Answer the box on this Mac.'));
+        // Not shown as on before a person has said yes.
+        expect(wrapper.findAll('[role=switch]')[0]!.attributes('aria-checked')).toBe('false');
+        await wrapper.findAll('[data-access]')[1]!.trigger('click');
+        await wrapper.findAll('[role=switch]')[1]!.trigger('click');
+        await see(() => expect(host.devices().filter(device => device.lockReading)).toHaveLength(1));
+        answer(true);
+        await see(() => expect(host.devices().filter(device => device.approvals)).toHaveLength(1));
+    });
+});
+
+describe('Mac app settings', () => {
+    it('saves a switch', async () => {
+        const { bridge } = await mac();
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-setting=startAtLogin]').exists()).toBe(true));
+        await wrapper.get('[data-setting=startAtLogin]').trigger('click');
+        await see(async () => expect((await bridge.settings()).startAtLogin).toBe(true));
+    });
+
+    it('signs in, names the server, and removes it again', async () => {
+        const { bridge } = await mac();
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        expect(wrapper.text()).toContain('No account');
+        await wrapper.get('[data-sign-in]').trigger('click');
+        await see(() => expect(wrapper.find('[data-forget-server]').exists()).toBe(true));
+        expect(wrapper.text()).toContain('or3.example');
+        await wrapper.get('[data-forget-server]').trigger('click');
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        expect(bridge.asked.map(item => item.action)).toContain('forget');
+    });
+});
+
+describe('the first screen and the server', () => {
+    const open = async (hash = '', prepare?: (bridge: PretendDesktop) => void | Promise<void>) => {
+        const { bridge } = await mac();
+        await prepare?.(bridge);
+        return { bridge, wrapper: mountIn(DesktopScreen, hash) };
+    };
+    const title = (wrapper: VueWrapper) => wrapper.find('.desktop-screen__title').exists() ? wrapper.get('.desktop-screen__title').text() : '';
+
+    it('opens on signing in, then on the chats once somebody goes on without an account', async () => {
+        const { bridge, wrapper } = await open();
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        expect(wrapper.find('[data-settings]').exists()).toBe(false);
+        expect(needsSignIn()).toBe(true);
+        await wrapper.get('[data-without-account]').trigger('click');
+        await see(() => expect(wrapper.vm.$route.path).toBe('/'));
+        expect(needsSignIn()).toBe(false);
+        expect(bridge.asked.every(item => item.action === 'status')).toBe(true);
+    });
+
+    it('signs in from the first screen, and asks again once the server is removed', async () => {
+        const { bridge, wrapper } = await open();
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        await wrapper.get('[data-sign-in]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Agents'));
+        expect(wrapper.get('[data-workspace]').attributes('aria-label')).toBe('Close');
+        await wrapper.get('[data-workspace]').trigger('click');
+        await see(() => expect(bridge.asked.map(item => item.action)).toContain('open'));
+        expect(needsSignIn()).toBe(false);
+
+        await wrapper.get('[data-settings]').trigger('click');
+        await see(() => expect(wrapper.find('[data-forget-server]').exists()).toBe(true));
+        // None were ever made here.
+        expect(wrapper.find('[data-chats]').exists()).toBe(false);
+        await wrapper.get('[data-forget-server]').trigger('click');
+        await see(() => expect(wrapper.find('[data-without-account]').exists()).toBe(true));
+        expect(needsSignIn()).toBe(true);
+    });
+
+    it('goes to another server and back from the first screen', async () => {
+        const { wrapper } = await open();
+        await see(() => expect(wrapper.find('[data-own-server]').exists()).toBe(true));
+        await wrapper.get('[data-own-server]').trigger('click');
+        await see(() => expect(document.activeElement).toBe(wrapper.get('input').element));
+        await wrapper.get('[data-back]').trigger('click');
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-own-server]').element));
+    });
+
+    it('offers signing in from the account menu of the chats, then the way to the workspace', async () => {
+        const { bridge } = await mac();
+        const item = mountIn(DesktopAccountItem);
+        await see(() => expect(item.get('[data-desktop-account]').classes()).not.toContain('invisible'));
+        expect(item.text()).toBe('Sign in');
+        await item.get('[data-desktop-account]').trigger('click');
+        await see(() => expect(item.vm.$route.fullPath).toBe(SCREEN_PATH + '#or3-mac=sign-in'));
+
+        await bridge.server({ action: 'signIn' });
+        const signedIn = mountIn(DesktopAccountItem);
+        await see(() => expect(signedIn.text()).toBe('or3.example'));
+        await signedIn.get('[data-desktop-account]').trigger('click');
+        await see(() => expect(bridge.asked.map(asked => asked.action)).toContain('open'));
+    });
+
+    it('opens an agent’s chat ready to type, and shows the devices when linking was asked for', async () => {
+        await mac();
+        const wrapper = mountIn(DesktopAgentsPage);
+        await wrapper.vm.$router.isReady();
+        await see(() => expect(wrapper.findAll('[data-link-device]')).toHaveLength(1));
+        expect(document.activeElement).toBe(document.body);
+        linkAsked.value = true;
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-link-device]').element));
+        expect(linkAsked.value).toBe(false);
+        openAgentThread.mockClear();
+        await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await see(() => expect(openAgentThread).toHaveBeenCalledWith(expect.any(String), true));
+        expect(wrapper.vm.$route.path).toBe('/');
+    });
+
+    it('says what is wrong with an address, one sentence each', async () => {
+        const { bridge, wrapper } = await open('#or3-mac=server', bridge => {
+            bridge.servers.set('https://plain.example', { old: false, problem: 'insecure' });
+            bridge.servers.set('https://shop.example', { old: false, problem: 'not_or3' });
+            bridge.servers.set('https://old.example', { old: false, problem: 'moved', movedTo: 'https://new.example' });
+            bridge.servers.set('https://new.example', { name: 'New', old: false });
+        });
+        const attempt = async (address: string, says: string) => {
+            await wrapper.get('input').setValue(address);
+            await wrapper.get('form').trigger('submit');
+            await see(() => expect(wrapper.get('[role=alert]').text()).toBe(says));
+        };
+        await see(() => expect(wrapper.find('input').exists()).toBe(true));
+        await attempt('???', 'That isn’t an address. Try something like chat.example.com.');
+        await attempt('nobody.example', 'Can’t reach nobody.example. Check the address and try again.');
+        await attempt('plain.example', 'plain.example has no secure connection, so OR3 won’t use it.');
+        await attempt('shop.example', 'OR3 isn’t running at shop.example.');
+        await attempt('old.example', 'old.example now sends people to new.example.');
+        expect(bridge.asked.some(item => item.action === 'signIn')).toBe(false);
+        await wrapper.get('[data-use-moved]').trigger('click');
+        await see(async () => expect((await bridge.settings()).siteOrigin).toBe('https://new.example'));
+        await see(() => expect(title(wrapper)).toBe('Agents'));
+    });
+
+    it('can be stopped while the browser is open', async () => {
+        let finish!: () => void;
+        const { bridge, wrapper } = await open('', bridge => {
+            const real = bridge.server;
+            bridge.server = async request => {
+                if (request?.action === 'signIn') await new Promise<void>(resolve => (finish = resolve));
+                return real(request);
+            };
+        });
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        await wrapper.get('[data-sign-in]').trigger('click');
+        await see(() => expect(wrapper.get('[role=status]').text()).toBe('Finish signing in in your browser.'));
+        await wrapper.get('[data-cancel-sign-in]').trigger('click');
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        expect(bridge.asked.at(-1)).toEqual({ action: 'cancel' });
+        finish();
+    });
+
+    it('offers the agents when the server can’t be reached, and never an empty workspace', async () => {
+        const { bridge, wrapper } = await open('#or3-mac=offline', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.setProblem('unreachable');
+            bridge.servers.set('https://or3.example', { old: false, problem: 'unreachable' });
+        });
+        await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
+        await wrapper.get('[data-try-server]').trigger('click');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toBe('It still doesn’t answer.'));
+        await wrapper.get('[data-open-agents]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Agents on this Mac'));
+        expect(bridge.asked.some(item => item.action === 'open')).toBe(false);
+    });
+
+    it('says when a server is too old for agents', async () => {
+        const { wrapper } = await open('#or3-mac=agents', async bridge => {
+            bridge.servers.set('https://or3.example', { name: 'OR3', old: true });
+            await bridge.server({ action: 'signIn' });
+        });
+        await see(() => expect(wrapper.text()).toContain('Update your OR3 server to use agents at or3.example.'));
+    });
+});
+
+describe('where the Mac app opens', () => {
+    const app = async (afterHydration?: (run: () => void) => void) => {
+        await mac();
+        const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }, { path: '/chat', component: { render: () => null } }] });
+        cleanups.push(registerDesktopApp(router, afterHydration));
+        return router;
+    };
+
+    it('opens on signing in until that is answered, and on the chats from then on', async () => {
+        const first = await app();
+        await first.push('/');
+        expect(first.currentRoute.value.path).toBe(SCREEN_PATH);
+        await first.push('/');
+        expect(first.currentRoute.value.path).toBe('/');
+        finishSignIn();
+        const later = await app();
+        await later.push('/');
+        expect(later.currentRoute.value.path).toBe('/');
+    });
+
+    it('opens what the menu bar asks for over the chats, or beside a server’s own pages', async () => {
+        finishSignIn();
+        const router = await app();
+        await router.push('/chat#or3-mac=settings');
+        expect(router.currentRoute.value.fullPath).toBe('/chat?dashboard=core:mac-app&page=settings');
+        await router.push('/chat#or3-mac=agents');
+        expect(router.currentRoute.value.fullPath).toBe('/chat?dashboard=core:agents&page=agents');
+        expect(linkAsked.value).toBe(false);
+        await router.push('/chat#or3-mac=link');
+        expect(router.currentRoute.value.fullPath).toBe('/chat?dashboard=core:agents&page=agents');
+        expect(linkAsked.value).toBe(true);
+        await router.push('/chat#or3-mac=link&server');
+        expect(router.currentRoute.value.fullPath).toBe(SCREEN_PATH + '#or3-mac=link&server');
+        await router.push('/chat#or3-mac=offline&server');
+        expect(router.currentRoute.value.path).toBe(SCREEN_PATH);
+    });
+
+    it('offers linking only when there is a relay, or a device to take back', async () => {
+        const link = { relay: false, devices: [] as unknown[] };
+        const { host } = await mac({}, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/link') return { status: 200, body: { link: { phase: 'off' }, available: link.relay } };
+                if (message.path === '/api/devices') return { status: 200, body: { devices: link.devices } };
+                return request(message, signal);
+            };
+        });
+        const wrapper = mountIn(DesktopAgentsPage);
+        await see(() => expect(row(wrapper, 'Codex')).toBeTruthy());
+        expect(wrapper.text()).not.toContain('Your devices');
+        link.devices = [{ deviceId: 'd', name: 'Old tablet', agentIds: [] }];
+        host.agents.changed('devices');
+        await see(() => expect(wrapper.text()).toContain('Old tablet'));
+        expect(wrapper.find('[data-link-device]').exists()).toBe(false);
+        link.devices = [];
+        link.relay = true;
+        host.agents.changed('link');
+        await see(() => expect(wrapper.find('[data-link-device]').exists()).toBe(true));
+    });
+
+    it('opens the chat of a clicked notification, again and again', async () => {
+        const router = await app();
+        await router.push('/');
+        for (const times of [1, 2]) {
+            await router.push('/chat#or3-mac=thread&threadId=a%2Fb');
+            expect(router.currentRoute.value.fullPath).toBe('/');
+            expect(openAgentThread).toHaveBeenCalledTimes(times);
+        }
+        expect(openAgentThread).toHaveBeenLastCalledWith('a/b');
+        expect(threadFromHash('#or3-mac=thread&threadId=')).toBeUndefined();
+    });
+
+    it('lets a ready-made page finish loading before moving to signing in', async () => {
+        let move!: () => void;
+        const router = await app(run => { move = run; });
+        await router.push('/');
+        expect(router.currentRoute.value.path).toBe('/');
+        move();
+        await see(() => expect(router.currentRoute.value.path).toBe(SCREEN_PATH));
+    });
+});
+
+it('knows the addresses the menu bar opens', () => {
+    expect(screenFromHash('#or3-mac=link')).toBe('link');
+    expect(screenFromHash('#or3-mac=settings')).toBe('settings');
+    expect(screenFromHash('#or3-mac=nope')).toBeUndefined();
+    expect(screenFromHash('')).toBeUndefined();
+});
+
+describe('signing in to Hermes from the app', () => {
+    /**
+     * The pretend computer, with a Hermes that is installed and waiting for its sign-in. It answers the
+     * sign-in and install routes as the connector does when Hermes's installer is the one signing in.
+     */
+    async function waitingForSignIn(signIn: (signal?: AbortSignal) => Promise<'done' | 'busy'>) {
+        const asked: string[] = [];
+        let signedIn = false;
+        let line: { agentKey: string; phase: string; sentence: string; canCancel: boolean } | undefined;
+        let news = () => {};
+        const show = (phase?: string, sentence = '') => {
+            line = phase ? { agentKey: 'hermes', phase, sentence, canCancel: phase === 'needs_sign_in' } : undefined;
+            news();
+        };
+        const { host } = await mac({ connected: ['codex'] }, bridge => {
+            const request = bridge.request.bind(bridge);
+            const card = (item: Record<string, unknown>) => item.agentKey !== 'hermes' ? item : signedIn ? { ...item, status: 'ready' } : {
+                ...item, status: 'missing_prerequisite',
+                recoveryAction: { kind: 'sign_in', label: 'Sign in with Hermes', instructions: '', requiresConfirmation: true },
+            };
+            bridge.request = async (message, signal) => {
+                asked.push(`${message.method} ${message.path}`);
+                if (message.path === '/api/sign-in') {
+                    show('needs_sign_in', 'Finish signing in in your browser.');
+                    let result;
+                    try {
+                        result = await signIn(signal);
+                    } catch (error) {
+                        show();
+                        throw error;
+                    }
+                    if (result === 'busy') {
+                        show('failed', 'Another sign-in is open on this computer. Finish it, then try again.');
+                        return { status: 500, body: { code: 'sign_in_failed' } };
+                    }
+                    signedIn = true;
+                    show('ready', 'Ready.');
+                    return { status: 200, body: { ok: true } };
+                }
+                if (message.path === '/api/installs' && message.method === 'GET') return { status: 200, body: { installs: line ? [line] : [] } };
+                if (message.path === '/api/installs/hermes') {
+                    show();
+                    return { status: 200, body: { installs: [] } };
+                }
+                const answer = await request(message, signal);
+                const body = answer.body as { catalog?: Record<string, unknown>[] };
+                return body?.catalog ? { ...answer, body: { ...body, catalog: body.catalog.map(card) } } : answer;
+            };
+        });
+        news = () => host.agents.changed('installs');
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-sign-in]').exists()).toBe(true));
+        return { wrapper, asked };
+    }
+
+    it('signs in without a command to type, then offers Connect', async () => {
+        let finish!: (result: 'done') => void;
+        const { wrapper, asked } = await waitingForSignIn(() => new Promise(resolve => { finish = resolve; }));
+        await row(wrapper, 'Hermes').get('[data-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-cancel-sign-in]').exists()).toBe(true));
+        expect(row(wrapper, 'Hermes').get('[role=status]').text()).toContain('Finish signing in');
+        expect(row(wrapper, 'Hermes').text()).not.toContain('hermes model');
+        finish('done');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-connect]').exists()).toBe(true));
+        expect(asked).toContain('POST /api/sign-in');
+    });
+
+    it('goes back to Sign in when cancelled', async () => {
+        const { wrapper } = await waitingForSignIn(signal => new Promise((_resolve, reject) =>
+            signal!.addEventListener('abort', () => reject(signal!.reason as Error))));
+        await row(wrapper, 'Hermes').get('[data-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-cancel-sign-in]').exists()).toBe(true));
+        await row(wrapper, 'Hermes').get('[data-cancel-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-sign-in]').exists()).toBe(true));
+        expect(row(wrapper, 'Hermes').find('[role=alert]').exists()).toBe(false);
+    });
+
+    it('says one sentence after a failed sign-in, and Try again signs in', async () => {
+        let result: 'done' | 'busy' = 'busy';
+        const { wrapper, asked } = await waitingForSignIn(async () => result);
+        await row(wrapper, 'Hermes').get('[data-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-retry]').exists()).toBe(true));
+        await flushPromises();
+        expect(row(wrapper, 'Hermes').get('[role=status]').text()).toContain('Another sign-in is open');
+        expect(row(wrapper, 'Hermes').find('[role=alert]').exists()).toBe(false);
+        result = 'done';
+        await row(wrapper, 'Hermes').get('[data-retry]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-connect]').exists()).toBe(true));
+        expect(asked).not.toContain('POST /api/installs');
+    });
+});

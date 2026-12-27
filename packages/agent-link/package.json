@@ -1,0 +1,19 @@
+{
+    "name": "@or3/agent-link",
+    "version": "0.1.0",
+    "private": true,
+    "license": "GPL-3.0-or-later",
+    "type": "module",
+    "engines": {
+        "node": ">=24.0.0"
+    },
+    "exports": {
+        ".": "./src/contract/index.ts",
+        "./contract": "./src/contract/index.ts",
+        "./test-kit": "./test-kit/index.ts"
+    },
+    "scripts": {
+        "typecheck": "tsc -p tsconfig.json",
+        "test": "node --experimental-strip-types --test test/*.test.ts"
+    }
+}

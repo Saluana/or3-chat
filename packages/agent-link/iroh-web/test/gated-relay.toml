@@ -1,0 +1,4 @@
+http_bind_addr = "127.0.0.1:24692"
+enable_quic_addr_discovery = false
+enable_metrics = false
+access.http.url = "http://127.0.0.1:24693/admit"

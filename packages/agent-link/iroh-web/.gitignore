@@ -1,0 +1,5 @@
+/target/
+!/dist/
+!/dist/*.js
+!/dist/*.wasm
+!/dist/*.d.ts

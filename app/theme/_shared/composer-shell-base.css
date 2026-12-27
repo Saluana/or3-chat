@@ -177,6 +177,33 @@
     &.chat-input-main--has-quote:not(.chat-input-main--multiline) .chat-input-editor-container {
         padding-inline-end: 6rem !important;
     }
+    /* An agent's permission and model buttons don't fit beside the draft, so they
+       take their own row. Phones already do this for a multiline draft. */
+    @media (width >= 768px) and (not (pointer: coarse)) {
+        &.chat-input-main.chat-input-main--agent {
+            border-radius: min(1.5rem, var(--md-border-radius-large, 1.5rem)) !important;
+        }
+        &.chat-input-main--agent .chat-input-inner-container {
+            padding: 0.5rem !important;
+        }
+        &.chat-input-main--agent .chat-input-editor-container {
+            padding: 0.25rem 0.5rem !important;
+        }
+        &.chat-input-main--agent .chat-input-bottom-controls {
+            position: static !important;
+            height: auto;
+            min-height: 2.5rem;
+            gap: 0.5rem !important;
+            pointer-events: auto;
+        }
+        &.chat-input-main--agent .chat-input-bottom-controls-left,
+        &.chat-input-main--agent .chat-input-bottom-controls-right {
+            position: static !important;
+        }
+        &.chat-input-main--agent .chat-input-bottom-controls-left {
+            flex: 1 !important;
+        }
+    }
 }
 
 @keyframes or3-composer-mobile-caret-blink {

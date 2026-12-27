@@ -24,7 +24,7 @@ export function useContextPreview(options: {
     model: MaybeRefOrGetter<string>;
     text: MaybeRefOrGetter<string>;
     extraText?: MaybeRefOrGetter<string>;
-    attachments?: MaybeRefOrGetter<readonly { kind: 'image' | 'pdf' | 'audio' | 'video'; hash?: string; name: string; mime?: string; meta?: { width?: number; height?: number } }[]>;
+    attachments?: MaybeRefOrGetter<readonly { kind: 'image' | 'pdf' | 'audio' | 'video' | 'text'; hash?: string; name: string; mime?: string; meta?: { width?: number; height?: number } }[]>;
     promptSelection?: MaybeRefOrGetter<string | null | undefined>;
     revision?: MaybeRefOrGetter<unknown>;
     reasoning?: MaybeRefOrGetter<import('~/utils/chat/openrouterStream').OpenRouterReasoningConfig | undefined>;

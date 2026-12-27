@@ -22,29 +22,10 @@ import type { LargeTextBlock, UploadedImage } from './types';
 import type { AttachmentIntakeOwner, StoredAttachment, StoredAttachmentSource } from '../file-upload-utils';
 import { primeSentAttachmentThumbnails } from '~/composables/chat/useMessageThumbnails';
 
+import { clipboardDraft, makePreviewUrl, releaseAttachment } from './attachment-preview';
+export { releaseAttachment } from './attachment-preview';
+
 const LARGE_TEXT_WORD_THRESHOLD = policyNumber('workspaceDefaults.composer.largePasteThresholdWords', 600);
-
-function makeId() {
-    return Math.random().toString(36).slice(2, 9);
-}
-
-function makePreviewUrl(file: File): string {
-    try {
-        return URL.createObjectURL(file);
-    } catch {
-        return '';
-    }
-}
-
-export function releaseAttachment(attachment: UploadedImage) {
-    try {
-        if (attachment.url && attachment.url.startsWith('blob:')) {
-            URL.revokeObjectURL(attachment.url);
-        }
-    } catch {
-        // noop
-    }
-}
 
 // Revoke a removed preview only after its thumbnail has faded out; a fallback
 // covers leaves that never report back (hidden composer, interrupted motion).
@@ -55,6 +36,8 @@ interface UseChatInputAttachmentsOptions {
     onImageAdd: (attachment: UploadedImage) => void;
     onImageRemove: (index: number) => void;
     onTextFile?: (file: File, owner: AttachmentIntakeOwner) => Promise<void>;
+    /** Private conversations supply an in-memory destination for drops. */
+    privateIntake?: () => ((files: File[]) => Promise<void>) | undefined;
     ownerKey?: () => string | undefined;
 }
 
@@ -333,23 +316,7 @@ export function useChatInputAttachments(
     }
 
     async function handlePaste(event: ClipboardEvent) {
-        const cd = event.clipboardData;
-        if (!cd) return;
-
-        const text = cd.getData('text/plain');
-        const clipboardItems = Array.from(cd.items, (item) => ({
-            type: item.type,
-            file: item.getAsFile(),
-        }));
-        // Prefer editable text over a rendered picture of it. A file copied
-        // from a file manager also carries its name as text, which is a label.
-        const names = new Set(
-            clipboardItems.map((item) => item.file?.name.normalize())
-        );
-        const onlyNames = text
-            .split(/[\r\n]+/)
-            .every((line) => !line.trim() || names.has(line.trim().normalize()));
-        const items = onlyNames ? clipboardItems : [];
+        const { items, block } = clipboardDraft(event, LARGE_TEXT_WORD_THRESHOLD);
         const owner = captureIntake();
         let handled = false;
         for (let i = 0; i < items.length; i++) {
@@ -374,28 +341,10 @@ export function useChatInputAttachments(
                 );
             }
         }
-        if (handled) return;
-
-        if (!text) return;
-
-        const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
-        if (wordCount < LARGE_TEXT_WORD_THRESHOLD) return;
-
+        if (handled || !block) return;
         event.preventDefault();
         event.stopPropagation();
-
-        const previewFull = text.slice(0, 800).trim();
-        const preview =
-            previewFull.split(/\s+/).slice(0, 12).join(' ') +
-            (wordCount > 12 ? '…' : '');
-
-        largeTextBlocks.value.push({
-            id: makeId(),
-            text,
-            wordCount,
-            preview,
-            previewFull,
-        });
+        largeTextBlocks.value.push(block);
 
         // preventDefault tells the editor's handlePaste prop to skip insertion,
         // so mentions, formatting and selection stay intact without restoration.
@@ -421,7 +370,8 @@ export function useChatInputAttachments(
     const { isOverDropZone } = useDropZone(dropZoneRef, {
         onDrop(files) {
             if (!files?.length) return;
-            void processFiles(files);
+            const intake = options.privateIntake?.() ?? processFiles;
+            void intake(files);
         },
         dataTypes: (types) =>
             types.some(

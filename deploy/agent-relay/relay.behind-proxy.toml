@@ -1,0 +1,11 @@
+# For a relay behind your own web server, which has the certificate. See README.md.
+enable_relay = true
+enable_quic_addr_discovery = false
+enable_metrics = false
+http_bind_addr = "[::]:80"
+
+access.http.url = "http://gate:8081/admit"
+
+[limits.client.rx]
+bytes_per_second = 4194304
+max_burst_bytes = 8388608

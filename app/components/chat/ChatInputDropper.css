@@ -153,7 +153,7 @@ textarea,
     /* Reserve the full touch target so adjacent expanded hits cannot overlap. */
     .chat-input-attachment-btn,
     .chat-input-settings-btn,
-    .chat-input-bottom-controls-right {
+    .chat-input-main :deep(.chat-input-bottom-controls-right) {
         display: flex;
         align-items: center;
         justify-content: center;
@@ -288,7 +288,7 @@ textarea,
         padding: 0 4px !important;
     }
 
-    .chat-input-main.chat-composer-shell .chat-input-bottom-controls {
+    .chat-input-main.chat-composer-shell :deep(.chat-input-bottom-controls) {
         position: static !important;
         inset: auto !important;
         width: auto !important;
@@ -297,8 +297,8 @@ textarea,
         gap: 4px !important;
     }
 
-    .chat-input-main .chat-input-bottom-controls .chat-input-bottom-controls-left,
-    .chat-input-main .chat-input-bottom-controls .chat-input-bottom-controls-right {
+    .chat-input-main :deep(.chat-input-bottom-controls .chat-input-bottom-controls-left),
+    .chat-input-main :deep(.chat-input-bottom-controls .chat-input-bottom-controls-right) {
         position: static !important;
         inset: auto !important;
         flex: none !important;
@@ -317,7 +317,7 @@ textarea,
         min-height: 44px !important;
     }
 
-    .chat-input-main .chat-input-bottom-controls :deep(button::before) {
+    .chat-input-main :deep(.chat-input-bottom-controls button::before) {
         content: none;
     }
 }
@@ -332,4 +332,14 @@ textarea,
     background: var(--md-surface-container);
     border: var(--md-border-width) solid var(--md-border-color);
     border-radius: var(--md-border-radius);
+}
+
+/* Agent controls sit on their own row even with a one-line draft. */
+@media (width < 768px), (pointer: coarse) {
+    .chat-input-main.chat-input-main--agent {
+        border-radius: min(1.5rem, var(--md-border-radius-large, 1.5rem)) !important;
+    }
+    .chat-input-main--agent :deep(.chat-input-bottom-controls-left) {
+        min-width: 0;
+    }
 }

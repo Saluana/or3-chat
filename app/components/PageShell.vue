@@ -40,7 +40,7 @@
                 v-if="workspaceTabsChromeVisible"
                 ref="workspaceChromeRef"
                 :inert="!workspaceTabsHydrated || undefined"
-                :tabs="workspaceTabs.tabs.value"
+                :tabs="displayTabs"
                 :active-tab-id="workspaceTabs.activeTabId.value"
                 :visible-tab-ids="workspaceTabs.visibleTabIds.value"
                 :status-by-tab-id="activity.statusByTabId.value"
@@ -481,7 +481,7 @@
                 <div v-if="isMobile" data-swipe-placeholder aria-hidden="true" inert>
                     <div v-if="swipeHint" class="workspace-swipe-hint">
                         <UIcon :name="swipeIcon(swipeHint, workspaceTabIcons.get(swipeHint.id))" class="size-9 text-(--md-primary)" />
-                        <span class="max-w-64 truncate">{{ workspaceTabTitle(swipeHint, workspaceTabs.tabs.value) }}</span>
+                        <span class="max-w-64 truncate">{{ workspaceTabTitle(displayTabs.find(t => t.id === swipeHint?.id) ?? swipeHint, displayTabs) }}</span>
                     </div>
                 </div>
             </div>
@@ -528,6 +528,7 @@
                 :layout="deepLinkSession.workspaceHome.layout" :user="deepLinkSession.session.user.id"
                 :workspace="deepLinkSession.session.workspace.id" />
         </ClientOnly>
+        <AgentThreadDialog v-if="agentDialogMounted" />
         <LazySearchCommandPalette v-if="shellActive && commandPaletteActivated" />
     </resizable-sidebar-layout>
 </template>
@@ -574,6 +575,9 @@ import { useCloudAccess } from '~/core/cloud/access';
 import { useDeepLinkDocumentPreview } from '~/composables/core/useDeepLinkDocumentPreview';
 import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
+import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
 import { useWorkspaceBootstrapStatus } from '~/composables/core/useWorkspaceBootstrapStatus';
 import WorkspaceBootstrapStatus from '~/components/workspace-tabs/WorkspaceBootstrapStatus.vue';
@@ -741,6 +745,8 @@ const mobileToolbarHost = shallowRef<HTMLElement | null>(null);
 provide('or3:mobile-toolbar-host', mobileToolbarHost);
 provide('or3:dashboard-modal-open', showDashboardModal);
 const dashboardModalActivated = ref(false);
+/** Its query is on the way out of the URL, so a rewrite meanwhile must not carry it on. */
+let leavingDashboard = false;
 watch(showDashboardModal, (open) => {
     if (open) {
         dashboardModalActivated.value = true;
@@ -750,7 +756,8 @@ watch(showDashboardModal, (open) => {
             ? ['dashboard', 'page', 'plugin', 'workspace', 'version', 'installRequest', 'setup', 'from', 'acquisition', 'rollout']
             : query.dashboard === 'shop' || query.dashboard === 'my-plugins' ? ['dashboard', 'page', 'plugin'] : ['dashboard', 'page'];
         for (const key of keys) delete query[key];
-        void router.replace({ query, hash: route.hash });
+        leavingDashboard = true;
+        void router.replace({ query, hash: route.hash }).finally(() => { leavingDashboard = false; });
     }
 });
 const hasSyncedInitial = ref(false);
@@ -1173,6 +1180,12 @@ const workspaceTabMetadata = useWorkspaceTabMetadata({
         ? workspaceTabs.tabs.value : [],
     updateCachedTitle: workspaceTabs.updateCachedTitle,
 });
+// Keep private agent titles in the rendered tabs, outside workspace persistence.
+const displayTabs = computed(() => workspaceTabs.tabs.value.map(tab =>
+    tab.resource.kind === 'app' && tab.resource.appId === AGENT_PANE
+        ? { ...tab, cachedTitle: workspaceTabMetadata.titleFor(tab).title }
+        : tab
+));
 const workspaceTabIcons = computed(
     () =>
         new Map(
@@ -2325,7 +2338,7 @@ function updateUrl(force = false, replace = false) {
     // The root entry point can become /chat while a dashboard deep link is
     // mounting. Keep its operation context through that one route rewrite.
     const params = new URLSearchParams(window.location.search);
-    const dashboardQuery = parseDashboardDeepLink(Object.fromEntries(params))
+    const dashboardQuery = !leavingDashboard && parseDashboardDeepLink(Object.fromEntries(params))
         ? Object.fromEntries(params) : undefined;
     // An invite link (`/?invite=`) is read by the auth provider's account
     // control after it mounts, so the token also survives this rewrite.
@@ -2435,7 +2448,9 @@ const shellTitle = computed(() => {
     // The server only knows a blank tab; name it once saved tabs are restored.
     if (!props.routeSync || !workspaceTabsEnabled.value || !hasSyncedInitial.value) return appName;
     const tab = workspaceTabs.state.value.tabs.find(item => item.id === workspaceTabs.activeTabId.value);
-    const title = tab ? workspaceTabMetadata.titleFor(tab).title : '';
+    // Keep the agent transcript out of browser history.
+    const title = tab?.resource.kind === 'app' && tab.resource.appId === AGENT_PANE
+        ? 'Agent chat' : tab ? workspaceTabMetadata.titleFor(tab).title : '';
     return title ? `${title} · ${appName}` : appName;
 });
 useHead({ title: shellTitle });
@@ -3093,6 +3108,10 @@ async function openDashboardPage(pluginId: string, pageId: string) {
 
 async function showDashboardPage(pluginId: string, pageId: string) {
     const opening = dashboardNavigation.openPage(pluginId, pageId);
+    const tabId = workspaceTabs.activeTabId.value;
+    // A page that is quick to load is there from the first frame, instead of after the list of all apps.
+    if (!showDashboardModal.value) await Promise.race([opening, new Promise(resolve => setTimeout(resolve, 150))]);
+    if (!shellActive.value || workspaceTabs.activeTabId.value !== tabId) return;
     showDashboardModal.value = true;
     await opening;
 }
@@ -3310,6 +3329,8 @@ watch(() => emptySession.value?.session?.role, () => {
 watch(
     [
         () => route.query.dashboard,
+        // Coming back to a kept shell runs its hooks last first, so the link above was read too early.
+        shellActive,
         workspaceTabsHydrated,
         shopPaneReady,
         () => route.query.page,
@@ -3531,6 +3552,24 @@ function handleDocumentDeletion(payload: DbDeletePayload<DocumentEntity>) {
         if (p.mode === 'doc' && p.documentId === deletedId) resetPaneToBlank(i);
     });
 }
+// Agent chats live in the connector, so their deletion never reaches a database hook.
+if (import.meta.client) onScopeDispose(useAgentSession().onThreadDeleted((deletedId) => {
+    if (workspaceTabsEnabled.value) {
+        for (const tab of workspaceTabs.state.value.tabs) {
+            const { resource } = tab;
+            if (resource.kind === 'app' && resource.appId === AGENT_PANE && resource.recordId === deletedId) {
+                void workspaceTabs.closeTab(tab.id);
+            }
+        }
+        return;
+    }
+    panes.value.forEach((p, i) => {
+        if (p.mode === AGENT_PANE && p.documentId === deletedId) resetPaneToBlank(i);
+    });
+}));
+const AgentThreadDialog = defineAsyncComponent(() => import('~/components/agents/AgentThreadDialog.vue'));
+const agentDialogMounted = ref(false);
+watch(agentThreadDialog, (dialog) => { if (dialog) agentDialogMounted.value = true; });
 useHookEffect('db.threads.delete:action:soft:after', handleThreadDeletion, {
     kind: 'action',
     priority: 10,

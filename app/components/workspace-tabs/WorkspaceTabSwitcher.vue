@@ -95,9 +95,10 @@
                         @click="activate(tab.id)"
                     >
                         <span class="workspace-tab-switcher-icon-wrap">
-                            <AppIcon
+                            <WorkspaceTabResourceIcon
+                                :tab="tab"
                                 :image="props.imageByTabId?.get(tab.id)"
-                                :icon="iconFor(tab)"
+                                :icon="props.iconByTabId?.get(tab.id)"
                                 class="workspace-tab-switcher-icon"
                             />
                         </span>
@@ -180,9 +181,8 @@ import {
     type WorkspaceTabSortId,
 } from '~/core/workspace-tabs/display';
 import { useIcon } from '~/composables/useIcon';
-import { useWorkspaceTabIcon } from '~/composables/core/useWorkspaceTabIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
-import AppIcon from '~/components/ui/AppIcon.vue';
+import WorkspaceTabResourceIcon from './WorkspaceTabResourceIcon.vue';
 
 const props = withDefaults(
     defineProps<{
@@ -214,7 +214,6 @@ const sortId = ref<WorkspaceTabSortId>('recent');
 const sortOptions = [...WORKSPACE_TAB_SORT_OPTIONS];
 
 const tabTitlesById = computed(() => workspaceTabTitles(props.tabs));
-const tabIcon = useWorkspaceTabIcon();
 const closeIcon = useIcon('shell.pane.close');
 const newTabIcon = useIcon('shell.tab.new');
 const searchIcon = useIcon('shell.tabs.search');
@@ -425,10 +424,6 @@ watch(open, (isOpen) => {
         freezeClosingList();
     }
 }, { flush: 'sync' });
-
-function iconFor(tab: WorkspaceTab): string {
-    return tabIcon(tab, props.iconByTabId?.get(tab.id));
-}
 
 function statusFor(tabId: string): WorkspaceTabStatus {
     return props.statusByTabId?.get(tabId) ?? 'idle';

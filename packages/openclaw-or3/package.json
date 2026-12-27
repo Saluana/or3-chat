@@ -1,7 +1,7 @@
 {
   "name": "@or3/openclaw",
   "version": "0.1.0",
-  "description": "Minimal Sessions/Runs bridge from OR3 Chat to OpenClaw",
+  "description": "Two-way OR3 Chat channel for OpenClaw",
   "type": "module",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -15,7 +15,15 @@
   "homepage": "https://github.com/Saluana/or3-chat/tree/main/packages/openclaw-or3",
   "files": [
     "index.js",
+    "src/agents.js",
+    "src/approvals.js",
     "src/bridge.js",
+    "src/channel-contract.js",
+    "src/channel-plugin.js",
+    "src/commands.js",
+    "src/live.js",
+    "src/media.js",
+    "src/peer-server.js",
     "openclaw.plugin.json",
     "README.md",
     "LICENSE"
@@ -25,14 +33,20 @@
   },
   "exports": {
     ".": "./index.js",
-    "./bridge": "./src/bridge.js"
+    "./bridge": "./src/bridge.js",
+    "./channel": "./src/channel-contract.js"
   },
   "peerDependencies": {
-    "openclaw": ">=2026.7.1-2 <2026.8.0"
+    "openclaw": ">=2026.7.1-2 <2027.0.0"
   },
   "openclaw": {
     "extensions": [
       "./index.js"
-    ]
+    ],
+    "channel": {
+      "id": "or3",
+      "label": "OR3",
+      "blurb": "Private chats with your agent in OR3 Chat on this computer."
+    }
   }
 }

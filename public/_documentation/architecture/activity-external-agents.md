@@ -114,6 +114,16 @@ For OpenClaw, install `@or3/openclaw`, restart the Gateway, and connect to its
 and browser-origin configuration are documented in
 [the OpenClaw bridge README](https://github.com/Saluana/or3-chat/blob/or3-cloud/packages/openclaw-or3/README.md).
 
+**Upgrading an existing Runs setup:** releases of `@or3/openclaw` after 0.1.0 are
+the OR3 channel plugin and leave the legacy `/or3/` Runs API off by default.
+To keep using the connection above, set `enableLegacyRunsApi: true` in the
+plugin config and restart the Gateway:
+
+```sh
+openclaw config set plugins.entries.or3-runs.config.enableLegacyRunsApi true
+openclaw gateway restart
+```
+
 The Hermes host needs no OR3 bridge plugin. Enable its API server in `~/.hermes/.env`:
 
 ```dotenv

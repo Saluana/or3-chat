@@ -56,48 +56,58 @@
             </button>
             <template #content>
                 <div
-                    class="or3-action-menu mobile-nav-menu flex flex-col p-1 min-w-[190px]"
+                    class="or3-action-menu mobile-nav-menu flex flex-col p-1 min-w-[190px] max-w-[min(18rem,calc(100vw-2rem))]"
                 >
                     <button
                         v-bind="createItemProps"
                         id="mobile-nav-create-chat"
                         type="button"
+                        aria-label="New chat"
                         @click="onCreate('chat')"
                     >
                         <UIcon
                             :name="iconNewChat"
                             class="mobile-nav-menu-icon"
                         />
-                        <span>New chat</span>
+                        <span>{{ connectedAgents.length ? 'Chat' : 'New chat' }}</span>
                     </button>
+                    <AgentCreateItem
+                        compact
+                        :item-props="createAgentProps"
+                        @select="onCreateAgent"
+                        @choose="chooseAgent"
+                    />
                     <button
                         v-if="documentsEnabled"
                         v-bind="createItemProps"
                         id="mobile-nav-create-document"
                         type="button"
+                        aria-label="New document"
                         @click="onCreate('document')"
                     >
                         <UIcon
                             :name="iconNewNote"
                             class="mobile-nav-menu-icon"
                         />
-                        <span>New document</span>
+                        <span>{{ connectedAgents.length ? 'Document' : 'New document' }}</span>
                     </button>
                     <button
                         v-bind="createItemProps"
                         id="mobile-nav-create-project"
                         type="button"
+                        aria-label="New project"
                         @click="onCreate('project')"
                     >
                         <UIcon
                             :name="iconNewFolder"
                             class="mobile-nav-menu-icon"
                         />
-                        <span>New project</span>
+                        <span>{{ connectedAgents.length ? 'Project' : 'New project' }}</span>
                     </button>
                 </div>
             </template>
         </UPopover>
+        <AgentPicker v-model:open="agentsOpen" mobile @select="onCreateAgent" />
 
         <button
             v-if="libraryPage"
@@ -465,6 +475,10 @@ const DEFAULT_PAGE_ID = 'sidebar-home';
 const iconPageHome = useIcon('sidebar.page.home');
 const iconPageDefault = useIcon('sidebar.page.default');
 const iconSearch = useIcon('sidebar.search');
+import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
+import AgentCreateItem from '~/components/agents/AgentCreateItem.vue';
+import AgentPicker from '~/components/agents/AgentPicker.vue';
+const { connected: connectedAgents, newAgentThread } = useAgentNavigation();
 const iconPlus = useIcon('ui.plus');
 const iconMore = useIcon('ui.more');
 const iconNewChat = useIcon('sidebar.new_chat');
@@ -681,6 +695,17 @@ function onCreate(kind: 'chat' | 'document' | 'project') {
     else emit('new-project');
 }
 
+const agentsOpen = ref(false);
+function chooseAgent() {
+    createOpen.value = false;
+    agentsOpen.value = true;
+}
+
+function onCreateAgent(bindingId: string) {
+    createOpen.value = false;
+    void newAgentThread(bindingId);
+}
+
 const selectMoreTouch = useTouchActivation((id: string) => { void onMorePageSelect(id); });
 
 async function onMorePageSelect(pageId: string) {
@@ -780,6 +805,11 @@ const createItemProps = computed(() => {
         class: mergeOverrideClasses(MENU_ITEM_CLASS, overrideClass),
     };
 });
+const createAgentProps = computed(() => ({
+    ...createItemProps.value,
+    id: 'mobile-nav-create-agent',
+    class: `${createItemProps.value.class} max-w-full shrink-0`,
+}));
 </script>
 
 <style scoped>

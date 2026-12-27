@@ -154,7 +154,7 @@ export default defineAppConfig({
         popover: {
             slots: {
                 content:
-                    'bg-white ring-0 dark:bg-black rounded-[var(--md-border-radius)] border-[color:var(--md-border-color)] border-[length:var(--md-border-width)] p-0.5',
+                    'bg-[var(--md-surface)] text-[var(--md-on-surface)] ring-0 rounded-[var(--md-border-radius)] border-[color:var(--md-border-color)] border-[length:var(--md-border-width)] p-0.5',
             },
         } /*
         tooltip: {

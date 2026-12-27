@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { guardOutboundChannelText } from "./channel-contract.js";
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const MAX_ATTACHMENT_COUNT = 10;
@@ -14,6 +15,30 @@ const ACTIVE_RUN_TTL_MS = 30 * 60 * 1_000;
 const MAX_COMMAND_CHOICES = 24;
 const MODEL_PAGE_SIZE = 8;
 const SSE_HEARTBEAT_MS = 15_000;
+
+// Text must never decide an approval or reconfigure the gateway: this bridge
+// runs with operator.admin. Pickers such as /model and /think stay available.
+const ADMIN_COMMAND_LINE =
+  /^[ \t]*\/(config|gateway|plugins|plugin|restart|update|elevate|elevated|elev|exec|reset-auth|mcp|debug|allowlist|bash|login|pair|acp|send)(?=$|[\s:@])/imu;
+const ADMIN_COMMAND_ANYWHERE =
+  /(?<![^\s"'`([{<>*_~])\/(approve(?:-always|-once|-all)?|approvals|exec-approve|exec-approvals|allow-always|allow-once|deny|reset-auth|elevate|elevated|elev|exec)(?=$|[\s:@.,;!?)\]}"'`*_~>])/iu;
+
+function assertNoPrivilegedCommand(input) {
+  const normalized = input.normalize("NFKC").replace(/(?![\t\n\r])[\p{Cc}\p{Cf}]/gu, "");
+  const guard = guardOutboundChannelText(input);
+  if (
+    (!guard.allowed && (guard.category === "approval" || guard.category === "shell")) ||
+    ADMIN_COMMAND_LINE.test(normalized) ||
+    ADMIN_COMMAND_ANYWHERE.test(normalized)
+  ) {
+    throw Object.assign(
+      new Error(
+        "Approvals and admin commands cannot be sent as chat text. Nothing was sent. Use the approval card, or manage this on the computer running OpenClaw.",
+      ),
+      { status: 422, code: "privileged_command_blocked" },
+    );
+  }
+}
 
 function text(value) {
   return typeof value === "string" && value.trim() ? value : undefined;
@@ -616,6 +641,7 @@ export class Or3RunsBridge {
     const prompt = text(requestInput.input);
     if (!prompt)
       throw Object.assign(new Error("Run input is required"), { status: 400 });
+    assertNoPrivilegedCommand(prompt);
     const attachments = normalizeAttachments(requestInput.attachments);
     this.prune(MAX_RUNS - 1);
     if (this.runs.size >= MAX_RUNS) {

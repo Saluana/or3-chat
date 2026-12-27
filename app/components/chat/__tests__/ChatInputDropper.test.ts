@@ -636,6 +636,11 @@ describe('ChatInputDropper', () => {
     });
 
     it.each(['normal', 'idle', 'pagehide', 'edit'] as const)('restores a saved version into the composer and preserves its current draft (%s)', async mode => {
+        // This fixture expects a reasoning model even when the offline catalog
+        // is empty. Leave the actual effort selection and draft capture intact.
+        const reasoning = await import('~~/shared/openrouter/reasoning');
+        const support = vi.spyOn(reasoning, 'modelSupportsReasoning').mockReturnValue(true);
+        onTestFinished(() => support.mockRestore());
         const previous = process.client; process.client = true;
         const workspace = `draft-restore-choice-${crypto.randomUUID()}`;
         const db = setActiveWorkspaceDb(workspace); await db.open();
@@ -654,6 +659,11 @@ describe('ChatInputDropper', () => {
             await vi.waitFor(() => expect(wrapper.getComponent(EditorContent).props('editor')!.isInitialized).toBe(true));
             vm.setText('live draft');
             await waitForSendEnabled(wrapper);
+            // The editor and reasoning setting load on their own time, and either one changes the draft.
+            await vi.waitFor(() => {
+                vm.captureDraft();
+                expect(drafts.read('here')).toMatchObject({ editorJson: { type: 'doc' }, composer: { reasoningEffort: 'medium' } });
+            });
             const recovery = await import('~/db/workspace-draft-recovery');
             const commit = recovery.commitDraftVersion;
             let selected = row;

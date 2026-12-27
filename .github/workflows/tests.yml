@@ -67,6 +67,7 @@ jobs:
       pull-requests: read
       checks: read
     outputs:
+      agent_link: ${{ steps.changes.outputs.agent_link }}
       banned_imports: ${{ steps.changes.outputs.banned_imports }}
       browser: ${{ steps.changes.outputs.browser }}
       recovery: ${{ steps.changes.outputs.recovery }}
@@ -88,6 +89,14 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         with:
           filters: |
+            agent_link:
+              - 'packages/agent-link/**'
+              - 'packages/agent-connector/**'
+              - 'packages/openclaw-or3/**'
+              - 'shared/agents/**'
+              - 'desktop/test/**'
+              - '*lock*'
+              - '.github/workflows/tests.yml'
             banned_imports:
               - 'app/**'
               - 'server/**'
@@ -489,13 +498,42 @@ jobs:
         if: env.RUN_LANE == 'true'
         run: bun run test:e2e:journeys tests/e2e/persistent-projects.spec.ts --grep @workspace-recovery --workers=1 --retries=0
 
+  agents:
+    name: Agent connector and device linking
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.agent_link == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      # The browser's iroh build is committed. This catches a source or output changed without a rebuild.
+      - name: Check the committed iroh build against its source
+        run: sh packages/agent-link/iroh-web/build.sh --check
+      - name: Test device linking and the desktop control socket
+        run: node --experimental-strip-types --test packages/agent-link/test/*.test.ts desktop/test/control.test.mjs
+      - name: Test the agent connector
+        run: npm test --prefix packages/agent-connector
+
   # Blocking aggregator gate: preserves the single `Core checks` status check
   # and `needs: core` contract for `dev-image`, while failing closed if any
   # parallel lane failed, was cancelled, or was unexpectedly skipped.
   core:
     name: Core checks
     if: always()
-    needs: [changes, core-lint-typecheck, core-tests, browser-e2e, browser-recovery]
+    needs: [changes, core-lint-typecheck, core-tests, browser-e2e, browser-recovery, agents]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -516,7 +554,8 @@ jobs:
             | all(to_entries[];
                 .value.result == "success"
                 or (.key == "browser-e2e" and .value.result == "skipped" and $ev != "workflow_dispatch" and $gates.browser != "true")
-                or (.key == "browser-recovery" and .value.result == "skipped" and $ev != "workflow_dispatch" and $gates.recovery != "true"))
+                or (.key == "browser-recovery" and .value.result == "skipped" and $ev != "workflow_dispatch" and $gates.recovery != "true")
+                or (.key == "agents" and .value.result == "skipped" and $ev != "workflow_dispatch" and $gates.agent_link != "true"))
             # Lane steps may only be skipped on a push that names the tested head.
             and ($gates.skip_redundant_tests != "true"
               or ($ev == "push" and (($gates.verified_pr_head_sha // "") | test("^[0-9a-f]{40}$"))))

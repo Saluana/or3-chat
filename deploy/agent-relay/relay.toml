@@ -1,0 +1,21 @@
+# iroh-relay 1.7.0. Change hostname and contact before starting.
+# Every setting: https://github.com/n0-computer/iroh/blob/v1.7.0/iroh-relay/src/main.rs
+enable_relay = true
+enable_quic_addr_discovery = false
+enable_metrics = false
+http_bind_addr = "[::]:80"
+
+# Ask OR3 (through the gate) before letting an ID in. The secret comes from .env.
+access.http.url = "http://gate:8081/admit"
+
+[tls]
+https_bind_addr = "[::]:443"
+cert_mode = "LetsEncrypt"
+hostname = "relay.example.com"
+contact = "you@example.com"
+cert_dir = "/data/certs"
+
+# What one connection may send: 4 MiB a second, with room for a 5 MB file at once.
+[limits.client.rx]
+bytes_per_second = 4194304
+max_burst_bytes = 8388608

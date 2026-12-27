@@ -259,6 +259,7 @@ const effectiveStorageEnabled = applicationPlan.features.storage.enabled;
 
 // Branding defaults (sourced from or3Config)
 const appName = or3Config.site.name;
+const or3Version = String((JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version?: string }).version ?? '');
 const appShortName = appName.length > 12 ? appName.slice(0, 12) : appName;
 const docsIndex = documentationIndex(resolve(__dirname, 'public'));
 const pwaNavigateFallback = isStaticGenerateBuild ? '/index.html' : null;
@@ -362,9 +363,17 @@ export default defineNuxtConfig({
     compatibilityDate: '2025-07-15',
     runtimeConfig: {
         shutdownTimeoutMs: Number(env.OR3_SHUTDOWN_TIMEOUT_MS || 15_000),
+        // The secret our own iroh relay sends (deploy/agent-relay). Set NUXT_AGENT_RELAY_TOKEN when the
+        // server starts, so it is never baked into a build. Empty: the admission route does not exist.
+        agentRelayToken: '',
+        // Shown to OR3's Mac app by /api/server-info.
+        or3Version,
         ...applicationPlan.runtimeConfig,
         public: {
             ...applicationPlan.runtimeConfig.public,
+            // Our own relay for linked devices (deploy/agent-relay), set with NUXT_PUBLIC_AGENT_RELAY_URL.
+            // Empty: whatever was set up in Admin, Features. `development` uses iroh's free public relays.
+            agentRelayUrl: '',
             clearWorkspaceOnLogout: false,
             gzipRequests: true,
             syncFairLimits: false,
@@ -679,6 +688,7 @@ export default defineNuxtConfig({
                 // These assets remain available online, but are not required to
                 // install or operate the offline application shell.
                 'screenshots/**',
+                'agent-birds/**',
                 'chat-artwork/*-1448.webp',
                 'chat-artwork/bird-on-cloud*-960.webp',
                 'chat-artwork/bird-on-cloud*-720.avif',
@@ -1172,7 +1182,7 @@ export default defineNuxtConfig({
                                         if (path.includes('/node_modules/mermaid/dist/chunks/')) return 'diagram-renderers';
                                         if (path.includes('/node_modules/reka-ui/')) return 'ui-controls';
                                         if (path.includes('/packages/plugin-sdk/src/')) return 'plugin-sdk';
-                                        const feature = path.match(/\/app\/(?:pages|components|composables|utils|core)\/(admin|dashboard|marketplace|shop|search|connectors|documents|or-media|plugins|files|sidebar|projects|chat)\//);
+                                        const feature = path.match(/\/app\/(?:pages|components|composables|utils|core)\/(admin|agents|dashboard|marketplace|shop|search|connectors|documents|or-media|plugins|files|sidebar|projects|chat)\//);
                                         if (feature) return 'feature-' + feature[1];
                                         if (path.includes('/shared/plugins/')) return 'plugin-contracts';
                                         if (path.includes('/shared/chat/')) return 'chat-contracts';

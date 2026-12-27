@@ -1,0 +1,14 @@
+/* With a stable window the slice never moves to recycle rows. Let WebKit
+   paint it with the native scroll content instead of promoting the whole thread. */
+.chat-message-list.chat-stable-rows .or3-scroll-slice {
+    will-change: auto;
+}
+
+/* Mask the scrolling content so the pane's image stays visible behind the composer. */
+.chat-message-list {
+    --or3-composer-fade: linear-gradient(to bottom,
+        var(--or3-chat-top-stops, black 0px),
+        black calc(100% - var(--composer-height, 0px) - 12px),
+        transparent calc(100% - var(--composer-height, 0px)));
+    mask-image: var(--app-chat-list-mask, none);
+}

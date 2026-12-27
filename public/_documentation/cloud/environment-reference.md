@@ -428,6 +428,20 @@ are for explicitly configured source/self-hosted deployments.
 
 See [OR3 Connect](/documentation/cloud/or3-connect) before enabling this feature.
 
+## Linked devices (experimental)
+
+You don't need these for [Link your device](/documentation/guides/experimental-linked-devices#set-up-a-relay). Set the relay up in the admin area, under **Features**. Values here win over what was set up there, and the admin area then only shows them. Without either, linking is not offered.
+
+| Variable | Set on | Default | Purpose |
+|---|---|---:|---|
+| `NUXT_AGENT_RELAY_TOKEN` | OR3 server | unset | Secret your relay sends when it asks whether to admit a connection. At least 32 characters. Used only together with `NUXT_PUBLIC_AGENT_RELAY_URL`. Set it when the server starts, not at build time. |
+| `NUXT_PUBLIC_AGENT_RELAY_URL` | OR3 server | unset | Address of your relay, such as `https://relay.example.com/`, that browsers and the Mac app use. The word `development` uses the free public relays of the iroh project, for trying things out with made-up data only. |
+| `OR3_AGENT_RELAY_URL` | The computer running the agents | unset | The same relay address, or `development`, for the terminal connector. The Mac app learns the relay from its server and needs nothing here. |
+
+The Content Security Policy allows the relay by itself. A web server of your own that sets another policy must add `https://relay.example.com wss://relay.example.com` to `connect-src`.
+
+The relay holds the same secret as `OR3_AGENT_RELAY_TOKEN` in its own `.env`. Link offers wait in the server's memory, so run one OR3 server process.
+
 ## Wizard and operator tooling
 
 | Variable | Scope | Purpose |

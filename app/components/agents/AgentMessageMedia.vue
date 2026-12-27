@@ -1,0 +1,136 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { useIntersectionObserver } from '@vueuse/core';
+import type { AgentMedia } from '~~/packages/agent-connector/src/contracts';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { useIcon } from '~/composables/useIcon';
+
+const props = defineProps<{ threadId: string; file: AgentMedia; compact: boolean }>();
+const session = useAgentSession();
+const container = ref<HTMLElement>();
+const ImagePreviewDialog = defineAsyncComponent(() => import('~/components/chat/ImagePreviewDialog.vue'));
+const viewerOpen = ref(false);
+const download = ref<HTMLAnchorElement>();
+const visible = ref(false);
+const url = ref('');
+const failed = ref(false);
+const attempt = ref(0);
+const image = computed(() => /^image\/(png|jpeg|webp|gif)$/.test(props.file.mimeType));
+const fileIcon = useIcon('external-agent.file');
+const textIcon = useIcon('external-agent.file.text');
+const pdfIcon = useIcon('external-agent.file.pdf');
+const retryIcon = useIcon('ui.refresh');
+const icon = computed(() => /^text\/|json$/.test(props.file.mimeType) ? textIcon.value
+    : props.file.mimeType === 'application/pdf' ? pdfIcon.value : fileIcon.value);
+const size = computed(() => props.file.sizeBytes >= 1048576
+    ? (props.file.sizeBytes / 1048576).toFixed(1) + ' MB' : Math.ceil(props.file.sizeBytes / 1024) + ' KB');
+
+useIntersectionObserver(container, ([entry]) => {
+    if (entry?.isIntersecting) visible.value = true;
+}, { rootMargin: '300px' });
+
+watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, __, onCleanup) => {
+    if (!visible.value) return;
+    let stale = false;
+    failed.value = false;
+    onCleanup(() => {
+        stale = true;
+        viewerOpen.value = false;
+        if (url.value) URL.revokeObjectURL(url.value);
+        url.value = '';
+    });
+    try {
+        const blob = await session.loadMedia(props.threadId, props.file);
+        if (stale) return;
+        if (blob) url.value = URL.createObjectURL(blob);
+        else failed.value = true;
+    } catch {
+        if (!stale) failed.value = true;
+    }
+});
+</script>
+
+<template>
+    <div ref="container" class="min-w-0 max-w-full">
+        <button v-if="!url" type="button" class="agent-file" :disabled="!failed"
+            :aria-label="(failed ? 'Retry loading ' : 'Loading ') + file.name" @click="attempt++">
+            <span class="agent-file__icon"><UIcon :name="failed ? retryIcon : icon" class="size-4.5" aria-hidden="true" /></span>
+            <span class="agent-file__copy">
+                <span class="agent-file__name">{{ file.name }}</span>
+                <span class="agent-file__size">{{ failed ? 'Couldn’t load. Try again' : 'Loading…' }}</span>
+            </span>
+        </button>
+        <template v-else>
+            <template v-if="image && !failed">
+                <button type="button" class="agent-image" :aria-label="'Enlarge ' + file.name" :title="file.name" @click="viewerOpen = true">
+                    <img :src="url" :alt="file.name" :class="compact ? 'max-h-40' : 'max-h-[min(52dvh,32rem)]'" @error="failed = true" />
+                </button>
+                <a ref="download" :href="url" :download="file.name" hidden />
+            </template>
+            <audio v-else-if="file.mimeType.startsWith('audio/')" class="max-w-full" controls preload="metadata" :src="url" />
+            <video v-else-if="file.mimeType.startsWith('video/')" class="agent-video" controls playsinline preload="metadata" :src="url" />
+            <a v-else :href="url" :download="file.name" :aria-label="'Download ' + file.name" :title="file.name" class="agent-file">
+                <span class="agent-file__icon"><UIcon :name="icon" class="size-4.5" aria-hidden="true" /></span>
+                <span class="agent-file__copy">
+                    <span class="agent-file__name">{{ file.name }}</span>
+                    <span class="agent-file__size">{{ size }}</span>
+                </span>
+            </a>
+            <ImagePreviewDialog
+                v-if="image && viewerOpen"
+                v-model="viewerOpen"
+                :url="url"
+                :meta="{ name: file.name, mime_type: file.mimeType, size_bytes: file.sizeBytes }"
+                hide-delete hide-copy
+                @download="download?.click()"
+            />
+        </template>
+    </div>
+</template>
+
+<style scoped>
+.agent-file {
+    display: flex;
+    width: 15rem;
+    max-width: 100%;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.5rem;
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    text-align: start;
+    text-decoration: none;
+}
+.agent-file:hover:not(:disabled) { background: var(--md-surface-hover); }
+.agent-file:focus-visible, .agent-image:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); outline-offset: 2px; }
+.agent-file__icon {
+    display: grid;
+    flex: none;
+    width: 2.25rem;
+    height: 2.25rem;
+    place-items: center;
+    border-radius: var(--md-border-radius-small);
+    background: color-mix(in srgb, var(--md-on-surface) 3%, var(--md-surface));
+    color: var(--md-on-surface-variant);
+}
+.agent-file__copy { display: flex; min-width: 0; flex-direction: column; line-height: 1.35; }
+.agent-file__name { overflow: hidden; font-size: 0.8125rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.agent-file__size { font-size: 0.75rem; color: var(--md-on-surface-variant); }
+/* A tiny picture still gets a frame large enough to see and tap. */
+.agent-image {
+    display: grid;
+    min-width: 3.25rem;
+    min-height: 3.25rem;
+    max-width: 100%;
+    place-items: center;
+    overflow: hidden;
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius);
+    background: color-mix(in srgb, var(--md-on-surface) 3%, var(--md-surface));
+    cursor: zoom-in;
+}
+.agent-image img { display: block; max-width: 100%; object-fit: contain; }
+.agent-video { max-width: 100%; max-height: 52dvh; border-radius: var(--md-border-radius); }
+</style>

@@ -10,7 +10,8 @@ export interface UploadedImage {
     error?: string;
     meta?: FileMeta;
     mime: string;
-    kind: 'image' | 'pdf' | 'audio' | 'video';
+    /** Text files stay files only for agents that open them. */
+    kind: 'image' | 'pdf' | 'audio' | 'video' | 'text';
 }
 
 export interface PassageQuote {

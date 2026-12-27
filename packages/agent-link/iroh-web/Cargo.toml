@@ -1,0 +1,30 @@
+[package]
+name = "or3-iroh-web"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+transport = ["dep:iroh", "dep:tokio", "dep:wasm-bindgen-futures"]
+noise = ["dep:snow", "dep:zeroize"]
+
+[dependencies]
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"], optional = true }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = "0.3"
+getrandom = { version = "0.4", features = ["wasm_js"] }
+tokio = { version = "1", default-features = false, features = ["sync"], optional = true }
+snow = { version = "=0.10.3", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-sha2", "use-blake2", "use-getrandom"], optional = true }
+zeroize = { version = "1", optional = true }
+
+[profile.release]
+codegen-units = 1
+debug = false
+lto = true
+opt-level = "z"
+panic = "abort"

@@ -6,6 +6,8 @@ export interface AuthUiAdapter {
     component: Component;
     signInComponent?: Component;
     openSignIn?: () => void;
+    /** Finishes signing in to the Mac app with the ticket from `startAppSession`. Rejects when it can't. */
+    finishAppSignIn?: (ticket: string) => Promise<void>;
 }
 
 const authUiAdapterRegistry = reactive(new Map<string, AuthUiAdapter>());
@@ -22,6 +24,7 @@ export function registerAuthUiAdapter(input: AuthUiAdapter): void {
         component: markRaw(input.component),
         signInComponent: input.signInComponent ? markRaw(input.signInComponent) : undefined,
         openSignIn: input.openSignIn,
+        finishAppSignIn: input.finishAppSignIn,
     });
 }
 

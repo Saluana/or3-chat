@@ -133,6 +133,21 @@
                         @toggle="toggleGroup(item.groupKey)"
                     />
 
+                    <SidebarUnifiedItem
+                        v-else-if="item.type === 'agent-item'"
+                        :item="item.item"
+                        :active="agentState.activeThreadId === item.item.id"
+                        :time-display="item.timeDisplay"
+                        class="mb-0.5"
+                        :class="{
+                            'or3-list-enter': entering.has(item.key) || groupMotion.get(item.groupKey) === 'entering',
+                            'or3-list-leave': leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving',
+                        }"
+                        :inert="leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving'"
+                        @pointerenter="agentSession.preload(item.item.id)"
+                        @select="openAgentThread"
+                    />
+
                     <!-- Unified Item -->
                     <SidebarFamilyItem
                         v-else-if="item.type === 'time-group-item'"
@@ -370,6 +385,10 @@ import SidebarPageLink from './SidebarPageLink.vue';
 import SidebarEmptyState from './SidebarEmptyState.vue';
 import SidebarGroupHeader from './SidebarGroupHeader.vue';
 import SidebarFamilyItem from './SidebarFamilyItem.vue';
+import SidebarUnifiedItem from './SidebarUnifiedItem.vue';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
+import { homeActivityTime, homeHistory, type HomeHistoryItem, type HomeAgentItem } from '~/utils/sidebar/home-history';
 import SidebarListSkeleton from './SidebarListSkeleton.vue';
 import { useIcon } from '~/composables/useIcon';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
@@ -388,7 +407,7 @@ interface SidebarPageLinkItem {
     label: string;
     icon: string;
     pageId: string;
-    accent: 'chats' | 'docs' | 'projects';
+    accent: 'chats' | 'docs' | 'projects' | 'agents';
 }
 type SidebarCombinedItem =
     | {
@@ -408,13 +427,10 @@ type SidebarCombinedItem =
           label: string;
           groupKey: TimeGroup;
       }
-    | {
-          key: string;
-          type: 'time-group-item';
-          item: UnifiedSidebarItem;
-          groupKey: TimeGroup;
-          timeDisplay: string;
-      };
+    | ({ key: string; groupKey: TimeGroup; timeDisplay: string } & (
+        | { type: 'time-group-item'; item: UnifiedSidebarItem }
+        | { type: 'agent-item'; item: HomeAgentItem }
+    ));
 
 interface SidebarPageProps {
     pageId: string;
@@ -504,7 +520,7 @@ function searchInsideMessages(): void {
     commandPalette.query.value = sidebarQuery.value;
     commandPalette.open();
 }
-const { items, activeFamilyIds, loading, loaded: historyLoaded, readFailed, reset, loadMore, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
+const { items, hasMore, activeFamilyIds, loading, loaded: historyLoaded, readFailed, reset, loadMore, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
     query: sidebarQuery,
     type: documentsEnabled.value ? 'all' : 'thread',
     activeIds: computed(() => props.activeThreadIds),
@@ -547,13 +563,24 @@ const allActiveIds = computed(() => [
     ...props.activeDocumentIds,
 ]);
 
+const agentSession = useAgentSession();
+const agentState = agentSession.state;
+const askingThreads = computed(() => new Set(agentState.approvals.filter(a => a.status === 'pending').map(a => a.threadId)));
+const { openAgentThread } = useAgentNavigation();
+const showAgents = computed(() => listSidebarPages.value.some(page => page.id === 'sidebar-agents') &&
+    !resolvedWorkspaceProfile.value.navigation.hidden.includes('sidebar-agents'));
+const includeAgents = computed(() => showAgents.value && agentState.status === 'ready' && agentState.host?.userEnabled);
+
 // Group items by time
 const groupedItems = computed(() => {
-    const groups = new Map<TimeGroup, UnifiedSidebarItem[]>();
-
-    for (const item of items.value) {
-        if (item.family?.kind !== 'load-more-members' && pinnedIds.value[item.type].has(item.id)) continue;
-        const groupKey = computeTimeGroup(item.family?.groupUpdatedAt ?? item.updatedAt);
+    const groups = new Map<TimeGroup, HomeHistoryItem[]>();
+    const history = includeAgents.value
+        ? homeHistory(items.value, agentState.threads, agentState.bindings, sidebarQuery.value, hasMore.value,
+            agentState.host?.paused, askingThreads.value, agentSession)
+        : items.value;
+    for (const item of history) {
+        if (item.type !== 'agent' && item.family?.kind !== 'load-more-members' && pinnedIds.value[item.type].has(item.id)) continue;
+        const groupKey = computeTimeGroup(homeActivityTime(item));
         if (!groups.has(groupKey)) {
             groups.set(groupKey, []);
         }
@@ -636,6 +663,9 @@ const combinedItems = computed(() => {
               !resolvedWorkspaceProfile.value.navigation.hidden.includes(item.pageId)
             : navigationOrder.includes(item.pageId),
     );
+    if (showAgents.value) {
+        visibleLinks.push({ key: 'page-link-agents', label: 'Agents', icon: 'i-lucide-bot', pageId: 'sidebar-agents', accent: 'agents' });
+    }
     if (visibleLinks.length) result.push({ key: 'page-links', type: 'page-links', links: visibleLinks });
 
     if (initialLoading.value) {
@@ -645,7 +675,10 @@ const combinedItems = computed(() => {
     }
 
     // Projects section (single item that renders the whole section)
-    if (props.activeSections.projects && !isCompletelyEmpty.value) {
+    // Once history has loaded, keep the first-project shortcut available
+    // even when there are no project rows. Avoid flashing it during refresh.
+    const hasHistory = groupedItems.value.size > 0 || visiblePinnedItems.value.length > 0;
+    if (props.activeSections.projects && (homeProjects.value.length > 0 || hasHistory)) {
         result.push({
             key: 'projects-section',
             type: 'projects',
@@ -681,14 +714,15 @@ const combinedItems = computed(() => {
 
         if (!collapsedGroups.has(groupKey)) {
             for (const item of groupItems) {
-                result.push({
-                    key: item.family?.key ?? `time-group-item-${item.id}`,
-                    type: 'time-group-item',
-                    item,
-                    groupKey,
-                    // Formatting belongs to data changes, not each scroll render.
-                    timeDisplay: formatTimeDisplay(item.updatedAt, groupKey),
-                });
+                const timeDisplay = formatTimeDisplay(item.updatedAt, groupKey);
+                if (item.type === 'agent') {
+                    result.push({ key: `agent-${item.id}`, type: 'agent-item', item, groupKey, timeDisplay });
+                } else {
+                    result.push({
+                        key: item.family?.key ?? `time-group-item-${item.id}`,
+                        type: 'time-group-item', item, groupKey, timeDisplay,
+                    });
+                }
             }
         }
     }
@@ -709,8 +743,8 @@ function appendBottomSections(result: SidebarCombinedItem[]) {
 
 const { visibleRows, entering, leaving, hovering } = useSidebarRowMotion(
     combinedItems,
-    () => !loading.value && !initialLoading.value && `${getWorkspaceGeneration()}:${sidebarQuery.value}`,
-    row => row.type === 'pinned-item' ? 'pinned' : row.type === 'time-group-item' ? row.groupKey : undefined,
+    () => !loading.value && !initialLoading.value && `${getWorkspaceGeneration()}:${includeAgents.value}:${sidebarQuery.value}`,
+    row => row.type === 'pinned-item' ? 'pinned' : 'groupKey' in row && row.type !== 'time-group-header' ? row.groupKey : undefined,
     isGroupCollapsed
 );
 

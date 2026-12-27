@@ -83,6 +83,10 @@ export function requireSameOriginMutation(
     requireMutationOrigin(event, options);
 }
 
+/** The page's own address, after `requireSameOriginMutation` has checked it. */
+export const mutationOrigin = (event: H3Event) =>
+    new URL((getRequestHeader(event, 'origin') || getRequestHeader(event, 'referer'))!).origin;
+
 /** Custom plugin routes accept non-JSON bodies and predate intent headers. */
 export function requireMutationOrigin(
     event: H3Event,

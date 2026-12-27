@@ -1,0 +1,23 @@
+/* The rows of every agent menu and list, so they share one shape, hover and focus. */
+.agent-menu { padding: 0.375rem; color: var(--md-on-surface); font-size: 0.875rem; }
+.agent-menu__title { margin: 0; padding: 0.5rem 0.625rem; font-size: 0.75rem; font-weight: 500; color: var(--md-on-surface-variant); }
+.agent-menu__row {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.5rem 0.625rem;
+    border-radius: var(--md-border-radius-small);
+    text-align: start;
+    cursor: pointer;
+}
+.agent-menu__row:hover:enabled { background: var(--md-surface-hover); }
+.agent-menu__row:is([aria-pressed='true'], [aria-selected='true']) { background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
+.agent-menu__row:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: calc(-1 * var(--app-focus-ring-width)); }
+.agent-menu__note { font-size: 0.75rem; line-height: 1.35; color: var(--md-on-surface-variant); }
+
+/* A row in a column of plain text. Its highlight reaches a little past the words on both sides. */
+.agent-wide-row { border-radius: var(--md-border-radius-small); }
+@media (hover: hover) {
+    .agent-wide-row:hover { box-shadow: -0.5rem 0 var(--md-surface-hover), 0.5rem 0 var(--md-surface-hover); background: var(--md-surface-hover); }
+}

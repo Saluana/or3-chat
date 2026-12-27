@@ -1,0 +1,266 @@
+/**
+ * This browser as a linked device, as the screens see it: what is locked, what is wrong with the
+ * connection, and linking. One per page. The computer decides everything; this only follows.
+ */
+import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
+import { linkErrorText, type LinkAttempt, type LinkOffer, type LockState } from '../../../../packages/agent-link/src/contract';
+import { nameThisDevice } from '../../../../packages/agent-link/src/secure/passkey';
+import { agentClientKind } from '../agentTransport';
+import { useLinkedConnection, type LinkedConnection, type UnlockResult } from '../linkedTransport';
+import { lastRelayUrl } from '../useAgentAccess';
+import { useAgentSession, type AgentSession } from '../useAgentSession';
+
+export type Linking =
+    | { step: 'ready' }
+    | { step: 'connecting' }
+    | { step: 'code'; code: string }
+    | { step: 'failed'; message: string };
+
+/** When this tab last heard from the computer. A time, and nothing about it. */
+const CONTACT_KEY = 'or3:agents:linked-contact';
+function savedContact() {
+    try {
+        return Number(localStorage.getItem(CONTACT_KEY)) || undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const when = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? time : day).format(at);
+
+export function createLinkedDevice(connection: LinkedConnection, session: AgentSession) {
+    const state = connection.state;
+    const saved = computed(() => state.saved);
+    /** This page is inside the Mac app, on the computer running the agents. */
+    const { thisMac } = connection;
+    const hostName = computed(() => thisMac ? 'this Mac'
+        : (state.hostName || state.saved?.hostName || 'your computer').replace(/\.local$/, ''));
+
+    // The computer doesn't say when the unlocked time runs out, so it is counted down here too.
+    const expired = ref(false);
+    let until = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function runOut() {
+        expired.value = true;
+        // Without a connection nobody else can say so, and a chat may still be open on the screen.
+        const { status, readingLocked } = session.state;
+        if (!state.lock && state.saved && state.lockReading && !readingLocked && status !== 'idle' && status !== 'disabled')
+            session.hideUntilUnlocked(status);
+    }
+    watch(() => state.lock, next => {
+        // The connection went. What was unlocked still runs out in time.
+        if (!next) {
+            if (Date.now() >= until) runOut();
+            return;
+        }
+        clearTimeout(timer);
+        expired.value = false;
+        until = 0;
+        if (next.state !== 'unlocked') return;
+        until = Date.now() + next.remainingMs;
+        timer = setTimeout(runOut, next.remainingMs);
+    }, { immediate: true, flush: 'sync' });
+    onScopeDispose(() => clearTimeout(timer));
+    /** Null while there is no connection, so nobody knows. */
+    const lock = computed<LockState | null>(() => state.lock?.state === 'unlocked' && expired.value
+        ? { state: 'locked', method: state.lock.method } : state.lock);
+    const locked = computed(() => !!lock.value && lock.value.state !== 'unlocked');
+    onScopeDispose(session.onLockedOut(() => { if (state.lock?.state === 'unlocked') expired.value = true; }));
+    /** An unlock or a set up is under way. */
+    const busy = ref(false);
+    // A device may lock reading too. Only reading again tells.
+    watch(() => lock.value?.state, (next, previous) => {
+        if (previous === 'unlocked' && next && next !== 'unlocked' && session.state.status === 'ready') void session.refresh();
+        // Another tab unlocked it.
+        if (next === 'unlocked' && !busy.value && session.state.readingLocked) void session.connect();
+    });
+
+    /** `done` runs while the unlock panel is still there, so focus can move straight from it to the message. */
+    async function prove(run: () => Promise<UnlockResult>, done?: () => void): Promise<UnlockResult> {
+        if (busy.value) return { ok: false, reason: 'challenge_expired' };
+        busy.value = true;
+        try {
+            const result = await run();
+            if (result.ok && session.state.readingLocked) await session.connect();
+            if (result.ok) done?.();
+            return result;
+        } finally {
+            busy.value = false;
+        }
+    }
+
+    // Linking.
+    const linking = shallowRef<Linking>({ step: 'ready' });
+    const offer = shallowRef<LinkOffer | null>(null);
+    const removed = ref(false);
+    let attempt: LinkAttempt | undefined;
+    async function lookForOffer() {
+        const found = await connection.offers().catch(() => []);
+        // OR3 leaves out the ones that ended. This device's clock may be wrong.
+        offer.value = found.sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
+    }
+    function startLinking() {
+        const chosen = offer.value;
+        if (!chosen || attempt) return;
+        linking.value = { step: 'connecting' };
+        const mine = attempt = connection.link(chosen, nameThisDevice());
+        void mine.code.then(code => { if (attempt === mine) linking.value = { step: 'code', code }; }, () => {});
+        void mine.outcome.then(async outcome => {
+            if (attempt !== mine) return;
+            attempt = undefined;
+            // Each offer is good for one try.
+            offer.value = null;
+            if (outcome.allowed) {
+                removed.value = false;
+                linking.value = { step: 'ready' };
+                await session.connect();
+            } else linking.value = outcome.reason === 'cancelled' ? { step: 'ready' } : {
+                step: 'failed',
+                message: !thisMac || outcome.reason === 'remote_off' ? linkErrorText(outcome.reason, hostName.value)
+                    : outcome.reason === 'link_refused' ? 'Not allowed. Your agents stay in the OR3 app.' : 'That didn’t work. Try again.',
+            };
+        });
+    }
+    function cancelLinking() {
+        attempt?.cancel();
+        attempt = undefined;
+        offer.value = null;
+        linking.value = { step: 'ready' };
+    }
+    watch(() => state.end, end => {
+        if (end !== 'removed') return;
+        removed.value = true;
+        // Nothing read from the computer stays on a device it has removed.
+        session.disconnect();
+    }, { immediate: true });
+    if (state.saved === undefined) void connection.saved();
+
+    // The connection.
+    const failures = ref(0);
+    const lastContact = ref(savedContact());
+    function contact() {
+        lastContact.value = Date.now();
+        try {
+            localStorage.setItem(CONTACT_KEY, String(lastContact.value));
+        } catch { /* Kept for this tab only. */ }
+    }
+    watch(() => state.connection, (next, previous) => {
+        if (next === 'open' || previous === 'open') contact();
+        if (next === 'open') failures.value = 0;
+        else if (next === 'closed' && previous === 'connecting') failures.value++;
+    }, { flush: 'sync' });
+
+    /** The relay moved while this page was open. A page may only reach the one it was loaded with. */
+    const mustReload = ref(false);
+    function blocked({ blockedURI }: SecurityPolicyViolationEvent) {
+        const relay = lastRelayUrl();
+        try {
+            if (!relay || new URL(blockedURI).host !== new URL(relay).host) return;
+        } catch {
+            return; // `inline` and the like.
+        }
+        mustReload.value = true;
+        // It would wait for nothing. Unsent messages are never written down, so back in the box it can be copied.
+        if (session.state.held && !session.state.held.sending) session.cancelHeld();
+    }
+    const trying = ref(false);
+    async function tryAgain() {
+        if (mustReload.value) return location.reload();
+        trying.value = true;
+        await session.connect();
+        trying.value = false;
+    }
+
+    /** The one thing wrong with reaching the computer, as a sentence, or null. */
+    const problem = computed<string | null>(() => {
+        const { status } = session.state;
+        const lost = status === 'reconnecting' || (status === 'connecting' && failures.value > 0);
+        if (!state.saved || !(lost || state.asleep)) return null;
+        const name = hostName.value;
+        if (mustReload.value) return `This page can’t reach ${name} any more. Copy any unsent message, then reload.`;
+        if (typeof navigator !== 'undefined' && !navigator.onLine && !thisMac) return 'You’re offline. Check your connection.';
+        const { end } = state;
+        const said = end === 'remote_off' || end === 'other_server' || end === 'host_paused' || end === 'too_many_connections' || end === 'protocol_error'
+            ? end : state.asleep ? 'host_asleep' : failures.value > 1 ? 'host_unreachable' : undefined;
+        if (!said) return end === 'stopping' ? `OR3 isn’t open on ${name}.` : `Reconnecting to ${name}…`;
+        if (said === 'host_unreachable' && end === 'stopping') return `OR3 isn’t open on ${name}.`;
+        const contacted = said === 'host_unreachable' && lastContact.value ? ` Last contact ${when(lastContact.value)}.` : '';
+        return linkErrorText(said, name) + contacted;
+    });
+
+    /** Why this device can't answer a request, in a sentence. Undefined when it can. */
+    function answerElsewhere({ kind }: { kind: 'approval' | 'question' }): string | undefined {
+        const current = lock.value;
+        if (!current) return undefined;
+        if (kind === 'question') return current.state === 'unlocked' ? undefined : 'Unlock to answer.';
+        const there = `Answer this on ${hostName.value}.`;
+        if (current.state === 'blocked') return there;
+        if (!state.approvals) return thisMac ? there : `${there} To answer from here, allow it for this device there.`;
+        if (current.state === 'setup') return 'Choose how to unlock before you answer.';
+        return current.method === 'pin' ? `Approving needs a passkey. ${there}` : undefined;
+    }
+
+    // "Send when it's back" goes as soon as the agent can take it, and only from an unlocked device.
+    watch(() => {
+        const { held, status, host, modelBusy } = session.state;
+        if (!held || held.sending || status !== 'ready' || lock.value?.state !== 'unlocked') return '';
+        const binding = session.bindingFor(held.threadId);
+        return [held.id, binding?.status, binding?.pausedAt, host?.paused, !!modelBusy[held.threadId]].join('|');
+    }, key => { if (key) void session.sendHeld(); });
+
+    // Look again the moment the page is back in front or the network returns.
+    function wake() {
+        if (document.visibilityState !== 'visible') return;
+        if (state.lock?.state !== 'locked' && Date.now() >= until) runOut();
+        const { status } = session.state;
+        if (state.saved && !removed.value && (status === 'reconnecting' || status === 'unavailable')) void session.connect();
+    }
+    if (typeof window !== 'undefined') {
+        document.addEventListener('visibilitychange', wake);
+        document.addEventListener('securitypolicyviolation', blocked);
+        window.addEventListener('online', wake);
+        onScopeDispose(() => {
+            document.removeEventListener('visibilitychange', wake);
+            document.removeEventListener('securitypolicyviolation', blocked);
+            window.removeEventListener('online', wake);
+        });
+    }
+
+    return reactive({
+        saved, hostName, lock, locked, busy,
+        /** The message box stays the unlock button until the unlock has finished. */
+        covered: computed(() => locked.value || busy.value),
+        problem, mustReload, trying, tryAgain, removed, linking, offer,
+        /** What the button beside the problem says. */
+        retryLabel: computed(() => mustReload.value ? 'Reload' : 'Try again'),
+        /** Opens the app's own agent screens. Only inside the Mac app. */
+        showAgents: thisMac && (() => thisMac.showAgents()),
+        /** Forgets the computer on this device only. Not inside the Mac app, which is the computer. */
+        unlink: thisMac ? undefined : async () => {
+            await connection.forget();
+            session.disconnect();
+        },
+        lookForOffer, startLinking, cancelLinking, answerElsewhere,
+        unlock: (pin?: string, done?: () => void) => prove(() => connection.unlock(pin), done),
+        setUp: (pin?: string, done?: () => void) => prove(() => connection.setUp(pin), done),
+    });
+}
+export type LinkedDevice = ReturnType<typeof createLinkedDevice>;
+
+let made: { connection: LinkedConnection; session: AgentSession; view: LinkedDevice; stop: () => void } | undefined;
+/** Undefined unless this page is a linked device, or could become one. */
+export function useLinkedDevice(): LinkedDevice | undefined {
+    if (agentClientKind() !== 'linked') return undefined;
+    const connection = useLinkedConnection();
+    if (!connection) return undefined;
+    const session = useAgentSession();
+    if (made?.connection !== connection || made.session !== session) {
+        made?.stop();
+        // Detached, so it outlives whichever screen asked first.
+        const scope = effectScope(true);
+        made = { connection, session, view: scope.run(() => createLinkedDevice(connection, session))!, stop: () => scope.stop() };
+    }
+    return made.view;
+}
