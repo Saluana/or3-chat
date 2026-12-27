@@ -48,7 +48,10 @@
             </div>
         </div>
         <div v-if="status === 'error' && pending" role="alert" class="flex items-center gap-2 p-3 text-sm">
-            Changes could not be saved. Retry or discard your unsaved changes.
+            Changes could not be saved.
+            {{ conflict
+                ? 'This prompt changed elsewhere. Copy your edits, then discard and reopen the prompt.'
+                : 'Retry or discard your unsaved changes.' }}
             <UButton @click="retrySave">Retry</UButton>
             <UButton color="neutral" variant="outline" @click="discard">Discard</UButton>
         </div>
@@ -151,8 +154,8 @@ import StarterKit from '@tiptap/starter-kit';
 import { Placeholder } from '@tiptap/extensions/placeholder';
 import { useDebounceFn } from '@vueuse/core';
 import {
-    getPrompt,
-    updatePrompt,
+    openPromptForEditing,
+    PromptConflictError,
     type PromptRecord,
     type UpdatePromptPatch,
 } from '~/db/prompts';
@@ -177,6 +180,8 @@ let disposed = false;
 const titleInput = ref<{ $el?: HTMLElement } | null>(null);
 const record = ref<PromptRecord | null>(null);
 const loading = ref(true);
+let session: Awaited<ReturnType<typeof openPromptForEditing>>;
+const conflict = ref(false);
 const titleDraft = ref('');
 const editor = ref<Editor | null>(null);
 const pending = shallowRef<UpdatePromptPatch>();
@@ -189,6 +194,7 @@ let revision = 0;
 let scopeValid = true;
 function invalidateOwner() {
     scopeValid = false;
+    session = undefined;
     ++revision;
     scheduleSave.cancel();
     record.value = null;
@@ -222,8 +228,10 @@ async function load(id: string) {
     tagDraft.value = '';
     status.value = 'loading';
     try {
-        const rec = await getPrompt(id);
+        const opened = await openPromptForEditing(id);
         if (!current()) return;
+        session = opened;
+        const rec = opened?.record;
         record.value = rec || null;
         titleDraft.value = rec?.title ?? '';
         if (rec) {
@@ -275,7 +283,7 @@ async function savePending(id: string) {
         while (pending.value) {
             if (workspace !== getWorkspaceGeneration()) throw new Error('Workspace changed');
             const patch = pending.value;
-            const updated = await updatePrompt(id, patch);
+            const updated = await session?.save(patch);
             if (!updated || record.value?.id !== id || workspace !== getWorkspaceGeneration()) throw new Error('Prompt unavailable');
             record.value = updated;
             // Clear only fields still matching the snapshot that just committed.
@@ -293,6 +301,7 @@ async function savePending(id: string) {
         if (!scopeValid) return false;
         scheduleSave.cancel();
         status.value = 'error';
+        conflict.value = error instanceof PromptConflictError;
         console.warn('[PromptEditor] save failed', error);
         return false;
     }
