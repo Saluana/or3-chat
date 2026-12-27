@@ -258,7 +258,8 @@ a saved sign-in. Use **Test** to retry or refresh the tool list later. Only a
 workspace owner can update the shared tool list.
 In **Configure**, the owner chooses how members may use the discovered actions.
 Each member with workspace write access uses **Sign in to <name>** or pastes
-their own key. A public connector is ready for those members after the owner's
+their own key. When both methods are available, **Use a key instead** opens the key field. **Use sign-in instead** clears the field and returns to sign-in.
+A public connector is ready for those members after the owner's
 first passing check. Members can run **Test** themselves or
 reconnect a public service directly in **Configure**.
 OR3 sends public connector requests without an Authorization header or a vault

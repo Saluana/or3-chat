@@ -6,13 +6,53 @@ import { THREAD, agentThread, fakeConnector } from '../../../composables/agents/
 import { agentCommandWarning } from '../../../../shared/agents/commands';
 import AgentPermissionSelector from '../AgentPermissionSelector.vue';
 import AgentModelSelector from '../AgentModelSelector.vue';
+import LinkedPinInput from '../link/LinkedPinInput.vue';
 import AgentCommandMenu from '../AgentCommandMenu.vue';
+import AgentCommand from '../AgentCommand.vue';
 import AgentToolActivity from '../AgentToolActivity.vue';
 
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({}) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 enableAutoUnmount(afterEach);
 afterEach(() => setAgentSession(null));
+
+it('explains how to copy a command when clipboard access is denied and clears the error on retry', async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+        const wrapper = mount(AgentCommand, {
+            props: { command: 'codex login' },
+            global: { stubs: { UButton: { template: '<button />' } } },
+        });
+        await wrapper.get('button').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role="status"]').text()).toContain('copy it manually');
+        await wrapper.get('button').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role="status"]').text()).toBe('Copied');
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it('ignores an earlier clipboard failure after a successful retry or a new command', async () => {
+    let fail!: () => void;
+    const writeText = vi.fn().mockImplementationOnce(() => new Promise((_, reject) => {
+        fail = () => reject(new Error('denied'));
+    })).mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+        const wrapper = mount(AgentCommand, {
+            props: { command: 'codex login' },
+            global: { stubs: { UButton: { template: '<button />' } } },
+        });
+        await wrapper.get('button').trigger('click');
+        await wrapper.get('button').trigger('click');
+        fail();
+        await flushPromises();
+        expect(wrapper.get('[role="status"]').text()).toBe('Copied');
+        await wrapper.setProps({ command: 'other command' });
+        expect(wrapper.get('[role="status"]').text()).toBe('');
+    } finally { vi.unstubAllGlobals(); }
+});
 
 describe('Native agent controls', () => {
     it('filters and inserts a command without executing it', async () => {
@@ -43,6 +83,9 @@ describe('Native agent controls', () => {
             ] },
         };
         session.state.modelCatalogs[THREAD] = catalog;
+        session.state.threads[0]!.workingDirectory = {
+            ...session.state.bindings[0]!.workingDirectory, path: '/Users/x/Private', isDefaultSafeDir: false,
+        };
         const wrapper = mount(AgentPermissionSelector, {
             props: { threadId: THREAD },
             global: { stubs: {
@@ -54,6 +97,8 @@ describe('Native agent controls', () => {
         connector.on('POST ' + route + '/permission', () => ({ ...catalog, permission: { ...catalog.permission, current: 'session' } }));
         await wrapper.get('button[aria-pressed=false]').trigger('click');
         expect(wrapper.text()).toContain('Allow session edits');
+        expect(wrapper.text()).toContain('/Users/x/Private');
+        expect(wrapper.text()).not.toContain(session.state.bindings[0]!.workingDirectory.path);
         expect(connector.calls.some(c => c.method === 'POST')).toBe(false);
         await wrapper.get('button:last-child').trigger('click');
         await flushPromises();
@@ -116,4 +161,20 @@ describe('Native agent controls', () => {
         expect(wrapper.get('details summary').text()).toContain('Verifier');
         expect(wrapper.get('details').text()).toContain('Read notes');
     });
+});
+
+it('keeps the hidden PIN cursor on the highlighted box after a tap or arrow key', async () => {
+    const wrapper = mount(LinkedPinInput, { props: { label: 'PIN' } });
+    const field = wrapper.get('input');
+    await field.setValue('1234');
+    for (const event of ['click', 'keyup']) {
+        field.element.setSelectionRange(3, 3);
+        await field.trigger(event);
+        expect(field.element.selectionStart).toBe(4);
+    }
+    field.element.select();
+    await field.trigger('keyup');
+    expect(field.element.selectionStart).toBe(0);
+    await field.setValue('654 321');
+    expect(wrapper.emitted('complete')).toEqual([['654321']]);
 });

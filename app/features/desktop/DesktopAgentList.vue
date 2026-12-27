@@ -50,7 +50,7 @@ async function connectNext({ agentKey, profileId }: { agentKey: string; profileI
 const openAfter = new Set<string>();
 const { installs, errors: installErrors, start, cancel } = useInstalls(async state => {
     const { agentKey, phase } = state;
-    if (phase === 'failed') return void openAfter.delete(agentKey);
+    if (phase === 'failed' || !enabled.value) return void openAfter.delete(agentKey);
     // The row still shows the old button until the agents are looked at again, so it spins meanwhile.
     busyCard.value = rowOf(agentKey);
     await session.rescan();

@@ -4,6 +4,7 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, useId, watch } from '
 import { useRoute, useRouter } from 'vue-router';
 import AgentTrustedDevicesPanel from '~/components/agents/AgentTrustedDevicesPanel.vue';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
+import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import DesktopAgentList from './DesktopAgentList.vue';
 import { linkAsked, SCREEN_PATH } from './shell';
@@ -29,10 +30,12 @@ async function openThread(threadId: string) {
 const { available, devices, loaded } = useLinkedDevices();
 const ids = useId();
 const section = ref<HTMLElement>();
-const canLink = computed(() => available.value && session.state.host?.userEnabled !== false);
+const { userEnabled } = useAgentAccess();
+const enabled = computed(() => userEnabled.value && session.state.host?.userEnabled !== false);
+const canLink = computed(() => available.value && enabled.value);
 /** Once the rows above have their height, so the button stays where it is shown. */
 const settled = computed(() => loaded.value && session.state.status === 'ready' &&
-    (session.state.detection === 'ready' || session.state.detected.length > 0));
+    (!enabled.value || session.state.detection === 'ready' || session.state.detected.length > 0));
 watch(() => linkAsked.value && settled.value && canLink.value, async show => {
     if (!show) return;
     linkAsked.value = false;
@@ -52,7 +55,7 @@ onBeforeUnmount(() => { linkAsked.value = false; });
                 <h3 :id="`${ids}-devices`">Your devices</h3>
                 <p>Use your agents from another computer, tablet or browser.</p>
             </div>
-            <AgentTrustedDevicesPanel />
+            <AgentTrustedDevicesPanel :linking-disabled="!enabled" />
         </section>
     </div>
 </template>

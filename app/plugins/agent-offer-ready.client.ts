@@ -60,7 +60,7 @@ export default defineNuxtPlugin(nuxtApp => {
             if (agentClientKind() !== 'linked' || !account()) return false;
             // Not in the tab that just offered that computer.
             const offered = readLinkOffer();
-            if (router.currentRoute.value.path === '/agents/link' || (offered && offered !== 'expired')) return false;
+            if (router.currentRoute.value.path === '/agents/link' || (offered && typeof offered !== 'string')) return false;
             if (!access.instanceEnabled.value) await refreshAgentPolicy();
             if (!access.instanceEnabled.value) return false;
             const connection = useLinkedConnection();

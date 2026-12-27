@@ -17,7 +17,7 @@ import { agentNames } from '~~/shared/agents/names';
 import { linkErrorText, type LinkedDevice, type LinkedDeviceChange, type LinkOffer } from '../../../packages/agent-link/src/contract';
 
 defineOptions({ inheritAttrs: false });
-const props = defineProps<{ computerName?: string }>();
+const props = defineProps<{ computerName?: string; linkingDisabled?: boolean }>();
 
 const session = useAgentSession();
 const onHost = isHostClient();
@@ -87,10 +87,10 @@ async function openLinkPage(offer: LinkOffer) {
 }
 
 async function startLinking() {
-    if (!await run('start', start)) return;
+    if (props.linkingDisabled || !await run('start', start)) return;
     void focusOn('[data-open-page], [data-cancel-link]');
     // Only the Mac app may open a tab by itself. A browser would block it.
-    if (bridge && link.value.phase === 'waiting') await openLinkPage(link.value.offer);
+    if (!props.linkingDisabled && bridge && link.value.phase === 'waiting') await openLinkPage(link.value.offer);
 }
 
 async function cancelLinking() {
@@ -240,7 +240,7 @@ const linked = computed(() => {
                 </li>
             </ul>
 
-            <section v-if="available" class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
+            <section v-if="available && !linkingDisabled" class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
                 <template v-if="link.phase === 'waiting'">
                     <ol class="devices__steps">
                         <li v-if="inBrowser">
