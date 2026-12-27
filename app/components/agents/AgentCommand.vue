@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** One command for the owner to run themselves. */
-import { onBeforeUnmount, ref } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 
 const props = defineProps<{ command: string }>();
@@ -9,18 +9,26 @@ const doneIcon = useIcon('ui.check');
 const copied = ref(false);
 const failed = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => clearTimeout(timer));
-
-async function copy() {
+let attempt = 0;
+function resetFeedback() {
+    attempt++;
     clearTimeout(timer);
     copied.value = false;
     failed.value = false;
+}
+watch(() => props.command, resetFeedback);
+onBeforeUnmount(resetFeedback);
+
+async function copy() {
+    resetFeedback();
+    const current = attempt;
     try {
         await navigator.clipboard.writeText(props.command);
     } catch {
-        failed.value = true;
+        if (current === attempt) failed.value = true;
         return;
     }
+    if (current !== attempt) return;
     copied.value = true;
     timer = setTimeout(() => { copied.value = false; }, 2000);
 }

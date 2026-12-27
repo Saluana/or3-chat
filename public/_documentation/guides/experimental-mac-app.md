@@ -29,7 +29,7 @@ Once you are signed in, the window shows your workspace, straight from the serve
 
 **View** in the menu bar switches between your server and **Agents on this Mac**, and **Reload** loads the page again.
 
-If your server can't be reached, the app says so. Choose **Open agents on this Mac** there to keep using your agents and their chats on this Mac.
+If your server can't be reached, the app says so. Choose **Open agents on this Mac** there to keep using your agents and their chats on this Mac. Choosing local agents stops an outstanding retry from opening the server.
 
 ## Chat without an account
 
