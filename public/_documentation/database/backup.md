@@ -2,6 +2,8 @@
 
 Open **Dashboard → Workspaces → Backup & Restore**. On a browser-only site, this page is available without signing in when the backup feature is enabled. Cloud exports include canonical workspace records and original files from server storage, including files absent from this browser. Local-only builds export their on-device database. Neither format is an operator deployment backup.
 
+If you dismiss the save picker, OR3 cancels the export. Once you choose a destination, Backup & Restore reports an error if the browser cannot open, write, or finish saving the file. Discard any incomplete file and try again.
+
 ## Protect local data
 
 On supported browsers, choose **Browser storage → Request protection** in Backup & Restore. Your browser decides whether to grant persistent storage for this site. The page shows the decision and, when available, estimated space used by all workspaces on this site. Selecting a file never prompts for this permission.
@@ -30,14 +32,13 @@ The 2 GiB recovery journey is qualified with SQLite sync and filesystem storage.
 
 ## Local-only export
 
-Choose **Export** on the Export workspace row, pick the destination when prompted, and wait for completion. The current export is a JSONL stream containing database metadata and table records. The browser uses a save picker when supported and a streaming-download fallback otherwise. Cancelling the picker cancels the export.
+Choose **Export** on the Export workspace row, pick the destination when prompted, and wait for completion. The current export is a JSONL stream containing database metadata and table records. The browser uses a save picker when supported and a streaming-download fallback otherwise.
 
 Export checks that the streamed records match one consistent local snapshot
 before completing the file. If chat or sync activity changes those records,
 wait for that activity to finish and export again. A failed or cancelled export
 can leave an incomplete download in browsers that cannot retract written bytes;
-discard that download and retry. A destination that fails to commit the file is
-reported as an export error.
+discard that download and retry.
 
 An export stays bound to the workspace selected when you chose **Export**, including while hooks, the save picker, or the streaming fallback are loading. Switching workspaces during that wait does not retarget the export.
 
