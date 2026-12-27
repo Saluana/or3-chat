@@ -416,7 +416,10 @@ class Remote implements LinkControl {
         return !answer ? 'host_only' : await answer ? undefined : 'not_confirmed';
     }
     private agentsFor({ allAgents, agentIds }: LinkedDeviceRecord) {
-        return allAgents ? connectedAgents(this.#store, this.#api.ownerId) : agentIds;
+        const live = connectedAgents(this.#store, this.#api.ownerId);
+        if (allAgents) return live;
+        const liveSet = new Set(live);
+        return agentIds.filter((id) => liveSet.has(id));
     }
     private tell(live: Live) {
         const device = this.#store.linkedDevice(live.deviceId);

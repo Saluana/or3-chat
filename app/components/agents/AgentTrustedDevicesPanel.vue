@@ -145,8 +145,13 @@ const agents = computed(() => {
     const names = agentNames(session.state.bindings);
     return session.state.bindings.map((binding, index) => ({ id: binding.id, name: names[index]! }));
 });
+function liveAgentIds(device: LinkedDevice) {
+    const live = new Set(agents.value.map(agent => agent.id));
+    return device.agentIds.filter(id => live.has(id));
+}
 function toggleAgent(device: LinkedDevice, agentId: string, on: boolean) {
-    const next = on ? [...device.agentIds, agentId] : device.agentIds.filter(id => id !== agentId);
+    const base = liveAgentIds(device);
+    const next = on ? [...new Set([...base, agentId])] : base.filter(id => id !== agentId);
     if (next.length) void update(device, { agentIds: next });
 }
 
@@ -239,7 +244,7 @@ const linked = computed(() => {
                                 <legend class="devices__label">Shared agents</legend>
                                 <label v-for="agent in agents" :key="agent.id" class="agent-wide-row">
                                     <input type="checkbox" :checked="device.agentIds.includes(agent.id)"
-                                        :disabled="device.agentIds.length === 1 && device.agentIds[0] === agent.id"
+                                        :disabled="liveAgentIds(device).length === 1 && liveAgentIds(device)[0] === agent.id"
                                         @change="toggleAgent(device, agent.id, ($event.target as HTMLInputElement).checked)" />
                                     {{ agent.name }}
                                 </label>

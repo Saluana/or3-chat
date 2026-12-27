@@ -1306,7 +1306,7 @@ export class AgentApi {
         }
         if (resource === 'devices' && id && method === 'PATCH') {
             requireApi(isLinkedDeviceChange(body));
-            for (const agentId of body.agentIds ?? []) this.binding(agentId);
+            for (const agentId of body.agentIds ?? []) requireApi(this.binding(agentId).status !== 'disconnected', 404, 'not_found');
             return { device: await this.requireLink().change(id, body) };
         }
         if (resource === 'devices' && id && action === 'allow-again') return { device: this.requireLink().allowAgain(id) };

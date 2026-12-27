@@ -939,6 +939,32 @@ describe('where the Mac app opens', () => {
         await see(() => expect(document.activeElement).toBe(wrapper.get('[data-link-device]').element));
     });
 
+    it('keeps the last active shared agent disabled even if device.agentIds contains a disconnected binding id', async () => {
+        await mac({ connected: ['codex'] }, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/link') return { status: 200, body: { link: { phase: 'off' }, available: true } };
+                if (message.path === '/api/devices' && message.method === 'GET') {
+                    return {
+                        status: 200,
+                        body: {
+                            devices: [{
+                                deviceId: 'dev-1', name: 'Phone', agentIds: ['binding-codex', 'binding-disconnected'],
+                                connected: true, blocked: false, approvals: false, lockReading: false,
+                            }],
+                        },
+                    };
+                }
+                return request(message, signal);
+            };
+        });
+        const wrapper = mountIn(DesktopAgentsPage);
+        await see(() => expect(wrapper.find('[data-access="dev-1"]').exists()).toBe(true));
+        await wrapper.get('[data-access="dev-1"]').trigger('click');
+        const checkbox = wrapper.get('.devices__agents input[type="checkbox"]');
+        expect(checkbox.attributes('disabled')).toBeDefined();
+    });
+
     it('opens the chat of a clicked notification, again and again', async () => {
         const router = await app();
         await router.push('/');
