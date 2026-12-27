@@ -10,7 +10,7 @@ import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import { programmaticSend } from '~/composables/chat/useChatInputBridge';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { createAgentSession, isAgentThreadId, setAgentSession, type AgentSession } from '../useAgentSession';
-import { useAgentComposer } from '../useAgentComposer';
+import { useAgentComposer, type AgentComposerDraft } from '../useAgentComposer';
 import { agentClientKind } from '../agentTransport';
 import { getDb } from '~/db/client';
 import { THREAD, approvalRequest, fakeConnector } from './fake-connector';
@@ -194,6 +194,44 @@ describe('agent thread composer', () => {
         await remove.trigger('click');
         await vi.waitFor(() => expect(sendButton(wrapper).element.disabled).toBe(false));
         expect(wrapper.text()).toContain('look at this');
+    });
+
+    it.each(['type', 'size'])('removes only the indicated file by identity for a %s problem, with undo', async reason => {
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        session.state.bindings[0]!.capabilities.attachments = {
+            supported: true, allowedMimeTypes: ['image/png'], maxBytes: reason === 'size' ? 3 : 100,
+        };
+        let controller!: ReturnType<typeof useAgentComposer>;
+        const draft = ref<AgentComposerDraft>({ text: 'stay', attachments: [], largeTexts: [] });
+        const wrapper = mount({ setup() {
+            controller = useAgentComposer({
+                threadId: () => THREAD, read: () => draft.value, write: next => { draft.value = next; },
+                maxFiles: 5, largePasteWords: 600, notify: vi.fn(),
+            });
+            return () => null;
+        } });
+        const first = new File(['aa'], 'same.png', { type: 'image/png' });
+        const last = new File(['bb'], 'same.png', { type: reason === 'type' ? 'image/jpeg' : 'image/png' });
+        await controller.addFiles([first, last]);
+        expect(controller.banner.value).toMatchObject({ removeLabel: 'Remove file 2' });
+        const undo = controller.removeUnsupported();
+        expect(draft.value.attachments).toHaveLength(1);
+        expect(draft.value.attachments[0]!.file).toBe(first);
+        expect(draft.value.text).toBe('stay');
+        expect(controller.unsupported.value).toBeNull();
+        undo!();
+        undo!();
+        expect(draft.value.attachments.map(item => item.file)).toEqual([first, last]);
+        expect(draft.value.attachments[1]!.file).toBe(last);
+        const staleUndo = controller.removeUnsupported();
+        session.disconnect();
+        staleUndo!();
+        expect(draft.value.attachments).toHaveLength(1);
+        expect(draft.value.attachments[0]!.file).toBe(first);
+        await flushPromises();
+        expect(draft.value.attachments).toHaveLength(0);
+        wrapper.unmount();
     });
 
     it('never carries an agent draft into an ordinary chat, and brings it back', async () => {

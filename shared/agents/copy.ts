@@ -142,7 +142,7 @@ export function bannerCopy(
                 tone: 'warning',
                 title: 'Attachment can’t be sent',
                 detail: state.message,
-                action: { id: 'remove_attachment', label: 'Remove attachment' },
+                action: { id: 'remove_attachment', label: state.removeLabel ?? 'Remove attachment' },
             };
         case 'disconnected':
             return {

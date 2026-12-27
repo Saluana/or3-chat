@@ -74,7 +74,7 @@ export interface AttachmentLike {
 
 export type AgentAttachmentCheck =
     | { ok: true }
-    | { ok: false; message: string; blockedNames: string[] };
+    | { ok: false; message: string; blockedIndex: number };
 
 export const AGENT_ATTACHMENT_TOTAL_LIMIT = 10 * 1024 * 1024;
 
@@ -95,22 +95,21 @@ export function checkAgentAttachments(
     agentName = 'This agent'
 ): AgentAttachmentCheck {
     if (!attachments.length) return { ok: true };
-    const names = (list: AttachmentLike[]) => list.map((a) => a.name);
     const rules = capabilities?.attachments;
     if (!rules?.supported) {
         return {
             ok: false,
-            message: `${agentName} can’t receive attachments. Remove ${attachments.length > 1 ? 'them' : 'it'} to send. Your text stays.`,
-            blockedNames: names(attachments),
+            message: `${agentName} can’t receive attachments. You can still send the text.`,
+            blockedIndex: 0,
         };
     }
     if (rules.allowedMimeTypes?.length) {
-        const blocked = attachments.filter((a) => !matchesType(rules.allowedMimeTypes!, a.type));
-        if (blocked.length) {
+        const blockedIndex = attachments.findIndex((a) => !matchesType(rules.allowedMimeTypes!, a.type));
+        if (blockedIndex >= 0) {
             return {
                 ok: false,
-                message: `${agentName} can’t read ${names(blocked).join(', ')}. Remove it to send. Your text stays.`,
-                blockedNames: names(blocked),
+                message: `${agentName} can’t read ${attachments[blockedIndex]!.name}.`,
+                blockedIndex,
             };
         }
     }
@@ -118,8 +117,9 @@ export function checkAgentAttachments(
     if (attachments.reduce((total, a) => total + a.size, 0) > limit) {
         return {
             ok: false,
-            message: `Attachments for ${agentName} must be ${size(limit)} or less. Remove one to send.`,
-            blockedNames: names(attachments),
+            message: `Attachments for ${agentName} must total ${size(limit)} or less.`,
+            // Suggest one file, starting with the last added. The owner can also remove any preview.
+            blockedIndex: attachments.length - 1,
         };
     }
     return { ok: true };
