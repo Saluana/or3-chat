@@ -3,14 +3,14 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
-import { persistAttachment } from '../file-upload-utils';
+import { importChatTextAttachment, persistAttachment } from '../file-upload-utils';
 import { config, mount, enableAutoUnmount, flushPromises, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import ChatInputDropper from '../ChatInputDropper.vue';
 import { ref } from 'vue';
 import { EditorContent, type Editor } from '@tiptap/vue-3';
-import type { AnyExtension } from '@tiptap/core';
+import type { AnyExtension, JSONContent } from '@tiptap/core';
 import Mention from '@tiptap/extension-mention';
 import type { SendResult } from '~/utils/chat/types';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
@@ -129,6 +129,8 @@ vi.mock('~/core/hooks/useHooks', () => ({
 }));
 
 vi.mock('../file-upload-utils', () => ({
+    importChatTextAttachment: vi.fn(),
+    getMaxFileBytes: () => 1024,
     validateFile: () => ({ ok: true, kind: 'image' }),
     persistAttachment: vi.fn().mockResolvedValue({ hash: 'test-hash' })
 }));
@@ -382,6 +384,61 @@ describe('ChatInputDropper', () => {
         mockIsOverDropZone.value = false;
         mockEnsureAiSettingsLoaded.mockResolvedValue(undefined);
         useWorkspaceTabDrafts().clear();
+    });
+
+    it('waits for every picked CSV before sending the prompt and pasted block', async () => {
+        const client = process.client;
+        process.client = true;
+        editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
+        const last = deferred<void>();
+        const importFile = vi.mocked(importChatTextAttachment);
+        importFile.mockImplementation(async file => {
+            if (file.name === 'second.csv') await last.promise;
+            return { id: file.name, title: file.name } as Awaited<ReturnType<typeof importChatTextAttachment>>;
+        });
+        const wrapper = mount(ChatInputDropper, {
+            props: { loading: false, paneId: 'csv-pane', threadId: 'existing-chat' },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            editor.commands.setContent('Compare rows');
+            const paste = new Event('paste', { bubbles: true, cancelable: true });
+            Object.assign(paste, { clipboardData: {
+                items: [], getData: (type: string) => type === 'text/plain' ? 'notes '.repeat(700) : '',
+            } });
+            editor.view.dom.dispatchEvent(paste);
+            await waitForSendEnabled(wrapper);
+            const names = ['first.csv', 'second.csv'];
+            mockFiles.value = names.map(name => new NativeFile(['a,b'], name, { type: 'text/csv' })) as unknown as FileList;
+            await vi.waitFor(() => expect(importFile).toHaveBeenCalledTimes(2));
+            const send = wrapper.get<HTMLButtonElement>('[aria-label="Send message"]');
+            expect(send.element.disabled).toBe(true);
+            expect(send.attributes('aria-busy')).toBe('true');
+            send.element.click();
+            editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            await flushPromises();
+            expect(mockToastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: 'Files are still uploading' }));
+            expect(wrapper.emitted('send')).toBeUndefined();
+
+            last.resolve();
+            await waitForSendEnabled(wrapper);
+            expect(wrapper.emitted('send')).toBeUndefined();
+            await send.trigger('click');
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+            const payload = wrapper.emitted('send')![0]![0];
+            expect(payload.text).toContain('Compare rows');
+            expect(payload.largeTexts).toHaveLength(1);
+            const doc: JSONContent | undefined = payload.editorDoc;
+            const mentions = doc?.content?.[0]?.content?.filter(node => node.type === 'mention');
+            expect(mentions?.map(node => node.attrs?.label)).toEqual(names);
+        } finally {
+            last.resolve();
+            importFile.mockReset();
+            wrapper.unmount();
+            process.client = client;
+        }
     });
 
     it.each(['accepted', 'rejected', 'busy'] as const)('preserves the entire draft when a plugin send is %s', async outcome => {
