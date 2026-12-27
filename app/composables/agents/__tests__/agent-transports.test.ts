@@ -55,6 +55,30 @@ describe('which way this page reaches agents', () => {
 });
 
 describe('a linked device', () => {
+    it('does not reopen a forgotten computer when a pending link read finishes', async () => {
+        const options = support(await office());
+        const device = createLinkedTransport(options);
+        const pending = Promise.withResolvers<Awaited<ReturnType<typeof options.access.saved>>>();
+        const open = vi.spyOn(options.access, 'open');
+        vi.spyOn(options.access, 'saved').mockReturnValue(pending.promise);
+        const request = device.transport.request('GET', connectorApi.messages('old-thread'));
+        await device.forget();
+        pending.resolve({
+            deviceId: 'old-device', hostName: 'Old computer', linkedAt: 1,
+            route: { provider: 'iroh', version: 1, data: 'old-route' },
+        });
+        await expect(request).rejects.toMatchObject({ status: 401, code: 'session_required' });
+        expect(open).not.toHaveBeenCalled();
+        expect(device.state).toMatchObject({ saved: null, connection: 'closed', hostName: '' });
+    });
+
+    it('clears the computer name and permissions when the account signs out', async () => {
+        const { device, session } = await linked();
+        expect(device.state.hostName).toBe('Office Mac');
+        session.disconnect('logout');
+        expect(device.state).toMatchObject({ saved: null, hostName: '', approvals: false, lockReading: false });
+    });
+
     it('reads while locked, says what to do, and sends once unlocked', async () => {
         const { host, device, session, thread } = await linked();
         expect(device.state).toMatchObject({ connection: 'open', hostName: 'Office Mac', lock: { state: 'setup' } });

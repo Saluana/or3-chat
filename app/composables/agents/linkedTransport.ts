@@ -75,20 +75,28 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
     let listener: AgentEventHandlers | undefined;
 
     async function saved() {
+        // An IndexedDB read may finish after this session closed or the device was removed.
+        const { signal } = stop;
         const link = await access.saved().catch(() => undefined);
+        if (signal.aborted) return undefined;
         state.saved = link ?? null;
-        if (link) state.hostName ||= link.hostName;
+        if (!session) state.hostName = link?.hostName ?? '';
         return link;
     }
 
     async function open(signal: AbortSignal) {
+        const ended = () => signal.aborted;
         const link = await saved();
-        if (!link) throw new AgentRequestError(401, 'session_required');
+        if (!link || ended()) throw new AgentRequestError(401, 'session_required');
         state.connection = 'connecting';
         let live: DeviceSession | undefined;
         let onEnd = (end: SessionEnd) => { state.end = end; };
         try {
             const pipe = await access.open(link, signal);
+            if (ended()) {
+                pipe.close();
+                throw new AgentRequestError(401, 'session_required');
+            }
             live = new DeviceSession(pipe, {
                 event: item => { if (session?.live === live && listener) deliverApiEvent(item, listener); },
                 lock: lock => { state.lock = lock; },
@@ -120,7 +128,8 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
             throw refused(409, 'host_unreachable', link.hostName);
         } catch (error) {
             live?.close();
-            if (!signal.aborted) state.connection = 'closed';
+            if (ended()) throw new AgentRequestError(401, 'session_required');
+            state.connection = 'closed';
             if (error instanceof AgentRequestError) throw error;
             if (error instanceof NoAnswer && error.end === 'removed') {
                 await forget();
@@ -137,14 +146,18 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
         return mine;
     }
 
-    async function forget() {
-        state.saved = null;
-        await access.forget().catch(() => {});
-    }
-    function close() {
+    function stopOpening() {
         stop.abort();
         stop = new AbortController();
         opening = undefined;
+    }
+    async function forget() {
+        stopOpening();
+        Object.assign(state, { saved: null, hostName: '', approvals: false, lockReading: false } satisfies Partial<LinkedState>);
+        await access.forget().catch(() => {});
+    }
+    function close() {
+        stopOpening();
         listener = undefined;
         const live = session?.live;
         session = undefined;
