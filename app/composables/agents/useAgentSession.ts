@@ -297,6 +297,14 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Chats whose settings are being read without holding up the composer. */
     const readingSettings = new Set<string>();
     const preloading = new Set<string>();
+    /** Deduplicates identical in-flight history reads (e.g. hover preload followed immediately by click). */
+    const inFlightReads = new Map<string, Promise<boolean | undefined>>();
+    /** Snapshot `updatedAt` already reflected in cached `state.messages[threadId]`. */
+    const loadedUpdatedAt = new Map<string, number>();
+    /** Required threads whose reconnect history read failed and must retry. */
+    const staleThreads = new Set<string>();
+    let staleRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    let staleRetries = 0;
     /** Deleted conversations. Late events and reads must not bring them back. */
     const removed = new Set<string>();
     const removalListeners = new Set<(threadId: string) => void>();
@@ -386,6 +394,11 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.bindings = snapshot.bindings.filter((b) => b.status !== 'disconnected');
         const linked = new Set(state.bindings.map((b) => b.id));
         setThreads(snapshot.threads.filter((t) => linked.has(t.bindingId)));
+        // An authoritative snapshot dropped a thread (e.g. its agent was unshared):
+        // release any non-sending held message so it can't strand the slot or fire later.
+        if (state.held && !state.held.sending && !state.threads.some(t => t.id === state.held!.threadId)) {
+            cancelHeld();
+        }
         state.pastBindings = snapshot.pastBindings ?? [];
         state.pastThreads = (snapshot.pastThreads ?? []).filter(t => !removed.has(t.id));
         for (const thread of state.pastThreads) knownAgentThreadIds.add(thread.id);
@@ -725,6 +738,11 @@ export function createAgentSession(options: AgentSessionOptions) {
     function hideUntilUnlocked(status: AgentSessionState['status'] = 'unavailable') {
         const { held, heldError } = state;
         historyThrough.clear();
+        loadedUpdatedAt.clear();
+        staleThreads.clear();
+        clearTimeout(staleRetryTimer);
+        staleRetryTimer = undefined;
+        staleRetries = 0;
         turnSeq.clear();
         approvalSeq.clear();
         replyTail.clear();
@@ -744,6 +762,42 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (isLockedOut(error)) for (const listener of lockedListeners) listener();
     }
 
+    function scheduleStaleRetry() {
+        if (!staleThreads.size || staleRetryTimer || !transport) return;
+        const epoch = scopeEpoch;
+        const delay = Math.min(15_000, 1000 * 2 ** staleRetries);
+        staleRetries++;
+        staleRetryTimer = setTimeout(async () => {
+            staleRetryTimer = undefined;
+            if (!current(epoch) || state.status !== 'ready') return;
+            const pending = [...staleThreads].filter(id => state.threads.some(t => t.id === id));
+            for (const id of pending) {
+                if (!current(epoch) || state.status !== 'ready') return;
+                if (await loadMessages(id)) staleThreads.delete(id);
+            }
+            if (current(epoch) && staleThreads.size) scheduleStaleRetry();
+            else staleRetries = 0;
+        }, delay);
+    }
+
+    async function loadBatch(ids: string[], connecting: boolean, required: ReadonlySet<string>, epoch: number) {
+        const loaded: string[] = [];
+        const queue = [...ids];
+        const workers = Math.min(6, queue.length);
+        await Promise.all(Array.from({ length: workers }, async () => {
+            while (queue.length && current(epoch)) {
+                const id = queue.shift()!;
+                if (await loadMessages(id, connecting)) {
+                    staleThreads.delete(id);
+                    loaded.push(id);
+                } else if (required.has(id)) {
+                    staleThreads.add(id);
+                }
+            }
+        }));
+        return loaded;
+    }
+
     async function refresh(): Promise<boolean> {
         if (!transport) return false;
         const epoch = scopeEpoch;
@@ -760,17 +814,28 @@ export function createAgentSession(options: AgentSessionOptions) {
             // Restored panes register their thread when its metadata first appears.
             if (state.status !== 'ready') await nextTick();
             if (!current(epoch)) return false;
-            // Only threads that are open or waiting for the owner are loaded.
-            const wanted = new Set(snapshot.needsYou.flatMap((item) => item.threadId ?? []));
-            for (const id of panes.values()) wanted.add(id);
-            for (const turn of Object.values(state.turns)) {
-                if (['stored', 'dispatched', 'agent_accepted', 'uncertain'].includes(turn.state)) wanted.add(turn.threadId);
+            // Prioritize open panes, actionable needsYou items (not ordinary unread briefings), and active/uncertain turns.
+            const required = new Set<string>();
+            for (const item of snapshot.needsYou) {
+                if (item.threadId && item.kind !== 'unread_briefing') required.add(item.threadId);
             }
-            const loaded = await Promise.all(state.threads.filter(t => wanted.has(t.id)).map(async t =>
-                await loadMessages(t.id, true) ? t.id : undefined));
+            for (const id of panes.values()) required.add(id);
+            for (const turn of Object.values(state.turns)) {
+                if (['stored', 'dispatched', 'agent_accepted', 'uncertain'].includes(turn.state)) required.add(turn.threadId);
+            }
+            // Also refresh cached threads whose snapshot updatedAt moved ahead (e.g. answered and read on the Mac).
+            const background: string[] = [];
+            for (const t of state.threads) {
+                if (required.has(t.id)) continue;
+                if (state.messages[t.id] && (loadedUpdatedAt.get(t.id) ?? 0) < t.updatedAt) background.push(t.id);
+            }
+            const priorityIds = state.threads.filter(t => required.has(t.id)).map(t => t.id);
+            const loaded = await loadBatch([...priorityIds, ...background], true, required, epoch);
             if (!current(epoch)) return false;
             state.status = 'ready';
-            for (const id of loaded) if (id && state.threads.find(t => t.id === id)?.unreadCount) void markRead(id);
+            if (staleThreads.size) scheduleStaleRetry();
+            else staleRetries = 0;
+            for (const id of loaded) if (state.threads.find(t => t.id === id)?.unreadCount) void markRead(id);
             return true;
         } catch (error) {
             if (current(epoch)) retryConnection(error);
@@ -823,6 +888,8 @@ export function createAgentSession(options: AgentSessionOptions) {
         queueSeen.delete(threadId);
         for (const map of [state.messages, state.queue, state.progress, state.modelCatalogs, state.modelBusy]) delete map[threadId];
         historyThrough.delete(threadId);
+        loadedUpdatedAt.delete(threadId);
+        staleThreads.delete(threadId);
         approvalSeq.delete(threadId);
         for (const { approvalId } of state.approvals.filter(a => a.threadId === threadId)) {
             delete state.deciding[approvalId];
@@ -863,6 +930,12 @@ export function createAgentSession(options: AgentSessionOptions) {
         sentDrafts.clear();
         readingSettings.clear();
         preloading.clear();
+        inFlightReads.clear();
+        loadedUpdatedAt.clear();
+        staleThreads.clear();
+        clearTimeout(staleRetryTimer);
+        staleRetryTimer = undefined;
+        staleRetries = 0;
         queueSeen.clear();
         outgoing.clear();
         changing.clear();
@@ -1068,9 +1141,9 @@ export function createAgentSession(options: AgentSessionOptions) {
             applyQueue(threadId, result.value);
             return result;
         }
-        await loadMessages(threadId);
+        const reconciled = await loadMessages(threadId);
         // Another tab, or the end of the reply, got there first. The chat already shows how it went.
-        return result.status === 404 ? { ...result, error: '' } : result;
+        return result.status === 404 ? { ...result, error: '', reconciled: reconciled === true } : { ...result, reconciled: reconciled === true };
     }
 
     /** The owner's choice for a held message. While the agent is working, it goes next. */
@@ -1109,7 +1182,8 @@ export function createAgentSession(options: AgentSessionOptions) {
             // Without an answer it may be out already, and this is then the only copy.
             const lost = !result.ok && result.error && (result.status === null || (result.status ?? 0) >= 500);
             const sent = state.messages[threadId]?.some(m => m.id === id);
-            if (lost && item && !sent && (state.status !== 'ready' || !state.queue[threadId]?.some(entry => entry.id === id)))
+            const reconciled = 'reconciled' in result ? result.reconciled === true : false;
+            if (lost && item && !sent && (!reconciled || state.status !== 'ready' || !state.queue[threadId]?.some(entry => entry.id === id)))
                 return { ok: true, draft: kept?.draft, text: item.text, files };
             if (kept) queuedDrafts.set(id, kept);
             return result.ok ? { ok: false, error: '' } : result;
@@ -1570,17 +1644,29 @@ export function createAgentSession(options: AgentSessionOptions) {
     async function loadMessages(threadId: string, connecting = false) {
         if (!transport || (!connecting && state.status !== 'ready')) return;
         const epoch = scopeEpoch;
-        try {
-            // Whatever is already here never changes, so only the rest is fetched.
-            const known = state.messages[threadId] ? historyThrough.get(threadId) : undefined;
-            const detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId, known));
-            if (current(epoch)) {
-                applyDetail(threadId, detail);
-                return true;
+        // Whatever is already here never changes, so only the rest is fetched.
+        const known = state.messages[threadId] ? historyThrough.get(threadId) : undefined;
+        const key = `${epoch}:${threadId}:${known ?? 'full'}`;
+        const existing = inFlightReads.get(key);
+        if (existing) return existing;
+        const run = (async () => {
+            try {
+                const detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId, known));
+                if (current(epoch)) {
+                    applyDetail(threadId, detail);
+                    const updatedAt = state.threads.find(t => t.id === threadId)?.updatedAt;
+                    if (updatedAt !== undefined) loadedUpdatedAt.set(threadId, updatedAt);
+                    staleThreads.delete(threadId);
+                    return true;
+                }
+            } catch {
+                // Keep what is shown; the connection banner explains the outage.
             }
-        } catch {
-            // Keep what is shown; the connection banner explains the outage.
-        }
+        })().finally(() => {
+            if (inFlightReads.get(key) === run) inFlightReads.delete(key);
+        });
+        inFlightReads.set(key, run);
+        return run;
     }
 
     /** Reads a chat the pointer has reached, so it is there when it opens. It is not marked as read. */
