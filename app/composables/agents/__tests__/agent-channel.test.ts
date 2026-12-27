@@ -44,6 +44,7 @@ async function open(binding: AgentBinding, reply: () => unknown = () => catalog(
     const session = createAgentSession({ transport: connector.transport });
     setAgentSession(session);
     await session.connect();
+    const threadId = ref<string>(THREAD);
     const draft = ref<AgentComposerDraft>({ text: '', attachments: [], largeTexts: [] });
     const notify = vi.fn();
     let composer!: ReturnType<typeof useAgentComposer>;
@@ -51,7 +52,7 @@ async function open(binding: AgentBinding, reply: () => unknown = () => catalog(
         components: { AgentComposerControls },
         setup() {
             composer = useAgentComposer({
-                threadId: () => THREAD, read: () => draft.value, write: value => { draft.value = value; },
+                threadId: () => threadId.value, read: () => draft.value, write: value => { draft.value = value; },
                 maxFiles: 5, largePasteWords: 600, notify,
             });
             return { composer, THREAD };
@@ -76,7 +77,7 @@ async function open(binding: AgentBinding, reply: () => unknown = () => catalog(
         return result;
     };
     const reads = () => connector.calls.filter(call => call.path.endsWith('/models')).length;
-    return { connector, session, draft, notify, composer, wrapper, turn, send, reads };
+    return { connector, session, threadId, draft, notify, composer, wrapper, turn, send, reads };
 }
 
 describe('an OpenClaw channel', () => {
@@ -169,6 +170,54 @@ describe('an OpenClaw channel', () => {
         await turn('failed', { reason: 'agent_error' });
         await turn('failed', { reason: 'text_command_blocked' });
         expect(draft.value.text).toBe('');
+    });
+
+    it('keeps the draft together until every text import finishes, including a failed one', async () => {
+        const { composer, connector, session, draft, notify } = await open(channel(false));
+        const hold = vi.spyOn(session, 'holdMessage');
+        draft.value.text = 'Use this plan';
+        const start = (name: string) => {
+            const read = Promise.withResolvers<string>();
+            const file = new File(['pending'], name);
+            vi.spyOn(file, 'text').mockReturnValue(read.promise);
+            return { ...read, done: composer.addFiles([file]) };
+        };
+        const a = start('plan.md');
+        const b = start('notes.txt');
+        expect(composer.blocked.value).toBe(true);
+        expect(await composer.send()).toEqual({ status: 'rejected', reason: 'busy' });
+        composer.sendWhenBack();
+        expect(hold).not.toHaveBeenCalled();
+        expect(connector.sends()).toHaveLength(0);
+        a.resolve('Plan text');
+        await a.done;
+        expect(composer.readingFiles.value).toBe(true);
+        expect(await composer.send()).toEqual({ status: 'rejected', reason: 'busy' });
+        b.reject(new Error('Read failed'));
+        await b.done;
+        expect(notify).toHaveBeenCalledWith('Couldn’t read the file', 'notes.txt');
+        expect(composer.blocked.value).toBe(false);
+        expect(await composer.send()).toMatchObject({ status: 'accepted' });
+        expect(connector.sends()[0]?.body?.text).toBe('Use this plan\n\n[plan.md]\nPlan text');
+    });
+
+    it.each(['switch', 'dispose', 'disconnect'])('ignores pending text imports after %s', async mode => {
+        const { composer, threadId, session, wrapper, draft, notify } = await open(channel(false));
+        const read = Promise.withResolvers<string>();
+        const file = new File(['pending'], 'old.md');
+        vi.spyOn(file, 'text').mockReturnValue(read.promise);
+        const pending = composer.addFiles([file]);
+        expect(composer.readingFiles.value).toBe(true);
+        if (mode === 'switch') {
+            threadId.value = 'other';
+            threadId.value = THREAD;
+        } else if (mode === 'dispose') wrapper.unmount();
+        else session.disconnect();
+        expect(composer.readingFiles.value).toBe(false);
+        read.resolve('Old content');
+        await pending;
+        expect(draft.value.largeTexts).toEqual([]);
+        expect(notify).not.toHaveBeenCalled();
     });
 
     it('sends text files as files where the agent opens them, and as text elsewhere', async () => {

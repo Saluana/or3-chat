@@ -54,6 +54,17 @@ export function useAgentComposer(options: AgentComposerOptions) {
     let disposed = false;
     onScopeDispose(() => { disposed = true; }, true);
     const sending = ref(false);
+    // Several drops can be reading at once. Leaving the thread abandons its reads,
+    // even if the same composer returns before a file finishes.
+    const pendingFiles = ref(0);
+    const readingFiles = computed(() => pendingFiles.value > 0);
+    let fileScope = 0;
+    function discardReads() {
+        fileScope++;
+        pendingFiles.value = 0;
+    }
+    watch(() => isolation.thread.value?.id, discardReads, { flush: 'sync' });
+    onScopeDispose(discardReads, true);
     const checking = ref(false);
     const sendError = ref('');
     const pendingCommand = ref<{ name: string; description: string; shortcut?: boolean } | null>(null);
@@ -96,7 +107,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
     const modelBusy = computed(() => !!session.state.modelBusy[options.threadId() ?? '']);
     /** A busy agent can still take a message: into the running reply, or after it. */
     const reachable = computed(() => isolation.readiness.value.ready || isolation.readiness.value.reason === 'busy');
-    const blocked = computed(() => !reachable.value || !!unsupported.value || sending.value || modelBusy.value);
+    const blocked = computed(() => !reachable.value || !!unsupported.value || sending.value || readingFiles.value || modelBusy.value);
     const banner = computed<AgentTurnBannerState | null>(() => {
         if (!isolation.isAgent.value) return null;
         const state = isolation.banner.value;
@@ -183,7 +194,9 @@ export function useAgentComposer(options: AgentComposerOptions) {
     async function addFiles(files: File[]) {
         const threadId = options.threadId();
         const thread = isolation.thread.value;
-        if (!thread) return;
+        if (!thread || disposed) return;
+        const scope = fileScope;
+        const current = () => scope === fileScope && options.threadId() === threadId && isolation.thread.value?.id === thread.id;
         for (const chosen of files) {
             let file = chosen;
             const text = !attachmentKind(file.type);
@@ -199,8 +212,10 @@ export function useAgentComposer(options: AgentComposerOptions) {
                     options.notify('Choose a smaller, nonempty text file', 'The combined message can contain up to 64,000 characters.');
                     continue;
                 }
+                pendingFiles.value++;
                 try {
                     const content = await file.text();
+                    if (!current()) return;
                     if (!content.trim() || content.length > 64_000) {
                         options.notify('Choose a nonempty file with up to 64,000 characters.');
                         continue;
@@ -208,11 +223,14 @@ export function useAgentComposer(options: AgentComposerOptions) {
                     block = textBlock(`[${file.name}]\n${content}`);
                     block.preview = file.name;
                 } catch {
+                    if (!current()) return;
                     options.notify('Couldn’t read the file', file.name);
                     continue;
+                } finally {
+                    if (scope === fileScope) pendingFiles.value--;
                 }
             }
-            if (options.threadId() !== threadId || isolation.thread.value?.id !== thread.id) return;
+            if (!current()) return;
             const draft = options.read();
             if (draft.attachments.length + draft.largeTexts.length >= options.maxFiles) {
                 options.notify('Attachment limit reached', `Maximum ${options.maxFiles} files per message.`);
@@ -314,6 +332,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
     }
 
     async function send(confirmCommand = false, steer = false): Promise<SendResult> {
+        if (readingFiles.value) return { status: 'rejected', reason: 'busy' };
         const answering = options.threadId();
         if (answering && permissions.value.length && !sending.value) {
             const { text, attachments, largeTexts } = options.read();
@@ -371,6 +390,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
 
     /** "Send when it's back": the message leaves the box and waits in this tab. */
     function sendWhenBack() {
+        if (readingFiles.value) return;
         const threadId = options.threadId();
         const draft = options.read();
         if (!threadId || unsupported.value || (!draft.text.trim() && !draft.attachments.length && !draft.largeTexts.length)) return;
@@ -460,6 +480,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
         banner,
         blocked,
         sending,
+        readingFiles,
         sendError,
         unsupported,
         save,
