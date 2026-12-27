@@ -84,7 +84,8 @@ Opening a linked file shows its preview. If you select another file while it loa
 Files shows folders alongside documents and uploads. Click a row to open it,
 or use Control-click, Command-click, Shift-click, checkboxes, or **Select**
 to build a selection. Use breadcrumbs to navigate and **Move to…** to choose
-a destination. **Select all results** includes rows outside the visible list.
+a destination. **Cancel folder creation** returns to the selected destination without closing the move dialog.
+**Select all results** includes rows outside the visible list.
 On narrow panes, open **Files options** to select all after selecting some results.
 A move or bulk removal can change up to 100 records, including related
 records where applicable.

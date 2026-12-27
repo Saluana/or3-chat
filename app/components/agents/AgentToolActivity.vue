@@ -46,7 +46,8 @@ const header = computed(() => {
     if (!props.steps?.length) return summary;
     const done = props.steps.filter(step => step.status === 'completed').length;
     const total = props.steps.length;
-    const plan = done === total ? `Completed ${total} ${total === 1 ? 'step' : 'steps'}` : `${done} of ${total} steps`;
+    const unit = total === 1 ? 'step' : 'steps';
+    const plan = done === total ? `Completed ${total} ${unit}` : `${done} of ${total} ${unit} complete`;
     return {
         ...summary,
         icon: props.calls.length ? summary.icon : done === total ? 'i-lucide-circle-check' : 'i-lucide-list-checks',

@@ -59,7 +59,7 @@ describe('send readiness', () => {
 
     it('explains an unsupported attachment before anything is uploaded', () => {
         const check = checkAgentAttachments(agentBinding().capabilities, [{ name: 'photo.png', type: 'image/png', size: 10 }], 'Hermes');
-        expect(check).toMatchObject({ ok: false, blockedNames: ['photo.png'] });
+        expect(check).toMatchObject({ ok: false, blockedIndex: 0 });
     });
 });
 

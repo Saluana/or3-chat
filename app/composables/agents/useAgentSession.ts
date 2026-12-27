@@ -277,7 +277,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Half-written answers, by question. They outlast scrolling away and switching chats. */
     const answerDrafts = new Map<string, Record<string, AgentAnswer | undefined>>();
     const seenEvents = new Set<string>();
-    const sending = new Set<string>();
+    const sending = shallowReactive(new Set<string>());
     /** Chats whose settings are being read without holding up the composer. */
     const readingSettings = new Set<string>();
     const preloading = new Set<string>();
@@ -1769,6 +1769,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         activeTurn,
         isAgentThread: (threadId: string | null | undefined) =>
             isAgentThreadId(threadId) || state.threads.some((t) => t.id === threadId),
+        isSending: (threadId: string) => sending.has(threadId),
         sendMessage,
         sendWhileWorking,
         holdMessage,

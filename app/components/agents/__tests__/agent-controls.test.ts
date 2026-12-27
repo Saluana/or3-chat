@@ -6,6 +6,7 @@ import { THREAD, agentThread, fakeConnector } from '../../../composables/agents/
 import { agentCommandWarning } from '../../../../shared/agents/commands';
 import AgentPermissionSelector from '../AgentPermissionSelector.vue';
 import AgentModelSelector from '../AgentModelSelector.vue';
+import LinkedPinInput from '../link/LinkedPinInput.vue';
 import AgentCommandMenu from '../AgentCommandMenu.vue';
 import AgentToolActivity from '../AgentToolActivity.vue';
 
@@ -43,6 +44,9 @@ describe('Native agent controls', () => {
             ] },
         };
         session.state.modelCatalogs[THREAD] = catalog;
+        session.state.threads[0]!.workingDirectory = {
+            ...session.state.bindings[0]!.workingDirectory, path: '/Users/x/Private', isDefaultSafeDir: false,
+        };
         const wrapper = mount(AgentPermissionSelector, {
             props: { threadId: THREAD },
             global: { stubs: {
@@ -54,6 +58,8 @@ describe('Native agent controls', () => {
         connector.on('POST ' + route + '/permission', () => ({ ...catalog, permission: { ...catalog.permission, current: 'session' } }));
         await wrapper.get('button[aria-pressed=false]').trigger('click');
         expect(wrapper.text()).toContain('Allow session edits');
+        expect(wrapper.text()).toContain('/Users/x/Private');
+        expect(wrapper.text()).not.toContain(session.state.bindings[0]!.workingDirectory.path);
         expect(connector.calls.some(c => c.method === 'POST')).toBe(false);
         await wrapper.get('button:last-child').trigger('click');
         await flushPromises();
@@ -107,18 +113,40 @@ describe('Native agent controls', () => {
             toolCallId: 'a:read', parentToolCallId: 'subagent:a', subagent };
         const wrapper = mount(AgentToolActivity, {
             props: { calls: [child], active: true, awaitingDecision: false, steps: [{ content: 'Verify files', status: 'in_progress' }] },
-            global: { stubs: { UIcon: true, ToolCallIndicator: {
-                props: ['activity'], template: '<details :open="activity.expanded"><summary>{{ activity.label }}</summary><slot/></details>',
-            } } },
+            global: { stubs: { UIcon: true } },
         });
         expect(wrapper.text()).toContain('Read notes');
         await wrapper.setProps({ calls: [child, {
             seq: 2, toolName: 'subagent', summary: 'Check count', status: 'running', toolCallId: 'subagent:a', subagent,
         }] });
-        expect(wrapper.get('details summary').text()).toContain('0 of 1 steps · Subagents');
+        expect(wrapper.get('details summary').text()).toContain('0 of 1 step complete · Subagents');
         expect(wrapper.get('details details summary').text()).toContain('Verifier');
         expect(wrapper.findAll('details[open]')).toHaveLength(0);
         expect(wrapper.get('ol').text()).toContain('Verify files');
         expect(wrapper.get('details').text()).toContain('Read notes');
+        const disclosure = wrapper.get('details').element as HTMLDetailsElement;
+        disclosure.open = true;
+        await wrapper.setProps({
+            active: false, startedAt: 1_000, steps: [{ content: 'Verify files', status: 'completed' }],
+            calls: [{ ...child, timestamp: 64_000 }, { ...child, toolCallId: 'b', toolName: 'search', status: 'denied', timestamp: 31_000 }],
+        });
+        expect(disclosure.open).toBe(true);
+        expect(wrapper.get('details summary').text()).toContain('Completed 1 step · 1 incomplete · 1 read · 1 search · 1m 3s');
     });
+});
+
+it('keeps the hidden PIN cursor on the highlighted box after a tap or arrow key', async () => {
+    const wrapper = mount(LinkedPinInput, { props: { label: 'PIN' } });
+    const field = wrapper.get('input');
+    await field.setValue('1234');
+    for (const event of ['click', 'keyup']) {
+        field.element.setSelectionRange(3, 3);
+        await field.trigger(event);
+        expect(field.element.selectionStart).toBe(4);
+    }
+    field.element.select();
+    await field.trigger('keyup');
+    expect(field.element.selectionStart).toBe(0);
+    await field.setValue('654 321');
+    expect(wrapper.emitted('complete')).toEqual([['654321']]);
 });

@@ -78,13 +78,13 @@ When an agent shares its thinking, it appears in a collapsed section above the r
 
 While you wait, the same indicator you see in regular chat appears where the agent’s reply will start. It disappears when the first text arrives or the agent asks you for a decision.
 
-When an agent reports tool calls, **Tool activity** shows each action below your message as it runs. Once the reply finishes, expand the tool count to review the actions. Failed, denied and unconfirmed calls are marked separately. Approval requests still appear on their own.
+When an agent reports tool calls, expand the summary below your message to review its actions while it works or after it finishes. If shown, the elapsed time runs from your message to the last reported tool action. Failed, denied and unconfirmed calls are marked separately. Approval requests still appear on their own.
 
 When Codex reports subagents, expand the subagent count to see their names and progress. Expand a name to inspect its reported tool calls. Hermes reports delegation requests. **Delegated** confirms the handoff. Check the reply for the result.
 
 To rename an agent, open its chat, choose the settings button beside the paperclip, then select the pencil next to its name and **Save**. The name applies to all of that agent’s conversations on this computer. Its profile and sign-in stay the same.
 
-Use the **paperclip** to choose files, drop them on the composer, or paste a screenshot. Review or remove attachments before sending. Agents that accept images can receive up to 5 MB in total per message in the formats shown by the picker. The connector stores new uploads and supported files returned by the agent encrypted on this computer. Select an image in chat to enlarge it, or use the download link below a file. Earlier uploads show only their filenames. The agent and its provider may keep their own copies. Small TXT, Markdown, CSV, JSON and log files are included as ordinary message text and count toward the 64,000-character message limit. OpenClaw receives them as files instead.
+Use the **paperclip** to choose files, drop them on the composer, or paste a screenshot. Review or remove attachments before sending. If a file is unsupported or the total is too large, the suggested removal affects only the indicated file. Choose **Undo** to put it back. Agents that accept images can receive up to 5 MB in total per message in the formats shown by the picker. The connector stores new uploads and supported files returned by the agent encrypted on this computer. Select an image in chat to enlarge it, or use the download link below a file. Earlier uploads show only their filenames. The agent and its provider may keep their own copies. Small TXT, Markdown, CSV, JSON and log files are included as ordinary message text and count toward the 64,000-character message limit. OpenClaw receives them as files instead.
 
 ACP replies can include images, playable audio and video, and downloadable documents (up to 16 files and 10 MB combined per reply). OR3 can also recover earlier Codex images when the original PNG is still in the matching session folder. A path or URL in a reply does not give OR3 permission to open it.
 
@@ -139,7 +139,7 @@ Type a message and press **Enter** or **Send**. On a phone-sized screen, **Enter
 Sometimes the agent stops and asks you something. The request appears at the end of the conversation:
 
 - A **Permission request** is asking to do something. It shows the action and the exact target, such as the command or file. Choose **Allow once** or **Deny**, or type a short reply such as "yes", "go ahead" or "no". Allowing once never grants standing access.
-- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. It may be a set of choices or a short form. Tap a choice, write your own answer where there is room for one, or choose **Skip**. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
+- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. It may be a set of choices or a short form. When the question says your answer sends immediately, tap a choice to send it. If you write a note first, you can select a choice and then send both together. You can also choose **Skip**. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
 
 A typed reply answers the open permission request while its card is on screen, and the agent never sees the words. If you have scrolled away, OR3 takes you to the card first. It counts only when it is the whole message. "Yes, but use the other folder" goes to the agent as an ordinary message. When several requests are open, use their buttons. If a request appears while you are already typing, OR3 asks you to check it and send your reply again.
 
@@ -148,6 +148,8 @@ Only these cards can be approved. A message that says it is an approval request 
 Not every agent action asks first. Each agent decides what needs permission.
 
 ## When something goes wrong
+
+If the chat opens with **Couldn’t load this conversation**, choose **Try again** to reload its messages. This won’t resend anything.
 
 OR3 never sends a message again on its own.
 
