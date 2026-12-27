@@ -90,7 +90,11 @@ export function useServer() {
                 return false;
             }
         }
-        await ask({ action: 'open' });
+        const opened = await ask({ action: 'open' });
+        if (!opened || opened.problem) {
+            failed.value = opened ?? status.value;
+            return false;
+        }
         await readServer();
         return true;
     }

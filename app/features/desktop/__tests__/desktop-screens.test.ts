@@ -534,6 +534,23 @@ describe('the first screen and the server', () => {
         finish();
     });
 
+    it('keeps retry available if opening the server fails after a successful check', async () => {
+        const { wrapper } = await open('#or3-mac=offline', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.setProblem('unreachable');
+            const real = bridge.server.bind(bridge);
+            bridge.server = async request => {
+                if (request?.action === 'open') throw new Error('offline');
+                return real(request);
+            };
+        });
+        await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
+        await wrapper.get('[data-try-server]').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('[data-try-server]').exists()).toBe(true);
+        expect(wrapper.get('[role=alert]').text()).toBe('It still doesn’t answer.');
+    });
+
     it('offers the agents when the server can’t be reached, and never an empty workspace', async () => {
         const { bridge, wrapper } = await open('#or3-mac=offline', async bridge => {
             await bridge.server({ action: 'signIn' });
