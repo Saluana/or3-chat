@@ -5,6 +5,8 @@ import { $fetch } from 'ofetch';
 
 // Bound the lifetime of a held billing result even if auth never commits.
 const BILLING_RESULT_WAIT_MS = 10_000;
+const statusError = 'Could not check your subscription. Please try again.';
+const redirectError = 'Could not open billing. Please try again or contact support.';
 
 export function useBilling() {
     const session = useSessionContext();
@@ -52,6 +54,31 @@ export function useBilling() {
         });
     }
 
+    function resetBilling() {
+        identity.abort();
+        identity = new AbortController();
+        generation++;
+        controller?.abort();
+        reconciling = false;
+        receivedStatus.value = null;
+        error.value = '';
+        busy.value = false;
+    }
+
+    async function recoverAccount(message: string) {
+        // A mismatch also invalidates any earlier redirect or status still in flight.
+        resetBilling();
+        error.value = message;
+        // Join an ongoing identity check and never replay a billing action.
+        await session.refresh({ dedupe: 'defer' }).catch(() => undefined);
+    }
+
+    async function handleFailure(cause: unknown, message: string) {
+        if ((cause as { statusCode?: number } | null)?.statusCode === 401) {
+            await recoverAccount(message);
+        } else error.value = message;
+    }
+
     async function refresh(reconcile = false) {
         const owner = userId.value;
         if (typeof window === 'undefined' || !owner) return;
@@ -66,10 +93,12 @@ export function useBilling() {
         try {
             const next = await $fetch<BillingStatus>(`/api/billing/${reconcile ? 'refresh' : 'status'}`, {
                 method: reconcile ? 'POST' : 'GET',
-                ...(reconcile ? { headers: { 'x-or3-cloud-intent': 'mutation' }, body: {} } : {}),
+                headers: { 'x-or3-account-id': owner, ...(reconcile ? { 'x-or3-cloud-intent': 'mutation' } : {}) },
+                ...(reconcile ? { body: {} } : {}),
                 signal, retry: 0,
             });
-            if (next.userId !== owner) return;
+            if (request !== generation || userId.value !== owner) return;
+            if (next.userId !== owner) return recoverAccount(statusError);
             const joining = session.pending.value;
             const confirmed = !joining || await waitForCommit(signal);
             if (request !== generation || userId.value !== owner) return;
@@ -78,20 +107,17 @@ export function useBilling() {
             error.value = '';
             const access = session.data.value?.cloudAccess;
             const expiresAt = next.accessExpiresAt ?? (next.state === 'active' ? next.paidUntil : next.trialEndsAt);
-            if (!joining && (reconcile || access?.enabled !== next.allowed || access.expiresAt !== expiresAt)) await session.refresh();
-        } catch {
-            if (request === generation && userId.value === owner) error.value = 'Could not check your subscription. Please try again.';
+            if (!joining && (reconcile || access?.enabled !== next.allowed || access.expiresAt !== expiresAt)) {
+                await session.refresh().catch(() => {
+                    if (request === generation && userId.value === owner) error.value = statusError;
+                });
+            }
+        } catch (cause) {
+            if (request === generation && userId.value === owner) await handleFailure(cause, statusError);
         } finally { if (request === generation) reconciling = false; }
     }
     watch(userId, () => {
-        identity.abort();
-        identity = new AbortController();
-        generation++;
-        controller?.abort();
-        reconciling = false;
-        receivedStatus.value = null;
-        error.value = '';
-        busy.value = false;
+        resetBilling();
         void refresh();
     });
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -117,7 +143,8 @@ export function useBilling() {
         error.value = '';
         try {
             const result = await $fetch<{ url: string }>(`/api/billing/${action}`, {
-                method: 'POST', headers: { 'x-or3-cloud-intent': 'mutation' }, body: action === 'checkout' ? { interval, offerId: status.value?.offer?.id } : {}, retry: 0,
+                method: 'POST', headers: { 'x-or3-account-id': owner, 'x-or3-cloud-intent': 'mutation' },
+                body: action === 'checkout' ? { interval, offerId: status.value?.offer?.id } : {}, retry: 0,
             });
             const confirmed = !session.pending.value || await waitForCommit(signal);
             if (owner !== userId.value || signal.aborted) return;
@@ -125,8 +152,8 @@ export function useBilling() {
             const url = new URL(result.url);
             if (url.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(url.hostname)) throw new Error('Unexpected billing URL');
             window.location.assign(url.href);
-        } catch {
-            if (owner === userId.value && !signal.aborted) error.value = 'Could not open billing. Please try again or contact support.';
+        } catch (cause) {
+            if (owner === userId.value && !signal.aborted) await handleFailure(cause, redirectError);
         } finally { if (owner === userId.value && !signal.aborted) busy.value = false; }
     }
     return { status, userId, error, busy, refresh, redirect };
