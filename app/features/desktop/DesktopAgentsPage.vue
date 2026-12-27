@@ -29,10 +29,11 @@ async function openThread(threadId: string) {
 const { available, devices, loaded } = useLinkedDevices();
 const ids = useId();
 const section = ref<HTMLElement>();
+const canLink = computed(() => available.value && session.state.host?.userEnabled !== false);
 /** Once the rows above have their height, so the button stays where it is shown. */
 const settled = computed(() => loaded.value && session.state.status === 'ready' &&
     (session.state.detection === 'ready' || session.state.detected.length > 0));
-watch(() => linkAsked.value && settled.value, async show => {
+watch(() => linkAsked.value && settled.value && canLink.value, async show => {
     if (!show) return;
     linkAsked.value = false;
     await nextTick();
@@ -46,7 +47,7 @@ onBeforeUnmount(() => { linkAsked.value = false; });
     <div class="desktop-agents-page">
         <DesktopAgentList @open-thread="openThread" />
         <!-- Not before the agents, so it never jumps down as they load. -->
-        <section v-if="settled && (available || devices.length)" ref="section" class="desktop-agents-page__devices" :aria-labelledby="`${ids}-devices`">
+        <section v-if="settled && (canLink || devices.length)" ref="section" class="desktop-agents-page__devices" :aria-labelledby="`${ids}-devices`">
             <div>
                 <h3 :id="`${ids}-devices`">Your devices</h3>
                 <p>Use your agents from another computer, tablet or browser.</p>

@@ -91,6 +91,24 @@ const openclaw = (ends: 'ready' | 'failed' = 'ready', stepMs = 5) => pretendInst
 const row = (wrapper: ReturnType<typeof mount>, name: string) => wrapper.findAll('article').find(item => item.get('h3').text() === name)!;
 
 describe('agents on this Mac', () => {
+    it('keeps agents off until explicitly enabled and respects disabling again', async () => {
+        const { session } = await mac();
+        const host = session.state.host!;
+        host.userEnabled = false;
+        const enable = vi.spyOn(session, 'setUserEnabled').mockImplementation(async on => {
+            host.userEnabled = on;
+            return { ok: true };
+        });
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await flushPromises();
+        expect(enable).not.toHaveBeenCalled();
+        await wrapper.get('[data-enable-agents]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes')).toBeTruthy());
+        session.state.host!.userEnabled = false;
+        await see(() => expect(wrapper.find('[data-enable-agents]').exists()).toBe(true));
+        expect(enable).toHaveBeenCalledTimes(1);
+    });
+
     it('gives each agent one button, installs and connects in place, then opens a chat', async () => {
         const { host } = await mac({ installers: [openclaw()] });
         const wrapper = mount(DesktopAgentList, { global: { stubs } });

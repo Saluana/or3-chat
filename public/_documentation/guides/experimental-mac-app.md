@@ -52,6 +52,8 @@ An older OR3 server works too. The app then shows its ordinary sign-in page inst
 
 ## Connect an agent
 
+If you’ve turned Agents off, opening the list leaves them off. Choose **Turn on Agents** to use them again.
+
 Agents live behind **Agents** in the sidebar. Beside **Home** at the top are two buttons.
 
 - **+ Agent** adds an agent.

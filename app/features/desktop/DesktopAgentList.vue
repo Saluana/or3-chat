@@ -24,7 +24,10 @@ const { busyCard, errors, connect, connectQuietly, openList, signIn } = actions;
 const cards = computed(() => session.state.detected.filter(card => card.agentKey !== 'simulated'));
 const ready = computed(() => session.state.status === 'ready');
 /** An agent made since the last look is offered too. What is already known stays on screen meanwhile. */
-void until(ready).toBe(true).then(() => session.rescan());
+const enabled = computed(() => access.userEnabled.value && session.state.host?.userEnabled !== false);
+watch(() => ready.value && enabled.value, active => {
+    if (active) void session.rescan();
+}, { immediate: true });
 
 /** Installers know only the product, so its news is shown on the row whose button was pressed. */
 const pressed = ref<Record<string, string>>({});
@@ -53,7 +56,7 @@ const { installs, errors: installErrors, start, cancel } = useInstalls(async sta
     await session.rescan();
     busyCard.value = null;
     const open = openAfter.delete(agentKey);
-    if (phase === 'ready') await connectNext(state, open);
+    if (phase === 'ready' && enabled.value) await connectNext(state, open);
 });
 
 async function install(card: DetectedAgentCard, thenConnect: boolean) {
@@ -70,25 +73,37 @@ async function finishSignIn(card: DetectedAgentCard) {
     pressed.value[card.agentKey] = detectedCardId(card);
     if (!await signIn(card)) return;
     if (installs.value[card.agentKey]) await cancel(card.agentKey);
-    await connectNext(card);
+    if (enabled.value) await connectNext(card);
 }
 
-/** Opening this screen is the choice to use agents, so there is no second switch to find. */
-let turningOn = false;
-watch(() => [access.userEnabled.value, session.state.status, session.state.host?.userEnabled] as const, async () => {
-    if (turningOn) return;
-    turningOn = true;
+/** Reading the list must never undo a choice to turn agents off. */
+const turningOn = ref(false);
+watch(() => [access.userEnabled.value, session.state.status] as const, ([on, status]) => {
+    if (on && !turningOn.value && (status === 'idle' || status === 'disabled')) void session.connect();
+}, { immediate: true });
+async function enable() {
+    if (turningOn.value) return;
+    turningOn.value = true;
+    delete errors.value.optin;
     try {
         if (!access.userEnabled.value) await access.setUserEnabled(true);
-        if (session.state.status === 'idle' || session.state.status === 'disabled') await session.connect();
-        // Changes made while this runs don't start it again, so look once more after connecting.
-        if (session.state.status === 'ready' && session.state.host?.userEnabled === false) await session.setUserEnabled(true);
+        if (!access.userEnabled.value) {
+            errors.value.optin = 'Couldn’t turn on agents. Try again.';
+            return;
+        }
+        await session.connect();
+        // The app may already have begun connecting in response to the preference change.
+        await until(() => session.state.status).not.toBe('connecting');
+        if (access.userEnabled.value && session.state.status === 'ready' && session.state.host?.userEnabled === false) {
+            const result = await session.setUserEnabled(true);
+            if (!result.ok) errors.value.optin = result.error || 'Couldn’t turn on agents. Try again.';
+        }
     } catch {
         errors.value.optin = 'Couldn’t turn on agents. Try again.';
     } finally {
-        turningOn = false;
+        turningOn.value = false;
     }
-}, { immediate: true });
+}
 
 const terminal = ref(false);
 const takingOver = ref(false);
@@ -127,7 +142,13 @@ function retry() {
 
 <template>
     <div class="desktop-agents">
-        <div v-if="terminal" class="desktop-agents__notice" role="status">
+        <div v-if="!access.userEnabled.value || turningOn || (ready && !enabled)" class="desktop-agents__notice">
+            <p v-if="errors.optin" role="alert" class="desktop-agents__error">{{ errors.optin }}</p>
+            <UButton size="sm" color="primary" data-enable-agents :loading="turningOn" :disabled="turningOn" @click="enable">
+                Turn on Agents
+            </UButton>
+        </div>
+        <div v-else-if="terminal" class="desktop-agents__notice" role="status">
             <p>OR3 is already running from Terminal.</p>
             <UButton color="primary" data-take-over :loading="takingOver" :disabled="takingOver" @click="takeControl">
                 Let this app take over

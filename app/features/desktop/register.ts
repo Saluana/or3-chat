@@ -64,7 +64,7 @@ export function registerDesktopApp(router: Router, afterHydration?: (run: () => 
         if (!localStorage.getItem(AGENTS_ON_KEY)) {
             void access.setUserEnabled(true).then(() => localStorage.setItem(AGENTS_ON_KEY, 'yes'));
         }
-    } catch { /* The agents page turns them on. */ }
+    } catch { /* The agents page offers a manual switch. */ }
 
     // The account menu and the agents page open with nothing left to load.
     void readServer();
