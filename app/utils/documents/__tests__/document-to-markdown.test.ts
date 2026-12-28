@@ -1,3 +1,4 @@
+import type { JSONContent } from '@tiptap/core';
 import { expect, it, vi } from 'vitest';
 const storage = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock('~/db/files', () => ({ getFileBlob: storage.read }));
@@ -21,33 +22,32 @@ it('bounds simultaneous reads and embeds every reference, including duplicates',
     expect(result.match(/data:image\/png;base64/g)).toHaveLength(10);
     storage.read.mockReset();
 });
-it('keeps literal HTML entities in prose when a Markdown download is reopened', async () => {
+
+async function roundTripParagraph(content: JSONContent[]) {
     const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc');
+    const markdown = await documentToMarkdown({ type: 'doc', content: [{ type: 'paragraph', content }] });
+    return markdownToTipTapDoc(markdown).content;
+}
+
+it('keeps literal HTML entities in prose when a Markdown download is reopened', async () => {
     const text = 'Use &lt; for <, &#62; for > and &amp; for &.';
-    const markdown = await documentToMarkdown({ type: 'doc', content: [
-        { type: 'paragraph', content: [{ type: 'text', text }] },
-    ] });
-    expect(markdownToTipTapDoc(markdown).content?.[0]?.content?.[0]?.text).toBe(text);
+    const content = [{ type: 'text', text }];
+    expect(await roundTripParagraph(content)).toEqual([{ type: 'paragraph', content }]);
 });
 
-it('preserves a URL used as its own link label without Markdown backslashes', async () => {
-    const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc');
-    const href = 'https://example.org/~alice/_draft';
-    const markdown = await documentToMarkdown({ type: 'doc', content: [
-        { type: 'paragraph', content: [{ type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }] },
-    ] });
-    expect(markdownToTipTapDoc(markdown).content?.[0]?.content?.[0]).toMatchObject({
-        text: href, marks: [{ type: 'link', attrs: { href } }],
+it.each([
+    ['https://example.org/~alice/_draft', 'https://example.org/~alice/_draft'],
+    ['Report', 'https://example.org/Quarter 1.pdf'],
+])('preserves the link label and destination for %s', async (text, href) => {
+    const result = await roundTripParagraph([{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }]);
+    expect(result?.[0]?.content?.[0]).toMatchObject({
+        text, marks: [{ type: 'link', attrs: { href: new URL(href).href } }],
     });
 });
 
 it('keeps a literal heading marker after a hard break inside one paragraph', async () => {
-    const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc');
-    const paragraph = { type: 'paragraph', content: [
-        { type: 'text', text: 'Ticket' }, { type: 'hardBreak' }, { type: 'text', text: '# 1234' },
-    ] };
-    const markdown = await documentToMarkdown({ type: 'doc', content: [paragraph] });
-    expect(markdownToTipTapDoc(markdown).content).toEqual([paragraph]);
+    const content = [{ type: 'text', text: 'Ticket' }, { type: 'hardBreak' }, { type: 'text', text: '# 1234' }];
+    expect(await roundTripParagraph(content)).toEqual([{ type: 'paragraph', content }]);
 });
 
 it.each([
