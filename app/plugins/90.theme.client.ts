@@ -1,6 +1,6 @@
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { prefetchNavigationView } from '~/utils/sidebar/prefetch-view';
-import { ref, shallowRef, watch } from 'vue';
+import { ref, watch } from 'vue';
 import {
     defineNuxtPlugin,
     onNuxtReady,
@@ -29,13 +29,11 @@ import {
     activateThemeStylesheets,
     deactivateThemeStylesheets,
     unloadThemeStylesheets,
-    type ThemeManifestEntry,
 } from '~/theme/_shared/theme-manifest';
 import { iconRegistry, type IconRegistryState } from '~/theme/_shared/icon-registry';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useThemeSelection } from '~/composables/useThemeSelection';
-import { pickDefaultTheme } from '~/theme/_shared/default-theme';
-import { FALLBACK_THEME_NAME } from '~/theme/_shared/constants';
+import { ACTIVE_THEME_COOKIE, PREVIOUS_DEFAULT_COOKIE, createThemeState, resolveThemeDefaults } from './shared/theme-defaults';
 import { readCookie, sanitizeThemeName } from '~/theme/_shared/theme-core';
 import {
     cloneDeep,
@@ -75,10 +73,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     const manifestResult = await loadThemeManifest();
     const manifestEntries = manifestResult.entries;
-    const themeManifest = new Map<string, ThemeManifestEntry>();
-    for (const entry of manifestEntries) {
-        themeManifest.set(entry.name, entry);
-    }
 
     const cleanupCallbacks: Array<() => void> = [];
     const registerCleanup = (fn: () => void) => {
@@ -96,12 +90,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     };
     nuxtApp.vueApp.onUnmount(cleanupAll);
     if (import.meta.hot) import.meta.hot.dispose(cleanupAll);
-
-    if (manifestEntries.length === 0 && import.meta.dev) {
-        console.warn(
-            `[theme] No theme definitions discovered. Falling back to "${FALLBACK_THEME_NAME}".`
-        );
-    }
 
     const appConfig = useAppConfig() as any;
     // Create a JSON snapshot of the original appConfig for restoration
@@ -180,54 +168,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     };
 
     const runtimeConfig = useRuntimeConfig();
-    // Determine current default theme from manifest
-    const configuredDefaultTheme = runtimeConfig.public?.branding?.defaultTheme;
-    const normalizedConfiguredDefault =
-        typeof configuredDefaultTheme === 'string' && configuredDefaultTheme !== 'system'
-            ? configuredDefaultTheme
-            : null;
-    const availableThemes = new Set(themeManifest.keys());
-    const manifestDefaultTheme = manifestEntries.find((entry) => entry.isDefault)?.name ?? null;
-    const defaultDecision = pickDefaultTheme({
-        manifestNames: manifestEntries.map((entry) => entry.name),
-        manifestDefaultName: manifestDefaultTheme,
-        configuredDefaultName: normalizedConfiguredDefault,
-        fallbackThemeName: FALLBACK_THEME_NAME,
-    });
+    const { themeManifest, availableThemes, disabledThemes, defaultTheme: DEFAULT_THEME } =
+        resolveThemeDefaults(manifestResult, runtimeConfig.public?.branding);
 
-    // Build disabled themes set from runtime config
-    const rawDisabledThemes = (runtimeConfig.public as Record<string, unknown>).branding as Record<string, unknown> | undefined;
-    const disabledThemesArray = rawDisabledThemes?.disabledThemes;
-    const disabledThemes = new Set(
-        Array.isArray(disabledThemesArray) ? (disabledThemesArray as string[]).filter(Boolean) : []
-    );
-
-    const DEFAULT_THEME = defaultDecision.defaultTheme;
-
-    if (
-        import.meta.dev &&
-        normalizedConfiguredDefault &&
-        !availableThemes.has(normalizedConfiguredDefault.toLowerCase())
-    ) {
-        console.warn(
-            `[theme] Default theme "${normalizedConfiguredDefault}" not found. Falling back to "${DEFAULT_THEME}".`
-        );
-    }
-    if (import.meta.dev) {
-        for (const warning of defaultDecision.warnings) {
-            console.warn(warning);
-        }
-        if (manifestResult.errors.length > 0) {
-            console.warn('[theme] Manifest contained load errors.', manifestResult.errors);
-        }
-    }
-
-    // Previous default theme persistence keys
     const previousDefaultStorageKey = 'previousDefaultTheme';
-    const previousDefaultCookieKey = 'or3_previous_default_theme';
-    // Active theme persistence keys (declared early for migration logic)
     const activeThemeStorageKey = 'activeTheme';
-    const activeThemeCookieKey = 'or3_active_theme';
 
     function readStorage(key: string) {
         try { return localStorage.getItem(key); } catch { return null; }
@@ -246,8 +191,8 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     // SSR may have already updated both cookies before this script runs.
     const migratedFrom = nuxtApp.payload.data?.__or3ThemeMigratedFrom;
     const previousDefaultStored = typeof migratedFrom === 'string' ? migratedFrom :
-        readStorage(previousDefaultStorageKey) || cookie(previousDefaultCookieKey);
-    const startupCookie = cookie(activeThemeCookieKey);
+        readStorage(previousDefaultStorageKey) || cookie(PREVIOUS_DEFAULT_COOKIE);
+    const startupCookie = cookie(ACTIVE_THEME_COOKIE);
     const startupGeneration = getWorkspaceGeneration();
     const startupOwner = authOwner();
     let userIntentRevision = 0;
@@ -266,13 +211,9 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     const apply = (name: string) => {
         for (const cls of THEME_CLASSES) {
-            if (cls !== name && root.classList.contains(cls)) {
-                root.classList.remove(cls);
-            }
+            if (cls !== name && root.classList.contains(cls)) root.classList.remove(cls);
         }
-        if (!root.classList.contains(name)) {
-            root.classList.add(name);
-        }
+        if (!root.classList.contains(name)) root.classList.add(name);
     };
 
     /** Shown in place of this page's own choice, and never saved. See `follow` below. */
@@ -324,10 +265,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         apply(current.value);
     });
 
-    // ===== REFINED THEME SYSTEM INTEGRATION =====
-    // Load compiled theme configs and initialize resolvers
-
-    // Registry of compiled themes and their resolvers
     const registry = createThemeRuntimeRegistry(themeManifest, DEFAULT_THEME, iconRegistry);
     const {
         themes: themeRegistry, appConfigOverrides: themeAppConfigOverrides,
@@ -372,14 +309,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const renderedTheme =
         sanitizeTheme(document.documentElement.getAttribute('data-theme')) ??
         DEFAULT_THEME;
-    const activeTheme = ref<string>(renderedTheme);
-    const activeComponents = shallowRef({
-        ...CORE_APP_COMPONENT_DEFAULTS,
-    });
-    const resolversVersion = ref(0);
-    const bumpResolversVersion = () => {
-        resolversVersion.value += 1;
-    };
+    const { activeTheme, activeComponents, resolversVersion } = createThemeState(renderedTheme);
     const activationCoordinator = new ThemeActivationCoordinator();
     const behaviorHost = createThemeBehaviorHost(sourceThemeBehaviorModules, {
         warn: (message, error) => {
@@ -449,7 +379,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             pending.choice = target;
             return;
         }
-        writeCookie(activeThemeCookieKey, target);
+        writeCookie(ACTIVE_THEME_COOKIE, target);
         void selectionRepository.setSelectedTheme(target, db).catch(error => {
             console.warn('[theme] Could not save theme selection', error);
         });
@@ -586,7 +516,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         if (theme.cssSelectors) applyThemeClasses(target, theme.cssSelectors);
         if (theme.cssVariables) injectThemeVariables(target, theme.cssVariables);
         syncActiveComponents(components);
-        bumpResolversVersion();
+        resolversVersion.value++;
         appliedThemeName = target;
         needsResourceRetry = resourceFailure;
         void behaviorHost.activate(target, manifest.dirName, theme.behavior);
@@ -617,10 +547,10 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         if (!valid() || !outcome.ok) return;
         if (startup) {
             writeStorage(previousDefaultStorageKey, DEFAULT_THEME);
-            writeCookie(previousDefaultCookieKey, DEFAULT_THEME);
+            writeCookie(PREVIOUS_DEFAULT_COOKIE, DEFAULT_THEME);
         }
         if (!migrate && (stored === preferred || (!startup && !stored))) {
-            writeCookie(activeThemeCookieKey, preferred);
+            writeCookie(ACTIVE_THEME_COOKIE, preferred);
         }
     }
 

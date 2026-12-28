@@ -17,6 +17,11 @@ const styles = read('styles.css');
 const sources = [
     ['styles.css', styles],
     ['theme.ts', read('theme.ts')],
+    // Only check rules Carbon uses. It replaces the default chat weights.
+    ['resolved selectors', Object.values(carbonTheme.cssSelectors ?? {})
+        .flatMap(rule => Object.entries(rule.style ?? {}))
+        .map(([key, value]) => `${key}: '${value}'`).join('\n')],
+    ['shell-recipes.ts', read('../_shared/shell-recipes.ts')],
     ['composer-shell-base.css', read('../_shared/composer-shell-base.css')],
     ...readdirSync(resolve(root, 'styles'))
         .filter((file) => file.endsWith('.ts'))

@@ -1,3 +1,5 @@
+import { shellButtons } from '../../_shared/shell-recipes';
+
 const shellChromeButton = {
     variant: 'ghost' as const,
     color: 'neutral' as const,
@@ -8,6 +10,7 @@ const shellChromeButton = {
 };
 
 export const shellOverrides = {
+    ...shellButtons(),
     'button#shell.tab-new': shellChromeButton,
     'button#shell.tab-overflow': {
         ...shellChromeButton,
@@ -19,14 +22,6 @@ export const shellOverrides = {
         size: 'sm' as const,
         class: 'theme-btn rounded-full! border-0 shadow-none',
         ui: { base: 'theme-btn' },
-    },
-    'button#shell.tab-active': {
-        variant: 'ghost' as const,
-        color: 'neutral' as const,
-        class: 'border-0 shadow-none',
-    },
-    'modal#shell.tab-switcher': {
-        class: 'workspace-tab-switcher-root',
     },
     'input#shell.tab-switcher-search': {
         variant: 'soft' as const,
@@ -45,17 +40,5 @@ export const shellOverrides = {
         size: 'lg' as const,
         class: 'theme-btn border border-[color:var(--md-sys-color-outline)]',
         ui: { base: 'theme-btn' },
-    },
-    'button#shell.tab-switcher-done': {
-        variant: 'solid' as const,
-        color: 'primary' as const,
-        size: 'lg' as const,
-        class: 'theme-btn',
-        ui: { base: 'theme-btn' },
-    },
-    'selectmenu#shell.tab-switcher-sort': {
-        variant: 'soft' as const,
-        color: 'neutral' as const,
-        size: 'md' as const,
     },
 };

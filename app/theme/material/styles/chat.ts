@@ -1,3 +1,4 @@
+import { chatRules } from '../../_shared/chat-recipes';
 import { selectorStyles } from '../../_shared/selector-styles';
 
 // M3 standard icon buttons: on-surface-variant glyph, full-corner state layer.
@@ -107,6 +108,7 @@ export const chatOverrides = {
 };
 
 export const chatCssSelectors = selectorStyles({
+    ...chatRules(),
     // Reasoning toggle is an assist chip; the trace sits on a filled card.
     '#btn-reasoning-toggle': {
         backgroundColor: 'transparent',
@@ -121,57 +123,11 @@ export const chatCssSelectors = selectorStyles({
         border: 'none',
         borderRadius: 'var(--md-sys-shape-corner-medium)',
     },
-    '.cm-text-user': {
-        color: 'var(--md-on-surface)',
-    },
-    '.cm-action-group': {
-        backgroundColor: 'transparent',
-        border: '0',
-        boxShadow: 'none',
-    },
     '.chat-container-root:not(:last-child)': {
         borderRight: '1px solid var(--md-sys-color-outline-variant)',
     },
     '.chat-container-root:not(:first-child)': {
         borderTop: '1px solid var(--md-sys-color-outline-variant) !important',
-    },
-    '.cm-assistant': {
-        backgroundColor: 'transparent',
-    },
-    '.chat-settings-switch': {
-        height: '32px',
-    },
-    '#btn-collapse-attachments': {
-        backgroundColor: 'transparent !important',
-        color: 'var(--md-on-surface-variant) !important',
-        cursor: 'pointer',
-    },
-    '.tool-call-indicator': {
-        backgroundColor: 'transparent',
-        border: 'none',
-        overflow: 'visible',
-        boxShadow: 'none',
-        marginTop: '8px',
-        marginBottom: '8px',
-    },
-    '.tool-call-indicator-details': {
-        background: 'transparent !important',
-        border: 'none !important',
-    },
-    '.tool-call-indicator-summary': {
-        background: 'transparent !important',
-        padding: '4px 0',
-        cursor: 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-    },
-    '.tool-call-indicator-summary:hover': {
-        color: 'var(--md-on-surface) !important',
-    },
-    '.tool-call-expanded-content': {
-        borderTop: 'none',
-        backgroundColor: 'transparent',
     },
     '.retro-tool-call-content': {
         backgroundColor: 'var(--md-sys-color-surface-container-low) !important',
@@ -184,11 +140,6 @@ export const chatCssSelectors = selectorStyles({
         overflowX: 'auto',
         color: 'var(--md-on-surface)',
     },
-    '.tool-call-header-text': {
-        color: 'var(--md-on-surface)',
-        fontSize: '14px',
-        fontWeight: '500',
-    },
     '.tool-call-header-text:nth-of-type(2)': {
         fontSize: '12px !important',
         fontWeight: '500',
@@ -199,17 +150,5 @@ export const chatCssSelectors = selectorStyles({
         padding: '2px 8px',
         borderRadius: 'var(--md-sys-shape-corner-small)',
         border: 'none',
-    },
-    '.tool-call-indicator-summary-icon': {
-        color: 'var(--md-on-surface-variant) !important',
-        display: 'flex',
-        alignItems: 'center',
-    },
-    '.tool-call-indicator-summary-icon .iconify': {
-        color: 'var(--md-on-surface-variant) !important',
-    },
-    // Expanded tool output sits on the caption step like the other detail text.
-    '.tool-call-detail-value': {
-        fontSize: '12px',
     },
 });

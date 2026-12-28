@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import blankTheme from '../theme';
+import { chatOverrides as chat } from '../styles/chat';
+import { sidebarOverrides as sidebar } from '../styles/sidebar';
 
 const blankUi = blankTheme.ui as any;
 
@@ -14,14 +16,8 @@ const chatInput = blankStyles + readFileSync(
     resolve(process.cwd(), 'app/theme/_shared/composer-shell-base.css'),
     'utf8',
 );
-const chatOverrides = readFileSync(
-    resolve(process.cwd(), 'app/theme/blank/styles/chat.ts'),
-    'utf8',
-);
-const sidebarOverrides = readFileSync(
-    resolve(process.cwd(), 'app/theme/blank/styles/sidebar.ts'),
-    'utf8',
-);
+const chatOverrides = JSON.stringify(chat);
+const sidebarOverrides = JSON.stringify(sidebar);
 
 describe('blank theme mobile control sizing', () => {
     it('defines a 40px mobile interaction floor and type scale', () => {

@@ -12,10 +12,8 @@ import {
 import {
     loadThemeManifest,
     resolveThemeStylesheetHref,
-    type ThemeManifestEntry,
 } from '~/theme/_shared/theme-manifest';
-import { pickDefaultTheme } from '~/theme/_shared/default-theme';
-import { FALLBACK_THEME_NAME } from '~/theme/_shared/constants';
+import { ACTIVE_THEME_COOKIE, PREVIOUS_DEFAULT_COOKIE, createThemeState, resolveThemeDefaults } from './shared/theme-defaults';
 import {
     cloneDeep,
     computeEffectiveAppConfig,
@@ -60,7 +58,6 @@ type NuxtReactiveHead = Exclude<
 >;
 
 export default defineNuxtPlugin(async (nuxtApp) => {
-    const ACTIVE_THEME_COOKIE = 'or3_active_theme';
     const iconRegistry = new IconRegistry();
 
     // Register one request-scoped head entry while the plugin's Vue/Nuxt
@@ -71,14 +68,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     const manifestResult = await loadThemeManifest();
     const manifestEntries = manifestResult.entries;
-    const themeManifest = new Map<string, ThemeManifestEntry>();
-    for (const entry of manifestEntries) {
-        themeManifest.set(entry.name, entry);
-    }
     const runtimeConfig = useRuntimeConfig();
-    const activeComponents = shallowRef({
-        ...CORE_APP_COMPONENT_DEFAULTS,
-    });
 
     const appConfig = useAppConfig() as any;
     const baseAppConfig = cloneDeep(appConfig);
@@ -108,61 +98,14 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         );
     };
 
-    if (manifestEntries.length === 0 && import.meta.dev) {
-        console.warn(
-            `[theme] No theme definitions discovered. Falling back to "${FALLBACK_THEME_NAME}".`
-        );
-    }
-
     // Read previous default from cookie to detect default changes across deploys
-    const PREVIOUS_DEFAULT_COOKIE = 'or3_previous_default_theme';
     const previousDefault = readCookie(
         nuxtApp.ssrContext?.event.node.req.headers.cookie,
         PREVIOUS_DEFAULT_COOKIE
     );
 
-    const availableThemes = new Set(themeManifest.keys());
-    const configuredDefaultTheme =
-        runtimeConfig.public?.branding?.defaultTheme;
-    const normalizedConfiguredDefault =
-        typeof configuredDefaultTheme === 'string' &&
-        configuredDefaultTheme !== 'system'
-            ? configuredDefaultTheme
-            : null;
-    const defaultDecision = pickDefaultTheme({
-        manifestNames: manifestEntries.map((entry) => entry.name),
-        manifestDefaultName:
-            manifestEntries.find((entry) => entry.isDefault)?.name ?? null,
-        configuredDefaultName: normalizedConfiguredDefault,
-        fallbackThemeName: FALLBACK_THEME_NAME,
-    });
-    const DEFAULT_THEME = defaultDecision.defaultTheme;
-    const branding = (runtimeConfig.public as Record<string, unknown>).branding as
-        | Record<string, unknown>
-        | undefined;
-    const disabledThemes = new Set(
-        Array.isArray(branding?.disabledThemes)
-            ? (branding.disabledThemes as string[]).filter(Boolean)
-            : []
-    );
-
-    if (
-        import.meta.dev &&
-        normalizedConfiguredDefault &&
-        !availableThemes.has(normalizedConfiguredDefault.toLowerCase())
-    ) {
-        console.warn(
-            `[theme] Default theme "${normalizedConfiguredDefault}" not found. Falling back to "${DEFAULT_THEME}".`
-        );
-    }
-    if (import.meta.dev) {
-        for (const warning of defaultDecision.warnings) {
-            console.warn(warning);
-        }
-        if (manifestResult.errors.length > 0) {
-            console.warn('[theme] Manifest contained load errors.', manifestResult.errors);
-        }
-    }
+    const { themeManifest, availableThemes, disabledThemes, defaultTheme: DEFAULT_THEME } =
+        resolveThemeDefaults(manifestResult, runtimeConfig.public?.branding);
 
     // SSR-safe light/dark tracking (defaults to light)
     const current = ref<'light' | 'dark'>(
@@ -197,24 +140,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
     };
 
-    const activeTheme = ref<string>(DEFAULT_THEME);
-    const resolversVersion = ref(0);
-    const bumpResolversVersion = () => {
-        resolversVersion.value += 1;
-    };
-    const syncActiveComponents = () => {
-        const compiledTheme = themeRegistry.get(activeTheme.value);
-        const manifestEntry = themeManifest.get(activeTheme.value);
-
-        activeComponents.value =
-            compiledTheme && manifestEntry
-                ? createThemeComponentMap(
-                      manifestEntry.dirName,
-                      compiledTheme.customComponents
-                  )
-                : { ...CORE_APP_COMPONENT_DEFAULTS };
-    };
-
+    const { activeTheme, activeComponents, resolversVersion } = createThemeState(DEFAULT_THEME);
     const requestedTheme = readCookie(
         nuxtApp.ssrContext?.event.node.req.headers.cookie,
         ACTIVE_THEME_COOKIE
@@ -337,30 +263,19 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         const compiledTheme = themeRegistry.get(target);
         applyEffectiveAppConfig(compiledTheme ?? null, patch);
         recordInitialAppConfigPatch(patch);
-        syncActiveComponents();
+        const entry = themeManifest.get(target);
+        activeComponents.value = compiledTheme && entry
+            ? createThemeComponentMap(entry.dirName, compiledTheme.customComponents)
+            : { ...CORE_APP_COMPONENT_DEFAULTS };
 
         // Resolve the complete SSR head contribution, then patch the single head
         // entry registered synchronously at plugin startup.
         if (compiledTheme) {
             const resolvedStylesheets: ResolvedThemeStylesheet[] = [];
-            if (
-                compiledTheme.stylesheets &&
-                compiledTheme.stylesheets.length > 0
-            ) {
-                const manifestEntry = themeManifest.get(target);
-                if (manifestEntry) {
-                    for (const stylesheet of compiledTheme.stylesheets) {
-                        const href = await resolveThemeStylesheetHref(
-                            stylesheet,
-                            manifestEntry
-                        );
-                        if (href) {
-                            resolvedStylesheets.push({
-                                source: stylesheet,
-                                href,
-                            });
-                        }
-                    }
+            if (entry) {
+                for (const source of compiledTheme.stylesheets ?? []) {
+                    const href = await resolveThemeStylesheetHref(source, entry);
+                    if (href) resolvedStylesheets.push({ source, href });
                 }
             }
 
@@ -392,7 +307,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                 : head) as unknown as NuxtReactiveHead;
         }
 
-        bumpResolversVersion();
+        resolversVersion.value++;
         return { ...activation, status: 'applied' };
     };
 
