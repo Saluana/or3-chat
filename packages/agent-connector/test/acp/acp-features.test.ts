@@ -291,6 +291,27 @@ describe('questions', () => {
 });
 
 describe('thinking', () => {
+    it('counts thought separators toward the limit and only reports actual truncation', () => {
+        const out: string[] = [];
+        const stream = new ReasoningStream(text => text, delta => out.push(delta));
+        for (let i = 0; i < 64; i++) stream.push('x'.repeat(998), String(i));
+        stream.push('ok');
+        stream.flush();
+        assert.equal(out.join('').length, 64_000);
+        assert.ok(out.join('').endsWith('ok'));
+        stream.push('more');
+        stream.flush();
+        assert.equal(out.join('').slice(64_000), '\n\n[The rest of the thinking is not shown.]');
+    });
+
+    it('keeps an exact fit without a truncation notice', () => {
+        const out: string[] = [];
+        const stream = new ReasoningStream(text => text, delta => out.push(delta));
+        stream.push('word '.repeat(12_800));
+        stream.flush();
+        assert.equal(out.join('').length, 64_000);
+    });
+
     it('never lets a secret through, however it is split', () => {
         const secret = 'hunter2-very-private';
         const text = `First I look at the file. password: ${secret}abc then Bearer abcdefgh12345678 and go on with more words after it, ` +
