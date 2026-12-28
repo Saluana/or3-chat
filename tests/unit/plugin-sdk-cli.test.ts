@@ -273,6 +273,18 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         expect(read.digest).toBe(fromRoot.digest);
     });
 
+    it('reports a missing first-action sample when inspecting a shipped archive', async () => {
+        const { packRoot: directory } = await packV2Package(createPortable('or3-sdk-cli-missing-sample-'));
+        const path = resolve(directory, 'or3.setup.json');
+        const setup = JSON.parse(readFileSync(path, 'utf8'));
+        setup.firstAction.samplePath = 'fixtures/missing.md';
+        writeFileSync(path, JSON.stringify(setup));
+        const archive = resolve(tempDir('or3-sdk-cli-missing-output-'), 'package.or3pkg');
+        writeFileSync(archive, await writeDeterministicPackageZip(directory));
+
+        expect((await inspectV2Package(archive)).conformanceStatus).toBe('nonconformant');
+    });
+
     it('inspects an archive by the digest of the artifact it verified', async () => {
         const directory = createPortable('or3-sdk-cli-archive-identity-');
         writeFileSync(resolve(directory, 'client.test.mjs'), 'export default 1;\n');
