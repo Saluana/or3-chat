@@ -36,6 +36,12 @@ node desktop/test/workspace.mjs "$work/OR3.app"
 
 `workspace.mjs` runs the app against pretend OR3 servers on this Mac. They cover every wrong address, signing in, connecting OpenRouter through a local port, a page that tries to reach the app, links and trips to other sites, a server that stops, switching and removing. `e2e/agents-link/server.mjs` does the same with a real OR3 site, relay and browser. See [its guide](../e2e/agents-link/README.md). Check builds give WebKit a fixed key for what pages save, because a pretend home has no keychain. The normal app uses the Mac's.
 
+`panel.test.mjs` needs no app build, only `bun install` and Xcode's command line tools. It compiles the shell's own code around an off-screen WebKit view with the app's real screens, then closes the panel in every way during a server switch. It takes about 20 seconds. CI has no Mac and doesn't run it, so run it after changing `src/native.m`, `src/server.m` or the server screens.
+
+```sh
+node --test desktop/test/panel.test.mjs
+```
+
 For the local link check, use a Mac with an Apple Development identity and a local `iroh-relay` executable. Build a fresh check bundle so macOS can validate Node and iroh together.
 
 ```sh
