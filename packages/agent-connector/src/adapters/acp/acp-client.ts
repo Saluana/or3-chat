@@ -551,6 +551,7 @@ export class AcpAdapter implements AgentAdapter {
         if (running) await this.settled(running);
         if (this.runningTurn(remoteSessionId)) throw new AgentAdapterError('agent_still_running', 'The agent has not stopped yet.');
         this.sessions.delete(remoteSessionId);
+        this.subagents.closeRoot(remoteSessionId);
         this.earlyCommands.delete(remoteSessionId);
         this.pendingSummaries.delete(remoteSessionId);
         this.failedResumes.delete(remoteSessionId);
