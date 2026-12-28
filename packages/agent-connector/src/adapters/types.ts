@@ -248,6 +248,13 @@ export interface SendTurnResult {
     message?: string;
 }
 
+/** Enough to answer a retry or status check without retaining the prompt, uploads or event sink. */
+export interface TurnReceipt {
+    remoteSessionId: string;
+    status: 'completed' | 'cancelled' | 'uncertain' | 'failed';
+    result: Promise<SendTurnResult>;
+}
+
 export function notDispatched(code: NotDispatchedCode, message: string): SendTurnResult {
     return { dispatched: false, accepted: false, completed: false, code, message };
 }

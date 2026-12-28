@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
+import { queryObjects } from 'node:v8';
 import { AcpAdapter } from '../../src/adapters/acp/acp-client.ts';
+import { SimulatedAdapter } from '../../src/adapters/simulated/simulated-adapter.ts';
 import type { AdapterEvent } from '../../src/adapters/types.ts';
 import { createWorkingDirectoryPolicy, evaluateWorkingDirectory } from '../../src/catalog/working-directory.ts';
 import { AgentApi, ConnectorRuntime, JournalStore, type AgentEvent, type TurnRecord } from '../../src/index.ts';
@@ -168,6 +170,30 @@ function agentHome(t: TestContext) {
     writeFileSync(join(home, '.hermes/config.yaml'), '');
     t.after(() => rmSync(home, { recursive: true, force: true }));
     return { home, bin };
+}
+
+for (const agent of ['hermes', 'simulated']) {
+    test(agent + ' releases uploads after completion while retaining the send receipt', async t => {
+        class Upload {
+            name = 'sample.png';
+            mimeType = 'image/png';
+            sizeBytes = 2;
+            dataBase64 = 'aGk=';
+        }
+        const { home, bin } = agentHome(t);
+        const adapter = agent === 'simulated' ? new SimulatedAdapter()
+            : new AcpAdapter({ agentKey: agent, homeDir: home, pathOverride: bin });
+        t.after(() => adapter.disconnect());
+        const workingDirectory = createWorkingDirectoryPolicy(evaluateWorkingDirectory(undefined, undefined, { homeDir: home }));
+        await adapter.connect({ hostName: 'Office Mac', workingDirectory });
+        const { remoteSessionId } = await adapter.openSession({ threadId: 'chat', workingDirectory });
+        const request = { threadId: 'chat', remoteSessionId, requestId: 'photo', text: 'look' };
+        const send = () => adapter.sendTurn({ ...request, attachments: [new Upload()], onEvent() {} });
+        assert.equal((await send()).completed, true);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(queryObjects(Upload, { format: 'count' }), 0);
+        assert.equal(await adapter.reconcileTurn(request), 'completed');
+    });
 }
 
 for (const saved of [true, false]) {
