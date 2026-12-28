@@ -4,13 +4,14 @@ import '../agents/agent-notice.css';
 import { useIcon } from '~/composables/useIcon';
 import type { AgentQueuedMessage } from '~~/shared/agents/types';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     items: AgentQueuedMessage[];
     busy?: boolean;
     editing?: string;
     disableSend?: boolean;
+    sendNow?: boolean;
     isChanging?: (id: string) => boolean;
-}>();
+}>(), { sendNow: undefined });
 const disabled = (id: string) => props.busy || props.isChanging?.(id);
 const emit = defineEmits<{ send: [id: string]; edit: [id: string]; remove: [id: string] }>();
 
@@ -28,8 +29,8 @@ const label = (item: AgentQueuedMessage) =>
 const status = (item: AgentQueuedMessage) => ({
     sending: 'Sending…', waiting: 'Sends after this reply', unsure: 'May have been sent', held: 'Not sent',
 })[item.state];
-const settled = (item: AgentQueuedMessage) => item.state === 'held' || item.state === 'unsure';
-const sendLabel = (item: AgentQueuedMessage) => item.state === 'unsure' ? 'Send again' : 'Send queued message';
+const sendLabel = (item: AgentQueuedMessage) => item.state === 'waiting' ? 'Send now'
+    : item.state === 'unsure' ? 'Send again' : 'Send queued message';
 </script>
 
 <template>
@@ -48,8 +49,8 @@ const sendLabel = (item: AgentQueuedMessage) => item.state === 'unsure' ? 'Send 
                     {{ item.fileNames.length }}<span class="sr-only"> attached: {{ item.fileNames.join(', ') }}</span>
                 </span>
                 <template v-if="item.state !== 'sending'">
-                    <UButton v-if="settled(item)" type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="sendIcon"
-                        :disabled="disableSend || disabled(item.id)" :aria-label="sendLabel(item)" :title="sendLabel(item)" data-queue-send @click="emit('send', item.id)" />
+                    <UButton v-if="item.state !== 'waiting' || sendNow !== undefined" type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="sendIcon"
+                        :disabled="disabled(item.id) || (item.state === 'waiting' ? !sendNow : disableSend)" :aria-label="sendLabel(item)" :title="sendLabel(item)" data-queue-send @click="emit('send', item.id)" />
                     <UButton type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="editIcon"
                         :disabled="disabled(item.id)" aria-label="Edit queued message" title="Edit" @click="emit('edit', item.id)" />
                     <UButton type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="removeIcon"

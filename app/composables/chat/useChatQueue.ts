@@ -207,6 +207,17 @@ export function useChatQueue(options: {
         return true;
     }
 
+    // Use the current run's completion receipt, just like steering from the composer.
+    function prioritize(id: string) {
+        const q = queue.value;
+        if (!q || q.owner !== owner || !options.active() || q.editing || q.steer ||
+            q.items.some(row => row.state === 'sending')) return false;
+        const item = q.items.find(row => row.id === id && row.state === 'waiting');
+        if (!item || !save(q, [item, ...q.items.filter(row => row !== item)])) return false;
+        q.steer = id;
+        return true;
+    }
+
     function send(id: string) {
         const q = queue.value;
         const item = q?.items.find(entry => entry.id === id);
@@ -243,7 +254,7 @@ export function useChatQueue(options: {
             save(q, copy);
         };
     }
-    return { items, editing, enqueue, send, edit, finishEdit, remove, stop: () => hold(),
+    return { items, editing, enqueue, prioritize, send, edit, finishEdit, remove, stop: () => hold(),
         editingElsewhere: computed(() => !!queue.value?.editing && queue.value.editing.pane !== owner),
         steering: computed(() => !!queue.value?.steer) };
 }

@@ -27,9 +27,9 @@
         <Teleport v-if="queuedItems.length && noticesTarget" :to="noticesTarget">
             <ChatQueuedMessages class="agent-notice"
                 :items="queuedItems" :editing="queueEditor?.id" :busy="chatQueue.editingElsewhere.value"
-                :disable-send="!!streaming || sendBusy || !!queueEditor"
+                :send-now="canQueue && !sendBusy && !queueEditor" :disable-send="!!streaming || sendBusy || !!queueEditor"
                 :is-changing="id => !!queueEditor && queueEditor.id !== id"
-                @send="chatQueue.send" @edit="chatQueue.edit" @remove="removeQueued">
+                @send="sendQueuedMessage" @edit="chatQueue.edit" @remove="removeQueued">
                 <template #editor>
                     <ChatQueuedEditor v-if="queueEditor" :key="queueEditor.id" :item="queueEditor"
                         @finish="chatQueue.finishEdit" />
@@ -2373,6 +2373,10 @@ const chatQueue = useChatQueue({
 });
 const { items: queuedItems, editing: queueEditor } = chatQueue;
 const canQueue = computed(() => !!props.queueAfter && !!streaming.value && !agentMode.value && !chatQueue.steering.value);
+function sendQueuedMessage(id: string) {
+    if (!streaming.value) return chatQueue.send(id);
+    if (canQueue.value && chatQueue.prioritize(id)) emit('stop-stream');
+}
 function removeQueued(id: string) {
     const undo = chatQueue.remove(id);
     if (undo) toast.add({ title: 'Message removed', actions: [{ label: 'Undo', onClick: undo }] });

@@ -78,6 +78,20 @@ describe('ordinary chat follow-ups', () => {
         expect(q.send.mock.calls.map(([item]) => item.draft.text)).toEqual(['now', 'later']);
     });
 
+    it('only prioritizes once and holds both messages when the stop is unconfirmed', async () => {
+        const q = mountQueue();
+        const first = pending();
+        q.enqueue(draft('later'), first.promise);
+        q.enqueue(draft('now'), first.promise);
+        const id = q.items.value[1]!.id;
+        expect(q.prioritize(id)).toBe(true);
+        expect(q.prioritize(id)).toBe(false);
+        first.resolve({ status: 'detached', reason: 'detached', requestId: 'r' });
+        await flushPromises();
+        expect(q.send).not.toHaveBeenCalled();
+        expect(q.items.value.map(row => [row.text, row.state])).toEqual([['now', 'held'], ['later', 'held']]);
+    });
+
     it('never hands permission to interrupt to another row after removing a steer', async () => {
         const q = mountQueue();
         const first = pending();

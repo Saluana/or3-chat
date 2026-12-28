@@ -56,6 +56,8 @@ Choose a model with the capabilities your request needs. For an image or file, u
 
 While a reply is streaming in this chat, type another message and choose **Send after this reply**. You can also press **Enter** if that normally sends your message. Follow-ups appear above the input. You can edit or remove them before they send. Each one waits for the previous reply to finish.
 
+Choose **Send now** beside a queued message to stop the current reply and send that message first. Your draft stays in the input.
+
 To change direction immediately, press and hold the same send arrow, then release. On desktop you can also click it while holding Command or Ctrl. OR3 stops the current reply, keeps the partial text and sends your instruction as a new message before the other follow-ups. This starts a new model request and may cost extra.
 
 **Stop generation** pauses the queue. A failed reply or an unconfirmed stop also leaves messages unsent. If you leave the chat or reload this browser tab, check the queue when you return. Use the arrow beside a paused message to send it. Check the conversation before resending a message marked **May have been sent**.

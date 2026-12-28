@@ -2781,6 +2781,21 @@ test.describe('ordinary chat queue', () => {
         await expect(input(page)).toHaveText('How long is the walk?');
     });
 
+    test('Send now prioritizes a waiting row and keeps the draft and remaining order', async ({ page }) => {
+        await start(page);
+        await enqueue(page, 'First');
+        await enqueue(page, 'Second');
+        await enqueue(page, 'Now');
+        await input(page).fill('Still writing');
+        const arrows = queue(page).getByRole('button', { name: 'Send now', exact: true });
+        await expect(arrows).toHaveCount(3);
+        await arrows.last().click();
+        await expect(turnRow(page, 'Reply to Second')).toBeVisible();
+        await expect(turnRow(page, 'Start at the harbour.')).toBeVisible();
+        expect(await prompts(page)).toEqual([first, 'Now', 'First', 'Second']);
+        await expect(input(page)).toHaveText('Still writing');
+    });
+
     test('Stop holds the queued text and image across reload until explicitly sent', async ({ page }) => {
         await start(page, '&attachment=1');
         const chooser = page.waitForEvent('filechooser');
