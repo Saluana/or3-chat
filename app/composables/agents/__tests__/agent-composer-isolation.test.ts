@@ -10,7 +10,7 @@ import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import { programmaticSend } from '~/composables/chat/useChatInputBridge';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { createAgentSession, isAgentThreadId, setAgentSession, type AgentSession } from '../useAgentSession';
-import { useAgentComposer, type AgentComposerDraft } from '../useAgentComposer';
+import { useAgentComposer } from '../useAgentComposer';
 import { agentClientKind } from '../agentTransport';
 import { getDb } from '~/db/client';
 import { THREAD, approvalRequest, fakeConnector } from './fake-connector';
@@ -186,12 +186,12 @@ describe('agent thread composer', () => {
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
         vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         await input.trigger('change');
-        await vi.waitFor(() => expect(wrapper.text()).toContain('Remove attachment'));
+        await vi.waitFor(() => expect(wrapper.text()).toContain('Attachment can’t be sent'));
+        expect(wrapper.find('.agent-banner button').exists()).toBe(false);
         expect(sendButton(wrapper).element.disabled).toBe(true);
         expect(connector.calls.slice(beforeAttachment).some((c) => c.method === 'POST')).toBe(false);
 
-        const remove = wrapper.findAll('button').find((b) => b.text() === 'Remove attachment')!;
-        await remove.trigger('click');
+        await wrapper.get('[aria-label="Remove image"]').trigger('click');
         await vi.waitFor(() => expect(sendButton(wrapper).element.disabled).toBe(false));
         expect(wrapper.text()).toContain('look at this');
     });
@@ -343,25 +343,26 @@ describe('agent draft cleanup', () => {
     it.each(['unsupported type', 'combined size'])('keeps valid files when removing a file for %s', async reason => {
         const rules = session.state.bindings[0]!.capabilities.attachments;
         Object.assign(rules, { supported: true, maxBytes: 5, allowedMimeTypes: ['image/png'] });
-        const draft = ref<AgentComposerDraft>({ text: 'Keep this', attachments: [], largeTexts: [] });
-        let composer!: ReturnType<typeof useAgentComposer>;
-        mount({ setup() {
-            composer = useAgentComposer({
-                threadId: () => THREAD, read: () => draft.value, write: value => { draft.value = value; },
-                maxFiles: 5, largePasteWords: 600, notify: vi.fn(),
-            });
-            return () => null;
-        } });
+        const { wrapper } = mountComposer();
+        await type(wrapper, 'Keep this');
+        const input = wrapper.get<HTMLInputElement>('[data-agent-file-input]');
         const good = new File(['ok'], 'screenshot', { type: 'image/png' });
         const extra = reason === 'unsupported type'
             ? new File(['bad'], 'screenshot', { type: 'image/webp' })
             : new File(['four'], 'second.png', { type: 'image/png' });
-        await composer.addFiles([good, extra]);
-        expect(composer.unsupported.value).toMatchObject({ ok: false });
-        composer.removeUnsupported();
-        expect(draft.value.attachments.map(a => a.file)).toEqual([good]);
-        expect(draft.value.text).toBe('Keep this');
-        expect(composer.unsupported.value).toBeNull();
+        vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        Object.defineProperty(input.element, 'files', { value: [good, extra], configurable: true });
+        await input.trigger('change');
+        await vi.waitFor(() => expect(wrapper.find('.agent-banner').exists()).toBe(true));
+        expect(wrapper.find('.agent-banner button').exists()).toBe(false);
+        if (reason === 'combined size')
+            expect(wrapper.get('.agent-banner__detail').text()).toBe('Attachments for Hermes must total 1 KB or less.');
+        await wrapper.findAll('[aria-label="Remove image"]')[1]!.trigger('click');
+        await vi.waitFor(() => expect(wrapper.find('.agent-banner').exists()).toBe(false));
+        expect(wrapper.findAll('.chat-input-attachment-image').map(img => img.attributes('src'))).toEqual(['blob:first']);
+        expect(wrapper.text()).toContain('Keep this');
+        expect(sendButton(wrapper).element.disabled).toBe(false);
     });
 
     const Composer = {

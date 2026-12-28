@@ -51,8 +51,7 @@ async function resumeAgent() {
             :host-name="agentHost" :busy="banner.kind === 'uncertain' && banner.checking"
             @retry="agentComposer.retry()" @reconnect="agentComposer.reconnect()"
             @check-result="agentComposer.checkResult()" @acknowledge="agentComposer.acknowledge()"
-            @sign-in="agentComposer.signIn()" @cancel-sign-in="agentSession.cancelSignIn()" @resume="resumeAgent"
-            @remove-attachment="agentComposer.removeUnsupported()" />
+            @sign-in="agentComposer.signIn()" @cancel-sign-in="agentSession.cancelSignIn()" @resume="resumeAgent" />
         <AgentQueuedMessages v-if="queue.length" class="agent-notice" :items="queue"
             :busy="!agentComposer.reachable.value || agentComposer.sending.value || linked?.locked"
             :is-changing="agentSession.isQueueChanging"
