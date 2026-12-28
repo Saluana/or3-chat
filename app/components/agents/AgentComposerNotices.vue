@@ -2,7 +2,7 @@
 import './agent-notice.css';
 import { computed, defineAsyncComponent } from 'vue';
 import { useToast } from '#imports';
-import AgentQueuedMessages from '~/components/agents/AgentQueuedMessages.vue';
+import ChatQueuedMessages from '~/components/chat/ChatQueuedMessages.vue';
 import LinkedComposerStatus from '~/components/agents/link/LinkedComposerStatus.vue';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import type { useAgentComposer } from '~/composables/agents/useAgentComposer';
@@ -53,7 +53,7 @@ async function resumeAgent() {
             @retry="agentComposer.retry()" @reconnect="agentComposer.reconnect()"
             @check-result="agentComposer.checkResult()" @acknowledge="agentComposer.acknowledge()"
             @sign-in="agentComposer.signIn()" @cancel-sign-in="agentSession.cancelSignIn()" @resume="resumeAgent" />
-        <AgentQueuedMessages v-if="queue.length" class="agent-notice" :items="queue"
+        <ChatQueuedMessages v-if="queue.length" class="agent-notice" :items="queue"
             :busy="!agentComposer.reachable.value || agentComposer.sending.value || linked?.locked"
             :is-changing="agentSession.isQueueChanging"
             @send="agentComposer.sendQueued" @edit="agentComposer.editQueued" @remove="remove" />

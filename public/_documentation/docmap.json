@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, check model compatibility, configure per-chat plugin and connector switches, pin chats and documents, recover drafts and saved work, and review or restore older copies in Saved drafts and reuse reasoning settings. Confirm IME text before choosing mentions, tags or widgets."
+                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, queue follow-ups, steer a reply, enable decision-model system prompt selection, check model compatibility, configure per-chat plugin and connector switches, pin chats and documents, recover drafts and saved work, and review or restore older copies in Saved drafts and reuse reasoning settings. Confirm IME text before choosing mentions, tags or widgets."
                 },
                 {
                     "name": "command-palette.md",

@@ -386,6 +386,51 @@ describe('ChatInputDropper', () => {
         useWorkspaceTabDrafts().clear();
     });
 
+    it('never injects a queued follow-up into a new conversation during an asynchronous send hook', async () => {
+        const client = process.client;
+        process.client = true;
+        const entered = deferred<void>(), hook = deferred<void>(), reply = deferred<SendResult>();
+        const threadId = crypto.randomUUID();
+        const noticesTarget = document.createElement("div");
+        const wrapper = mount(ChatInputDropper, {
+            props: { noticesTarget, loading: true, streaming: true, threadId, queueAfter: reply.promise },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        try {
+            const vm = wrapper.vm as unknown as { setText(text: string): void };
+            await flushPromises();
+            vm.setText('Do this next');
+            await vi.waitFor(() => expect(wrapper.get<HTMLButtonElement>('[aria-label="Send after this reply"]').element.disabled).toBe(false));
+            await wrapper.get('[aria-label="Send after this reply"]').trigger('click');
+            expect(noticesTarget.textContent).toContain('Do this next');
+            beforeSendAction.apply = async () => { entered.resolve(); await hook.promise; };
+            await wrapper.setProps({ loading: false, streaming: false, queueAfter: undefined });
+            reply.resolve({ status: 'complete', requestId: 'first', userMessageId: 'one', assistantMessageId: 'two' });
+            await entered.promise;
+            await wrapper.setProps({ threadId: 'another-chat' });
+            vm.setText('This belongs here');
+            hook.resolve();
+            await flushPromises();
+            expect(wrapper.emitted('send')).toBeUndefined();
+            expect(noticesTarget.hasChildNodes()).toBe(false);
+            await wrapper.setProps({ threadId });
+            expect(noticesTarget.textContent).toContain('Do this next');
+            noticesTarget.querySelector<HTMLButtonElement>('[aria-label="Remove queued message"]')?.click();
+        } finally { hook.resolve(); wrapper.unmount(); process.client = client; }
+    });
+
+    it('keeps Stop as the only send control for a stream without its own completion promise', async () => {
+        const wrapper = mount(ChatInputDropper, { props: { loading: true, streaming: true, threadId: 'reattached' },
+            global: { mocks: { $theme: createThemeMock() } } });
+        const vm = wrapper.vm as unknown as { setText(text: string): void; triggerSend(): Promise<SendResult> };
+        vm.setText('Keep my draft');
+        await flushPromises();
+        expect(wrapper.find('[aria-label="Stop generation"]').exists()).toBe(true);
+        expect(wrapper.find('[aria-label="Send after this reply"]').exists()).toBe(false);
+        expect(await vm.triggerSend()).toMatchObject({ status: 'rejected', reason: 'busy' });
+        expect(wrapper.emitted('send')).toBeUndefined();
+    });
+
     it('waits for every picked CSV before sending the prompt and pasted block', async () => {
         const client = process.client;
         process.client = true;

@@ -1,11 +1,14 @@
 <script setup lang="ts">
-/** Messages written while the agent was busy. The connector sends them, so the tab can be closed. */
+/** The host owns delivery. Both ordinary chats and agent conversations use the same rows. */
+import '../agents/agent-notice.css';
 import { useIcon } from '~/composables/useIcon';
 import type { AgentQueuedMessage } from '~~/shared/agents/types';
 
 const props = defineProps<{
     items: AgentQueuedMessage[];
     busy?: boolean;
+    editing?: string;
+    disableSend?: boolean;
     isChanging?: (id: string) => boolean;
 }>();
 const disabled = (id: string) => props.busy || props.isChanging?.(id);
@@ -32,31 +35,33 @@ const sendLabel = (item: AgentQueuedMessage) => item.state === 'unsure' ? 'Send 
 <template>
     <ul class="agent-queue" aria-label="Queued messages" @click.stop>
         <li v-for="item in items" :key="item.id" class="agent-queue__row" :data-status="item.state">
-            <UIcon :name="item.state === 'unsure' ? unsureIcon : item.state === 'held' ? heldIcon : waitIcon"
-                class="agent-queue__icon" :title="status(item)" aria-hidden="true" />
-            <span class="agent-queue__copy">
-                <span class="agent-queue__text" :title="item.text || item.fileNames.join(', ')">{{ label(item) }}</span>
-                <span :class="item.state === 'waiting' || item.state === 'held' ? 'sr-only' : 'agent-queue__status'">{{ status(item) }}</span>
-            </span>
-            <span v-if="item.text && item.fileNames.length" class="agent-queue__files" :title="item.fileNames.join(', ')">
-                <UIcon :name="fileIcon" class="agent-queue__icon" aria-hidden="true" />
-                {{ item.fileNames.length }}<span class="sr-only"> attached: {{ item.fileNames.join(', ') }}</span>
-            </span>
-            <template v-if="item.state !== 'sending'">
-                <UButton v-if="settled(item)" type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="sendIcon"
-                    :disabled="disabled(item.id)" :aria-label="sendLabel(item)" :title="sendLabel(item)" data-queue-send @click="emit('send', item.id)" />
-                <UButton type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="editIcon"
-                    :disabled="disabled(item.id)" aria-label="Edit queued message" title="Edit" @click="emit('edit', item.id)" />
-                <UButton type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="removeIcon"
-                    :disabled="disabled(item.id)" aria-label="Remove queued message" title="Remove" @click="emit('remove', item.id)" />
+            <slot v-if="editing === item.id" name="editor" />
+            <template v-else>
+                <UIcon :name="item.state === 'unsure' ? unsureIcon : item.state === 'held' ? heldIcon : waitIcon"
+                    class="agent-queue__icon" :title="status(item)" aria-hidden="true" />
+                <span class="agent-queue__copy">
+                    <span class="agent-queue__text" :title="item.text || item.fileNames.join(', ')">{{ label(item) }}</span>
+                    <span :class="item.state === 'waiting' || item.state === 'held' ? 'sr-only' : 'agent-queue__status'">{{ status(item) }}</span>
+                </span>
+                <span v-if="item.text && item.fileNames.length" class="agent-queue__files" :title="item.fileNames.join(', ')">
+                    <UIcon :name="fileIcon" class="agent-queue__icon" aria-hidden="true" />
+                    {{ item.fileNames.length }}<span class="sr-only"> attached: {{ item.fileNames.join(', ') }}</span>
+                </span>
+                <template v-if="item.state !== 'sending'">
+                    <UButton v-if="settled(item)" type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="sendIcon"
+                        :disabled="disableSend || disabled(item.id)" :aria-label="sendLabel(item)" :title="sendLabel(item)" data-queue-send @click="emit('send', item.id)" />
+                    <UButton type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="editIcon"
+                        :disabled="disabled(item.id)" aria-label="Edit queued message" title="Edit" @click="emit('edit', item.id)" />
+                    <UButton type="button" color="neutral" variant="ghost" size="xs" square class="agent-queue__button" :icon="removeIcon"
+                        :disabled="disabled(item.id)" aria-label="Remove queued message" title="Remove" @click="emit('remove', item.id)" />
+                </template>
             </template>
         </li>
     </ul>
 </template>
 
 <style scoped>
-.agent-queue { container: agent-queue / inline-size; display: flex; max-height: 9rem; flex-direction: column; margin: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
-.agent-queue.agent-notice { padding: 0.25rem 0.375rem 0.25rem 0.75rem; }
+.agent-queue { container: agent-queue / inline-size; display: flex; max-height: 9rem; flex-direction: column; margin: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; scrollbar-width: thin; padding: 0.25rem 0.375rem 0.25rem 0.75rem; }
 .agent-queue__row { display: flex; flex: none; min-width: 0; align-items: center; color: var(--md-on-surface); font-size: 0.8125rem; }
 .agent-queue__icon, .agent-queue__button :deep([data-slot='leadingIcon']) { flex: none; width: 0.875rem; height: 0.875rem; }
 .agent-queue__icon, .agent-queue__button { color: var(--md-on-surface-variant); }

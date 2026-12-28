@@ -38,6 +38,8 @@ const localStorageMock = (() => {
 const sessionStorageMock = (() => {
     let store = new Map<string, string>();
     return {
+        get length() { return store.size; },
+        key: (index: number) => [...store.keys()][index] ?? null,
         getItem: (key: string) => store.get(key) ?? null,
         setItem: (key: string, value: string) => {
             store.set(key, String(value));
@@ -67,6 +69,24 @@ describe('logoutCleanup', () => {
         state.value.openrouterKey = 'key';
         localStorageMock.clear();
         sessionStorageMock.clear();
+    });
+
+    it('preserves queued drafts on startup and clears them synchronously on sign-out', async () => {
+        const { logoutCleanup } = await import('~/utils/logout-cleanup');
+        const { CHAT_QUEUE_PREFIX, chatQueueEpoch } = await import('~/utils/chat/queue-session');
+        const before = chatQueueEpoch.value;
+        sessionStorage.setItem(CHAT_QUEUE_PREFIX + 'first', 'first');
+        sessionStorage.setItem(CHAT_QUEUE_PREFIX + 'second', 'second');
+        sessionStorage.setItem('other', 'keep');
+        await logoutCleanup(undefined, { preservePluginSecrets: true, preserveWorkspaceCaches: true });
+        expect(sessionStorage.getItem(CHAT_QUEUE_PREFIX + 'first')).toBe('first');
+        expect(chatQueueEpoch.value).toBe(before);
+        const pending = logoutCleanup();
+        expect(chatQueueEpoch.value).toBe(before + 1);
+        expect(sessionStorage.getItem(CHAT_QUEUE_PREFIX + 'first')).toBeNull();
+        expect(sessionStorage.getItem(CHAT_QUEUE_PREFIX + 'second')).toBeNull();
+        expect(sessionStorage.getItem('other')).toBe('keep');
+        await pending;
     });
 
     it('keeps workspace links at startup and removes all browser keys on logout', async () => {

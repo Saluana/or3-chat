@@ -9,7 +9,7 @@ import AgentApprovalCard from '../AgentApprovalCard.vue';
 import AgentChatSettingsView from '../AgentChatSettingsView.vue';
 import AgentConnectCard from '../AgentConnectCard.vue';
 import AgentConnectionBanner from '../AgentConnectionBanner.vue';
-import AgentQueuedMessages from '../AgentQueuedMessages.vue';
+import ChatQueuedMessages from '~/components/chat/ChatQueuedMessages.vue';
 import AgentThreadDialog from '../AgentThreadDialog.vue';
 
 vi.mock('#imports', () => ({ useToast: () => ({ add: vi.fn() }) }));
@@ -275,7 +275,7 @@ describe('rename and delete dialogs', () => {
 describe('queued messages', () => {
     it('locks only the row being edited unless the whole queue is unavailable', async () => {
         const items = ['first', 'second'].map(id => ({ id, text: id, fileNames: [], state: 'held' as const }));
-        const wrapper = mount(AgentQueuedMessages, { props: { items, isChanging: id => id === 'first' } });
+        const wrapper = mount(ChatQueuedMessages, { props: { items, isChanging: id => id === 'first' } });
         const disabled = () => wrapper.findAll('button:disabled').length;
         expect(disabled()).toBe(3);
         expect(wrapper.findAll('li')[1]!.find('button:disabled').exists()).toBe(false);
@@ -287,7 +287,7 @@ describe('queued messages', () => {
 
     it('offers Send only for a message that waits on the owner', async () => {
         const item = { text: 'Two\nlines', fileNames: [] };
-        const wrapper = mount(AgentQueuedMessages, { props: { items: [
+        const wrapper = mount(ChatQueuedMessages, { props: { items: [
             { ...item, id: 'a', state: 'waiting' as const }, { ...item, id: 'b', state: 'held' as const }, { ...item, id: 'c', state: 'unsure' as const },
         ] } });
         expect(wrapper.findAll('.agent-queue__text')[0]!.text()).toBe('Two lines');

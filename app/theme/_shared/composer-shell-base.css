@@ -174,7 +174,7 @@
             flex: 1 !important;
         }
     }
-    &.chat-input-main--has-quote:not(.chat-input-main--multiline) .chat-input-editor-container {
+    &.chat-input-main--extra-action:not(.chat-input-main--multiline) .chat-input-editor-container {
         padding-inline-end: 6rem !important;
     }
     /* An agent's permission and model buttons don't fit beside the draft, so they

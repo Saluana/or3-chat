@@ -52,6 +52,16 @@ If the selected model cannot use an enabled plugin or connector, the composer wa
 
 Choose a model with the capabilities your request needs. For an image or file, use the attachment control and select a compatible model. Wait for **Send message** to become available while OR3 prepares your attachments. A text-only model cannot be assumed to understand an image. If an attachment cannot be prepared, remove it or reattach the original file and try again. Sent attachments keep their selected filenames, even when two selections share the same file contents.
 
+### Send a follow-up while the model replies
+
+While a reply is streaming in this chat, type another message and choose **Send after this reply**. You can also press **Enter** if that normally sends your message. Follow-ups appear above the input. You can edit or remove them before they send. Each one waits for the previous reply to finish.
+
+To change direction immediately, press and hold the same send arrow, then release. On desktop you can also click it while holding Command or Ctrl. OR3 stops the current reply, keeps the partial text and sends your instruction as a new message before the other follow-ups. This starts a new model request and may cost extra.
+
+**Stop generation** pauses the queue. A failed reply or an unconfirmed stop also leaves messages unsent. If you leave the chat or reload this browser tab, check the queue when you return. Use the arrow beside a paused message to send it. Check the conversation before resending a message marked **May have been sent**.
+
+The queue stays in this browser tab until you close it or sign out. Attachments depend on the original files remaining available.
+
 ## 3. Check that your work is saved
 
 After the response completes, reload the page and reopen the chat from the sidebar or [command palette](/documentation/start/command-palette). Your conversation should still be there in the same browser profile and workspace.

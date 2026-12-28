@@ -13,7 +13,7 @@
                 'chat-input-main--agent': agentMode,
                 'chat-input-main--has-attachments': uploadedImages.length > 0 || largeTextBlocks.length > 0 || attachmentTrayCollapsing,
                 'chat-input-main--has-compat': modelCannotReadAttachments && !streaming,
-                'chat-input-main--has-quote': showTouchQuote,
+                'chat-input-main--extra-action': showTouchQuote || (canQueue && hasSendableDraft),
             },
             mainContainerProps?.class || '',
         ]"
@@ -24,6 +24,18 @@
         <AgentCommandMenu v-if="agentCommands?.length"
             ref="commandMenu" :key="props.threadId" :commands="agentCommands" :agent="agentLabel"
             :focused="commandFocused" :text="promptText" @choose="insertAgentCommand" />
+        <Teleport v-if="queuedItems.length && noticesTarget" :to="noticesTarget">
+            <ChatQueuedMessages class="agent-notice"
+                :items="queuedItems" :editing="queueEditor?.id" :busy="chatQueue.editingElsewhere.value"
+                :disable-send="!!streaming || sendBusy || !!queueEditor"
+                :is-changing="id => !!queueEditor && queueEditor.id !== id"
+                @send="chatQueue.send" @edit="chatQueue.edit" @remove="removeQueued">
+                <template #editor>
+                    <ChatQueuedEditor v-if="queueEditor" :key="queueEditor.id" :item="queueEditor"
+                        @finish="chatQueue.finishEdit" />
+                </template>
+            </ChatQueuedMessages>
+        </Teleport>
         <PassageQuoteQueue :model-value="quotes" :added-id="addedQuoteId" @update:model-value="updateQuotes" />
         <Teleport to="body">
             <template v-if="quoteAnchor && !touchQuote && !alreadyQuoted">
@@ -174,7 +186,7 @@
                         @click="triggerFileInput"
                         type="button"
                         aria-label="Add attachments"
-                        :disabled="loading"
+                        :disabled="loading && !canQueue"
                     >
                         <UIcon :name="iconAttach" class="w-4 h-4" />
                     </UButton>
@@ -344,7 +356,7 @@
                         @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
                         :aria-label="alreadyQuoted ? 'Quoted' : 'Quote'"
                         :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage" />
-                <UButton v-if="agentMode && showStop && hasSendableDraft" v-bind="stopButtonProps" class="chat-input-stop-btn me-2 sm:me-0"
+                <UButton v-if="(agentMode || canQueue) && showStop && hasSendableDraft" v-bind="stopButtonProps" class="chat-input-stop-btn me-2 sm:me-0"
                     type="button" aria-label="Stop generation" @click="handleStopClick">
                     <UIcon :name="iconStop" class="w-4 h-4" />
                 </UButton>
@@ -352,9 +364,12 @@
                     <Transition name="or3-fade" @before-leave="makeLeavingInert">
                     <UButton
                         class="chat-input-send-btn"
-                        v-if="!showStop || (agentMode && hasSendableDraft)"
+                        v-if="!showStop || ((agentMode || canQueue) && hasSendableDraft)"
                         key="send"
                         v-bind="sendButtonProps"
+                        @pointerdown="beginSendPress"
+                        @pointercancel="sendPress = undefined"
+                        @contextmenu="canQueue && $event.preventDefault()"
                         @touchstart.passive="sendTouch.onTouchstart"
                         @touchmove.passive="sendTouch.onTouchmove"
                         @touchcancel="sendTouch.onTouchcancel"
@@ -419,7 +434,7 @@
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
                     @click.stop="removeImage(image.index)"
-                    :disabled="loading"
+                    :disabled="loading && !canQueue"
                     aria-label="Remove image"
                     :aria-describedby="`${attachmentNameId}-${image.index}`"
                 />
@@ -463,7 +478,7 @@
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
                     @click.stop="removeImage(file.index)"
-                    :disabled="loading"
+                    :disabled="loading && !canQueue"
                     :aria-label="`Remove ${file.kind === 'pdf' ? 'PDF' : FILE_LABELS[file.kind].toLowerCase()}`"
                     :aria-describedby="`${attachmentNameId}-${file.index}`"
                 />
@@ -500,7 +515,7 @@
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
                     @click.stop="removeTextBlock(tIndex)"
-                    :disabled="loading"
+                    :disabled="loading && !canQueue"
                     aria-label="Remove text block"
                 />
             </div>
@@ -636,6 +651,9 @@ import {
     hasDurableSendAcceptance,
     type SendResult,
 } from '~/utils/chat/types';
+import { useChatQueue, type QueuedSend } from '~/composables/chat/useChatQueue';
+import ChatQueuedMessages from './ChatQueuedMessages.vue';
+import ChatQueuedEditor from './ChatQueuedEditor.vue';
 import PassageQuoteQueue from './chat-input/PassageQuoteQueue.vue';
 import { usePassageSelection } from './chat-input/usePassageSelection';
 import type { PassageQuote } from './chat-input/types';
@@ -866,6 +884,7 @@ const props = defineProps<{
     containerWidth?: number;
     threadId?: string;
     streaming?: boolean; // assistant response streaming
+    queueAfter?: Promise<SendResult>;
     paneId?: string; // provided by ChatContainer so the bridge can key this input
     tabId?: string; // owns ephemeral composer state across pane switches
     contextRevision?: unknown;
@@ -1595,9 +1614,10 @@ function queuePassage() {
     }
 }
 const quoteTouch = useTouchActivation<void>(queuePassage);
-const quotedText = computed(() => quotes.value.map(q =>
+const formatQuotes = (items: PassageQuote[]) => items.map(q =>
     [q.text.split(/\r?\n/u).map(line => '> ' + line).join('\n'), q.comment].filter(Boolean).join('\n\n')
-).join('\n\n'));
+).join('\n\n');
+const quotedText = computed(() => formatQuotes(quotes.value));
 const toolScope = { threadId: ordinaryThreadId, draftId: () => promptOwnerId.value };
 const composerTools = useChatToolPreferences(toolScope);
 const contextPreview = useContextPreview({ ...toolScope, toolPreferences: composerTools, model: previewModel,
@@ -2335,7 +2355,28 @@ const handleContainerClick = (event: MouseEvent) => {
 
 const sendBlock = shallowRef<Extract<SendResult, { status: 'rejected' | 'failed' }>>();
 const lossyPreview = shallowRef<import('~/utils/chat/lossy-request').LossyRequestPreview>();
-const stopContextWorkspace = subscribeActiveWorkspaceDb(() => { sendBlock.value = undefined; lossyPreview.value = undefined; });
+const queueWorkspace = ref(getWorkspaceGeneration());
+const stopContextWorkspace = subscribeActiveWorkspaceDb(() => {
+    queueWorkspace.value = getWorkspaceGeneration();
+    sendBlock.value = undefined; lossyPreview.value = undefined;
+});
+const chatQueue = useChatQueue({
+    thread: () => composerMounted.value ? ordinaryThreadId() : undefined,
+    scope: () => {
+        void draftAccountId.value;
+        void queueWorkspace.value;
+        return tabDrafts.scope();
+    },
+    active: () => inputActive.value && !componentDisposed && !agentMode.value,
+    send: queued => performSend({}, undefined, queued),
+    warn: title => toast.add({ title, color: 'warning' }),
+});
+const { items: queuedItems, editing: queueEditor } = chatQueue;
+const canQueue = computed(() => !!props.queueAfter && !!streaming.value && !agentMode.value && !chatQueue.steering.value);
+function removeQueued(id: string) {
+    const undo = chatQueue.remove(id);
+    if (undo) toast.add({ title: 'Message removed', actions: [{ label: 'Undo', onClick: undo }] });
+}
 onBeforeUnmount(stopContextWorkspace);
 // Compare each source independently; a watch getter returning a new array
 // would also invalidate when a dependency republishes an unchanged value.
@@ -2388,7 +2429,7 @@ const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(t
 const sendBusy = computed(() => agentMode.value
     ? agentComposer.sending.value || agentComposer.readingFiles.value
     : composerMounted.value && (
-        props.historyLoading || loading.value || toolPolicyPending.value ||
+        props.historyLoading || (loading.value && !canQueue.value) || toolPolicyPending.value ||
         pendingTextImports.value > 0 || getPendingAttachmentCount(attachments.value) > 0
     ));
 const canRunBackgroundTools = computed(() => {
@@ -2533,14 +2574,18 @@ const showStop = computed(() => agentMode.value
     ? agentComposer.showStop.value
     : streaming.value);
 async function handleStopClick() {
-    if (!agentMode.value) return emit('stop-stream');
+    if (!agentMode.value) {
+        chatQueue.stop();
+        return emit('stop-stream');
+    }
     const result = await agentComposer.cancel();
     if (!result.ok && result.error) toast.add({ title: result.error, color: 'warning' });
 }
 // A short yes or no can answer the pending permission immediately.
-const queueingMessage = computed(() => agentMode.value && agentComposer.working.value &&
-    !agentComposer.approvals.value.some(request => request.kind === 'approval'));
+const queueingMessage = computed(() => canQueue.value || (agentMode.value && agentComposer.working.value &&
+    !agentComposer.approvals.value.some(request => request.kind === 'approval')));
 const sendTitle = computed(() => {
+    if (canQueue.value) return 'Send after this reply. Hold to stop this reply and send now.';
     if (queueingMessage.value) return 'Send after this reply';
     if (agentMode.value) return agentComposer.readiness.value.message;
     return props.historyLoading ? 'Loading conversation history' : undefined;
@@ -2563,9 +2608,17 @@ async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfir
     }
     return result;
 }
-const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview }, explicitText?: string): Promise<SendResult> => {
+const performSend = async (
+    decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview },
+    explicitText?: string, queued?: QueuedSend, steer = false
+): Promise<SendResult> => {
     const independent = explicitText !== undefined;
-    if (props.historyLoading || props.loading || toolPolicyPending.value) return { status: 'rejected', reason: 'busy' };
+    const after = !independent && !queued && !decision.inspectLossyRequest && !decision.lossyConfirmation && canQueue.value
+        ? props.queueAfter : undefined;
+    if (props.historyLoading || (props.loading && !after) || toolPolicyPending.value || (steer && !after) ||
+        (queued && (!queued.current() || props.streaming))) return { status: 'rejected', reason: 'busy' };
+    if (queued && queued.draft.composer?.model !== selectedModel.value)
+        return { status: 'rejected', reason: 'unavailable', error: 'Switch back to the queued model to send this message.' };
     if (unavailableModelMessage.value) return { status: 'rejected', reason: 'unavailable', error: unavailableModelMessage.value };
     if (toolPolicyError.value) return { status: 'rejected', reason: 'unavailable', error: toolPolicyError.value };
     if (viewOnly.value) return { status: 'rejected', reason: 'unavailable' };
@@ -2578,15 +2631,17 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
                 : 'Reconnect to send your message. Your draft is still here.',
         };
     }
-    const compatibilityMessage = independent ? toolCompatibilityMessage.value : modelCompatibilityMessage.value;
+    if (queued?.attachments.some(unsupportedAttachment))
+        return { status: 'rejected', reason: 'client_limit', error: 'The queued model can’t read these attachments.' };
+    const compatibilityMessage = independent || queued ? toolCompatibilityMessage.value : modelCompatibilityMessage.value;
     if (compatibilityMessage) return { status: 'rejected', reason: 'client_limit', error: compatibilityMessage };
     // Account first: a signed-out visitor cannot use any key, so never ask for one.
     if (signInRequired.value) {
-        promptSignIn();
+        if (!queued) promptSignIn();
         return { status: 'rejected', reason: 'missing_credentials' };
     }
     if (
-        !independent && !guardPendingAttachmentSend(attachments.value, toast, {
+        !independent && !queued && !guardPendingAttachmentSend(attachments.value, toast, {
             pendingTextImports: pendingTextImports.value,
             description: 'Please wait for attachments to finish before sending.',
             duration: 2600,
@@ -2631,28 +2686,42 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         });
         return { status: 'rejected', reason: 'missing_credentials' };
     }
-    if (independent ? explicitText.trim() : hasSendableDraft.value) {
+    if (queued || (independent ? explicitText.trim() : hasSendableDraft.value)) {
         // Provide the current editor JSON to hooks so downstream filters (mentions)
         // can extract structured mentions before the text is flattened.
         // Programmatic text is literal text, never editor HTML or the user's mentions.
-        const submittedText = independent ? explicitText : promptText.value;
-        const editorJson = independent ? undefined : editor.value?.getJSON() ?? pendingRestoredEditorJson;
+        const submittedText = queued?.draft.text ?? (independent ? explicitText : promptText.value);
+        const editorJson = queued ? queued.draft.editorJson : independent ? undefined : editor.value?.getJSON() ?? pendingRestoredEditorJson;
         const submittedEditorDoc = structuredClone(editorJson ?? plainTextDoc(submittedText));
-        const submittedQuotes = independent ? [] : quotes.value.slice();
-        const messageText = independent ? explicitText : [quotedText.value, submittedText].filter(Boolean).join('\n\n');
-        const submittedAttachments = independent ? [] : attachments.value.slice();
-        const submittedLargeTexts = independent ? [] : largeTextBlocks.value.slice();
+        const submittedQuotes = queued ? queued.draft.quotes ?? [] : independent ? [] : quotes.value.slice();
+        const messageText = independent ? explicitText : [formatQuotes(submittedQuotes), submittedText].filter(Boolean).join('\n\n');
+        const submittedAttachments = queued?.attachments ?? (independent ? [] : attachments.value.slice());
+        const submittedLargeTexts = queued?.draft.largeTextBlocks ?? (independent ? [] : largeTextBlocks.value.slice());
         const submittedTabId = props.tabId; const submittedThreadId = props.threadId;
         const submittedScope = draftScope;
         const submittedWorkspaceGeneration = getWorkspaceGeneration();
-        const submittedSettings = {
+        const submittedSettings = queued?.draft.composer ?? {
             model: selectedModel.value,
             modelVariant: modelVariant.value,
             thinkingEnabled: thinkingEnabled.value && modelSupportsThinking.value,
             reasoningEffort: thinkingEnabled.value && modelSupportsThinking.value ? reasoningEffort.value ?? null : null,
         };
-        // Programmatic sends and context previews never own the user's draft.
-        const ownsDraft = !independent && !decision.inspectLossyRequest;
+        if (after) {
+            if (submittedScope.key !== tabDrafts.scope().key || restoringDraft.value ||
+                !chatQueue.enqueue({
+                    version: 1, text: submittedText, editorJson: submittedEditorDoc, quotes: submittedQuotes,
+                    attachments: submittedAttachments, largeTextBlocks: submittedLargeTexts,
+                    composer: { ...submittedSettings, reasoningEffort: submittedSettings.reasoningEffort ?? undefined },
+                    updatedAt: Date.now(),
+                }, after, steer)) return { status: 'rejected', reason: 'busy' };
+            clearSubmittedDraft();
+            tabDrafts.discard(submittedTabId, submittedScope);
+            for (const file of submittedAttachments) releaseAttachment(file);
+            if (steer) emit('stop-stream');
+            return { status: 'accepted', requestId: 'queued' };
+        }
+        // Programmatic sends, queued follow-ups and previews never own the live draft.
+        const ownsDraft = !independent && !queued && !decision.inspectLossyRequest;
         if (ownsDraft) {
             captureDraft();
             clearSubmittedDraft();
@@ -2672,7 +2741,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
                 // Silently handle editor JSON dispatch failure
             }
 
-            if (componentDisposed || getWorkspaceGeneration() !== submittedWorkspaceGeneration
+            if (componentDisposed || (queued && !queued.current()) || getWorkspaceGeneration() !== submittedWorkspaceGeneration
                 || submittedScope.key !== tabDrafts.scope().key
                 || props.tabId !== submittedTabId || props.threadId !== submittedThreadId) {
                 return { status: 'rejected', reason: 'filtered' };
@@ -2709,6 +2778,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
             status: 'failed', requestId: 'composer-send', reason: 'stream_error',
             error: error instanceof Error ? error.message : String(error),
         }));
+        queued?.accepted(acceptance);
         const accepted = hasDurableSendAcceptance(acceptance) && acceptance.status !== 'failed' && acceptance.status !== 'aborted';
         const sameScope = getWorkspaceGeneration() === submittedWorkspaceGeneration && submittedScope.key === tabDrafts.scope().key;
         // An agent composer is never the view an ordinary send came from.
@@ -2775,9 +2845,22 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
     return { status: 'rejected', reason: 'filtered' };
 };
 
-const sendTouch = useTouchActivation<void>(handleSendClick);
-
-function handleSendClick(): void {
+// Only a deliberate hold on the same streaming reply can interrupt it.
+let sendPress: { turn: Promise<SendResult>; start: number } | undefined;
+function beginSendPress(event: PointerEvent) {
+    sendPress = event.button === 0 && canQueue.value && props.queueAfter
+        ? { turn: props.queueAfter, start: performance.now() } : undefined;
+}
+const sendTouch = useTouchActivation<void>(() => handleSendClick());
+function handleSendClick(event?: MouseEvent): void {
+    const press = sendPress;
+    sendPress = undefined;
+    const held = press && press.turn === props.queueAfter && event?.detail !== 0 &&
+        performance.now() - press.start >= 650;
+    if (canQueue.value && (held || event?.metaKey || event?.ctrlKey)) {
+        void performSend({}, undefined, undefined, true);
+        return;
+    }
     void handleSend();
 }
 

@@ -116,6 +116,7 @@ async function qualifyHistory() {
     } finally { evidenceRunning.value = false; }
 }
 const turnActionsJourney = useRoute().query.turns === '1';
+const holdFirstReply = useRoute().query.holdFirstReply === '1';
 const answerRevisionsJourney = useRoute().query.revisions === '1';
 const holdRetryJourney = useRoute().query.holdRetry === '1';
 const holdEditJourney = useRoute().query.holdEdit === '1';
@@ -325,11 +326,16 @@ function installDeterministicFetch(): void {
 
         const body = await requestBody(input, init);
         const messages = Array.isArray(body.messages) ? body.messages : [];
+        let holdReply = false;
         if (turnActionsJourney) {
             const key = 'or3:e2e:turn-requests';
             const requests = JSON.parse(localStorage.getItem(key) ?? '[]') as unknown[];
+            holdReply = holdFirstReply && !requests.length;
             localStorage.setItem(key, JSON.stringify([...requests, messages.map(message => ({
                 role: (message as { role: string }).role, text: messageText(message),
+                ...(attachmentJourney && Array.isArray(message.content)
+                    ? { images: message.content.filter((part: { type?: string }) => part.type === 'image_url').length }
+                    : {}),
             }))]));
         }
         if (plainModelJourney) {
@@ -386,13 +392,13 @@ function installDeterministicFetch(): void {
         const signal =
             init?.signal ?? (input instanceof Request ? input.signal : null);
 
-        let releaseHeldSummary: (() => void) | undefined;
+        let releaseHeldResponse: (() => void) | undefined;
         const stream = new ReadableStream<Uint8Array>({
             async start(controller) {
                 let stopped = false;
                 const abort = () => {
                     stopped = true;
-                    releaseHeldSummary?.();
+                    releaseHeldResponse?.();
                     try {
                         controller.error(
                             signal?.reason ??
@@ -410,7 +416,7 @@ function installDeterministicFetch(): void {
                 try {
                     if (compactionJourney && messageText(messages[0]).startsWith('You summarize historical task context')) {
                         if (holdSummary.value) await new Promise<void>((resolve) => {
-                            releaseHeldSummary = resolve;
+                            releaseHeldResponse = resolve;
                             if (signal?.aborted) { resolve(); return; }
                             signal?.addEventListener('abort', () => resolve(), { once: true });
                         });
@@ -551,6 +557,18 @@ function installDeterministicFetch(): void {
                                   : ['The trip started', 'length'];
                         enqueue(sseChunk(content));
                         enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finishReason }] })}\n\n`));
+                    } else if (holdReply) {
+                        enqueue(sseChunk('Start at the harbour.'));
+                        await new Promise<void>(resolve => {
+                            const release = () => {
+                                window.removeEventListener('or3:e2e:release-reply', release);
+                                resolve();
+                            };
+                            releaseHeldResponse = release;
+                            window.addEventListener('or3:e2e:release-reply', release);
+                            if (signal?.aborted) release();
+                        });
+                        enqueue(sseChunk(' Walk along the coast.'));
                     } else if (text.includes('journey:stop')) {
                         enqueue(sseChunk('Partial response before stop.'));
                         await delay(1_200);
@@ -581,7 +599,7 @@ function installDeterministicFetch(): void {
                     signal?.removeEventListener('abort', abort);
                 }
             },
-            cancel() { releaseHeldSummary?.(); },
+            cancel() { releaseHeldResponse?.(); },
         });
 
         return new Response(stream, {

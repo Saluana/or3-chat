@@ -28,6 +28,7 @@ import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { stopWorkspacePluginsAndAwait } from '~/composables/plugins/workspace-plugin-coordinator';
 import { stopActivePortableRuntime } from '~/utils/plugins/portable-runtime-cleanup';
 import { clearAgentBrowserLinks } from './agents-browser-link';
+import { clearChatQueueSession } from './chat/queue-session';
 import { clearPrivateCaches } from './private-cache-reset';
 import { clearDevicePluginSecrets } from './plugins/device-secrets';
 
@@ -107,6 +108,7 @@ export async function logoutCleanup(
     const config = (nuxtApp?.$config ?? useRuntimeConfig()).public;
     const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
     if (!options.preservePluginSecrets) clearDevicePluginSecrets();
+    if (!options.preserveWorkspaceCaches) clearChatQueueSession();
     const clearLinks = options.preservePluginSecrets ? undefined : clearAgentBrowserLinks().catch(() => {});
     clearPrivateCaches();
     // Clear memory and invalidate pending reads before the first await. Start

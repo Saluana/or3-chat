@@ -2741,6 +2741,120 @@ async function editTurn(page: Page, oldText: string, newText: string, action = '
     await editor.getByRole('button', { name: action, exact: true, disabled: false }).click();
 }
 
+test.describe('ordinary chat queue', () => {
+    test.setTimeout(120_000);
+    const input = (page: Page) => page.getByRole('textbox', { name: 'Message input' });
+    const queue = (page: Page) => page.getByRole('list', { name: 'Queued messages' });
+    const release = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('or3:e2e:release-reply')));
+    const prompts = async (page: Page) => (await turnRequests(page)).map(request =>
+        request.findLast(message => message.role === 'user')?.text);
+    const first = 'Plan a day in Victoria.';
+    async function start(page: Page, query = '') {
+        await openChat(page, '?workspace=1&turns=1&holdFirstReply=1' + query);
+        await send(page, first);
+        await expect(turnRow(page, 'Start at the harbour.')).toBeVisible();
+    }
+    async function enqueue(page: Page, text: string, enter = false) {
+        await input(page).fill(text);
+        if (enter) await input(page).press('Enter');
+        else await page.getByRole('button', { name: 'Send after this reply' }).click();
+        await expect(queue(page)).toContainText(text);
+    }
+
+    test('edits in place and sends one follow-up at a time without clearing the next draft', async ({ page }, info) => {
+        await start(page);
+        await enqueue(page, 'Add a lunch stop.', true);
+        await enqueue(page, 'Estimate the cost.');
+        await input(page).fill('How long is the walk?');
+        await queue(page).getByRole('button', { name: 'Edit queued message' }).first().click();
+        await queue(page).getByRole('textbox', { name: 'Queued message' }).fill('Suggest a café.');
+        await queue(page).getByRole('button', { name: 'Save' }).click();
+        await expect(queue(page)).toContainText('Suggest a café.');
+        await expect(input(page)).toHaveText('How long is the walk?');
+        expect(await prompts(page)).toEqual([first]);
+        await page.screenshot({ path: info.outputPath('queued-follow-ups.png'), animations: 'disabled' });
+        await release(page);
+        await expect(turnRow(page, 'Reply to Estimate the cost.')).toBeVisible();
+        expect(await prompts(page)).toEqual([first, 'Suggest a café.', 'Estimate the cost.']);
+        expect((await turnRequests(page))[2]).toContainEqual({ role: 'assistant', text: 'Reply to Suggest a café.' });
+        await expect(queue(page)).toHaveCount(0);
+        await expect(input(page)).toHaveText('How long is the walk?');
+    });
+
+    test('Stop holds the queued text and image across reload until explicitly sent', async ({ page }) => {
+        await start(page, '&attachment=1');
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
+        await (await chooser).setFiles(fixturePng);
+        await expect(page.getByRole('button', { name: 'Remove image', exact: true })).toBeVisible();
+        await enqueue(page, 'Suggest a café.');
+        await page.getByRole('button', { name: 'Stop generation' }).click();
+        const held = queue(page).getByRole('button', { name: 'Send queued message' });
+        await expect(held).toBeEnabled();
+        await page.reload();
+        await expect(held).toBeEnabled({ timeout: 30_000 });
+        await expect(queue(page)).toContainText(fixturePng.name);
+        expect(await prompts(page)).toEqual([first]);
+        await held.click();
+        await expect(page.getByText(/^Reply to Suggest a café\./)).toBeVisible();
+        expect(await prompts(page)).toEqual([first, expect.stringContaining('Suggest a café.')]);
+        expect((await turnRequests(page))[1]).toContainEqual({ role: 'user', text: expect.stringContaining('Suggest a café.'), images: 1 });
+    });
+
+    test('undo restores a removed follow-up without sending it unexpectedly', async ({ page }) => {
+        await start(page);
+        await enqueue(page, 'Estimate the cost.');
+        await queue(page).getByRole('button', { name: 'Remove queued message' }).click();
+        await expect(queue(page)).toHaveCount(0);
+        await page.getByRole('button', { name: 'Undo', exact: true }).click();
+        await expect(queue(page)).toContainText('Estimate the cost.');
+        await release(page);
+        await expect(queue(page).getByRole('button', { name: 'Send queued message' })).toBeEnabled();
+        expect(await prompts(page)).toEqual([first]);
+    });
+
+    test('a failed follow-up holds the rest and does not replay the failed turn', async ({ page }) => {
+        await start(page);
+        await enqueue(page, 'journey:error');
+        await enqueue(page, 'Estimate the cost.');
+        await release(page);
+        await expect(queue(page).getByRole('button', { name: 'Send queued message' })).toBeEnabled();
+        await expect(queue(page)).toContainText('Estimate the cost.');
+        expect(await prompts(page)).toEqual([first, 'journey:error']);
+    });
+
+    test('steers on a phone while preserving the partial reply and queued follow-up', async ({ page }, info) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await start(page);
+        await enqueue(page, 'Estimate the cost.');
+        await input(page).fill('Keep it wheelchair accessible.');
+        const arrow = page.getByRole('button', { name: 'Send after this reply' });
+        await expect(arrow).toBeInViewport();
+        await expect(page.locator('[data-chat-input] [aria-label="Queued messages"]')).toHaveCount(0);
+        await expect(page.getByText('Steer', { exact: true })).toHaveCount(0);
+        const stop = page.getByRole('button', { name: 'Stop generation' });
+        await expect(stop).toHaveCount(1);
+        await expect(stop).toBeInViewport();
+        await page.screenshot({ path: info.outputPath('steer-phone.png'), animations: 'disabled' });
+        const point = await arrow.boundingBox();
+        if (!point) throw new Error('Send arrow is hidden');
+        const touch = await page.context().newCDPSession(page);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+            { x: point.x + point.width / 2, y: point.y + point.height / 2 },
+        ] });
+        await page.waitForTimeout(800); // Hold the same arrow past the steering threshold.
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await touch.detach();
+        await expect(turnRow(page, 'Reply to Estimate the cost.')).toBeVisible();
+        await expect(turnRow(page, 'Start at the harbour.')).toBeVisible();
+        expect(await prompts(page)).toEqual([first, 'Keep it wheelchair accessible.', 'Estimate the cost.']);
+        expect((await turnRequests(page))[1]).toContainEqual(expect.objectContaining({
+            role: 'assistant', text: expect.stringContaining('Start at the harbour.'),
+        }));
+        await expect(page.getByText(/Walk along the coast/)).toHaveCount(0);
+    });
+});
+
 test.describe('production chat journey', () => {
     test('latest-turn actions preserve three turns and send edited history on the next send', async ({ page }, info) => {
         test.setTimeout(120_000);

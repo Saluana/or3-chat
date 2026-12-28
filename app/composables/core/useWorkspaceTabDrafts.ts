@@ -519,7 +519,8 @@ async function hydrate(scope: WorkspaceDraftScope, requestedTab: string): Promis
 
 async function resolveAttachment(
     db: Or3DB,
-    ref: PersistedDraftAttachment
+    ref: PersistedDraftAttachment,
+    preview = true
 ): Promise<UploadedImage | null> {
     const [blob, meta] = await Promise.all([getFileBlob(ref.hash, db), db.file_meta.get(ref.hash)]);
     if (!blob || meta?.deleted) return null;
@@ -527,7 +528,7 @@ async function resolveAttachment(
     const file = new File([blob], ref.name, { type: mime });
     let url = '';
     try {
-        url = URL.createObjectURL(file);
+        if (preview) url = URL.createObjectURL(file);
     } catch {
         // Preview is optional; the file itself is what gets sent.
     }
@@ -811,3 +812,9 @@ export function useWorkspaceTabDrafts() {
         saveFailed: readonly(saveFailed),
     };
 }
+
+export {
+    toPersisted as serializeWorkspaceDraft,
+    fromPersisted as deserializeWorkspaceDraft,
+    resolveAttachment as resolveDraftAttachment,
+};

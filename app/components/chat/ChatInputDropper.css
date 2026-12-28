@@ -150,6 +150,8 @@ textarea,
 }
 
 @media (width < 768px), (pointer: coarse) {
+    .chat-input-send-btn { -webkit-touch-callout: none; touch-action: manipulation; }
+
     /* Reserve the full touch target so adjacent expanded hits cannot overlap. */
     .chat-input-attachment-btn,
     .chat-input-settings-btn,

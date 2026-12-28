@@ -213,9 +213,12 @@
                     class="chat-input pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2"
                 />
                 <div v-else :class="composerShell?.shellClass ?? 'contents'">
+                    <div ref="queueTarget" class="pointer-events-auto mx-auto w-full max-w-[780px] empty:hidden mb-2" />
                     <ChatInputDropper
+                        :notices-target="queueTarget"
                         ref="cardComposer"
                         v-bind="composerBindings"
+                        :queue-after="queueAfter"
                         :class="['chat-input pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2', composerShell?.dropperClass]"
                         :container-width="composerShell?.compactWidth ? 1 : containerWidth"
                     />
@@ -1287,6 +1290,7 @@ function waitForDurableSendAcceptance(
     });
 }
 
+const queueTarget = ref<HTMLElement>();
 const cardComposer = ref<{ captureDraft?: () => void; getSendOptions?: () => {
     model: string;
     modelVariant: import('~~/shared/openrouter/model-variants').OpenRouterModelVariant;
@@ -1338,6 +1342,15 @@ onBeforeUnmount(() => {
 });
 
 const tabSendTokens = new Map<string, object>();
+// Only a turn owned by this composer can authorize automatic follow-ups.
+// History loading, resumed jobs and delegated workflows are busy too.
+const composerTurn = shallowRef<{ id: string; result: Promise<SendResult> }>();
+const queueAfter = computed(() => {
+    const state = chat.value?.requestState?.value;
+    if (!currentThreadId.value || !loading.value || workflowRunning.value || paneRebinding.value ||
+        visibleChat.value !== chat.value || (state?.status !== 'persisted' && state?.status !== 'streaming')) return;
+    return state.requestId === composerTurn.value?.id ? composerTurn.value.result : undefined;
+});
 
 function onSend(payload: ChatInputSendPayload) {
     if (busy.value) return;
@@ -1430,6 +1443,9 @@ function onSend(payload: ChatInputSendPayload) {
         lossyConfirmation: payload.lossyConfirmation,
     };
     const result = activeChat.send(request);
+    const turnState = activeChat.requestState?.value;
+    if (turnState && turnState.status !== 'idle' && turnState.status !== 'terminal')
+        composerTurn.value = { id: turnState.requestId, result };
     const acceptance = waitForDurableSendAcceptance(activeChat, result);
     payload.registerResult(result, acceptance);
     void acceptance.then((accepted) => {
@@ -1442,6 +1458,7 @@ function onSend(payload: ChatInputSendPayload) {
         // The send result and composer own error handling.
     });
     const finishTabSend = (outcome?: SendResult) => {
+        if (composerTurn.value?.result === result) composerTurn.value = undefined;
         const sent = submission.value;
         if (sent?.token === sendToken) {
             const rendererLoad = messageRendererLoad.value;
