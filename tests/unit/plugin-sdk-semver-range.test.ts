@@ -5,7 +5,11 @@ import {
     satisfiesVersionRange,
 } from '../../packages/plugin-sdk/src/semver-range';
 
+const malformed = ['02.3.0', '2.3.0-rc.01', '2.3.0-rc..1', '2.3.0+build.', '9007199254740992.0.0'];
+
 const versions = [
+    ...malformed,
+    '2.3.0-01a+001',
     '0.0.0',
     '0.3.0',
     '1.0.0',
@@ -23,6 +27,8 @@ const versions = [
 ];
 
 const ranges = [
+    ...malformed,
+    '2.3.0-01a',
     '*',
     '',
     '2.0.0',
@@ -61,23 +67,6 @@ const ranges = [
 ];
 
 describe('first-party semver range evaluator', () => {
-    it.each([
-        '02.3.0',
-        '2.03.0',
-        '2.3.00',
-        '2.3.0-rc.01',
-        '2.3.0-rc..1',
-        '2.3.0+build.',
-        '9007199254740992.0.0',
-    ])('rejects malformed identifiers in %s before comparing versions', (version) => {
-        expect(isValidVersionRange(`^${version}`)).toBe(false);
-        expect(satisfiesVersionRange(version, version)).toBe(false);
-    });
-
-    it('allows leading zeros in build metadata and alphanumeric prereleases', () => {
-        expect(satisfiesVersionRange('2.3.0-01a+001', '2.3.0-01a')).toBe(true);
-    });
-
     it('agrees with semver on range validity', () => {
         for (const range of ranges) {
             expect(
