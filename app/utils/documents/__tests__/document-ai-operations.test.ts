@@ -116,3 +116,21 @@ describe('document AI operations', () => {
         expect(sawBold).toBe(true);
     });
 });
+
+it('edits a selection from a nested list into the next item without losing the outer paragraph', () => {
+    const current = makeEditor();
+    current.commands.setContent('<ul><li>Outer<ul><li>Nested</li></ul></li><li>Next</li></ul>');
+    let from = 0;
+    let to = 0;
+    current.state.doc.descendants((node, pos) => {
+        if (node.text === 'Nested') from = pos;
+        if (node.text === 'Next') to = pos + node.nodeSize;
+    });
+    current.commands.setTextSelection({ from, to });
+    const snapshot = freezeDocumentForAi(current);
+    const replaceText = (value: unknown) => JSON.stringify(value).replace('Nested', 'Updated');
+    const candidate = buildDocumentAiCandidate(current, snapshot, [
+        { kind: 'replace_selection', content: JSON.parse(replaceText(snapshot.selection!.content)) },
+    ]);
+    expect(candidate).toEqual(JSON.parse(replaceText(snapshot.content)));
+});

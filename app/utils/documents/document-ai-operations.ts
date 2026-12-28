@@ -147,7 +147,9 @@ export function buildDocumentAiSelectionSlice(
     return new Slice(fragment, clamped.openStart, clamped.openEnd);
 }
 
-function validateInsertedNodes(editor: Pick<Editor, 'schema'>, nodes: JSONContent[]): void {
+type InsertContext = Pick<Editor, 'schema'> | 'open-slice';
+
+function validateInsertedNodes(editor: InsertContext, nodes: JSONContent[]): void {
     if (!Array.isArray(nodes) || !nodes.length) {
         throw new Error('AI edit content must include at least one node.');
     }
@@ -162,7 +164,9 @@ function validateInsertedNodes(editor: Pick<Editor, 'schema'>, nodes: JSONConten
  * table cell is accepted here and silently dropped later. Reject it so the
  * model gets an error it can correct instead of losing content.
  */
-function checkedNodeFromJSON(editor: Pick<Editor, 'schema'>, json: JSONContent): void {
+function checkedNodeFromJSON(editor: InsertContext, json: JSONContent): void {
+    // Open edges can only be checked after joining the surrounding document.
+    if (editor === 'open-slice') return;
     try {
         editor.schema.nodeFromJSON(json).check();
     } catch (error) {
@@ -189,21 +193,23 @@ export function buildDocumentAiCandidate(
             throw new Error('Selection replacement must be the only operation and requires a frozen selection.');
         }
         const operation = selectionOperations[0]!;
-        validateInsertedNodes(editor, operation.content);
+        const { from, to, openStart, openEnd } = snapshot.selection;
         const doc = editor.schema.nodeFromJSON(snapshot.content);
         const fragment = Fragment.fromArray(
             operation.content.map((node) => editor.schema.nodeFromJSON(node)),
         );
-        const slice = buildDocumentAiSelectionSlice(
-            fragment,
-            snapshot.selection.openStart,
-            snapshot.selection.openEnd,
-        );
-        const tr = EditorState.create({ doc }).tr.replace(
-            snapshot.selection.from,
-            snapshot.selection.to,
-            slice,
-        );
+        const slice = buildDocumentAiSelectionSlice(fragment, openStart, openEnd);
+        if ((openStart || openEnd) && slice.openStart === openStart && slice.openEnd === openEnd) {
+            validateInsertedNodes('open-slice', operation.content);
+            // An open list item may start after its required first paragraph.
+            // Join the edges exactly, then validate the complete structure.
+            const candidate = doc.replace(from, to, slice);
+            candidate.check();
+            return candidate.toJSON();
+        }
+        // A shallower replacement still uses the existing fitting behavior.
+        validateInsertedNodes(editor, operation.content);
+        const tr = EditorState.create({ doc }).tr.replace(from, to, slice);
         return tr.doc.toJSON();
     }
 
