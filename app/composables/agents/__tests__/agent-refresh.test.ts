@@ -278,3 +278,24 @@ it('does not restore a prior read after locking and then unlocking again', async
     await opening;
     expect(session.state.messages[THREAD]).toEqual([]);
 });
+
+it.each(['connecting', 'reconnecting'] as const)('keeps looking for the computer when chats are hidden while %s', async (status) => {
+    const connector = fakeConnector();
+    const session = createAgentSession({ transport: connector.transport, retryDelays: [1] });
+    if (status === 'reconnecting') {
+        const subscribe = vi.spyOn(connector.transport, 'subscribe');
+        await session.connect();
+        subscribe.mock.calls[0]![0].lost();
+    }
+    const held = Promise.withResolvers<unknown>();
+    connector.on('GET ' + connectorApi.state(), () => held.promise);
+    const attempt = session.connect();
+    expect(session.state.status).toBe(status);
+    // The unlocked time runs out before this attempt has its answer.
+    session.hideUntilUnlocked(status);
+    connector.on('GET ' + connectorApi.state(), () => connector.snapshot);
+    held.resolve(connector.snapshot);
+    expect(await attempt).toBe(false);
+    await vi.waitFor(() => expect(session.state.status).toBe('ready'));
+    session.disconnect();
+});
