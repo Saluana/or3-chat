@@ -13,11 +13,13 @@ import LinkedComposerStatus from '~/components/agents/link/LinkedComposerStatus.
 import LinkedPaneState from '~/components/agents/link/LinkedPaneState.vue';
 import type { useAgentComposer } from '~/composables/agents/useAgentComposer';
 import SidebarAgentsPage from '../SidebarAgentsPage.vue';
+import SideNavHeader from '../SideNavHeader.vue';
 
 vi.mock('~/composables/chat/useChatInputTheme', () => ({ useChatInputTheme: () => ({ stopButtonProps: {} }) }));
 vi.mock('~~/packages/agent-link/src/secure/passkey', () => ({ canUsePasskey: async () => true }));
 vi.mock('#imports', () => ({ useRoute: () => ({}) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
+vi.mock('~/composables/search/useCommandPalette', () => ({ useCommandPalette: () => ({ open: vi.fn() }) }));
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ useActiveSidebarPage: () => ({}) }));
 const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined }));
 vi.mock('~/composables/agents/linked/useLinkedDevice', () => ({ useLinkedDevice: () => linked.device }));
@@ -29,7 +31,7 @@ vi.mock('~/components/agents/AgentThreadMenu.vue', () => ({ default: {} }));
 vi.mock('~/components/agents/AgentAvatar.vue', () => ({ default: {} }));
 
 enableAutoUnmount(afterEach);
-afterEach(() => { isMobile.value = false; linked.device = undefined; setAgentSession(null); setCloudAgents(null); vi.useRealTimers(); });
+afterEach(() => { isMobile.value = false; linked.device = undefined; setAgentSession(null); setCloudAgents(null); vi.unstubAllGlobals(); vi.useRealTimers(); });
 async function setup() {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const thread = agentThread({ title: 'Plans', updatedAt: 3 });
@@ -63,6 +65,47 @@ describe('Agents sidebar', () => {
         expect(wrapper.text()).not.toContain('No matching');
     });
 
+    it('labels the agent search separately from the usual title filter', async () => {
+        const wrapper = mount(SideNavHeader, {
+            props: { sidebarQuery: '', agentSearch: true },
+            global: { stubs: { SidebarSearchField: { template: '<input />' } } },
+        });
+        expect(wrapper.get('input').attributes('aria-label')).toBe('Search agents and chats');
+        await wrapper.setProps({ agentSearch: false });
+        expect(wrapper.get('input').attributes('aria-label')).toBe('Filter sidebar by title');
+    });
+
+    it('offers one way to add the first agent', async () => {
+        const { wrapper, session } = await setup();
+        session.state.bindings = [];
+        await nextTick();
+        expect(wrapper.find('[data-add-first]').exists()).toBe(true);
+        expect(wrapper.find('[data-add-agent]').exists()).toBe(false);
+    });
+
+    it('summarizes long histories without hiding activity, the active chat or older search hits', async () => {
+        const { wrapper, session, search } = await setup();
+        session.state.threads = Array.from({ length: 18 }, (_, index) => agentThread({
+            id: String(index), title: 'Topic ' + index, updatedAt: 100 - index, unreadCount: index === 16 ? 1 : 0,
+        }));
+        session.state.activeThreadId = '17';
+        session.state.approvals.push(approvalRequest({ threadId: '15' }));
+        await nextTick();
+        await wrapper.get('[aria-expanded]').trigger('click');
+        expect(wrapper.findAll('.history-row')).toHaveLength(11);
+        expect(wrapper.get('.history-open[aria-current]').text()).toContain('Topic 17');
+        expect(wrapper.find('.history-row [aria-label="Needs permission"]').exists()).toBe(true);
+        expect(wrapper.find('.history-row [aria-label="New activity"]').exists()).toBe(true);
+        await search('Topic 14');
+        expect(wrapper.findAll('.history-row')).toHaveLength(1);
+        expect(wrapper.get('mark').text()).toBe('Topic 14');
+        expect(wrapper.find('[data-more-chats]').exists()).toBe(false);
+        await search('');
+        await wrapper.get('[data-more-chats]').trigger('click');
+        expect(wrapper.findAll('.history-row')).toHaveLength(18);
+        expect(wrapper.find('[data-more-chats]').exists()).toBe(false);
+    });
+
     it('adds an agent in place, and in the Mac app also opens the agents page', async () => {
         const here = await setup();
         expect(here.wrapper.find('[data-add-agent]').exists()).toBe(true);
@@ -92,6 +135,7 @@ describe('Agents sidebar', () => {
     });
 
     it('shows setup once beside a visible desktop chat and restores it for a hidden chat or mobile drawer', async () => {
+        vi.stubGlobal('PublicKeyCredential', class {});
         linked.device = reactive({ saved: {}, linking: { step: 'ready' }, lock: { state: 'setup' }, covered: true });
         const { wrapper } = await setup();
         expect(wrapper.find('.linked-setup').exists()).toBe(true);
@@ -188,7 +232,7 @@ describe('Agents sidebar', () => {
         expect(wrapper.get('mark').text()).toBe('Flight.txt');
         expect(wrapper.text()).toContain('<img>');
         expect(wrapper.find('img').exists()).toBe(false);
-        expect(wrapper.text()).not.toContain('Start a conversation');
+        expect(wrapper.text()).not.toContain('Start a chat');
         await search('');
         expect(wrapper.find('.history-row').exists()).toBe(false);
         await wrapper.get('[aria-expanded]').trigger('click');

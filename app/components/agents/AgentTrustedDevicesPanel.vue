@@ -12,6 +12,7 @@ import { useLinkedDevices } from '~/features/desktop/useLinkedDevices';
 import { desktopBridge, linkPageUrl } from '~/features/desktop/shell';
 import { useServer } from '~/features/desktop/useServer';
 import './agent-rows.css';
+import { refocus } from './link/refocus';
 import { relativeTime } from '~~/shared/agents/copy';
 import { agentNames } from '~~/shared/agents/names';
 import { linkErrorText, type LinkedDevice, type LinkedDeviceChange, type LinkOffer } from '../../../packages/agent-link/src/contract';
@@ -98,6 +99,12 @@ async function cancelLinking() {
     if (await run('cancel', cancel)) void focusOn('[data-link-device]');
 }
 
+// Cancel goes once the devices match or the try ends, wherever that was decided.
+watch(() => link.value.phase, (now, before) => {
+    if (before === 'waiting' || before === 'code')
+        void refocus(root.value, now === 'code' ? '[data-cancel-link]' : '[data-link-device]');
+});
+
 const ENDED = {
     offer_expired: 'That took too long. Nothing was linked.',
     cancelled: 'Linking was cancelled.',
@@ -149,6 +156,10 @@ function liveAgentIds(device: LinkedDevice) {
     const live = new Set(agents.value.map(agent => agent.id));
     return device.agentIds.filter(id => live.has(id));
 }
+function onlyAgent(device: LinkedDevice, agentId: string) {
+    const live = liveAgentIds(device);
+    return live.length === 1 && live[0] === agentId;
+}
 function toggleAgent(device: LinkedDevice, agentId: string, on: boolean) {
     const base = liveAgentIds(device);
     const next = on ? [...new Set([...base, agentId])] : base.filter(id => id !== agentId);
@@ -165,18 +176,16 @@ async function removeDevice(device: LinkedDevice) {
     const index = list.findIndex(item => item.deviceId === device.deviceId);
     const fallbackId = list[index + 1]?.deviceId ?? list[index - 1]?.deviceId;
     confirmingRemove.value = '';
-    if (await run(device.deviceId, () => remove(device.deviceId))) {
-        notice.value = `${device.name} was removed. What it already saw can’t be taken back.`;
-        void focusOn(fallbackId ? `[data-access="${fallbackId}"]` : '[data-link-device]');
-    }
+    const gone = await run(`remove ${device.deviceId}`, () => remove(device.deviceId));
+    if (gone) notice.value = `${device.name} was removed. What it already saw can’t be taken back.`;
+    void refocus(root.value, gone ? (fallbackId ? `[data-access="${fallbackId}"]` : '[data-link-device]') : `[data-remove="${device.deviceId}"]`);
 }
 
 async function stopEverything() {
     confirmingStop.value = false;
-    if (await run('stop', stopAll)) {
-        notice.value = 'All access stopped.';
-        void focusOn('[data-link-device]');
-    }
+    const stopped = await run('stop', stopAll);
+    if (stopped) notice.value = 'All access stopped.';
+    void refocus(root.value, stopped ? '[data-link-device]' : '[data-stop-all]');
 }
 
 /** Not once that device is gone again. */
@@ -194,8 +203,9 @@ const linked = computed(() => {
 
             <ul v-if="devices.length" class="devices__list" aria-label="Linked devices">
                 <li v-for="device in devices" :key="device.deviceId" class="devices__item">
-                    <div v-if="confirmingRemove === device.deviceId" class="devices__confirm">
-                        <p>Remove {{ device.name }}? Access ends now. What it already saw can’t be taken back.</p>
+                    <div v-if="confirmingRemove === device.deviceId" class="devices__confirm" role="group"
+                        :aria-labelledby="`${ids}-remove`" @keydown.esc.prevent.stop="keepDevice(device.deviceId)">
+                        <p :id="`${ids}-remove`">Remove {{ device.name }}? It stops right away. What it already saw can’t be taken back.</p>
                         <div class="devices__actions">
                             <UButton size="sm" color="error" variant="soft" data-confirm-remove @click="removeDevice(device)">Remove</UButton>
                             <UButton size="sm" color="neutral" variant="ghost" data-keep-device
@@ -213,8 +223,9 @@ const linked = computed(() => {
                                     <UIcon :name="iconLock" class="size-3.5 shrink-0" aria-hidden="true" />
                                     Blocked after too many wrong PINs
                                 </span>
-                                <span v-else class="devices__muted">
-                                    {{ lastUsed(device) }}{{ device.approvals ? ' · Can approve' : '' }}
+                                <span v-else class="devices__muted devices__facts">
+                                    <span>{{ lastUsed(device) }}</span>
+                                    <span v-if="device.approvals">Can approve</span>
                                 </span>
                             </button>
                             <UButton v-if="device.blocked" size="sm" color="neutral" variant="soft" data-allow-again
@@ -228,9 +239,12 @@ const linked = computed(() => {
                             <div class="devices__switch agent-wide-row">
                                 <label :for="`${ids}-approve-switch`">
                                     <span :id="`${ids}-approve`" class="devices__label">Approvals from this device</span>
-                                    <span v-if="asking === device.deviceId" role="status" class="devices__muted">Confirm on {{ here }}.</span>
+                                    <span v-if="!device.blocked" :id="`${ids}-approve-hint`" class="devices__muted" :role="asking === device.deviceId ? 'status' : undefined">
+                                        {{ asking === device.deviceId ? `Answer the question on ${here}.`
+                                            : device.thisMac ? 'Asks for your Mac’s password or Touch ID every time.' : 'Asks for its passkey every time.' }}
+                                    </span>
                                 </label>
-                                <USwitch :id="`${ids}-approve-switch`" :aria-labelledby="`${ids}-approve`" :model-value="device.approvals"
+                                <USwitch :id="`${ids}-approve-switch`" :aria-labelledby="`${ids}-approve`" :aria-describedby="device.blocked ? undefined : `${ids}-approve-hint`" :model-value="device.approvals"
                                     :disabled="asking !== ''" @update:model-value="update(device, { approvals: $event })" />
                             </div>
                             <div class="devices__switch agent-wide-row">
@@ -242,14 +256,16 @@ const linked = computed(() => {
                             </div>
                             <fieldset v-if="agents.length" class="devices__agents">
                                 <legend class="devices__label">Shared agents</legend>
-                                <label v-for="agent in agents" :key="agent.id" class="agent-wide-row">
+                                <p v-if="liveAgentIds(device).length === 1" :id="`${ids}-agent-hint`" class="devices__muted">Keep at least one agent selected.</p>
+                                <label class="agent-wide-row" v-for="agent in agents" :key="agent.id">
                                     <input type="checkbox" :checked="device.agentIds.includes(agent.id)"
-                                        :disabled="liveAgentIds(device).length === 1 && liveAgentIds(device)[0] === agent.id"
+                                        :disabled="onlyAgent(device, agent.id)"
+                                        :aria-describedby="onlyAgent(device, agent.id) ? `${ids}-agent-hint` : undefined"
                                         @change="toggleAgent(device, agent.id, ($event.target as HTMLInputElement).checked)" />
                                     {{ agent.name }}
                                 </label>
                             </fieldset>
-                            <UButton size="sm" color="error" variant="ghost" class="devices__danger -ms-3 self-start" :data-remove="device.deviceId" :disabled="busy === device.deviceId"
+                            <UButton size="sm" color="error" variant="ghost" class="devices__danger -ms-3 self-start" :data-remove="device.deviceId" :loading="busy === `remove ${device.deviceId}`" :disabled="busy !== ''"
                                 :aria-label="`Remove ${device.name}`" @click="askRemove(device.deviceId)">Remove</UButton>
                         </div>
                     </template>
@@ -276,9 +292,11 @@ const linked = computed(() => {
 
                 <div v-else-if="link.phase === 'code'" class="devices__match" role="group" :aria-labelledby="`${ids}-code`">
                     <p :id="`${ids}-code`" class="devices__match-name">{{ link.deviceName }}</p>
-                    <p class="devices__code" :aria-label="`Matching code ${link.code.replace(/\D/g, '').split('').join(' ')}`">{{ link.code }}</p>
+                    <p class="devices__code" aria-hidden="true">{{ link.code }}</p>
+                    <!-- One digit at a time, to compare by ear. -->
+                    <p class="sr-only">Matching code {{ link.code.replace(/\D/g, '').split('').join(' ') }}</p>
                     <p class="devices__muted">
-                        If the codes match, choose Allow on {{ here }}.
+                        If your other device shows the same code, choose Allow on {{ here }}.
                     </p>
                     <div class="devices__actions">
                         <UButton size="sm" color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
@@ -310,14 +328,15 @@ const linked = computed(() => {
             <p v-if="notice" class="devices__muted" role="status">{{ notice }}</p>
 
             <div v-if="devices.length" class="devices__stop">
-                <div v-if="confirmingStop" class="devices__confirm">
-                    <p>Stop access for all devices? You’ll need to link them again.</p>
+                <div v-if="confirmingStop" class="devices__confirm" role="group" :aria-labelledby="`${ids}-stop`"
+                    @keydown.esc.prevent.stop="askStop(false)">
+                    <p :id="`${ids}-stop`">Stop all access? Every linked device stops right away. To use one again, you have to link it again.</p>
                     <div class="devices__actions">
                         <UButton size="sm" color="error" variant="soft" data-confirm-stop @click="stopEverything">Stop all access</UButton>
                         <UButton size="sm" color="neutral" variant="ghost" data-keep-all @click="askStop(false)">Keep</UButton>
                     </div>
                 </div>
-                <UButton v-else size="sm" color="error" variant="ghost" class="devices__danger -ms-3" data-stop-all :disabled="busy !== ''"
+                <UButton v-else size="sm" color="error" variant="ghost" class="devices__danger -ms-3" data-stop-all :loading="busy === 'stop'" :disabled="busy !== ''"
                     @click="askStop(true)">Stop all access</UButton>
             </div>
         </template>
@@ -362,6 +381,7 @@ const linked = computed(() => {
 .devices__disclosure:focus-visible { outline: none; }
 .devices__disclosure:focus-visible::after { outline: var(--md-border-width) solid var(--md-focus-ring); }
 .devices__name { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
+.devices__facts { display: flex; flex-wrap: wrap; column-gap: 0.75rem; }
 .devices__blocked { display: flex; align-items: center; gap: 0.375rem; color: var(--md-on-surface); font-size: 0.8125rem; line-height: 1.45; }
 .devices__access { display: flex; flex-direction: column; padding-block: 0.25rem 0.5rem; }
 .devices__switch { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; gap: 1rem; }
@@ -378,5 +398,5 @@ const linked = computed(() => {
 .devices__agents label { display: flex; align-items: center; gap: 0.625rem; min-height: 2.25rem; overflow-wrap: anywhere; font-size: 0.875rem; cursor: pointer; }
 .devices__agents label:has(input:disabled) { cursor: default; background: none; box-shadow: none; }
 .devices__agents input { width: 1.125rem; height: 1.125rem; flex: none; accent-color: var(--md-primary); }
-.devices__confirm { display: flex; flex-direction: column; gap: 0.625rem; font-size: 0.875rem; }
+.devices__confirm { display: flex; flex-direction: column; gap: 0.625rem; font-size: 0.875rem; overflow-wrap: anywhere; }
 </style>

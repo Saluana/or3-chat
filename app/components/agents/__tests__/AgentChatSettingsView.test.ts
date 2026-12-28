@@ -21,6 +21,7 @@ async function open(binding = agentBinding(), isResponsibleDevice = false) {
     setAgentSession(session);
     await session.connect();
     const wrapper = mount(AgentChatSettingsView, {
+        attachTo: document.body,
         props: { threadId: THREAD, isResponsibleDevice },
         global: { stubs: { USwitch: true } },
     });
@@ -108,6 +109,35 @@ describe('AgentChatSettingsView', () => {
         await wrapper.setProps({ threadId: 'thread-2' });
         expect(wrapper.find('[data-disconnect]').exists()).toBe(false);
         expect(wrapper.find('[data-connection]').exists()).toBe(true);
+    });
+
+    it('returns focus to the opening row after Back or cancelling a disconnect', async () => {
+        const { wrapper, connector } = await open();
+        await wrapper.get('[data-connection]').trigger('click');
+        expect(document.activeElement).toBe(wrapper.get('[data-back]').element);
+        await wrapper.get('[data-disconnect]').trigger('click');
+        expect(document.activeElement).toBe(wrapper.get('[data-keep-connected]').element);
+        await wrapper.get('[data-keep-connected]').trigger('keydown', { key: 'Escape' });
+        expect(document.activeElement).toBe(wrapper.get('[data-disconnect]').element);
+        expect(connector.calls.some(call => call.method === 'DELETE')).toBe(false);
+        await wrapper.get('[data-back]').trigger('click');
+        expect(document.activeElement).toBe(wrapper.get('[data-connection]').element);
+    });
+
+    it('keeps the rename error with the field and restores focus on cancel', async () => {
+        const { wrapper, connector } = await open();
+        connector.on('PATCH /api/bindings/binding-1', () => { throw Error('offline'); });
+        await wrapper.get('[data-rename]').trigger('click');
+        const input = wrapper.get<HTMLInputElement>('[aria-label="Agent name"]');
+        expect(document.activeElement).toBe(input.element);
+        await input.setValue('Workspace');
+        await wrapper.get('form').trigger('submit');
+        await flushPromises();
+        expect(input.element.value).toBe('Workspace');
+        expect(input.attributes('aria-describedby')).toBe(wrapper.get('form [role="alert"]').attributes('id'));
+        await input.trigger('keydown', { key: 'Escape' });
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.get('[data-rename]').element);
     });
 
     it('pauses and resumes from one switch', async () => {

@@ -95,7 +95,7 @@ const takingOver = ref(false);
 /** The first answer may take a moment. After that, silence is a problem worth saying. */
 const slow = ref(false);
 let slowTimer: ReturnType<typeof setTimeout> | undefined;
-watch(() => session.state.status, async status => {
+watch(() => session.state.status, async (status, _, onCleanup) => {
     clearTimeout(slowTimer);
     slow.value = false;
     if (status === 'ready') {
@@ -103,7 +103,12 @@ watch(() => session.state.status, async status => {
         return;
     }
     slowTimer = setTimeout(() => { slow.value = true; }, 8_000);
-    if (status === 'reconnecting' || status === 'unavailable') terminal.value = await terminalConnectorRunning();
+    if (status === 'reconnecting' || status === 'unavailable') {
+        let current = true;
+        onCleanup(() => { current = false; });
+        const running = await terminalConnectorRunning();
+        if (current) terminal.value = running;
+    }
 }, { immediate: true });
 onBeforeUnmount(() => clearTimeout(slowTimer));
 
@@ -118,7 +123,7 @@ async function takeControl() {
     takingOver.value = false;
 }
 
-const stuck = computed(() => !ready.value && (slow.value || session.state.status === 'reconnecting' || session.state.status === 'unavailable'));
+const stuck = computed(() => !ready.value && (slow.value || session.state.status === 'unavailable'));
 function retry() {
     slow.value = false;
     void session.connect();

@@ -1,0 +1,9 @@
+.agent-notice {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 0.625rem 0.75rem;
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+}

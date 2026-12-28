@@ -26,7 +26,7 @@ const linked = agentClientKind() === 'linked';
                 @click="setFolder('default')">Reset</UButton>
         </div>
         <p v-if="choosing" role="status" class="sr-only">Choose a folder in the window on {{ binding.hostName }}.</p>
-        <p v-if="error" role="alert" class="text-center text-sm text-error">{{ error }}</p>
+        <p v-if="error" role="alert" class="max-w-full wrap-anywhere text-center text-sm text-error">{{ error }}</p>
         <AgentCommand v-if="command" :command="command" class="max-w-full" />
     </div>
 </template>

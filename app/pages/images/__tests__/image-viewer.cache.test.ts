@@ -87,6 +87,20 @@ describe('ImageViewer preview cache reuse', () => {
         await nextTick();
     }
 
+    it('explains a broken image and clears the failure for the next preview', async () => {
+        stubObjectUrl(vi.fn((blob: Blob) => `blob:${blob.size}`), vi.fn());
+        factory.getFileBlob.mockImplementation(async (hash: string) => new Blob([hash]));
+        const wrapper = await mountViewer(makeMeta('broken'));
+        await flushPromises();
+        await wrapper.get('img').trigger('error');
+        expect(wrapper.get('[role=status]').text()).toBe('Preview unavailable');
+        await wrapper.setProps({ meta: makeMeta('next') });
+        await flushPromises();
+        expect(wrapper.get('[role=status]').text()).toBe('Loading…');
+        await wrapper.get('img').trigger('load');
+        expect(wrapper.find('[role=status]').exists()).toBe(false);
+    });
+
     it('keeps successive originals visible until the modal finishes closing', async () => {
         const revoked = vi.fn();
         stubObjectUrl(vi.fn((blob: Blob) => `blob:${blob.size}`), revoked);

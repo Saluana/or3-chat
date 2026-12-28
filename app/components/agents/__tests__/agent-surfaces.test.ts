@@ -11,9 +11,6 @@ import { setLinkedSupport } from '../../../composables/agents/linkedTransport';
 import { useLinkedDevice } from '../../../composables/agents/linked/useLinkedDevice';
 import { fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
 import { createAgentSession, setAgentSession } from '../../../composables/agents/useAgentSession';
-import LinkedLinking from '../link/LinkedLinking.vue';
-import { setLinkedSupport } from '../../../composables/agents/linkedTransport';
-import { useLinkedDevice } from '../../../composables/agents/linked/useLinkedDevice';
 enableAutoUnmount(afterEach);
 afterEach(() => {
     setAgentSession(null);
@@ -173,6 +170,59 @@ describe('agent connect card', () => {
         expect(wrapper.emitted('open-thread')).toHaveLength(1);
     });
 
+    it('keeps the empty state out of the first scan and shows progress on a manual retry', async () => {
+        const connector = fakeConnector();
+        const scan = Promise.withResolvers<unknown>();
+        connector.on('POST /api/catalog/detect', () => scan.promise);
+        setAgentSession(createAgentSession({ transport: connector.transport }));
+        const wrapper = mount(AgentConnectDialog, { props: { open: true }, global: { stubs } });
+        await flushPromises();
+        expect(wrapper.find('.agent-skeleton').exists()).toBe(true);
+        expect(wrapper.text()).not.toContain('No agents here yet');
+        scan.resolve({ catalog: [] });
+        await flushPromises();
+        expect(wrapper.text()).toContain('No agents here yet');
+        const retry = Promise.withResolvers<unknown>();
+        connector.on('POST /api/catalog/detect', () => retry.promise);
+        await wrapper.get('[data-rescan]').trigger('click');
+        expect(wrapper.get('[data-rescan]').attributes('disabled')).toBeDefined();
+        expect(wrapper.find('.agent-skeleton').exists()).toBe(false);
+        retry.resolve({ catalog: [card] });
+        await flushPromises();
+        expect(wrapper.get('h3').text()).toBe('OpenClaw');
+        expect(wrapper.get('[data-rescan]').attributes('disabled')).toBeUndefined();
+    });
+
+    it('keeps setup instructions collapsible without starting the agent', async () => {
+        const wrapper = mount(AgentConnectCard, { props: {
+            card: { ...card, status: 'missing_prerequisite', prerequisiteHint: 'Install OpenClaw first.' },
+            userEnabled: true,
+        } });
+        const setup = wrapper.get('[data-setup]');
+        await setup.trigger('click');
+        expect(setup.attributes('aria-expanded')).toBe('true');
+        expect(wrapper.get('.connect-row__setup').text()).toContain('Install OpenClaw first.');
+        await setup.trigger('click');
+        expect(setup.attributes('aria-expanded')).toBe('false');
+        expect(wrapper.find('.connect-row__setup').exists()).toBe(false);
+        expect(wrapper.emitted('connect')).toBeUndefined();
+    });
+
+    it('puts keyboard focus on the safe choice during disconnect and restores it on Escape', async () => {
+        const wrapper = mount(AgentConnectCard, {
+            props: { card: { ...card, connectedBindingId: 'one' }, userEnabled: true, app: true }, attachTo: document.body,
+        });
+        await wrapper.get('[data-details]').trigger('click');
+        await wrapper.get('[data-disconnect]').trigger('click');
+        await flushPromises();
+        const keep = wrapper.get('[data-keep-connected]');
+        expect(document.activeElement).toBe(keep.element);
+        await keep.trigger('keydown', { key: 'Escape' });
+        await flushPromises();
+        expect(document.activeElement).toBe(wrapper.get('[data-disconnect]').element);
+        expect(wrapper.emitted('disconnect')).toBeUndefined();
+    });
+
     const warning = 'OpenClaw 2027.1.0 is newer than the version OR3 was reviewed with.';
 
     it('shows the detected version and its compatibility warning in Details, without blocking Connect', async () => {
@@ -202,7 +252,7 @@ describe('admin Features page', () => {
         vi.stubGlobal('$fetch', fetcher);
         const wrapper = mount(FeaturesPage, { global: { stubs: { ...stubs, AgentRelaySetting: true } } });
         await flushPromises();
-        expect(wrapper.text()).toContain('hides Agents for everyone on this OR3');
+        expect(wrapper.text()).toContain('hides Agents for everyone on this server');
         expect(wrapper.text()).toContain('doesn’t stop a connector already running');
         expect(wrapper.text()).not.toContain('ends remote sessions');
         await wrapper.get('[role="switch"]').trigger('click');

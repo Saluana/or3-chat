@@ -6,7 +6,7 @@
         @update:open="emit('update:open', $event)"
     >
         <template #default>
-            <div class="space-y-4">
+            <div class="space-y-2">
                 <UInput
                     autofocus
                     variant="modal"
@@ -14,11 +14,15 @@
                     class="w-full"
                     :placeholder="placeholder"
                     :aria-label="placeholder"
+                    :aria-describedby="error ? errorId : undefined"
+                    :maxlength="maxLength"
+                    :readonly="busy"
                     :icon="icon"
                     @update:model-value="emit('update:value', String($event ?? ''))"
                     @focus.once="selectAll"
                     @keydown.enter="onEnter"
                 />
+                <p v-if="error" :id="errorId" role="alert" class="text-sm text-(--md-error)">{{ error }}</p>
             </div>
         </template>
         <template #footer>
@@ -32,7 +36,8 @@
             <UButton
                 color="primary"
                 size="modal"
-                :disabled="!value.trim()"
+                :disabled="busy || !value.trim()"
+                :loading="busy"
                 @click="emit('submit')"
             >
                 Save
@@ -42,7 +47,9 @@
 </template>
 
 <script setup lang="ts">
+import { useId } from 'vue';
 import AppModal from '~/components/ui/AppModal.vue';
+const errorId = useId();
 const props = defineProps<{
     modalProps: Record<string, unknown>;
     open: boolean;
@@ -50,6 +57,9 @@ const props = defineProps<{
     placeholder: string;
     icon: string;
     value: string;
+    busy?: boolean;
+    error?: string;
+    maxLength?: number;
 }>();
 
 const emit = defineEmits<{
@@ -66,7 +76,7 @@ function selectAll(event: FocusEvent) {
 // keydown (not keyup) so the Enter that opened the dialog can't submit it,
 // and ignore Enter while an IME composition is active.
 function onEnter(event: KeyboardEvent) {
-    if (event.isComposing || !props.value.trim()) return;
+    if (props.busy || event.isComposing || !props.value.trim()) return;
     event.preventDefault();
     emit('submit');
 }

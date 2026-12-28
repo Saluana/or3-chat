@@ -360,12 +360,12 @@ watch(() => last.value?.id, (id, previous) => {
 </script>
 
 <template>
-    <main ref="container" v-bind="containerProps" class="chat-container-root relative flex h-full min-h-0 w-full flex-col overflow-hidden [container:chat-pane/size] text-[color:var(--md-on-surface)]">
+    <main ref="container" v-bind="containerProps" class="agent-chat chat-container-root relative flex h-full min-h-0 w-full flex-col overflow-hidden [container:chat-pane/size] text-[color:var(--md-on-surface)]">
         <template v-if="thread && binding">
             <header class="flex justify-center px-4 py-2.5">
                 <div class="agent-name">
                     <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :bird="binding.bird" size="sm" :sleeping="!presence.online" />
-                    <span class="truncate">{{ name }}</span>
+                    <span class="truncate" :title="name">{{ name }}</span>
                     <span v-if="waiting && progress && progress !== 'Thinking'"
                         class="max-w-[40cqw] truncate text-xs font-normal text-(--md-on-surface-variant)"
                         :title="progress">{{ progress }}</span>
@@ -392,8 +392,8 @@ watch(() => last.value?.id, (id, previous) => {
             >
                 <template #default="{ item: { message, request } }">
                     <p v-if="request && request.status !== 'pending'" class="agent-answered">
-                        <span class="truncate">{{ request.summary }}</span>
-                        <span class="shrink-0">{{ closedAs(request) }}</span>
+                        <span class="truncate" :title="request.summary">{{ request.summary }}</span>
+                        <span class="shrink-0" :title="closedAs(request)">{{ closedAs(request) }}</span>
                     </p>
                     <AgentApprovalCard v-else-if="request" class="agent-request" :approval="request" :agent-name="name"
                         :draft="request.kind === 'question' ? session.answerDraft(request.approvalId) : undefined"
@@ -430,7 +430,7 @@ watch(() => last.value?.id, (id, previous) => {
                             :active="working && turn?.requestId === message.requestId"
                             :awaiting-decision="approvals.some(a => a.requestId === message.requestId && !a.detached)" />
                         <ReasoningAccordion v-if="strayReasoning(message)" class="px-4" :content="strayReasoning(message)" />
-                        <p v-if="failure && !thread.errorCode && message.id === last?.id" role="alert" class="px-4 py-3 text-sm text-error">{{ failure }}</p>
+                        <p v-if="failure && !thread.errorCode && message.id === last?.id" role="alert" class="wrap-anywhere px-4 py-3 text-sm text-error">{{ failure }}</p>
                     </template>
                 </template>
             </ChatTranscript>
@@ -486,9 +486,9 @@ watch(() => last.value?.id, (id, previous) => {
 .agent-composer :deep(.chat-input-editor) {
     padding: 0.375rem 0.5rem 0;
 }
-/* In line with the messages around it. */
-.agent-request { margin-inline: 0.75rem; }
-@media (min-width: 640px) { .agent-request { margin-inline: 1.75rem; } }
+/* Keep requests, answers and activity aligned in split panes too. */
+.agent-chat { --agent-chat-inset: clamp(0.75rem, 4cqw, 1.75rem); }
+.agent-request { margin-inline: var(--agent-chat-inset); }
 /* Problems and queued messages sit above the composer, which only ever holds the draft. */
 .agent-dock {
     display: flex;
@@ -501,20 +501,18 @@ watch(() => last.value?.id, (id, previous) => {
     pointer-events: auto;
 }
 .agent-dock:not(:empty) { padding-bottom: 0.5rem; }
-.agent-answered { display: flex; gap: 0.5rem; padding-inline: 1rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
-@media (min-width: 640px) { .agent-answered { padding-inline: 1.75rem; } }
+.agent-answered { display: flex; gap: 0.5rem; padding-inline: var(--agent-chat-inset); font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .agent-answered > :last-child { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .agent-name {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 0.5rem;
     max-width: 100%;
     min-height: 34px;
-    padding: 4px 13px 4px 8px;
-    border: var(--md-border-width) solid var(--md-border-color);
+    padding: 0.25rem 0.75rem 0.25rem 0.5rem;
     border-radius: var(--app-radius-pill, 9999px);
-    background: color-mix(in srgb, var(--md-surface) 80%, transparent);
-    font-size: 14px;
+    background: color-mix(in srgb, var(--md-surface) 92%, transparent);
+    font-size: 0.875rem;
     font-weight: 500;
 }
 </style>

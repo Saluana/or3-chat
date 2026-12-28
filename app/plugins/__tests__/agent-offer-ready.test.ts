@@ -122,6 +122,45 @@ it('says once that a computer is ready, and stays until it is answered', async (
     expect(toasts).toHaveLength(1);
 });
 
+it('waits until the person leaves the editor, including when focus moves between fields', async () => {
+    const draft = document.createElement('div');
+    draft.setAttribute('contenteditable', 'true');
+    draft.tabIndex = 0;
+    const input = document.createElement('textarea');
+    document.body.append(draft, input);
+    try {
+        draft.focus();
+        await open();
+        expect(toasts).toHaveLength(0);
+        expect(document.activeElement).toBe(draft);
+        input.focus();
+        await tick(500);
+        expect(toasts).toHaveLength(0);
+        input.blur();
+        await tick(500);
+        expect(toasts).toHaveLength(1);
+    } finally {
+        draft.remove();
+        input.remove();
+    }
+});
+
+it('drops an offer that expires during editing', async () => {
+    const input = document.createElement('input');
+    document.body.append(input);
+    try {
+        input.focus();
+        offers = [offer('a', 1_000)];
+        await open();
+        await tick(1_100);
+        input.blur();
+        await tick(500);
+        expect(toasts).toHaveLength(0);
+    } finally {
+        input.remove();
+    }
+});
+
 it('turns Agents on here, opens the Agents page and starts linking', async () => {
     await open();
     toasts[0]!.actions[0]!.onClick();

@@ -14,6 +14,9 @@
 .agent-menu__row:hover:enabled { background: var(--md-surface-hover); }
 .agent-menu__row:is([aria-pressed='true'], [aria-selected='true']) { background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
 .agent-menu__row:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: calc(-1 * var(--app-focus-ring-width)); }
+.agent-menu__row:active:enabled { background: var(--md-surface-active); }
+.agent-menu__row:is(:disabled, [aria-disabled='true']) { cursor: default; color: var(--md-on-surface-variant); }
+@media (pointer: coarse) { .agent-menu__row { min-height: calc(44px / var(--app-ui-zoom, 1)); } }
 .agent-menu__note { font-size: 0.75rem; line-height: 1.35; color: var(--md-on-surface-variant); }
 
 /* An action at the end of a sidebar row: square, with a highlight the size of what can be pressed. */
@@ -40,6 +43,7 @@
 
 /* A row in a column of plain text. Its highlight reaches a little past the words on both sides. */
 .agent-wide-row { border-radius: var(--md-border-radius-small); }
+.agent-wide-row:has(:focus-visible) { background: var(--md-surface-hover); }
 @media (hover: hover) {
     .agent-wide-row:hover { box-shadow: -0.5rem 0 var(--md-surface-hover), 0.5rem 0 var(--md-surface-hover); background: var(--md-surface-hover); }
 }

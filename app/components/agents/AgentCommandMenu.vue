@@ -61,11 +61,11 @@ defineExpose({ keydown });
                         <span class="wrap-anywhere font-medium">/{{ item.name }}</span>
                         <span v-if="item.hint" class="agent-menu__note truncate">{{ item.hint }}</span>
                     </span>
-                    <span class="agent-menu__note block" :class="i === index ? 'line-clamp-2' : 'truncate'">{{ item.description }}</span>
+                    <span class="agent-menu__note line-clamp-2 wrap-anywhere" :title="item.description">{{ item.description }}</span>
                 </span>
             </button>
         </div>
-        <span role="status" class="sr-only">{{ matches[index]?.name }} · {{ index + 1 }} of {{ matches.length }}</span>
+        <span role="status" class="sr-only">{{ matches[index]?.name }}, {{ index + 1 }} of {{ matches.length }}. {{ matches[index]?.description }}</span>
     </div>
 </template>
 

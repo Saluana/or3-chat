@@ -15,7 +15,7 @@ const emit = defineEmits<{ act: [] }>();
 
 <style scoped>
 .linked-notice {
-    display: flex;
+    display: flex; flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
@@ -28,7 +28,7 @@ const emit = defineEmits<{ act: [] }>();
 /* The dock can overlap the transcript. Keep the words legible there. */
 .agent-dock .linked-notice { background: var(--md-surface); border-radius: var(--md-border-radius); padding-block: 0.25rem; }
 .linked-notice__text { min-width: 0; overflow-wrap: anywhere; margin: 0; text-align: start; }
-.linked-notice__action { flex: none; min-height: 2rem; max-width: 50%; white-space: normal; justify-content: center; text-align: center; }
+.linked-notice__action { flex: none; margin-inline-start: auto; min-height: 2rem; max-width: 50%; white-space: normal; justify-content: center; text-align: center; }
 /* In the base layer so it beats the app's smaller height for every button on a phone. */
 @media (pointer: coarse) {
     @layer base { .linked-notice__action { min-height: calc(44px / var(--app-ui-zoom, 1)) !important; } }

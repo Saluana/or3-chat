@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
+import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { agentName } from '~~/shared/agents/names';
 import './agent-rows.css';
@@ -10,6 +11,8 @@ const { thread, binding, session, readiness } = useAgentThreadIsolation(() => pr
 const theme = useThemeOverrides({
     component: 'popover', context: 'chat', identifier: 'chat.agent-permission', isNuxtUI: true,
 });
+const checkIcon = useIcon('ui.check');
+const chevron = useIcon('ui.chevron.down');
 const open = ref(false);
 const candidate = ref('');
 const error = ref('');
@@ -38,6 +41,13 @@ async function choose(id: string) {
     await nextTick();
     panel.value?.querySelector<HTMLElement>('[data-cancel]')?.focus();
 }
+async function cancel() {
+    if (busy.value) return;
+    const index = permission.value?.options.findIndex(option => option.id === candidate.value);
+    candidate.value = '';
+    await nextTick();
+    if (index !== undefined) panel.value?.querySelectorAll<HTMLElement>('[aria-pressed]')[index]?.focus();
+}
 async function apply() {
     const id = pending.value?.id;
     if (!id || disabled.value || busy.value) return;
@@ -62,13 +72,13 @@ async function apply() {
             :class="{ 'mode--compact': !settings, 'text-warning': fullAccess(current.id) }">
             <UIcon :name="icon(current.id)" class="size-4 shrink-0" />
             <span class="truncate">{{ current.label }}</span>
-            <UIcon name="i-lucide-chevron-down" class="size-3.5 shrink-0" />
+            <UIcon :name="chevron" class="size-3.5 shrink-0" />
         </button>
         <template #content>
-            <div ref="panel" class="or3-action-menu agent-menu w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto"
+            <div ref="panel" :class="{ 'or3-action-menu': !pending }" class="agent-menu w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain wrap-anywhere"
                 style="max-height: min(72dvh, var(--reka-popover-content-available-height, 72dvh))">
                 <template v-if="!pending">
-                    <p class="agent-menu__title">{{ title }} · This session</p>
+                    <p class="agent-menu__title">{{ title }} for this session</p>
                     <button v-for="mode in permission?.options" :key="mode.id" type="button"
                         :aria-pressed="mode.id === current.id" :disabled="busy" @click="choose(mode.id)"
                         class="agent-menu__row items-start!">
@@ -77,17 +87,20 @@ async function apply() {
                             <span class="block font-medium">{{ mode.label }}</span>
                             <span v-if="mode.description" class="agent-menu__note mt-0.5 block">{{ mode.description }}</span>
                         </span>
-                        <UIcon v-if="mode.id === current.id" name="i-lucide-check" class="mt-0.5 size-4 shrink-0" />
+                        <UIcon :class="{ invisible: mode.id !== current.id }" aria-hidden="true" :name="checkIcon" class="mt-0.5 size-4 shrink-0" />
                     </button>
                     <p v-if="error" role="alert" class="px-2.5 py-2 text-xs text-error">{{ error }}</p>
                 </template>
-                <div v-else class="space-y-3 p-3" @keydown.esc.prevent.stop="candidate = ''">
+                <div v-else class="space-y-3 p-3" @keydown.esc.prevent.stop="cancel">
                     <h3 class="font-medium">Switch to {{ pending.label }}?</h3>
                     <p class="text-(--md-on-surface-variant)">{{ pending.description || 'This changes what the agent can do in this session.' }}</p>
-                    <p class="wrap-anywhere text-xs text-(--md-on-surface-variant)">{{ binding && agentName(binding) }} · {{ thread?.workingDirectory?.path ?? binding?.workingDirectory.path }}</p>
-                    <div class="flex justify-end gap-2">
+                    <p class="wrap-anywhere text-xs text-(--md-on-surface-variant)">
+                        {{ binding && agentName(binding) }}
+                        <span class="block font-mono">{{ thread?.workingDirectory?.path ?? binding?.workingDirectory.path }}</span>
+                    </p>
+                    <div class="flex flex-wrap justify-end gap-2">
                         <UButton type="button" size="sm" color="neutral" variant="ghost" data-cancel
-                            :disabled="busy" @click="candidate = ''">Cancel</UButton>
+                            :disabled="busy" @click="cancel">Cancel</UButton>
                         <UButton size="sm" :color="fullAccess(pending.id) ? 'error' : 'primary'" :loading="busy"
                             @click="apply">Change permissions</UButton>
                     </div>
@@ -98,7 +111,7 @@ async function apply() {
 </template>
 
 <style scoped>
-.mode { border-radius: var(--md-border-radius-small); }
+.mode { max-width: 58%; border-radius: var(--md-border-radius-small); }
 .mode:hover:enabled, .mode[aria-expanded=true] { background: var(--md-surface-hover); }
 .mode:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
 .mode--compact { max-width: 42%; flex-shrink: 0; }

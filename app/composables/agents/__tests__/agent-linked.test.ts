@@ -174,7 +174,7 @@ describe('the lock', () => {
         // A passkey device with approvals off is pointed to the exact Mac setting.
         connection.state.lock = { state: 'unlocked', method: 'passkey', until: Date.now() + 60_000, remainingMs: 60_000 };
         expect(view.answerElsewhere({ kind: 'approval' }))
-            .toBe('Answer this on Office Mac. To approve from here, turn on Approvals from this device under Agents → Your devices there.');
+            .toBe('Answer this on Office Mac. To approve here, turn on “Approvals from this device” on that computer.');
         // Allowed to approve on the Mac: still blocked for a PIN after reconnecting.
         host.change(deviceId, { approvals: true });
         session.disconnect();

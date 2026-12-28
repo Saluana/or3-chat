@@ -45,8 +45,9 @@ export type LinkErrorCode = keyof typeof errors;
 export const linkErrorCodes = Object.keys(errors) as LinkErrorCode[];
 export const isLinkErrorCode = (value: unknown): value is LinkErrorCode =>
     typeof value === 'string' && Object.hasOwn(errors, value);
+/** A computer's own name keeps its spelling at the start of a sentence. "this Mac" and "your computer" don't. */
 export const linkErrorText = (code: LinkErrorCode, hostName = 'your computer') =>
-    errors[code].replace('{host}', () => hostName);
+    errors[code].replace('{host}', (_, at) => at ? hostName : hostName.replace(/^(?:this|your) /, words => words[0]!.toUpperCase() + words.slice(1)));
 
 export class LinkError extends Error {
     readonly code: LinkErrorCode;

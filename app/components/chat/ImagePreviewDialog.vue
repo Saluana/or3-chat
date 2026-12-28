@@ -31,9 +31,10 @@ const emit = defineEmits<{
     restore: [];
 }>();
 const dialogContent = useDialogFocus(undefined, () => 'fullscreen');
-const state = reactive<{ loaded: boolean; naturalSize?: [number, number] }>({ loaded: false });
+const state = reactive<{ loaded: boolean; broken: boolean; naturalSize?: [number, number] }>({ loaded: false, broken: false });
 watch(() => props.url, () => {
     state.loaded = false;
+    state.broken = false;
     state.naturalSize = undefined;
 });
 
@@ -101,14 +102,14 @@ const fieldGroupWrapperProps = themed('image-viewer.button-group-wrapper', 'div'
 const imageContainerProps = themed(
     'image-viewer.image-container',
     'div',
-    'flex min-h-0 flex-1 items-center justify-center px-3 pt-20 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-16 sm:pt-24 sm:pb-12'
+    'relative grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] min-h-0 flex-1 place-items-center px-3 pt-20 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-16 sm:pt-24 sm:pb-12'
 );
 const imageProps = themed(
     'image-viewer.image',
     'img',
-    'max-w-full max-h-full min-h-0 object-contain select-none rounded-(--md-border-radius) shadow-2xl transition-opacity duration-200'
+    'col-start-1 row-start-1 max-w-full max-h-full min-h-0 object-contain select-none rounded-(--md-border-radius) shadow-2xl transition-opacity duration-200'
 );
-const loadingTextProps = themed('image-viewer.loading-text', 'div', `${surfacePill} px-4 py-2 text-sm`);
+const loadingTextProps = themed('image-viewer.loading-text', 'div', `${surfacePill} col-start-1 row-start-1 px-4 py-2 text-sm`);
 
 function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
@@ -220,17 +221,20 @@ function close() {
                 </div>
                 <div v-bind="imageContainerProps" @click.self="close">
                     <img
-                        v-if="url"
+                        v-if="url && !state.broken"
+                        :key="url"
                         :ref="onImageElement"
                         :src="url"
-                        :alt="meta?.name ?? undefined"
+                        :alt="meta?.name || 'Image preview'"
                         v-bind="imageProps"
                         :class="state.loaded ? 'opacity-100' : 'opacity-0'"
                         @load="onImageLoad"
+                        @error="state.broken = true"
                     />
                     <!-- Quick loads never flash "Loading…"; a failure shows at once. -->
-                    <div v-else v-bind="loadingTextProps" :class="{ 'or3-loading-delay': !failed }">
-                        {{ failed ? 'Preview unavailable' : 'Loading…' }}
+                    <div v-if="!state.loaded" v-bind="loadingTextProps" role="status"
+                        :class="{ 'or3-loading-delay': !failed && !state.broken }">
+                        {{ failed || state.broken ? 'Preview unavailable' : 'Loading…' }}
                     </div>
                 </div>
             </div>

@@ -69,24 +69,50 @@ export default defineNuxtPlugin(nuxtApp => {
         },
         read: () => $fetch('/api/agents/link-offers', { cache: 'no-store' }),
         show() {
-            toastId = `${TOAST_ID}-${++shown}`;
-            toast.add({
-                id: toastId,
-                title: 'A computer is ready to link',
-                color: 'neutral',
-                duration: 0,
-                'onUpdate:open': (open: boolean) => { if (!open) ready.done(); },
-                actions: [{
-                    label: 'Link your device',
-                    onClick: () => {
-                        ready.done();
-                        void openAgents();
-                    },
-                }],
-            });
+            // A link can wait for the person to leave their draft. The original
+            // offer still owns expiry, dismissal in other tabs and account changes.
+            document.addEventListener('focusout', afterFocusChange);
+            showWhenIdle();
         },
-        hide: () => toast.remove(toastId),
+        hide() {
+            stopWaiting();
+            if (toastId) toast.remove(toastId);
+            toastId = '';
+        },
     });
+
+    let deferred: ReturnType<typeof setTimeout> | undefined;
+    function stopWaiting() {
+        document.removeEventListener('focusout', afterFocusChange);
+        clearTimeout(deferred);
+    }
+    function afterFocusChange() {
+        clearTimeout(deferred);
+        deferred = setTimeout(showWhenIdle, 250);
+    }
+    function showWhenIdle() {
+        if (document.activeElement?.closest('input, textarea, [contenteditable="true"], [role="textbox"]')) return;
+        stopWaiting();
+        const id = `${TOAST_ID}-${++shown}`;
+        toastId = id;
+        toast.add({
+            id,
+            title: 'A computer is ready to link',
+            color: 'neutral',
+            duration: 0,
+            'onUpdate:open': (open: boolean) => { if (!open && toastId === id) ready.done(); },
+            actions: [{
+                label: 'Link your device',
+                // ready.done() closes it after the action has claimed this offer.
+                closeOnClick: false,
+                onClick: () => {
+                    if (toastId !== id) return;
+                    ready.done();
+                    void openAgents();
+                },
+            }],
+        });
+    }
 
     nuxtApp.hook('app:mounted', () => {
         const stop = watch(account, id => {

@@ -38,15 +38,16 @@ const scrollToBottomButtonProps = computed(() => ({
             <!-- The distance fade lives on an inner layer so it cannot
                  override the wrapper's enter fade. -->
             <div
-                class="chat-scroll-to-bottom-backdrop transition-opacity duration-200"
+                class="chat-scroll-to-bottom-backdrop min-w-0 max-w-full transition-opacity duration-200"
                 :style="{ opacity }"
             >
                 <UButton
                     v-bind="scrollToBottomButtonProps"
                     :label="label"
+                    :title="label"
                     :aria-label="label ?? 'Scroll to bottom'"
                     @click="emit('jump', { smooth: disclosureMotionDuration() > 0 })"
-                    class="chat-scroll-to-bottom"
+                    class="chat-scroll-to-bottom max-w-full"
                     :class="{ 'pointer-events-auto': visible }"
                 />
             </div>
@@ -63,6 +64,12 @@ const scrollToBottomButtonProps = computed(() => ({
     background: color-mix(in srgb, var(--md-surface) 72%, transparent);
     -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
+}
+/* Keep a long agent name from pushing the jump control out of a split pane. */
+.chat-scroll-to-bottom :deep([data-slot="label"]) {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 @media (prefers-reduced-transparency: reduce) {
     .chat-scroll-to-bottom-backdrop {

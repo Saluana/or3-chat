@@ -6,15 +6,18 @@ import { linkErrorText } from '../../../../packages/agent-link/src/contract';
 import { canUsePasskey } from '../../../../packages/agent-link/src/secure/passkey';
 import { isEasyPin } from '../../../../packages/agent-link/src/secure/pin';
 import LinkedPinInput from './LinkedPinInput.vue';
+import { refocus } from './refocus';
 
 const emit = defineEmits<{ done: [] }>();
 const device = useLinkedDevice()!;
 const ids = useId();
-const step = ref<'passkey' | 'pin' | 'again'>('passkey');
-const passkeys = ref(true);
+/** The same look as `canUsePasskey` takes, before it has loaded, so the first step never changes on the screen. */
+const passkeys = ref(typeof globalThis.PublicKeyCredential === 'function');
+const step = ref<'passkey' | 'pin' | 'again'>(passkeys.value ? 'passkey' : 'pin');
 const error = ref('');
 let first = '';
 const pin = ref<InstanceType<typeof LinkedPinInput>>();
+const root = ref<HTMLElement>();
 
 async function go(next: typeof step.value) {
     step.value = next;
@@ -25,6 +28,11 @@ async function go(next: typeof step.value) {
 function usePin() {
     error.value = '';
     void go('pin');
+}
+function usePasskey() {
+    error.value = '';
+    step.value = 'passkey';
+    void refocus(root.value, '.linked-setup__main');
 }
 onMounted(async () => {
     passkeys.value = await canUsePasskey().catch(() => false);
@@ -37,6 +45,7 @@ async function save(value?: string) {
     if (result.ok) return;
     error.value = linkErrorText(result.reason, device.hostName);
     if (value !== undefined) await go('pin');
+    else void refocus(root.value, '.linked-setup__main');
 }
 async function typed(value: string) {
     error.value = '';
@@ -59,7 +68,7 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
 </script>
 
 <template>
-    <div class="linked-setup">
+    <div ref="root" class="linked-setup">
         <p :id="`${ids}-title`" class="linked-setup__title">{{ title }}</p>
         <p :id="`${ids}-note`" class="linked-setup__note" :class="{ 'linked-setup__note--error': error }"
             :role="error ? 'alert' : undefined">
@@ -73,7 +82,7 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
             <LinkedPinInput ref="pin" :label="title" :disabled="device.busy" :invalid="!!error"
                 :describedby="`${ids}-note`" @complete="typed" />
             <UButton v-if="passkeys" type="button" color="neutral" variant="ghost" class="linked-setup__other" :disabled="device.busy"
-                @click="error = ''; step = 'passkey'">Use a passkey instead</UButton>
+                @click="usePasskey">Use a passkey instead</UButton>
         </template>
     </div>
 </template>

@@ -2,7 +2,7 @@
 export function birdRecipe(value: unknown): value is string {
     if (typeof value !== 'string' || value.length > 8192) return false;
     try {
-        const r = JSON.parse(value) as { version?: unknown; pose?: unknown; config?: unknown };
+        const r = JSON.parse(value) as { version?: unknown; pose?: unknown; config?: unknown } | null;
         return r?.version === 1 && r.pose === 'portrait' && !!r.config && typeof r.config === 'object' &&
             !Array.isArray(r.config) && Object.values(r.config).every(item =>
                 typeof item === 'number' || typeof item === 'boolean' || typeof item === 'string');

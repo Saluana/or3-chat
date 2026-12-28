@@ -35,7 +35,7 @@ const sendLabel = (item: AgentQueuedMessage) => item.state === 'unsure' ? 'Send 
             <UIcon :name="item.state === 'unsure' ? unsureIcon : item.state === 'held' ? heldIcon : waitIcon"
                 class="agent-queue__icon" :title="status(item)" aria-hidden="true" />
             <span class="agent-queue__copy">
-                <span class="agent-queue__text" :title="item.text">{{ label(item) }}</span>
+                <span class="agent-queue__text" :title="item.text || item.fileNames.join(', ')">{{ label(item) }}</span>
                 <span :class="item.state === 'waiting' || item.state === 'held' ? 'sr-only' : 'agent-queue__status'">{{ status(item) }}</span>
             </span>
             <span v-if="item.text && item.fileNames.length" class="agent-queue__files" :title="item.fileNames.join(', ')">
@@ -55,17 +55,22 @@ const sendLabel = (item: AgentQueuedMessage) => item.state === 'unsure' ? 'Send 
 </template>
 
 <style scoped>
-.agent-queue { display: flex; max-height: 9rem; flex-direction: column; margin: 0; overflow-y: auto; list-style: none; }
+.agent-queue { container: agent-queue / inline-size; display: flex; max-height: 9rem; flex-direction: column; margin: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
 .agent-queue.agent-notice { padding: 0.25rem 0.375rem 0.25rem 0.75rem; }
 .agent-queue__row { display: flex; flex: none; min-width: 0; align-items: center; color: var(--md-on-surface); font-size: 0.8125rem; }
 .agent-queue__icon, .agent-queue__button :deep([data-slot='leadingIcon']) { flex: none; width: 0.875rem; height: 0.875rem; }
-.agent-queue__icon, .agent-queue__button { color: color-mix(in srgb, var(--md-on-surface-variant) 80%, transparent); }
+.agent-queue__icon, .agent-queue__button { color: var(--md-on-surface-variant); }
 .agent-queue__row[data-status='unsure'] > .agent-queue__icon { color: var(--md-warning); }
 .agent-queue__button:enabled:is(:hover, :focus-visible, :active) { color: var(--md-on-surface); }
 .agent-queue__copy { display: flex; flex: 1; min-width: 0; align-items: center; gap: 0.375rem; margin-inline: 0.375rem; line-height: 1.3; }
 .agent-queue__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-queue__status { white-space: nowrap; font-size: 0.75rem; color: var(--md-on-surface-variant); }
+.agent-queue__status { flex: none; font-size: 0.75rem; color: var(--md-on-surface-variant); }
 .agent-queue__files { display: inline-flex; flex: none; align-items: center; gap: 0.125rem; font-size: 0.75rem; color: var(--md-on-surface-variant); }
 .agent-queue__button { flex: none; justify-content: center; width: 2rem; height: 2rem; padding: 0; }
+/* An uncertain send still needs both the draft and its warning visible. */
+@container agent-queue (width < 26rem) {
+    .agent-queue__copy { flex-direction: column; align-items: stretch; gap: 0.125rem; padding-block: 0.25rem; }
+    .agent-queue__row[data-status='unsure'] .agent-queue__status { color: var(--md-on-surface); }
+}
 @media (pointer: coarse) { .agent-queue__button { width: 2.25rem; height: 2.25rem; } }
 </style>

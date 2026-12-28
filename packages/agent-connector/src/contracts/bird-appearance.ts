@@ -102,7 +102,7 @@ export function isBirdAppearance(value: unknown): value is BirdAppearance {
 export function birdAppearanceFromRecipe(recipe: unknown): BirdAppearance | undefined {
     if (typeof recipe !== 'string' || recipe.length > 8192) return;
     try {
-        const data = JSON.parse(recipe) as { version?: unknown; pose?: unknown; config?: unknown };
+        const data = JSON.parse(recipe) as { version?: unknown; pose?: unknown; config?: unknown } | null;
         if (data?.version !== 1 || data.pose !== 'portrait' || !data.config || typeof data.config !== 'object') return;
         const appearance = Object.fromEntries(Object.entries(data.config).filter(([key]) => Object.hasOwn(visual, key)));
         if (appearance.wingShape === 'hands') appearance.wingShape = 'hiddenFeather'; // Legacy Studio shape.

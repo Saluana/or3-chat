@@ -461,7 +461,7 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
                  replyHandler:(Answer)reply {
     WKFrameInfo *frame = message.frameInfo;
     NSDictionary *m = message.body;
-    NSString *no = @"OR3 couldn't do that.";
+    NSString *no = @"OR3 couldn’t do that.";
     // Every frame can find this handler. Only the server's own top page is answered.
     if (message.webView != _web || !frame.mainFrame || ![frameOrigin(frame) isEqual:_origin] ||
         ![m isKindOfClass:NSDictionary.class]) {
@@ -672,7 +672,7 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
          }];
 }
 - (void)tripFailed:(NSString *)host {
-    [self say:[NSString stringWithFormat:@"Can't reach %@", host]
+    [self say:[NSString stringWithFormat:@"Can’t reach %@", host]
          text:@"Check your connection and try again."
        button:@"OK"
          then:nil];
@@ -777,7 +777,7 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
     return places[0];
 }
 - (void)notSaved:(NSURL *)file {
-    [self say:[NSString stringWithFormat:@"Couldn't save %@", file.lastPathComponent]
+    [self say:[NSString stringWithFormat:@"Couldn’t save %@", file.lastPathComponent]
          text:@"Try downloading it again."
        button:@"OK"
          then:nil];

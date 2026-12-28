@@ -177,6 +177,19 @@ describe('agents on this Mac', () => {
         expect(session.state.bindings.find(binding => binding.id === codex.id)!.displayName).toBe('Reviewer');
     });
 
+    it('waits through a brief reconnect and offers a retry if the connector is unavailable', async () => {
+        const { session } = await mac();
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(row(wrapper, 'Codex')).toBeTruthy());
+        session.state.status = 'reconnecting';
+        await flushPromises();
+        expect(wrapper.find('.agent-skeleton').exists()).toBe(true);
+        expect(wrapper.find('[data-retry-connector]').exists()).toBe(false);
+        session.state.status = 'unavailable';
+        await flushPromises();
+        expect(wrapper.find('[data-retry-connector]').exists()).toBe(true);
+    });
+
     it('gives each agent one button, installs and connects in place, then opens a chat', async () => {
         const { host } = await mac({ installers: [openclaw()] });
         const wrapper = mount(DesktopAgentList, { global: { stubs } });
@@ -431,6 +444,18 @@ describe('linking and devices', () => {
         await wrapper.get('[data-confirm-remove]').trigger('click');
         await see(() => expect(wrapper.findAll('li')).toHaveLength(1));
         expect(wrapper.text()).toContain('can’t be taken back');
+        // On to the device that is left.
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-access]').element));
+
+        // Escape answers the question, and goes no further than that.
+        const outside = vi.fn();
+        document.addEventListener('keydown', outside);
+        cleanups.push(() => document.removeEventListener('keydown', outside));
+        await wrapper.get('[data-stop-all]').trigger('click');
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-keep-all]').element));
+        await wrapper.get('[data-keep-all]').trigger('keydown', { key: 'Escape' });
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-stop-all]').element));
+        expect(outside).not.toHaveBeenCalled();
 
         await wrapper.get('[data-stop-all]').trigger('click');
         await wrapper.get('[data-confirm-stop]').trigger('click');
@@ -490,7 +515,7 @@ describe('a change waiting for macOS', () => {
         await see(() => expect(wrapper.findAll('[data-access]')).toHaveLength(2));
         await wrapper.findAll('[data-access]')[0]!.trigger('click');
         await wrapper.findAll('[role=switch]')[0]!.trigger('click');
-        await see(() => expect(wrapper.text()).toContain('Confirm on this Mac.'));
+        await see(() => expect(wrapper.text()).toContain('Answer the question on this Mac.'));
         // Not shown as on before a person has said yes.
         expect(wrapper.findAll('[role=switch]')[0]!.attributes('aria-checked')).toBe('false');
         await wrapper.findAll('[data-access]')[1]!.trigger('click');
@@ -638,9 +663,11 @@ describe('the first screen and the server', () => {
         });
         await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
         await wrapper.get('[data-sign-in]').trigger('click');
-        await see(() => expect(wrapper.get('[role=status]').text()).toBe('Finish signing in in your browser.'));
+        await see(() => expect(wrapper.get('[role=status]').text()).toBe('Continue in your browser to sign in.'));
+        // One button in the same place, so the keyboard stays there.
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-cancel-sign-in]').element));
         await wrapper.get('[data-cancel-sign-in]').trigger('click');
-        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-sign-in]').element));
         expect(bridge.asked.at(-1)).toEqual({ action: 'cancelServer' });
         finish();
     });
@@ -1099,7 +1126,7 @@ describe('signing in to Hermes from the app', () => {
             bridge.request = async (message, signal) => {
                 asked.push(`${message.method} ${message.path}`);
                 if (message.path === '/api/sign-in') {
-                    show('needs_sign_in', 'Finish signing in in your browser.');
+                    show('needs_sign_in', 'Continue in your browser to sign in.');
                     let result;
                     try {
                         result = await signIn(signal);

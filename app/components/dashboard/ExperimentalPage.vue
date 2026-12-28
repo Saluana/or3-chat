@@ -8,7 +8,7 @@ import DashboardListRow from './DashboardListRow.vue';
 const { settings, set, ensureLoaded } = useAiSettings();
 const busy = ref(true);
 const toast = useToast();
-const { instanceOff, noRelay } = useAgentAccess();
+const { instanceOff, noRelay, trustedClient } = useAgentAccess();
 onMounted(async () => {
     try { await ensureLoaded(); }
     catch { toast.add({ title: 'Couldn’t load your setting. Try again.', color: 'error' }); }
@@ -48,14 +48,14 @@ async function save(
                 </template>
             </DashboardListRow>
             <DashboardListRow static label="Agents (Experimental)"
-                description="Chat with agents running on your own computer, like Hermes or Codex. Turning this on doesn’t give anything access to a computer. You connect each agent yourself, on that computer.">
-                <span v-if="settings.experimentalAgents && instanceOff" role="status"
+                description="Chat with agents on your computer. You choose which agents to connect there. Turning this on grants no access.">
+                <span v-if="settings.experimentalAgents && !trustedClient && instanceOff" role="status"
                     class="dashboard-list-description mt-1 block">
-                    Your server hasn’t turned on Agents, so they won’t appear here yet.
+                    Ask your server administrator to enable Agents.
                 </span>
                 <span v-else-if="settings.experimentalAgents && noRelay" role="status"
                     class="dashboard-list-description mt-1 block">
-                    Your server can’t reach agents on other computers yet. They work in the OR3 app for Mac.
+                    Use OR3 for Mac or ask your administrator to set up a relay for other devices.
                 </span>
                 <template #trailing>
                     <USwitch aria-label="Agents (Experimental)" :model-value="settings.experimentalAgents === true"

@@ -106,7 +106,7 @@ describe('opening', () => {
     it('goes back to the latest chat, or starts one, as the sidebar does', async () => {
         const { rows, lines, created, wrapper } = await start();
         expect(wrapper.find('.harness-badge').exists()).toBe(false);
-        expect(lines()).toEqual([['Hermes', 'Saved flight.txt', false], ['Codex', 'Start a conversation', false]]);
+        expect(lines()).toEqual([['Hermes', 'Saved flight.txt', false], ['Codex', 'Start a chat', false]]);
         expect(wrapper.find('button[data-agent][title]').exists()).toBe(false);
         await rows()[0]!.trigger('click');
         await flushPromises();

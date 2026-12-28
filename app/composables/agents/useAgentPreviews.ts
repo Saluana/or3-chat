@@ -80,7 +80,7 @@ export function useAgentPreviews(active: () => boolean = () => true) {
         const { online, label } = agentPresence(state, agent);
         if (!online) return asks(threads) || label.split(' · ')[0]!;
         const text = asks(threads) || (recent && summary(recent));
-        return text || (recent && previews.value.get(recent.id)?.loading ? '' : 'Start a conversation');
+        return text || (recent && previews.value.get(recent.id)?.loading ? '' : 'Start a chat');
     }
 
     return { groups, previews, asks, messageText, draftTitle, summary, previewLine };

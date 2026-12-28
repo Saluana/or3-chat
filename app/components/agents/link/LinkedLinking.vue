@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /** Linking this device: ready, the same code on both screens, and how it ended. */
-import { onBeforeUnmount, onMounted } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { linkErrorText } from '../../../../packages/agent-link/src/contract';
+import { refocus } from './refocus';
 
 const device = useLinkedDevice()!;
 /** Often enough to feel immediate. The server allows 60 looks a minute for one person, across their open pages. */
@@ -10,6 +11,9 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const look = () => {
     if (!document.hidden && (device.linking.step === 'ready' || device.linking.step === 'failed')) void device.lookForOffer();
 };
+const root = ref<HTMLElement>();
+// Link becomes Cancel under the finger, and the other way round.
+watch(() => device.linking.step, () => void refocus(root.value, 'button'));
 onMounted(() => {
     // Inside the Mac app, looking around links nothing. Permission is asked when a chat is opened.
     if (device.showAgents) return;
@@ -24,8 +28,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <!-- Inside the Mac app there is no other device and no code. The app's own list is where agents are chosen. -->
-    <section v-if="device.showAgents" class="linked-linking" :data-step="device.linking.step">
+    <!-- Inside the Mac app there is no other device and no code. macOS asks. -->
+    <section v-if="device.showAgents" ref="root" class="linked-linking" :data-step="device.linking.step">
         <h3 class="linked-linking__title">Agents on this Mac</h3>
         <p v-if="device.linking.step !== 'ready'" role="status" class="linked-linking__text">
             {{ device.linking.step === 'failed' ? device.linking.message : 'Confirm in the OR3 dialog.' }}
@@ -34,12 +38,14 @@ onBeforeUnmount(() => {
             color="neutral" class="linked-linking__button" @click="device.cancelLinking()">Cancel</UButton>
         <UButton v-else class="linked-linking__button" data-choose-agents @click="device.showAgents()">Choose agents</UButton>
     </section>
-    <section v-else class="linked-linking" :data-step="device.linking.step">
+    <section v-else ref="root" class="linked-linking" :data-step="device.linking.step">
         <h3 v-if="!device.offer || device.linking.step !== 'ready'" class="linked-linking__title">Link your device</h3>
         <div role="status" aria-live="polite" class="linked-linking__body">
             <template v-if="device.linking.step === 'code'">
-                <p class="linked-linking__code">{{ device.linking.code }}</p>
-                <p class="linked-linking__text">If the codes match, choose Allow on your computer.</p>
+                <p class="linked-linking__code" aria-hidden="true">{{ device.linking.code }}</p>
+                <!-- One digit at a time, to compare by ear. -->
+                <p class="sr-only">Matching code {{ device.linking.code.replace(/\D/g, '').split('').join(' ') }}</p>
+                <p class="linked-linking__text">Check your computer shows the same code, then choose Allow there.</p>
             </template>
             <p v-else-if="device.linking.step === 'connecting'" class="linked-linking__text">Connecting to your computer…</p>
             <p v-else-if="device.offerStatus === 'unavailable' && !device.offer" class="linked-linking__text">Couldn’t check for your computer. Trying again…</p>

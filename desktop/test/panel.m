@@ -22,6 +22,7 @@ static NSString *env(NSString *name) { return NSProcessInfo.processInfo.environm
 @implementation Kept
 - (id)objectForKey:(NSString *)key { return _values[key]; }
 - (NSString *)stringForKey:(NSString *)key { return _values[key]; }
+- (NSDictionary *)dictionaryForKey:(NSString *)key { return [_values[key] isKindOfClass:NSDictionary.class] ? _values[key] : nil; }
 - (NSData *)dataForKey:(NSString *)key { return nil; }
 - (BOOL)boolForKey:(NSString *)key { return [_values[key] boolValue]; }
 - (void)setObject:(id)value forKey:(NSString *)key { _values[key] = value; }
@@ -53,6 +54,7 @@ static NSUInteger questions;
         then(@[]);
 }
 - (NSNumber *)openPipe:(NSString *)origin event:(PipeEvent)event { return nil; }
+- (void)chatPipe:(NSString *)threadId origin:(NSString *)origin then:(void (^)(NSNumber *))then { then(nil); }
 - (BOOL)pipe:(NSNumber *)pipe send:(NSString *)data { return NO; }
 - (void)closePipe:(NSNumber *)pipe {}
 @end

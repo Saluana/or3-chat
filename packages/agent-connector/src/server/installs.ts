@@ -54,7 +54,7 @@ export class AgentInstalls {
     async signIn(agentKey: string, profileId: string, signal: AbortSignal) {
         const installer = this.#installers.get(agentKey);
         if (!installer?.signIn || this.#runs.get(agentKey)?.active) throw Error('sign_in_failed');
-        const run = this.begin(installer, { phase: 'needs_sign_in', sentence: 'Finish signing in in your browser.' }, async (run, report) => {
+        const run = this.begin(installer, { phase: 'needs_sign_in', sentence: 'Continue in your browser to sign in.' }, async (run, report) => {
             await installer.signIn!(report, run.stop.signal, profileId);
             if (run.state.phase !== 'ready') report({ phase: 'ready', sentence: 'Ready.' });
             return true;

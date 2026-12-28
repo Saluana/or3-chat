@@ -51,9 +51,9 @@
                 <div v-if="agentComposer.working.value && hasSendableDraft && !agentBlocked &&
                     agentComposer.binding.value?.capabilities.steering && !agentComposer.queue.value.length &&
                     !promptText.trimStart().startsWith('/') && !agentComposer.approvals.value.length"
-                    class="agent-notice flex items-center justify-between gap-2 text-xs text-(--md-on-surface-variant)" @click.stop>
-                    <span>Send after this reply</span>
-                    <UButton type="button" size="xs" color="neutral" variant="soft"
+                    class="agent-notice flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]" @click.stop>
+                    <span class="text-(--md-on-surface-variant)">Send after this reply</span>
+                    <UButton type="button" size="sm" color="neutral" variant="soft"
                         @click="sendToAgent(undefined, false, true)">Add to current reply</UButton>
                 </div>
                 <AgentComposerNotices :controller="agentComposer" @confirm="sendToAgent(undefined, true)" />
@@ -195,7 +195,7 @@
                                 v-bind="settingsButtonProps"
                                 label="Open"
                                 type="button"
-                                aria-label="Settings"
+                                :aria-label="agentMode ? 'Agent settings' : 'Settings'"
                                 @pointerenter="warmChatSettings"
                                 @pointerdown="warmChatSettings"
                                 @focus="warmChatSettings"
@@ -263,7 +263,7 @@
                             v-bind="settingsButtonProps"
                             label="Open"
                             type="button"
-                            aria-label="Settings"
+                            :aria-label="agentMode ? 'Agent settings' : 'Settings'"
                             aria-haspopup="dialog"
                             aria-expanded="false"
                             @pointerenter="warmChatSettings"
@@ -278,7 +278,7 @@
                                 v-bind="settingsButtonProps"
                                 label="Open"
                                 type="button"
-                                aria-label="Settings"
+                                :aria-label="agentMode ? 'Agent settings' : 'Settings'"
                                 disabled
                             >
                                 <UIcon :name="iconModelSettings" class="w-4 h-4" />
@@ -370,7 +370,7 @@
                                     !hasSendableDraft
                         "
                         type="button"
-                        aria-label="Send message"
+                        :aria-label="queueingMessage ? 'Send after this reply' : 'Send message'"
                         :title="sendTitle"
                         :aria-busy="sendBusy"
                     >
@@ -2537,8 +2537,11 @@ async function handleStopClick() {
     const result = await agentComposer.cancel();
     if (!result.ok && result.error) toast.add({ title: result.error, color: 'warning' });
 }
+// A short yes or no can answer the pending permission immediately.
+const queueingMessage = computed(() => agentMode.value && agentComposer.working.value &&
+    !agentComposer.approvals.value.some(request => request.kind === 'approval'));
 const sendTitle = computed(() => {
-    if (agentMode.value && agentComposer.working.value) return 'Send after this reply';
+    if (queueingMessage.value) return 'Send after this reply';
     if (agentMode.value) return agentComposer.readiness.value.message;
     return props.historyLoading ? 'Loading conversation history' : undefined;
 });

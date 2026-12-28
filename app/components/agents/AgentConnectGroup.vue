@@ -37,6 +37,7 @@ const MANY = 6;
 const ids = useId();
 const iconBusy = useIcon('ui.loading');
 const iconAdded = useIcon('ui.check');
+const iconCollapse = useIcon('ui.chevron.up');
 const busy = computed(() => props.adding.length > 0);
 const shown = computed(() => props.failed ? props.cards.filter(card => props.failed!.includes(card.id)) : props.cards);
 const ready = computed(() => shown.value.filter(card => card.status === 'ready'));
@@ -70,19 +71,23 @@ function escape(event: KeyboardEvent) {
 
 <template>
     <section ref="root" class="connect-row connect-group" :class="{ 'connect-group--more': more }" :aria-labelledby="`${ids}-title`">
-        <header class="connect-row__header" :class="{ 'agent-wide-row': !open && !disabled }">
+        <header class="connect-row__header" :class="{ 'agent-wide-row': !disabled && !busy }">
             <AgentAvatar v-if="!more" class="connect-row__avatar" :agent-key="cards[0]!.agentKey" />
             <h3 :id="`${ids}-title`" class="connect-row__title">{{ title }}</h3>
             <p v-if="!more" class="connect-row__summary">{{ agentListCopy.count(cards.length) }}</p>
-            <UButton size="sm" :color="more ? 'neutral' : 'primary'" :variant="more ? 'soft' : 'solid'"
-                class="connect-row__action connect-group__open" :class="{ invisible: open }" data-open-list :aria-expanded="open"
-                :aria-label="more ? `Add ${title}` : `Connect ${product}, ${agentListCopy.count(cards.length)}`"
-                :disabled="disabled" @click="emit('open')">{{ more ? 'Add' : 'Connect' }}</UButton>
+            <UButton size="sm" :color="open || more ? 'neutral' : 'primary'" :variant="open ? 'ghost' : 'soft'"
+                class="connect-row__action connect-group__open" data-open-list :aria-expanded="open"
+                :aria-controls="open ? `${ids}-list` : undefined"
+                :aria-label="open ? `Collapse ${title}` : more ? `Add ${title}` : `Connect ${product}, ${agentListCopy.count(cards.length)}`"
+                :disabled="busy || (!open && disabled)" @click="open ? emit('cancel') : emit('open')">
+                <UIcon v-if="open" :name="iconCollapse" class="size-4" aria-hidden="true" />
+                <template v-else>{{ more ? 'Add' : 'Connect' }}</template>
+            </UButton>
         </header>
 
-        <form v-if="open" class="connect-group__form" :aria-labelledby="`${ids}-title`" :aria-busy="busy"
+        <form v-if="open" :id="`${ids}-list`" class="connect-group__form" :aria-labelledby="`${ids}-title`" :aria-busy="busy"
             @submit.prevent="submit" @keydown.esc="escape">
-            <ul class="connect-group__list">
+            <ul class="connect-group__list scrollbars overscroll-contain">
                 <li v-for="card in shown" :key="card.id">
                     <slot v-if="card.status !== 'ready'" name="unready" :card="card" />
                     <label v-else class="connect-group__pick" :data-pick="card.id">
@@ -104,9 +109,8 @@ function escape(event: KeyboardEvent) {
             <div class="connect-group__foot">
                 <UButton v-if="ready.length >= MANY" type="button" color="neutral" variant="link" size="sm" class="-ms-3" data-tick-all :disabled="busy"
                     @click="emit('tick', ready.map(card => card.id), !ticked.length)">{{ ticked.length ? 'Untick all' : 'Tick all' }}</UButton>
-                <span class="flex-1" />
-                <UButton type="button" color="neutral" variant="ghost" size="sm" data-cancel-list :disabled="busy" @click="emit('cancel')">Cancel</UButton>
-                <UButton type="submit" color="primary" size="sm" class="connect-group__add" data-add-agents :title="ticked.length === 1 ? addLabel : undefined"
+                <UButton size="sm" type="button" color="neutral" variant="ghost" class="ms-auto" data-cancel-list :disabled="busy" @click="emit('cancel')">Cancel</UButton>
+                <UButton size="sm" type="submit" color="primary" class="connect-group__add" data-add-agents :title="ticked.length === 1 ? addLabel : undefined"
                     :loading="busy" :disabled="busy || disabled || !ticked.length"><span class="truncate">{{ addLabel }}</span></UButton>
             </div>
         </form>
@@ -134,7 +138,7 @@ function escape(event: KeyboardEvent) {
 .connect-group__picture { flex: none; width: 32px; height: 32px; }
 .connect-group__who { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .connect-group__name { overflow: hidden; font-size: 0.9375rem; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
-.connect-group__error { font-size: 0.8125rem; line-height: 1.35; color: var(--md-error); }
+.connect-group__error { font-size: 0.8125rem; line-height: 1.35; color: var(--md-error); overflow-wrap: anywhere; }
 .connect-group__box { position: relative; display: grid; flex: none; width: 1.25rem; height: 1.25rem; place-items: center; }
 .connect-group__box > * { grid-area: 1 / 1; }
 .connect-group__box input { width: 1.125rem; height: 1.125rem; accent-color: var(--md-primary); cursor: inherit; outline: none; }
@@ -143,7 +147,11 @@ function escape(event: KeyboardEvent) {
 .connect-group__busy { color: var(--md-on-surface-variant); }
 .connect-group__foot { display: flex; align-items: center; gap: 0.5rem; }
 /* Room for the spinner, so Cancel doesn't move when adding starts. */
-.connect-group__add { min-width: 10rem; max-width: 14rem; justify-content: center; }
+.connect-group__add { flex: 0 1 10rem; min-width: 0; min-height: 2.25rem; justify-content: center; }
+@container (max-width: 21rem) {
+    .connect-group__foot { gap: 0.25rem; }
+    .connect-group__foot button { padding-inline: 0.5rem; }
+}
 @media (prefers-reduced-motion: no-preference) {
     .connect-group__form { animation: connect-group-open var(--app-motion-duration-fast, 150ms) var(--app-motion-easing-standard, ease); }
     .connect-group__busy { animation: connect-group-busy 1s linear infinite; }

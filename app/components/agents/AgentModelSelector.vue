@@ -4,6 +4,7 @@ import { useToast } from '#imports';
 import ChatModelMenu from '~/components/chat/ChatModelMenu.vue';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
+import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { agentName } from '~~/shared/agents/names';
 import { agentModelRows } from './agent-model-name';
@@ -16,6 +17,11 @@ const linked = useLinkedDevice();
 const theme = useThemeOverrides({
     component: 'popover', context: 'chat', identifier: 'chat.agent-model', isNuxtUI: true,
 });
+const checkIcon = useIcon('ui.check');
+const chevron = useIcon('ui.chevron.down');
+const loadingIcon = useIcon('chat.tool.loader');
+const searchIcon = useIcon('ui.search');
+const retryIcon = useIcon('ui.refresh');
 const catalog = computed(() => session.state.modelCatalogs[props.threadId]);
 const loading = ref(false);
 const busy = computed(() => loading.value || session.state.modelBusy[props.threadId]);
@@ -62,6 +68,7 @@ watch([available, readable, () => binding.value?.bindingGeneration], () => {
     if (available.value || !catalog.value) void load();
 }, { immediate: true });
 watch(open, value => { if (!value) query.value = ''; });
+watch(query, () => { if (list.value) list.value.scrollTop = 0; });
 watch(list, async el => {
     await nextTick();
     const selected = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
@@ -102,18 +109,18 @@ function navigate(event: KeyboardEvent) {
 
 <template>
     <UButton v-if="failed && readable" size="sm" color="neutral" variant="ghost" type="button"
-        icon="i-lucide-refresh-cw" aria-label="Retry loading models" @click="load">Models</UButton>
+        :icon="retryIcon" aria-label="Retry loading models" @click="load">Models</UButton>
     <ChatModelMenu v-else-if="models.length && !levels.length" data-agent-model
         :items="menuItems" :model-value="current" :disabled="!available || !!busy"
-        :placeholder="title" class="max-w-48" @update:model-value="select('model', $event)" />
+        :placeholder="title" class="min-w-0! max-w-48" @update:model-value="select('model', $event)" />
     <UPopover v-else-if="levels.length" v-bind="theme" v-model:open="open"
         :content="{ side: 'top', align: 'end', sideOffset: 10, collisionPadding: 12, onOpenAutoFocus: focusPicker }"
         :ui="{ content: 'overflow-hidden' }">
         <button type="button" data-agent-model :aria-label="(binding ? agentName(binding) + ' model, ' : 'Model, ') + label"
             :title="label" :disabled="!available" class="trigger flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 text-sm">
             <span class="truncate font-medium">{{ title }}</span>
-            <span v-if="level" class="shrink-0 text-(--md-on-surface-variant)">{{ level }}</span>
-            <UIcon :name="busy ? 'i-lucide-loader-circle' : 'i-lucide-chevron-down'"
+            <span v-if="level" class="effort max-w-[45%] truncate text-(--md-on-surface-variant)">{{ level }}</span>
+            <UIcon :name="busy ? loadingIcon : chevron"
                 class="size-3.5 shrink-0 text-(--md-on-surface-variant)" :class="{ 'animate-spin motion-reduce:animate-none': busy }" />
         </button>
         <template #content>
@@ -121,9 +128,9 @@ function navigate(event: KeyboardEvent) {
                 <section v-if="models.length" aria-label="Model" class="choices min-w-0 flex-1"
                     @keydown.down.prevent="navigate" @keydown.up.prevent="navigate">
                     <div v-if="models.length > 7" class="search mx-2 flex items-center gap-2 px-2 py-3">
-                        <UIcon name="i-lucide-search" class="size-4 shrink-0 text-(--md-on-surface-variant)" />
+                        <UIcon :name="searchIcon" class="size-4 shrink-0 text-(--md-on-surface-variant)" />
                         <input v-model="query" type="search" placeholder="Search models…" aria-label="Search models"
-                            class="min-w-0 flex-1 bg-transparent outline-none"
+                            class="min-w-0 flex-1 bg-transparent text-base outline-none sm:text-sm"
                             @keydown.enter.prevent="filtered[0] && select('model', filtered[0].id)" />
                     </div>
                     <p v-else class="agent-menu__title">Model</p>
@@ -132,9 +139,9 @@ function navigate(event: KeyboardEvent) {
                             :aria-disabled="!!busy" :title="m.id" @click="select('model', m.id)">
                             <span class="min-w-0 flex-1 truncate">{{ m.label }}</span>
                             <span v-if="grouped && m.group" class="agent-menu__note max-w-[38%] truncate">{{ m.group }}</span>
-                            <UIcon v-if="current === m.id" name="i-lucide-check" class="size-4 shrink-0" />
+                            <UIcon :class="{ invisible: current !== m.id }" aria-hidden="true" :name="checkIcon" class="size-4 shrink-0" />
                         </button>
-                        <p v-if="!filtered.length" class="px-3 py-4 text-(--md-on-surface-variant)">No matching models</p>
+                        <p v-if="!filtered.length" role="status" class="px-3 py-4 text-(--md-on-surface-variant)">No matching models</p>
                     </div>
                 </section>
                 <section v-if="levels.length" aria-label="Reasoning effort" class="levels"
@@ -143,8 +150,8 @@ function navigate(event: KeyboardEvent) {
                     <div class="p-1.5">
                         <button v-for="item in levels" :key="item.id" type="button" class="agent-menu__row" :aria-disabled="!!busy"
                             :aria-pressed="currentLevel === item.id" @click="select('effort', item.id)">
-                            <span class="min-w-0 flex-1">{{ item.label }}</span>
-                            <UIcon v-if="currentLevel === item.id" name="i-lucide-check" class="size-4 shrink-0" />
+                            <span class="min-w-0 flex-1 wrap-anywhere">{{ item.label }}</span>
+                            <UIcon :class="{ invisible: currentLevel !== item.id }" aria-hidden="true" :name="checkIcon" class="size-4 shrink-0" />
                         </button>
                     </div>
                 </section>
@@ -156,22 +163,26 @@ function navigate(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.trigger { margin-left: auto; border-radius: var(--app-radius-pill, 9999px); }
+.trigger { margin-inline-start: auto; border-radius: var(--app-radius-pill, 9999px); }
 .trigger:hover:enabled, .trigger[aria-expanded=true] { background: var(--md-surface-hover); }
 .trigger:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: -2px; }
-.picker { max-width: calc(100vw - 1.5rem); max-height: min(75dvh, var(--reka-popover-content-available-height, 75dvh)); overflow-y: auto; color: var(--md-on-surface); }
-.choices { width: 18rem; }
-.levels { width: 11rem; }
+.picker { max-width: calc(100vw - 1.5rem); max-height: min(75dvh, var(--reka-popover-content-available-height, 75dvh)); overflow-y: auto; overscroll-behavior: contain; color: var(--md-on-surface); }
+.choices { flex: 1 1 18rem; width: 18rem; }
+.levels { flex: none; width: 11rem; }
 .search { border-bottom: var(--md-border-width) solid var(--md-outline-variant); }
 .search:focus-within { border-color: var(--md-primary); }
 .picker .agent-menu__title { padding: .75rem 1rem .25rem; }
-.picker section button[aria-pressed=true] { font-weight: 500; }
+.trigger:disabled { opacity: 0.6; }
+@container chat-pane (width < 420px) {
+    .trigger { padding-inline: 0.25rem; }
+    .trigger .effort { display: none; }
+}
 .picker button[aria-disabled=true] { cursor: progress; }
 @media (max-width: 520px) {
     .picker { flex-direction: column; width: 22rem; }
     .choices, .levels { width: 100%; flex: none; }
     .levels div { display: flex; flex-wrap: wrap; gap: .25rem; }
-    .levels button { width: auto; }
+    .levels button { width: auto; max-width: 100%; }
     .choices > div:last-child { max-height: 32dvh; }
 }
 </style>

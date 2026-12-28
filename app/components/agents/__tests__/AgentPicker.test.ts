@@ -69,6 +69,17 @@ describe('AgentPicker', () => {
     }
     afterEach(() => setAgentSession(null));
 
+    it('keeps a way out on a phone if every agent goes offline', async () => {
+        await connect();
+        const wrapper = mount(AgentPicker, { props: { open: true, mobile: true }, global });
+        connected.value = [];
+        await flushPromises();
+        expect(wrapper.get('[role="status"]').text()).toBe('No agents online');
+        expect(wrapper.find('[data-create-agent]').exists()).toBe(false);
+        await wrapper.get('[aria-label="Close"]').trigger('click');
+        expect(wrapper.emitted('update:open')).toEqual([[false]]);
+    });
+
     it('shows each agent as the sidebar does, reading previews only once opened', async () => {
         const { reads } = await connect();
         const wrapper = mount(AgentPicker, { props: { open: false, mobile: true }, global });
@@ -77,7 +88,7 @@ describe('AgentPicker', () => {
         await wrapper.setProps({ open: true });
         await flushPromises();
         expect(reads()).toBe(1);
-        expect(wrapper.findAll('.agent-identity__preview').map(line => line.text())).toEqual(['Saved flight.txt', 'Start a conversation']);
+        expect(wrapper.findAll('.agent-identity__preview').map(line => line.text())).toEqual(['Saved flight.txt', 'Start a chat']);
     });
 
     it('lists agents in a sheet on phones and closes on a choice', async () => {

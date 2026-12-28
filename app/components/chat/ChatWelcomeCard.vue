@@ -157,7 +157,7 @@
                     Your key is stored encrypted on this {{ siteName }} server for your account and used only for your AI requests to OpenRouter.
                 </p>
                 <p v-else-if="onMac">
-                    Your key is saved in this app and sent only to OpenRouter, with your AI requests.
+                    This app saves your key and sends it only to OpenRouter with your AI requests.
                 </p>
                 <p v-else>
                     Your key is saved in this browser and sent with AI requests to OpenRouter, directly or through this {{ siteName }} server.
@@ -233,9 +233,9 @@ const { startLogin, cancelLogin, isLoggingIn, browserStep } = useOpenRouterAuth(
 const isConnecting = computed(() => isLoggingIn.value);
 // In the Mac app connecting goes on in another program, and this card stays.
 const browserText = computed(() => {
-    if (browserStep.value === 'offline') return 'You’re offline, so connect to the internet and try again.';
-    if (browserStep.value === 'failed') return 'OpenRouter wasn’t connected, but you can try again.';
-    return isConnecting.value ? 'Almost done. Saving the connection.' : 'Continue in your browser. If macOS asks, choose Continue.';
+    if (browserStep.value === 'offline') return 'You’re offline. Reconnect and try again.';
+    if (browserStep.value === 'failed') return 'OpenRouter wasn’t connected. Try again or use an API key.';
+    return isConnecting.value ? 'Saving your connection…' : 'Continue in your browser. This message closes when you’re connected.';
 });
 const connectLabel = computed(() => {
     if (!browserStep.value) return 'Connect with OpenRouter';

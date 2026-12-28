@@ -1,5 +1,5 @@
 <template>
-    <PlainCard :icon="state === 'ready' ? checkIcon : state === 'sending' ? loadingIcon : state === 'ask' ? computerIcon : warningIcon" :busy="state === 'sending'">
+    <PlainCard :icon="state === 'ready' ? checkIcon : state === 'sending' ? loadingIcon : notWrong ? computerIcon : warningIcon" :busy="state === 'sending'">
         <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
         <p v-if="state === 'ready'" data-address class="text-lg font-medium leading-7 break-all select-all">{{ address }}</p>
         <p v-if="state === 'ask'" class="text-sm leading-5 text-balance text-[var(--md-on-surface-variant)]">
@@ -46,6 +46,8 @@ const loadingIcon = useIcon('ui.loading');
 const warningIcon = useIcon('ui.warning');
 const config = useRuntimeConfig();
 const state = ref<State>('sending');
+/** Something to do, rather than something that went wrong. */
+const notWrong = computed(() => state.value === 'ask' || state.value === 'missing' || state.value === 'signedOut');
 const sentence = computed(() => SENTENCES[state.value]);
 /** This site, as someone would type it on their other device. Only shown in the browser, after mounting. */
 const address = computed(() => state.value === 'ready' ? window.location.origin.replace(/^https:\/\//, '') : '');

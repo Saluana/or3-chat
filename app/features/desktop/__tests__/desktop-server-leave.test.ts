@@ -119,7 +119,7 @@ async function mac({ signedIn = true, problem, component = DesktopScreen, hash =
 }
 type Mac = Awaited<ReturnType<typeof mac>>;
 const SERVER = '#or3-mac=server';
-const SIGNING_IN = 'Finish signing in in your browser.';
+const SIGNING_IN = 'Continue in your browser to sign in.';
 /** Past the check, with B waiting in the browser. */
 async function signingInToB(app: Mac) {
     await app.submit(B);

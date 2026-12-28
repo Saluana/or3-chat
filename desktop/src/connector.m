@@ -4,7 +4,7 @@
 #import <sys/un.h>
 
 static const NSUInteger maxLine = 48 * 1024 * 1024;
-static NSString *const offline = @"Can't reach the connector.";
+static NSString *const offline = @"Can’t reach the connector.";
 static dispatch_queue_t mainQueue(void) { return dispatch_get_main_queue(); }
 static void later(double seconds, dispatch_block_t fn) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), mainQueue(), fn);
@@ -715,7 +715,7 @@ static int connectPeer(NSString *name, pid_t pid) {
                 self->_takeover = nil;
             }
             [self.ui ask:@{
-                @"title" : @"OR3 couldn't keep the agents connected.",
+                @"title" : @"OR3 couldn’t keep the agents connected",
                 @"message" : @"Your chats are still here.",
                 @"confirm" : @"Try again",
                 @"cancel" : @"Cancel"

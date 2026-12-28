@@ -1,5 +1,5 @@
 <template>
-    <PlainCard :icon="state === 'done' ? checkIcon : state === 'busy' ? loadingIcon : state === 'ask' ? macIcon : warningIcon" :busy="state === 'busy'">
+    <PlainCard :icon="state === 'busy' ? loadingIcon : state === 'ask' || state === 'missing' || state === 'handoff' ? macIcon : warningIcon" :busy="state === 'busy'">
         <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
         <p v-if="state === 'ask' && account" data-account class="text-sm leading-5 break-all text-[var(--md-on-surface-variant)]">
             Signed in as {{ account }}
@@ -26,7 +26,6 @@ definePageMeta({
     lockPageSignInRequired: true,
 });
 
-const checkIcon = useIcon('ui.check');
 const loadingIcon = useIcon('ui.loading');
 const warningIcon = useIcon('ui.warning');
 const macIcon = 'pixelarticons:device-laptop';
@@ -40,11 +39,11 @@ const appState = one(route.query.state);
 const SENTENCES = {
     ask: `Open ${config.public.branding.appName || 'OR3'} on this Mac with this account?`,
     busy: 'Opening OR3 on your Mac.',
-    done: 'You’re signed in on your Mac. You can close this page.',
-    missing: 'To sign in on your Mac, choose Sign in in the OR3 app.',
-    unsupported: 'This server can’t sign in the Mac app from here yet. Ask whoever runs it to update OR3.',
-    busyServer: 'There were too many tries, so wait a minute and try again.',
-    failed: 'That didn’t work.',
+    handoff: 'Open OR3 to finish signing in. If the app didn’t open, start sign-in again from the Mac app.',
+    missing: 'Start signing in from the OR3 app on your Mac.',
+    unsupported: 'Ask your administrator to update OR3 to support Mac sign-in.',
+    busyServer: 'Too many attempts. Wait a minute and try again.',
+    failed: 'Couldn’t open OR3 on this Mac.',
 } as const;
 type State = keyof typeof SENTENCES;
 const state = ref<State>(!challenge || !appState || config.public.ssrAuthEnabled !== true ? 'missing' : 'ask');
@@ -62,7 +61,7 @@ async function open() {
             method: 'POST', headers: { 'x-or3-desktop-intent': 'sign-in' }, body: { challenge }, retry: 0, timeout: 15_000,
         });
         window.location.href = `or3-mac://signed-in?${new URLSearchParams({ code, state: appState })}`;
-        state.value = 'done';
+        state.value = 'handoff';
     } catch (error) {
         const status = (error as { statusCode?: number }).statusCode;
         if (status === 401) return void navigateTo({ path: '/welcome', query: { next: route.fullPath } });

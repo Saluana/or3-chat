@@ -21,7 +21,7 @@ The build also makes `desktop/dist/OR3.dmg`. The file `desktop/README.md` in the
 
 The app opens on the login page until you sign in or choose to do without. After that it always opens on your chats.
 
-- **Sign in to OR3** opens `https://or3.chat` in your browser. Sign in there as usual, with whatever that site offers, then choose **Open OR3 on this Mac**. If you are already signed in, that button is all there is.
+- **Sign in to OR3** opens `https://or3.chat` in your browser. Sign in there as usual, with whatever that site offers, then choose **Open OR3 on this Mac**. Allow the browser to open OR3 to finish signing in. If the app doesn’t open, start sign-in again from the Mac app.
 - **Use without an account** goes straight to a new chat. To sign in later, choose the account button at the bottom left, then **Sign in**. In a narrow window, choose **More** → **Sign in**.
 - **Use your own server** is for people who run their own OR3, or use one that somebody else runs. See [below](#use-your-own-server).
 
@@ -57,9 +57,9 @@ An older OR3 server works too. The app then shows its ordinary sign-in page inst
 
 ## Connect an agent
 
-Agents live behind **Agents** in the sidebar. Beside **Home** at the top are two buttons.
+Open **Agents** in the sidebar.
 
-- **+ Agent** adds an agent.
+- Choose **Add agent** for your first agent. After that, choose **+ Agent** beside **Home** to add another.
 - The settings icon opens the agents page, with the agents on this Mac. **Your devices**, where you [link another device](/documentation/guides/experimental-linked-devices), is below them when your server has a relay.
 
 Without an account, that page is in the dashboard, over your chats. Signed in, it opens over your chats too. It uses the same dark or light mode and theme as the workspace behind it. Close it, press Esc or click beside it to go back. **Agents on this Mac** in the **View** menu (**⌘2**) and in the menu bar item open it too. While using agents inside your server's pages is off, which is the default, **Agents** in the sidebar opens it. With it on, see [Chat in your workspace](#chat-in-your-workspace).

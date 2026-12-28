@@ -1958,6 +1958,20 @@ defineExpose({ visibleThreadId, captureViewState, restoreViewState, scrollToMess
     #page-container:not([data-keyboard-open]) :is(.pane-mobile-footer, .chat-input-wrapper:has(.chat-mobile-nav)) {
         padding-bottom: max(var(--mobile-nav-bottom, 28px), env(safe-area-inset-bottom, 0px)) !important;
     }
+    /* The footer owns the safe area. Let the composer's focus ring paint into
+       the top padding of the nav, past the clipped edge of the agent pane. */
+    #page-container:not([data-keyboard-open]):has(.pane-mobile-footer):has(.agent-chat) {
+        --composer-clearance: 6px;
+    }
+    #page-container:not([data-keyboard-open]):has(.pane-mobile-footer) .agent-chat .chat-input-wrapper {
+        padding-bottom: var(--composer-clearance) !important;
+    }
+    #page-container:not([data-keyboard-open]):has(.pane-mobile-footer) .agent-chat .chat-inner-input-container {
+        padding-bottom: 0 !important;
+    }
+    .pane-mobile-footer {
+        margin-top: calc(-1 * var(--composer-clearance, 0px));
+    }
     #page-container .chat-inner-input-container:has(> .chat-mobile-nav) {
         flex-direction: column;
         padding-bottom: 0 !important;

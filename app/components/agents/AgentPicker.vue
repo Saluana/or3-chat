@@ -4,6 +4,7 @@ import { computed, watch } from 'vue';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentPreviews } from '~/composables/agents/useAgentPreviews';
+import { useIcon } from '~/composables/useIcon';
 import { agentNames } from '~~/shared/agents/names';
 import AgentIdentity from './AgentIdentity.vue';
 
@@ -16,6 +17,7 @@ const emit = defineEmits<{ select: [bindingId: string] }>();
 const open = defineModel<boolean>('open', { required: true });
 
 const { connected } = useAgentNavigation();
+const closeIcon = useIcon('ui.close');
 const { groups, previewLine } = useAgentPreviews(() => open.value);
 const agents = computed(() => {
     const online = groups.value.filter(({ agent }) => connected.value.some(({ id }) => id === agent.id));
@@ -23,7 +25,7 @@ const agents = computed(() => {
     return online.map((group, index) => ({ ...group.agent, name: names[index]!, preview: previewLine(group) }));
 });
 // One group, so the heading also names the choices for a screen reader.
-const items = computed(() => [[{ type: 'label' as const, label: 'New chat with' }, ...agents.value.map(agent => ({
+const items = computed(() => [[{ type: 'label' as const, label: agents.value.length ? 'New chat with' : 'No agents online' }, ...agents.value.map(agent => ({
     label: agent.name, agent, slot: 'agent' as const, onSelect: () => pick(agent.id),
 }))]]);
 
@@ -50,10 +52,14 @@ function pick(id: string) {
         title="New chat with" description="Choose an agent to start a chat with">
         <template #content>
             <div class="flex min-h-0 flex-col px-3 pb-4">
-                <h2 class="px-3 pb-2 text-base font-semibold" aria-hidden="true">New chat with</h2>
-                <ul class="min-h-0 overflow-y-auto overscroll-contain">
+                <div class="flex shrink-0 items-center justify-between ps-3">
+                    <h2 class="text-base font-semibold" aria-hidden="true">New chat with</h2>
+                    <UButton square variant="ghost" color="neutral" :icon="closeIcon" class="size-11 justify-center" aria-label="Close" @click="open = false" />
+                </div>
+                <p v-if="!agents.length" role="status" class="p-3 text-sm text-(--md-on-surface-variant)">No agents online</p>
+                <ul v-else class="scrollbars min-h-0 overflow-y-auto overscroll-contain">
                     <li v-for="agent in agents" :key="agent.id">
-                        <button type="button" class="agent-pick" :data-create-agent="agent.id" @click="pick(agent.id)">
+                        <button type="button" class="agent-pick" :title="agent.name" :data-create-agent="agent.id" @click="pick(agent.id)">
                             <AgentIdentity :agent-key="agent.agentKey" :avatar="agent.avatar" :bird="agent.bird" :preview="agent.preview">{{ agent.name }}</AgentIdentity>
                         </button>
                     </li>
@@ -61,10 +67,10 @@ function pick(id: string) {
             </div>
         </template>
     </ResponsiveSettingsSurface>
-    <UDropdownMenu v-else v-model:open="open" :items="items" :ui="{ content: 'w-72' }"
+    <UDropdownMenu v-else v-model:open="open" :items="items" :ui="{ content: 'w-72 max-w-[calc(100vw-2rem)]' }"
         :content="menuContent">
         <template #agent="{ item }">
-            <AgentIdentity :agent-key="item.agent.agentKey" :avatar="item.agent.avatar" :bird="item.agent.bird" :preview="item.agent.preview">{{ item.label }}</AgentIdentity>
+            <AgentIdentity :title="item.label" :agent-key="item.agent.agentKey" :avatar="item.agent.avatar" :bird="item.agent.bird" :preview="item.agent.preview">{{ item.label }}</AgentIdentity>
         </template>
     </UDropdownMenu>
 </template>

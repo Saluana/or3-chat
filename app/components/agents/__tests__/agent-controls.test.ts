@@ -55,6 +55,26 @@ it('ignores an earlier clipboard failure after a successful retry or a new comma
 });
 
 describe('Native agent controls', () => {
+    it('keeps a command selectable when copying is unavailable and clears feedback for a new command', async () => {
+        const writeText = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(undefined);
+        vi.stubGlobal('navigator', { clipboard: { writeText } });
+        try {
+            const wrapper = mount(AgentCommand, { props: { command: 'codex login' } });
+            await wrapper.get('button').trigger('click');
+            await flushPromises();
+            expect(wrapper.get('code').text()).toBe('codex login');
+            expect(wrapper.get('[role=status]').text()).toContain('Select the command');
+            await wrapper.setProps({ command: 'hermes model' });
+            expect(wrapper.get('[role=status]').text()).toBe('');
+            await wrapper.get('button').trigger('click');
+            await flushPromises();
+            expect(writeText).toHaveBeenLastCalledWith('hermes model');
+            expect(wrapper.get('[role=status]').text()).toBe('Copied');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('filters and inserts a command without executing it', async () => {
         const wrapper = mount(AgentCommandMenu, {
             props: { text: '/usa', focused: true, agent: 'Hermes', commands: [
@@ -84,9 +104,10 @@ describe('Native agent controls', () => {
         };
         session.state.modelCatalogs[THREAD] = catalog;
         session.state.threads[0]!.workingDirectory = {
-            ...session.state.bindings[0]!.workingDirectory, path: '/Users/x/Private', isDefaultSafeDir: false,
+            path: '/Users/x/notes', isDefaultSafeDir: false, hostConfirmed: true, accessScopeLabel: 'Notes',
         };
         const wrapper = mount(AgentPermissionSelector, {
+            attachTo: document.body,
             props: { threadId: THREAD },
             global: { stubs: {
                 UPopover: { template: '<div><slot/><slot name="content"/></div>' },
@@ -97,8 +118,12 @@ describe('Native agent controls', () => {
         connector.on('POST ' + route + '/permission', () => ({ ...catalog, permission: { ...catalog.permission, current: 'session' } }));
         await wrapper.get('button[aria-pressed=false]').trigger('click');
         expect(wrapper.text()).toContain('Allow session edits');
-        expect(wrapper.text()).toContain('/Users/x/Private');
+        expect(wrapper.text()).toContain('/Users/x/notes');
         expect(wrapper.text()).not.toContain(session.state.bindings[0]!.workingDirectory.path);
+        expect(document.activeElement).toBe(wrapper.get('[data-cancel]').element);
+        await wrapper.get('[data-cancel]').trigger('keydown', { key: 'Escape' });
+        expect(document.activeElement).toBe(wrapper.get('button[aria-pressed=false]').element);
+        await wrapper.get('button[aria-pressed=false]').trigger('click');
         expect(connector.calls.some(c => c.method === 'POST')).toBe(false);
         await wrapper.get('button:last-child').trigger('click');
         await flushPromises();
@@ -108,6 +133,35 @@ describe('Native agent controls', () => {
         expect(await session.forkThread(THREAD)).toMatchObject({ ok: true, threadId: 'or3-agent-branch' });
         expect(session.state.threads.map(thread => thread.id)).toEqual(['or3-agent-branch', THREAD]);
     });
+    it('searches all models from the top and keeps the effort choices available for empty results', async () => {
+        const connector = fakeConnector();
+        const session = createAgentSession({ transport: connector.transport });
+        setAgentSession(session);
+        await session.connect();
+        const catalog = {
+            models: Array.from({ length: 12 }, (_, i) => ({ id: String(i), label: 'Model ' + i })),
+            currentModelId: '11',
+            effort: { current: 'low', options: [{ id: 'low', label: 'low' }, { id: 'high', label: 'high' }] },
+        };
+        connector.on('POST /api/threads/' + THREAD + '/models', () => catalog);
+        const wrapper = mount(AgentModelSelector, {
+            props: { threadId: THREAD, sending: false },
+            global: { stubs: { UPopover: { template: '<div><slot/><slot name="content"/></div>' } } },
+        });
+        await flushPromises();
+        const list = wrapper.get('.choices button').element.parentElement!;
+        list.scrollTop = 150;
+        const search = wrapper.get('input[type=search]');
+        await search.setValue('Model 0');
+        expect(list.scrollTop).toBe(0);
+        expect(wrapper.findAll('.choices button').map(button => button.text())).toEqual(['Model 0']);
+        await search.setValue('missing');
+        expect(wrapper.get('[role=status]').text()).toBe('No matching models');
+        expect(wrapper.findAll('.levels button')).toHaveLength(2);
+        await search.setValue('');
+        expect(wrapper.get('.choices [aria-pressed=true]').text()).toBe('Model 11');
+    });
+
     it('shows a new effort level at once, and puts the old one back when the agent refuses', async () => {
         const connector = fakeConnector();
         const session = createAgentSession({ transport: connector.transport });

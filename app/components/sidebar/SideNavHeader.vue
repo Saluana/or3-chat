@@ -6,13 +6,13 @@
                     ref="searchField"
                     v-model="sidebarQuery"
                     input-id="sidebar-search"
-                    placeholder="Filter by title…"
-                    aria-label="Filter sidebar by title"
+                    :placeholder="agentSearch ? 'Agents and chats…' : 'Filter by title…'"
+                    :aria-label="agentSearch ? 'Search agents and chats' : 'Filter sidebar by title'"
                     @keydown.enter.prevent="searchEverything"
                 />
             </div>
         </div>
-        <!-- The filter matches titles instantly; message and document text lives in the palette. -->
+        <!-- Enter always opens the workspace palette, beyond this page’s results. -->
         <button
             v-if="sidebarQuery.trim()"
             id="sidebar-search-everything"
@@ -33,6 +33,7 @@ import { useCommandPalette } from '~/composables/search/useCommandPalette';
 import { useIcon } from '~/composables/useIcon';
 import SidebarSearchField from './SidebarSearchField.vue';
 
+defineProps<{ agentSearch?: boolean }>();
 const sidebarQuery = defineModel<string>('sidebarQuery', { required: true });
 const searchField = ref<InstanceType<typeof SidebarSearchField> | null>(null);
 const iconSearch = useIcon('sidebar.search');

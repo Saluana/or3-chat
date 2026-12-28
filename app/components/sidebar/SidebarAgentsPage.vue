@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute } from '#imports';
 import { useIcon } from '~/composables/useIcon';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
@@ -21,6 +21,7 @@ import AgentIdentity from '~/components/agents/AgentIdentity.vue';
 import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
 import '~/components/agents/agent-rows.css';
 import LinkedUnlink from '~/components/agents/link/LinkedUnlink.vue';
+import AgentCommand from '~/components/agents/AgentCommand.vue';
 import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
 import { dashboardOf } from '~/features/desktop/shell';
 import { findThisMac } from '../../../packages/agent-link/src/providers/this-mac/device';
@@ -53,13 +54,18 @@ const addOpen = ref(false);
 /** In a server's own page the Mac app shows its agents over the chats. */
 const addAgent = () => { if (linked?.showAgents && !cloudOffered.value) linked.showAgents(); else addOpen.value = true; };
 const expanded = ref(new Set<string>());
+const HISTORY_PAGE = 8;
+const historyLimits = ref(new Map<string, number>());
 const ready = computed(() => state.status === 'ready');
 /** The Mac app has no command to run. */
 const inApp = agentClientKind() === 'desktop';
 const viewOnly = useViewOnlyAccess();
+const canAdd = computed(() => !viewOnly.value && (cloudOffered.value || (linked ? !!linked.showAgents && !macUnlinked.value : ready.value)));
+const offerFirst = computed(() => ready.value && !state.bindings.length && !nothingToList.value && canAdd.value);
 const back = useIcon('ui.chevron.left');
 const plus = useIcon('ui.plus');
 const manage = useIcon('ui.settings');
+const chevron = useIcon('ui.chevron.down');
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const shortTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 function updatedAt(time: number) {
@@ -117,6 +123,7 @@ const localHits = computed(() => {
 });
 
 const names = computed(() => agentNames(groups.value.map(group => group.agent)));
+const pending = computed(() => new Set(state.approvals.filter(a => a.status === 'pending').map(a => a.threadId)));
 const rows = computed(() => groups.value.flatMap((group, index) => {
     const { agent, threads, recent } = group;
     const name = names.value[index]!;
@@ -129,25 +136,34 @@ const rows = computed(() => groups.value.flatMap((group, index) => {
         const snippet = term ? localHits.value.get(thread.id) || hits.value.get(thread.id) ||
             previewText(named && draft || previews.value.get(thread.id)?.text || '', term) : named ? draft : '';
         if (!matches && !snippet && !title.toLowerCase().includes(term)) return [];
-        return [{ thread, title, snippet }];
+        const activity = (pending.value.has(thread.id) && asks([thread])) || (thread.unreadCount > 0 ? 'New activity' : undefined);
+        return [{ thread, title, snippet, activity }];
     });
     if (!matches && !history.length) return [];
     const target = matches ? recent : history[0]?.thread;
     const { online, label: status } = agentPresence(state, agent);
-    const request = asks(threads);
+    // Search the entire history. Keep an older open chat or pending request in sight.
+    const limit = historyLimits.value.get(agent.id) ?? HISTORY_PAGE;
+    const visibleHistory = term || history.length <= limit ? history : history.filter(({ thread, activity }, index) =>
+        index < limit || thread.id === state.activeThreadId || activity);
+    const showHistory = !!history.length && (!!term || expanded.value.has(agent.id));
     const card = agent.status === 'needs_auth' ? session.cardFor(agent) : undefined;
     return [{
         signIn: card && { card, id: detectedCardId(card) },
-        agent, name, history, target, online, status,
+        agent, name, history: visibleHistory, hasMore: visibleHistory.length < history.length, target, online, status,
         canManage: !linked && ready.value && !viewOnly.value && state.host?.userEnabled && !state.host.paused,
         preview: term ? undefined : previewLine(group),
-        active: threads.some(t => t.id === state.activeThreadId),
-        unread: threads.some(t => t.unreadCount > 0) || !!request,
+        showHistory,
+        selected: !showHistory && threads.some(t => t.id === state.activeThreadId),
+        unread: !showHistory && history.some(item => item.activity),
     }];
 }));
 
 function toggleHistory(id: string) {
-    if (expanded.value.has(id)) expanded.value.delete(id);
+    if (expanded.value.has(id)) {
+        expanded.value.delete(id);
+        historyLimits.value.delete(id);
+    }
     else expanded.value.add(id);
 }
 
@@ -156,6 +172,15 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
     recoveryError.value = '';
     const result = await action();
     if (!result.ok && result.error) recoveryError.value = result.error;
+}
+
+async function showMore(id: string, event: MouseEvent) {
+    const list = (event.currentTarget as HTMLElement).parentElement;
+    const previous = new Set(list?.querySelectorAll('.history-open'));
+    historyLimits.value.set(id, (historyLimits.value.get(id) ?? HISTORY_PAGE) + HISTORY_PAGE);
+    await nextTick();
+    const first = Array.from(list?.querySelectorAll<HTMLButtonElement>('.history-open') ?? []).find(button => !previous.has(button));
+    first?.focus({ preventScroll: true });
 }
 </script>
 
@@ -171,12 +196,12 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
                         @click="showMacAgents?.()" />
                 </UTooltip>
                 <!-- A server's own page can't add an agent, so in the Mac app that happens on the agents page. -->
-                <UButton v-if="cloudOffered ? !viewOnly : linked ? linked.showAgents && !macUnlinked : ready && !viewOnly" variant="ghost" size="sm" :icon="plus" class="theme-btn whitespace-nowrap bg-[color:var(--md-primary)]/5"
+                <UButton v-if="canAdd && !offerFirst" variant="ghost" size="sm" :icon="plus" class="theme-btn whitespace-nowrap bg-[color:var(--md-primary)]/5"
                     aria-label="Add agent" data-add-agent @click="addAgent">Agent</UButton>
             </div>
         </div>
         <AgentConnectDialog v-if="addOpen" v-model:open="addOpen" @open-thread="openAgentThread($event, true)" />
-        <div class="overflow-y-auto min-h-0 px-2 py-1">
+        <div class="scrollbars overflow-y-auto overflow-x-hidden overscroll-contain min-h-0 px-2 py-1 wrap-anywhere">
             <LinkedSidebar v-if="linked && (!cloudOnly || macUnlinked)" />
             <p v-if="linked && ready && state.host?.paused" role="status" class="px-2 py-3 text-sm">
                 OR3 is paused on {{ linked.hostName }}. Resume it there.
@@ -191,9 +216,9 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
             </p>
             <p v-if="recoveryError || error" role="alert" class="px-2 py-1 text-sm text-error">{{ recoveryError || error }}</p>
             <section v-for="row in rows" :key="row.agent.id" class="mb-1">
-                <div class="agent-row" :class="{ selected: row.active && !(row.history.length && (query || expanded.has(row.agent.id))) }">
+                <div class="agent-row" :class="{ selected: row.selected }">
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
-                        :title="!row.target && linked?.locked ? 'Unlock to start a conversation' : undefined"
+                        :title="!row.target && linked?.locked ? 'Unlock to start a conversation' : row.name" :aria-current="row.selected ? 'true' : undefined"
                         @pointerenter="row.target && session.preload(row.target.id)"
                         @click="openAgent(row.agent.id, row.target?.id)">
                         <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :bird="row.agent.bird" :sleeping="!row.online" :preview="row.preview"
@@ -215,27 +240,35 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
                         <button v-if="!query && row.history.length" type="button" class="agent-row-icon"
                             :aria-label="'Conversations with ' + row.name" :aria-expanded="expanded.has(row.agent.id)"
                             title="Conversations" @click="toggleHistory(row.agent.id)">
-                            <UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': expanded.has(row.agent.id) }" />
+                            <UIcon :name="chevron" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': expanded.has(row.agent.id) }" />
                         </button>
                     </div>
                 </div>
                 <p v-if="row.canManage && row.signIn && state.manualSignIn[row.signIn.id] && row.signIn.card.signIn?.displayCommand" role="status" class="px-2 pb-1 text-xs text-(--md-on-surface-variant)">
                     Sign in with <code>{{ row.signIn.card.signIn.displayCommand }}</code>, then choose Reconnect.
                 </p>
-                <div v-if="row.history.length && (query || expanded.has(row.agent.id))" class="agent-history">
-                    <div v-for="{ thread, title, snippet } in row.history" :key="thread.id" class="history-row"
+                <div v-if="row.showHistory" class="agent-history">
+                    <div v-for="{ thread, title, snippet, activity } in row.history" :key="thread.id" class="history-row"
                         :class="{ selected: thread.id === state.activeThreadId }">
                         <button type="button" class="history-open"
                             :aria-current="thread.id === state.activeThreadId ? 'true' : undefined"
                             @pointerenter="session.preload(thread.id)" @click="openAgentThread(thread.id)">
-                            <span class="min-w-0 flex-1" :title="thread.title">
+                            <span class="min-w-0 flex-1" :title="title">
                                 <span class="block truncate"><AgentMatch :text="title" :query="query" /></span>
                                 <span v-if="snippet" class="agent-preview block truncate"><AgentMatch :text="snippet" :query="query" /></span>
                             </span>
-                            <span class="shrink-0 text-xs tabular-nums text-(--md-on-surface-variant)">{{ updatedAt(thread.updatedAt) }}</span>
+                            <span class="history-time shrink-0 text-xs tabular-nums text-(--md-on-surface-variant)">
+                                <span v-if="activity" class="inline-block size-2 rounded-full bg-primary"
+                                    role="img" :aria-label="activity" :title="activity" />
+                                <template v-else>{{ updatedAt(thread.updatedAt) }}</template>
+                            </span>
                         </button>
-                        <AgentThreadMenu v-if="!viewOnly" :thread-id="thread.id" :title="thread.title" />
+                        <div v-if="!viewOnly" class="history-actions">
+                            <AgentThreadMenu :thread-id="thread.id" :title="title" />
+                        </div>
                     </div>
+                    <UButton v-if="row.hasMore" color="neutral" variant="ghost" size="sm" :trailing-icon="chevron"
+                        :aria-label="`Show more chats with ${row.name}`" data-more-chats @click="showMore(row.agent.id, $event)">Show more</UButton>
                 </div>
             </section>
             <LinkedUnlink v-if="linked?.problem && !linked.mustReload && !cloudOnly" class="mt-2" />
@@ -261,7 +294,6 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
                     <p v-else-if="ready">{{ state.bindings.length ? noMatch
                         : linked.showAgents ? 'Add an agent to start a conversation.'
                         : `No agents are shared with this device. Choose them on ${linked.hostName}.` }}</p>
-                    <UButton v-if="ready && !state.bindings.length && linked.showAgents" variant="soft" data-add-first @click="addAgent">Add agent</UButton>
                 </template>
                 <template v-else-if="state.status === 'reconnecting'">
                     <p>{{ inApp ? 'Reaching your agents again…' : 'Waiting for the connector on this computer.' }}</p>
@@ -270,19 +302,19 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
                 <p v-else-if="inApp && !ready">Quit OR3 and open it again to reach your agents.</p>
                 <template v-else-if="state.status === 'unavailable'">
                     <p>Link this browser from the computer running the connector.</p>
-                    <code class="text-xs">or3-agent-connector open</code>
+                    <AgentCommand class="max-w-full" command="or3-agent-connector open" />
                     <a href="/documentation/guides/experimental-agent-chat" class="underline">Setup guide</a>
                 </template>
                 <template v-else-if="!ready">
                     <p>Start the connector on this computer to link OR3 Chat.</p>
-                    <code v-if="state.status !== 'launcher'" class="text-xs">or3-agent-connector start</code>
+                    <AgentCommand v-if="state.status !== 'launcher'" class="max-w-full" command="or3-agent-connector start" />
                     <a href="/documentation/guides/experimental-agent-chat" class="underline">Setup guide</a>
                 </template>
                 <p v-else-if="searching" role="status">Searching…</p>
                 <template v-else>
-                    <p>{{ state.bindings.length ? noMatch : 'Add an agent to start a conversation.' }}</p>
-                    <UButton v-if="!state.bindings.length && !viewOnly" variant="soft" data-add-first @click="addAgent">Add agent</UButton>
+                    <p>{{ state.bindings.length ? noMatch : viewOnly ? 'No agents connected.' : 'Add an agent to start a conversation.' }}</p>
                 </template>
+                <UButton v-if="offerFirst" variant="soft" data-add-first @click="addAgent">Add agent</UButton>
             </div>
         </div>
     </div>
@@ -298,7 +330,8 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
     color: var(--md-on-surface);
 }
 .agent-row.selected, .history-row.selected { background: var(--md-surface-active); }
-.agent-row:has(> .agent-open:enabled):hover, .history-row:hover { background: var(--md-surface-hover); }
+.agent-row:is(:hover, :focus-within), .history-row:is(:hover, :focus-within) { background: var(--md-surface-hover); }
+.agent-row-icon:hover:enabled { background: var(--md-surface-active); color: var(--md-on-surface); }
 .agent-open {
     display: flex;
     flex: 1;
@@ -312,12 +345,19 @@ async function runRecovery(action: () => Promise<{ ok: boolean; error?: string }
 .agent-actions { display: flex; align-items: center; flex: none; }
 button:enabled { cursor: pointer; }
 button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); border-radius: var(--md-border-radius-small); }
-/* Align history titles with the agent name. */
-.agent-history { margin-block-end: 6px; padding-inline-start: 50px; }
-.history-row { gap: 0; padding-inline: 0 2px; }
-.history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding-block: 7px; padding-inline: 8px 4px; font-size: 13px; text-align: start; }
+/* Under the agent's name, which is enough to say whose chats these are. */
+.agent-history { margin-block-end: 6px; margin-inline-start: min(16%, 50px); }
+.history-row { position: relative; gap: 0; padding-inline: 0 2px; }
+.history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding: 7px 4px 7px 8px; font-size: 13px; text-align: start; }
+.history-actions { flex: none; }
+@media (hover: hover) and (pointer: fine) {
+    .history-actions { position: absolute; inset-inline-end: 2px; opacity: 0; pointer-events: none; }
+    .history-time { min-width: 1.75rem; text-align: end; }
+    .history-row:is(:hover, :focus-within, :has([aria-expanded=true])) .history-actions { opacity: 1; pointer-events: auto; }
+    .history-row:is(:hover, :focus-within, :has([aria-expanded=true])):has(.history-actions) .history-time { opacity: 0; }
+}
 @media (pointer: coarse) {
-    .agent-actions { gap: 4px; }
     .history-open { min-height: calc(44px / var(--app-ui-zoom, 1)); }
+    .history-actions :deep([data-thread-menu]) { width: 40px; min-height: 40px; }
 }
 </style>

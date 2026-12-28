@@ -217,6 +217,24 @@ describe('rename and delete dialogs', () => {
         return wrapper;
     };
 
+    it('keeps a failed rename next to the editable title and clears it on retry', async () => {
+        const { connector } = await connect();
+        const wrapper = await dialog('rename');
+        const route = `PATCH /api/threads/${THREAD}`;
+        const input = wrapper.get('[aria-label="Chat title"]');
+        expect(input.attributes('maxlength')).toBe('120');
+        connector.on(route, () => { throw new AgentRequestError(502); });
+        const save = wrapper.findAll('button').find(button => button.text() === 'Save')!;
+        await save.trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t rename');
+        expect(input.attributes('aria-describedby')).toBe(wrapper.get('[role=alert]').attributes('id'));
+        connector.on(route, () => ({ thread: agentThread({ title: 'Budget', titleLocked: true }) }));
+        await save.trigger('click');
+        await flushPromises();
+        expect(agentThreadDialog.value).toBeNull();
+    });
+
     it('says plainly when the agent keeps its copy, and offers no checkbox', async () => {
         const { connector } = await connect();
         const wrapper = await dialog('delete');

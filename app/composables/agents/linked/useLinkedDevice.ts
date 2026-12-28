@@ -235,7 +235,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         const there = `Answer this on ${hostName.value}.`;
         if (current.state === 'blocked') return there;
         if (current.state !== 'setup' && current.method === 'pin') return `Approving needs a passkey. ${there} To use one, unlink this browser and link it again.`;
-        if (!state.approvals) return thisMac ? there : `${there} To approve from here, turn on Approvals from this device under Agents → Your devices there.`;
+        if (!state.approvals) return thisMac ? there : `${there} To approve here, turn on “Approvals from this device” on that computer.`;
         if (current.state === 'setup') return 'Choose how to unlock before you answer.';
         return undefined;
     }

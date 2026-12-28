@@ -3,7 +3,8 @@
  * Signing in, using your own server, and a server that can't be reached. One question and one main button
  * at a time. The Mac app opens the browser and shows the workspace, so nothing here ever sees a password.
  */
-import { computed, nextTick, onMounted, ref, useId } from 'vue';
+import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
+import { refocus } from '~/components/agents/link/refocus';
 import { hostOf, serverProblem, USUAL_ORIGIN, type Server } from './useServer';
 
 const props = defineProps<{ server: Server; mode: 'sign-in' | 'server' | 'offline' }>();
@@ -24,6 +25,11 @@ const why = computed(() => {
 const field = ref<HTMLElement>();
 const focusField = () => field.value?.querySelector('input')?.focus();
 onMounted(focusField);
+const root = ref<HTMLElement>();
+/** The button that was pressed turns into Cancel, and back. */
+watch(doing, now => {
+    if (now !== 'checking') void refocus(root.value, now ? '[data-cancel-sign-in]' : 'input, [data-sign-in], [data-try-server]');
+});
 async function signIn(to?: string) {
     if (await props.server.signIn(to)) return void emit('done');
     if (props.mode !== 'server') return;
@@ -38,9 +44,9 @@ async function tryAgain() {
 </script>
 
 <template>
-    <div class="desktop-server" :aria-busy="doing !== ''">
+    <div ref="root" class="desktop-server" :aria-busy="doing !== ''">
         <template v-if="doing === 'signing-in'">
-            <p role="status" class="desktop-server__line">Finish signing in in your browser.</p>
+            <p role="status" class="desktop-server__line">Continue in your browser to sign in.</p>
             <UButton color="neutral" variant="outline" size="touch" block data-cancel-sign-in @click="server.cancel()">Cancel</UButton>
         </template>
 
@@ -52,7 +58,7 @@ async function tryAgain() {
         </template>
 
         <form v-else-if="mode === 'server'" class="desktop-server__form" novalidate @submit.prevent="signIn(address)">
-            <label :for="id" class="desktop-server__label">Address of your OR3</label>
+            <label :for="id" class="desktop-server__label">Server address</label>
             <div ref="field">
                 <UInput :id="id" v-model="address" size="lg" class="w-full" placeholder="chat.example.com" type="url" inputmode="url"
                     autocomplete="off" autocapitalize="off" spellcheck="false" :disabled="doing !== ''"

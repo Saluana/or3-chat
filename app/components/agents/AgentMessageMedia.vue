@@ -20,6 +20,7 @@ const fileIcon = useIcon('external-agent.file');
 const textIcon = useIcon('external-agent.file.text');
 const pdfIcon = useIcon('external-agent.file.pdf');
 const retryIcon = useIcon('ui.refresh');
+const downloadIcon = useIcon('ui.download');
 const icon = computed(() => /^text\/|json$/.test(props.file.mimeType) ? textIcon.value
     : props.file.mimeType === 'application/pdf' ? pdfIcon.value : fileIcon.value);
 const size = computed(() => props.file.sizeBytes >= 1048576
@@ -67,14 +68,15 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
                 </button>
                 <a ref="download" :href="url" :download="file.name" hidden />
             </template>
-            <audio v-else-if="file.mimeType.startsWith('audio/')" class="max-w-full" controls preload="metadata" :src="url" />
-            <video v-else-if="file.mimeType.startsWith('video/')" class="agent-video" controls playsinline preload="metadata" :src="url" />
-            <a v-else :href="url" :download="file.name" :aria-label="'Download ' + file.name" :title="file.name" class="agent-file">
+            <audio v-else-if="file.mimeType.startsWith('audio/')" class="max-w-full" :aria-label="file.name" controls preload="metadata" :src="url" />
+            <video v-else-if="file.mimeType.startsWith('video/')" class="agent-video" :aria-label="file.name" controls playsinline preload="metadata" :src="url" />
+            <a v-else :href="url" :download="file.name" :aria-label="'Download ' + file.name" :title="'Download ' + file.name" class="agent-file">
                 <span class="agent-file__icon"><UIcon :name="icon" class="size-4.5" aria-hidden="true" /></span>
                 <span class="agent-file__copy">
                     <span class="agent-file__name">{{ file.name }}</span>
                     <span class="agent-file__size">{{ size }}</span>
                 </span>
+                <UIcon :name="downloadIcon" class="ms-auto size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
             </a>
             <ImagePreviewDialog
                 v-if="image && viewerOpen"
