@@ -107,7 +107,10 @@ self.onmessage = async (
                 (message: { type: string }) =>
                     message.type === 'warning' || message.type === 'error',
             );
+            // Mammoth terminates every paragraph, including the last. Remove
+            // one terminator before splitting so real blank paragraphs survive.
             for (const [index, paragraph] of result.value
+                .replace(/\n\n$/u, '')
                 .split(/\n\n/)
                 .entries()) {
                 if (textBytes >= maxText) {
