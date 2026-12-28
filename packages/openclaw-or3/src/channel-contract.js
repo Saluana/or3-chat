@@ -460,16 +460,26 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
   async function withFiles(entry) {
     if (!entry.media?.length) return { entry, files: [] };
     if (read().connectorFeatures.includes("media")) {
+      let files;
       try {
-        const files = await Promise.all(entry.media.map((file) => openclaw.media.load(entry.sessionKey, file)));
-        return { entry, files };
+        files = await Promise.all(entry.media.map((file) => openclaw.media.load(entry.sessionKey, file)));
       } catch (error) {
-        if (entry.attempts + 1 < MEDIA_ATTEMPTS) throw error;
+        // Counted apart from `attempts`, which also grows while the connector is away.
+        const mediaAttempts = (entry.mediaAttempts ?? 0) + 1;
+        if (mediaAttempts < MEDIA_ATTEMPTS) {
+          patchEntry(entry.bindingId, entry.eventId, { mediaAttempts });
+          throw error;
+        }
+      }
+      if (files) {
+        // Only failures in a row count.
+        if (entry.mediaAttempts) patchEntry(entry.bindingId, entry.eventId, { mediaAttempts: undefined });
+        return { entry: { ...entry, mediaAttempts: undefined }, files };
       }
     }
     const { text } = fitMedia(entry.text, entry.media, false);
     // Stored, so that a retry sends exactly the same message.
-    patchEntry(entry.bindingId, entry.eventId, { text, media: undefined });
+    patchEntry(entry.bindingId, entry.eventId, { text, media: undefined, mediaAttempts: undefined });
     return { entry: { ...entry, text, media: undefined }, files: [] };
   }
 
@@ -721,7 +731,7 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
         update((state) => {
           for (const item of state.outbound) {
             if (item.bindingId === state.credential?.bindingId && item.status === "pending") {
-              Object.assign(item, { attempts: 0, nextAttemptAt: 0 });
+              Object.assign(item, { attempts: 0, mediaAttempts: undefined, nextAttemptAt: 0 });
             }
           }
         }),
