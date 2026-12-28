@@ -31,13 +31,10 @@ import {
     type PluginFileRef,
     type PluginFileRead,
     type PluginHostClients,
-    type PluginProgressHandle,
     type PluginPaneRef,
     type PluginUiSurface,
     type PluginChatHomeWidgetDefinition,
-    type PluginSecretRef,
     type PluginSecretState,
-    type PluginChatRef,
     type PluginChatMessage,
 } from './capabilities';
 import { createHostPluginContext, trustedContributionGrant, approvedActionHooks, approvedFilterHooks, type HostPluginScope } from './host';
@@ -158,6 +155,22 @@ export type PluginTestActivationResult = PluginResult<{
     readonly context: PluginContext;
     readonly generation: number;
 }>;
+
+function registerCleanup(
+    cleanups: Array<() => void | Promise<void>>,
+    dispose: () => void
+): PluginRegistrationHandle {
+    let disposed = false;
+    const registration = Object.freeze({
+        dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            dispose();
+        },
+    });
+    cleanups.push(registration.dispose);
+    return registration;
+}
 
 function invalidStoreKey(key: string, kind: 'Storage' | 'Setting'): PluginResult<never> | null {
     return !key || key.length > 200 || key.includes('\u0000')
@@ -514,18 +527,7 @@ export class PluginTestHost {
         const approved = new Set(grants);
         let stagedContributions = 0;
         let stagedHooks = 0;
-        const handle = (dispose: () => void): PluginRegistrationHandle => {
-            let disposed = false;
-            const registration = Object.freeze({
-                dispose: () => {
-                    if (disposed) return;
-                    disposed = true;
-                    dispose();
-                },
-            });
-            cleanups.push(registration.dispose);
-            return registration;
-        };
+        const handle = (dispose: () => void) => registerCleanup(cleanups, dispose);
         // Palette registrations stay staged-local until commit: a setup that
         // is superseded mid-flight must never publish into (or later remove
         // from) the replacement generation's surfaces.
@@ -575,34 +577,25 @@ export class PluginTestHost {
                 });
             },
         };
+        const registerHook = (
+            name: string,
+            allowed: ReadonlySet<string>,
+            fileGrant: PluginGrant
+        ) => {
+            if (name.startsWith('workspace.files:') && !approved.has(fileGrant)) {
+                throw new Error('Workspace file hook grant was not approved');
+            }
+            if (!allowed.has(name)) throw new Error(`Unsupported hook ${name}`);
+            if (!approved.has('hooks.register')) throw new Error('Grant hooks.register was not approved');
+            stagedHooks += 1;
+            return handle(() => {
+                stagedHooks = Math.max(0, stagedHooks - 1);
+            });
+        };
         const hooks: PluginHooks = {
             emitAction: async () => pluginError('unsupported', 'Hook emission is unavailable'),
-            onAction: (name: string) => {
-                if (name.startsWith('workspace.files:') && !approved.has('files.catalog.read')) {
-                    throw new Error('Workspace file hook grant was not approved');
-                }
-                if (!approvedActionHooks.has(name)) throw new Error(`Unsupported hook ${name}`);
-                if (!approved.has('hooks.register')) {
-                    throw new Error('Grant hooks.register was not approved');
-                }
-                stagedHooks += 1;
-                return handle(() => {
-                    stagedHooks = Math.max(0, stagedHooks - 1);
-                });
-            },
-            onFilter: (name: string) => {
-                if (name.startsWith('workspace.files:') && !approved.has('files.catalog.write')) {
-                    throw new Error('Workspace file hook grant was not approved');
-                }
-                if (!approvedFilterHooks.has(name)) throw new Error(`Unsupported hook ${name}`);
-                if (!approved.has('hooks.register')) {
-                    throw new Error('Grant hooks.register was not approved');
-                }
-                stagedHooks += 1;
-                return handle(() => {
-                    stagedHooks = Math.max(0, stagedHooks - 1);
-                });
-            },
+            onAction: (name: string) => registerHook(name, approvedActionHooks, 'files.catalog.read'),
+            onFilter: (name: string) => registerHook(name, approvedFilterHooks, 'files.catalog.write'),
         };
         const features: PluginFeatureNegotiation = {
             has: (feature) => this.#supportedFeatures.has(feature),
@@ -800,11 +793,6 @@ export class PluginTestHost {
         return null;
     }
 
-    #resultGuard<T>(scope: HostPluginScope, grant: PluginGrant): PluginResult<T> | null {
-        const denied = this.#guard(scope, grant);
-        return denied ? denied : null;
-    }
-
     #scopeFailure(scope: HostPluginScope, grant: PluginGrant): PluginResult<never> | null {
         if (scope.generation !== this.#activeGeneration) {
             return pluginError('conflict', 'Plugin generation is stale');
@@ -819,27 +807,11 @@ export class PluginTestHost {
     #createClients(scope: HostPluginScope): PluginHostClients {
         const base = createUnsupportedPluginClients({ workspaceId: scope.workspaceId });
         const { secrets: secretsStore, files: filesStore } = this.#stateFor(scope);
-        const guard = (grant: PluginGrant): void => {
-            if (scope.generation !== this.#activeGeneration) {
-                throw new Error('Plugin generation is stale');
-            }
-            if (isScopeAborted(scope)) throw new Error('Plugin generation is stopped');
-            if (!scope.grants.has(grant)) {
-                throw new Error(`Grant ${grant} was not approved`);
-            }
+        const guard = (grant: PluginGrant) => {
+            const failure = this.#scopeFailure(scope, grant);
+            if (failure && !failure.ok) throw new Error(failure.error.message);
         };
-        const handle = (dispose: () => void): PluginRegistrationHandle => {
-            let disposed = false;
-            const registration = Object.freeze({
-                dispose: () => {
-                    if (disposed) return;
-                    disposed = true;
-                    dispose();
-                },
-            });
-            (this.#cleanupSink ?? this.#cleanups).push(registration.dispose);
-            return registration;
-        };
+        const handle = (dispose: () => void) => registerCleanup(this.#cleanupSink ?? this.#cleanups, dispose);
         const emit = <K extends PluginEventName>(
             name: K,
             payload: PluginEventMap[K]
@@ -875,7 +847,7 @@ export class PluginTestHost {
                 return handle(() => this.#workspaceListeners.delete(listener));
             },
             switch: async (id: string) => {
-                const denied = this.#resultGuard<{ readonly id: string }>(scope, 'workspace.switch');
+                const denied = this.#guard(scope, 'workspace.switch');
                 if (denied) return denied;
                 return this.switchWorkspace(id);
             },
@@ -883,7 +855,7 @@ export class PluginTestHost {
         };
         const panes = {
             open: async (input: { app: string; data: PluginJsonValue; instanceKey?: string; target?: 'focus-or-new' | 'new' | 'replace-active' }) => {
-                const denied = this.#resultGuard<PluginPaneRef>(scope, 'panes.open');
+                const denied = this.#guard(scope, 'panes.open');
                 if (denied) return denied;
                 const validated = validatePluginPaneOpenInput(input);
                 if (!validated.ok) {
@@ -929,7 +901,7 @@ export class PluginTestHost {
                 return pluginOk(ref);
             },
             focus: async (id: string) => {
-                const denied = this.#resultGuard<void>(scope, 'panes.open');
+                const denied = this.#guard(scope, 'panes.open');
                 if (denied) return denied;
                 const pane = this.#panes.get(id);
                 if (!pane || pane.ownerPluginId !== scope.pluginId) {
@@ -940,7 +912,7 @@ export class PluginTestHost {
                 return pluginOk(undefined);
             },
             close: async (id: string) => {
-                const denied = this.#resultGuard<void>(scope, 'panes.open');
+                const denied = this.#guard(scope, 'panes.open');
                 if (denied) return denied;
                 const pane = this.#panes.get(id);
                 if (!pane || pane.ownerPluginId !== scope.pluginId) {
@@ -965,7 +937,7 @@ export class PluginTestHost {
                 const commandGrant = command.scope.pluginId === scope.pluginId
                     ? 'commands.register'
                     : 'commands.run.public';
-                const runDenied = this.#resultGuard<PluginJsonValue>(scope, commandGrant);
+                const runDenied = this.#guard(scope, commandGrant);
                 if (runDenied) return runDenied;
                 try {
                     const invocation: PluginCommandInvocation = {
@@ -1004,18 +976,18 @@ export class PluginTestHost {
                 return this.#registerUiDefinition(scope, 'action', definition, handle);
             },
             toast: (input: { message: string; tone?: 'neutral' | 'info' | 'success' | 'warning' | 'danger'; durationMs?: number }) => {
-                const denied = this.#resultGuard<void>(scope, 'ui.toast');
+                const denied = this.#guard(scope, 'ui.toast');
                 if (denied) return denied;
                 if (!input.message) return pluginError('invalid-input', 'Toast message is required');
                 return pluginOk(undefined);
             },
             confirm: async () => {
-                const denied = this.#resultGuard<boolean>(scope, 'ui.confirm');
+                const denied = this.#guard(scope, 'ui.confirm');
                 if (denied) return denied;
                 return pluginOk(this.#confirmResult);
             },
             progress: (input: { label: string; max?: number }) => {
-                const denied = this.#resultGuard<PluginProgressHandle>(scope, 'ui.progress');
+                const denied = this.#guard(scope, 'ui.progress');
                 if (denied) return denied;
                 if (!input.label) return pluginError('invalid-input', 'Progress label is required');
                 let disposed = false;
@@ -1029,7 +1001,7 @@ export class PluginTestHost {
         };
         const chat = {
             create: async (input: { title?: string } = {}) => {
-                const denied = this.#resultGuard<PluginChatRef>(scope, 'chat.create');
+                const denied = this.#guard(scope, 'chat.create');
                 if (denied) return denied;
                 const id = `chat-${++this.#nextChatId}`;
                 this.#chats.set(id, {
@@ -1042,7 +1014,7 @@ export class PluginTestHost {
                 return pluginOk({ id, ...(input.title ? { title: input.title } : {}) });
             },
             open: async (id: string) => {
-                const denied = this.#resultGuard<PluginChatRef>(scope, 'chat.read');
+                const denied = this.#guard(scope, 'chat.read');
                 if (denied) return denied;
                 const chatRecord = this.#chats.get(id);
                 if (
@@ -1057,7 +1029,7 @@ export class PluginTestHost {
                 message: PluginChatMessage,
                 options: { readonly requestId?: string } = {}
             ) => {
-                const denied = this.#resultGuard<{ readonly messageId: string }>(scope, 'chat.message.write');
+                const denied = this.#guard(scope, 'chat.message.write');
                 if (denied) return denied;
                 const chatRecord = this.#chats.get(chatId);
                 if (
@@ -1094,7 +1066,7 @@ export class PluginTestHost {
         };
         const secrets = {
             get: async (key: string) => {
-                const denied = this.#resultGuard<string | null>(scope, 'secrets.read');
+                const denied = this.#guard(scope, 'secrets.read');
                 if (denied) return denied;
                 const validKey = validatePluginSecretKey(key);
                 if (!validKey.ok) return pluginError('invalid-input', validKey.message);
@@ -1105,7 +1077,7 @@ export class PluginTestHost {
                 value: string,
                 options: { readonly persistence?: 'session' | 'remember' } = {}
             ) => {
-                const denied = this.#resultGuard<void>(scope, 'secrets.write');
+                const denied = this.#guard(scope, 'secrets.write');
                 if (denied) return denied;
                 const validKey = validatePluginSecretKey(key);
                 if (!validKey.ok) return pluginError('invalid-input', validKey.message);
@@ -1120,7 +1092,7 @@ export class PluginTestHost {
                 return pluginOk(undefined);
             },
             delete: async (key: string) => {
-                const denied = this.#resultGuard<void>(scope, 'secrets.write');
+                const denied = this.#guard(scope, 'secrets.write');
                 if (denied) return denied;
                 const validKey = validatePluginSecretKey(key);
                 if (!validKey.ok) return pluginError('invalid-input', validKey.message);
@@ -1128,7 +1100,7 @@ export class PluginTestHost {
                 return pluginOk(undefined);
             },
             ref: async (key: string) => {
-                const denied = this.#resultGuard<PluginSecretRef>(scope, 'secrets.use');
+                const denied = this.#guard(scope, 'secrets.use');
                 if (denied) return denied;
                 const validKey = validatePluginSecretKey(key);
                 if (!validKey.ok) return pluginError('invalid-input', validKey.message);
@@ -1143,7 +1115,7 @@ export class PluginTestHost {
                 });
             },
             status: async (key?: string) => {
-                const denied = this.#resultGuard<PluginSecretState>(scope, 'secrets.use');
+                const denied = this.#guard(scope, 'secrets.use');
                 if (denied) return denied;
                 if (key !== undefined) {
                     const validKey = validatePluginSecretKey(key);
@@ -1155,14 +1127,14 @@ export class PluginTestHost {
                 return pluginOk(value);
             },
             unlock: async () => {
-                const denied = this.#resultGuard<void>(scope, 'secrets.use');
+                const denied = this.#guard(scope, 'secrets.use');
                 if (denied) return denied;
                 return pluginOk(undefined);
             },
         };
         const files = {
             pick: async (options: { multiple?: boolean; accept?: readonly string[]; signal?: AbortSignal } = {}) => {
-                const denied = this.#resultGuard<readonly PluginFileRef[]>(scope, 'files.pick');
+                const denied = this.#guard(scope, 'files.pick');
                 if (denied) return denied;
                 if (options.signal?.aborted) return pluginError('aborted', 'File selection was cancelled');
                 if (!this.#simulate) return pluginError('unsupported', 'File selection is unavailable');
@@ -1172,7 +1144,7 @@ export class PluginTestHost {
                 return pluginOk(options.multiple ? selected.map(({ data: _data, ...ref }) => ref) : selected.slice(0, 1).map(({ data: _data, ...ref }) => ref));
             },
             read: async (id: string, options: { signal?: AbortSignal } = {}) => {
-                const denied = this.#resultGuard<PluginFileRead>(scope, 'files.read');
+                const denied = this.#guard(scope, 'files.read');
                 if (denied) return denied;
                 const file = filesStore.get(id);
                 if (!file) return pluginError('not-found', `File ${id} was not found`);
@@ -1247,7 +1219,7 @@ export class PluginTestHost {
                 } as PluginFileRead);
             },
             write: async (input: { name: string; mimeType: string; data: AsyncIterable<Uint8Array>; replace?: { id: string; ifRevision: number }; signal?: AbortSignal }) => {
-                const denied = this.#resultGuard<PluginFileRef>(scope, 'files.write');
+                const denied = this.#guard(scope, 'files.write');
                 if (denied) return denied;
                 if (input.signal?.aborted) return pluginError('aborted', 'File write was cancelled');
                 const metadata = validatePluginFileRef({
