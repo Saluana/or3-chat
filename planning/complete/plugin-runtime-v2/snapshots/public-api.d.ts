@@ -3778,6 +3778,7 @@ export type LegacyToolHandler<TArgs = Record<string, unknown>> = (args: TArgs) =
 export type ContextualToolHandler<TArgs = Record<string, unknown>> = (args: TArgs, context: ToolExecutionContext) => Promise<string> | string;
 export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;
 export interface RegisteredServerTool {
+    requiresJob?: boolean;
     definition: ToolDefinition;
     handler: ContextualToolHandler<Record<string, unknown>>;
     runtime: ToolRuntime;
@@ -3786,6 +3787,7 @@ export interface RegisteredServerTool {
     owner: symbol;
 }
 export interface RegisterServerToolOptions {
+    requiresJob?: boolean;
     runtime?: ToolRuntime;
     timeoutMs?: number;
     override?: boolean;

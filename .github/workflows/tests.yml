@@ -316,7 +316,10 @@ jobs:
           if ((${#files[@]} == 0)); then
             echo 'No changed JavaScript or TypeScript source files to lint.'
           else
-            bun run lint:changed -- "${files[@]}"
+            # Release type information between batches on large merges.
+            for ((i=0; i<${#files[@]}; i+=100)); do
+              bun run lint:changed -- "${files[@]:i:100}"
+            done
           fi
       - name: Type-check application
         if: env.RUN_LANE == 'true'
