@@ -1,59 +1,28 @@
 /* @vitest-environment node */
-import { randomUUID } from 'node:crypto';
-import Database from 'better-sqlite3';
+import {
+    webhookRouteFixture,
+    resetWebhookDispatcher,
+    sendTestPingMock,
+    stopDispatcherMock,
+} from '../../../__tests__/webhook-routes';
 import type { H3Event } from 'h3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decryptSecret, encryptSecret } from '../../../utils/webhooks/crypto';
-import {
-    getWebhookStore,
-    registerWebhookStore,
-} from '../../../utils/webhooks/store/registry';
-import { createSqliteWebhookStore } from 'or3-provider-sqlite/webhooks/sqlite-store';
 import type {
     WebhookDeliveryLog,
     WebhookRegistration,
-    WebhookStore,
 } from '../../../utils/webhooks/store/types';
 
 const {
-    readBodyMock,
-    getRouterParamMock,
-    getQueryMock,
     useRuntimeConfigMock,
     resolveSessionContextMock,
     requireCanMock,
     requireSessionMock,
-    sendTestPingMock,
-    stopDispatcherMock,
-    createWebhookDispatcherMock,
 } = vi.hoisted(() => ({
-    readBodyMock: vi.fn(),
-    getRouterParamMock: vi.fn(),
-    getQueryMock: vi.fn(),
     useRuntimeConfigMock: vi.fn(),
     resolveSessionContextMock: vi.fn(),
     requireCanMock: vi.fn(),
     requireSessionMock: vi.fn(),
-    sendTestPingMock: vi.fn(),
-    stopDispatcherMock: vi.fn(),
-    createWebhookDispatcherMock: vi.fn(),
-}));
-
-vi.mock('h3', async () => ({
-    ...await vi.importActual<typeof import('h3')>('h3'),
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: readBodyMock,
-    getRouterParam: getRouterParamMock,
-    getQuery: getQueryMock,
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const error = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-            statusMessage?: string;
-        };
-        error.statusCode = opts.statusCode;
-        error.statusMessage = opts.statusMessage;
-        return error;
-    },
 }));
 
 vi.mock('#imports', () => ({
@@ -69,22 +38,10 @@ vi.mock('../../../auth/can', () => ({
     requireSession: requireSessionMock as typeof requireSessionMock,
 }));
 
-vi.mock('../../../utils/webhooks/dispatcher', async () => {
-    const actual =
-        await vi.importActual<typeof import('../../../utils/webhooks/dispatcher')>(
-            '../../../utils/webhooks/dispatcher'
-        );
-
-    return {
-        ...actual,
-        createWebhookDispatcher:
-            createWebhookDispatcherMock as typeof createWebhookDispatcherMock,
-    };
-});
-
 const TEST_STORE_ID = 'test-webhook-store';
 const TEST_ENCRYPTION_KEY = 'test-webhook-encryption-key';
-const openDatabases = new Set<InstanceType<typeof Database>>();
+const { registerTestStore, getRegisteredStore, createDeliveryLogInput, closeStore } =
+    webhookRouteFixture(TEST_STORE_ID, 'thread.created');
 
 type RuntimeConfig = ReturnType<typeof createRuntimeConfig>;
 
@@ -140,21 +97,6 @@ function makeEvent(input: {
     } as unknown as H3Event;
 }
 
-function registerTestStore(): WebhookStore {
-    const db = new Database(':memory:');
-    openDatabases.add(db);
-    const store = createSqliteWebhookStore({
-        database: db,
-    });
-
-    registerWebhookStore({
-        id: TEST_STORE_ID,
-        create: () => store,
-    });
-
-    return store;
-}
-
 function createWebhookInput(
     overrides: Partial<
         Omit<WebhookRegistration, 'id' | 'health' | 'created_at' | 'updated_at'>
@@ -174,58 +116,9 @@ function createWebhookInput(
     };
 }
 
-function createDeliveryLogInput(
-    webhookId: string,
-    overrides: Partial<Omit<WebhookDeliveryLog, 'id'>> = {}
-): Omit<WebhookDeliveryLog, 'id'> {
-    return {
-        webhook_id: webhookId,
-        event_id: randomUUID(),
-        event_type: 'thread.created',
-        attempt: 1,
-        status: 'pending',
-        claimed_by: null,
-        claimed_at: null,
-        http_status: null,
-        error_message: null,
-        request_payload: '{"ok":true}',
-        response_body: null,
-        duration_ms: null,
-        next_retry_at: Date.now(),
-        created_at: Date.now(),
-        ...overrides,
-    };
-}
-
-function getRegisteredStore(): WebhookStore {
-    const store = getWebhookStore(TEST_STORE_ID);
-    if (!store) {
-        throw new Error('Missing test webhook store');
-    }
-
-    return store;
-}
-
 beforeEach(() => {
     runtimeConfig = createRuntimeConfig();
     registerTestStore();
-
-    readBodyMock.mockReset().mockImplementation(async (event: H3Event) => {
-        return (event as H3Event & { context?: { body?: unknown } }).context?.body;
-    });
-    getRouterParamMock.mockReset().mockImplementation((event: H3Event, key: string) => {
-        return (
-            (event as H3Event & { context?: { params?: Record<string, string> } })
-                .context?.params?.[key] ?? null
-        );
-    });
-    getQueryMock.mockReset().mockImplementation((event: H3Event) => {
-        return (
-            (event as H3Event & {
-                context?: { query?: Record<string, string | string[] | undefined> };
-            }).context?.query ?? {}
-        );
-    });
 
     useRuntimeConfigMock.mockReset().mockImplementation(() => runtimeConfig);
     resolveSessionContextMock.mockReset().mockResolvedValue({
@@ -244,29 +137,10 @@ beforeEach(() => {
         return session;
     });
 
-    sendTestPingMock.mockReset().mockResolvedValue({
-        success: true,
-        statusCode: 200,
-        durationMs: 25,
-        error: null,
-        responseBody: 'ok',
-    });
-    stopDispatcherMock.mockReset();
-    createWebhookDispatcherMock.mockReset().mockImplementation(() => ({
-        enqueue: vi.fn(),
-        claimAndProcess: vi.fn(),
-        sendTestPing: sendTestPingMock,
-        start: vi.fn(),
-        stop: stopDispatcherMock,
-    }));
+    resetWebhookDispatcher();
 });
 
-afterEach(() => {
-    for (const db of openDatabases) {
-        db.close();
-    }
-    openDatabases.clear();
-});
+afterEach(closeStore);
 
 describe('user webhook API routes', () => {
     it('bulk-disables only the current user workspace webhooks and returns the count', async () => {
