@@ -17,7 +17,8 @@
  * name or sending key changes the code as well. Any message out of this order ends the attempt.
  */
 import { hasShape, isBoolean, isBytes, isId, isOneOf, isShownName, isCount, ProtocolError, type Check } from './check.ts';
-import type { RequestMethod, SendProof } from './frames.ts';
+import { isUnlockMinutes, type UnlockMinutes } from './limits.ts';
+import type { LockMethod, RequestMethod, SendProof } from './frames.ts';
 import { isRoute, type MessagePipe, type Route } from './provider.ts';
 
 /** What the OR3 server passes on. No names, no agents, no keys. */
@@ -35,6 +36,7 @@ export const isLinkOffer = (value: unknown): value is LinkOffer =>
 export type LinkFromDevice =
     | { type: 'link.hello'; offerId: string; deviceName: string; sendingKey: SendingKey }
     | { type: 'link.nonce'; nonce: string }
+    | { type: 'link.resume'; offerId: string; handshake: string }
     | { type: 'link.cancel' };
 export type LinkRefusal = 'link_refused' | 'offer_expired' | 'offer_unavailable' | 'remote_off';
 export type LinkFromHost =
@@ -56,6 +58,7 @@ const type = (name: string) => isOneOf(name);
 const isLinkFromDevice = (value: unknown): value is LinkFromDevice =>
     hasShape(value, { type: type('link.hello'), offerId: isOfferId, deviceName: isShownName, sendingKey: isSendingKey }) ||
     hasShape(value, { type: type('link.nonce'), nonce: isBytes(32) }) ||
+    hasShape(value, { type: type('link.resume'), offerId: isOfferId, handshake: isBytes(32) }) ||
     hasShape(value, { type: type('link.cancel') });
 const isLinkFromHost = (value: unknown): value is LinkFromHost =>
     hasShape(value, { type: type('link.commit'), commitment: isBytes(32) }) ||
@@ -94,6 +97,8 @@ export interface LinkedDevice {
     agentIds: string[];
     approvals: boolean;
     lockReading: boolean;
+    unlockMinutes?: UnlockMinutes;
+    unlockMethod?: LockMethod;
     /** The workspace window of the Mac app on this same computer. */
     thisMac?: true;
     blocked: boolean;
@@ -101,12 +106,13 @@ export interface LinkedDevice {
     lastUsedAt?: number;
     connected: boolean;
 }
-export type LinkedDeviceChange = Partial<Pick<LinkedDevice, 'agentIds' | 'approvals' | 'lockReading'>>;
+export type LinkedDeviceChange = Partial<Pick<LinkedDevice, 'agentIds' | 'approvals' | 'lockReading' | 'unlockMinutes'>>;
 export function isLinkedDeviceChange(value: unknown): value is LinkedDeviceChange {
     return hasShape(value, {}, {
         agentIds: (ids): ids is string[] => Array.isArray(ids) && ids.length > 0 && ids.length <= 64 && ids.every(isId),
         approvals: isBoolean,
         lockReading: isBoolean,
+        unlockMinutes: isUnlockMinutes,
     }) && Object.keys(value).length > 0;
 }
 

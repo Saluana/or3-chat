@@ -1,8 +1,8 @@
 /**
  * The trusted client's view of the connector.
  *
- * Everything private (threads, messages, drafts, approvals) lives only in this
- * memory. Nothing here is written to Dexie, localStorage, sync or plugin hooks.
+ * Chats, drafts and approvals stay in memory. Only an explicit “Send when it's back”
+ * can save one encrypted outgoing message on the linked device, never in workspace sync.
  * Every async result checks `scopeEpoch`, so work captured before a logout,
  * disconnect or workspace switch is dropped instead of applied or replayed.
  */
@@ -25,6 +25,8 @@ import {
 import { isLinkErrorCode, type ApiEvent, type LinkErrorCode } from '../../../packages/agent-link/src/contract';
 import { birdGenerator } from '~/components/agents/bird-generator';
 import { untouchedMetadata } from '~/utils/sidebar/agent-history';
+import { linkedOutbox, type LinkedOutbox } from './linked/outbox';
+import { useLinkedConnection } from './linkedTransport';
 import { connectorApi } from '~~/shared/agents/connector-api';
 import { agentName } from '~~/shared/agents/names';
 import { buildNeedsYouItems } from '~~/shared/agents/needs-you';
@@ -144,8 +146,8 @@ export interface AgentSessionState {
     manualSignIn: Record<string, boolean>;
     /** A linked device that locks reading too: nothing loaded is shown until it is unlocked. */
     readingLocked: boolean;
-    /** The one message waiting for the computer to come back. It is only in this tab's memory. */
-    held: { threadId: string; id: string; sending: boolean } | null;
+    /** The explicit offline queue. Until saving finishes the only copy is in this tab. */
+    held: { threadId: string; id: string; sending: boolean; saving?: boolean; saved?: boolean; error?: string } | null;
     /** Why the waiting message was put back in its box. */
     heldError: { threadId: string; message: string } | null;
 }
@@ -267,6 +269,7 @@ export interface AgentSessionOptions {
     createId?: () => string;
     /** How long to wait after each failed connection. The last one repeats. */
     retryDelays?: number[];
+    outbox?(): LinkedOutbox | undefined;
 }
 
 /** A linked device is often a phone coming back from a pocket, so it looks again soon. */
@@ -354,7 +357,9 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Failed connections since the last good one. */
     let failures = 0;
     /** What the held message says. */
-    let heldInput: { text: string; files: File[]; draft: AgentDraft } | undefined;
+    let heldInput: { text: string; files: File[]; draft: AgentDraft; box?: LinkedOutbox;
+        bindingId: string; hostGeneration: number; bindingGeneration: number; createdAt: number; attempted?: boolean } | undefined;
+    let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
     const lockedListeners = new Set<() => void>();
     let connecting = false;
     let scopeEpoch = 0;
@@ -413,7 +418,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
         setThreads(threads, snapshot.lastEventId);
         // A sleeping host keeps its bindings. An unshared agent can no longer take a held message.
-        if (state.held && !bindingFor(state.held.threadId)) cancelHeld();
+        if (state.held && !heldInput?.box && !bindingFor(state.held.threadId)) void cancelHeld();
         state.pastBindings = snapshot.pastBindings ?? [];
         state.pastThreads = (snapshot.pastThreads ?? []).filter(t => !removed.has(t.id));
         for (const thread of state.pastThreads) knownAgentThreadIds.add(thread.id);
@@ -682,9 +687,10 @@ export function createAgentSession(options: AgentSessionOptions) {
                 state.progress[threadId] = event.active ? event.statusText : undefined;
                 break;
             case 'session.info': {
-                if (event.workingDirectory && event.seq > (snapshotSeq ?? 0)) {
+                if (event.workingDirectory && event.folderPreference !== 'unchanged' && event.seq > (snapshotSeq ?? 0)) {
                     const binding = bindingFor(threadId);
-                    if (binding) binding.lastFolder = event.workingDirectory.isDefaultSafeDir ? undefined : event.workingDirectory;
+                    if (binding) binding.lastFolder = event.folderPreference === 'forget' || event.workingDirectory.isDefaultSafeDir
+                        ? undefined : event.workingDirectory;
                 }
                 applyInfo(threadId, event.seq, event);
                 // Command discovery may arrive before the first catalog request resolves.
@@ -911,6 +917,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         releaseDraft(drafts.get(threadId));
         drafts.delete(threadId);
         if (state.held?.threadId === threadId) {
+            if (heldInput?.box) void heldInput.box.remove(state.held.id, state.held.sending || heldInput.attempted).catch(() => {});
             releaseDraft(heldInput?.draft);
             heldInput = undefined;
             state.held = null;
@@ -941,6 +948,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Drop every private byte now. Pending work can no longer apply. */
     function disconnect(reason: 'disabled' | 'logout' | 'scope' | 'user' = 'user') {
         scopeEpoch++;
+        clearTimeout(recoveryTimer);
         for (const finish of pendingStops.values()) finish();
         panes.clear();
         invalidateReads();
@@ -1269,11 +1277,12 @@ export function createAgentSession(options: AgentSessionOptions) {
     async function sendWhileWorking(
         threadId: string,
         input: { text: string; files?: File[]; draft: AgentDraft; steer?: boolean },
-        id = createId()
+        id = createId(),
+        stillAllowed?: () => boolean
     ): Promise<AgentSendResult> {
         const binding = bindingFor(threadId);
         const turn = activeTurn(threadId);
-        if (!transport || !binding || !turn || turn.state === 'uncertain') return sendMessage(threadId, input, id);
+        if (!transport || !binding || !turn || turn.state === 'uncertain') return sendMessage(threadId, input, id, stillAllowed);
         const text = input.text.trim();
         const files = input.files ?? [];
         const error = messageProblem(binding, text, files);
@@ -1299,6 +1308,10 @@ export function createAgentSession(options: AgentSessionOptions) {
         try {
             const attachments = files.length ? await Promise.all(files.map(encodeAttachment)) : undefined;
             if (gone()) return { outcome: 'stale' };
+            if (stillAllowed && !stillAllowed()) {
+                landed();
+                return { outcome: 'rejected', error: 'Review your queued message before sending it.' };
+            }
             const result = await transport.request<QueueReply & { outcome: 'sent' | 'queued'; message?: MessageEvent }>(
                 'POST', connectorApi.queue(threadId), { text, attachments, steer: input.steer, idempotencyKey: id, ...authority(binding) });
             if (gone()) return { outcome: 'stale' };
@@ -1357,7 +1370,8 @@ export function createAgentSession(options: AgentSessionOptions) {
     async function sendMessage(
         threadId: string,
         input: { text: string; files?: File[]; draft?: AgentDraft },
-        localId = createId()
+        localId = createId(),
+        stillAllowed?: () => boolean
     ): Promise<AgentSendResult> {
         const binding = bindingFor(threadId);
         const readiness = evaluateAgentSendReadiness({
@@ -1388,6 +1402,10 @@ export function createAgentSession(options: AgentSessionOptions) {
                 return { outcome: 'rejected', error: 'Couldn’t read an attachment. Remove it and try again.' };
             }
             if (gone()) return { outcome: 'stale' };
+        }
+        if (stillAllowed && !stillAllowed()) {
+            sending.delete(threadId);
+            return { outcome: 'rejected', error: 'Review your queued message before sending it.' };
         }
         if (activeTurn(threadId)?.state === 'uncertain') {
             const blocked = await continueAfterUncertain(threadId);
@@ -1462,45 +1480,186 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
     }
 
-    /**
-     * "Send when it's back". One message waits, chosen by the person; a second choice puts the first back
-     * in its box. Nothing else is ever held.
-     */
+    /** One explicit message per linked device and workspace. Never persist a draft or approval. */
     function holdMessage(threadId: string, input: { text: string; files: File[]; draft: AgentDraft }) {
-        if (state.held?.sending) return false;
-        cancelHeld();
-        heldInput = input;
-        state.held = { threadId, id: createId(), sending: false };
+        const binding = bindingFor(threadId);
+        if (state.held || !binding) return false;
+        const id = createId();
+        const box = options.outbox?.();
+        heldInput = { ...input, bindingId: binding.id, ...authority(binding), createdAt: now(), box };
+        state.held = { threadId, id, sending: false, saving: !!box };
         state.heldError = null;
+        if (box) void saveHeld(box, id, threadId, heldInput);
         return true;
     }
 
-    function cancelHeld() {
-        const held = state.held;
-        if (!held || held.sending || !heldInput) return;
-        const { draft } = heldInput;
-        heldInput = undefined;
-        state.held = null;
-        returnDraft(held.threadId, draft, true);
+    async function saveHeld(box: LinkedOutbox, id: string, threadId: string, input: NonNullable<typeof heldInput>) {
+        const wanted = () => heldInput === input && state.held?.id === id;
+        try {
+            const { text, bindingId, hostGeneration, bindingGeneration, createdAt } = input;
+            const attachments = await Promise.all(input.files.map(encodeAttachment));
+            const saved = await box.save({ id, text, threadId, bindingId, hostGeneration, bindingGeneration, createdAt, attachments }, wanted);
+            if (!wanted()) return;
+            if (!saved) {
+                input.box = undefined;
+                await cancelHeld('Another message may already be waiting. Check the chat when you reconnect.');
+                return;
+            }
+            state.held!.saved = true;
+        } catch {
+            // Storage unavailable. Make the shorter lifetime visible, and keep the in-tab option.
+            input.box = undefined;
+        } finally {
+            if (wanted()) {
+                state.held!.saving = false;
+            }
+        }
     }
 
-    /** Sends the held message if the agent can take it now. It goes out once, under one request number. */
-    async function sendHeld() {
+    /** Called only after the matching device is connected and unlocked. */
+    async function restoreHeld(unlocked: () => boolean) {
+        if (state.held || !unlocked()) return;
+        const box = options.outbox?.();
+        if (!box) return;
+        const epoch = scopeEpoch;
+        const wanted = () => current(epoch) && !state.held && unlocked();
+        try {
+            const saved = await box.read();
+            if (!saved || !wanted()) return;
+            const { message, attemptedAt } = saved;
+            const { id, threadId, text, createdAt, bindingId, hostGeneration, bindingGeneration } = message;
+            const binding = bindingFor(threadId);
+            // A reconnect can publish an incomplete list. Never consume a message
+            // while the destination is missing or belongs to another binding.
+            if (!binding || binding.id !== bindingId) return;
+            if (attemptedAt) {
+                // Another tab may still be sending it. Never reclaim an attempted send for delivery.
+                const wait = attemptedAt + 60_000 - now();
+                if (wait > 0) {
+                    clearTimeout(recoveryTimer);
+                    recoveryTimer = setTimeout(() => { if (wanted()) void restoreHeld(unlocked); }, wait);
+                    return;
+                }
+                // Journal message IDs and connector request IDs can differ from our idempotency key.
+                if (!transport) return;
+                const result = await transport.request<{ outcome: 'sent' | 'queued' | 'none' }>(
+                    'GET', connectorApi.sendOutcome(threadId, id));
+                if (!wanted() || !['sent', 'queued', 'none'].includes(result.outcome)) return;
+                if (result.outcome !== 'none') {
+                    if (await box.remove(id, true) && wanted()) await loadMessages(threadId);
+                    return;
+                }
+            }
+            const files = message.attachments.map(toFile);
+            const draft = { text, largeTexts: [], attachments: files.map(file => ({
+                file, name: file.name, mime: file.type, status: 'ready', url: makePreviewUrl(file),
+                kind: file.type === 'application/pdf' ? 'pdf' : /^image|^audio|^video/.exec(file.type)?.[0] ?? 'text',
+            })) };
+            // Unconfirmed sends stay durable until the user explicitly takes them back.
+            heldInput = { text, files, draft, box, bindingId, hostGeneration, bindingGeneration, createdAt, attempted: !!attemptedAt };
+            state.held = { threadId, id, sending: false, saved: true,
+                error: attemptedAt ? 'Delivery unconfirmed. Check the chat before sending again.' : undefined };
+            state.heldError = null;
+        } catch { /* An unavailable device store must never cause an automatic send. */ }
+    }
+
+    async function cancelHeld(message?: string) {
         const held = state.held;
         const input = heldInput;
-        if (!held || held.sending || !input) return;
+        if (!held || held.sending || !input || (held.saving && input.box)) return;
+        if (input.box) {
+            held.saving = true;
+            try {
+                const removed = await input.box.remove(held.id, input.attempted, () => heldInput === input && !state.readingLocked);
+                if (heldInput !== input) return;
+                if (!removed && state.readingLocked) {
+                    held.saving = false;
+                    return;
+                }
+                if (!removed) {
+                    releaseDraft(input.draft);
+                    state.held = null;
+                    heldInput = undefined;
+                    state.heldError = { threadId: held.threadId, message: 'Another tab handled this message. Check the chat.' };
+                    return;
+                }
+            } catch {
+                held.error = 'Couldn’t cancel. Try again.';
+                held.saving = false;
+                return;
+            }
+        }
+        heldInput = undefined;
+        state.held = null;
+        returnDraft(held.threadId, input.draft, true);
+        if (message) state.heldError = { threadId: held.threadId, message };
+    }
+
+    /** At most one tab can move the durable message from waiting to attempted. */
+    async function sendHeld(unlocked: () => boolean) {
+        const held = state.held;
+        const input = heldInput;
+        if (!held || held.sending || held.saving || held.error || !input || !unlocked()) return;
         const { threadId, id } = held;
         const turn = activeTurn(threadId);
+        const binding = bindingFor(threadId);
+        const sameTarget = () => {
+            const active = bindingFor(threadId);
+            return active?.id === input.bindingId && active.hostGeneration === input.hostGeneration &&
+                (active.bindingGeneration === input.bindingGeneration ||
+                    (active.restartedFrom === input.bindingGeneration && active.bindingGeneration === input.bindingGeneration + 1));
+        };
+        if (!binding) return;
+        if (!sameTarget() || now() - input.createdAt > 24 * 60 * 60_000 || turn?.state === 'uncertain') {
+            if (input.box) {
+                held.error = 'Check this message before sending it.';
+                return;
+            }
+            return cancelHeld('Review your queued message before sending it.');
+        }
         const { ready, reason } = evaluateAgentSendReadiness({
-            linked: state.status === 'ready', binding: bindingFor(threadId), hostPaused: state.host?.paused, activeTurn: turn,
+            linked: state.status === 'ready', binding, hostPaused: state.host?.paused, activeTurn: turn,
         });
         if ((!ready && reason !== 'busy') || sending.has(threadId) || state.modelBusy[threadId]) return;
         held.sending = true;
         const epoch = scopeEpoch;
-        const result = await (turn && turn.state !== 'uncertain'
-            ? sendWhileWorking(threadId, input, id)
-            : sendMessage(threadId, input, id));
-        if (!current(epoch) || state.held?.id !== id) return;
+        if (input.box) {
+            try {
+                const claimed = await input.box.claim(id, () => heldInput === input && sameTarget() && unlocked());
+                if (!current(epoch) || heldInput !== input) return;
+                if (!claimed) {
+                    if (!unlocked() || !sameTarget()) {
+                        held.sending = false;
+                        return;
+                    }
+                    releaseDraft(input.draft);
+                    heldInput = undefined;
+                    state.held = null;
+                    return;
+                }
+            } catch {
+                held.error = 'Couldn’t check the queue. Cancel to edit your message.';
+                held.sending = false;
+                return;
+            }
+        }
+        const stillAllowed = () => heldInput === input && unlocked() && sameTarget() && activeTurn(threadId)?.state !== 'uncertain';
+        const result: AgentSendResult = !stillAllowed()
+            ? { outcome: 'rejected', error: 'Review your queued message before sending it.' }
+            : turn ? await sendWhileWorking(threadId, input, id, stillAllowed) : await sendMessage(threadId, input, id, stillAllowed);
+        if (!current(epoch) || heldInput !== input || state.held?.id !== id) return;
+        if (input.box) {
+            if (result.outcome === 'accepted' || result.outcome === 'queued') {
+                void input.box.remove(id, true).catch(() => {});
+            } else if (result.outcome !== 'uncertain') {
+                // A lock or disconnect can arrive just after the durable claim.
+                // Keep the only copy until its owner explicitly takes it back.
+                input.attempted = true;
+                held.sending = false;
+                held.error = result.error || 'Check this message before sending it.';
+                return;
+            }
+        }
         state.held = null;
         heldInput = undefined;
         if (result.outcome === 'rejected') {
@@ -1896,13 +2055,15 @@ export function createAgentSession(options: AgentSessionOptions) {
     });
 
     /** The connector asks on its own screen; the page never names a path. */
-    async function chooseFolder(threadId: string, choice: 'choose' | 'default'): Promise<AgentActionResult> {
+    async function chooseFolder(threadId: string, choice: 'choose' | 'default' | 'remember' | 'forget'): Promise<AgentActionResult> {
         const binding = bindingFor(threadId);
         if (!binding) return { ok: false, error: '' };
         const folder = () => (state.threads.find(t => t.id === threadId)?.workingDirectory ?? binding.workingDirectory).path;
         const before = folder();
         const result = await mutate<{ thread: AgentThread; binding?: AgentBinding }>('POST', connectorApi.folder(threadId),
-            { choice, ...authority(binding) }, 'Couldn’t change the folder. Try again.',
+            { choice: choice === 'choose' ? 'once' : choice, ...authority(binding),
+                ...(choice === 'remember' || choice === 'forget' ? { infoSeq: state.threads.find(t => t.id === threadId)?.infoSeq ?? 0 } : {}) },
+            'Couldn’t change the folder. Try again.',
             { explain: ['folder_dialog_unavailable', 'folder_refused', 'working_dir_unconfirmed'] });
         if (!result.ok) return result;
         const thread = state.threads.find(t => t.id === threadId);
@@ -2175,6 +2336,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         holdMessage,
         cancelHeld,
         sendHeld,
+        restoreHeld,
         hideUntilUnlocked,
         /** Hears that the computer refused something because this device is locked. */
         onLockedOut(listener: () => void) {
@@ -2280,7 +2442,13 @@ export function useAgentSession(): AgentSession {
     if (!shared) {
         shared = createAgentSession({
             transport: createAgentTransport(agentScope),
-            ...(agentClientKind() === 'linked' && { retryDelays: LINKED_RETRY_DELAYS }),
+            ...(agentClientKind() === 'linked' && {
+                retryDelays: LINKED_RETRY_DELAYS,
+                outbox: () => {
+                    const saved = useLinkedConnection()?.state.saved;
+                    return saved ? linkedOutbox(saved.deviceId, agentScope()) : undefined;
+                },
+            }),
         });
         watchScope(shared);
     }

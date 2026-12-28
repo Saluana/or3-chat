@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { join, resolve } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { JournalStore } from '../../packages/agent-connector/src/storage/index.ts';
-import { account, setupPin } from './journey.mjs';
+import { account, openPairPage, setupPin } from './journey.mjs';
 import { env, forgetMac, launch, siteStack, stopAll, until } from './stack.mjs';
 
 process.umask(0o077);
@@ -285,9 +285,8 @@ try {
         await b.getByText('Start a chat', { exact: true }).first().waitFor({ timeout: 90000 });
         await b.getByRole('button', { name: 'Dismiss welcome' }).click({ timeout: 1800 }).catch(() => {});
         await act('menu');
-        await until(async () => (await step('link')) === 'ok', 'Link your device');
-        await step('offer');
-        await b.getByText('A computer is ready to link', { exact: true }).first().waitFor({ timeout: 45000 });
+        await until(async () => (await step('waiting')) === 'ok', 'Link your device');
+        await openPairPage(b);
         assert.ok(!existsSync(file('handoff')), 'no browser was needed');
         await b.getByRole('button', { name: 'Link your device', exact: true }).first().click();
         const code = (await b.locator('.linked-linking__code').innerText({ timeout: 30000 })).replace(/\D/g, '');

@@ -117,7 +117,7 @@ test('an offer is for one device and two minutes, and a wrong one uses nothing u
     await first.code;
     assert.deepEqual(await f.newDevice().access.link(offer, 'Late').outcome, { allowed: false, reason: 'offer_unavailable' });
     // Too late, even with Allow pressed and the timer not yet run.
-    f.pass(2 * 60_000);
+    f.pass(5 * 60_000);
     release(true);
     assert.deepEqual(await first.outcome, { allowed: false, reason: 'offer_expired' });
     const again = f.newDevice().access.link(await f.offer(), 'iPad');
@@ -387,13 +387,12 @@ test('approving takes the switch, a fresh passkey for this exact request and a s
     const yes = decision(f, a);
     await assert.rejects(pinned.tab.session.ask({ purpose: 'approve', request: 'x'.repeat(43) }), { code: 'approvals_off' });
     assert.equal((await pinned.tab.send('POST', yes.path, yes.body)).code, 'approvals_off');
-    // Turning it on is asked at the computer, and no means no.
-    f.app.allow = false;
+    // A PIN-only browser can't use approvals. Don't even ask to grant them.
+    const count = f.prompts.length;
     assert.equal((await f.owner('PATCH', connectorApi.device(pinned.link.deviceId), { approvals: true })).device.approvals, false);
-    f.app.allow = true;
-    await f.owner('PATCH', connectorApi.device(pinned.link.deviceId), { approvals: true });
+    assert.equal(f.prompts.length, count);
     const again = await connect(pinned.access);
-    await assert.rejects(again.session.ask({ purpose: 'approve', request: 'x'.repeat(43) }), { code: 'passkey_required' });
+    await assert.rejects(again.session.ask({ purpose: 'approve', request: 'x'.repeat(43) }), { code: 'approvals_off' });
 
     const { access, tab, key, link } = await withPasskey(f, 'iPhone');
     assert.equal((await tab.send('POST', yes.path, yes.body)).code, 'passkey_required');

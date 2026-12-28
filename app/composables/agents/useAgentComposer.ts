@@ -314,9 +314,9 @@ export function useAgentComposer(options: AgentComposerOptions) {
     }
 
     /** A command to look at before it goes: it may repeat work, undo something or clear the agent's memory. */
-    function riskyCommand() {
+    function riskyCommand(text = options.read().text) {
         if (!supportsAgentSettings(isolation.binding.value)) return undefined;
-        const [word, args] = options.read().text.trim().split(/\s+/, 2);
+        const [word, args] = text.trim().split(/\s+/, 2);
         const name = word?.startsWith('/') ? word.slice(1).toLowerCase() : '';
         const description = agentCommandWarning(name, !!args, isolation.binding.value?.protocol === 'channel');
         return description ? { name, description } : undefined;
@@ -379,21 +379,26 @@ export function useAgentComposer(options: AgentComposerOptions) {
         return { status: 'accepted', requestId };
     }
 
-    /** "Send when it's back": the message leaves the box and waits in this tab. */
+    /** "Send when it's back": the message leaves the box and waits on this device. */
     function sendWhenBack() {
         if (readingFiles.value) return;
         const threadId = options.threadId();
         const draft = options.read();
         if (!threadId || unsupported.value || (!draft.text.trim() && !draft.attachments.length && !draft.largeTexts.length)) return;
+        const text = [draft.text, ...draft.largeTexts.map(b => b.text)].filter(t => t.trim()).join('\n\n');
+        if (permissions.value.length && !draft.attachments.length && permissionReply(text)) {
+            options.notify('Wait for the connection to return before answering this request.');
+            return;
+        }
         // It would go by itself, with nobody there to say yes.
-        const command = riskyCommand();
+        const command = riskyCommand(text);
         if (command) {
             options.notify(`/${command.name} can’t wait here`, 'It needs a yes from you. Send it once your agent is back.');
             return;
         }
         const submitted = { ...draft, attachments: draft.attachments.slice(), largeTexts: draft.largeTexts.slice() };
         const held = session.holdMessage(threadId, {
-            text: [submitted.text, ...submitted.largeTexts.map((b) => b.text)].filter((t) => t.trim()).join('\n\n'),
+            text,
             files: submitted.attachments.map((a) => a.file),
             draft: submitted,
         });

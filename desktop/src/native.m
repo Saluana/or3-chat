@@ -1,4 +1,6 @@
 #import "shell.h"
+#import "finder.h"
+#import <Carbon/Carbon.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <UserNotifications/UserNotifications.h>
@@ -32,11 +34,14 @@
 @end
 
 @interface Shell : NSObject <WKScriptMessageHandlerWithReply, ConnectorUI, WorkspaceUI,
-                         UNUserNotificationCenterDelegate, NSMenuItemValidation>
+                         UNUserNotificationCenterDelegate, NSMenuItemValidation, NSMenuDelegate>
 @property WKWebView *view;
 @property Connector *connector;
 @property NSStatusItem *tray;
 @property NSMenuItem *state, *pause, *linkItem;
+@property EventHotKeyRef quickKey;
+@property EventHandlerRef quickHandler;
+- (void)quickChat:(id)sender;
 /// The server in use, and what it last said about itself.
 @property NSString *origin;
 @property NSDictionary *info;
@@ -150,6 +155,8 @@ void or3_open(void) {
         return;
 #endif
     [NSApp activate];
+    if (shell.view.window.miniaturized)
+        [shell.view.window deminiaturize:nil];
     [shell.view.window makeKeyAndOrderFront:nil];
 }
 
@@ -210,16 +217,99 @@ void or3_saved(const char *url, bool whole) {
     [saving removeObjectForKey:@(url)];
     if (places && !putInPlace(places, whole))
         notSaved(places[1]);
+    else if (places && whole)
+        agentSaved(places[1]);
+}
+
+// A registered shortcut gets only its own key, with no system-wide event monitor.
+static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *context) {
+    EventHotKeyID key = {};
+    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(key), NULL, &key) ||
+        key.signature != 'OR3Q' || key.id != 1 || !shell.quickKey)
+        return eventNotHandledErr;
+    [shell quickChat:nil];
+    return noErr;
 }
 
 @implementation Shell
+- (BOOL)enableShortcut:(BOOL)enabled {
+    if (enabled == !!_quickKey)
+        return YES;
+    if (!enabled) {
+        if (UnregisterEventHotKey(_quickKey) != noErr)
+            return NO;
+        _quickKey = NULL;
+        return YES;
+    }
+    if (!_quickHandler) {
+        EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
+        if (InstallApplicationEventHandler(quickPress, 1, &type, NULL, &_quickHandler) != noErr)
+            return NO;
+    }
+    EventHotKeyID key = {'OR3Q', 1};
+    return RegisterEventHotKey(kVK_ANSI_A, cmdKey | optionKey | shiftKey, key, GetApplicationEventTarget(),
+                               0, &_quickKey) == noErr;
+}
+- (void)quickChat:(id)sender {
+    if (_quitting || NSApp.modalWindow || _view.window.attachedSheet)
+        return;
+    [self screen:@"agents&quick"];
+    or3_open();
+}
+- (void)activityChat:(NSMenuItem *)sender {
+    [self openThread:sender.representedObject];
+}
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    if (menu != _tray.menu)
+        return;
+    // Rebuild on open so the active menu never jumps beneath the mouse.
+    while (menu.numberOfItems && [menu itemAtIndex:0].tag == 41)
+        [menu removeItemAtIndex:0];
+    NSMutableSet *shown = [NSMutableSet new];
+    NSInteger index = 0;
+    for (NSString *key in @[ @"questions", @"running" ]) {
+        BOOL questions = [key isEqual:@"questions"];
+        BOOL heading = NO;
+        for (NSDictionary *row in _snapshot[key]) {
+            NSString *thread = row[@"threadId"];
+            if (!thread.length || [shown containsObject:thread])
+                continue;
+            [shown addObject:thread];
+            if (!heading) {
+                NSMenuItem *header = [NSMenuItem sectionHeaderWithTitle:questions ? @"Needs you" : @"Working"];
+                header.tag = 41;
+                [menu insertItem:header atIndex:index++];
+                heading = YES;
+            }
+            NSString *agent = [row[@"agent"] length] ? row[@"agent"] : @"Agent";
+            NSString *title = [row[@"title"] length] ? row[@"title"] : @"New chat";
+            if (title.length > 40)
+                title = [[title substringWithRange:[title rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 39)]]
+                             stringByAppendingString:@"…"];
+            NSString *info;
+            if (questions)
+                info = [row[@"kind"] isEqual:@"approval"] ? @"Approval" : @"Question";
+            else {
+                NSInteger seconds = MAX(0, NSDate.date.timeIntervalSince1970 - [row[@"since"] doubleValue] / 1000.);
+                info = seconds < 60 ? [NSString stringWithFormat:@"%lds", (long)seconds]
+                                    : [NSString stringWithFormat:@"%ldm %02lds", (long)(seconds / 60), (long)(seconds % 60)];
+            }
+            NSString *label = [NSString stringWithFormat:@"%@ · %@  —  %@", agent, title, info];
+            NSMenuItem *item = [menu insertItemWithTitle:label action:@selector(activityChat:) keyEquivalent:@"" atIndex:index++];
+            item.target = self;
+            item.tag = 41;
+            item.representedObject = thread;
+        }
+    }
+    _state.hidden = index && ![_snapshot[@"paused"] boolValue];
+}
 - (void)show:(id)sender {
     if (self.inUse)
         [self backToWorkspace];
     or3_open();
 }
 - (void)link:(id)sender {
-    [self screen:@"link"];
+    [self screen:[@"link&request=" stringByAppendingString:NSUUID.UUID.UUIDString]];
     or3_open();
 }
 - (void)preferences:(id)sender {
@@ -287,13 +377,21 @@ void or3_saved(const char *url, bool whole) {
 - (void)menu {
     _tray = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     _tray.menu = [NSMenu new];
+    _tray.menu.delegate = self;
+#ifndef OR3_CHECK
+    if ([preferences() boolForKey:@"quickChat"])
+        [self enableShortcut:YES];
+#endif
     _state = [self add:@"Ready" action:nil];
     [_tray.menu addItem:NSMenuItem.separatorItem];
+    [self add:@"New agent chat" action:@selector(quickChat:)];
     [self add:@"Open OR3" action:@selector(show:)];
     [self add:@"Agents on this Mac" action:@selector(thisMac:)];
+    [_tray.menu addItem:agentDownloadsMenu()];
     _linkItem = [self add:@"Link your device" action:@selector(link:)];
     _pause = [self add:@"Pause" action:@selector(toggle:)];
     [_tray.menu addItem:NSMenuItem.separatorItem];
+    [self add:@"Settings…" action:@selector(preferences:)];
     [self add:@"Quit OR3" action:@selector(quit:)];
     [self offline];
     // Tauri sets the app's own menu after this.
@@ -369,29 +467,43 @@ void or3_saved(const char *url, bool whole) {
                    [self showAgents];
                }];
 }
-- (void)notify:(NSString *)text thread:(NSString *)threadId {
-    // The server's OR3 may be in front instead of the agents.
-    if (_view.window.isKeyWindow && NSApp.isActive && !_view.hidden)
+- (void)notify:(NSString *)text forItem:(NSDictionary *)item {
+#ifndef OR3_CHECK
+    if ([item[@"muted"] boolValue] || ![preferences() boolForKey:@"agentNotifications"])
         return;
-#ifdef OR3_CHECK
-    return;
-#else
-    UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
-    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert
-                          completionHandler:^(BOOL granted, NSError *error) {
-                              if (!granted)
-                                  return;
-                              UNMutableNotificationContent *content = [UNMutableNotificationContent new];
-                              content.title = @"OR3";
-                              content.body = text;
-                              if (threadId.length)
-                                  content.userInfo = @{@"threadId" : threadId};
-                              [center addNotificationRequest:[UNNotificationRequest
-                                                                 requestWithIdentifier:NSUUID.UUID.UUIDString
-                                                                               content:content
-                                                                               trigger:nil]
-                                       withCompletionHandler:nil];
-                          }];
+    NSString *threadId = item[@"threadId"];
+    NSString *title = @"OR3";
+    if ([preferences() boolForKey:@"notificationDetails"] && [item[@"agent"] length])
+        title = [item[@"title"] length] ? [NSString stringWithFormat:@"%@ · %@", item[@"agent"], item[@"title"]]
+                                        : item[@"agent"];
+    void (^post)(void) = ^{
+        UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+        if (![preferences() boolForKey:@"agentNotifications"])
+            return;
+        UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+        content.title = title;
+        content.body = text;
+        if (threadId.length)
+            content.userInfo = @{@"threadId" : threadId};
+        [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:item[@"id"]
+                                                                            content:content
+                                                                            trigger:nil]
+                 withCompletionHandler:nil];
+    };
+    // Read only IDs shown in the active document. Never pass a local ID to a server page.
+    WKWebView *page = _view.hidden ? (WKWebView *)_workspace.view.subviews.firstObject : _view;
+    if (!threadId.length || !_view.window.isKeyWindow || !NSApp.isActive || ![page isKindOfClass:WKWebView.class]) {
+        post();
+        return;
+    }
+    [page evaluateJavaScript:@"Array.from(document.querySelectorAll('[data-or3-agent-thread]'))"
+                              ".filter(el=>el.getClientRects().length).map(el=>el.dataset.or3AgentThread)"
+                     inFrame:nil
+              inContentWorld:WKContentWorld.defaultClientWorld
+           completionHandler:^(id ids, NSError *error) {
+               if (![ids isKindOfClass:NSArray.class] || ![ids containsObject:threadId])
+                   post();
+           }];
 #endif
 }
 - (void)awake {
@@ -422,20 +534,26 @@ void or3_saved(const char *url, bool whole) {
     [self show:title icon:[title.lowercaseString stringByReplacingOccurrencesOfString:@" " withString:@"-"]];
     _pause.title = paused ? @"Resume" : @"Pause";
     _linkItem.hidden = ![next[@"linking"] boolValue];
+    NSArray *pending = [next[@"questions"] valueForKey:@"id"];
+    NSApp.dockTile.badgeLabel = pending.count ? @(pending.count).stringValue : nil;
+#ifndef OR3_CHECK
+    NSMutableArray *resolved = [_announced mutableCopy];
+    [resolved removeObjectsInArray:pending];
+    if (resolved.count)
+        [UNUserNotificationCenter.currentNotificationCenter removeDeliveredNotificationsWithIdentifiers:resolved];
+#endif
     for (NSDictionary *question in next[@"questions"]) {
-        if (![_announced containsObject:question]) {
-            [self notify:@"An agent needs your answer." thread:question[@"threadId"]];
-            break;
+        if (![_announced containsObject:question[@"id"]]) {
+            BOOL approval = [question[@"kind"] isEqual:@"approval"];
+            [self notify:approval ? @"An agent needs your approval." : @"An agent needs your answer." forItem:question];
         }
     }
-    _announced = next[@"questions"];
-    NSArray *current = [next[@"running"] valueForKey:@"id"];
-    for (NSDictionary *turn in _snapshot[@"running"]) {
-        if (![current containsObject:turn[@"id"]] &&
-            NSDate.date.timeIntervalSince1970 - [turn[@"since"] doubleValue] / 1000. > 120) {
-            [self notify:@"An agent finished working." thread:turn[@"threadId"]];
-            break;
-        }
+    _announced = pending;
+    NSString *replies = [preferences() stringForKey:@"replyNotifications"];
+    for (NSDictionary *turn in next[@"finished"]) {
+        if ([replies isEqual:@"always"] || ([replies isEqual:@"long"] &&
+            NSDate.date.timeIntervalSince1970 - [turn[@"since"] doubleValue] / 1000. >= 120))
+            [self notify:@"An agent finished working." forItem:turn];
     }
     _snapshot = next;
     [self awake];
@@ -444,6 +562,7 @@ void or3_saved(const char *url, bool whole) {
     [_workspace online];
 }
 - (void)offline {
+    NSApp.dockTile.badgeLabel = nil;
     _snapshot = nil;
     [self show:@"Not running" icon:@"paused"];
     _pause.title = @"Start";
@@ -598,6 +717,16 @@ void or3_saved(const char *url, bool whole) {
     NSString *frame = [preferences() stringForKey:@"windowFrame"];
     if (frame)
         [window setFrameFromString:frame];
+    // A saved display may have been unplugged. Keep the title bar reachable.
+    if (frame && NSScreen.mainScreen) {
+        NSRect bounds = (window.screen ?: NSScreen.mainScreen).visibleFrame;
+        NSRect rect = window.frame;
+        rect.size.width = MIN(rect.size.width, bounds.size.width);
+        rect.size.height = MIN(rect.size.height, bounds.size.height);
+        rect.origin.x = MAX(NSMinX(bounds), MIN(rect.origin.x, NSMaxX(bounds) - rect.size.width));
+        rect.origin.y = MAX(NSMinY(bounds), MIN(rect.origin.y, NSMaxY(bounds) - rect.size.height));
+        [window setFrame:rect display:NO];
+    }
     NSData *colour = [preferences() dataForKey:@"windowColour"];
     [self paint:colour ? [NSKeyedUnarchiver unarchivedObjectOfClass:NSColor.class fromData:colour error:nil] : nil];
     for (NSNotificationName name in @[ NSWindowDidMoveNotification, NSWindowDidResizeNotification ])
@@ -661,6 +790,9 @@ static const CGFloat dimmed = .4;
         [_workspace load:@"/"];
     }
     _problem = nil;
+    // The panel stays mounted. Discard pending navigation before returning to the workspace.
+    if (!_view.hidden)
+        [_view evaluateJavaScript:@"window.dispatchEvent(new Event('or3-panel-dismissed'))" completionHandler:nil];
     _view.hidden = YES;
     [self fit];
     [_view.window makeFirstResponder:_workspace.view.subviews.firstObject];
@@ -837,6 +969,7 @@ static const CGFloat dimmed = .4;
 }
 - (void)use:(NSDictionary *)info {
     if (![info[@"origin"] isEqual:_origin] || !self.inUse) {
+        agentClosePreview();
         [_workspace close];
         _workspace = nil;
     }
@@ -942,6 +1075,7 @@ static const CGFloat dimmed = .4;
              cancelSignIn();
              if (!self.workspace)
                  [self showWorkspace];
+             agentClosePreview();
              Workspace *workspace = self.workspace;
              self.workspace = nil;
              [preferences() removeObjectForKey:@"workspace"];
@@ -1034,6 +1168,10 @@ static const CGFloat dimmed = .4;
     return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
 }
 - (void)stopped {
+    [self enableShortcut:NO];
+    if (_quickHandler)
+        RemoveEventHandler(_quickHandler);
+    agentClosePreview();
     _didStop = YES;
     if (_loggingOut)
         [self mayLogOut:YES];
@@ -1056,9 +1194,20 @@ static const CGFloat dimmed = .4;
         if ([key isEqual:@"provider"]) {
             if (![value isEqual:@"iroh"])
                 return nil;
-        } else if (![@[ @"startAtLogin", @"automaticUpdates", @"keepAwake" ] containsObject:key] ||
+        } else if ([key isEqual:@"replyNotifications"]) {
+            if (![@[ @"never", @"long", @"always" ] containsObject:value])
+                return nil;
+        } else if (![@[ @"startAtLogin", @"automaticUpdates", @"keepAwake", @"agentNotifications", @"notificationDetails", @"quickChat" ] containsObject:key] ||
                    CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID())
             return nil;
+    }
+    if (changes[@"quickChat"]) {
+#ifdef OR3_CHECK
+        return nil;
+#else
+        if (changes.count > 1 || ![self enableShortcut:[changes[@"quickChat"] boolValue]])
+            return nil;
+#endif
     }
     SMAppService *login = SMAppService.mainAppService;
     if (changes[@"startAtLogin"] &&
@@ -1071,7 +1220,7 @@ static const CGFloat dimmed = .4;
             return nil;
 #endif
     }
-    for (NSString *key in @[ @"keepAwake", @"automaticUpdates" ])
+    for (NSString *key in @[ @"keepAwake", @"automaticUpdates", @"agentNotifications", @"notificationDetails", @"quickChat", @"replyNotifications" ])
         if (changes[key]) {
 #ifdef OR3_CHECK
             [defaults registerDefaults:@{key : changes[key]}];
@@ -1082,6 +1231,10 @@ static const CGFloat dimmed = .4;
     [self awake];
     NSMutableDictionary *result = [@{
         @"startAtLogin" : @(login.status == SMAppServiceStatusEnabled),
+        @"quickChat" : @(_quickKey != NULL),
+        @"agentNotifications" : @([defaults boolForKey:@"agentNotifications"]),
+        @"notificationDetails" : @([defaults boolForKey:@"notificationDetails"]),
+        @"replyNotifications" : [defaults stringForKey:@"replyNotifications"] ?: @"long",
         @"keepAwake" : @([defaults boolForKey:@"keepAwake"]),
         @"provider" : @"iroh",
         @"siteOrigin" : _origin,
@@ -1118,10 +1271,34 @@ static const CGFloat dimmed = .4;
                                          inContentWorld:WKContentWorld.pageWorld
                                       completionHandler:nil];
                      }];
+    } else if ([cmd isEqual:@"retryConnector"]) {
+        [_connector start];
+        reply(nil, nil);
     } else if ([cmd isEqual:@"look"]) {
         reply(self.look, nil);
+    } else if ([cmd isEqual:@"finder"]) {
+        agentFinder(_view, _connector, m, reply);
     } else if ([cmd isEqual:@"settings"]) {
-        NSDictionary *result = [self settings:m[@"change"]];
+        NSDictionary *changes = m[@"change"];
+#ifndef OR3_CHECK
+        // Only the explicit switch in Mac settings can bring up a system permission prompt.
+        if ([changes isKindOfClass:NSDictionary.class] && changes[@"agentNotifications"] == (__bridge id)kCFBooleanTrue) {
+            if (changes.count != 1) {
+                reply(nil, error);
+                return;
+            }
+            [UNUserNotificationCenter.currentNotificationCenter
+                requestAuthorizationWithOptions:UNAuthorizationOptionAlert
+                              completionHandler:^(BOOL granted, NSError *problem) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    NSDictionary *result = granted ? [self settings:changes] : nil;
+                    reply(result, result ? nil : error);
+                });
+            }];
+            return;
+        }
+#endif
+        NSDictionary *result = [self settings:changes];
         reply(result, result ? nil : error);
     } else if ([cmd isEqual:@"openLink"]) {
         NSURL *url = [m[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:m[@"url"]] : nil;
@@ -1224,6 +1401,7 @@ void or3_start(void *raw, const char *script, const char *workspace) {
     shell.connector.ui = shell;
     [preferences() registerDefaults:@{
         @"keepAwake" : @YES,
+        @"replyNotifications" : @"long",
 #ifdef OR3_UPDATER
         @"automaticUpdates" : @YES,
 #else

@@ -66,6 +66,12 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     /** Null while there is no connection, so nobody knows. */
     const lock = computed<LockState | null>(() => state.lock?.state === 'unlocked' && expired.value
         ? { state: 'locked', method: state.lock.method } : state.lock);
+    // The host and this device may be in different time zones or have different clocks.
+    const lockTime = computed(() => {
+        if (lock.value?.state !== 'unlocked') return '';
+        const sameDay = new Date(until).toDateString() === new Date().toDateString();
+        return time.format(until) + (sameDay ? '' : ` on ${day.format(until)}`);
+    });
     const locked = computed(() => !!lock.value && lock.value.state !== 'unlocked');
     onScopeDispose(session.onLockedOut(() => { if (state.lock?.state === 'unlocked') expired.value = true; }));
     /** An unlock or a set up is under way. */
@@ -124,6 +130,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         if (attempt) return finishing!;
         const chosen = offer.value;
         if (!chosen) return Promise.resolve(false);
+        lookup = undefined;
         linking.value = { step: 'connecting' };
         lookup = undefined;
         const mine = attempt = connection.link(chosen, nameThisDevice());
@@ -193,9 +200,13 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
             return; // `inline` and the like.
         }
         mustReload.value = true;
-        // It would wait for nothing. Unsent messages are never written down, so back in the box it can be copied.
-        if (session.state.held && !session.state.held.sending) session.cancelHeld();
     }
+    // Saved messages survive a reload. Return a volatile message so the person can copy it first.
+    watch(() => {
+        const held = session.state.held;
+        return mustReload.value && held && !held.saved && !held.saving && !held.sending;
+    }, cancel => { if (cancel) void session.cancelHeld(); }, { flush: 'sync' });
+    const online = ref(typeof navigator === 'undefined' || navigator.onLine !== false);
     const trying = ref(false);
     async function tryAgain() {
         if (mustReload.value) return location.reload();
@@ -213,7 +224,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         if (!state.saved || !(lost || state.asleep)) return null;
         const name = hostName.value;
         if (mustReload.value) return `This page can’t reach ${name} any more. Copy any unsent message, then reload.`;
-        if (typeof navigator !== 'undefined' && !navigator.onLine && !thisMac) return 'You’re offline. Check your connection.';
+        if (!online.value && !thisMac) return 'You’re offline. Check your connection.';
         const { end } = state;
         const said = end === 'remote_off' || end === 'other_server' || end === 'host_paused' || end === 'too_many_connections' || end === 'protocol_error'
             ? end : state.asleep ? 'host_asleep' : failures.value > 1 ? 'host_unreachable' : undefined;
@@ -234,8 +245,8 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         if (kind === 'question') return current.state === 'unlocked' ? undefined : 'Unlock to answer.';
         const there = `Answer this on ${hostName.value}.`;
         if (current.state === 'blocked') return there;
-        if (current.state !== 'setup' && current.method === 'pin') return `Approving needs a passkey. ${there} To use one, unlink this browser and link it again.`;
-        if (!state.approvals) return thisMac ? there : `${there} To approve here, turn on “Approvals from this device” on that computer.`;
+        if (current.state !== 'setup' && current.method === 'pin') return `Approving needs a passkey. ${there} In agent settings, choose Connection → Use a passkey.`;
+        if (!state.approvals) return thisMac ? there : `${there} To approve from here, open Agents → Your devices on the Mac and turn on approvals for this device.`;
         if (current.state === 'setup') return 'Choose how to unlock before you answer.';
         return undefined;
     }
@@ -253,17 +264,24 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     });
 
     // "Send when it's back" goes as soon as the agent can take it, and only from an unlocked device.
+    const canDeliver = () => session.state.status === 'ready' && lock.value?.state === 'unlocked' &&
+        !state.asleep && state.connection === 'open' && !mustReload.value;
+    watch([canDeliver, () => session.state.threads, () => session.state.bindings], ([ready]) => {
+        if (ready && !session.state.held) void session.restoreHeld(canDeliver);
+    }, { immediate: true });
     watch(() => {
-        const { held, status, host, modelBusy } = session.state;
-        if (!held || held.sending || session.isSending(held.threadId) || status !== 'ready' || lock.value?.state !== 'unlocked' || state.asleep || state.connection !== 'open') return '';
+        const { held, host, modelBusy } = session.state;
+        if (!held || held.sending || held.saving || held.error || session.isSending(held.threadId) || !canDeliver()) return '';
         const binding = session.bindingFor(held.threadId);
         return [held.id, binding?.status, binding?.pausedAt, host?.paused, !!modelBusy[held.threadId]].join('|');
-    }, key => { if (key) void session.sendHeld(); });
+    }, key => { if (key) void session.sendHeld(canDeliver); });
 
     // Look again the moment the page is back in front or the network returns.
     function wake() {
+        online.value = navigator.onLine !== false;
         if (document.visibilityState !== 'visible') return;
         if (state.lock?.state !== 'locked' && Date.now() >= until) runOut();
+        if (!online.value && !thisMac) return;
         const { status } = session.state;
         if (state.saved && !removed.value && (status === 'reconnecting' || status === 'unavailable')) void session.connect();
     }
@@ -271,15 +289,19 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         document.addEventListener('visibilitychange', wake);
         document.addEventListener('securitypolicyviolation', blocked);
         window.addEventListener('online', wake);
+        window.addEventListener('offline', wake);
+        window.addEventListener('pageshow', wake);
         onScopeDispose(() => {
             document.removeEventListener('visibilitychange', wake);
             document.removeEventListener('securitypolicyviolation', blocked);
             window.removeEventListener('online', wake);
+            window.removeEventListener('offline', wake);
+            window.removeEventListener('pageshow', wake);
         });
     }
 
     return reactive({
-        saved, hostName, lock, locked, busy,
+        saved, hostName, lock, lockTime, locked, busy,
         /** The message box stays the unlock button until the unlock has finished. */
         covered: computed(() => locked.value || busy.value),
         problem, mustReload, trying, tryAgain, removed, linking, offer, offerStatus,
@@ -297,6 +319,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         },
         lookForOffer, link, startLinking, cancelLinking, answerElsewhere,
         unlock: (pin?: string, done?: () => void) => prove(() => connection.unlock(pin), done),
+        requestPasskey: (pin: string) => prove(() => connection.requestPasskey(pin)),
         setUp: (pin?: string, done?: () => void) => prove(() => connection.setUp(pin), done),
     });
 }

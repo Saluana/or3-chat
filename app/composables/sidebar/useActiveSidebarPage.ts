@@ -221,6 +221,10 @@ export async function setActiveSidebarPage(id: string): Promise<boolean> {
     }
 }
 
+export function currentSidebarPageId() {
+    return g.__or3ActiveSidebarPageState?.activePageId.value;
+}
+
 /** Launch a plugin from the library or search with the appropriate sidebar state. */
 export async function openSidebarPlugin(pageId: string): Promise<boolean> {
     if (!sidebarPluginPages.value.some((page) => page.id === pageId)) return false;

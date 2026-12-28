@@ -63,14 +63,19 @@
             @sidebar-footer-action="handleSidebarFooterAction"
         />
         <!-- Mobile-only bottom navigation bar (replaces the icon rail) -->
-        <SideMobileBottomNavAsync
-            v-if="isMobile && mobileNavActivated"
+        <component
+            :is="mobileNav"
+            v-if="isMobile && mobileNav"
             @new-chat="onNewChat"
             @new-document="createDocument"
             @new-project="openCreateProject"
             @focus-search="openCommandPalette"
             @toggle-dashboard="emit('toggleDashboard')"
         />
+        <UButton v-else-if="isMobile && navLoad.failedView.value" color="neutral" variant="ghost"
+            class="min-h-11 w-full shrink-0 justify-center" @click="navLoad.retry()">
+            Reload navigation
+        </UButton>
     </div>
 
     <SidebarEntityModals
@@ -202,7 +207,7 @@ import { getOpenDocumentIds, getOpenThreadIds } from '~/utils/multiPaneHelpers';
 import SidebarEntityModals from './SidebarEntityModals.vue';
 const SidebarAddToProjectModal = defineAsyncComponent(() => import('./SidebarAddToProjectModal.vue'));
 const SidebarCreateProjectModal = defineAsyncComponent(() => import('./SidebarCreateProjectModal.vue'));
-const SideMobileBottomNavAsync = defineAsyncComponent(() => import('./SideMobileBottomNav.vue'));
+import { useNavigationLoad } from '~/utils/navigation-load';
 import {
     isDocumentPost,
     type SidebarRenamePayload,
@@ -456,7 +461,8 @@ watch([() => Boolean(sidebarQuery.value.trim()), () => readers.threads.value > 0
 }, { flush: 'sync' });
 
 const sidebarOpen = inject<Ref<boolean> | null>('or3:sidebar-visible', null);
-const mobileNavActivated = ref(false);
+const mobileNav = shallowRef<typeof import('./SideMobileBottomNav.vue')['default']>();
+const navLoad = useNavigationLoad();
 let mobileQueryWarmTimer: ReturnType<typeof setTimeout> | undefined;
 
 function startWorkspaceQueries() {
@@ -482,7 +488,13 @@ if (sidebarOpen) {
 
 onMounted(() => {
     if (sidebarDisposed) return;
-    mobileNavActivated.value = true;
+    // A window can cross the mobile breakpoint for the first time while offline.
+    // Load cached code if possible, then retry on reconnect without interrupting the chat.
+    watch(isMobile, mobile => {
+        if (!mobile) return navLoad.cancel();
+        if (!mobileNav.value) return navLoad.prepare('Navigation', () => import('./SideMobileBottomNav.vue'),
+            module => { mobileNav.value = module.default; });
+    }, { immediate: true });
     if (sidebarOpen && !sidebarOpen.value) {
         mobileQueryWarmTimer = setTimeout(() => {
             mobileQueryWarmTimer = undefined;

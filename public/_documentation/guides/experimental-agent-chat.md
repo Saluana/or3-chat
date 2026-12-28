@@ -34,7 +34,7 @@ Only link a local OR3 app and plugins you trust. Code running in that browser or
 
 Open **Agents** in the sidebar. Choose **Add agent** for the first one or **+ Agent** to add another. Turn on Agents if prompted and choose **Connect**. For a single agent, this opens the first chat. The connector detects installed agents and uses their existing account settings.
 
-One program can hold several agents: Hermes and Codex have profiles, and OpenClaw can have more than one agent. They share a row that says how many there are. Choose **Connect**, untick any you don’t want, then choose **Add**. Each one you add gets its own row in the sidebar and its own chats, with its own name and picture if it has them. If one can’t be added, the others stay. Read what it says, then choose **Try again**.
+OR3 groups Hermes profiles, Codex profiles and OpenClaw agents by program. Each row shows how many you can connect. Choose **Connect**, tick the agents you want and choose **Add**. Selecting one opens its chat. Each one you add gets its own row in the sidebar and its own chats, with its own name and picture if it has them. If one can’t be added, the others stay. Read what it says, then choose **Try again**.
 
 Agents you make later are never added for you. When you choose **+ Agent** again, a line such as **2 more in OpenClaw** offers them. Choose **Add** beside it.
 
@@ -58,7 +58,7 @@ Select the model name near **Send** to switch models or change **Reasoning effor
 
 Type **/** at the start of a message to browse the connected agent’s commands. Keep typing to filter the list. Use ↑ and ↓ to move, Tab to insert, or Esc to dismiss. You can also tap a command. Add any arguments and send it like a message. OR3 asks before commands such as `/reset`, `/undo` or `/logout`. Hermes’s `/steer` and `/queue` are not listed. Write another message while it works instead.
 
-Codex and Hermes conversations start in a separate OR3 folder. To work somewhere else, select the folder shown in the empty chat before your first message. You can also change it in the chat’s settings. A folder picker opens on the computer running the connector. New conversations with that agent then start in the same folder, and **Reset** returns to the OR3 folder. Your home folder, the top of the disk and OR3’s private data can’t be chosen. Once a conversation starts it keeps its folder, and so do its forks. Choosing a folder doesn’t change the agent’s permissions. If no picker can open, run the command shown there instead. It sets the folder for new conversations.
+Codex and Hermes conversations start in a separate OR3 folder. To work somewhere else, select the folder shown in the empty chat before your first message. You can also change it in the chat’s settings. A folder picker opens on the computer running the connector. Your choice applies to this chat. Turn on **Use for new chats with this agent** if you want the same folder next time. **Reset** returns to the OR3 folder. Update the connector if it doesn’t support choosing a folder for just this chat. Your home folder, the top of the disk and OR3’s private data can’t be chosen. Once a conversation starts it keeps its folder, and so do its forks. Choosing a folder doesn’t change the agent’s permissions. If no picker can open, run the command shown there instead. It sets the folder for new conversations.
 
 Select the **shield** beside the composer settings to see the session’s permission mode. Codex offers file, network and approval controls. Hermes controls approval for edits. Review the selected mode and this chat’s working folder, then choose **Change permissions** to apply it. A less restrictive mode may let the agent take actions without asking you first.
 
@@ -159,6 +159,8 @@ Sometimes the agent stops and asks you something. The request appears at the end
 - A **Permission request** is asking to do something. It shows the action and the exact target, such as the command or file. Choose **Allow once** or **Deny**, or type a short reply such as "yes", "go ahead" or "no". Allowing once never grants standing access.
 - A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. Tap a row to answer immediately when indicated. If you write a note first, you can select a choice before sending. When the agent accepts a custom answer, type it below the choices and tap **→** or press **Enter**. For a longer form, complete the fields and choose **Send**. Choose **Skip** to leave a question unanswered. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
 
+With focus in the agent chat, press **⌘⇧.** or **Ctrl+Shift+.** to review the latest pending request. Tab to a decision, then use Left and Right to move between buttons. Press Enter or Space to choose. Moving focus grants no permission.
+
 If **Deny** is the only button, OR3 can’t offer one-time approval. This can happen when the agent hasn’t provided the full action in a form OR3 can display. Deny the request and ask for a simpler action.
 
 A typed reply answers the open permission request while its entire card is on screen, and the agent never sees the words. If you have scrolled away, OR3 takes you to the card first. If it’s taller than the available space, read it and use its buttons. It counts only when it is the whole message. "Yes, but use the other folder" goes to the agent as an ordinary message. When several requests are open, use their buttons. If a request appears while you are already typing, OR3 asks you to check it and send your reply again.
@@ -169,7 +171,7 @@ Not every agent action asks first. Each agent decides what needs permission.
 
 ## Message times
 
-The time beside **Copy** on a completed agent reply is when OR3 or your local connector received it. Times use your local clock. Hover for the date and seconds. In cloud chats, **Read** under your own message shows when the connector first fetched it.
+The time beside **Copy** on a completed agent reply is when OR3 or your local connector received it. Times use your local clock. Hover for the date and seconds. In cloud chats, **Sent** means OR3 has accepted your message. **Read** replaces it when the connector first retrieves the message. The agent may still need approval before replying.
 
 ## Cloud agents
 
@@ -190,9 +192,11 @@ To revoke a permission, choose **Off**. This blocks new calls and further result
 
 If **Tool access** is missing, check workspace write access and the [inbox provider](/documentation/cloud/environment-reference). If the agent only sees inbox tools, refresh its MCP tool list. If your existing Muse automation forbids all other tools, review and copy the updated instructions for its hook and backup. Tools that require an ordinary chat, its attachments, or a background job need that context.
 
+Open **About** with the sliders beside the attachment button. While a message is waiting, you can write the next one. Send it after the agent replies or choose **Stop waiting**. Find earlier conversations under **Disconnected chats** or by searching. **Connect in a new chat** leaves the old conversation there.
+
 ### Automatic delivery and offline birds
 
-A sleeping bird marked **Offline** means automatic delivery has stopped checking in. Open the agent’s name to see connection details. The chat and drafts stay in place. OR3 checks delivery status once a minute while visible and when you return. It uses existing check-ins without sending test messages.
+A sleeping bird marked **Offline** means automatic delivery has stopped checking in. Choose the sliders beside the attachment button to see connection details. The chat and drafts stay in place. OR3 checks delivery status once a minute while visible and when you return. It uses existing check-ins without sending test messages.
 
 - **Muse** goes offline after an hour without a poll from a previously active hook. A new poll wakes the bird. **Backup only** means the primary hook is quiet but a backup checked within 45 minutes. Messages can still wait in the inbox. Manual chats and hooks awaiting their first poll have no inactivity timeout.
 - **Dot** goes offline if ChatGPT stops monitoring the chat or lets its subscription expire. Subscriptions last up to an hour. Monitoring resumes when ChatGPT renews or subscribes again. OR3 then retries notifications it knows were never sent. If delivery was uncertain, ask your Dot to check once.
@@ -205,11 +209,11 @@ Muse can check on demand or watch for new messages with a hook. Keep the connect
 
 1. Sign in to OR3 and turn on **Settings → Experimental → Agents**. In **Agents → + Agent → Muse**, copy **Setup message**. Send it in [Muse](https://muse.ai/) in the same browser profile.
 2. On the **OR3 Chat** card in Muse, choose **Connect**. Review the connector notice and choose **Continue**. Enter `or3-muse` in **Client ID**, then **Add**. No client secret is needed.
-3. Check the account and workspace on the OR3 page, then choose **Connect**. Return to Muse to review any test request. OR3 opens the chat only after Muse returns the six test digits. Never paste your password or an authorization code into the conversation.
+3. Check the account and workspace on the OR3 page, then choose **Connect**. Return to Muse to review any test request. After Muse returns the six test digits, choose **Open chat** for manual delivery or set up automatic replies. When the hook checks in, OR3 opens the chat for you. Never paste your password or an authorization code into the conversation.
 
 If Muse reports **403** during the token exchange, approval alone did not connect it. Cancel the unfinished setup. Ask the operator to check whether the token POST reached OR3 before trying again. A temporary tunnel may accept discovery and browser approval while the token request never arrives. Use a stable HTTPS endpoint for an ongoing connection.
 
-To get automatic replies, choose **Set up automatic replies** after the test or under the chat name. Expand **Setup message**, copy it into Muse and approve replies for this chat. Keep the hook running in Muse. Anyone with the signal link can detect a waiting message. Only the authenticated connector can read or answer it.
+To get automatic replies, choose **Set up automatic replies** after the test or in **About**. Expand **Setup message**, copy it into Muse and approve replies for this chat. Keep the hook running in Muse. Anyone with the signal link can detect a waiting message. Only the authenticated connector can read or answer it.
 
 For a fallback, select **Include 15-minute backup checks** before copying the setup message. If the hook is already running, open **Backup checks** and send that message in Muse. This can use up to 96 scheduled checks per day. The backup waits a minute and checks again before acting. Timing depends on Muse. To stop just the backup, disable the task in Muse.
 
@@ -219,7 +223,7 @@ With the updated hook, a follow-up sent within about 22 seconds of a reply can r
 
 **Turn off automatic replies** invalidates the signal link. A reply already underway can still arrive. Remove any remaining hook and backup task in Muse. Use **Disconnect** to revoke the connector. The connection expires after 30 days without a successful token refresh. Idle checks alone don’t renew it.
 
-For a single check, choose **Check once instead** under the chat name or send this in Muse:
+For a single check, choose **Check once** in **About** or send this in Muse:
 
 > Check OR3 Chat once with inbox_read. If a message is waiting, answer it with inbox_reply using the same requestId. For a connection test, reply with just the six digits.
 
@@ -243,9 +247,9 @@ If sign-in expires, start sign-in again from ChatGPT. You can leave the setup in
 
 Finish installing the private plugin in ChatGPT. Check for the tools `inbox_read`, `inbox_reply` and `attachment_request` and the event `inbox.message`. Enable the plugin in your Dot, send the monitoring request from OR3 and review any approval prompts. Automatic replies require event subscriptions on your account.
 
-OR3 waits for a subscription, then sends a separate six-digit test message. Once your Dot answers, choose **Open chat**. Send a short, unique message from OR3. You should get one answer without prompting your Dot again. For a Mac trial, keep Terminal open and the Mac awake.
+OR3 waits for a subscription, then sends a separate six-digit test message. Once your Dot answers and monitoring is ready, choose **Open chat**. Send a short, unique message from OR3. You should get one answer without prompting your Dot again. For a Mac trial, keep Terminal open and the Mac awake.
 
-Only one message can wait at a time. If monitoring stops, open the name above the chat, copy the request again, send it in the same Dot and choose **Check again**. For a missed message, ask the Dot to check the OR3 inbox. Stopping a wait does not cancel work in ChatGPT.
+Only one message can wait at a time. If monitoring stops, choose the sliders beside the attachment button, copy the request again, send it in the same Dot and choose **Check again**. For a missed message, ask the Dot to check the OR3 inbox. Stopping a wait does not cancel work in ChatGPT.
 
 #### Send files to your Dot
 
@@ -263,7 +267,7 @@ Files you haven’t sent stay in memory. Reloading clears them. Sent copies are 
 
 The bird on a cloud chat tab matches the Agents sidebar. It sleeps when the agent is disconnected.
 
-Choose **Disconnect** under the chat name to end access and keep the OR3 history. Also remove the plugin in ChatGPT. Dot trial access ends 24 hours after approval. A new connection starts a new chat.
+Open the sliders beside the attachment button and choose **Disconnect** to end access and keep the OR3 history. Also remove the plugin in ChatGPT. Dot trial access ends 24 hours after approval. A new connection starts a new chat.
 
 ### Grok Bot (local fixture only)
 
@@ -282,7 +286,7 @@ Choose **Disconnect** under the chat name to end access and keep the OR3 history
 
 **Grok can’t be reached.** Your message is kept. Check in Grok that the routine isn’t paused, then choose **Fix connection** and enter its URL and key again.
 
-**Disconnect.** Select the agent’s name above the chat, then **Disconnect**. It can’t read or answer here from then on, but may finish what it already started. The chat stays until you delete it. Messages already sent stay with Grok. In the trial a connection also ends by itself after 24 hours. **Connect again** starts a new chat and keeps the old one.
+**Disconnect.** Choose the sliders beside the attachment button, then **Disconnect**. It can’t read or answer here from then on, but may finish what it already started. The chat stays until you delete it. Messages already sent stay with Grok. In the trial a connection also ends by itself after 24 hours. **Connect again** starts a new chat and keeps the old one.
 
 If Grok is missing from **Add agent**, your server doesn’t offer it. Operators can read the [settings](/documentation/cloud/environment-reference#cloud-agents-trial).
 

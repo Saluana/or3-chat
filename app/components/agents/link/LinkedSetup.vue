@@ -20,6 +20,7 @@ const pin = ref<InstanceType<typeof LinkedPinInput>>();
 const root = ref<HTMLElement>();
 
 async function go(next: typeof step.value) {
+    if (next !== 'again') first = '';
     step.value = next;
     await nextTick();
     pin.value?.clear();
@@ -61,6 +62,7 @@ async function typed(value: string) {
         error.value = 'Those didn’t match. Try again.';
         return go('pin');
     }
+    first = '';
     await save(value);
 }
 const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
@@ -69,10 +71,11 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
 
 <template>
     <div ref="root" class="linked-setup">
+        <p v-if="device.hostName" class="linked-setup__note">Linked to <strong>{{ device.hostName }}</strong></p>
         <p :id="`${ids}-title`" class="linked-setup__title">{{ title }}</p>
         <p :id="`${ids}-note`" class="linked-setup__note" :class="{ 'linked-setup__note--error': error }"
             :role="error ? 'alert' : undefined">
-            {{ error || (step === 'passkey' ? 'Approving agent actions requires a passkey.' : 'A PIN unlocks sending. Approvals require a passkey.') }}
+            {{ error || (step === 'passkey' ? 'Use a passkey to send messages and approve requests when allowed.' : 'This PIN unlocks sending. Approvals require a passkey.') }}
         </p>
         <div v-if="step === 'passkey'" class="linked-setup__choices">
             <UButton class="linked-setup__main" :loading="device.busy" :disabled="device.busy" @click="save()">Use a passkey</UButton>
@@ -81,7 +84,9 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
         <template v-else>
             <LinkedPinInput ref="pin" :label="title" :disabled="device.busy" :invalid="!!error"
                 :describedby="`${ids}-note`" @complete="typed" />
-            <UButton v-if="passkeys" type="button" color="neutral" variant="ghost" class="linked-setup__other" :disabled="device.busy"
+            <UButton v-if="step === 'again'" type="button" color="neutral" variant="ghost" class="linked-setup__other" :disabled="device.busy"
+                @click="usePin">Change PIN</UButton>
+            <UButton v-else-if="passkeys" type="button" color="neutral" variant="ghost" class="linked-setup__other" :disabled="device.busy"
                 @click="usePasskey">Use a passkey instead</UButton>
         </template>
     </div>
@@ -90,7 +95,7 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
 <style scoped>
 .linked-setup { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; width: 100%; text-align: center; }
 .linked-setup__title { margin: 0; font-size: 0.9375rem; font-weight: 600; }
-.linked-setup__note { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
+.linked-setup__note { margin: 0; overflow-wrap: anywhere; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
 .linked-setup__note--error { color: var(--md-error); }
 .linked-setup__choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.25rem; }
 .linked-setup__main, .linked-setup__other { min-height: 2.25rem; justify-content: center; }

@@ -674,7 +674,8 @@ import { useCommandPaletteShortcut } from '~/composables/search/useCommandPalett
 import MobilePaneNavigation from './chat/MobilePaneNavigation.vue';
 import { mobileChatNavigationKey, type MobileNavigation } from './chat/mobile-navigation';
 import { LIBRARY_PAGE_ID, LIBRARY_PANE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
-import { pluginLibraryAvailable, sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
+import { agentSetup } from '~/composables/agents/agentOpening';
+import { currentSidebarPageId, pluginLibraryAvailable, sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
 import {
     useSystemPromptsModal,
     type SystemPromptsModalMode,
@@ -2609,6 +2610,13 @@ async function onDocumentSelected(id: string) {
 }
 
 const mobileSidebarOpen = computed(() => isMobile.value && layoutRef.value?.isOpen === true);
+watch(() => agentSetup.value === 'sidebar' && (
+    currentSidebarPageId() !== 'sidebar-agents' ||
+    (isMobile.value ? !mobileSidebarOpen.value : layoutRef.value?.isCollapsed === true)
+), left => {
+    if (left) agentSetup.value = null;
+});
+watch(workspaceScopeId, () => { agentSetup.value = null; });
 let sidebarChatSelection = 0;
 let sidebarDrawerSession = 0;
 const sidebarChatToReveal = shallowRef<{ paneId: string; tabId: string; threadId: string; generation: number }>();
@@ -3292,6 +3300,7 @@ function deactivatePaletteHost() {
     disposeDeferredPaletteTask = null;
     disposeSidebarPrefetch?.();
     disposeSidebarPrefetch = null;
+    if (agentSetup.value === 'sidebar') agentSetup.value = null;
     disposeSidebarLayout?.();
     disposeSidebarLayout = null;
     disposeCorePaletteCommands?.();
@@ -3742,6 +3751,10 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
     flex-direction: column;
 }
 :global(#page-container[data-keyboard-open] .pane-mobile-footer) { display: none; }
+/* The separate mobile footer already reserves the safe area below its tabs. */
+:global(#page-container:not([data-keyboard-open]):has(.pane-mobile-footer) .chat-container-root :is(.chat-input-wrapper, .chat-inner-input-container)) {
+    padding-bottom: 0 !important;
+}
 .mobile-toolbar-host {
     container: home-editor / inline-size;
 }

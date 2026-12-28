@@ -1,3 +1,4 @@
+import { agentShortcuts, AGENT_SHORTCUTS } from './agentShortcuts';
 import { getPaletteHostContext } from '~/utils/search/palette-host-context';
 export { getPaletteHostContext, setPaletteHostContext } from '~/utils/search/palette-host-context';
 /**
@@ -165,7 +166,7 @@ function applySnapshot(snapshot: PaletteCoordinatorSnapshot): void {
     loading.value = snapshot.loading;
     if (
         pointerArmedKey.value &&
-        !results.value.some((result) => result.key === pointerArmedKey.value)
+        !flatResults.value.some((result) => result.key === pointerArmedKey.value)
     ) {
         pointerArmedKey.value = null;
         if (hoverLock.value === 'pointer') hoverLock.value = 'keyboard';
@@ -248,6 +249,9 @@ export function disposeCommandPalette(): void {
     previousFocus = null;
 }
 
+const liveChats = computed(() => isOpen.value && !parsedCategoryId.value
+    ? agentShortcuts(query.value) : []);
+
 const groups = computed<PaletteResultGroup[]>(() => {
     const categoryById = new Map(
         listPaletteCategories().map((category) => [category.id, category])
@@ -269,6 +273,11 @@ const groups = computed<PaletteResultGroup[]>(() => {
         }
         group.results.push(result);
     }
+    if (liveChats.value.length) {
+        const group = { categoryId: 'agents', label: 'Agents', icon: 'i-lucide-bot', results: liveChats.value };
+        if (group.results[0]?.score === 2) ordered.unshift(group);
+        else ordered.push(group);
+    }
     return ordered;
 });
 
@@ -280,6 +289,16 @@ const activeResult = computed<PaletteResult | null>(() => {
     const key = activeKey.value;
     if (!key) return null;
     return flatResults.value.find((result) => result.key === key) ?? null;
+});
+
+// A lock, disconnect, or workspace change can remove a title mid-search.
+watch(liveChats, (rows) => {
+    if (previewResult.value?.sourceId === AGENT_SHORTCUTS && !rows.includes(previewResult.value)) {
+        disposeDisplayedPreview();
+    }
+    if (!isOpen.value) return;
+    if (activeResult.value?.sourceId === AGENT_SHORTCUTS) void hydrateActivePreview();
+    else if (!activeResult.value) reconcileActiveKey(false);
 });
 
 const secondaryActions = computed<readonly PaletteAction[]>(() => {
@@ -414,6 +433,12 @@ async function hydrateActivePreview(): Promise<void> {
         disposeDisplayedPreview();
     }
     if (!result || !coordinator) return;
+    if (liveChats.value.includes(result)) {
+        showPreview(result, {
+            title: result.title, categoryId: result.categoryId, description: result.subtitle,
+        }, scope);
+        return;
+    }
 
     const generation = previewGeneration;
     const controller =
@@ -565,6 +590,12 @@ async function runAction(
         return;
     }
     const workspaceGeneration = getWorkspaceGeneration();
+    // Ephemeral rows have no registered index source. Only permit an action
+    // still owned by the visible row, never a caller-supplied pane target.
+    if (sourceId === AGENT_SHORTCUTS) {
+        if (!liveChats.value.some(row => row.primaryAction === action)) return;
+        sourceId = undefined;
+    }
     const result = await executePaletteAction({
         host: hostContext,
         action,

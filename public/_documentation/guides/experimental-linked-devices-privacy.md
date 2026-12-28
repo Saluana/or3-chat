@@ -14,7 +14,7 @@ A device that you allowed at your computer can read and send to the agents you g
 | --- | --- | --- |
 | Your OR3 account, or the server's database and backups | See that a computer offered to link, for two minutes | Read agent chats, link a device, unlock sending, approve or run anything |
 | The relay | See network addresses, when you talk and how much. Block the connection | Read, change or replay messages |
-| A linked device someone picks up | Read your chats, unless **Also lock reading** is on | Send without your passkey or PIN |
+| A linked device someone picks up | Read your chats, unless **Also lock reading** is on | Send after it locks without your passkey or PIN |
 | The OR3 website's own code, or a harmful plugin in it | Read chats open on a linked device, and send while it is unlocked. It could also mislead you | Link another device, install agents, change access, send while locked, approve without your passkey, or carry on after you remove the device |
 | The OR3 server your Mac app shows in its window | Everything in your workspace there, and what you type into its pages. It learns that you use the Mac app | Read your agent chats or reach your agents unless you allowed that server, open files, or change the app. Its pages run apart from the app's own screens |
 | Your computer, or the agent itself | Everything the agent can do | OR3 cannot protect you from this |
@@ -31,6 +31,14 @@ The app can also let those pages use your agents, like a linked device does. Tha
 - **Restoring the whole OR3 folder from an old copy**, or a disk snapshot. It can bring back devices you removed and reset wrong PIN counts.
 - **Permission given in other words.** While an approval is waiting, a linked device can't send a plain yes or no. That list is in English. An agent that treats other chat text as permission might accept it. It still can't press the approval.
 - **A recording of your traffic plus a key stolen later.** It could show which device connected. Not what was said.
+
+## How long the device stays unlocked
+
+A device stays unlocked for 15 minutes after unlocking or sending unless you change **Lock after** on the computer. Anyone who can use that device during this time can send messages. Choose a shorter time on a shared device. Approving a request still requires a fresh passkey check on a remote device with approvals enabled.
+
+## A message waiting on this device
+
+Choosing **Send when it’s back** can save one encrypted message with its attachments in this browser. The browser holds the key with the link. This protects against copying just the message record. Anyone controlling the unlocked browser or the code your site serves could still use that key. Removing the link removes its queue. Clearing site data can also lose a queued message.
 
 ## Also worth knowing
 

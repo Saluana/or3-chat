@@ -15,12 +15,12 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 
 ## Link
 
-1. On the Mac, click the OR3 icon in the menu bar and choose **Link your device**. That opens **Your devices** on the app's agents page. Choose the **Link your device** button there. If you are signed in to the app, that is all. Otherwise your browser opens a page on your OR3 site. Sign in if asked, then choose **Link your device** there too. Only do that if you just started this on your own computer. It says **This computer is ready to link.**
-2. On the other device, open OR3 and sign in. If you’re typing, click or tap outside the text box to see **A computer is ready to link.** Otherwise the notice appears automatically. Choose **Link your device**. You can also find it under **Agents**. If you don’t see the offer, leave **Agents** open while the Mac offers the link.
+1. On the Mac, click the OR3 icon in the menu bar and choose **Link your device**. That opens **Your devices** and starts linking. If you already started, it shows the same link. If you are signed in to the app, that is all. Otherwise your browser opens a page on your OR3 site. Sign in if asked, then choose **Link your device** there too. Only do that if you just started this on your own computer. It says **This computer is ready to link.**
+2. Scan the QR code with your phone if the Mac shows one, or open OR3 on your other device. Sign in to the same site and account. The QR code opens the linking page. Choose **Link your device** to begin. Without a QR code, open **Agents** on the other device and choose **Link your device** there. If OR3 can’t check for your computer, it tries again automatically. The OpenRouter welcome screen waits until you leave pairing.
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
 
-You have two minutes, and each try uses up the offer. If the browser says the offer ended, check **Your devices** on the Mac. Finish there if you see a code. Otherwise, choose **Link your device** again.
+Start pairing within two minutes. Once the code appears, you have five minutes to approve it. If you switch apps or lose signal, return to the same browser tab. It reconnects with the same code. If you close or reload the tab, cancel, or run out of time, choose **Link your device** on the Mac again.
 
 The new device can use every agent that is connected when you link it. Approvals are off. An agent you connect later is not shared until you tick it on the Mac.
 
@@ -35,15 +35,19 @@ Choose how to unlock in the open agent chat, or in **Agents** if no chat is open
 
 Passkeys need a site with a name, such as `https://chat.example.com` or `localhost`. They don't work on a number address.
 
+Already using a PIN? On the linked device, open an agent chat’s settings and choose **Connection → Use a passkey**. Enter your PIN, confirm the change on the computer, then choose **Create passkey** on your device. This keeps your link. Approvals stay off until you enable them separately.
+
 ## Locked and unlocked
 
 You can read your chats without unlocking. **Stop** always works. Search is limited to agents shared with this device.
 
 Sending needs an unlock. So do new chats, answering questions, changing the model, editing the queue and renaming or deleting a chat. When the device is locked, the message box becomes the unlock button. Your draft stays.
 
-It stays unlocked until 15 minutes pass without sending. Reloading the page does not lock it. Restarting OR3 on the computer does.
+On the Mac, choose **Agents on this Mac → Your devices**. Select the device and set **Lock after** to 15 minutes (the default), 30 minutes, 1 hour, 6 hours, 12 hours or 24 hours. Each device has its own timer, including this Mac.
 
-Turn on **Also lock reading** for a device to ask for the unlock before any chat is shown. Chats then also leave the screen when the 15 minutes are up, even while the computer is away.
+Each send restarts the timer. Shortening the period takes effect immediately. A longer period starts at the next unlock. Reloading the page keeps the timer running. Restarting OR3 on the computer locks it.
+
+Turn on **Also lock reading** for a device to ask for the unlock before any chat is shown. Chats then also leave the screen when the timer runs out, even while the computer is away.
 
 ## Blocked
 
@@ -53,7 +57,7 @@ Five wrong PINs in a row block that device. On the Mac, open **Your devices** an
 
 A linked device can't approve what an agent asks to do, unless you turn it on.
 
-1. On the Mac, choose **Link your device** in the menu bar item, then choose the device.
+1. On the Mac, open **Agents on this Mac → Your devices**, then choose the device.
 2. Turn on **Approvals from this device** and confirm in the dialog.
 
 Each approval then shows the exact action and asks for your passkey again. A PIN is never enough. Without a passkey, or with approvals off, answer on the computer.
@@ -72,7 +76,9 @@ Connecting, renaming, pausing or disconnecting agents, installing them, signing 
 
 Look above the message box for the connection status. If no agent chat is open, check **Agents** in the sidebar. Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
 
-Write a message and choose **Send when it's back** to hold one message. A preview above the message box shows which message is waiting. It is held in that tab only. Keep the tab open, or choose **Cancel**. If the agent is no longer shared when the computer reconnects, OR3 returns the held message to its draft. Commands that need a yes from you, such as `/undo`, can't wait.
+Write a message and choose **Send when it's back** to hold one message. A preview above the message box shows which message is waiting. Only one chat can hold a message offline at a time. In another chat, **View message** takes you back to it. Wait for **Queued on this device** before closing the tab. OR3 saves the message and attachments encrypted on this device for this workspace and link. If it says **Keep this tab open**, the message can only wait in this tab.
+
+Reopen the same workspace and unlock to deliver it once the computer and agent are ready. A single connector restart keeps the message waiting for your next unlock. If the connector restarted more than once, the message is over 24 hours old or the destination has changed, review the draft before sending. If delivery can’t be confirmed, OR3 keeps the message on this device. Check the chat first. Choose **Cancel** to return the message to your draft. Nothing is held unless you choose it. Commands that need a yes from you, such as `/undo`, can't wait.
 
 OR3 never sends a message twice on its own. If a connection drops while sending, check the result before you send again.
 

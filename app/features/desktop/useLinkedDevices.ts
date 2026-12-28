@@ -6,7 +6,7 @@ import { onScopeDispose, ref, watch } from 'vue';
 import { useAgentSession, type AgentActionResult } from '~/composables/agents/useAgentSession';
 import type { AgentRequestMethod } from '~/composables/agents/agentTransport';
 import { connectorApi } from '~~/shared/agents/connector-api';
-import type { LinkStatus, LinkedDevice, LinkedDeviceChange } from '../../../packages/agent-link/src/contract';
+import { UNLOCK_MINUTES, type LinkStatus, type LinkedDevice, type LinkedDeviceChange } from '../../../packages/agent-link/src/contract';
 
 const fresh = () => ({
     link: ref<LinkStatus>({ phase: 'off' }),
@@ -75,7 +75,7 @@ export function useLinkedDevices() {
         const answer = shared.queue.then(async () => {
             const result = await session.call('PATCH', connectorApi.device(deviceId), next, failure)
                 .finally(() => { shared.changing--; });
-            if (!result.ok && before) patch({ approvals: before.approvals, lockReading: before.lockReading, agentIds: before.agentIds });
+            if (!result.ok && before) patch({ approvals: before.approvals, lockReading: before.lockReading, agentIds: before.agentIds, unlockMinutes: before.unlockMinutes ?? UNLOCK_MINUTES[0] });
             await read();
             return result;
         });

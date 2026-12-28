@@ -169,12 +169,12 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
     }
 
     /** Sets up, unlocks, or agrees to one request. A PIN is asked for by the screen, a passkey by the browser, and macOS asks by itself. */
-    async function confirm(purpose: ChallengePurpose, pin?: string): Promise<{ ok: true; approval?: string } | Extract<UnlockResult, { ok: false }>> {
+    async function confirm(purpose: ChallengePurpose, pin?: string, replacePin = false): Promise<{ ok: true; approval?: string } | Extract<UnlockResult, { ok: false }>> {
         try {
             const { live } = await ready();
             const challenge = await live.ask(purpose);
             let answer: ChallengeAnswer;
-            if (pin !== undefined) answer = { kind: 'pin', pin };
+            if (pin !== undefined) answer = { kind: 'pin', pin, ...(replacePin && { replacePin: true as const }) };
             else if (state.lock && 'method' in state.lock && state.lock.method === 'mac') answer = { kind: 'mac' };
             else if (!challenge.options) return { ok: false, reason: 'passkey_failed' };
             else {
@@ -260,6 +260,10 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
         /** With a passkey, or with the PIN when one is given. */
         async setUp(pin?: string): Promise<UnlockResult> {
             return confirm({ purpose: 'setup' }, pin);
+        },
+        /** Requires the current PIN and permission at the host before asking the browser for a passkey. */
+        async requestPasskey(pin: string): Promise<UnlockResult> {
+            return confirm({ purpose: 'unlock' }, pin, true);
         },
         async unlock(pin?: string): Promise<UnlockResult> {
             return confirm({ purpose: 'unlock' }, pin);

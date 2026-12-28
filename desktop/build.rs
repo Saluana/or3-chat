@@ -4,6 +4,8 @@ fn main() {
     tauri_build::build();
     for file in [
         "src/native.m",
+        "src/finder.h",
+        "src/finder.m",
         "src/connector.m",
         "src/server.m",
         "src/workspace.m",
@@ -15,7 +17,7 @@ fn main() {
     for name in ["OR3_UPDATE_URL", "OR3_UPDATE_PUBLIC_KEY"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    for file in ["native", "connector", "server", "workspace"] {
+    for file in ["native", "connector", "server", "workspace", "finder"] {
         let output = format!("{}/{file}.o", env::var("OUT_DIR").unwrap());
         let mut clang = Command::new("xcrun");
         clang.args([
@@ -50,6 +52,8 @@ fn main() {
         "ServiceManagement",
         "UserNotifications",
         "WebKit",
+        "Carbon",
+        "Quartz",
         "AppKit",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");

@@ -2,6 +2,7 @@
  * Private chats with agents that run in the cloud. They have their own pane, so nothing about the agents
  * of a computer can close or empty one. The Agents page in the sidebar lists both.
  */
+import { provideAgentShortcuts } from '~/composables/search/agentShortcuts';
 import { watch } from 'vue';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
@@ -18,7 +19,11 @@ export default defineNuxtPlugin(() => {
             id: CLOUD_PANE, label: 'Agent chat', icon: 'i-lucide-bot',
             component: () => import('~/components/agents/cloud/CloudChatPane.vue'),
         });
-        const stopPresence = useCloudAgents().followPresence();
+        const cloud = useCloudAgents();
+        const stopPresence = cloud.followPresence();
+        cleanup(provideAgentShortcuts(CLOUD_PANE, () => cloud.state.agents
+            .filter(agent => agent.status === 'active')
+            .map(({ id, name, createdAt }) => ({ id, title: name, agent: name, updatedAt: createdAt }))));
         cleanup(() => {
             stopPresence();
             pane.dispose();

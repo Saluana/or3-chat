@@ -33,11 +33,19 @@ const cloudOffered = useCloudOffered();
 const showLocal = computed(() => !cloudSetup.value && !linked &&
     (!cloudOffered.value || access.trustedClient || access.visible.value));
 const scan = ref<'opening' | 'checking'>();
+// A signed-in workspace cannot inspect this Mac's installation list. Keep
+// that choice visible beside hosted agents and let the native panel own it.
+function openMac() {
+    if (!linked?.showAgents) return;
+    emit('update:open', false);
+    linked.showAgents();
+}
 const actions = useAgentCardActions(openThread);
 const { errors } = actions;
 
 watch(() => props.open, (open) => {
     if (open) {
+        cloudSetup.value = false;
         errors.value = {};
         actions.closeList();
         if (access.visible.value) void look();
@@ -83,12 +91,17 @@ async function enable() {
 
 <template>
     <AppModal :open="open" title="Add agent" @update:open="emit('update:open', $event)">
+        <button v-if="!cloudSetup && linked?.showAgents" type="button" class="mac-agents" data-add-on-mac @click="openMac">
+            <UIcon name="i-lucide-laptop" class="size-5" aria-hidden="true" />
+            <span>Agents on this Mac</span>
+            <UIcon name="i-lucide-chevron-right" class="ms-auto size-4" aria-hidden="true" />
+        </button>
+        <h3 v-if="showLocal && cloudOffered" class="text-sm font-medium text-muted">{{ inApp ? 'On this Mac' : 'On this computer' }}</h3>
         <DesktopAgentList v-if="inApp && showLocal" @open-thread="openThread" />
         <div v-else-if="showLocal" class="agent-connect">
             <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
             <template v-if="!access.visible.value">
                 <p class="agent-connect__lead">Chat with the AI agents on this computer</p>
-                <p class="agent-connect__muted">Experimental. Nothing is connected yet.</p>
                 <UButton color="primary" class="self-start" :loading="enabling" @click="enable">Turn on Agents</UButton>
             </template>
             <AgentListSkeleton v-else-if="session.state.status === 'connecting' || (scan === 'opening' && !found)" label="Looking for agents on this computer…" />
@@ -112,7 +125,6 @@ async function enable() {
                 <label v-if="found && !userEnabled" class="agent-connect__optin">
                     <span class="min-w-0 flex-1">
                         <span class="block font-medium">Turn on Agents</span>
-                        <span class="agent-connect__muted">Experimental. Nothing is connected yet.</span>
                     </span>
                     <USwitch aria-label="Turn on Agents (Experimental)" :model-value="false" :disabled="enabling" :loading="enabling"
                         @update:model-value="enable" />
@@ -127,6 +139,9 @@ async function enable() {
 </template>
 
 <style scoped>
+.mac-agents { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 3rem; padding-inline: 0.5rem; border-radius: var(--md-border-radius); font-weight: 500; }
+.mac-agents:hover { background: var(--md-surface-hover); }
+.mac-agents:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); }
 .agent-connect { display: flex; flex-direction: column; gap: 0.75rem; color: var(--md-on-surface); }
 .agent-connect__lead { margin: 0; font-size: 1rem; font-weight: 600; }
 .agent-connect__muted { margin: 0; font-size: 0.875rem; color: var(--md-on-surface-variant); }

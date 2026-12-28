@@ -3,10 +3,10 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { reactive, ref } from 'vue';
 import SingleAgentHomeWidget from '../SingleAgentHomeWidget.vue';
 import { createAgentSession, setAgentSession, type AgentSession } from '~/composables/agents/useAgentSession';
-import { agentBinding, agentThread, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
+import { agentBinding, agentThread, approvalRequest, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
 
 const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined }));
-const connection = reactive({ asleep: false });
+const connection = reactive({ asleep: false, lockReading: true });
 const viewOnly = ref(false);
 const scope = ref('alice|team');
 const pane = vi.hoisted(() => vi.fn());
@@ -40,6 +40,7 @@ beforeEach(async () => {
     localStorage.clear();
     linked.device = undefined;
     connection.asleep = viewOnly.value = false;
+    connection.lockReading = true;
     scope.value = 'alice|team';
     pane.mockReset().mockResolvedValue({ ok: true });
     page.mockReset();
@@ -216,7 +217,19 @@ describe('Single agent', () => {
         expect(open().element.disabled).toBe(false);
     });
 
-    it('closes the picker and removes private content immediately on either kind of lock', async () => {
+    it('opens the chat with a question even when asleep and sending is locked', async () => {
+        linked.device = reactive({ saved: {}, locked: true });
+        connection.lockReading = false;
+        connection.asleep = true;
+        session.state.approvals.push(approvalRequest({ threadId: 'old', kind: 'question' }));
+        const { open } = widget();
+        expect(open().text()).toContain('Has a question');
+        await open().trigger('click');
+        await flushPromises();
+        expect(pane).toHaveBeenLastCalledWith('or3-agents', 'old', 'active');
+    });
+
+    it('closes the picker and removes private content immediately when reading locks', async () => {
         linked.device = reactive({ saved: { hostName: 'Office Mac' }, locked: false, lock: { state: 'locked', method: 'pin' } });
         const { wrapper, pick } = widget('one', 'editing');
         const { open } = widget();

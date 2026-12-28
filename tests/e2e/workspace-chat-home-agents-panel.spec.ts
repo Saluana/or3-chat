@@ -98,16 +98,12 @@ const layout = (history: Locator) => history.evaluate((el: HTMLElement) => {
         };
     };
     const all = (selector: string) => [...el.querySelectorAll(selector)].map(place);
-    const line = getComputedStyle(el, '::before');
-    const px = (value: string) => Number.parseFloat(value);
     return {
-        width: el.offsetWidth, height: el.offsetHeight,
+        width: el.offsetWidth,
         overflow: [el, el.closest('.overflow-y-auto')!].map(item => item.scrollWidth - item.clientWidth),
         avatar: place(el.parentElement!.querySelector('.agent-avatar')!),
-        guide: {
-            center: px(line.left) + px(line.borderLeftWidth) / 2, thickness: px(line.borderLeftWidth), style: line.borderLeftStyle,
-            color: line.borderLeftColor, top: px(line.top), bottom: px(line.top) + px(line.height),
-        },
+        name: place(el.parentElement!.querySelector('.agent-identity__name')!),
+        titleBoxes: all('.history-open > [title]'),
         rows: all('.history-row'), times: all('.history-open > .tabular-nums'), menus: all('[data-thread-menu]'),
         titles: [...el.querySelectorAll('.history-open > [title]')].map(item => {
             const text = item.querySelector('.truncate')!;
@@ -203,22 +199,13 @@ test('the sidebar’s agent buttons are square, and the agent is renamed in its 
     await shot(page, info, '02-sidebar-open-row');
     await history.locator('..').screenshot({ path: info.outputPath('sidebar-detail.png'), animations: 'disabled' });
 
-    // One line hangs from the middle of the agent's picture, beside every chat, and touches neither end.
-    const { width, height, overflow, avatar, guide, rows, times, menus, titles } = await layout(history);
-    expect(guide.style).toBe('solid');
-    expect(guide.thickness).toBeGreaterThan(0);
-    expect(guide.thickness).toBeLessThanOrEqual(2);
-    expect(guide.color).not.toMatch(/^transparent$|, 0\)$|\/ 0\)$/);
-    expect(Math.abs(guide.center - (avatar.left + avatar.right) / 2)).toBeLessThan(1);
-    expect(guide.top - avatar.bottom).toBeGreaterThan(4);
-    expect(guide.top).toBeGreaterThan(0);
-    expect(guide.top).toBeLessThan(10);
-    expect(guide.bottom).toBeLessThan(height);
-    expect(guide.bottom).toBeGreaterThan(height - 10);
-    // Highlights start just past the line, and the times and menus stay in their columns.
+    // Titles line up with the agent name. The picture column stays clear.
+    const { width, overflow, avatar, name, titleBoxes, rows, times, menus, titles } = await layout(history);
+    expect(titleBoxes).toHaveLength(5);
+    for (const title of titleBoxes) expect(Math.abs(title.left - name.left)).toBeLessThan(1);
     for (const item of rows) {
-        expect(item.left - guide.center).toBeGreaterThan(3);
-        expect(item.left - guide.center).toBeLessThan(10);
+        expect(item.left).toBeGreaterThan(avatar.right);
+        expect(item.left).toBeLessThan(name.left);
         expect(item.right).toBeLessThanOrEqual(width + 0.5);
         expect(Math.abs(item.bottom - item.top - (rows[0]!.bottom - rows[0]!.top))).toBeLessThan(1);
     }
@@ -238,11 +225,19 @@ test('the sidebar’s agent buttons are square, and the agent is renamed in its 
     const chat = page.getByRole('tabpanel', { name: 'Plan the garden', exact: true });
     await expect(chat.getByText('What can I plant in April?', { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(chat.getByRole('button', { name: /^Codex model/ })).toBeVisible({ timeout: 15_000 });
-    const openSettings = chat.getByRole('button', { name: 'Settings', exact: true });
+    await expect(chat.locator('.agent-name')).toHaveCount(0);
+    await shot(page, info, 'agent-chat');
+    const openSettings = chat.getByRole('button', { name: 'Agent settings', exact: true });
     await expect(openSettings).toHaveCount(1);
     await openSettings.click();
     const settings = page.locator('.agent-settings');
     await expect(settings).toBeVisible({ timeout: 15_000 });
+    const mute = settings.getByRole('switch', { name: 'Mute notifications' });
+    await expect(mute).toHaveAttribute('aria-checked', 'false');
+    await settings.locator('label', { hasText: 'Mute notifications' }).click();
+    await expect(mute).toHaveAttribute('aria-checked', 'true');
+    await mute.click();
+    await expect(mute).toHaveAttribute('aria-checked', 'false');
     await settings.getByRole('button', { name: 'Rename agent', exact: true }).click();
     await settings.getByRole('textbox', { name: 'Agent name', exact: true }).fill('Reviewer');
     await settings.getByRole('button', { name: 'Save', exact: true }).click();
@@ -251,4 +246,20 @@ test('the sidebar’s agent buttons are square, and the agent is renamed in its 
     await expect(history).toContainText('Plan the garden');
     expect(await names(page)).toEqual({ codex: 'Reviewer', chats: before.chats });
     await shot(page, info, '03-renamed-in-settings');
+});
+
+test('the command palette opens a visible agent chat by name and title', async ({ page }, info) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await open(page, info);
+    await page.getByRole('button', { name: 'Agents', exact: true }).first().click();
+    await expect(page.getByRole('button', { name: 'New chat with Codex' })).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
+    const input = page.locator('[data-test="command-palette-input"]');
+    await expect(input).toBeFocused();
+    await input.fill('codex garden');
+    const result = page.locator('[data-test="command-palette"]').getByRole('option').filter({ hasText: 'Plan the garden' });
+    await expect(result).toHaveAttribute('aria-selected', 'true');
+    await input.press('Enter');
+    const chat = page.getByRole('tabpanel', { name: 'Plan the garden', exact: true });
+    await expect(chat.getByText('What can I plant in April?', { exact: true })).toBeVisible({ timeout: 30_000 });
 });

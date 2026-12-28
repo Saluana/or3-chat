@@ -45,7 +45,7 @@ export const connectorApi = {
      * DELETE {hostGeneration, bindingGeneration, deleteAgentCopy?} → {ok}
      */
     thread: (threadId: string) => `/api/threads/${id(threadId)}`,
-    /** POST {choice: 'choose' | 'default', hostGeneration, bindingGeneration} → {thread, binding?}. 'choose' opens a folder picker on the host. */
+    /** POST 'once' opens the host picker, 'default' resets, 'remember'/'forget' reference the displayed infoSeq. */
     folder: (threadId: string) => `/api/threads/${id(threadId)}/folder`,
     /** GET → {thread, messages, activity, reasoning, turns, approvals, queue, queueRevision}. `after` is the lastEventId of an earlier answer: then only what came later. POST {text, attachments?, idempotencyKey, hostGeneration, bindingGeneration} → {turn} */
     messages: (threadId: string, after = 0) => `/api/threads/${id(threadId)}/messages${after ? `?after=${after}` : ''}`,

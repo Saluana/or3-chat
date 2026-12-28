@@ -290,6 +290,7 @@ export class JournalStore extends ChannelRecords {
                 this.flushDeltas(undefined, id);
                 this.interruptTurns(id);
                 b.bindingGeneration++;
+                delete b.restartedFrom;
             }
             if (capabilities) b.capabilities = capabilities;
             b.status = status;
@@ -449,19 +450,21 @@ export class JournalStore extends ChannelRecords {
         return !thread.archived && !thread.remoteSessionId && !this.hasOpenTurn(id) &&
             this.requireActiveBinding(ownerId, thread.bindingId).protocol === 'acp';
     }
-    /** Only before the agent's session starts. Remembered for the agent's next conversation. */
-    setFolder(ownerId: string, id: string, folder?: WorkingDirectoryPolicy) {
+    /** Changing a chat's folder and changing where future chats start are separate choices. */
+    setFolder(ownerId: string, id: string, folder: WorkingDirectoryPolicy | undefined,
+        folderPreference: NonNullable<AgentSessionInfo['folderPreference']>) {
         return this.transaction(() => {
             check(this.canChooseFolder(ownerId, id), 'not_sent');
             const thread = this.getThread(ownerId, id);
-            const binding = this.setLastFolder(ownerId, thread.bindingId, folder);
+            const binding = folderPreference === 'unchanged' ? this.getBinding(ownerId, thread.bindingId)
+                : this.setLastFolder(ownerId, thread.bindingId, folderPreference === 'forget' ? undefined : folder);
             thread.workingDirectory = folder;
             check(isAgentThread(thread), 'invalid_thread');
             this.saveThread(thread);
             this.record(ownerId, {
-                ...this.base(thread), type: 'session.info', workingDirectory: folder ?? binding.workingDirectory,
+                ...this.base(thread), type: 'session.info', workingDirectory: folder ?? binding.workingDirectory, folderPreference,
             });
-            return { thread, binding };
+            return { thread: this.getThread(ownerId, id), binding };
         });
     }
     /** Removes every trace of a conversation here. The agent's own copy is separate. */
@@ -1023,7 +1026,16 @@ export class JournalStore extends ChannelRecords {
                     binding.status = 'offline';
                     this.saveBinding(binding);
                     interrupted.push(binding);
-                } else interrupted.push(this.setBindingStatus(owner, id, 'offline'));
+                } else {
+                    const offline = this.setBindingStatus(owner, id, 'offline');
+                    // Keep the normal turn/approval fence. An unlocked device can recognize
+                    // its unsent offline draft after this one restart of the very same agent.
+                    if (binding.status === 'connected') {
+                        offline.restartedFrom = binding.bindingGeneration;
+                        this.saveBinding(offline);
+                    }
+                    interrupted.push(offline);
+                }
             }
             return interrupted;
         });

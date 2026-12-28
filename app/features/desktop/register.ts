@@ -7,7 +7,7 @@ import type { Router } from 'vue-router';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { registerDashboardPlugin } from '~/composables/dashboard/useDashboardPlugins';
-import { dashboardOf, desktopBridge, isBesideServer, linkAsked, SCREEN_PATH, screenFromHash, screenRoute, threadFromHash, unopenedThread } from './shell';
+import { dashboardOf, desktopBridge, isBesideServer, linkAsked, quickChatAsked, SCREEN_PATH, screenFromHash, screenRoute, threadFromHash, unopenedThread } from './shell';
 import { isWorkspaceLook, type DesktopBridge, type WorkspaceLook } from '../../../packages/agent-link/src/contract';
 import type { ThemePlugin } from '~/theme/_shared/types';
 import { needsSignIn } from './start';
@@ -82,6 +82,7 @@ export function registerDesktopApp(router: Router, afterHydration?: (run: () => 
         const screen = screenFromHash(to.hash);
         if (screen) {
             linkAsked.value = screen === 'link';
+            quickChatAsked.value = screen === 'agents' && new URLSearchParams(to.hash.slice(1)).has('quick');
             // Beside a server's own pages it is a page of its own. Otherwise it opens over the chats.
             const query = isBesideServer(to.hash) ? undefined : dashboardOf(screen);
             if (query) return { path: to.path === SCREEN_PATH ? '/' : to.path, query: { ...to.query, ...query }, replace: true };
@@ -99,7 +100,7 @@ export function registerDesktopApp(router: Router, afterHydration?: (run: () => 
         if (!localStorage.getItem(AGENTS_ON_KEY)) {
             void access.setUserEnabled(true).then(() => localStorage.setItem(AGENTS_ON_KEY, 'yes'));
         }
-    } catch { /* The agents page turns them on. */ }
+    } catch { /* The agents page offers a manual switch. */ }
 
     // The account menu and the agents page open with nothing left to load.
     void readServer();

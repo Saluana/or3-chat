@@ -55,7 +55,7 @@ async function run(seconds, extra = {}, check, args = []) {
     if (check) await check(task);
     const [code] = await outcome;
     assert.equal(code, 0);
-    if (!task.output.includes('CHECK dialog restart'))
+    if (!task.output.includes('CHECK connector stopped after crashes'))
         assert.ok(!existsSync(join(data, 'desktop.sock')));
     return task.output;
 }
@@ -93,8 +93,9 @@ try {
                 const start = Date.now();
                 process.kill(pids[0], 'SIGKILL');
                 if (count === 3) {
-                    await waitFor(() => task.output.includes('CHECK dialog restart'));
+                    await waitFor(() => task.output.includes('CHECK connector stopped after crashes'));
                     await delay(4000);
+                    assert.doesNotMatch(task.output, /CHECK dialog restart/);
                     assert.equal(peers(), 3);
                     assert.equal(children(task.pid).length, 0);
                 } else {

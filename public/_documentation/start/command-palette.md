@@ -5,6 +5,11 @@ workspace — chats, documents, projects, system prompts, images, saved files,
 dashboard pages, installed plugins, and plugin records — and runs commands without leaving the
 keyboard. Saved-file text coverage is bounded and shown in the results.
 
+With Agents enabled, type an agent name or chat title to reopen a conversation.
+The **Agents** group shows up to eight matches from available agent chats.
+Private titles are checked while the palette is open and stay out of the
+workspace search index. A reading lock hides those chats.
+
 When you ask chat to search just after opening the workspace, it waits for the
 search sources to register before looking for matches.
 

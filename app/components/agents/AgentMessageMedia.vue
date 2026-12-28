@@ -2,11 +2,25 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { useIntersectionObserver } from '@vueuse/core';
 import type { AgentMedia } from '~~/packages/agent-connector/src/contracts';
+import { findDesktopBridge } from '~~/packages/agent-link/src/contract';
+import { agentClientKind } from '~/composables/agents/agentTransport';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useIcon } from '~/composables/useIcon';
 
 const props = defineProps<{ threadId: string; file: AgentMedia; compact: boolean; load?: () => Promise<Blob> }>();
 const session = props.load ? undefined : useAgentSession();
+const finder = session && agentClientKind() === 'desktop' ? findDesktopBridge(window)?.finder : undefined;
+const previewFailed = ref(false);
+const canPreview = computed(() => finder && /^(image\/(png|jpeg|webp|gif)|application\/(pdf|json)|text\/(plain|markdown|csv)|audio\/(mpeg|wav)|video\/mp4)$/.test(props.file.mimeType));
+async function quickLook() {
+    const { threadId, file } = props;
+    previewFailed.value = false;
+    try {
+        await finder?.({ threadId, mediaId: file.id, mimeType: file.mimeType });
+    } catch {
+        if (props.threadId === threadId && props.file.id === file.id) previewFailed.value = true;
+    }
+}
 const container = ref<HTMLElement>();
 const ImagePreviewDialog = defineAsyncComponent(() => import('~/components/chat/ImagePreviewDialog.vue'));
 const viewerOpen = ref(false);
@@ -34,6 +48,7 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
     if (!visible.value) return;
     let stale = false;
     failed.value = false;
+    previewFailed.value = false;
     onCleanup(() => {
         stale = true;
         viewerOpen.value = false;
@@ -78,6 +93,11 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
                 </span>
                 <UIcon :name="downloadIcon" class="ms-auto size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
             </a>
+            <div v-if="canPreview" class="agent-quick-look">
+                <UButton type="button" size="xs" color="neutral" variant="soft" :aria-label="'Quick Look ' + file.name"
+                    @click="quickLook">Quick Look</UButton>
+                <span v-if="previewFailed" role="alert" class="text-xs text-error">Preview unavailable</span>
+            </div>
             <ImagePreviewDialog
                 v-if="image && viewerOpen"
                 v-model="viewerOpen"
@@ -121,6 +141,9 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
 .agent-file__name { overflow: hidden; font-size: 0.8125rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .agent-file__size { font-size: 0.75rem; color: var(--md-on-surface-variant); }
 /* Attachments lack dimensions until fetched. Keep a stable frame during loading and retries. */
+.agent-quick-look { display: flex; align-items: center; gap: 0.25rem; margin-top: 0.25rem; }
+.agent-preview-frame .agent-quick-look { grid-area: 1 / 1; align-self: end; justify-self: start; margin: 0.375rem; z-index: 1; }
+.agent-preview-frame:has(.agent-quick-look) > :is(.agent-image, .agent-file) { grid-area: 1 / 1; }
 .agent-preview-frame {
     display: grid;
     width: min(32rem, 52dvh);

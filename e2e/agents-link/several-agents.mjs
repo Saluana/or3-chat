@@ -139,6 +139,8 @@ try {
     await expect(claw.locator('[data-pick]')).toHaveCount(4);
     for (const name of Object.values(NAMES)) await expect(claw.locator('[data-pick]').filter({ hasText: name })).toBeVisible();
     await expect(claw.locator('[data-pick="openclaw:default/research"] img, [data-pick$="research"] img')).toHaveCount(1);
+    await claw.locator('[data-select-multiple]').click();
+    await claw.locator('[data-tick-all]').click();
     await claw.locator('[data-pick]').filter({ hasText: 'Writer' }).locator('input').uncheck();
     await shot('2-choosing');
     await tab.setViewportSize({ width: 320, height: 510 });
@@ -161,7 +163,7 @@ try {
     // The gateway goes away: the last one can't be added, and says so.
     await gateway.stop();
     await claw.last().locator('[data-open-list]').click();
-    await dialog.locator('[data-add-agents]').click();
+    await dialog.getByRole('button', { name: 'Connect Writer' }).click();
     await expect(dialog.locator('.connect-group__error')).toBeVisible();
     console.log('failure says:', await dialog.locator('.connect-group__error').innerText());
     await shot('4-failed');

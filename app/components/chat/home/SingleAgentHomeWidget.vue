@@ -33,12 +33,12 @@ const connection = useLinkedConnection()?.state;
 const viewOnly = useViewOnlyAccess();
 const { creating, error, openAgent } = useAgentNavigation();
 // Use the sidebar's definition of "recent" and "unread" without fetching message previews.
-const { groups, asks } = useAgentPreviews(() => false);
+const { groups } = useAgentPreviews(() => false);
 const opening = ref(false);
 const picking = ref(false);
 const view = computed(() => {
     if (props.preview) return 'sample';
-    if (state.readingLocked || linked?.locked) return 'locked';
+    if (state.readingLocked || (linked?.locked && (connection?.lockReading !== false || !groups.value.some(group => group.target)))) return 'locked';
     if (linked && linked.saved === undefined) return 'loading';
     if (linked?.saved === null) return 'unlinked';
     if (state.bindings.length) return 'agents';
@@ -67,15 +67,15 @@ const choices = computed(() => {
 const current = computed(() => !props.editing && !saved.value
     ? choices.value[0] : choices.value.find(item => item.agent.id === selected.value));
 const canChoose = computed(() => props.editing && (!current.value || choices.value.length > 1));
-const readOnly = computed(() => viewOnly.value && !current.value?.recent);
+const readOnly = computed(() => (viewOnly.value || !!linked?.locked) && !current.value?.target);
 const unread = computed(() => {
     const item = current.value;
-    return item && !item.status && (item.threads.some(thread => thread.unreadCount > 0) || !!asks(item.threads));
+    return item && !item.status && (item.threads.some(thread => thread.unreadCount > 0) || !!item.request);
 });
-const ready = computed(() => !props.editing && current.value && !current.value.status && !readOnly.value &&
-    !opening.value && (!!current.value.recent || !creating.value));
-const line = computed(() => current.value?.status || (opening.value ? 'Opening…' : readOnly.value ? 'No chats yet'
-    : unread.value ? 'New activity' : current.value?.recent ? 'Open chat' : 'Start chat'));
+const ready = computed(() => !props.editing && current.value && !readOnly.value &&
+    !opening.value && (!!current.value.target || (!current.value.status && !creating.value)));
+const line = computed(() => current.value?.request || current.value?.status || (opening.value ? 'Opening…' : readOnly.value ? 'No chats yet'
+    : unread.value ? 'New activity' : current.value?.target ? 'Open chat' : 'Start chat'));
 
 function pick(id: string) {
     if (!picking.value || !canChoose.value) return;
@@ -89,7 +89,7 @@ async function open() {
     if (!item || !ready.value) return;
     opening.value = true;
     try {
-        await openAgent(item.agent.id, item.recent?.id);
+        await openAgent(item.agent.id, item.target?.id);
         if (error.value) getGlobalSidebarLayoutApi()?.expand();
     } finally {
         opening.value = false;
@@ -138,7 +138,7 @@ async function manage() {
             <component :is="editing || !current ? 'div' : 'button'" class="face" :class="{ sleeping: current?.status }"
                 :type="!editing && current ? 'button' : undefined" :disabled="!editing && current ? !ready : undefined"
                 :title="current && (editing ? current.name : current.name + ' · ' + line)"
-                @pointerenter="ready && current?.recent && session.preload(current.recent.id)" @click="open">
+                @pointerenter="ready && current?.target && session.preload(current.target.id)" @click="open">
                 <span class="bird-slot">
                     <FullAgentBird class="bird" :agent-key="current?.agent.agentKey" :avatar="current?.agent.avatar"
                         :bird="current?.agent.bird" :sleeping="!!current?.status"
@@ -146,7 +146,7 @@ async function manage() {
                 </span>
                 <span v-if="current" class="caption">
                     <span class="name">{{ current.name }}</span>
-                    <span v-if="!editing" class="line" :class="{ quiet: !current.status && !readOnly && !opening }">{{ line }}</span>
+                    <span v-if="!editing" class="line" :class="{ quiet: !current.request && !current.status && !readOnly && !opening }">{{ line }}</span>
                 </span>
                 <span v-else-if="saved" class="line unavailable">Agent unavailable</span>
                 <span v-if="!editing && unread" class="unread" aria-hidden="true" />

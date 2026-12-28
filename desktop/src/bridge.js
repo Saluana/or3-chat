@@ -47,6 +47,12 @@
                     if (streams.delete(id)) void send({ cmd: 'events', id, cancel: true }).catch(() => {});
                 };
             },
+            retryConnector() {
+                return send({ cmd: 'retryConnector' });
+            },
+            finder({ threadId, mediaId, mimeType }) {
+                return send({ cmd: 'finder', threadId, ...(mediaId === undefined ? {} : { mediaId, mimeType }) });
+            },
             openLink(url) {
                 return send({ cmd: 'openLink', url });
             },

@@ -5,7 +5,7 @@
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import {
-    CHALLENGE_MS, PIN_TRIES, UNLOCK_MS,
+    CHALLENGE_MS, isUnlockMinutes, PIN_TRIES, UNLOCK_MS, type UnlockMinutes,
     type ChallengeAnswer, type ChallengePurpose, type ChallengeRefusal, type LockState, type PasskeyJson,
 } from '../../../agent-link/src/contract/index.ts';
 import { isEasyPin } from '../../../agent-link/src/secure/pin.ts';
@@ -22,12 +22,14 @@ const CLOCK_SLACK_MS = 60_000;
 /** macOS asks the person at this computer. True only for a yes. */
 type AskMac = (origin: string, signal?: AbortSignal) => Promise<boolean>;
 
+type AskUpgrade = (name: string, signal: AbortSignal) => Promise<boolean>;
+
 export class DeviceLock {
     #store: JournalStore;
     #ticks: () => number;
     #changed: (deviceId: string) => void;
     #askMac: AskMac;
-    #sends = new Map<string, { at: number; tick: number }>();
+    #sends = new Map<string, { at: number; tick: number; duration: number }>();
     /** `ticks` only ever goes forward, whatever happens to the clock on the wall. */
     constructor(store: JournalStore, changed: (deviceId: string) => void, ticks = () => performance.now(), askMac: AskMac = async () => false) {
         this.#askMac = askMac;
@@ -39,7 +41,9 @@ export class DeviceLock {
         const last = this.#sends.get(deviceId);
         if (!last) return 0;
         const passed = this.#store.now() - last.at;
-        return passed < -CLOCK_SLACK_MS ? 0 : UNLOCK_MS - Math.max(passed, this.#ticks() - last.tick, 0);
+        const left = passed < -CLOCK_SLACK_MS ? 0 : last.duration - Math.max(passed, this.#ticks() - last.tick, 0);
+        if (left <= 0) this.#sends.delete(deviceId);
+        return left;
     }
     state({ deviceId, method, wrongPins }: LinkedDeviceRecord): LockState {
         if (wrongPins >= PIN_TRIES) return { state: 'blocked' };
@@ -51,21 +55,37 @@ export class DeviceLock {
     isUnlocked(device: LinkedDeviceRecord) {
         return this.state(device).state === 'unlocked';
     }
-    /** Fifteen minutes start again. */
+    /** Only a new proof can start a longer unlock period. */
+    unlock({ deviceId, unlockMinutes }: LinkedDeviceRecord) {
+        const duration = isUnlockMinutes(unlockMinutes) ? unlockMinutes * 60_000 : UNLOCK_MS;
+        this.#sends.set(deviceId, { at: this.#store.now(), tick: this.#ticks(), duration });
+        this.#changed(deviceId);
+    }
+    /** Sending resets the clock without changing the period chosen at unlock. */
     extend(deviceId: string) {
-        this.#sends.set(deviceId, { at: this.#store.now(), tick: this.#ticks() });
+        const last = this.#sends.get(deviceId);
+        if (!last || this.remaining(deviceId) <= 0) return;
+        last.at = this.#store.now();
+        last.tick = this.#ticks();
+        this.#changed(deviceId);
+    }
+    shorten(deviceId: string, minutes: UnlockMinutes) {
+        const last = this.#sends.get(deviceId);
+        if (!last || last.duration <= minutes * 60_000) return;
+        last.duration = minutes * 60_000;
         this.#changed(deviceId);
     }
     lock(deviceId: string) {
         if (this.#sends.delete(deviceId)) this.#changed(deviceId);
     }
     /** For one connection. Its challenges and approvals are worth nothing on another one. */
-    challenges(deviceId: string) {
-        return new Challenges(this.#store, this, deviceId, this.#ticks, () => this.#changed(deviceId), this.#askMac);
+    challenges(deviceId: string, askUpgrade: AskUpgrade) {
+        return new Challenges(this.#store, this, deviceId, this.#ticks, () => this.#changed(deviceId), this.#askMac, askUpgrade);
     }
 }
 
-interface Open { purpose: ChallengePurpose; challenge?: string; endsAt: number }
+interface PinUpgrade { hash: string; generation: number; endsAt: number }
+interface Open { purpose: ChallengePurpose; challenge?: string; endsAt: number; upgrade?: PinUpgrade }
 
 export class Challenges {
     #store: JournalStore;
@@ -74,9 +94,13 @@ export class Challenges {
     #ticks: () => number;
     #changed: () => void;
     #askMac: AskMac;
+    #askUpgrade: AskUpgrade;
+    #upgrade?: PinUpgrade;
+    #asking = false;
     #open = new Map<string, Open>();
     #approved = new Map<string, { request: string; endsAt: number }>();
-    constructor(store: JournalStore, lock: DeviceLock, deviceId: string, ticks: () => number, changed: () => void, askMac: AskMac) {
+    constructor(store: JournalStore, lock: DeviceLock, deviceId: string, ticks: () => number, changed: () => void, askMac: AskMac, askUpgrade: AskUpgrade) {
+        this.#askUpgrade = askUpgrade;
         this.#askMac = askMac;
         this.#store = store;
         this.#lock = lock;
@@ -88,14 +112,19 @@ export class Challenges {
         const device = this.#store.linkedDevice(this.#deviceId);
         if (!device || device.wrongPins >= PIN_TRIES) return 'blocked';
         const { method } = device;
-        if (purpose.purpose === 'setup' ? method : !method) return 'setup_required';
+        const upgrade = purpose.purpose === 'setup' ? this.#upgrade : undefined;
+        if (purpose.purpose === 'setup') {
+            this.#upgrade = undefined;
+            if (method && !upgrade) return 'setup_required';
+            if (upgrade && !this.canReplace(device, upgrade)) return 'challenge_expired';
+        } else if (!method) return 'setup_required';
         if (purpose.purpose === 'approve' && !device.approvals) return 'approvals_off';
         if (purpose.purpose === 'approve' && method?.kind !== 'passkey') return 'passkey_required';
         const options = await this.options(device, purpose);
         // A person has one window open at a time. Older questions make room.
         if (this.#open.size >= 4) this.#open.delete(this.#open.keys().next().value!);
         const challengeId = random(16);
-        this.#open.set(challengeId, { purpose, challenge: options?.challenge, endsAt: this.#ticks() + CHALLENGE_MS });
+        this.#open.set(challengeId, { purpose, upgrade, challenge: options?.challenge, endsAt: this.#ticks() + CHALLENGE_MS });
         return { challengeId, expiresInMs: CHALLENGE_MS, ...(options && { options: { ...options } }) };
     }
     private async options({ origin, method }: LinkedDeviceRecord, { purpose }: ChallengePurpose) {
@@ -123,6 +152,28 @@ export class Challenges {
         const device = this.#store.linkedDevice(this.#deviceId);
         if (!device || device.wrongPins >= PIN_TRIES) return 'blocked';
         if (!open || open.endsAt <= this.#ticks()) return 'challenge_expired';
+        if (answer.kind === 'pin' && answer.replacePin) {
+            if (open.purpose.purpose !== 'unlock' || device.method?.kind !== 'pin' || this.#asking) return 'not_confirmed';
+            this.#asking = true;
+            this.#upgrade = undefined;
+            try {
+                const refused = await this.checkPin(answer.pin);
+                if (refused) return refused;
+                const remaining = Math.ceil(open.endsAt - this.#ticks());
+                if (remaining <= 0 || signal?.aborted) return 'challenge_expired';
+                const timeout = AbortSignal.timeout(remaining);
+                const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+                if (!await this.#askUpgrade(device.name, stop)) return 'not_confirmed';
+                if (stop.aborted || open.endsAt <= this.#ticks()) return 'challenge_expired';
+                const current = this.#store.linkedDevice(this.#deviceId);
+                const grant = { hash: device.method.hash, generation: device.generation, endsAt: this.#ticks() + CHALLENGE_MS };
+                if (!current || !this.canReplace(current, grant)) return 'challenge_expired';
+                this.#upgrade = grant;
+                return {};
+            } finally {
+                this.#asking = false;
+            }
+        }
         const refused = await this.check(device, open, answer, signal);
         if (refused) return refused;
         // Linked, allowed and answered in time are asked again: checking took a moment.
@@ -131,7 +182,7 @@ export class Challenges {
         // What setting up saved stays saved. The person then unlocks with it.
         if (open.endsAt <= this.#ticks()) return 'challenge_expired';
         if (open.purpose.purpose !== 'approve') {
-            this.#lock.extend(this.#deviceId);
+            this.#lock.unlock(now);
             return {};
         }
         if (!now.approvals) return 'approvals_off';
@@ -155,9 +206,14 @@ export class Challenges {
             this.#changed();
         }
     }
-    private async setUp({ origin }: LinkedDeviceRecord, { challenge }: Open, answer: Exclude<ChallengeAnswer, { kind: 'mac' }>): Promise<ChallengeRefusal | undefined> {
+    private canReplace(device: LinkedDeviceRecord, grant: PinUpgrade) {
+        return device.method?.kind === 'pin' && device.method.hash === grant.hash && device.wrongPins === 0 &&
+            device.generation === grant.generation && grant.endsAt > this.#ticks();
+    }
+    private async setUp({ origin }: LinkedDeviceRecord, { challenge, upgrade, endsAt }: Open, answer: Exclude<ChallengeAnswer, { kind: 'mac' }>): Promise<ChallengeRefusal | undefined> {
         let method: UnlockMethod;
         if (answer.kind === 'pin') {
+            if (upgrade) return 'passkey_required';
             if (isEasyPin(answer.pin)) return 'pin_too_easy';
             const salt = random(16);
             method = { kind: 'pin', salt, hash: (await slowHash(answer.pin, salt)).toString('base64url') };
@@ -180,7 +236,12 @@ export class Challenges {
         }
         // Another tab may have been first.
         const saved = this.save((device) => {
-            if (device.method || device.wrongPins >= PIN_TRIES) throw Error('already_set_up');
+            if (endsAt <= this.#ticks() || device.wrongPins >= PIN_TRIES) throw Error('expired');
+            if (upgrade) {
+                if (!this.canReplace(device, upgrade)) throw Error('changed');
+                // A legacy PIN device might have a stale approvals flag. Require a fresh opt-in.
+                device.approvals = false;
+            } else if (device.method) throw Error('already_set_up');
             device.method = method;
             device.wrongPins = 0;
         });

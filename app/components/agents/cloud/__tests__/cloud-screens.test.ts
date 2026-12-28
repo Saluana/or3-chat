@@ -191,6 +191,9 @@ describe('setting up a cloud agent', () => {
         server.setAgent('dot-1', { status: 'active' });
         await cloud.load();
         expect(step(wrapper)).toBe('done');
+        expect(wrapper.emitted('open-chat')).toBeUndefined();
+        await wrapper.get('[data-primary]').trigger('click');
+        expect(wrapper.emitted('open-chat')).toEqual([['dot-1']]);
     });
 
     it('offers a new code when there is none in this browser, and cancelling leaves nothing behind', async () => {
@@ -353,9 +356,13 @@ describe('a cloud chat', () => {
         await wrapper.get('textarea').setValue('Hello');
         await wrapper.get('textarea').trigger('keydown', { key: 'Enter' });
         await flushPromises();
-        expect(wrapper.findAll('.chat-message-row').map(r => r.text())).toEqual(['Hello', 'Waiting for Grok']);
+        expect(wrapper.findAll('.chat-message-row').map(r => r.text())).toEqual([
+            expect.stringMatching(/^HelloSent /), 'Waiting for GrokStop waiting',
+        ]);
         expect(wrapper.find('.cloud-notice').exists()).toBe(false);
-        expect(wrapper.get('header [role=status]').text()).toBe('Waiting for Grok');
+        expect(wrapper.find('header').exists()).toBe(false);
+        expect(wrapper.get('[role=status].sr-only').text()).toBe('Waiting for Grok');
+        expect(wrapper.find('[aria-label="About Grok"]').exists()).toBe(true);
         await tick(66_000);
         expect(wrapper.get('.cloud-notice').text()).toContain('It may still be working');
         expect(wrapper.findAll('.cloud-notice button').map(b => b.text())).toEqual(['Check again', 'Stop waiting']);
@@ -483,13 +490,13 @@ describe('the sidebar and details', () => {
             expect(sidebar.text()).toContain('MuseOffline');
             expect(sidebar.text()).toContain('DotOffline');
             expect(sidebar.text()).toContain('ManualConnected');
-            expect(chat.get('header').text()).toContain('Offline');
+            expect(chat.get('.cloud-composer').text()).toContain('Offline');
             server.setAgent('grok-1', { lastContactAt: Date.now(), delivery: { ...hook, ready: true } });
             server.setAgent('dot', { delivery: { kind: 'events', ready: true } });
             window.dispatchEvent(new Event('focus'));
             await flushPromises();
             expect(sidebar.text()).not.toContain('Offline');
-            expect(chat.get('header').text()).not.toContain('Offline');
+            expect(chat.get('.cloud-composer').text()).not.toContain('Offline');
         } finally { stop(); }
     });
 
@@ -543,8 +550,8 @@ describe('the sidebar and details', () => {
         const sidebar = mount(CloudAgentRows, { global });
         const chat = await pane();
         expect(sidebar.text()).toContain('Backup only');
-        expect(chat.get('header').text()).toContain('Backup only');
-        expect(chat.get('header').text()).not.toContain('Offline');
+        expect(chat.get('.cloud-composer').text()).toContain('Backup only');
+        expect(chat.get('.cloud-composer').text()).not.toContain('Offline');
     });
 
     it('surfaces awaiting Muse setup with an open keyboard-scrollable copy field', async () => {

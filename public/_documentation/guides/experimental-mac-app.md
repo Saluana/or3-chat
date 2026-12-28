@@ -70,7 +70,7 @@ The page has a row for each of Codex, Hermes and OpenClaw, with one button on ea
 - **Sign in** opens the agent's own sign-in, or shows a command to run. If **Copy command** fails, select the command and press **⌘C**. OR3 never sees your password.
 - **Set up** shows steps to do yourself.
 
-If a row says **3 agents**, **Connect** opens a list. Untick any you don’t want, then choose **Add 3 agents**. Agents you make later are not added for you. A line such as **2 more in OpenClaw** offers them, with **Add** beside it.
+If a row says **3 agents**, **Connect** opens a list. Tap the agent you want to connect and open its chat. Choose **Select multiple** to pick a few, or **Add all** for the whole list. Agents you make later are not added for you. A line such as **2 more in OpenClaw** offers them, with **Add** beside it.
 
 An agent keeps its own account and the same access to files, commands and the network that it already has. Select the arrow on a row to see them before you connect. For a connected agent, the row also offers **Rename agent**, **Change bird** and **Disconnect**.
 
@@ -85,7 +85,7 @@ This part is still in development. It is off unless the development setting `wor
 With it on and signed in:
 
 1. Choose **Agents** in the sidebar. Before anything is linked, the Mac app shows the agents it found on this Mac, on its own screen that your server can't read. If your server also offers hosted agents, you can choose the Mac's agents there.
-2. Connect an agent, then choose **Open chat**. The first time, macOS asks whether your server may use the agents on this Mac. It names the server's address.
+2. If asked, choose **Turn on Agents**. Connect an agent or choose **Open chat** for one you already connected. The first time, macOS asks whether your server may use the agents on this Mac. It names the server's address.
 3. The chat opens in the workspace you were in. With workspace tabs on, your document and other tabs stay open. Opening the same chat again goes back to its tab.
 
 Saying yes covers **all connected agents** on this Mac, not only the one you opened. The pages from that server, including their plugins, can then read your chats with those agents and send to them while unlocked. Approvals are still asked by the Mac app, never by the web page. Only say yes to a server you trust.
@@ -110,12 +110,25 @@ Closing the window leaves your agents connected. The OR3 item in the menu bar sh
 
 **Quit OR3** stops the agent connector. If an agent is working, the app asks first.
 
-While OR3 is not in front, it tells you when an agent needs an answer, and when a reply that took more than two minutes is finished.
+Open the menu bar item to see which chats need you and how long active chats have been running. Select a chat to open it. The Dock badge counts pending approvals and questions. Choose **New agent chat** to pick an agent and start fresh. Existing drafts stay in their chats.
+
+Turn on **Agent notifications** in Settings to receive alerts. Select a notification to open the matching chat. If reading is locked, unlock in the sidebar to continue to that chat. OR3 skips alerts for the chat you're already viewing in the active window. Names are hidden by default and alerts leave out the reply text.
+
+Choose **Agents on this Mac → Your devices**, then a device to change **Lock after**. The default is 15 minutes. [Linked devices](/documentation/guides/experimental-linked-devices#locked-and-unlocked) explains the choices.
+
+## Files in Finder
+
+Drag files onto the message box to attach them. In local agent chats in the bundled app, use **Show in Finder** for a confirmed project folder and **Quick Look** on supported attachments. The preview uses a private temporary copy. Closing it removes the copy. A crash can leave it in the Mac’s temporary folder.
+
+**Recent Downloads** in the menu bar lists up to ten files saved during this session. You can preview or reveal them. **Clear Menu** keeps the files. The signed-in website has no access to these Finder controls.
 
 ## Settings
 
 Press **⌘,**. Without an account you can also open the dashboard and choose **Mac app**. Signed in, the gear at the top of the **Agents** panel opens them too.
 
+- **New agent chat from anywhere** enables **⌘⌥⇧A** while OR3 runs, even with the window closed.
+- **Agent notifications** is off by default. Turn it on for questions and approval requests. Muted chats stay quiet.
+- **Notify me about replies** offers **Every reply**, **After 2 minutes** (the default) or **Never**. You can also include agent and chat names in notifications.
 - **Start OR3 when you log in.** It starts in the menu bar, without opening its window.
 - **Stay awake while an agent works.** The screen can still turn off. Closing the lid still puts the Mac to sleep.
 - **Update automatically.** There are no published updates yet, so a build you make yourself does not update.

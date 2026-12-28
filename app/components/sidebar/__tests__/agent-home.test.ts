@@ -22,6 +22,13 @@ describe('Home agent history', () => {
             .toEqual(['doc', 'agent-6', 'root', 'child', 'agent-5', 'agent-4', 'agent-3', 'agent-2']);
     });
 
+    it('shows the waiting request beside its conversation even when asleep', () => {
+        const requests = new Map([['agent-5', 'Has a question']]);
+        const items = homeHistory([], threads, bindings, '', false, true, requests);
+        expect(items[0]).toMatchObject({ id: 'agent-6', online: false, unread: false });
+        expect(items[1]).toMatchObject({ id: 'agent-5', online: false, unread: true, request: 'Has a question' });
+    });
+
     it('keeps the right sleep state for each profile and a paused host', () => {
         const profiles = [agentBinding(), agentBinding({ id: 'second', profileId: 'work', status: 'offline' })];
         const list = [agentThread({ title: 'First' }), agentThread({ id: 'other', bindingId: 'second', title: 'Second' })];
@@ -55,9 +62,9 @@ it('keeps draft, renamed, and active empty chats without using draft text for re
     session.state.activeThreadId = 'active';
     session.setDraft('draft', { text: '', attachments: [{}], largeTexts: [] });
     const list = [agentThread({ id: 'draft' }), agentThread({ id: 'active' }), agentThread({ id: 'locked', titleLocked: true }), agentThread()];
-    expect(homeHistory([], list, bindings, '', false, false, new Set(), session)).toMatchObject([
+    expect(homeHistory([], list, bindings, '', false, false, new Map(), session)).toMatchObject([
         { id: 'draft', title: 'Draft', chatTitle: 'New chat' }, { id: 'active' }, { id: 'locked' },
     ]);
-    expect(homeHistory([], [...threads, ...list], bindings, '', false, false, new Set(), session)
+    expect(homeHistory([], [...threads, ...list], bindings, '', false, false, new Map(), session)
         .map(item => item.id)).toContain('active');
 });

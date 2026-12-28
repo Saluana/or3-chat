@@ -40,6 +40,18 @@ describe('AgentChatSettingsView', () => {
         expect(wrapper.find('[data-agent-model]').exists()).toBe(false);
     });
 
+    it('shares the composer model and effort without asking the agent a second time', async () => {
+        const { wrapper, session } = await open();
+        const load = vi.spyOn(session, 'sessionModels');
+        session.state.modelCatalogs[THREAD] = {
+            models: [{ id: 'a', label: 'Model A' }], currentModelId: 'a',
+            effort: { current: 'low', options: [{ id: 'low', label: 'low' }] },
+        };
+        await flushPromises();
+        expect(wrapper.get('[data-agent-model]').attributes('title')).toBe('Model A · Low');
+        expect(load).not.toHaveBeenCalled();
+    });
+
     it('keeps long explanations out of the panel and behind one info button', async () => {
         const { wrapper } = await open();
         expect(wrapper.text()).toContain('Office Mac');

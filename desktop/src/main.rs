@@ -140,6 +140,8 @@ fn main() {
         } => {
             api.prevent_close();
             if let Some(window) = app.get_webview_window("main") {
+                // Closing the window leaves its panel mounted in the menu bar.
+                let _ = window.eval("window.dispatchEvent(new Event('or3-panel-dismissed'))");
                 let _ = window.hide();
             }
         }

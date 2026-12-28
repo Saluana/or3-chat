@@ -51,6 +51,20 @@ test('restart preserves stored work without replay and classifies interrupted tu
         events.filter((e) => e.requestId === external.requestId).at(-1)?.seq,
     );
 });
+test('only a restart identifies the previous binding for an unsent offline draft', t => {
+    const f = fixture(t);
+    const before = f.store.getBinding(owner, 'binding');
+    const db = f.reopen();
+    db.reconcileOnRestart();
+    const after = db.setBindingStatus(owner, 'binding', 'connected');
+    assert.equal(after.restartedFrom, before.bindingGeneration);
+    assert.equal(after.bindingGeneration, before.bindingGeneration + 1);
+    db.setBindingStatus(owner, 'binding', 'paused');
+    assert.equal(db.setBindingStatus(owner, 'binding', 'connected').restartedFrom, undefined);
+    db.setBindingStatus(owner, 'binding', 'offline');
+    assert.equal(db.getBinding(owner, 'binding').restartedFrom, undefined);
+});
+
 test('disable and re-enable permanently fences queued work, preserves history and rejects stale sends', (t) => {
     const { store, thread, queue } = fixture(t);
     store.setToggles(toggles);

@@ -22,7 +22,7 @@ const errors = {
     challenge_expired: 'That took too long. Try again.',
     setup_required: 'Set up a way to unlock this device first.',
     // Linking
-    offer_expired: 'This took too long. Choose Link your device on {host} again.',
+    offer_expired: 'Pairing expired. Choose Link your device on {host} to start again.',
     offer_unavailable: 'No computer is ready to link. Choose Link your device on it first.',
     link_refused: 'This device wasn’t allowed.',
     code_mismatch: 'The connection couldn’t be checked. Start linking again.',

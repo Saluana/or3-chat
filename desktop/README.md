@@ -62,7 +62,21 @@ The terminal check uses port 26371, declines once, then authorizes only its own 
 
 ## What has access
 
-The app boots an empty local document. It removes generic WebKit and Tauri IPC scripts and handlers, installs a main-frame-only script, and loads the bundled client. Native code checks the WebKit view, frame and security origin on every message. The bridge has eight commands: connector requests, events, HTTPS links, a notification, settings, the server (check, sign in, open, forget), connecting OpenRouter, and how the server's page looks. The shell derives content-free notices from connector state. The web view cannot submit prompt answers or choose programs or files for the shell to run. Downloads require a native save dialog.
+The app boots an empty local document. It removes generic WebKit and Tauri IPC scripts and handlers, installs a main-frame-only script, and loads the bundled client. Native code checks the WebKit view, frame and security origin on every message. The bridge covers connector requests, events, HTTPS links, notification refresh, settings, server access, connecting OpenRouter, the server page's appearance and Finder actions. The web view cannot submit prompt answers or supply paths for the shell to open. Downloads require a native save dialog.
+
+## Menu bar and notifications
+
+Open the menu bar item to see chats that need an answer first, then active chats with elapsed time. Pick a row to open it. The Dock badge counts outstanding approvals and questions. Turn on **Agent notifications** in Settings to receive alerts. They open the same chat, continuing after a reading unlock if needed. Muted chats stay quiet. OR3 skips alerts when that chat is already visible in the active window.
+
+**New agent chat** opens the Mac's agent picker with a fresh chat action. **Settings** (⌘,) can register ⌘⌥⇧A while OR3 runs, including when the main window is closed. The shortcut is off by default. OR3 only registers that key combination. You can also start OR3 at login and choose which completed replies should notify you. The default is replies taking two minutes or longer. Stopped, failed, archived and muted chats do not send completion alerts. Notifications hide names unless you opt in to including the agent and chat title. They never include the reply text.
+
+**Link your device** opens the existing offer or starts one. Manage existing devices under **Agents on this Mac → Your devices**. **Lock after** sets a separate idle period per device, including the local Mac.
+
+## Files on the Mac
+
+Drag files from Finder into a supported agent composer. The existing attachment checks apply before sending. In the bundled app you can reveal a confirmed project folder in Finder and open supported chat attachments with Quick Look. The native app resolves IDs using the connector and gives previews a fixed name in a private temporary directory. Closing a preview removes its temporary copy. A crash can leave a copy in the Mac's temporary folder.
+
+**Recent Downloads** in the menu bar remembers up to ten successful Save panel destinations for this session. Choose **Show in Finder** or **Quick Look**. **Clear Menu** forgets these entries and keeps the files. Signed-in server pages have no Finder bridge.
 
 The connector runs without its development HTTP server. It listens on `desktop.sock` in the private data folder. A private, temporary directory alias keeps long paths within macOS's socket limit. The shell checks file type, owner, permissions, peer UID and child PID before authenticating with the one-time key supplied over stdin. Losing the parent pipe or socket stops the helper. No requests are replayed after a crash.
 
@@ -72,7 +86,7 @@ The relay comes from the server in use. The app asks `/api/server-info` at start
 
 ## The window and icon
 
-The title bar takes the page's own colour, and its text turns light or dark to match. Pages still follow macOS's setting, not the window's. The app's screens over a server's page take that page's mode and theme instead, so the panel is never light over a dark workspace. The page reports two names, such as `dark` and `blank`. `workspace.m` refuses anything else, and the bundled client uses its own copy of that theme or keeps its own. No colours, styles or scripts cross over. The names are kept for the server in use and forgotten with it. The app's own saved theme isn't changed, and applies in chats opened without an account. The window opens where it was, in the size it had. Started by macOS at login, OR3 shows only its menu bar item.
+The title bar takes the page's own colour, and its text turns light or dark to match. Pages still follow macOS's setting, not the window's. The app's screens over a server's page take that page's mode and theme instead, so the panel is never light over a dark workspace. The page reports two names, such as `dark` and `blank`. `workspace.m` refuses anything else, and the bundled client uses its own copy of that theme or keeps its own. No colours, styles or scripts cross over. The names are kept for the server in use and forgotten with it. The app's own saved theme isn't changed, and applies in chats opened without an account. The window restores its size and position within the available screen, even after a display is unplugged. Started by macOS at login, OR3 shows only its menu bar item.
 
 `icons.mjs` cuts `icons-src/app-icon.svg` into layers, and Xcode's `actool` turns them into `Assets.car` for macOS 26 and later and `OR3.icns` for older ones. Don't replace the second with a hand-made one. Newer versions then put a grey plate behind the small sizes.
 

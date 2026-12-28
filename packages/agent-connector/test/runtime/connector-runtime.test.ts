@@ -749,7 +749,10 @@ test('the owner picks a folder on the host, once, and it follows the conversatio
     answer = s.home;
     await assert.rejects(choose(s.thread.id), /folder_refused/);
     answer = project + '/';
-    const { thread } = await choose(s.thread.id);
+    const { thread } = await choose(s.thread.id, 'once');
+    assert.equal(s.store.getBinding(owner, s.binding.id).lastFolder, undefined, 'picking a folder is for this chat only');
+    await assert.rejects(choose(thread.id, 'remember', { infoSeq: -1 }), /not_sent/, 'ignore stale confirmations');
+    await choose(thread.id, 'remember', { infoSeq: thread.infoSeq ?? 0 });
     assert.deepEqual([thread.workingDirectory?.path, thread.workingDirectory?.hostConfirmed], [project, true]);
     assert.equal(s.store.listEvents(owner, thread.id).at(-1)?.type, 'session.info');
 
@@ -761,6 +764,9 @@ test('the owner picks a folder on the host, once, and it follows the conversatio
     assert.equal(s.received('session/fork')[0].cwd, project);
     const { thread: next } = await s.api<{ thread: AgentThread }>('threads', { bindingId: s.binding.id });
     assert.equal(next.workingDirectory?.path, project, 'the last choice is remembered');
+    await choose(next.id, 'forget', { infoSeq: next.infoSeq ?? 0 });
+    assert.equal(s.store.getBinding(owner, s.binding.id).lastFolder, undefined);
+    assert.equal(s.store.getThread(owner, next.id).workingDirectory?.path, project, 'forgetting only changes future chats');
     assert.equal((await choose(next.id, 'default')).thread.workingDirectory, undefined);
     assert.equal(s.store.getBinding(owner, s.binding.id).lastFolder, undefined);
     const { thread: fresh } = await s.api<{ thread: AgentThread }>('threads/' + thread.id + '/fresh-session', {});

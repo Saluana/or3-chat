@@ -40,7 +40,8 @@ export type LockState =
     | { state: 'blocked' };
 
 /**
- * `setup` creates the passkey or PIN, once, right after linking. `approve` covers one exact request:
+ * `setup` creates the passkey or PIN on first use. A PIN unlock with `replacePin` also asks the
+ * computer to allow one passkey setup on this connection. `approve` covers one exact request:
  * `request` is the SHA-256 of its method, path and body, so the answer can't be used for another one.
  */
 export type ChallengePurpose =
@@ -49,7 +50,7 @@ export type ChallengePurpose =
     | { purpose: 'approve'; request: string };
 /** WebAuthn's own JSON shapes. The passkey library on each side checks what is inside. */
 export type PasskeyJson = Record<string, unknown>;
-export type ChallengeAnswer = { kind: 'passkey'; response: PasskeyJson } | { kind: 'pin'; pin: string } | { kind: 'mac' };
+export type ChallengeAnswer = { kind: 'passkey'; response: PasskeyJson } | { kind: 'pin'; pin: string; replacePin?: true } | { kind: 'mac' };
 
 export type FrameFromDevice =
     | { type: 'request'; id: number; method: RequestMethod; path: string; body?: unknown; split?: SplitBody; proof?: SendProof; approval?: string }
@@ -118,7 +119,7 @@ export const isLockState = (value: unknown): value is LockState =>
 export const isPin: Check<string> = (value): value is string =>
     typeof value === 'string' && value.length === PIN_LENGTH && /^[0-9]+$/.test(value);
 const isAnswer = (value: unknown): value is ChallengeAnswer =>
-    hasShape(value, { kind: isOneOf('passkey'), response: isPasskeyJson }) || hasShape(value, { kind: isOneOf('pin'), pin: isPin }) ||
+    hasShape(value, { kind: isOneOf('passkey'), response: isPasskeyJson }) || hasShape(value, { kind: isOneOf('pin'), pin: isPin }, { replacePin: (v): v is true => v === true }) ||
     hasShape(value, { kind: isOneOf('mac') });
 const oneBody = (value: Record<string, unknown>) => !(Object.hasOwn(value, 'body') && Object.hasOwn(value, 'split'));
 

@@ -120,6 +120,17 @@ describe('/agents/link', () => {
         expect(post).toHaveBeenCalledTimes(1);
     });
 
+    it('shows a public phone destination only once the Mac has announced the offer', async () => {
+        vi.stubGlobal('location', { origin: 'https://or3.example' });
+        keepLinkOffer(fragment(offer()));
+        const page = await open(false);
+        expect(page.find('img').exists()).toBe(false);
+        await page.find('button').trigger('click');
+        await flushPromises();
+        expect(page.get('img').attributes('alt')).toContain('or3.example/agents/pair');
+        expect(page.get('[data-address]').text()).toBe('or3.example/agents/pair');
+    });
+
     it('says when the offer took too long, whether the browser or the server notices', async () => {
         keepLinkOffer(fragment(offer({ expiresAt: Date.now() - 1 })));
         expect((await open()).text()).toContain('link expired');

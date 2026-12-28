@@ -40,13 +40,17 @@ Handshakes must finish in 15 seconds. The computer keeps at most 16 unfinished, 
 6. Both show the first 64 bits of `SHA-256(["or3-agent-link/1/code", h, hostNonce, deviceNonce, offerId, name, algorithm, sendingKey])`, modulo 1,000,000, as "482 913". (Lists are JSON, so parts can't run together.)
 7. The computer asks in a dialog drawn by the Mac app, which no web page can answer. Without the Mac app, someone types the code in a terminal on that computer.
 
+Once the code appears, the Mac holds the decision for up to five minutes. After transport loss, the same tab can perform a fresh XX handshake and send `link.resume` inside the channel. It verifies the original host key first. The Mac checks the device key, origin, original handshake hash and offer ID. A resume cannot change the name, signing key, code or deadline. A lost successful response can only return the same device ID while that grant is still present. Explicit cancellation ends a pending attempt.
+
 The device keeps who was signed in to OR3 with the link. Another account there can't use it, and it is deleted once that account opens agents. If the account changes while linking, nothing is saved. This keeps people who share a browser apart. It is no defence against the server's own code.
 
 Someone in the middle has two different `h`, and must commit before seeing the other number. That leaves one guess in a million for each offer, and every guess needs a person to start one.
 
+An offline draft can be delivered after a fresh unlock when the same host reports that the same binding restarted once. The connector records `restartedFrom` for that transition and clears it on pause, disconnect or another offline transition. Delivery uses the current host and binding generations. Previously dispatched requests and approvals cannot use the draft marker.
+
 ## Unlocking (`remote/device-lock.ts`)
 
-Reading needs a linked device, or an unlocked one if the person chose that. Sending needs an unlocked one. It lasts 15 minutes from the last send, measured at the computer by both the wall clock and a clock that never goes back. It is kept in memory per device, so it survives a reload and ends when the connector restarts.
+Reading needs a linked device, or an unlocked one if the person chose that. Sending needs an unlocked one. The host selects 15 minutes (default), 30 minutes, 1, 6, 12 or 24 hours per device. A shorter period applies immediately, and increasing it requires another unlock. The time since unlock or the last send is measured at the computer by both the wall clock and a clock that never goes back. It is kept in memory per device, so it survives a reload and ends when the connector restarts.
 
 The page counts the time down as well. With **Also lock reading** on, an open chat leaves the screen when the time is up, even with the computer out of reach. That depends on the page's own code. The computer refuses to send anything in either case.
 

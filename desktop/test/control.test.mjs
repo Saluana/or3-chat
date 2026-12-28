@@ -189,7 +189,8 @@ test(
             assert.equal((await request('window', 'GET', '/api/desktop/chat-pipe', chat)).status, 404);
             assert.deepEqual((await request('shell', 'GET', '/api/desktop/chat-pipe', chat)).body, { pipe: 15 });
             assert.deepEqual((await request('shell', 'GET', '/api/desktop/chat-pipe', { ...chat, threadId: 'other' })).body, { pipe: null });
-            const threads = t.mock.method(store, 'listThreads', () => [{ id: 'chat' }]);
+            const threads = t.mock.method(store, 'listThreads', () => [{ id: 'chat', bindingId: 'agent', title: 'A\nnew chat' }]);
+            const agents = t.mock.method(store, 'listBindings', () => [{ id: 'agent', displayName: 'Pip' }]);
             const turn = t.mock.method(store, 'runningTurn', () => ({ requestId: 'turn', createdAt: 12 }));
             const needs = t.mock.method(store, 'getNeedsYouItems', () => [
                 { kind: 'question', id: 'ask', threadId: 'other', title: 'Private text' },
@@ -198,12 +199,29 @@ test(
             ]);
             const { body } = await request('shell', 'GET', '/api/desktop/status');
             assert.equal(body.linking, false, 'no menu entry without a relay');
-            assert.deepEqual(body.running, [{ id: 'turn', since: 12, threadId: 'chat' }]);
+            const label = { agent: 'Pip', title: 'A new chat' };
+            assert.deepEqual(body.running, [{ id: 'turn', since: 12, threadId: 'chat', ...label }]);
             assert.deepEqual(body.questions, [
-                { id: 'ask', threadId: 'other' },
-                { id: 'allow', threadId: 'chat' },
+                { id: 'ask', threadId: 'other', kind: 'question' },
+                { id: 'allow', threadId: 'chat', kind: 'approval', ...label },
             ]);
-            for (const method of [threads, turn, needs]) method.mock.restore();
+            assert.deepEqual(body.finished, []);
+            const snapshot = async () => (await request('shell', 'GET', '/api/desktop/status')).body;
+            const ended = t.mock.method(store, 'getTurn', () => ({ state: 'completed', createdAt: 12 }));
+            turn.mock.mockImplementation(() => undefined);
+            assert.deepEqual((await snapshot()).finished, body.running);
+            assert.deepEqual((await snapshot()).finished, []);
+            turn.mock.mockImplementation(() => ({ requestId: 'new', createdAt: 15 }));
+            await snapshot();
+            turn.mock.mockImplementation(() => undefined);
+            ended.mock.mockImplementation(() => ({ state: 'cancelled' }));
+            assert.deepEqual((await snapshot()).finished, []);
+            threads.mock.mockImplementation(() => [{ id: 'chat', bindingId: 'agent', muted: true }]);
+            const muted = await snapshot();
+            assert.equal(muted.questions.length, 2);
+            assert.equal(muted.questions[1].muted, true);
+            assert.equal(muted.questions[1].id, 'allow');
+            for (const method of [threads, agents, turn, needs, ended]) method.mock.restore();
             assert.equal(
                 (await request('window', 'POST', '/api/installs', { agentKey: 'codex' })).status,
                 200,

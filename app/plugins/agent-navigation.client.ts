@@ -1,3 +1,5 @@
+import { provideAgentShortcuts } from '~/composables/search/agentShortcuts';
+import { agentNames } from '~~/shared/agents/names';
 import { nextTick, watch } from 'vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { findThisMac } from '../../packages/agent-link/src/providers/this-mac/device';
@@ -5,6 +7,7 @@ import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
 import { setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { refreshAgentPolicy, useAgentAccess } from '~/composables/agents/useAgentAccess';
+import { revealAgentSetup } from '~/composables/agents/openAgentLink';
 import { createMacChatPreparer } from '~/composables/agents/linked/prepareMacChat';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { useLinkedConnection } from '~/composables/agents/linkedTransport';
@@ -43,7 +46,7 @@ export default defineNuxtPlugin(() => {
             auth: isStaticBuild ? undefined : useSessionContext({ autoLoad: false }),
             session: useAgentSession(), visible, undecided, instanceOff, userEnabled, setUserEnabled,
             refreshPolicy: refreshAgentPolicy, connection: useLinkedConnection, device: useLinkedDevice,
-            say: chatError,
+            say: chatError, revealUnlock: revealAgentSetup,
         });
         // Heard even while Agents is off, because this is how the app asks for it.
         onPrepare = event => {
@@ -91,6 +94,17 @@ export default defineNuxtPlugin(() => {
             component: () => import('~/components/agents/AgentChatPane.vue'),
         });
         const session = useAgentSession();
+        cleanup(provideAgentShortcuts(AGENT_PANE, () => {
+            const { readingLocked, bindings, threads } = session.state;
+            if (!visible.value || readingLocked) return [];
+            const names = agentNames(bindings);
+            const agents = new Map(bindings.map((binding, i) => [binding.id, names[i]]));
+            return threads.flatMap(thread => {
+                const agent = agents.get(thread.bindingId);
+                if (!agent || thread.archived || !session.showInHistory(thread)) return [];
+                return [{ id: thread.id, title: thread.title, agent, updatedAt: thread.updatedAt }];
+            });
+        }));
         const links = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('or3-agent-links') : null;
         // A scope change clears private tab state. Only the matching saved
         // browser link can establish a new session in the selected workspace.

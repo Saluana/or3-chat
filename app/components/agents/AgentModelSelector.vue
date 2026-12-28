@@ -10,7 +10,7 @@ import { agentName } from '~~/shared/agents/names';
 import { agentModelRows } from './agent-model-name';
 import './agent-rows.css';
 
-const props = defineProps<{ threadId: string; sending: boolean }>();
+const props = defineProps<{ threadId: string; sending: boolean; settings?: boolean }>();
 const { session, binding, readiness, turn } = useAgentThreadIsolation(() => props.threadId);
 const toast = useToast();
 const linked = useLinkedDevice();
@@ -65,7 +65,8 @@ async function load() {
 }
 watch([available, readable, () => binding.value?.bindingGeneration], () => {
     if (!available.value) open.value = false;
-    if (available.value || !catalog.value) void load();
+    // The composer owns discovery. Settings shares the same per-thread catalog.
+    if (!props.settings && (available.value || !catalog.value)) void load();
 }, { immediate: true });
 watch(open, value => { if (!value) query.value = ''; });
 watch(query, () => { if (list.value) list.value.scrollTop = 0; });

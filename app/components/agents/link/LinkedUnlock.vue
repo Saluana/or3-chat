@@ -63,14 +63,14 @@ onMounted(() => {
             <button type="button" class="linked-unlock__button" :disabled="device.busy"
                 :aria-describedby="error ? `${ids}-note` : undefined" @click="unlock()">
                 <UIcon :name="iconLock" class="size-4 shrink-0" aria-hidden="true" />
-                <span>{{ device.busy ? 'Unlocking…' : title }}</span>
+                <span>{{ device.busy ? 'Unlocking…' : title }}<small>{{ method === 'mac' ? 'Confirm on this Mac' : 'Use your passkey' }}</small></span>
             </button>
             <p v-if="error" :id="`${ids}-note`" class="linked-unlock__note linked-unlock__note--error" role="alert">{{ error }}</p>
         </template>
         <template v-else-if="method === 'pin'">
             <p class="linked-unlock__title">
                 <UIcon :name="iconLock" class="size-4 shrink-0" aria-hidden="true" />
-                <span>{{ title }}</span>
+                <span>{{ title }}<small>Enter your 6-digit PIN</small></span>
             </p>
             <LinkedPinInput ref="pin" :label="`PIN. ${title}`" :disabled="device.busy" :invalid="!!error"
                 :describedby="`${ids}-note`" @complete="unlock" />
@@ -83,6 +83,7 @@ onMounted(() => {
 
 <style scoped>
 .linked-unlock { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.375rem; width: 100%; text-align: center; }
+.linked-unlock small { display: block; color: var(--md-on-surface-variant); font-size: 0.8125rem; font-weight: 400; }
 .linked-unlock__title { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.875rem; font-weight: 600; }
 .linked-unlock__button {
     display: flex;

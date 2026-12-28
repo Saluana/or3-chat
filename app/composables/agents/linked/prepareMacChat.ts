@@ -27,6 +27,7 @@ export interface MacChatOptions {
     refreshPolicy(): Promise<void>;
     connection(): LinkedConnection | undefined;
     device(): LinkedDevice | undefined;
+    revealUnlock(): Promise<() => boolean>;
     say(message: string): void;
 }
 
@@ -107,8 +108,9 @@ export function createMacChatPreparer(options: MacChatOptions) {
             // Kick an idle saved link once. The session owns subsequent retries and backoff.
             for (let waited = 0; waited < READY_MS && allowed(); waited += STEP_MS) {
                 const { status, readingLocked } = session.state;
+                if (readingLocked) break;
                 if (status === 'ready') return session.refresh();
-                if (readingLocked || !await connection.saved()) break;
+                if (!await connection.saved()) break;
                 if (waited === 0 && allowed() && session.state.status === status &&
                     (status === 'idle' || status === 'disabled' || status === 'unavailable')) {
                     void session.connect();
@@ -125,9 +127,20 @@ export function createMacChatPreparer(options: MacChatOptions) {
             if (!await link()) return refused();
             ok = await ready();
         }
-        if (ok && allowed()) return true;
-        return no(session.state.readingLocked ? 'Unlock Agents in the sidebar, then choose Open chat again.'
-            : 'Couldn’t reach the agents on this Mac. Choose Open chat to try again.');
+        const readingLocked = () => session.state.readingLocked;
+        if (readingLocked() && allowed()) {
+            // Keep the original request on the Mac until the person unlocks this workspace.
+            const stillOpen = await options.revealUnlock();
+            const deadline = Date.now() + 90_000;
+            while (readingLocked()) {
+                if (!allowed() || !stillOpen() || Date.now() >= deadline) return false;
+                await pause();
+            }
+            if (!allowed() || !stillOpen()) return false;
+            ok = await ready();
+        }
+        if (ok && allowed() && !readingLocked()) return true;
+        return no('Couldn’t reach the agents on this Mac. Choose Open chat to try again.');
     }
 
     /** A second request while one is under way shares it, so there is only ever one question. */

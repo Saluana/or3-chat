@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import AgentFolderControl from '../AgentFolderControl.vue';
 import AgentChatSettingsView from '../AgentChatSettingsView.vue';
+import * as transport from '~/composables/agents/agentTransport';
+import * as contract from '~~/packages/agent-link/src/contract';
 import { AgentRequestError } from '~/composables/agents/agentTransport';
 import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
 import { agentBinding, agentThread, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
@@ -19,7 +21,8 @@ const path = '/Users/x/site';
 const site = { path, isDefaultSafeDir: false, hostConfirmed: true, accessScopeLabel: 'Your folder' };
 const route = (id = THREAD) => `POST /api/threads/${id}/folder`;
 const UButton = { props: ['loading'], template: '<button :data-loading="loading"><slot /></button>' };
-const global = { stubs: { UButton, UIcon: true, USwitch: true, UTooltip: { template: '<span><slot /></span>' } } };
+const UCheckbox = { props: ['modelValue', 'label'], template: '<button data-remember :aria-pressed="modelValue" @click="$emit(\'update:modelValue\', !modelValue)">{{ label }}</button>' };
+const global = { stubs: { UButton, UCheckbox, UIcon: true, USwitch: true, UTooltip: { template: '<span><slot /></span>' } } };
 
 async function open(patch: Partial<AgentBinding> = {}, thread = agentThread()) {
     const connector = fakeConnector({ binding: agentBinding(patch), threads: [thread, agentThread({ id: 'thread-2' })] });
@@ -33,6 +36,22 @@ async function open(patch: Partial<AgentBinding> = {}, thread = agentThread()) {
 const choose = '[data-folder-choose]';
 
 describe('AgentFolderControl', () => {
+    it('asks the Mac to show only the current chat ID, never a path', async () => {
+        const finder = vi.fn().mockRejectedValue(new Error('offline'));
+        const client = vi.spyOn(transport, 'agentClientKind').mockReturnValue('desktop');
+        const bridge = vi.spyOn(contract, 'findDesktopBridge').mockReturnValue({ finder } as unknown as contract.DesktopBridge);
+        try {
+            const { wrapper } = await open();
+            await wrapper.findAll('button').find(b => b.text() === 'Show in Finder')!.trigger('click');
+            await flushPromises();
+            expect(finder).toHaveBeenCalledWith({ threadId: THREAD });
+            expect(wrapper.get('[role=alert]').text()).toContain('Finder');
+        } finally {
+            bridge.mockRestore();
+            client.mockRestore();
+        }
+    });
+
     it('names the folder, keeps the path in its title, and follows a choice and a reset', async () => {
         const { wrapper, connector } = await open();
         const button = wrapper.get(choose);
@@ -49,6 +68,30 @@ describe('AgentFolderControl', () => {
         await wrapper.get('[data-folder-default]').trigger('click');
         await flushPromises();
         expect(connector.calls.filter(call => call.path.endsWith('/folder')).at(-1)!.body).toMatchObject({ choice: 'default' });
+    });
+
+    it('shows inherited folders without a path or controls on linked devices', async () => {
+        const client = vi.spyOn(transport, 'agentClientKind').mockReturnValue('linked');
+        try {
+            const { wrapper } = await open({ lastFolder: site }, agentThread({ workingDirectory: site }));
+            expect(wrapper.text()).toContain('site');
+            expect(wrapper.text()).toContain('Used for new chats');
+            expect(wrapper.html()).not.toContain('/Users/x');
+            expect(wrapper.find('button').exists()).toBe(false);
+        } finally {
+            client.mockRestore();
+        }
+    });
+
+    it('saves a confirmed folder only when explicitly requested', async () => {
+        const thread = agentThread({ workingDirectory: site, infoSeq: 4 });
+        const { wrapper, connector } = await open({}, thread);
+        expect(wrapper.get('[data-remember]').attributes('aria-pressed')).toBe('false');
+        connector.on(route(), () => ({ thread, binding: agentBinding({ lastFolder: site }) }));
+        await wrapper.get('[data-remember]').trigger('click');
+        await flushPromises();
+        expect(connector.calls.find(call => call.path.endsWith('/folder'))!.body).toMatchObject({ choice: 'remember', infoSeq: 4 });
+        expect(wrapper.get('[data-remember]').attributes('aria-pressed')).toBe('true');
     });
 
     it('appears only while an ACP chat has not started', async () => {

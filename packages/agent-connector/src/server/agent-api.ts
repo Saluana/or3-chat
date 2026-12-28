@@ -609,14 +609,23 @@ export class AgentApi {
     }
     private async chooseFolder(thread: AgentThread, body: Record<string, unknown>, signal: AbortSignal) {
         const { store, ownerId, runtime } = this;
-        requireApi(body.choice === 'choose' || body.choice === 'default');
+        requireApi(body.choice === 'choose' || body.choice === 'once' || body.choice === 'default' ||
+            body.choice === 'remember' || body.choice === 'forget');
         const requireOpen = () => {
             this.requireGeneration(this.binding(thread.bindingId), body);
             requireApi(!this.#closing && !this.#modelRequests.has(thread.id) && !this.#deleting.has(thread.id) &&
                 store.canChooseFolder(ownerId, thread.id), 409, 'not_sent');
         };
         requireOpen();
-        if (body.choice === 'default') return store.setFolder(ownerId, thread.id);
+        const current = thread.workingDirectory;
+        const inherited = !!current && current.path === this.binding(thread.bindingId).lastFolder?.path;
+        if (body.choice === 'default') return store.setFolder(ownerId, thread.id, undefined, inherited ? 'forget' : 'unchanged');
+        if (body.choice === 'remember' || body.choice === 'forget') {
+            // Only the host-confirmed folder displayed in this still-empty chat can be saved.
+            requireApi(current?.hostConfirmed && !current.isDefaultSafeDir &&
+                body.infoSeq === (thread.infoSeq ?? 0) && (body.choice !== 'forget' || inherited), 409, 'not_sent');
+            return store.setFolder(ownerId, thread.id, current, body.choice);
+        }
         requireApi(runtime?.chooseFolder, 409, 'folder_dialog_unavailable');
         // Asking again replaces a dialog that may be lost behind other windows.
         this.#folderDialog?.abort();
@@ -629,7 +638,9 @@ export class AgentApi {
             );
             if (!picked || signal.aborted || dialog.signal.aborted) return { thread: this.thread(thread.id) };
             requireOpen();
-            return store.setFolder(ownerId, thread.id, picked.isDefaultSafeDir ? undefined : picked);
+            // Older clients use 'choose' and explicitly describe reuse in their picker.
+            return store.setFolder(ownerId, thread.id, picked.isDefaultSafeDir ? undefined : picked,
+                body.choice === 'once' ? 'unchanged' : picked.isDefaultSafeDir ? 'forget' : 'remember');
         } finally {
             if (this.#folderDialog === dialog) this.#folderDialog = undefined;
         }

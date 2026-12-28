@@ -7,7 +7,11 @@ import { computer, until, env } from './stack.mjs';
 
 const wide = { width: 1280, height: 800 };
 const narrow = { width: 390, height: 844 };
-const notice = 'A computer is ready to link';
+export async function openPairPage(page) {
+    await expect(page.getByText('A computer is ready to link', { exact: true })).toHaveCount(0);
+    await page.goto('/agents/pair');
+    await page.locator('[data-link]').waitFor({ timeout: 32000 });
+}
 export const pin = '493817';
 
 export function account(browser, origin, owner) {
@@ -104,10 +108,7 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
         await saveControl(other.request, origin, names.control);
         await b.goto('/chat', { timeout: 180000 });
         await b.locator('body').getByText('Start a chat', { exact: true }).first().waitFor({ timeout: 90000 });
-        await b
-            .getByRole('button', { name: 'Dismiss welcome' })
-            .click({ timeout: 1800 })
-            .catch(() => {});
+        // Leave first-run onboarding intact, as it would be on a new phone.
 
         assert.equal(await b.getByRole('button', { name: 'Agents', exact: true }).count(), 0);
         const ordinaryGap = await mobileComposerGap();
@@ -125,21 +126,24 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
         assert.ok(otherOffers.ok());
         assert.deepEqual((await otherOffers.json()).offers, []);
         pass('offer and account isolation');
-        await b.getByText(notice, { exact: true }).first().waitFor({ timeout: 32000 });
-        timed('notice', start);
+        await openPairPage(b);
+        timed('pairing page', start);
         await shot('01-offer', a);
-        await shot('02-notice');
+        await shot('02-pairing-page');
         // One tap turns Agents on and starts linking.
+        await b.setViewportSize(narrow);
         const tap = performance.now();
         await b.getByRole('button', { name: 'Link your device', exact: true }).first().click();
         const code = b.locator('.linked-linking__code');
         await code.waitFor({ timeout: 30000 });
+        await expect(b.getByRole('button', { name: 'Dismiss welcome' })).toHaveCount(0);
         timed('code', tap);
         await shot('04-code');
         const allowed = await host.allow((await code.innerText()).replace(/\D/g, ''));
         await b.locator('.linked-setup').first().waitFor();
+        await expect(b.getByRole('button', { name: 'Dismiss welcome' })).toHaveCount(0);
         timed('ready', allowed);
-        pass('notice, matching code and Allow');
+        pass('pairing page, matching code and Allow');
         await until(
             async () => {
                 const response = await a.request.get('/api/agents/link-offers');
@@ -183,7 +187,7 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
         const sent = performance.now();
         await editor.press('Enter');
         const first = await b.waitForFunction(() => {
-            const content = document.querySelector('.chat-container-root:has(.agent-name)')?.innerText || '';
+            const content = document.querySelector('.chat-container-root[data-or3-agent-thread]')?.innerText || '';
             return content.includes('Here') && content.slice(content.indexOf('Here'), content.indexOf('Here') + 45);
         });
         const partial = await first.jsonValue();
@@ -329,7 +333,7 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
             await expect(line.getByText(/watch it arrive/)).toHaveCount(2);
             await shot('20-offline');
         });
-        await line.locator('.agent-name').waitFor({ timeout: 90000 });
+        await line.locator('.agent-composer:visible').waitFor({ timeout: 90000 });
         await expect(line.getByText('Site is away', { exact: true })).toBeVisible({ timeout: 30000 });
         if (await lock.isVisible()) await unlock();
         await send('Site is back');

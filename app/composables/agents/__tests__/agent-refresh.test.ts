@@ -49,7 +49,7 @@ it('releases an orphaned held message when its agent disappears from a snapshot'
     connector.snapshot.bindings = [];
     connector.snapshot.threads = [];
     await session.refresh();
-    await session.sendHeld();
+    await session.sendHeld(() => true);
     expect(session.state.held).toBeNull();
     expect(session.draft(THREAD)).toEqual({ ...draft, text: 'Hold for agent A\n\nLater draft' });
     expect(connector.sends()).toHaveLength(0);

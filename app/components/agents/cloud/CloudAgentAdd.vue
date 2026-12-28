@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** The cloud agents inside "Add agent". Choosing one takes the whole dialog until it is done. */
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import { providerName } from '~/composables/agents/cloud/cloudAgents';
 import { openCloudChat, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
@@ -30,6 +30,15 @@ const REASONS = {
 const reason = computed(() => cloud.state.unavailable && REASONS[cloud.state.unavailable]);
 
 const chosen = ref<CloudProvider>();
+const rows = ref<HTMLElement>();
+async function back() {
+    const provider = chosen.value;
+    chosen.value = undefined;
+    agentId.value = undefined;
+    active.value = false;
+    await nextTick();
+    rows.value?.querySelector<HTMLButtonElement>(`[data-provider="${provider}"]`)?.focus();
+}
 const agentId = ref<string>();
 function choose(provider: CloudProvider, unfinished?: string) {
     agentId.value = unfinished;
@@ -43,14 +52,17 @@ function openChat(id: string) {
 </script>
 
 <template>
-    <CloudAgentSetup v-if="active && chosen" v-model:agent-id="agentId" :provider="chosen" @open-chat="openChat" @done="emit('close')" />
-    <div v-else-if="choices.length" class="cloud-add">
+    <template v-if="active && chosen">
+        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-left" data-back-agents @click="back">All agents</UButton>
+        <CloudAgentSetup v-model:agent-id="agentId" :provider="chosen" @open-chat="openChat" @done="emit('close')" />
+    </template>
+    <div v-else-if="choices.length" ref="rows" class="cloud-add">
+        <h3 class="text-sm font-medium text-muted">Cloud</h3>
         <button v-for="{ provider, name, trial, unfinished } in choices" :key="provider" type="button" class="cloud-add__row"
             :data-provider="provider" @click="choose(provider, unfinished)">
             <AgentAvatar :agent-key="provider" />
             <span class="cloud-add__copy">
-                <span class="cloud-add__name">{{ name }} <span v-if="trial" class="cloud-add__trial">Trial</span></span>
-                <span class="cloud-add__summary">{{ provider === 'muse' ? 'Connect Muse and choose automatic replies.' : provider === 'chatgpt' ? 'Connect through a private ChatGPT plugin.' : 'Works in the cloud, also while your computer sleeps.' }}</span>
+                <span class="cloud-add__name">{{ name }}<span v-if="trial" class="cloud-add__summary ms-2">Trial</span></span>
             </span>
             <span class="cloud-add__action">{{ unfinished ? 'Continue' : 'Set up' }}</span>
         </button>
@@ -75,9 +87,9 @@ function openChat(id: string) {
 .cloud-add__row:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: 2px; border-radius: var(--md-border-radius-small); }
 .cloud-add__copy { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .cloud-add__name { font-size: 1rem; font-weight: 600; line-height: 1.3; }
-.cloud-add__trial { margin-inline-start: 0.25rem; padding: 0.0625rem 0.375rem; border: var(--md-border-width) solid var(--md-border-color); border-radius: var(--md-border-radius-small); font-size: 0.6875rem; font-weight: 500; vertical-align: 0.125em; color: var(--md-on-surface-variant); }
 .cloud-add__summary, .cloud-add__reason { margin: 0; font-size: 0.8125rem; line-height: 1.4; color: var(--md-on-surface-variant); }
 /* Looks like the buttons of the rows beside it. The whole row is the button. */
 .cloud-add__action { display: inline-flex; min-width: 6.25rem; min-height: 2.25rem; flex: none; align-items: center; justify-content: center; border-radius: var(--md-border-radius); background: color-mix(in srgb, var(--md-primary) 12%, transparent); color: var(--md-primary); font-size: 0.875rem; font-weight: 500; }
+.cloud-add__row:hover { background: var(--md-surface-hover); border-radius: var(--md-border-radius); }
 .cloud-add__row:hover .cloud-add__action { background: color-mix(in srgb, var(--md-primary) 20%, transparent); }
 </style>

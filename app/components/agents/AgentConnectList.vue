@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** The agents found on this computer, for the Add agent dialog and the Mac app's agents page. */
 import { computed, nextTick, ref, watch } from 'vue';
+import { supportsNewSession } from '~~/shared/agents/readiness';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import type { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
 import type { InstallState } from '../../../packages/agent-link/src/contract';
@@ -15,6 +16,7 @@ const props = defineProps<{
     busy?: boolean;
     /** In the Mac app, which can install. Its rows keep the order the agents were found in. */
     app?: boolean;
+    quick?: boolean;
     /** By card. */
     installs?: Record<string, InstallState>;
     installErrors?: Record<string, string>;
@@ -47,7 +49,14 @@ const rows = computed(() => connectRows(session.state, new Set(list.value?.addin
     .sort((a, b) => a.place - b.place)
     .flatMap(({ agentKey, rows }) => rows.map(row => ({ ...row, agentKey }))));
 
+function newChat(card: ConnectCard) {
+    if (!props.quick || !card.connectedBindingId || !card.presence?.online) return false;
+    const binding = session.state.bindings.find(b => b.id === card.connectedBindingId);
+    return !!binding && supportsNewSession(binding);
+}
+
 const cardProps = (card: ConnectCard) => ({
+    quick: newChat(card),
     card,
     name: card.name,
     givenName: card.givenName,
@@ -64,7 +73,7 @@ const cardProps = (card: ConnectCard) => ({
     signingIn: session.state.signingIn === card.id,
     manualSignIn: session.state.manualSignIn[card.id],
     onConnect: () => connect(card),
-    onOpenChat: openChat,
+    onOpenChat: (bindingId: string) => openChat(bindingId, newChat(card)),
     onSignIn: () => emit('sign-in', card),
     onCancelSignIn: () => session.cancelSignIn(),
     onCheckAgain: () => checkAgain(card),

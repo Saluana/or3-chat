@@ -61,14 +61,13 @@ onBeforeUnmount(() => {
             <p v-else-if="device.offerStatus === 'checking'" class="linked-linking__text">Looking for your computer…</p>
             <p v-else class="linked-linking__text">
                 <span v-if="device.removed">This device was removed. </span>
-                In your Mac’s menu bar, choose <strong>OR3 → Link your device</strong>.
-                Choose it again under <strong>Your devices</strong>.
+                On your Mac, choose <strong>OR3 → Link your device</strong> in the menu bar.
             </p>
         </div>
         <UButton v-if="device.linking.step === 'code' || device.linking.step === 'connecting'" variant="ghost"
             color="neutral" class="linked-linking__button" @click="device.cancelLinking()">Cancel</UButton>
         <UButton v-else-if="device.offer" class="linked-linking__button" data-link @click="device.startLinking()">
-            {{ device.linking.step === 'failed' ? 'Try again' : 'Link your device' }}
+            Link your device
         </UButton>
         <p v-if="device.offer && device.linking.step !== 'code' && device.linking.step !== 'connecting'" class="linked-linking__trust">Only link devices on an OR3 site you trust.</p>
     </section>

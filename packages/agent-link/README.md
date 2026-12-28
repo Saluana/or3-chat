@@ -1,5 +1,9 @@
 # @or3/agent-link
 
+After the code appears, the original tab can resume a lost connection for five minutes. The Mac checks the original handshake identifier, authenticated device key and site before returning the pending decision. The browser checks the Mac key. No code or key is passed through the offer server.
+
+The host enforces `unlockMinutes` independently for each device. A change from a PIN to a passkey requires PIN verification, a host decision (`replace_pin`) and passkey registration on that device. The host must separately allow approval requests.
+
 What a linked device and the computer running the agents say to each other, and stand-ins for both ends.
 Private: the app and the connector import it by relative path, and the connector's build copies it into its
 own `dist`. No runtime dependencies in `src/contract` or `src/session`, and only APIs that browsers and Node 24
