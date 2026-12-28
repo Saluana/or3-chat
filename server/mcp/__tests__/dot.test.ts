@@ -16,7 +16,7 @@ it('checks the callback, protects subscription secrets, rotates signatures and e
     const grant = { id: 'a', binding: 'b', owner: 'alice', expires: Date.now() + 600000 } as Grant;
     let row: IssuerRecord | undefined;
     const store = {
-        findIssuer: () => row, saveIssuer: (next: IssuerRecord) => { row = next; },
+        findIssuer: () => row && row.expires > Date.now() ? row : undefined, saveIssuer: (next: IssuerRecord) => { row = next; },
         removeIssuer: () => { row = undefined; }, routine: vi.fn(), reserveRoutine: vi.fn(),
         page: () => ({ turns: [{ requestId: 'one', text: 'private', createdAt: 10000 }] }),
     } as unknown as InboxStore;
@@ -54,11 +54,11 @@ it('checks the callback, protects subscription secrets, rotates signatures and e
         const original = await watch();
         vi.setSystemTime(Date.now() + 10_000);
         expect(await watch()).toEqual(original);
-        expect(subscription(app, grant)?.renewed).toBe(Date.now());
+        expect((await subscription(app, grant))?.renewed).toBe(Date.now());
         expect(http).toHaveBeenCalledTimes(2);
         expect(JSON.stringify(row)).not.toContain(first);
         expect(JSON.stringify(row)).not.toContain(url);
-        expect(subscription({ store, cipher: cipher() }, grant)?.id).toBe(original.id);
+        expect((await subscription({ store, cipher: cipher() }, grant))?.id).toBe(original.id);
         await expect(watch(url + '2')).rejects.toThrow();
         expect(await watch(url, secret())).toEqual(original);
         const deliver = () => deliverDot(app, grant, 'one', async () => {});
@@ -72,7 +72,7 @@ it('checks the callback, protects subscription secrets, rotates signatures and e
         expect(await deliver()).toBe('uncertain');
         expect(last().headers['webhook-signature']?.split(' ')).toHaveLength(1);
         vi.setSystemTime(Date.now() + 30000);
-        expect(subscription(app, grant)).toBeUndefined();
+        expect(await subscription(app, grant)).toBeUndefined();
         http.mockClear();
         expect(await deliver()).toBe('deferred');
         expect(http).not.toHaveBeenCalled();

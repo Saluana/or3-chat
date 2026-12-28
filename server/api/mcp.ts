@@ -17,14 +17,18 @@ const handleMcp = mcpHandler(async event => {
     const bearer = /^Bearer ([\w.-]{16,2048})$/i.exec(getHeader(event, 'authorization') ?? '')?.[1];
     const access = async (handshake = false) => {
         const token = bearer && await app.verify(bearer);
-        const g = token && app.store.bound(token.binding);
+        const g = token && await app.store.bound(token.binding);
         if (!token || !g || g.owner !== token.owner) {
             audit('authenticate', 'denied');
             setResponseHeader(event, 'WWW-Authenticate',
                 `Bearer resource_metadata="${app.origin}/.well-known/oauth-protected-resource/api/mcp", scope="${scope}"`);
             throw createError({ statusCode: 401 });
         }
-        try { return await authorize(g.id, handshake); }
+        try {
+            const access = await authorize(g.id, handshake, app.store);
+            if (access.grant.binding !== token.binding || access.grant.owner !== token.owner) throw Error('denied');
+            return access;
+        }
         catch {
             audit('authorize', 'denied', g.id);
             throw createError({ statusCode: 403 });

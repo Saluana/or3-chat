@@ -37,7 +37,7 @@ async function removeKey(g: Parameters<typeof vault>[0]) {
 }
 export async function removeRoutine(store: InboxStore, g: Grant) {
     await removeKey(g);
-    store.cleaned(g.id);
+    await store.cleaned(g.id);
 }
 
 const looked = new Set<string>();
@@ -53,7 +53,7 @@ export async function removeStrayRoutines(store: InboxStore, owner: string) {
         if (!binding) return;
         for (const { workspaceId, consumerId } of accountScopes(binding, owner)) {
             const id = consumerId.slice(consumer.length);
-            if (!consumerId.startsWith(consumer) || store.get(id)) continue;
+            if (!consumerId.startsWith(consumer) || await store.get(id)) continue;
             forgetScope(binding, await removeKey({ id, owner, workspace: workspaceId }));
             audit('cleanup', 'ok', id);
         }
@@ -62,15 +62,15 @@ export async function removeStrayRoutines(store: InboxStore, owner: string) {
     }
 }
 
-export async function saveRoutine(g: Grant, input: { url: string; key: string }) {
+export async function saveRoutine(store: InboxStore, g: Grant, input: { url: string; key: string }) {
     await destination(input.url).catch(() => { throw Error('invalid'); });
     if (!/^[\x21-\x7e]+$/.test(input.key)) throw Error('invalid');
     const { secrets, scope, name, context } = vault(g);
     const entry = await secrets.inspect({ scope, name }, context);
-    const { store } = await authorize(g.id);
-    store.reserveRoutine(g.id);
+    await authorize(g.id, false, store);
+    await store.reserveRoutine(g.id);
     await secrets.put({ scope, name, expectedRevision: entry?.ref.revision ?? 0, value: JSON.stringify(input) }, context);
-    try { return store.routine(g.id); }
+    try { return await store.routine(g.id); }
     catch (error) { await removeRoutine(store, g); throw error; }
 }
 
@@ -96,26 +96,26 @@ export async function dispatch() {
     const { store, generation } = app;
     const days = Number(process.env.OR3_MCP_RETENTION_DAYS);
     const cutoff = Number.isSafeInteger(days) && days > 0 ? Date.now() - days * 86400000 : undefined;
-    for (const grant of store.maintain(generation, cutoff)) {
+    for (const grant of await store.maintain(generation, cutoff)) {
         // One stuck vault entry must not hold up everyone else's alerts. The next pass tries again.
-        if (app.dot || app.muse) { store.cleaned(grant.id); continue; }
+        if (app.dot || app.muse) { await store.cleaned(grant.id); continue; }
         try { await removeRoutine(store, grant); }
         catch { audit('cleanup', 'unavailable', grant.id); }
     }
     if (!dispatchEnabled() || (app.muse && !app.dot)) return;
-    const alert = store.claim();
+    const alert = await store.claim();
     if (!alert) return;
     let sent = false;
     try {
-        const { grant } = await authorize(alert.id);
+        const { grant } = await authorize(alert.id, false, store);
         if (isMuse(grant.binding)) {
             // The shared store schedules all ready grants. Muse only pulls.
-            store.finish(alert, 'accepted');
+            await store.finish(alert, 'accepted');
             return;
         }
         const beforeSend = async () => {
-            await authorize(grant.id);
-            if (!store.pending(alert) || !dispatchEnabled()) throw Error('denied');
+            await authorize(grant.id, false, store);
+            if (!await store.pending(alert) || !dispatchEnabled()) throw Error('denied');
         };
         let outcome: 'accepted' | 'failed' | 'uncertain' | 'deferred';
         if (app.dot) {
@@ -130,13 +130,13 @@ export async function dispatch() {
             sent = true;
             outcome = await deliver(url, routine.key, alert.request);
         }
-        await authorize(grant.id);
-        store.finish(alert, outcome);
+        await authorize(grant.id, false, store);
+        await store.finish(alert, outcome);
         audit('alert', outcome, alert.id);
     } catch {
         // Nothing left this server yet, for example because the key store was away, so it may be tried again.
         const outcome = sent ? 'uncertain' : 'failed';
-        try { if (!sent) store.finish(alert, outcome); } catch { /* Access ended in the meantime. */ }
+        try { if (!sent) await store.finish(alert, outcome); } catch { /* Access ended in the meantime. */ }
         audit('alert', outcome, alert.id);
     }
 }

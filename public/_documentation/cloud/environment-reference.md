@@ -456,17 +456,17 @@ The primary marker rotates after three and six minutes unread. The backup marker
 
 Clients sending `x-or3-muse-recovery: 1` receive optional `museRecovery` on current turn pages for delayed requests, even when the cursor has no new turns. A signed-in owner can POST an empty JSON object to `/api/agents/cloud/:id/turns/:requestId/retry` only when `stalled` is true and the hook is enabled. The operation signals the same request, preserves its read time and rejects early or duplicate retries. See [Muse setup and recovery](/documentation/guides/experimental-agent-chat#muse).
 
-Allow at least 30 seconds for MCP POST responses. An opted-in Muse `inbox_reply` with `waitForNext=true` saves the reply immediately and can hold the response for 22 seconds. It rechecks access before returning a queued follow-up. Keep signal and MCP requests on the same process for immediate delivery. First retrieval timestamps require SQLite migration 041.
+Allow at least 30 seconds for MCP POST responses. An opted-in Muse `inbox_reply` with `waitForNext=true` saves the reply immediately and can hold the response for 22 seconds. It rechecks access before returning a queued follow-up. Keep signal and MCP requests on the same process for immediate delivery. On SQLite, first retrieval timestamps require migration 041.
 
-Optional [agent tools](/documentation/guides/experimental-agent-chat#choose-agent-tools) require SQLite migration 042 and an active inbox. Keep the owner routes under `/api/agents/cloud` private to the signed-in app. The new client opts into the extra fields with `x-or3-agent-tools: 1`. Older clients can still chat.
+Optional [agent tools](/documentation/guides/experimental-agent-chat#choose-agent-tools) require an active inbox with tool support (migration 042 on SQLite). Keep the owner routes under `/api/agents/cloud` private to the signed-in app. The new client opts into the extra fields with `x-or3-agent-tools: 1`. Older clients can still chat.
 
 The MCP endpoint uses the existing inbox identity. A workspace editor or owner must separately grant each tool to the connection. Refresh cached tool lists for `or3_list_tools`, `or3_call_tool` and `or3_tool_result`. The service never needs direct access to a browser’s plugin runtime.
 
 Use a stable HTTPS origin. Verify both discovery GETs and server-to-server POSTs to `/api/mcp-issuer/token` and `/api/mcp`. If Muse reports 403 but no POST appears in the OR3 gateway logs, check with the hosting and connector providers. Log status and path only. Never log authorization headers, query strings or request bodies.
 
-They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
+They also need sign-in, a sync provider with inbox support (SQLite or a [compatible Convex deployment](/documentation/cloud/provider-convex#cloud-agent-inboxes)), the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
 
-**Dot, Muse and local inbox tests** use the installed SQLite provider. Version `0.0.41` includes the inbox, read receipts, tool permissions and Muse recovery. Run `bun run test server/mcp` after installing dependencies.
+**Local Dot, Muse and inbox tests** use the installed SQLite provider, both directly and through an asynchronous test adapter. Version `0.0.41` includes the inbox, read receipts, tool permissions and Muse recovery. Run `bun run test server/mcp` after installing dependencies.
 
 For provider development only, set `OR3_PROJECT_SQLITE_SOURCE` to the path of a matching provider checkout and run `bun run build` there before running the tests. Use an authenticated SQLite sync profile with `OR3_SQLITE_DRIVER=better-sqlite3` and a disposable database. With the same variable, `bun run dev` rebuilds the local provider and `bun run build --inbox-sqlite` selects it for an SSR qualification build. Ordinary builds keep the installed package. Never open the migrated database with the older provider.
 

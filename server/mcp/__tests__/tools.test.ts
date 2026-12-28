@@ -45,11 +45,11 @@ it('stores the reply before waiting, then delivers only a newly authenticated fo
     let enabled = true;
     let fresh = true;
     const store = {
-        replyOnce: () => ({ receipt, fresh }),
-        findIssuer: () => enabled ? { payload: JSON.stringify({ channel: 'one' }) } : undefined,
-        queuedMuse: () => queued,
+        replyOnce: async () => ({ receipt, fresh }),
+        findIssuer: async () => enabled ? { payload: JSON.stringify({ channel: 'one' }) } : undefined,
+        queuedMuse: async () => queued,
         read: vi.fn(() => ({ requestId: queued, text: 'follow up' })),
-        claimMuse: vi.fn(() => undefined),
+        claimMuse: vi.fn(async () => undefined),
     } as unknown as InboxStore;
     const access = vi.fn(async () => ({ grant, store }));
     const server = new McpServer({ name: 'or3', version: '1' });

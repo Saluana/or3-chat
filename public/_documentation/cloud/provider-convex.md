@@ -278,6 +278,22 @@ Bounded retained-metadata queries advertise `retainedStorageMetadata: 'v1'` and
 read deleted materialized file rows for accounting; unknown sizes stay unknown.
 This contract does not authorize physical cleanup for external storage.
 
+## Cloud agent inboxes
+
+[Dot and Muse](/documentation/guides/experimental-agent-chat) require a host with
+asynchronous inbox support, a Convex provider that registers the inbox store
+and its matching deployed schema and functions. The pinned 0.0.33 templates
+alone do not provide this feature. Upgrade the three components together and
+initialize the workspace history before enabling the
+[cloud agents trial](/documentation/cloud/environment-reference#cloud-agents-trial).
+
+With Convex selected for sync, the server checks workspace membership in Convex
+and uses that deployment for inbox messages, attachment data, OAuth records,
+delivery state and per-connection tool permissions. Keep the MCP signing and
+encryption keys stable. Switching sync providers does not move existing inboxes.
+Test a new connection, one reply and disconnection on a disposable deployment
+before enabling the trial for users.
+
 ## Runtime Registration
 
 Main entrypoint:

@@ -6,7 +6,7 @@ import { can } from '../auth/can';
 import { assertUserOpen } from '../utils/account-deletion/registry';
 import { isSsrAuthEnabled } from '../utils/auth/is-ssr-auth-enabled';
 import { getActiveSecretStore } from '../secrets/registry';
-import { inboxStore, type Grant, type InboxStore } from './store';
+import { inboxProviderId, inboxStore, type Grant, type InboxStore } from './store';
 import { chatGPTCallback, createIssuer, isMuse, museCallback, museClient, type IssuerOptions } from './issuer';
 import { issuerAdapter, recordCipher } from './adapter';
 import { getRateLimitProvider } from '../utils/rate-limit/store';
@@ -89,21 +89,26 @@ export async function runtime() {
     return result;
 }
 
-export async function authorize(id: string, allowConfirm = false) {
+export async function authorize(id: string, allowConfirm = false, expectedStore?: InboxStore) {
     const { store, generation, muse, dot, origin } = await runtime();
-    const g = store.get(id);
+    if (expectedStore && store !== expectedStore) throw Error('denied');
+    const providerId = inboxProviderId(useRuntimeConfig());
+    const workspaceStore = providerId && getAuthWorkspaceStore(providerId);
+    if (!workspaceStore) throw Error('unavailable');
+    const g = await store.get(id);
     if (!g || !g.binding || (isMuse(g.binding) ? !muse : !dot && origin !== fixtureOrigin())) throw Error('denied');
     assertUserOpen(g.owner);
-    const workspaces = await getAuthWorkspaceStore('sqlite')?.listUserWorkspaces(g.owner, g.workspace);
-    const member = workspaces?.find(w => w.id === g.workspace);
+    const workspaces = await workspaceStore.listUserWorkspaces(g.owner, g.workspace);
+    const member = workspaces.find(w => w.id === g.workspace);
     const session = member && { authenticated: true, user: { id: g.owner },
         workspace: { id: member.id, name: member.name }, role: member.role };
     if (!session || !can(session, 'workspace.read', { kind: 'workspace', id: g.workspace }).allowed) {
-        store.revoke(id);
+        await store.revoke(id);
         throw Error('denied');
     }
-    const grant = store.get(id);
-    if (!grant || grant.generation !== generation || grant.expires <= Date.now() ||
+    const grant = await store.get(id);
+    assertUserOpen(g.owner);
+    if (inboxStore() !== store || !owns(grant, g.owner, g.workspace) || grant.generation !== generation || grant.expires <= Date.now() ||
         (!['testing', 'active'].includes(grant.status) && !(allowConfirm && grant.status === 'confirm')) || grant.binding !== g.binding) throw Error('denied');
     return { grant, store, mayUseTools: can(session, 'workspace.write', { kind: 'workspace', id: g.workspace }).allowed };
 }

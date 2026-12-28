@@ -67,8 +67,8 @@ function fileFixture(text = packQuestion('Read', [doc])) {
     const store: InboxStore = {
         read: () => turn,
         status: (id, client) => id === grant.id && client === turn.clientId ? turn : undefined,
-        saveIssuer: row => rows.set(row.kind + row.id, { ...row, consumed: null }),
-        removeIssuer: (kind, id) => rows.delete(kind + id),
+        saveIssuer: row => { rows.set(row.kind + row.id, { ...row, consumed: null }); },
+        removeIssuer: (kind, id) => { rows.delete(kind + id); },
         findIssuer(kind, id) {
             const row = rows.get(kind + id);
             return row && row.expires > Date.now() ? { ...row } : undefined;
@@ -88,43 +88,61 @@ function fileFixture(text = packQuestion('Read', [doc])) {
 
 it('renews only claimed links on pending reread and rejects missing, stopped or unrelated turns', async () => {
     const { app, grant, turn, read, open } = fileFixture();
-    const first = read();
-    expect(read()).toEqual(first);
-    (await open(first.downloadUrl)).claim();
-    const next = read();
+    const first = await read();
+    expect(await read()).toEqual(first);
+    await (await open(first.downloadUrl)).claim();
+    const next = await read();
     expect(next.downloadUrl).not.toBe(first.downloadUrl);
     expect(next.attachmentId).toBe(first.attachmentId);
     await expect(open(first.downloadUrl)).rejects.toThrow();
-    expect(() => renewFile(app, { ...grant, id: 'b' }, next.attachmentId)).toThrow();
+    await expect(renewFile(app, { ...grant, id: 'b' }, next.attachmentId)).rejects.toThrow();
     turn.state = 'stopped';
     await expect(open(next.downloadUrl)).rejects.toThrow();
-    expect(() => renewFile(app, grant, next.attachmentId)).toThrow();
+    await expect(renewFile(app, grant, next.attachmentId)).rejects.toThrow();
     turn.state = 'replied';
     turn.text = 'No attachment';
     await expect(open(next.downloadUrl)).rejects.toThrow();
-    expect(() => renewFile(app, grant, next.attachmentId)).toThrow();
+    await expect(renewFile(app, grant, next.attachmentId)).rejects.toThrow();
 });
 
 it('expires at 24 hours and permits one validated resume only for a short interruption', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
         const { app, grant, read, open } = fileFixture();
-        const initial = read();
+        const initial = await read();
         expect(Date.parse(initial.expiresAt)).toBe(Date.now() + 86400000);
         vi.setSystemTime(Date.now() + 86400000);
         await expect(open(initial.downloadUrl)).rejects.toThrow();
-        const renewed = renewFile(app, grant, initial.attachmentId);
+        const renewed = await renewFile(app, grant, initial.attachmentId);
         const transfer = await open(renewed.downloadUrl);
-        transfer.claim();
-        transfer.interrupted('first');
+        await transfer.claim();
+        await transfer.interrupted('first');
         const retry = await open(renewed.downloadUrl);
-        expect(() => retry.resume('wrong')).toThrow();
-        retry.resume('first');
-        expect(() => retry.resume('first')).toThrow();
-        const another = await open(read().downloadUrl);
-        another.claim();
-        another.interrupted('second');
+        await expect(retry.resume('wrong')).rejects.toThrow();
+        await retry.resume('first');
+        await expect(retry.resume('first')).rejects.toThrow();
+        const another = await open((await read()).downloadUrl);
+        await another.claim();
+        await another.interrupted('second');
         vi.setSystemTime(Date.now() + 60001);
-        expect(() => another.resume('second')).toThrow();
+        await expect(another.resume('second')).rejects.toThrow();
     } finally { vi.useRealTimers(); }
+});
+
+it('returns one current ticket to concurrent readers of an asynchronous store', async () => {
+    const { app, read, open } = fileFixture();
+    const { store } = app;
+    const find = store.findIssuer;
+    store.findIssuer = async (...args) => find(...args);
+    store.compareIssuer = async (expected, next) => {
+        const row = find(next.kind, next.id);
+        if (row instanceof Promise || (row?.payload ?? null) !== expected) return false;
+        await store.saveIssuer(next);
+        return true;
+    };
+    const [first, second] = await Promise.all([read(), read()]);
+    expect(first).toEqual(second);
+    const claims = await Promise.all([open(first.downloadUrl), open(second.downloadUrl)]);
+    const results = await Promise.allSettled(claims.map(transfer => transfer.claim()));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
 });

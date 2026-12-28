@@ -42,6 +42,7 @@ export function registerInbox(server: McpServer, access: Access,
         let id: string | undefined;
         try {
             const { store, grant, mayUseTools } = await access();
+            if (store !== app.store) throw Error('denied');
             id = grant.id;
             const blocks: Block[] = [];
             if (operation.startsWith('or3_') && !mayUseTools) throw Error('denied');
@@ -54,15 +55,15 @@ export function registerInbox(server: McpServer, access: Access,
         }
     }
     const _meta = { securitySchemes: [{ type: 'oauth2', scopes: ['inbox.read', 'inbox.reply'] }] };
-    function read(store: InboxStore, grant: Grant, blocks: Block[], mayUseTools = false, queuedOnly = false) {
+    async function read(store: InboxStore, grant: Grant, blocks: Block[], mayUseTools = false, queuedOnly = false) {
         // Retain the zero-argument schema for installed connectors. An active
         // hook and its backup must compete for the same atomic pickup.
-        const automatic = museResponse && !queuedOnly && grant.status === 'active' && store.findIssuer('MuseSignal', grant.id);
-        const turn = automatic ? store.claimMuse!(grant.id) : store.read(grant.id, queuedOnly);
+        const automatic = museResponse && !queuedOnly && grant.status === 'active' && await store.findIssuer('MuseSignal', grant.id);
+        const turn = automatic ? await store.claimMuse!(grant.id) : await store.read(grant.id, queuedOnly);
         if (automatic) audit('muse_pickup', turn ? 'claimed' : 'empty', grant.id);
         if (!turn) return { items: [] };
         const { text, files } = unpackQuestion(turn.text);
-        const toolsAvailable = mayUseTools && permissions(store, grant).length > 0;
+        const toolsAvailable = mayUseTools && (await permissions(store, grant)).length > 0;
         const item = { ...(toolsAvailable && { toolsAvailable }), requestId: turn.requestId, text: text || 'See attached files.' };
         if (!files) return readResult.parse({ items: [item] });
         // Installed plugins may retain the original zero-argument read schema.
@@ -82,13 +83,13 @@ export function registerInbox(server: McpServer, access: Access,
                 blocks.push({ type: 'text', text: JSON.stringify({ file: name, part: i + 1, total, content }) });
             }
         }
-        return readResult.parse({ items: [{ ...item, attachments: files.map((file, i) => describeFile(app, grant, turn, file, i)) }] });
+        return readResult.parse({ items: [{ ...item, attachments: await Promise.all(files.map((file, i) => describeFile(app, grant, turn, file, i))) }] });
     }
     const lookup = { readOnlyHint: true, openWorldHint: false };
     server.registerTool(names[3]!, {
         description: 'Search allowed OR3 tools by query. Pass name to see the full input schema. Continue with offset from nextOffset.',
         inputSchema: toolSearch, annotations: lookup, _meta,
-    }, search => run('or3_list_tools', (store, grant) => discover(permissions(store, grant), search)));
+    }, search => run('or3_list_tools', async (store, grant) => discover(await permissions(store, grant), search)));
     server.registerTool(names[4]!, {
         description: 'Use a granted tool for the current inbox_read message. Choose a unique callId and reuse it for retries. ' +
             'Wait for a final result with or3_tool_result before inbox_reply. Never repeat an uncertain action.',
@@ -99,13 +100,13 @@ export function registerInbox(server: McpServer, access: Access,
         inputSchema: toolRef, annotations: lookup, _meta,
     }, ref => run('or3_tool_result', async (store, grant) => {
         const { result } = await import('./agent-tools');
-        let outcome = result(store, grant, ref);
+        let outcome = await result(store, grant, ref);
         for (let n = 0; n < 12 && ['pending', 'running'].includes(outcome.state); n++) {
             await new Promise(resolve => setTimeout(resolve, 500));
-            outcome = result(store, grant, ref);
+            outcome = await result(store, grant, ref);
         }
         const current = await access();
-        if (!current.mayUseTools || current.grant.id !== grant.id) throw Error('denied');
+        if (!current.mayUseTools || current.store !== store || current.grant.id !== grant.id || current.grant.binding !== grant.binding) throw Error('denied');
         return result(store, grant, ref);
     }));
     server.registerTool(names[0]!, { description: READ, _meta,
@@ -124,17 +125,17 @@ export function registerInbox(server: McpServer, access: Access,
             _meta, annotations,
             inputSchema: replyInput.extend({ waitForNext: z.boolean().optional() }),
             outputSchema: replyResult.extend({ next: readItem.optional() }),
-        }, ({ requestId, text, waitForNext }) => run('inbox_reply', async (store, grant, blocks, mayUseTools) => {
+        }, ({ requestId, text, waitForNext }) => run('inbox_reply', async (store, grant, blocks) => {
             const answer = testAnswer(grant, text);
             if (!waitForNext || grant.status !== 'active' || !store.replyOnce)
-                return replyResult.parse({ replyId: store.reply(grant.id, requestId, answer) });
-            const { receipt: replyId, fresh } = store.replyOnce(grant.id, requestId, answer);
+                return replyResult.parse({ replyId: await store.reply(grant.id, requestId, answer) });
+            const { receipt: replyId, fresh } = await store.replyOnce(grant.id, requestId, answer);
             if (!fresh) return { replyId };
             audit('muse_sent', 'ok', grant.id);
             let next: z.infer<typeof readItem> | undefined;
             try {
-                await waitForFollowup(store, grant, museResponse, access, () => {
-                    next = read(store, grant, blocks, mayUseTools, true).items[0];
+                await waitForFollowup(store, grant, museResponse, access, async current => {
+                    next = (await read(store, current.grant, blocks, current.mayUseTools, true)).items[0];
                     if (next) audit('muse_followup', 'ok', grant.id);
                 });
             } catch {
@@ -148,7 +149,7 @@ export function registerInbox(server: McpServer, access: Access,
     }
     server.registerTool(names[1]!, { description: REPLY, _meta, annotations,
         inputSchema: replyInput, outputSchema: replyResult },
-        ({ requestId, text }) => run('inbox_reply', (store, grant) => replyResult.parse({
-            replyId: store.reply(grant.id, requestId, testAnswer(grant, text)),
+        ({ requestId, text }) => run('inbox_reply', async (store, grant) => replyResult.parse({
+            replyId: await store.reply(grant.id, requestId, testAnswer(grant, text)),
         })));
 }

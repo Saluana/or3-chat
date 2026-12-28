@@ -14,34 +14,35 @@ export function wakeMuse(id: string) {
 
 // The reply is already durable. Hold only the authenticated worker's response,
 // leaving headroom for the 30-second upstream timeout. No database lock is held.
+type Access = { grant: Grant; store: InboxStore; mayUseTools?: boolean };
 export async function waitForFollowup(store: InboxStore, grant: Grant, res: ServerResponse,
-    access: () => Promise<{ grant: Grant; store: InboxStore }>, read: () => void) {
+    access: () => Promise<Access>, read: (access: Access) => void | Promise<void>) {
     const { id } = grant;
-    const enabled = () => store.findIssuer('MuseSignal', id);
-    const initial = enabled();
-    if (!initial || res.destroyed || hasWorker(id) || workers.size >= 128 || !store.queuedMuse) return;
-    const channel = (JSON.parse(initial.payload) as { channel: string }).channel;
-    if (!channel) return;
-    let finish: () => void = () => {};
+    if (res.destroyed || hasWorker(id) || workers.size >= 128 || !store.queuedMuse) return;
+    // Reserve before the first remote lookup, so a notification cannot be lost.
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(resolve, 22_000);
+    const finish = () => { clearTimeout(timer); resolve(); };
     let disconnected = false;
     const close = () => { disconnected = true; finish(); };
     const closed = () => disconnected || res.destroyed;
+    workers.set(id, finish);
+    res.once('close', close);
     try {
-        await new Promise<void>(resolve => {
-            const timer = setTimeout(() => finish(), 22_000);
-            finish = () => { clearTimeout(timer); resolve(); };
-            workers.set(id, finish);
-            res.once('close', close);
-            if (store.queuedMuse?.(id)) finish();
-        });
-        if (closed() || !store.queuedMuse(id)) return;
+        const initial = await store.findIssuer('MuseSignal', id);
+        if (!initial || closed()) return;
+        const channel = (JSON.parse(initial.payload) as { channel: string }).channel;
+        if (!channel) return;
+        if (!await store.queuedMuse(id)) await promise;
+        if (closed() || !await store.queuedMuse(id)) return;
         // Recheck the bearer, grant, membership and opt-in after the wait.
         const current = await access();
         if (closed() || current.store !== store || current.grant.id !== id ||
             current.grant.binding !== grant.binding || current.grant.status !== 'active' ||
-            !store.findIssuer('MuseSignal', channel, true)) return;
-        read();
+            !await store.findIssuer('MuseSignal', channel, true) || closed()) return;
+        await read(current);
     } finally {
+        finish();
         res.off('close', close);
         workers.delete(id);
         // A send can wake the poll before the handoff fails its access recheck.

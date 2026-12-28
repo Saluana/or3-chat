@@ -30,11 +30,11 @@ function request(channel: string) {
 }
 
 it('signals a queued message without fetching it and invalidates both open and old polls', async () => {
-    expect(() => setMuseDelivery(store, { ...grant, binding: 'dot' }, true)).toThrow('denied');
-    setMuseDelivery(store, grant, true);
+    await expect(setMuseDelivery(store, { ...grant, binding: 'dot' }, true)).rejects.toThrow('denied');
+    await setMuseDelivery(store, grant, true);
     const channel = row!.uid!;
     const idle = request(channel);
-    await vi.waitFor(() => expect(museDelivery(store, grant, 'https://test.example')).toMatchObject({ delivery: { ready: true } }));
+    await vi.waitFor(async () => expect(await museDelivery(store, grant, 'https://test.example')).toMatchObject({ delivery: { ready: true } }));
     queued = 'private-request';
     wakeMuse(grant.id);
     const marker = await idle.result;
@@ -45,16 +45,16 @@ it('signals a queued message without fetching it and invalidates both open and o
     queued = undefined;
     const pending = request(channel);
     await vi.waitFor(() => expect(pending.res.listenerCount('close')).toBe(1));
-    setMuseDelivery(store, grant, false);
+    await setMuseDelivery(store, grant, false);
     expect(await pending.result).toBe('');
     expect(pending.res.statusCode).toBe(410);
-    setMuseDelivery(store, grant, true);
+    await setMuseDelivery(store, grant, true);
     expect(row!.uid).not.toBe(channel);
     const old = request(channel);
     expect(await old.result).toBe('');
     expect(old.res.statusCode).toBe(410);
     expect(row!.expires).toBe(grant.expires);
-    setMuseDelivery(store, grant, false);
+    await setMuseDelivery(store, grant, false);
 });
 
 it('allows short pauses and recovers on a fresh poll without reading a turn', async () => {
@@ -62,21 +62,21 @@ it('allows short pauses and recovers on a fresh poll without reading a turn', as
     const active = { ...grant, expires: Date.now() + 86_400_000 };
     const status = () => museDelivery(store, active, 'https://test.example');
     try {
-        setMuseDelivery(store, active, true);
-        expect(status().lastContactAt).toBeUndefined();
+        await setMuseDelivery(store, active, true);
+        expect((await status()).lastContactAt).toBeUndefined();
         const channel = row!.uid!;
         queued = 'pending';
         await request(channel).result;
         const seen = Date.now();
         vi.setSystemTime(seen + 179_999);
-        expect(status()).toMatchObject({ lastContactAt: seen, delivery: { ready: true } });
+        expect(await status()).toMatchObject({ lastContactAt: seen, delivery: { ready: true } });
         vi.setSystemTime(seen + 180_000);
-        expect(status()).toMatchObject({ lastContactAt: seen, delivery: { ready: false } });
+        expect(await status()).toMatchObject({ lastContactAt: seen, delivery: { ready: false } });
         await request(channel).result;
-        expect(status()).toMatchObject({ lastContactAt: Date.now(), delivery: { ready: true } });
+        expect(await status()).toMatchObject({ lastContactAt: Date.now(), delivery: { ready: true } });
     } finally {
         queued = undefined;
-        setMuseDelivery(store, active, false);
+        await setMuseDelivery(store, active, false);
         vi.useRealTimers();
     }
 });
@@ -86,7 +86,7 @@ it('answers backup checks immediately without masking a stalled primary hook', a
     const active = { ...grant, expires: Date.now() + 86_400_000 };
     const status = () => museDelivery(store, active, 'https://test.example');
     try {
-        setMuseDelivery(store, active, true);
+        await setMuseDelivery(store, active, true);
         const channel = row!.uid!;
         const backup = channel + '&backup=1';
         const malformed = request(channel + '&backup=2');
@@ -95,21 +95,21 @@ it('answers backup checks immediately without masking a stalled primary hook', a
         const idle = request(backup);
         expect(await idle.result).toBe('');
         expect(idle.res.statusCode).toBe(204);
-        expect(status()).toMatchObject({ delivery: { ready: false }, lastBackupAt: Date.now() });
-        expect(status().lastContactAt).toBeUndefined();
+        expect(await status()).toMatchObject({ delivery: { ready: false }, lastBackupAt: Date.now() });
+        expect((await status()).lastContactAt).toBeUndefined();
         queued = 'test';
         const marker = await request(channel).result;
         const primary = Date.now();
         vi.advanceTimersByTime(3_600_000);
         expect(await request(backup).result).toBe(marker);
-        expect(status()).toMatchObject({ lastContactAt: primary, lastBackupAt: Date.now(), delivery: { ready: false } });
-        setMuseDelivery(store, active, false);
+        expect(await status()).toMatchObject({ lastContactAt: primary, lastBackupAt: Date.now(), delivery: { ready: false } });
+        await setMuseDelivery(store, active, false);
         const expired = request(backup);
         await expired.result;
         expect(expired.res.statusCode).toBe(410);
     } finally {
         queued = undefined;
-        setMuseDelivery(store, active, false);
+        await setMuseDelivery(store, active, false);
         vi.useRealTimers();
     }
 });
@@ -117,7 +117,7 @@ it('answers backup checks immediately without masking a stalled primary hook', a
 it('times out without sending data, releases waiters and limits concurrent checks', async () => {
     vi.useFakeTimers();
     try {
-        setMuseDelivery(store, grant, true);
+        await setMuseDelivery(store, grant, true);
         const channel = row!.uid!;
         const first = request(channel);
         const second = request(channel);
@@ -142,7 +142,7 @@ it('times out without sending data, releases waiters and limits concurrent check
         }
         expect(row!.expires).toBe(grant.expires);
     } finally {
-        setMuseDelivery(store, grant, false);
+        await setMuseDelivery(store, grant, false);
         vi.useRealTimers();
     }
 });
@@ -150,19 +150,19 @@ it('times out without sending data, releases waiters and limits concurrent check
 it('does not extend primary readiness when a held request disconnects', async () => {
     vi.useFakeTimers();
     try {
-        setMuseDelivery(store, grant, true);
+        await setMuseDelivery(store, grant, true);
         const poll = request(row!.uid!);
         await vi.advanceTimersByTimeAsync(60_000);
-        const before = museDelivery(store, grant, 'https://test.example').lastContactAt;
+        const before = (await museDelivery(store, grant, 'https://test.example')).lastContactAt;
         expect(before).toBeTruthy();
         vi.setSystemTime(Date.now() + 1000);
         poll.res.emit('close');
         expect(await poll.result).toBe('');
-        expect(museDelivery(store, grant, 'https://test.example').lastContactAt).toBe(before);
+        expect((await museDelivery(store, grant, 'https://test.example')).lastContactAt).toBe(before);
         expect(poll.res.listenerCount('close')).toBe(0);
         expect(vi.getTimerCount()).toBe(0);
     } finally {
-        setMuseDelivery(store, grant, false);
+        await setMuseDelivery(store, grant, false);
         vi.useRealTimers();
     }
 });
@@ -170,7 +170,7 @@ it('does not extend primary readiness when a held request disconnects', async ()
 it('immediately releases a waiting primary when the direct handoff fails its recheck', async () => {
     vi.useFakeTimers();
     try {
-        setMuseDelivery(store, grant, true);
+        await setMuseDelivery(store, grant, true);
         const poll = request(row!.uid!);
         const res = new ServerResponse(new IncomingMessage(new Socket()));
         const access = Promise.withResolvers<{ grant: Grant; store: InboxStore }>();
@@ -190,7 +190,25 @@ it('immediately releases a waiting primary when the direct handoff fails its rec
         expect(vi.getTimerCount()).toBe(0);
     } finally {
         queued = undefined;
-        setMuseDelivery(store, grant, false);
+        await setMuseDelivery(store, grant, false);
         vi.useRealTimers();
+    }
+});
+
+it('cannot recreate a hook disabled during an asynchronous heartbeat', async () => {
+    await setMuseDelivery(store, grant, true);
+    const channel = row!.uid!;
+    store.compareIssuer = async expected => {
+        expect(expected).toBe(row?.payload);
+        await setMuseDelivery(store, grant, false);
+        return false;
+    };
+    try {
+        const poll = request(channel);
+        expect(await poll.result).toBe('');
+        expect(poll.res.statusCode).toBe(410);
+        expect(row).toBeUndefined();
+    } finally {
+        delete store.compareIssuer;
     }
 });
