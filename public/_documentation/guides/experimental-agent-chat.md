@@ -175,7 +175,7 @@ The time beside **Copy** on a completed agent reply is when OR3 or your local co
 
 ## Cloud agents
 
-> Cloud agents are an opt-in trial. [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Muse supports optional automatic replies. Grok remains a local fixture.
+> Cloud agents are an opt-in trial. The server needs an inbox-enabled SQLite or [Convex provider](/documentation/cloud/provider-convex#cloud-agent-inboxes). [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Muse supports optional automatic replies. Grok remains a local fixture.
 
 A cloud agent runs in its provider’s service. It gets one private chat and the messages and attachments you send there. You can give it access to individual tools in this workspace.
 

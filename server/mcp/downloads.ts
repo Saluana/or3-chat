@@ -4,7 +4,7 @@ import { fileSize, type CloudAttachment } from '../../shared/mcp/attachments';
 import type { CloudTurn } from '../../shared/mcp/cloud-agents';
 import type { recordCipher } from './adapter';
 import { unpackQuestion } from './attachments';
-import type { Grant, InboxStore } from './store';
+import { replaceIssuer, type Grant, type InboxStore } from './store';
 
 export type DownloadApp = { store: InboxStore; cipher: ReturnType<typeof recordCipher>; origin: string };
 type Ticket = { grantId: string; binding: string; attachmentId: string; expires: number; token: string };
@@ -20,9 +20,9 @@ export const downloadInfo = z.strictObject({
     sizeBytes: z.number().int().positive(), downloadUrl: z.url(), expiresAt: z.iso.datetime(),
 });
 
-function resolveFile(store: InboxStore, grant: Grant, attachmentId: string) {
+async function resolveFile(store: InboxStore, grant: Grant, attachmentId: string) {
     const match = idPattern.exec(attachmentId);
-    const turn = match && store.status(grant.id, match[1]!);
+    const turn = match && await store.status(grant.id, match[1]!);
     if (!turn || turn.requestId !== match[2] || turn.reply?.late || !['fetched', 'replied'].includes(turn.state)) throw Error('Unavailable');
     const file = unpackQuestion(turn.text).files?.[Number(match[3])];
     if (!file) throw Error('Unavailable');
@@ -30,17 +30,16 @@ function resolveFile(store: InboxStore, grant: Grant, attachmentId: string) {
 }
 
 const slot = (grant: Grant, id: string) => digest(JSON.stringify([grant.id, grant.binding, id]));
-function describe(app: DownloadApp, grant: Grant, attachmentId: string, file: CloudAttachment, renew: boolean) {
+async function describe(app: DownloadApp, grant: Grant, attachmentId: string, file: CloudAttachment, renew: boolean) {
     if (!grant.binding || grant.status !== 'active' || grant.expires <= Date.now()) throw Error('Unavailable');
     const { store, cipher } = app;
     const key = slot(grant, attachmentId);
     const info = { name: file.name, mimeType: file.mimeType, sizeBytes: fileSize(file), attachmentId };
-    const previous = store.findIssuer(current, key);
+    const previous = await store.findIssuer(current, key);
     let active = previous && cipher.open(current + key, previous.payload) as Ticket;
     // Older plugins cache the original tools. An authenticated reread of the
     // pending message also requests replacements for already claimed files.
-    if (active && (renew || store.findIssuer(ticket, digest(active.token))?.consumed !== null)) {
-        store.removeIssuer(ticket, digest(active.token));
+    if (active && (renew || (await store.findIssuer(ticket, digest(active.token)))?.consumed !== null)) {
         active = undefined;
     }
     if (!active) {
@@ -50,8 +49,18 @@ function describe(app: DownloadApp, grant: Grant, attachmentId: string, file: Cl
         // claim row so a racing request can never consume the replacement ticket.
         const id = digest(active.token);
         const fields = { uid: null, binding: grant.binding, owner: grant.owner, expires };
-        store.saveIssuer({ ...fields, kind: ticket, id, payload: cipher.seal(ticket + id, active) });
-        store.saveIssuer({ ...fields, kind: current, id: key, payload: cipher.seal(current + key, active) });
+        await store.saveIssuer({ ...fields, kind: ticket, id, payload: cipher.seal(ticket + id, active) });
+        const won = await replaceIssuer(store, previous?.payload ?? null,
+            { ...fields, kind: current, id: key, payload: cipher.seal(current + key, active) });
+        if (!won) {
+            await store.removeIssuer(ticket, id);
+            const winner = await store.findIssuer(current, key);
+            if (!winner) throw Error('Unavailable');
+            active = cipher.open(current + key, winner.payload) as Ticket;
+        } else if (previous) {
+            const old = cipher.open(current + key, previous.payload) as Ticket;
+            await store.removeIssuer(ticket, digest(old.token));
+        }
     }
     return { ...info, downloadUrl: app.origin + '/api/mcp/attachments/' + active.token,
         expiresAt: new Date(active.expires).toISOString() };
@@ -61,15 +70,15 @@ export function describeFile(app: DownloadApp, grant: Grant, turn: CloudTurn, fi
     return describe(app, grant, [turn.clientId, turn.requestId, index].join('.'), file, false);
 }
 
-export function renewFile(app: DownloadApp, grant: Grant, attachmentId: string) {
-    return describe(app, grant, attachmentId, resolveFile(app.store, grant, attachmentId), true);
+export async function renewFile(app: DownloadApp, grant: Grant, attachmentId: string) {
+    return describe(app, grant, attachmentId, await resolveFile(app.store, grant, attachmentId), true);
 }
 
 export async function openDownload(app: DownloadApp, token: string,
     authorize: (id: string) => Promise<{ grant: Grant; store: InboxStore }>) {
     const { store, cipher } = app;
     const id = digest(token);
-    const row = store.findIssuer(ticket, id);
+    const row = await store.findIssuer(ticket, id);
     if (!row) throw Error('Unavailable');
     const value = cipher.open(ticket + id, row.payload) as Ticket;
     const access = await authorize(value.grantId);
@@ -77,24 +86,24 @@ export async function openDownload(app: DownloadApp, token: string,
     if (access.store !== store || grant.binding !== value.binding || grant.status !== 'active' ||
         grant.id !== value.grantId || value.expires <= Date.now()) throw Error('Unavailable');
     const key = slot(grant, value.attachmentId);
-    const pointer = store.findIssuer(current, key);
+    const pointer = await store.findIssuer(current, key);
     if (!pointer || (cipher.open(current + key, pointer.payload) as Ticket).token !== token) throw Error('Unavailable');
-    const file = resolveFile(store, grant, value.attachmentId);
+    const file = await resolveFile(store, grant, value.attachmentId);
     const bytes = Buffer.from(file.data, file.mimeType === 'text/plain' ? 'utf8' : 'base64');
     return {
         grant, file, bytes, used: row.consumed !== null,
-        claim() {
-            store.consumeIssuer(ticket, id);
+        async claim() {
+            await store.consumeIssuer(ticket, id);
         },
-        interrupted(etag: string) {
-            if (!store.findIssuer(ticket, id)?.consumed) return;
-            store.saveIssuer({ kind: resume, id, uid: null, binding: grant.binding, owner: grant.owner,
+        async interrupted(etag: string) {
+            if (!(await store.findIssuer(ticket, id))?.consumed) return;
+            await store.saveIssuer({ kind: resume, id, uid: null, binding: grant.binding, owner: grant.owner,
                 expires: Math.min(value.expires, Date.now() + 60_000), payload: cipher.seal(resume + id, etag) });
         },
-        resume(etag: string | undefined) {
-            const pending = store.findIssuer(resume, id);
+        async resume(etag: string | undefined) {
+            const pending = await store.findIssuer(resume, id);
             if (!pending || !etag || etag !== cipher.open(resume + id, pending.payload)) throw Error('Unavailable');
-            store.consumeIssuer(resume, id);
+            await store.consumeIssuer(resume, id);
         },
     };
 }

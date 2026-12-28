@@ -18,13 +18,13 @@ import { subscription } from './dot';
 import { packQuestion, presentTurn, unpackQuestion } from './attachments';
 import type { Grant } from './store';
 
-function present(g: Grant, app: Exclude<Awaited<ReturnType<typeof availability>>, string>): CloudAgent {
+async function present(g: Grant, app: Exclude<Awaited<ReturnType<typeof availability>>, string>): Promise<CloudAgent> {
     const provider = isMuse(g.binding) ? 'muse' : app.dot || app.muse ? 'chatgpt' : 'grok';
-    const sub = provider === 'chatgpt' && app.dot && g.ready === 1 ? subscription(app, g) : undefined;
+    const sub = provider === 'chatgpt' && app.dot && g.ready === 1 ? await subscription(app, g) : undefined;
     return {
         id: g.id, name: g.name, createdAt: g.created, provider, status: g.status,
         capabilities: ['inbox.read', 'inbox.reply'],
-        ...(provider === 'muse' ? museDelivery(app.store, g, app.origin) : app.dot
+        ...(provider === 'muse' ? await museDelivery(app.store, g, app.origin) : app.dot
             ? { delivery: { kind: 'events' as const, ready: !!sub }, lastContactAt: sub?.renewed ?? sub?.verified }
             : { delivery: { kind: 'routine' as const, ready: g.ready === 1 } }),
         ...(['testing', 'active'].includes(g.status) ? { accessExpiresAt: g.expires } : {}),
@@ -65,8 +65,8 @@ async function handle(event: H3Event, action: Action) {
     const currentClient = getHeader(event, 'x-or3-inbox-version') === '2';
     const tools = !!store.agentTools && getHeader(event, 'x-or3-agent-tools') === '1' &&
         can(session, 'workspace.write', { kind: 'workspace', id: workspace }).allowed;
-    const view = (g: Grant) => {
-        const agent = present(g, app);
+    const view = async (g: Grant) => {
+        const agent = await present(g, app);
         if (currentClient) agent.revision = g.sequence;
         else delete agent.lastBackupAt;
         if (tools && agent.status === 'active') agent.tools = true;
@@ -81,14 +81,19 @@ async function handle(event: H3Event, action: Action) {
             ...app.muse ? [{ provider: 'muse', trial: true, setup: { endpoint: app.resource, clientId: museClient } }] : [],
             ...!direct ? [{ provider: 'grok', trial: true }] : [],
         ],
-        agents: store.list(actor).map(g => view(g.generation === generation && (g.status === 'pending' || g.expires > Date.now()) ? g : store.revoke(g.id))),
+        agents: await Promise.all((await store.list(actor)).map(async g => {
+            if (g.generation !== generation || (g.status !== 'pending' && g.expires <= Date.now())) {
+                return view(await store.revoke(g.id));
+            }
+            return view(g);
+        })),
     };
     if (action === 'invite') {
         const input = createCloudAgent.parse(body);
         if (direct || input.provider !== 'grok') fail('denied');
         const code = Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
-        const grant = store.invite(actor, input.name, digest(code), generation);
-        return { agent: view(grant), code, clientId: app.clientId, endpoint: app.resource, expiresAt: grant.expires };
+        const grant = await store.invite(actor, input.name, digest(code), generation);
+        return { agent: await view(grant), code, clientId: app.clientId, endpoint: app.resource, expiresAt: grant.expires };
     }
     if (action === 'consent' && direct) {
         const input = connectInbox.parse(body);
@@ -100,16 +105,16 @@ async function handle(event: H3Event, action: Action) {
                 // The explicit OAuth approval is for a new, empty chat only. Reuse the store's
                 // one-shot pairing and test queue without sending either code to the browser.
                 const key = digest(randomUUID());
-                created = store.invite(actor, input.name, key, generation).id;
+                created = (await store.invite(actor, input.name, key, generation)).id;
                 const test = String(randomInt(1000000)).padStart(6, '0');
-                store.pair(actor, key, binding, test, generation);
-                store.confirm(created, test);
+                await store.pair(actor, key, binding, test, generation);
+                await store.confirm(created, test);
                 // A pull connector is ready to read immediately. It has no callback.
-                if (input.provider === 'muse') store.routine(created);
+                if (input.provider === 'muse') await store.routine(created);
             }, input.provider);
             return { redirect };
         } catch (error) {
-            if (created) store.cancelSetup(created);
+            if (created) await store.cancelSetup(created);
             throw error;
         }
     }
@@ -118,17 +123,17 @@ async function handle(event: H3Event, action: Action) {
         const challenge = String(randomInt(1000000)).padStart(6, '0');
         let name = '';
         const redirect = await app.consent(event.node.req, event.node.res, uid, owner, async binding => {
-            name = store.pair(actor, digest(code), binding, challenge, generation).name;
+            name = (await store.pair(actor, digest(code), binding, challenge, generation)).name;
         });
         return { name, challenge, redirect };
     }
     const id = getRouterParam(event, 'id') ?? '';
-    const g = store.get(id);
+    const g = await store.get(id);
     if (!owns(g, owner, workspace)) fail('missing');
     event.context.inboxGrantId = g.id;
     switch (action) {
         case 'tools': {
-            const { grant, mayUseTools } = await authorize(id);
+            const { grant, mayUseTools } = await authorize(id, false, store);
             if (!tools || !mayUseTools) fail('denied');
             if (event.method === 'GET') return catalog(store, grant);
             const change = toolAction.parse(body);
@@ -136,81 +141,81 @@ async function handle(event: H3Event, action: Action) {
         }
         case 'page': {
             const query = paging.parse(getQuery(event));
-            const page = store.page(id, query.after, query.before);
+            const page = await store.page(id, query.after, query.before);
             // Strict older clients don't understand the optional status.
             if (!query.before && getHeader(event, 'x-or3-muse-recovery') === '1' && isMuse(g.binding) &&
-                app.muse && store.findIssuer('MuseSignal', id)) page.museRecovery = store.museRecovery?.(id);
-            return { ...page, turns: page.turns.map(turn => {
+                app.muse && await store.findIssuer('MuseSignal', id)) page.museRecovery = await store.museRecovery?.(id);
+            return { ...page, turns: await Promise.all(page.turns.map(async turn => {
                 const item = presentTurn(turn);
                 if (tools && g.status === 'active' && turn.state === 'fetched') {
-                    const calls = reviews(store, g, turn.requestId);
+                    const calls = await reviews(store, g, turn.requestId);
                     if (calls.length) return { ...item, tools: calls };
                 }
                 return item;
-            }) };
+            })) };
         }
         case 'status': {
-            const turn = store.status(id, getRouterParam(event, 'client') ?? '') ?? fail('missing');
+            const turn = await store.status(id, getRouterParam(event, 'client') ?? '') ?? fail('missing');
             const { attachment } = getQuery(event);
             if (attachment === undefined) return presentTurn(turn);
             if (typeof attachment !== 'string' || !/^\d+$/.test(attachment)) fail('invalid');
             return unpackQuestion(turn.text).files?.[Number(attachment)] ?? fail('missing');
         }
         case 'cancelSetup': {
-            store.cancelSetup(id, !direct);
+            await store.cancelSetup(id, !direct);
             if (!direct) {
                 await removeRoutine(store, g);
-                store.erase(id);
+                await store.erase(id);
             }
             return { ok: true };
         }
         case 'disconnect': {
             // A pre-v2 tab used this same request for Cancel setup.
             if (!currentClient) fail('conflict');
-            const revoked = store.revoke(id);
+            const revoked = await store.revoke(id);
             wakeMuse(id);
-            if (direct) store.cleaned(id);
+            if (direct) await store.cleaned(id);
             else await removeRoutine(store, revoked);
-            return view(store.get(id)!);
+            return view(await store.get(id) ?? fail('missing'));
         }
         case 'erase':
             if (!currentClient || g.status !== 'revoked') fail('conflict');
-            store.erase(id);
+            await store.erase(id);
             return { ok: true };
         case 'confirm':
             if (g.generation !== generation) fail('denied');
-            return view(store.confirm(id, confirmCloudAgent.parse(body).challenge));
+            return view(await store.confirm(id, confirmCloudAgent.parse(body).challenge));
         case 'wake': {
             const { enabled } = z.strictObject({ enabled: z.boolean() }).parse(body);
-            const { grant } = await authorize(id);
-            setMuseDelivery(store, grant, enabled);
+            const { grant } = await authorize(id, false, store);
+            await setMuseDelivery(store, grant, enabled);
             return view(grant);
         }
         case 'routine':
             if (direct) fail('denied');
-            return view(await saveRoutine(g, setCloudRoutine.parse(body)));
+            return view(await saveRoutine(store, g, setCloudRoutine.parse(body)));
         case 'send': {
             if (body && typeof body === 'object' && 'text' in body && typeof body.text === 'string' &&
                 Buffer.byteLength(body.text) > CLOUD_TEXT_BYTES) fail('too_long');
             const input = sendCloudTurn.parse(body);
-            await authorize(id);
-            if (!isMuse(g.binding) && app.dot && (!subscription(app, g) || process.env.OR3_MCP_DISPATCH !== 'true')) fail('denied');
-            const turn = store.send(id, input.clientId, packQuestion(input.text, input.attachments));
+            await authorize(id, false, store);
+            if (!isMuse(g.binding) && app.dot && (!await subscription(app, g) || process.env.OR3_MCP_DISPATCH !== 'true')) fail('denied');
+            const turn = await store.send(id, input.clientId, packQuestion(input.text, input.attachments));
             if (isMuse(g.binding)) wakeMuse(id);
             return presentTurn(turn);
         }
         case 'retry': {
             z.strictObject({}).parse(body);
-            const { grant } = await authorize(id);
+            const { grant } = await authorize(id, false, store);
             if (!isMuse(grant.binding) || grant.status !== 'active' || !store.retryMuse ||
-                !store.findIssuer('MuseSignal', id)) fail('denied');
-            store.retryMuse(id, getRouterParam(event, 'request') ?? '');
+                !await store.findIssuer('MuseSignal', id)) fail('denied');
+            await store.retryMuse(id, getRouterParam(event, 'request') ?? '');
             wakeMuse(id);
             return { ok: true };
         }
         case 'stop':
-            await authorize(id);
-            return presentTurn(store.stop(id, getRouterParam(event, 'request') ?? ''));
+            await authorize(id, false, store);
+            return presentTurn(await store.stop(id, getRouterParam(event, 'request') ?? ''));
     }
 }
 

@@ -4,7 +4,7 @@ import { createApp, createRouter, toNodeListener } from 'h3';
 import { createServer } from 'node:http';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { openInboxSqlite } from './sqlite';
+import { asyncStore, openInboxSqlite } from './sqlite';
 import { cloudInvitation, cloudTurn, cloudTurnsPage } from '../../../shared/mcp/cloud-agents';
 import { registerInboxStore } from '../store';
 import { testRuntimeConfig } from '../../../tests/setup';
@@ -17,13 +17,13 @@ import { startAgent } from './agent';
 import { deliver, destination, dispatch } from '../routine';
 import { availability } from '../runtime';
 
-const fixture = vi.hoisted(() => ({ owner: 'owner', workspace: 'ws', member: true, enabled: true, limited: false, secret: '', storeAway: false }));
+const fixture = vi.hoisted(() => ({ provider: 'sqlite', owner: 'owner', workspace: 'ws', member: true, enabled: true, limited: false, secret: '', storeAway: false }));
 vi.mock('../../api/agents/_request', () => ({ readAgentsSwitch: async () => ({ enabled: fixture.enabled, generation: 1 }) }));
 vi.mock('../../api/workspaces/_helpers', () => ({
     requireWorkspaceSession: async () => ({ user: { id: fixture.owner }, workspace: { id: fixture.workspace } }),
 }));
 vi.mock('../../auth/store/registry', () => ({
-    getAuthWorkspaceStore: () => ({ listUserWorkspaces: async () => fixture.member ? [{ id: 'ws', name: 'test', role: 'owner' }] : [] }),
+    getAuthWorkspaceStore: (id: string) => id !== fixture.provider ? null : ({ listUserWorkspaces: async () => fixture.member ? [{ id: 'ws', name: 'test', role: 'owner' }] : [] }),
 }));
 vi.mock('../../secrets/registry', () => ({ accountVaultInventory: () => undefined, getActiveSecretStore: () => ({
     inspect: async () => fixture.secret ? { ref: { revision: 1 }, state: 'available' } : null,
@@ -36,11 +36,13 @@ vi.mock('../../secrets/registry', () => ({ accountVaultInventory: () => undefine
 }) }));
 vi.mock('../../utils/rate-limit/store', () => ({ getRateLimitProvider: () => ({ checkAndRecord: async () => ({ allowed: !fixture.limited }) }) }));
 
-it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and revokes', async () => {
+it.each(['sqlite', 'convex'])('pairs and answers through HTTP with %s, enforces ownership, redacts and revokes', async provider => {
+    fixture.provider = provider;
+    fixture.enabled = true;
     const sqlite = await openInboxSqlite();
     const config = testRuntimeConfig.value as Record<string, unknown>;
     testRuntimeConfig.value = { ...config, auth: { enabled: true },
-        sync: { provider: 'sqlite' }, secrets: { namespace: 'test' }, security: { proxy: {} } };
+        sync: { provider }, secrets: { namespace: 'test' }, security: { proxy: {} } };
     const log = vi.spyOn(console, 'info').mockImplementation(() => {});
     const app = createApp();
     const router = createRouter();
@@ -72,7 +74,7 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
     try {
         expect(await availability()).toBe('no_store');
         const { store } = sqlite;
-        registerInboxStore({ id: 'sqlite', create: () => store });
+        registerInboxStore({ id: provider, create: () => provider === 'sqlite' ? store : asyncStore(store) });
         const active = await availability();
         expect(typeof active === 'string' ? active : 'ready').toBe('ready');
         expect((await fetch(origin + '/api/mcp', { headers: { cookie: 'session=fake' } })).status).toBe(401);

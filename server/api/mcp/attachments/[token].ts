@@ -14,7 +14,7 @@ export default defineEventHandler(async event => {
     try {
         await limit(event, 'download:' + visitor(event).address, 120);
         const app = await runtime();
-        const transfer = await openDownload(app, token, authorize);
+        const transfer = await openDownload(app, token, id => authorize(id, false, app.store));
         const { bytes, file, grant } = transfer;
         grantId = grant.id;
         const range = getHeader(event, 'range');
@@ -24,10 +24,10 @@ export default defineEventHandler(async event => {
             const offset = /^bytes=([1-9]\d*)-$/.exec(range ?? '');
             start = Number(offset?.[1]);
             if (event.method !== 'GET' || !offset || start >= bytes.length) return refuse();
-            transfer.resume(getHeader(event, 'if-range'));
+            await transfer.resume(getHeader(event, 'if-range'));
         } else {
             if (range && range !== 'bytes=0-') return refuse();
-            if (event.method === 'GET') transfer.claim();
+            if (event.method === 'GET') await transfer.claim();
         }
         setResponseHeaders(event, { 'Content-Type': file.mimeType, 'Content-Length': bytes.length - start,
             'Content-Disposition': "attachment; filename*=UTF-8''" + name });
@@ -43,8 +43,7 @@ export default defineEventHandler(async event => {
             const res = event.node.res;
             res.once('close', () => {
                 if (res.writableFinished) return;
-                try { transfer.interrupted(etag); }
-                catch { audit('attachment_resume', 'denied', grant.id); }
+                void transfer.interrupted(etag).catch(() => audit('attachment_resume', 'denied', grant.id));
             });
         }
         audit(start ? 'attachment_resume' : 'attachment_download', 'claimed', grant.id);

@@ -9,7 +9,7 @@ export const toolSearch = z.strictObject({
     offset: z.number().int().min(0).max(10000).optional(),
 });
 
-export function permissions(store: InboxStore, grant: Grant): ToolGrant[] {
+export async function permissions(store: InboxStore, grant: Grant): Promise<ToolGrant[]> {
     if (grant.status !== 'active' || !store.agentTools) return [];
     return store.agentTools(grant.id, null, grants => ({ value: grantList.parse(JSON.parse(grants)) }));
 }

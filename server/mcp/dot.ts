@@ -5,7 +5,7 @@ import { request } from 'undici';
 import { z } from 'zod';
 import { validateWebhookUrl } from '../utils/webhooks/url-validator';
 import { createSsrfSafeAgent } from '../utils/webhooks/ssrf-safe-agent';
-import type { Grant, InboxStore } from './store';
+import { removeCurrentIssuer, replaceIssuer, type Grant, type InboxStore } from './store';
 import type { recordCipher } from './adapter';
 
 const name = 'inbox.message';
@@ -28,11 +28,11 @@ const subscriptionId = (grant: Grant, url: string) =>
     createHash('sha256').update(JSON.stringify([grant.id, grant.binding, name, {}, url])).digest('hex');
 
 // The issuer table already expires records and atomically drops them on grant revocation.
-export function subscription({ store, cipher }: App, g: Grant) {
-    const row = store.findIssuer(kind, g.id);
+export async function subscription({ store, cipher }: App, g: Grant) {
+    const row = await store.findIssuer(kind, g.id);
     if (!row) return;
     const sub = cipher.open(kind + g.id, row.payload) as Subscription;
-    if (sub.expires > Date.now() && sub.id === subscriptionId(g, sub.url)) return sub;
+    if (sub.expires > Date.now() && sub.id === subscriptionId(g, sub.url)) return { ...sub, sealed: row.payload };
 }
 
 async function post(app: App, sub: Subscription, id: string, payload: object, beforeSend?: () => Promise<void>) {
@@ -85,7 +85,7 @@ export function registerDot(server: McpServer, app: App, access: () => Promise<{
         const { grant } = await access();
         const { url, secret } = params.delivery;
         const id = subscriptionId(grant, url);
-        const current = subscription(app, grant);
+        const current = await subscription(app, grant);
         // A second conversation must never silently take over this inbox.
         if (current && current.id !== id) throw new McpError(-32602, 'Stop monitoring in the first chat before connecting another.');
         const now = Date.now();
@@ -109,26 +109,27 @@ export function registerDot(server: McpServer, app: App, access: () => Promise<{
             }
         }
         await access();
-        const latest = subscription(app, grant);
-        if (sub.expires <= Date.now() || latest?.secret !== current?.secret || latest?.id !== current?.id) throw new McpError(-32602, 'Subscription changed. Try again.');
-        app.store.reserveRoutine(grant.id);
-        app.store.saveIssuer({ kind, id: grant.id, binding: grant.binding, owner: grant.owner, uid: null,
-            payload: app.cipher.seal(kind + grant.id, sub), expires: sub.expires });
-        app.store.routine(grant.id);
+        await app.store.reserveRoutine(grant.id);
+        if (sub.expires <= Date.now() || !await replaceIssuer(app.store, current?.sealed ?? null, {
+            kind, id: grant.id, binding: grant.binding, owner: grant.owner, uid: null,
+            payload: app.cipher.seal(kind + grant.id, sub), expires: sub.expires,
+        })) throw new McpError(-32602, 'Subscription changed. Try again.');
+        await app.store.routine(grant.id);
         return { id, refreshBefore: new Date(sub.expires).toISOString(), cursor: null, truncated: false };
     });
     server.server.setRequestHandler(z.object({ method: z.literal('events/unsubscribe'), params: identity }), async ({ params }) => {
         const { grant } = await access();
-        if (subscription(app, grant)?.id === subscriptionId(grant, params.delivery.url))
-            app.store.removeIssuer(kind, grant.id);
+        const current = await subscription(app, grant);
+        if (current?.id === subscriptionId(grant, params.delivery.url))
+            await removeCurrentIssuer(app.store, kind, grant.id, current.sealed);
         return {};
     });
 }
 
 export async function deliverDot(app: App, grant: Grant, requestId: string, beforeSend: () => Promise<void>) {
-    const sub = subscription(app, grant);
+    const sub = await subscription(app, grant);
     if (!sub) return 'deferred';
-    const turn = app.store.page(grant.id).turns.find(t => t.requestId === requestId);
+    const turn = (await app.store.page(grant.id)).turns.find(t => t.requestId === requestId);
     if (!turn) return 'uncertain';
     let failure: 'failed' | 'deferred' | 'uncertain' = 'failed';
     try {
@@ -136,7 +137,7 @@ export async function deliverDot(app: App, grant: Grant, requestId: string, befo
             eventId: requestId, name, timestamp: new Date(turn.createdAt).toISOString(), data: { requestId }, cursor: null,
         }, async () => {
             await beforeSend();
-            const latest = subscription(app, grant);
+            const latest = await subscription(app, grant);
             if (latest?.id !== sub.id || latest.secret !== sub.secret) {
                 failure = 'deferred';
                 throw Error('denied');
@@ -145,7 +146,7 @@ export async function deliverDot(app: App, grant: Grant, requestId: string, befo
             failure = 'uncertain';
         });
         if (status >= 200 && status < 300) return 'accepted';
-        if (status === 410 && subscription(app, grant)?.verified === sub.verified) app.store.removeIssuer(kind, grant.id);
+        if (status === 410) await removeCurrentIssuer(app.store, kind, grant.id, sub.sealed);
         // Only "failed" goes through the store's bounded retry queue.
         return status === 429 || status === 408 || status >= 500 ? 'failed' : 'uncertain';
     } catch {

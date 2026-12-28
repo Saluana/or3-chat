@@ -38,9 +38,9 @@ function serverTool(spec: ToolSpec) {
     if (!tool || tool.requiresJob || tool.runtime === 'client' || !sameSpec(specFor(tool), spec)) fail('conflict');
     return tool;
 }
-export function catalog(store: InboxStore, grant: Grant) {
+export async function catalog(store: InboxStore, grant: Grant) {
     return {
-        grants: permissions(store, grant),
+        grants: await permissions(store, grant),
         server: listServerTools().filter(tool => tool.runtime !== 'client' && !tool.requiresJob).map(specFor),
     };
 }
@@ -49,12 +49,12 @@ function status(call: Call, grants: ToolGrant[]): ToolReview['state'] {
     if (call.state === 'running' && Date.now() - call.started > TOOL_RUNNING_MS) return 'uncertain';
     return call.state;
 }
-export function reviews(store: InboxStore, grant: Grant, request: string) {
+export async function reviews(store: InboxStore, grant: Grant, request: string) {
     return transaction(store, grant, request, ({ grants, calls }) => ({
         value: calls.map(({ claim: _claim, remember: _remember, result: _result, ...call }) => ({ ...call, state: status(call, grants) })),
     }));
 }
-export function result(store: InboxStore, grant: Grant, ref: Ref) {
+export async function result(store: InboxStore, grant: Grant, ref: Ref) {
     return transaction(store, grant, ref.requestId, ({ grants, calls }) => {
         const call = calls.find(c => c.callId === ref.callId) ?? fail();
         const state = status(call, grants);
@@ -63,7 +63,7 @@ export function result(store: InboxStore, grant: Grant, ref: Ref) {
 }
 
 export async function invoke(store: InboxStore, grant: Grant, input: ToolInput) {
-    const permission = transaction<ToolGrant | null>(store, grant, input.requestId, ({ grants, calls }) => {
+    const permission = await transaction<ToolGrant | null>(store, grant, input.requestId, ({ grants, calls }) => {
         const old = calls.find(c => c.callId === input.callId);
         if (old) {
             if (old.name !== input.name || JSON.stringify(old.arguments) !== JSON.stringify(input.arguments)) fail('conflict');
@@ -87,7 +87,7 @@ export async function invoke(store: InboxStore, grant: Grant, input: ToolInput) 
 
 export async function decide(store: InboxStore, grant: Grant, action: Exclude<ToolAction, { action: 'set' }>): Promise<{ claim?: string; permission?: ToolGrant; args?: ToolInput['arguments'] }> {
     const { requestId, callId, version } = action;
-    const claimed = transaction<{ call: Call; permission: ToolGrant; claim: string } | null>(
+    const claimed = await transaction<{ call: Call; permission: ToolGrant; claim: string } | null>(
         store, grant, requestId, ({ grants, calls }) => {
             const call = calls.find(c => c.callId === callId && c.version === version) ?? fail();
             const permission = grants.find(g => g.version === version) ?? fail();
@@ -138,7 +138,7 @@ export async function decide(store: InboxStore, grant: Grant, action: Exclude<To
     return {};
 }
 
-export function configure(store: InboxStore, grant: Grant, action: Extract<ToolAction, { action: 'set' }>) {
+export async function configure(store: InboxStore, grant: Grant, action: Extract<ToolAction, { action: 'set' }>) {
     const { spec, mode, previous } = action;
     if (mode !== 'off') {
         if (!validateToolDefinition({ type: 'function', function: spec }).valid) fail('invalid');
