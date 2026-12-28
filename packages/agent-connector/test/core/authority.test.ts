@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import {
+    cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync,
+    symlinkSync, writeFileSync,
+} from 'node:fs';
+import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { HostAuthority, JournalStore, remoteClosed } from '../../src/index.ts';
+import { markFormat, prepareData } from '../../src/control/data.ts';
+import { AgentApi, HostAuthority, JournalStore, remoteClosed } from '../../src/index.ts';
 import { linkingCopy, removeUpgradeCopies } from '../../src/storage/upgrade-copies.ts';
 import { fixture, linkDevice, owner, toggles } from './fixture.ts';
 
@@ -130,7 +135,7 @@ test('data from before linked devices is copied first, and its old devices are n
 
 test('deleting for good includes the copies from before an upgrade', (t) => {
     const f = fixture(t);
-    const [inside, beside, other] = [join(f.dataDir, linkingCopy), f.dataDir + '.before-upgrade-1', f.dataDir + '-mine'];
+    const [inside, beside, other] = [join(f.dataDir, linkingCopy), f.dataDir + '.before-upgrade-0123456789ab-Ab3dE9', f.dataDir + '-mine'];
     t.after(() => { for (const path of [beside, other]) rmSync(path, { recursive: true, force: true }); });
     writeFileSync(inside, 'old');
     for (const path of [beside, other]) mkdirSync(path);
@@ -138,6 +143,99 @@ test('deleting for good includes the copies from before an upgrade', (t) => {
     assert.deepEqual([inside, beside, other].map((path) => existsSync(path)), [true, true, true]);
     removeUpgradeCopies(f.dataDir);
     assert.deepEqual([inside, beside, other].map((path) => existsSync(path)), [false, false, true]);
+});
+
+const week = 7 * 24 * 60 * 60_000;
+const age = (path: string) => lutimesSync(path, new Date(Date.now() - week - 60_000), new Date(Date.now() - week - 60_000));
+
+// The last one has characters that mean something in a pattern.
+for (const base of ['agent-connector', 'agent.connector+1(test)'])
+    test(`only copies OR3 made itself are removed next to ${base}`, (t) => {
+        const root = mkdtempSync(join(import.meta.dirname, '.test-'));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const dataDir = join(root, base);
+        const real = base + '.before-upgrade-0123456789ab-Ab3dE9';
+        const unfinished = base + '.copying-Zz09aB';
+        const linking = ['', '.' + randomUUID(), `.${randomUUID()}-journal`, '-wal', '-shm', '-journal']
+            .map((end) => join(base, linkingCopy + end));
+        const ours = [real, unfinished, ...linking];
+        const outside = join(root, 'outside');
+        const link = base + '.copying-Link01';
+        const linkedSnapshot = base + '.before-upgrade-0123456789ab-Link01';
+        const file = base + '.before-upgrade-0123456789ab-File01';
+        const folders = [
+            real + ' copy', real + ' copy 2', unfinished + ' copy', base + '.before-upgrade-2026-12-27',
+            base + '.before-upgrade-1', base + '.before-upgrade-0123456789AB-Upper1', base + '.copying-personal',
+            base + '-mine', 'other.before-upgrade-0123456789ab-Ab3dE9', 'agentXconnector+1(test).copying-Zz09aB',
+        ];
+        const theirs = [...folders, link, linkedSnapshot, file];
+        mkdirSync(outside);
+        writeFileSync(join(outside, 'keep'), 'mine');
+        mkdirSync(dataDir);
+        for (const name of folders) {
+            mkdirSync(join(root, name));
+            writeFileSync(join(root, name, 'keep'), 'mine');
+        }
+        for (const name of [link, linkedSnapshot]) symlinkSync(outside, join(root, name));
+        writeFileSync(join(root, file), 'mine');
+        const make = () => {
+            for (const name of [real, unfinished]) {
+                mkdirSync(join(root, name));
+                writeFileSync(join(root, name, 'journal.sqlite'), 'old chats');
+            }
+            for (const name of linking) writeFileSync(join(root, name), 'old chats');
+        };
+        const left = (names: string[]) => names.filter((name) => lstatSync(join(root, name), { throwIfNoEntry: false }));
+
+        make();
+        for (const name of theirs) age(join(root, name));
+        removeUpgradeCopies(dataDir, week);
+        assert.deepEqual(left(ours), ours, 'a recent copy stays');
+        assert.deepEqual(left(theirs), theirs);
+        for (const name of ours) age(join(root, name));
+        removeUpgradeCopies(dataDir, week);
+        assert.deepEqual(left(ours), [], 'an old copy goes');
+        assert.deepEqual(left(theirs), theirs);
+        make();
+        removeUpgradeCopies(dataDir);
+        assert.deepEqual(left(ours), [], 'any copy goes when a chat is deleted');
+        assert.deepEqual(left(theirs), theirs);
+        for (const name of folders) assert.equal(readFileSync(join(root, name, 'keep'), 'utf8'), 'mine');
+        assert.equal(readFileSync(join(outside, 'keep'), 'utf8'), 'mine');
+    });
+
+test('a copy someone made is no substitute for a snapshot, and deleting a chat leaves it alone', async (t) => {
+    const f = fixture(t);
+    const { dataDir } = f;
+    const root = join(dataDir, '..');
+    const beside = () => readdirSync(root).filter((name) => name.startsWith(basename(dataDir) + '.')).sort();
+    const snapshots = () => beside().filter((name) => /\.before-upgrade-[0-9a-f]{12}-[A-Za-z0-9]{6}$/.test(name));
+    t.after(() => { for (const name of beside()) rmSync(join(root, name), { recursive: true, force: true }); });
+    f.close();
+    prepareData(dataDir);
+    const [first] = snapshots();
+    assert.ok(first);
+    // All that is left is a copy made in Finder.
+    const mine = first + ' copy';
+    cpSync(join(root, first), join(root, mine), { recursive: true });
+    rmSync(join(root, first), { recursive: true });
+    prepareData(dataDir);
+    const [second] = snapshots();
+    assert.ok(second, 'there is a snapshot again');
+    // Trying the upgrade again keeps that one, and both stay when it works.
+    prepareData(dataDir);
+    markFormat(dataDir);
+    assert.deepEqual(beside(), [mine, second].sort());
+
+    const store = f.reopen();
+    const api = new AgentApi({ store });
+    await api.start();
+    t.after(() => api.close());
+    const { id } = store.listThreads(owner)[0]!;
+    const deleted = await api.connect({ kind: 'local' }).request({ method: 'DELETE', path: `/api/threads/${id}`, body: { hostGeneration: 1, bindingGeneration: 1 } });
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+    assert.deepEqual(beside(), [mine]);
+    assert.ok(existsSync(join(root, mine, 'journal.sqlite')));
 });
 
 test('new data has nothing to copy, and its keys stay the same', (t) => {
