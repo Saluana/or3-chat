@@ -79,14 +79,14 @@ export function useServer() {
     }
     function cancel() {
         abandonCheck();
-        void ask({ action: 'cancel' });
+        void ask({ action: 'cancelServer' });
     }
     /** Going elsewhere drops the try, so a late answer can't change servers behind the person's back. */
     function leave() {
         if (doing.value === 'signing-in') cancel();
         else if (doing.value === 'checking') abandonCheck();
     }
-    // A sign-in already in the browser may still finish. The app has one cancel, and other sign-ins use it too.
+    // Closing Settings lets a sign-in already in the browser finish.
     onScopeDispose(() => {
         if (doing.value === 'checking') abandonCheck();
     });

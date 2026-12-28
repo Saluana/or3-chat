@@ -66,11 +66,6 @@ const BACKGROUNDS: Record<ShopBannerArtwork, string> = { shapes: '#f7f0eb', sunr
     overflow: visible;
 }
 
-.shop-banner:has(.shop-banner-headline) svg {
-    width: 38%;
-    overflow: hidden;
-}
-
 .shop-banner-headline {
     position: relative;
     width: 62%;
@@ -114,8 +109,6 @@ const BACKGROUNDS: Record<ShopBannerArtwork, string> = { shapes: '#f7f0eb', sunr
     .shop-banner {
         min-height: 13rem;
     }
-
-    .shop-banner:has(.shop-banner-headline) svg { width: 46%; }
 
     .shop-banner-headline {
         width: 54%;

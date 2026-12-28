@@ -44,7 +44,7 @@ const C = 'https://c.example';
 const see = (check: () => unknown) => vi.waitFor(check, { timeout: 4000, interval: 10 });
 
 /**
- * The Mac app with A in use (or no server), and B and C ready to answer. Like the real one, `cancel` and `forget`
+ * The Mac app with A in use (or no server), and B and C ready to answer. Like the real one, `cancelServer` and `forget`
  * end a sign-in that is still in the browser, and one that isn't ended changes the server.
  */
 async function mac({ signedIn = true, problem, component = DesktopScreen, hash = '' }: {
@@ -66,7 +66,7 @@ async function mac({ signedIn = true, problem, component = DesktopScreen, hash =
         if (action === 'status') return real(request);
         const address = 'address' in request ? request.address : undefined;
         asked.push(address ? `${action} ${address}` : action);
-        if (action === 'cancel' || action === 'forget') {
+        if (action === 'cancelServer' || action === 'forget') {
             for (const item of held) if (item.request.action === 'signIn') item.ended = true;
         }
         if (action === 'check' || action === 'signIn') {
@@ -219,7 +219,7 @@ describe('leaving while the browser is signing in', () => {
         await signingInToB(app);
         await app.click('workspace');
         await app.settle();
-        expect(app.asked).toEqual([`check ${B}`, `signIn ${B}`, 'cancel', 'open']);
+        expect(app.asked).toEqual([`check ${B}`, `signIn ${B}`, 'cancelServer', 'open']);
         expect(await app.now()).toMatchObject({ origin: A, inUse: true });
     });
 
@@ -229,7 +229,7 @@ describe('leaving while the browser is signing in', () => {
         await app.click('back');
         await see(() => expect(app.title()).toBe('Settings'));
         await app.settle();
-        expect(app.asked).toEqual([`check ${B}`, `signIn ${B}`, 'cancel']);
+        expect(app.asked).toEqual([`check ${B}`, `signIn ${B}`, 'cancelServer']);
         expect(await app.now()).toMatchObject({ origin: A, inUse: true });
     });
 
@@ -275,12 +275,12 @@ describe('staying put', () => {
         await signingInToB(app);
         await app.click('cancel-sign-in');
         await app.settle();
-        expect(app.asked).toEqual([`check ${B}`, `signIn ${B}`, 'cancel']);
+        expect(app.asked).toEqual([`check ${B}`, `signIn ${B}`, 'cancelServer']);
         expect(await app.now()).toMatchObject({ origin: A, inUse: true });
         expect(app.title()).toBe('Switch server');
     });
 
-    // The app has one cancel, which would also end an OpenRouter sign-in.
+    // A check that has not reached sign-in can be dropped locally.
     it('closes without a cancel when no sign-in is under way', async () => {
         const app = await mac();
         await app.click('workspace');

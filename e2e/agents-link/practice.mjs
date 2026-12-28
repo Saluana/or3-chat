@@ -157,6 +157,18 @@ try {
     await expect(chat.getByText('You chose: week.')).toHaveCount(1);
     pass('a question is answered as a question');
 
+    await quiet();
+    await send('[sim:ordinary_question]');
+    const pending = question.filter({ has: tab.getByRole('textbox', { name: /Your own answer/ }) });
+    await pending.waitFor();
+    await inView(pending, 'custom-answer');
+    await pending.getByRole('textbox').fill('Last Thursday');
+    await pending.getByRole('button', { name: 'Send answer' }).click();
+    await expect(chat.getByText('You chose: Last Thursday.')).toHaveCount(1);
+    await expect(chat.locator('.agent-queue__row')).toHaveCount(0);
+    await quiet();
+    pass('a written answer reaches the question without queuing another message');
+
     // Turning a phone squeezes the list to nothing for a moment. The end has to stay in view.
     for (const size of [narrow, { width: 844, height: 390 }, narrow, wide]) {
         await tab.setViewportSize(size);

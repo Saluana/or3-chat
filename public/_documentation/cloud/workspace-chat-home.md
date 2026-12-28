@@ -40,7 +40,7 @@ In a signed-in workspace with private media storage, owners can enable chat tool
 - Generated designs support styled text, CSS art, local dates, clocks, countdowns, timers and checklists. OR3 runs the controls in a sandbox, strips scripts, raw URLs in src or href attributes and input fields, and blocks direct network access. OR3 can fill in text, conditions and progress bars from approved sources. Source permissions stay outside the design. Each design is limited to 64 KiB and eight editable settings. Each design supports up to 50 distinct checklist and timer keys with 64 KiB of active progress. Timers accept 1–1,440 minutes.
 - Visible widgets take priority over offscreen ones. If visible cards already occupy all 12 frame slots in the chat, choose **Activate** on a waiting widget to give it a slot.
 
-For a tall chat preview, choose **Expand widget** to read more. If a live read stalls for a minute, choose **Retry** to start a fresh read. If a live widget fails, check whether the source requested a slower refresh, requires access, exceeded the size limit or returned different fields. Retry after fixing the cause.
+For a tall chat preview, choose **Expand widget** to read more. If a live widget fails, check whether the source requested a slower refresh, requires access, exceeded the size limit or returned different fields. Retry after fixing the cause.
 
 ## Use Home tools
 

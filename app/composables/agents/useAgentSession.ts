@@ -191,7 +191,7 @@ export interface ConnectorState {
     pastBindings?: AgentBinding[];
     threads: AgentThread[];
     pastThreads?: AgentThread[];
-    needsYou: { threadId?: string }[];
+    needsYou: { threadId?: string; kind?: NeedsYouItem['kind'] }[];
     catalog: unknown;
     /** Journal position this snapshot reflects. */
     lastEventId?: number;
@@ -212,6 +212,8 @@ export interface ConnectorThreadDetail {
     queueRevision?: number;
 }
 type QueueReply = Pick<ConnectorThreadDetail, 'queue' | 'queueRevision'>;
+type SendOutcome = ({ outcome: 'sent'; turn?: TurnRecord; message?: MessageEvent }
+    | { outcome: 'queued' } | { outcome: 'none' }) & QueueReply;
 
 interface QueuedContent { text: string; attachments: { name: string; mimeType: string; dataBase64: string }[] }
 const toFile = ({ name, mimeType, dataBase64 }: QueuedContent['attachments'][number]) =>
@@ -268,19 +270,26 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** What this tab wrote, so Edit brings back previews too. Other tabs rebuild it from the connector. */
     const queuedDrafts = new Map<string, { threadId: string; draft: AgentDraft }>();
     /** What this tab sent, by request, until the agent takes it. */
-    const sentDrafts = new Map<string, { threadId: string; draft: AgentDraft }>();
+    const sentDrafts = new Map<string, { threadId: string; draft: AgentDraft; unconfirmed?: boolean }>();
     const queueSeen = new Map<string, number>();
     /** Shown while the agent decides whether to take it. */
     const outgoing = new Map<string, AgentQueuedMessage>();
     /** Queue rows with a request under way, so a second tap does nothing. */
-    const changing = new Set<string>();
+    const changing = shallowReactive(new Set<string>());
     /** Half-written answers, by question. They outlast scrolling away and switching chats. */
     const answerDrafts = new Map<string, Record<string, AgentAnswer | undefined>>();
     const seenEvents = new Set<string>();
-    const sending = shallowReactive(new Set<string>());
+    const sending = new Set<string>();
+    /** A Stop pressed before the send was acknowledged belongs to that send alone. */
+    const pendingStops = new Map<string, (requestId?: string) => void>();
     /** Chats whose settings are being read without holding up the composer. */
     const readingSettings = new Set<string>();
-    const preloading = new Set<string>();
+    const paneReads = new Map<string, Promise<boolean | undefined>>();
+    const loadedUpdatedAt = new Map<string, number>();
+    let historyRetry: ReturnType<typeof setTimeout> | undefined;
+    let refreshRevision = 0;
+    let historyGeneration = 0;
+    let latestRefresh: Promise<boolean> | undefined;
     /** Deleted conversations. Late events and reads must not bring them back. */
     const removed = new Set<string>();
     const removalListeners = new Set<(threadId: string) => void>();
@@ -289,6 +298,8 @@ export function createAgentSession(options: AgentSessionOptions) {
     // History and SSE share the connector's journal sequence. A history read
     // must never rewind a newer reply, turn or permission decision.
     const historyThrough = new Map<string, number>();
+    /** Per chat, since a newer reply in one chat says nothing about the others. */
+    const lastMessageSeq = new Map<string, number>();
     const turnSeq = new Map<string, number>();
     const approvalSeq = new Map<string, number>();
     /** Live text that a slower history read may not contain yet. */
@@ -308,12 +319,12 @@ export function createAgentSession(options: AgentSessionOptions) {
             refreshAgain = true;
             return;
         }
-        const epoch = scopeEpoch;
+        const generation = historyGeneration;
         refreshTimer = setTimeout(async () => {
             refreshTimer = undefined;
             refreshing = true;
             await refresh();
-            if (!current(epoch)) return;
+            if (generation !== historyGeneration) return;
             refreshing = false;
             if (refreshAgain) {
                 refreshAgain = false;
@@ -343,12 +354,16 @@ export function createAgentSession(options: AgentSessionOptions) {
     const hostName = (bindingId?: string) =>
         state.bindings.find((b) => b.id === bindingId)?.hostName ?? state.host?.hostName ?? 'your computer';
 
-    function setThreads(threads: AgentThread[]) {
+    function setThreads(threads: AgentThread[], through?: number) {
         threads = threads.filter(t => !removed.has(t.id));
         const existing = new Map(state.threads.map(t => [t.id, t]));
         for (const thread of threads) {
             knownAgentThreadIds.add(thread.id);
             const live = existing.get(thread.id);
+            if (live && through !== undefined && (lastMessageSeq.get(thread.id) ?? 0) > through) {
+                thread.updatedAt = Math.max(thread.updatedAt, live.updatedAt);
+                thread.unreadCount = live.unreadCount;
+            }
             if (live && (live.infoSeq ?? 0) > (thread.infoSeq ?? 0)) {
                 const { infoSeq, usage, title, titleLocked, workingDirectory } = live;
                 Object.assign(thread, { infoSeq, usage, title, titleLocked, workingDirectory });
@@ -357,7 +372,13 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.threads = threads;
     }
 
-    function applySnapshot(snapshot: ConnectorState) {
+    function rememberThread(thread: AgentThread) {
+        if (state.readingLocked || removed.has(thread.id) || !state.bindings.some(b => b.id === thread.bindingId)) return false;
+        if (!state.threads.some(t => t.id === thread.id)) setThreads([thread, ...state.threads]);
+        return true;
+    }
+
+    function applySnapshot(snapshot: ConnectorState, before: AgentThread[]) {
         state.readingLocked = false;
         const previousGeneration = state.host?.hostGeneration;
         const { host } = snapshot;
@@ -369,7 +390,16 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.host = host;
         state.bindings = snapshot.bindings.filter((b) => b.status !== 'disconnected');
         const linked = new Set(state.bindings.map((b) => b.id));
-        setThreads(snapshot.threads.filter((t) => linked.has(t.bindingId)));
+        // Creation and fork receipts can beat a list request already on the wire.
+        // Only preserve those additions until the next list request starts.
+        const threads = snapshot.threads.filter(t => linked.has(t.bindingId));
+        if (before !== state.threads) {
+            const known = new Set([...before, ...threads].map(t => t.id));
+            threads.unshift(...state.threads.filter(t => !known.has(t.id) && linked.has(t.bindingId)));
+        }
+        setThreads(threads, snapshot.lastEventId);
+        // A sleeping host keeps its bindings. An unshared agent can no longer take a held message.
+        if (state.held && !bindingFor(state.held.threadId)) cancelHeld();
         state.pastBindings = snapshot.pastBindings ?? [];
         state.pastThreads = (snapshot.pastThreads ?? []).filter(t => !removed.has(t.id));
         for (const thread of state.pastThreads) knownAgentThreadIds.add(thread.id);
@@ -426,8 +456,11 @@ export function createAgentSession(options: AgentSessionOptions) {
             const thread = state.threads.find(t => t.id === threadId);
             if (thread && detail.thread.errorCode) thread.errorCode = detail.thread.errorCode;
             // History may reach the pane before the corresponding SSE completion.
-            if (thread && through > (snapshotSeq ?? 0) && through >= lastSeq)
+            if (thread && through > (snapshotSeq ?? 0) && through >= (lastMessageSeq.get(threadId) ?? 0)) {
                 thread.unreadCount = detail.thread.unreadCount;
+                thread.updatedAt = Math.max(thread.updatedAt, detail.thread.updatedAt);
+                lastMessageSeq.set(threadId, through);
+            }
         }
         historyThrough.set(threadId, through);
         // A lost POST response leaves only the idempotency key in this tab.
@@ -516,9 +549,14 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (!sent || !turn || ['stored', 'dispatched', 'uncertain'].includes(turn.state)) return;
         sentDrafts.delete(requestId);
         if (turn.state !== 'failed' || !['text_command_blocked', 'session_resume_failed'].includes(turn.code ?? '')) return;
-        const attachments = (sent.draft.attachments as { file: File }[])
+        returnDraft(sent.threadId, renewPreviews(sent.draft), true);
+    }
+
+    // The composer releases its object URLs once a send leaves the editor.
+    function renewPreviews(draft: AgentDraft): AgentDraft {
+        const attachments = (draft.attachments as { file: File }[])
             .map(attachment => ({ ...attachment, url: makePreviewUrl(attachment.file) }));
-        returnDraft(sent.threadId, { ...sent.draft, attachments }, true);
+        return { ...draft, attachments };
     }
 
     function setTurn(threadId: string, requestId: string, turnState: TurnState, reason?: string, seq?: number, code?: string) {
@@ -612,7 +650,10 @@ export function createAgentSession(options: AgentSessionOptions) {
                 );
                 if (state.queue[threadId]) showQueue(threadId, state.queue[threadId]!);
                 const thread = state.threads.find((t) => t.id === threadId);
-                if (thread) thread.updatedAt = Math.max(thread.updatedAt, event.timestamp);
+                if (thread) {
+                    thread.updatedAt = Math.max(thread.updatedAt, event.timestamp);
+                    if (event.seq > 0) lastMessageSeq.set(threadId, event.seq);
+                }
                 if (thread && event.role === 'assistant' && !event.incomplete && !thread.muted) {
                     if (visible(threadId)) void markRead(threadId);
                     else if (event.seq > (snapshotSeq ?? 0)) thread.unreadCount += 1;
@@ -682,7 +723,19 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
     }
 
+    function invalidateReads() {
+        historyGeneration++;
+        refreshRevision++;
+        latestRefresh = undefined;
+        paneReads.clear();
+        clearTimeout(historyRetry);
+        clearTimeout(refreshTimer);
+        refreshTimer = undefined;
+        refreshing = refreshAgain = false;
+    }
+
     function retryConnection(error?: unknown) {
+        invalidateReads();
         unsubscribe?.();
         unsubscribe = null;
         clearTimeout(reconnectTimer);
@@ -703,8 +756,12 @@ export function createAgentSession(options: AgentSessionOptions) {
 
     /** Everything read from the computer leaves the screen. Drafts and the held message stay. */
     function hideUntilUnlocked(status: AgentSessionState['status'] = 'unavailable') {
+        for (const finish of pendingStops.values()) finish();
         const { held, heldError } = state;
+        invalidateReads();
+        loadedUpdatedAt.clear();
         historyThrough.clear();
+        lastMessageSeq.clear();
         turnSeq.clear();
         approvalSeq.clear();
         replyTail.clear();
@@ -724,31 +781,72 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (isLockedOut(error)) for (const listener of lockedListeners) listener();
     }
 
-    async function refresh(): Promise<boolean> {
+    // A connect that overlaps a manual refresh must still subscribe after the newest snapshot.
+    function refresh(): Promise<boolean> {
+        clearTimeout(historyRetry);
+        latestRefresh = refreshState(++refreshRevision);
+        return latestRefresh;
+    }
+
+    async function refreshState(revision: number): Promise<boolean> {
         if (!transport) return false;
-        const epoch = scopeEpoch;
+        const generation = historyGeneration;
+        const superseded = () => generation === historyGeneration && latestRefresh ? latestRefresh : false;
         try {
+            const before = state.threads;
             const snapshot = await transport.request<ConnectorState>('GET', connectorApi.state());
-            if (!current(epoch)) return false;
-            applySnapshot(snapshot);
+            if (revision !== refreshRevision) return superseded();
+            applySnapshot(snapshot, before);
             // Restored panes register their thread when its metadata first appears.
             if (state.status !== 'ready') await nextTick();
-            if (!current(epoch)) return false;
-            // Only threads that are open or waiting for the owner are loaded.
-            const wanted = new Set(snapshot.needsYou.flatMap((item) => item.threadId ?? []));
-            for (const id of panes.values()) wanted.add(id);
+            if (revision !== refreshRevision) return superseded();
+            // Ordinary unread briefings already have their title and count in the snapshot.
+            const wanted = new Set(panes.values());
+            for (const item of snapshot.needsYou) {
+                if (item.threadId && item.kind !== 'unread_briefing') wanted.add(item.threadId);
+            }
             for (const turn of Object.values(state.turns)) {
                 if (['stored', 'dispatched', 'agent_accepted', 'uncertain'].includes(turn.state)) wanted.add(turn.threadId);
             }
-            const loaded = await Promise.all(state.threads.filter(t => wanted.has(t.id)).map(async t =>
-                await loadMessages(t.id, true) ? t.id : undefined));
-            if (!current(epoch)) return false;
-            state.status = 'ready';
-            for (const id of loaded) if (id && state.threads.find(t => t.id === id)?.unreadCount) void markRead(id);
+            const ids = [...wanted];
+            // Catch up cached chats already answered and read on another device.
+            for (const t of state.threads) {
+                const loaded = loadedUpdatedAt.get(t.id);
+                if (!wanted.has(t.id) && loaded !== undefined && loaded < t.updatedAt) ids.push(t.id);
+            }
+            await reconcileHistory(ids, revision);
+            if (revision !== refreshRevision) return superseded();
             return true;
         } catch (error) {
-            if (current(epoch)) retryConnection(error);
+            if (revision !== refreshRevision) return superseded();
+            retryConnection(error);
             return false;
+        }
+    }
+
+    // A new event stream cannot replay replies before its snapshot cursor. Retry failed
+    // histories in bounded batches without reconnecting or blocking healthy threads.
+    async function reconcileHistory(ids: string[], revision: number, delay = 1000) {
+        const failed: string[] = [];
+        const loaded: string[] = [];
+        let next = 0;
+        await Promise.all(Array.from({ length: Math.min(6, ids.length) }, async () => {
+            while (next < ids.length) {
+                if (revision !== refreshRevision) return;
+                const id = ids[next++]!;
+                if (!bindingFor(id)) continue;
+                const result = await loadMessages(id, revision);
+                if (result === undefined) failed.push(id);
+                else if (result) loaded.push(id);
+            }
+        }));
+        if (revision !== refreshRevision) return;
+        state.status = 'ready';
+        for (const id of loaded) if (state.threads.find(t => t.id === id)?.unreadCount) void markRead(id);
+        if (failed.length) {
+            historyRetry = setTimeout(() => {
+                void reconcileHistory(failed, revision, Math.min(15_000, delay * 2));
+            }, delay);
         }
     }
 
@@ -780,6 +878,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const requests = new Set((state.messages[threadId] ?? []).flatMap(m => m.requestId ?? []));
         for (const turn of Object.values(state.turns)) if (turn.threadId === threadId) requests.add(turn.requestId);
         for (const requestId of requests) {
+            pendingStops.get(requestId)?.();
             for (const map of [state.turns, state.plans, state.activityByRequest, state.reasoning]) delete map[requestId];
             turnSeq.delete(requestId);
             reasoningTail.delete(requestId);
@@ -793,10 +892,15 @@ export function createAgentSession(options: AgentSessionOptions) {
             state.held = null;
         }
         releaseQueued(threadId);
+        outgoing.delete(threadId);
+        sending.delete(threadId);
         for (const [id, sent] of sentDrafts) if (sent.threadId === threadId) sentDrafts.delete(id);
         queueSeen.delete(threadId);
         for (const map of [state.messages, state.queue, state.progress, state.modelCatalogs, state.modelBusy]) delete map[threadId];
         historyThrough.delete(threadId);
+        lastMessageSeq.delete(threadId);
+        loadedUpdatedAt.delete(threadId);
+        paneReads.delete(threadId);
         approvalSeq.delete(threadId);
         for (const { approvalId } of state.approvals.filter(a => a.threadId === threadId)) {
             delete state.deciding[approvalId];
@@ -813,10 +917,9 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Drop every private byte now. Pending work can no longer apply. */
     function disconnect(reason: 'disabled' | 'logout' | 'scope' | 'user' = 'user') {
         scopeEpoch++;
+        for (const finish of pendingStops.values()) finish();
         panes.clear();
-        clearTimeout(refreshTimer);
-        refreshTimer = undefined;
-        refreshing = refreshAgain = false;
+        invalidateReads();
         clearTimeout(reconnectTimer);
         failures = 0;
         connecting = false;
@@ -834,7 +937,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         releaseQueued();
         sentDrafts.clear();
         readingSettings.clear();
-        preloading.clear();
+        loadedUpdatedAt.clear();
         queueSeen.clear();
         outgoing.clear();
         changing.clear();
@@ -845,6 +948,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         seenEvents.clear();
         sending.clear();
         historyThrough.clear();
+        lastMessageSeq.clear();
         turnSeq.clear();
         approvalSeq.clear();
         lastSeq = 0;
@@ -929,6 +1033,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             ? list.filter((m) => m.id !== `local:${localId}`)
             : list.map((m) => (m.id === `local:${localId}` ? { ...m, id: `local:${requestId}`, requestId } : m));
         delete state.turns[localId];
+        const sent = sentDrafts.get(localId);
+        if (sent) {
+            sentDrafts.delete(localId);
+            sentDrafts.set(requestId, { threadId, draft: sent.draft });
+            returnRefused(requestId);
+        }
+        pendingStops.get(localId)?.(requestId);
     }
 
     async function sessionModels(
@@ -1017,12 +1128,13 @@ export function createAgentSession(options: AgentSessionOptions) {
         return !result.ok && activeTurn(threadId)?.state === 'uncertain' ? result.error || safeErrors.result_unconfirmed : undefined;
     }
 
-    async function changeQueued(method: 'POST' | 'DELETE', threadId: string, id: string, failure: string) {
+    /** Include the attachment read in the lock so two taps cannot both recover the same edit. */
+    async function changeQueued<T extends AgentActionResult>(threadId: string, id: string, run: (binding: AgentBinding) => Promise<T>) {
         const binding = bindingFor(threadId);
         if (!binding || changing.has(id)) return { ok: false as const, error: '' };
         changing.add(id);
         try {
-            return await changeQueuedOnce(binding, method, threadId, id, failure);
+            return await run(binding);
         } finally {
             changing.delete(id);
         }
@@ -1038,17 +1150,27 @@ export function createAgentSession(options: AgentSessionOptions) {
             applyQueue(threadId, result.value);
             return result;
         }
-        await loadMessages(threadId);
+        const reconciled = await loadMessages(threadId);
         // Another tab, or the end of the reply, got there first. The chat already shows how it went.
-        return result.status === 404 ? { ...result, error: '' } : result;
+        return { ...result, error: result.status === 404 ? '' : result.error, reconciled: reconciled === true };
     }
 
     /** The owner's choice for a held message. While the agent is working, it goes next. */
     const sendQueued = (threadId: string, id: string): Promise<AgentActionResult> =>
-        changeQueued('POST', threadId, id, 'Couldn’t send that message. Try again.');
+        changeQueued(threadId, id, binding => changeQueuedOnce(binding, 'POST', threadId, id, 'Couldn’t send that message. Try again.'));
 
     /** Takes a message back out, to edit it or to remove it. */
-    async function takeQueued(threadId: string, id: string): Promise<AgentActionResult<{ draft?: AgentDraft; text: string; files: File[]; restore?: () => Promise<boolean> }>> {
+    const takeQueued = (threadId: string, id: string, purpose: 'edit' | 'remove' = 'edit') =>
+        changeQueued(threadId, id, binding => takeQueuedOnce(binding, threadId, id, purpose));
+
+    async function takeQueuedOnce(
+        binding: AgentBinding,
+        threadId: string,
+        id: string,
+        purpose: 'edit' | 'remove',
+    ): Promise<AgentActionResult<{ draft?: AgentDraft; text: string; files: File[]; unconfirmed?: boolean; restore?: () => Promise<boolean> }>> {
+        const failure = purpose === 'remove' ? 'Couldn’t remove that message. Try again.' : 'Couldn’t open that message. Try again.';
+        if (state.status !== 'ready') return { ok: false, error: failure };
         const epoch = scopeEpoch;
         // Taken first: a refresh must not free previews that are about to be shown again.
         const kept = queuedDrafts.get(id);
@@ -1070,18 +1192,25 @@ export function createAgentSession(options: AgentSessionOptions) {
                 return { ok: false, error: error instanceof AgentRequestError && error.status === 404 ? '' : 'Couldn’t open that message. Try again.' };
             }
         }
-        const result = await changeQueued('DELETE', threadId, id, 'Couldn’t open that message. Try again.');
+        if (!current(epoch) || removed.has(threadId)) {
+            releaseDraft(kept?.draft);
+            return { ok: false, error: '' };
+        }
+        const result = await changeQueuedOnce(binding, 'DELETE', threadId, id, failure);
+        if (!current(epoch) || removed.has(threadId)) {
+            releaseDraft(kept?.draft);
+            return { ok: false, error: '' };
+        }
         if (!result.ok || !result.value.message) {
-            if (!current(epoch)) {
-                releaseDraft(kept?.draft);
-                return { ok: false, error: '' };
-            }
-            // Without an answer it may be out already, and this is then the only copy.
-            const lost = !result.ok && result.error && (result.status === null || (result.status ?? 0) >= 500);
+            // A failed refresh can leave a stale queue row after the only server copy was removed.
+            const lost = !result.ok && 'status' in result && result.error && (result.status === null || (result.status ?? 0) >= 500);
             const sent = state.messages[threadId]?.some(m => m.id === id);
-            if (lost && item && !sent && (state.status !== 'ready' || !state.queue[threadId]?.some(entry => entry.id === id)))
-                return { ok: true, draft: kept?.draft, text: item.text, files };
-            if (kept) queuedDrafts.set(id, kept);
+            const queued = state.queue[threadId]?.some(entry => entry.id === id);
+            const reconciled = 'reconciled' in result && result.reconciled;
+            if (purpose === 'edit' && lost && item && !sent && (!reconciled || !queued))
+                return { ok: true, draft: kept?.draft, text: item.text, files, unconfirmed: !reconciled };
+            if (kept && queued) queuedDrafts.set(id, kept);
+            else releaseDraft(kept?.draft);
             return result.ok ? { ok: false, error: '' } : result;
         }
         const { text, attachments } = result.value.message;
@@ -1101,6 +1230,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             },
             files: kept ? [] : attachments.map(toFile),
         };
+    }
+
+    function showLocalMessage(threadId: string, requestId: string, text: string, attachmentNames?: string[]) {
+        upsertMessage({
+            id: `local:${requestId}`, threadId, requestId, role: 'user',
+            content: text, attachmentNames, createdAt: now(),
+        });
     }
 
     /** Queue by default. Only an explicit steer may join the running turn. */
@@ -1152,7 +1288,31 @@ export function createAgentSession(options: AgentSessionOptions) {
                 return { outcome: 'rejected', error: 'Couldn’t read an attachment. Remove it and try again.' };
             const refused = `${agentName(binding)} didn’t accept that message. Your draft is kept.`;
             if (failure.status !== null && failure.status < 500) return { outcome: 'rejected', error: explained(failure) ?? refused };
-            // It may have arrived even though the answer did not.
+            // A queued follow-up can start a turn before the response reaches this tab.
+            // Resolve its original key even if loading the full transcript is unavailable.
+            const known = found();
+            if (known) return known;
+            const receipt = await transport.request<SendOutcome | null>('GET', connectorApi.sendOutcome(threadId, id))
+                .catch(() => undefined);
+            if (gone() || state.readingLocked) return { outcome: 'stale' };
+            if (receipt?.outcome === 'queued') {
+                applyQueue(threadId, receipt);
+                return found() ?? { outcome: 'accepted', requestId: id };
+            }
+            if (receipt?.outcome === 'sent' && (receipt.turn || receipt.message)) {
+                if (receipt.message) upsertMessage(toMessage(receipt.message, threadId));
+                if (receipt.turn) {
+                    const turn = receipt.turn;
+                    // The queue row is gone. Keep the text visible until the journal catches up.
+                    if (!receipt.message && !state.messages[threadId]?.some(m =>
+                        m.role === 'user' && (m.id === id || m.requestId === turn.requestId)
+                    )) showLocalMessage(threadId, turn.requestId, text, files.map(file => file.name));
+                    setTurn(threadId, turn.requestId, turn.state, turn.errorMessage ?? turn.errorCode, turn.lastConfirmedSeq, turn.errorCode);
+                    void loadMessages(threadId);
+                }
+                return { outcome: 'accepted', requestId: receipt.turn?.requestId ?? id };
+            }
+            // Older connectors have only history. Check it before returning the draft.
             const checked = await loadMessages(threadId);
             if (gone()) return { outcome: 'stale' };
             return found() ?? { outcome: 'rejected', error: checked ? refused
@@ -1191,34 +1351,27 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (sending.has(threadId)) return { outcome: 'rejected', error: 'Still sending your last message.' };
         sending.add(threadId);
         const epoch = scopeEpoch;
+        const gone = () => !current(epoch) || removed.has(threadId);
         let attachments: Awaited<ReturnType<typeof encodeAttachment>>[] | undefined;
         if (files.length) {
             try {
                 attachments = await Promise.all(files.map(encodeAttachment));
             } catch {
-                if (!current(epoch)) return { outcome: 'stale' };
+                if (gone()) return { outcome: 'stale' };
                 sending.delete(threadId);
                 return { outcome: 'rejected', error: 'Couldn’t read an attachment. Remove it and try again.' };
             }
-            if (!current(epoch)) return { outcome: 'stale' };
+            if (gone()) return { outcome: 'stale' };
         }
         if (activeTurn(threadId)?.state === 'uncertain') {
             const blocked = await continueAfterUncertain(threadId);
-            if (!current(epoch)) return { outcome: 'stale' };
+            if (gone()) return { outcome: 'stale' };
             if (blocked) {
                 sending.delete(threadId);
                 return { outcome: 'rejected', error: blocked };
             }
         }
-        upsertMessage({
-            id: `local:${localId}`,
-            threadId,
-            requestId: localId,
-            role: 'user',
-            content: text,
-            attachmentNames: attachments?.map(file => file.name),
-            createdAt: now(),
-        });
+        showLocalMessage(threadId, localId, text, attachments?.map(file => file.name));
         setTurn(threadId, localId, 'stored');
         const forgetLocal = () => {
             delete state.turns[localId];
@@ -1232,7 +1385,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 hostGeneration: binding.hostGeneration,
                 bindingGeneration: binding.bindingGeneration,
             });
-            if (!current(epoch)) return { outcome: 'stale', requestId: localId };
+            if (gone() || state.readingLocked) return { outcome: 'stale', requestId: localId };
             if (response?.outcome) {
                 // A reply this tab hadn't heard of is running, so the message joined it or its queue.
                 forgetLocal();
@@ -1254,7 +1407,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             }
             return { outcome: state.turns[requestId]?.state === 'uncertain' ? 'uncertain' : 'accepted', requestId };
         } catch (error) {
-            if (!current(epoch)) return { outcome: 'stale', requestId: localId };
+            if (gone()) return { outcome: 'stale', requestId: localId };
             noteLocked(error);
             const status = error instanceof AgentRequestError ? error.status : null;
             if (status !== null && status >= 400 && status < 500) {
@@ -1265,10 +1418,21 @@ export function createAgentSession(options: AgentSessionOptions) {
             // It may have arrived. Never send it again on our own.
             // A concurrent history read may already have matched this send.
             if (!state.turns[localId]) return { outcome: 'accepted' };
+            const draft = input.draft ?? {
+                text: input.text, largeTexts: [],
+                attachments: files.map(file => ({ file, name: file.name, mime: file.type, status: 'ready' })),
+            };
+            sentDrafts.set(localId, { threadId, draft, unconfirmed: true });
             setTurn(threadId, localId, 'uncertain');
             return { outcome: 'uncertain', requestId: localId };
         } finally {
-            if (current(epoch)) sending.delete(threadId);
+            if (current(epoch)) {
+                sending.delete(threadId);
+                // A lost response or a send routed to the queue may leave only the original key.
+                const stop = pendingStops.get(localId);
+                if (stop) stop(state.turns[localId] || state.queue[threadId]?.some(item => item.id === localId)
+                    ? localId : undefined);
+            }
         }
     }
 
@@ -1326,30 +1490,70 @@ export function createAgentSession(options: AgentSessionOptions) {
     async function settleTurn(
         threadId: string,
         verb: 'check' | 'acknowledge'
-    ): Promise<AgentActionResult<{ state: TurnState }>> {
+    ): Promise<AgentActionResult<{ state: TurnState; restored?: boolean }>> {
         const turn = Object.values(state.turns).find((t) => t.threadId === threadId && t.state === 'uncertain');
         if (!turn || !transport) return { ok: false, error: 'Nothing left to check.' };
         const unreachable = `Still can’t reach ${hostName(bindingFor(threadId)?.id)}. Nothing was sent again.`;
         const epoch = scopeEpoch;
         let requestId = turn.requestId;
         // A lost reply leaves only our own key; find the connector's record of it.
-        if (state.messages[threadId]?.some((m) => m.id === `local:${requestId}`)) {
-            let detail: ConnectorThreadDetail;
+        const sent = sentDrafts.get(requestId);
+        if (sent?.unconfirmed) {
+            const pending = () => current(epoch) && !state.readingLocked && !removed.has(threadId) && sentDrafts.get(requestId) === sent;
+            let outcome: SendOutcome | undefined;
+            let detail: ConnectorThreadDetail | undefined;
             try {
-                detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId));
-            } catch {
-                return { ok: false, error: current(epoch) ? unreachable : '' };
+                outcome = await transport.request<SendOutcome>('GET', connectorApi.sendOutcome(threadId, requestId));
+            } catch (error) {
+                if (!(error instanceof AgentRequestError && error.status === 404))
+                    return { ok: false, error: pending() ? unreachable : '' };
             }
-            if (!current(epoch)) return { ok: false, error: '' };
-            const record = detail.turns.find(t => t.idempotencyKey === turn.requestId || t.requestId === turn.requestId);
+            if (!pending()) return { ok: false, error: '' };
+            // Older connectors only expose history. Match exact keys, never repeated message text.
+            if (!outcome?.outcome) {
+                try {
+                    detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId));
+                } catch {
+                    return { ok: false, error: pending() ? unreachable : '' };
+                }
+                if (!pending()) return { ok: false, error: '' };
+                const record = detail.turns.find(t => t.idempotencyKey === requestId || t.requestId === requestId);
+                const message = detail.messages.find(m => m.messageId === requestId);
+                if (record || message) outcome = { outcome: 'sent', turn: record, message };
+                else if (detail.queue?.some(item => item.id === requestId)) outcome = { outcome: 'queued' };
+                else outcome = { outcome: 'none' };
+            }
+            const record = outcome.outcome === 'sent' && outcome.turn;
             if (!record) {
-                setTurn(threadId, turn.requestId, 'failed');
-                return { ok: false, error: 'It never reached the agent. Send it again if you still want to.' };
+                if (outcome.outcome === 'sent' && !outcome.message) return { ok: false, error: unreachable };
+                sentDrafts.delete(requestId);
+                delete state.turns[requestId];
+                state.messages[threadId] = (state.messages[threadId] ?? []).filter(m => m.id !== `local:${requestId}`);
+                if (detail) applyDetail(threadId, detail);
+                if (outcome.outcome === 'queued') {
+                    if (!detail) applyQueue(threadId, outcome);
+                    if (state.queue[threadId]?.some(item => item.id === requestId))
+                        queuedDrafts.set(requestId, { threadId, draft: renewPreviews(sent.draft) });
+                    return { ok: true, state: 'stored' };
+                }
+                if (outcome.outcome === 'sent') {
+                    if (!detail && outcome.message) upsertMessage(toMessage(outcome.message, threadId));
+                    return { ok: true, state: 'completed' };
+                }
+                returnDraft(threadId, renewPreviews(sent.draft), true);
+                return { ok: true, state: 'failed', restored: true };
             }
-            if (turn.requestId !== record.requestId) adoptRequestId(threadId, turn.requestId, record.requestId);
-            applyDetail(threadId, detail);
+            if (requestId !== record.requestId) adoptRequestId(threadId, requestId, record.requestId);
+            else sent.unconfirmed = false;
             requestId = record.requestId;
-            if (record.state !== 'uncertain') return { ok: true, state: record.state };
+            if (detail) applyDetail(threadId, detail);
+            else {
+                setTurn(threadId, requestId, record.state, record.errorMessage ?? record.errorCode, record.lastConfirmedSeq, record.errorCode);
+                await loadMessages(threadId);
+                if (!current(epoch) || removed.has(threadId) || state.readingLocked) return { ok: false, error: '' };
+            }
+            const latest = state.turns[requestId]?.state ?? record.state;
+            if (latest !== 'uncertain') return { ok: true, state: latest };
         }
         const result = await mutate<{ turn?: TurnRecord } | null>(
             'POST',
@@ -1369,14 +1573,43 @@ export function createAgentSession(options: AgentSessionOptions) {
     async function cancelTurn(threadId: string): Promise<AgentActionResult> {
         const turn = activeTurn(threadId);
         if (!turn) return { ok: false, error: 'Nothing to stop.' };
-        const result = await mutate(
+        let requestId = turn.requestId;
+        if (turn.state === 'stored' && sending.has(threadId) &&
+            state.messages[threadId]?.some(m => m.id === `local:${turn.requestId}`)) {
+            const localId = turn.requestId;
+            if (pendingStops.has(localId)) return { ok: true };
+            const epoch = scopeEpoch;
+            // Either history or Send can supply the real ID. Check the journal too, so a
+            // stalled response doesn't keep the agent running after the user pressed Stop.
+            const target = await new Promise<string | undefined>(resolve => {
+                const lookup = new AbortController();
+                const finish = (id?: string) => {
+                    pendingStops.delete(localId);
+                    lookup.abort();
+                    resolve(id);
+                };
+                pendingStops.set(localId, finish);
+                void transport?.request<{ turn?: TurnRecord; outcome?: string } | null>(
+                    'GET', connectorApi.sendOutcome(threadId, localId), undefined, lookup.signal
+                ).then(outcome => {
+                    if (lookup.signal.aborted) return;
+                    if (outcome?.turn) finish(outcome.turn.requestId);
+                    else if (outcome?.outcome === 'queued') finish(localId);
+                }).catch(() => { /* Send may still be on its way, or the connector predates this lookup. */ });
+            });
+            if (!target || !current(epoch) || state.readingLocked || removed.has(threadId)) return { ok: false, error: '' };
+            requestId = target;
+        }
+        const result = await mutate<QueueReply | undefined>(
             'POST',
-            connectorApi.cancelTurn(threadId, turn.requestId),
+            connectorApi.cancelTurn(threadId, requestId),
             {},
             'Couldn’t ask the agent to stop.',
             { explain: ['agent_still_running'] }
         );
-        return result.ok ? { ok: true } : result;
+        if (!result.ok) return result;
+        if (result.value && !state.readingLocked) applyQueue(threadId, result.value);
+        return { ok: true };
     }
 
     /** Resolves at most once per request; concurrent taps are ignored. */
@@ -1478,27 +1711,42 @@ export function createAgentSession(options: AgentSessionOptions) {
         return bytes.length === file.sizeBytes ? new Blob([bytes], { type: PLAYABLE.test(file.mimeType) ? file.mimeType : 'application/octet-stream' }) : undefined;
     }
 
-    async function loadMessages(threadId: string, connecting = false) {
-        if (!transport || (!connecting && state.status !== 'ready')) return;
-        const epoch = scopeEpoch;
+    async function loadMessages(threadId: string, revision?: number) {
+        if (!transport || (revision === undefined && state.status !== 'ready')) return false;
+        const generation = historyGeneration;
+        const updatedAt = state.threads.find(t => t.id === threadId)?.updatedAt;
         try {
             // Whatever is already here never changes, so only the rest is fetched.
             const known = state.messages[threadId] ? historyThrough.get(threadId) : undefined;
             const detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId, known));
-            if (current(epoch)) {
-                applyDetail(threadId, detail);
-                return true;
-            }
-        } catch {
-            // Keep what is shown; the connection banner explains the outage.
+            if (generation !== historyGeneration || (revision !== undefined && revision !== refreshRevision) ||
+                removed.has(threadId) || state.readingLocked) return false;
+            applyDetail(threadId, detail);
+            if (updatedAt !== undefined && state.threads.find(t => t.id === threadId)?.updatedAt === updatedAt)
+                loadedUpdatedAt.set(threadId, updatedAt);
+            return true;
+        } catch (error) {
+            // Only retry transient failures. Removed chats and locked devices need a new snapshot.
+            if (error instanceof AgentRequestError && error.status !== null &&
+                error.status < 500 && error.status !== 408 && error.status !== 429) return false;
+            return undefined;
         }
+    }
+
+    // A click can join a hover read. A post-mutation check must always start a fresh request.
+    function readForPane(threadId: string) {
+        const pending = paneReads.get(threadId);
+        if (pending) return pending;
+        const read = loadMessages(threadId).finally(() => {
+            if (paneReads.get(threadId) === read) paneReads.delete(threadId);
+        });
+        paneReads.set(threadId, read);
+        return read;
     }
 
     /** Reads a chat the pointer has reached, so it is there when it opens. It is not marked as read. */
     function preload(threadId: string) {
-        if (state.messages[threadId] || preloading.has(threadId)) return;
-        preloading.add(threadId);
-        void loadMessages(threadId).finally(() => preloading.delete(threadId));
+        if (!state.messages[threadId]) void readForPane(threadId);
     }
 
     // A read is a point-in-time acknowledgement. A view lease would outlive a hidden tab.
@@ -1514,8 +1762,12 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (threadId) panes.set(pane, threadId);
         state.activeThreadId = [...panes.values()].at(-1) ?? null;
         if (!threadId || !state.threads.some((t) => t.id === threadId)) return;
-        if (await loadMessages(threadId) && panes.get(pane) === threadId &&
-            state.threads.find(t => t.id === threadId)?.unreadCount) await markRead(threadId);
+        const revision = refreshRevision;
+        const loaded = await readForPane(threadId);
+        if (panes.get(pane) !== threadId) return;
+        // Retry transient failures through the same bounded backoff used after reconnect.
+        if (loaded === undefined && revision === refreshRevision) scheduleRefresh();
+        if (loaded && state.threads.find(t => t.id === threadId)?.unreadCount) await markRead(threadId);
     }
 
     function hasActivity(id: string) {
@@ -1551,10 +1803,9 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
         const result = await mutate<{ thread: AgentThread }>('POST', connectorApi.threads(), { bindingId }, failure);
         if (!result.ok) return result;
-        const threadId = result.value.thread.id;
-        knownAgentThreadIds.add(threadId);
-        await refresh();
-        return current(epoch) ? { ok: true, threadId } : { ok: false, error: '' };
+        const thread = result.value.thread;
+        if (!current(epoch) || thread.bindingId !== bindingId || !rememberThread(thread)) return { ok: false, error: '' };
+        return { ok: true, threadId: thread.id };
     }
 
     function newSession(bindingId: string) {
@@ -1582,8 +1833,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             }, 'Couldn’t confirm the fork. Check your conversations before trying again.');
             if (!result.ok) return result;
             const next = result.value.thread;
-            if (!current(epoch) || next.bindingId !== binding.id) return { ok: false, error: '' };
-            setThreads([next, ...state.threads.filter(t => t.id !== next.id)]);
+            if (!current(epoch) || next.bindingId !== binding.id || !rememberThread(next)) return { ok: false, error: '' };
             return { ok: true, threadId: next.id };
         } finally {
             if (current(epoch)) delete state.modelBusy[threadId];
@@ -1603,8 +1853,8 @@ export function createAgentSession(options: AgentSessionOptions) {
             'Couldn’t start a fresh conversation.'
         );
         if (!result.ok) return result;
+        if (!current(epoch) || !rememberThread(result.value.thread)) return { ok: false, error: '' };
         const next = result.value.thread.id;
-        knownAgentThreadIds.add(next);
         // What the agent never got comes along, for the owner to send.
         const draft = current(epoch) && drafts.get(threadId);
         if (draft) {
@@ -1706,19 +1956,25 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     /** Adds one agent and no more, so several can go together. Refresh once they have all answered. */
-    async function addAgent(card: DetectedAgentCard, failure: string): Promise<AgentActionResult<{ bindingId: string }>> {
+    async function addAgent(card: DetectedAgentCard, failure: string): Promise<AgentActionResult<{ bindingId: string; binding: AgentBinding }>> {
         const result = await mutate<{ binding: AgentBinding }>('POST', connectorApi.bindings(),
             { agentKey: card.agentKey, profileId: card.profileId }, failure);
-        return result.ok ? { ok: true, bindingId: result.value.binding.id } : result;
+        return result.ok ? { ok: true, bindingId: result.value.binding.id, binding: result.value.binding } : result;
     }
 
     /** Connects, then starts a chat. */
     async function connectAgent(
         card: DetectedAgentCard
     ): Promise<AgentActionResult<{ threadId: string; bindingId: string }>> {
+        const generation = historyGeneration;
         const added = await addAgent(card, `Couldn’t connect ${agentName(card)}. Nothing was changed; try again.`);
         if (!added.ok) return added;
-        const { bindingId } = added;
+        if (generation !== historyGeneration || state.readingLocked) return { ok: false, error: '' };
+        const { bindingId, binding } = added;
+        // The first chat can arrive before the connector announces the new agent.
+        // Use its receipt immediately and supersede any pre-connection list read.
+        if (!state.bindings.some(b => b.id === bindingId)) state.bindings.push(binding);
+        void refresh();
         const thread = await newSession(bindingId);
         if (thread.ok) return { ok: true, bindingId, threadId: thread.threadId };
         // It is connected all the same, so its row must say so.
@@ -1769,7 +2025,6 @@ export function createAgentSession(options: AgentSessionOptions) {
         activeTurn,
         isAgentThread: (threadId: string | null | undefined) =>
             isAgentThreadId(threadId) || state.threads.some((t) => t.id === threadId),
-        isSending: (threadId: string) => sending.has(threadId),
         sendMessage,
         sendWhileWorking,
         holdMessage,
@@ -1783,6 +2038,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         },
         sendQueued,
         takeQueued,
+        isQueueChanging: (id: string) => changing.has(id),
         answerDraft(approvalId: string) {
             const draft = answerDrafts.get(approvalId) ?? reactive<Record<string, AgentAnswer | undefined>>({});
             answerDrafts.set(approvalId, draft);

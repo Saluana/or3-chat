@@ -51,6 +51,10 @@
 @property id activity;
 /// Goes up when a sign-in starts, is given up or is no longer wanted. An older one then changes nothing.
 @property NSUInteger signIns;
+/// The last of those that the app's own screens asked for, and the last that opened the browser.
+@property NSUInteger screenSignIn, browserSignIn;
+/// What those screens still wait for from a server. Each block answers "cancelled".
+@property NSMutableDictionary<NSUUID *, dispatch_block_t> *waiting;
 @property Backdrop *backdrop;
 /// macOS waits for our answer when someone logs out, restarts or shuts down.
 @property BOOL quitting, didStop, loggingOut;
@@ -211,7 +215,7 @@ void or3_saved(const char *url, bool whole) {
 @implementation Shell
 - (void)show:(id)sender {
     if (self.inUse)
-        [self showWorkspace];
+        [self backToWorkspace];
     or3_open();
 }
 - (void)link:(id)sender {
@@ -230,7 +234,7 @@ void or3_saved(const char *url, bool whole) {
     [_workspace reload];
 }
 - (void)workspace:(id)sender {
-    [self showWorkspace];
+    [self backToWorkspace];
     or3_open();
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
@@ -341,7 +345,7 @@ void or3_saved(const char *url, bool whole) {
     [_workspace openThread:threadId
                       then:^(BOOL opened) {
                           if (opened)
-                              [self showWorkspace];
+                              [self backToWorkspace];
                           then(opened);
                       }];
 }
@@ -650,6 +654,23 @@ static const CGFloat dimmed = .4;
     _view.window.title = [_origin isEqual:usual] ? @"OR3" : [@"OR3 · " stringByAppendingString:hostOf(_origin)];
     [self workspacePainted];
 }
+/// The person left the app's screens for the server's page. A switch they had begun there would otherwise go on
+/// unseen and take over the window. Connecting OpenRouter goes on, and so does signing in from the server's page.
+- (void)cancelServerSwitch {
+    if (!_screenSignIn || _screenSignIn != _signIns)
+        return;
+    _signIns++;
+    if (_browserSignIn == _screenSignIn)
+        cancelSignIn();
+}
+- (void)backToWorkspace {
+    if (!_view.hidden) {
+        [self cancelServerSwitch];
+        for (dispatch_block_t cancel in _waiting.allValues)
+            cancel();
+    }
+    [self showWorkspace];
+}
 - (void)showAgents {
     _view.hidden = NO;
     [self fit];
@@ -673,7 +694,7 @@ static const CGFloat dimmed = .4;
         _backdrop.layer.backgroundColor = [NSColor.blackColor colorWithAlphaComponent:dimmed].CGColor;
         __weak Shell *weak = self;
         _backdrop.clicked = ^{
-            [weak showWorkspace];
+            [weak backToWorkspace];
         };
         _backdrop.resized = ^{
             [weak fit];
@@ -780,7 +801,13 @@ static const CGFloat dimmed = .4;
         then(YES);
         return;
     }
+    NSUInteger mine = _signIns;
     [_connector devices:^(NSArray *devices) {
+        // Given up meanwhile, so there is nothing left to ask.
+        if (mine != self.signIns) {
+            then(NO);
+            return;
+        }
         NSUInteger others = 0;
         for (NSDictionary *device in devices)
             others += [device isKindOfClass:NSDictionary.class] && ![device[@"thisMac"] isEqual:@YES];
@@ -826,6 +853,7 @@ static const CGFloat dimmed = .4;
                          reply([self about:info], nil);
                          return;
                      }
+                     self.browserSignIn = mine;
                      signInWithBrowser(origin, self.view.window, ^(NSDictionary *handed, NSString *problem) {
                          if (mine != self.signIns) {
                              no(@"cancelled");
@@ -877,6 +905,22 @@ static const CGFloat dimmed = .4;
              }];
          }];
 }
+/// Answers once: with what the server said, or "cancelled" as soon as the person leaves the app's screens.
+- (Answer)wait:(NSString *)origin reply:(Answer)reply {
+    NSUUID *key = NSUUID.UUID;
+    Answer once = ^(id value, NSString *error) {
+        if (!self.waiting[key])
+            return;
+        [self.waiting removeObjectForKey:key];
+        reply(value, error);
+    };
+    _waiting = _waiting ?: [NSMutableDictionary new];
+    __weak Shell *weak = self;
+    _waiting[key] = ^{
+        once([weak about:@{@"origin" : origin, @"problem" : @"cancelled"}], nil);
+    };
+    return once;
+}
 - (void)server:(NSDictionary *)m reply:(Answer)reply {
     NSString *action = m[@"action"];
     NSDictionary *typed = [m[@"address"] isKindOfClass:NSString.class] ? cleanAddress(m[@"address"]) : nil;
@@ -888,12 +932,21 @@ static const CGFloat dimmed = .4;
         NSString *origin = m[@"address"] ? typed[@"origin"] : _origin;
         if (!origin)
             reply([self about:@{@"origin" : @"", @"problem" : typed[@"problem"] ?: @"address"}], nil);
-        else if ([action isEqual:@"signIn"])
-            [self signIn:origin reply:reply];
-        else
+        else if ([action isEqual:@"check"]) {
+            Answer once = [self wait:origin reply:reply];
             checkServer(origin, ^(NSDictionary *info) {
-                reply([self about:info], nil);
+                once([self about:info], nil);
             });
+        } else if (_view.hidden)
+            // Sent just before the person left.
+            reply([self about:@{@"origin" : origin, @"problem" : @"cancelled"}], nil);
+        else {
+            [self signIn:origin reply:[self wait:origin reply:reply]];
+            _screenSignIn = _signIns;
+        }
+    } else if ([action isEqual:@"cancelServer"]) {
+        [self cancelServerSwitch];
+        reply([self about:_info], nil);
     } else if ([action isEqual:@"cancel"]) {
         _signIns++;
         cancelSignIn();
@@ -907,7 +960,7 @@ static const CGFloat dimmed = .4;
                     }];
             return;
         }
-        [self showWorkspace];
+        [self backToWorkspace];
         reply([self about:_info], nil);
     } else if ([action isEqual:@"forget"] && self.inUse)
         [self forget:reply];

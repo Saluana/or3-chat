@@ -1408,6 +1408,16 @@ describe('background usage through terminal history', () => {
         return { job: reloaded, snapshot: delivered[0]! };
     }
 
+    it.each([false, true])('keeps repeated digits in saved continuations (tools %s)', async (tools) => {
+        const { jobId, context } = await admitted(tools);
+        Object.assign(context.execution, { contentBase: 'Total: 100', continuation: { prefix: '>>' } });
+        context.execution.history.kind = 'continuation';
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeTextResponse('>>00 items.')));
+        await executeBackgroundJob(jobId, context, memoryJobProvider);
+        const { snapshot } = await terminal(jobId);
+        expect(snapshot.content).toBe('Total: 10000 items.');
+    });
+
     it.each([
         [false, 'disconnect'], [true, 'disconnect'],
         [false, 'partial marker'], [true, 'partial marker'],
@@ -1446,6 +1456,107 @@ describe('background usage through terminal history', () => {
         const { job, snapshot } = await terminal(jobId);
         expect(job.status).toBe('error');
         expect(snapshot.content).toBe(scenario === 'disconnect' ? contentBase + ' opened the door' : contentBase);
+    });
+
+    describe.each([false, true])('Stop during a continuation (tools %s)', (tools) => {
+        const contentBase = 'She opened the door and he';
+
+        /** Runs until every part has been read and is still held, then hands control to the test. */
+        async function holdContinuation(parts: string[], options: { base?: string; overLimit?: boolean } = {}) {
+            const { jobId, context } = await admitted(tools);
+            const base = options.base ?? contentBase;
+            Object.assign(context.execution, {
+                contentBase: base, continuation: { prefix: '>>' },
+                reasoningBase: options.overLimit ? 'x'.repeat(MAX_CANONICAL_MESSAGE_OUTPUT_BYTES) : '',
+            });
+            context.execution.history.kind = 'continuation';
+            let consumed!: () => void;
+            const held = new Promise<void>(resolve => { consumed = resolve; });
+            let upstream!: ReadableStreamDefaultController<Uint8Array>;
+            vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({
+                start(controller) { upstream = controller; },
+                pull(controller) {
+                    const content = parts.shift();
+                    // Pulled again only after the previous part was read.
+                    if (content === undefined) { setTimeout(consumed, 10); return; }
+                    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`));
+                },
+            }, { highWaterMark: 0 }))));
+            const worker = new AbortController();
+            const run = executeBackgroundJob(jobId, context, memoryJobProvider, worker.signal);
+            const outcome = run.then(() => 'returned', (error: Error) => error.name);
+            await held;
+            expect(getJobLiveState(jobId)?.content).toBe(base);
+            const published: unknown[] = [];
+            registerJobStream(jobId, event => { published.push(event); });
+            return { jobId, outcome, published, upstream,
+                abort: () => worker.abort(new DOMException('Job stopped by user', 'AbortError')) };
+        }
+
+        it.each([
+            ['a held phrase', contentBase, ['>', '> opened', ' the door'], contentBase + ' opened the door'],
+            ['a held character', 'Hello', ['!'], 'Hello!'],
+            ['a finished replay', contentBase, ['>>and he'], contentBase],
+            ['half a marker', contentBase, ['>'], contentBase],
+            ['a long unfinished replay', 'The quick brown fox jumps over the lazy dog', ['>>The quick brown fox jumps over'], 'The quick brown fox jumps over the lazy dog'],
+        ])('settles %s', async (_name, base, parts, expected) => {
+            const { jobId, outcome, published, abort } = await holdContinuation([...parts], { base });
+            await memoryJobProvider.abortJob(jobId, 'owner');
+            abort();
+            expect(await outcome).toBe('returned');
+            const { job, snapshot } = await terminal(jobId);
+            expect(job).toMatchObject({ status: 'aborted', content: expected });
+            expect(snapshot.content).toBe(expected);
+            expect(published).toMatchObject([{ type: 'status', status: 'aborted', content: expected }]);
+        });
+
+        it('keeps held text when the worker first sees Stop in the stored job', async () => {
+            const { jobId, outcome, upstream } = await holdContinuation(['>> opened the door']);
+            await memoryJobProvider.abortJob(jobId, 'owner');
+            upstream.error(new Error('Provider disconnected'));
+            expect(await outcome).toBe('returned');
+            expect((await terminal(jobId)).snapshot.content).toBe(contentBase + ' opened the door');
+        });
+
+        it('saves the accepted text when held text exceeds the output limit', async () => {
+            const { jobId, outcome, abort } = await holdContinuation(['>> opened the door'], { overLimit: true });
+            await memoryJobProvider.abortJob(jobId, 'owner');
+            abort();
+            expect(await outcome).toBe('returned');
+            const { job, snapshot } = await terminal(jobId);
+            expect(job.status).toBe('aborted');
+            expect(snapshot.content).toBe(contentBase);
+        });
+
+        it.each(['lease taken over', 'lease lost at the final write', 'row already aborted'])('publishes nothing with the %s', async (scenario) => {
+            const { jobId, outcome, published, abort } = await holdContinuation(['>> opened the door']);
+            const now = Date.now();
+            const takeOver = () => memoryJobProvider.claimJob!(jobId, 'successor', now + 60001, now + 120000);
+            if (scenario === 'lease taken over') await takeOver();
+            if (scenario === 'row already aborted') {
+                // Stop settles the row itself once the worker lease has expired.
+                const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 60001);
+                await memoryJobProvider.abortJob(jobId, 'owner');
+                clock.mockRestore();
+            } else {
+                await memoryJobProvider.abortJob(jobId, 'owner');
+            }
+            if (scenario === 'lease lost at the final write') {
+                const save = memoryJobProvider.saveTerminalSnapshot.bind(memoryJobProvider);
+                vi.spyOn(memoryJobProvider, 'saveTerminalSnapshot').mockImplementation(async (...args) => {
+                    await takeOver();
+                    return save(...args);
+                });
+            }
+            const before = (await memoryJobProvider.getJob(jobId, 'owner'))!.content;
+            abort();
+            expect(await outcome).toBe('BackgroundJobLeaseLostError');
+            const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
+            expect(job.content).toBe(before);
+            expect(job.status).toBe(scenario === 'row already aborted' ? 'aborted' : 'streaming');
+            expect(published).toEqual([]);
+            expect(getJobLiveState(jobId)?.content).toBe(contentBase);
+        });
     });
 
     it('classifies history failures from structured metadata, not their wording', async () => {

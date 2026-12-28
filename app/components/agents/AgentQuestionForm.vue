@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Typed fields an agent asked for. Labels are its own words, shown as text. */
 import { computed, nextTick, reactive, ref, useId } from 'vue';
+import { useIcon } from '~/composables/useIcon';
 import { formProblem, readAnswers } from '../../../packages/agent-connector/src/contracts';
 import type { AgentAnswer, AgentAnswers, AgentQuestionField } from '~~/shared/agents/types';
 
@@ -17,6 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{ submit: [answers: AgentAnswers] }>();
 
 const ids = useId();
+const sendIcon = useIcon('glyph.arrow-right');
 const root = ref<HTMLFormElement>();
 type Value = AgentAnswer | undefined;
 const values = props.draft ?? reactive<Record<string, Value>>({});
@@ -31,7 +33,12 @@ function answer(field: AgentQuestionField): Value {
     return isNumber(field) && typeof value === 'string' && value.trim() ? Number(value) : value;
 }
 const input = () => Object.fromEntries(props.fields.map((field) => [field.id, answer(field)]));
-const problem = (field: AgentQuestionField) => checked.value ? formProblem(props.fields, input(), field) : undefined;
+function problem(field: AgentQuestionField) {
+    if (!checked.value) return;
+    const answers = input();
+    const written = note(field);
+    return formProblem(props.fields, answers, field) || (written && formProblem(props.fields, answers, written));
+}
 const mustAnswer = computed(() => props.needsAnswer || questions.value.length === 1);
 const empty = computed(() => checked.value && mustAnswer.value && !Object.keys(readAnswers(props.fields, input()) ?? { invalid: true }).length);
 
@@ -41,16 +48,18 @@ const note = (field: AgentQuestionField) => props.fields.find((other) => other.n
 /** One choice is one tap. */
 const oneTap = computed(() => {
     const [field, ...others] = questions.value;
-    const written = field && note(field);
-    return !!field && !(written && values[written.id]) && !others.length && field.default === undefined && field.type !== 'multiselect' && pills(field);
+    return !!field && !others.length && field.default === undefined && field.type !== 'multiselect' && hasChoices(field);
 });
 
 const inputTypes = { email: 'email', uri: 'url', date: 'date', 'date-time': 'datetime-local' };
-/** Few choices show at once. More go in a menu. */
-const pills = (field: AgentQuestionField) => field.type === 'boolean' || (!!field.options && field.options.length <= 6);
+const hasChoices = (field: AgentQuestionField) => field.type === 'boolean' || !!field.options;
+const hasNote = (field: AgentQuestionField) => {
+    const written = note(field);
+    return written && !!String(values[written.id] ?? '').trim();
+};
 const long = (field: AgentQuestionField) => field.type === 'text' && !field.format && (field.max ?? 1000) > 200;
 const describedBy = (field: AgentQuestionField, index: number) => [
-    oneTap.value && `${ids}-immediate`, field.description && `${ids}-${index}-hint`, problem(field) && `${ids}-${index}-error`,
+    field.description && `${ids}-${index}-hint`, problem(field) && `${ids}-${index}-error`,
 ].filter(Boolean).join(' ') || undefined;
 const choices = (field: AgentQuestionField) => field.type === 'boolean'
     ? [{ value: true, label: 'Yes' }, { value: false, label: 'No' }]
@@ -67,18 +76,14 @@ function type(field: AgentQuestionField, event: Event) {
     const text = (event.target as HTMLInputElement).value;
     values[field.id] = field.format === 'date-time' && text ? new Date(text).toISOString() : text;
 }
-function choose(field: AgentQuestionField, event: Event) {
-    const { value, selectedOptions } = event.target as HTMLSelectElement;
-    values[field.id] = field.type === 'multiselect' ? Array.from(selectedOptions, (option) => option.value) : value;
-}
 const isPicked = (field: AgentQuestionField, value: string | boolean) => field.type === 'multiselect'
     ? (values[field.id] as string[]).includes(value as string) : values[field.id] === value;
 function pick(field: AgentQuestionField, value: string | boolean) {
-    if (oneTap.value) {
+    if (oneTap.value && !hasNote(field)) {
         values[field.id] = value;
         return submit();
     }
-    if (field.type !== 'multiselect') values[field.id] = !field.required && values[field.id] === value ? undefined : value;
+    if (field.type !== 'multiselect') values[field.id] = (!field.required || hasNote(field)) && values[field.id] === value ? undefined : value;
     else values[field.id] = isPicked(field, value)
         ? (values[field.id] as string[]).filter((entry) => entry !== value)
         : [...(values[field.id] as string[]), value as string];
@@ -90,36 +95,27 @@ async function submit() {
     if (answers && (!mustAnswer.value || Object.keys(answers).length)) return emit('submit', answers);
     checked.value = true;
     await nextTick();
-    root.value?.querySelector<HTMLElement>(answers ? 'input, textarea, select, button' : '[aria-invalid="true"], [data-invalid] button')?.focus();
+    root.value?.querySelector<HTMLElement>(answers ? 'input, textarea, button' : '[aria-invalid="true"], [data-invalid] button')?.focus();
 }
 </script>
 
 <template>
     <form ref="root" class="question" :class="{ 'question--single': questions.length === 1 }" novalidate @submit.prevent="submit">
-        <component :is="pills(field) ? 'fieldset' : 'div'" v-for="(field, index) in questions" :key="field.id"
+        <component :is="hasChoices(field) ? 'fieldset' : 'div'" v-for="(field, index) in questions" :key="field.id"
             class="question__field" :data-invalid="problem(field) ? '' : undefined"
-            :aria-describedby="pills(field) ? describedBy(field, index) : undefined">
-            <component :is="pills(field) ? 'legend' : 'label'" class="question__label"
-                :for="pills(field) ? undefined : `${ids}-${index}`">
+            :aria-describedby="hasChoices(field) ? describedBy(field, index) : undefined">
+            <component :is="hasChoices(field) ? 'legend' : 'label'" class="question__label"
+                :for="hasChoices(field) ? undefined : `${ids}-${index}`">
                 {{ field.label }}<span v-if="!field.required && questions.some((other) => other.required)" class="question__optional"> · optional</span>
             </component>
             <p v-if="field.description" :id="`${ids}-${index}-hint`" class="question__hint">{{ field.description }}</p>
 
-            <p v-if="oneTap" :id="`${ids}-immediate`" class="question__hint">Choosing an option sends your answer immediately.</p>
-            <div v-if="pills(field)" class="question__choices" :class="{ 'question__choices--list': field.options }">
-                <button v-for="choice in choices(field)" :key="String(choice.value)" type="button" class="question__pill" :data-many="field.type === 'multiselect' || undefined"
-                    :aria-pressed="oneTap ? undefined : isPicked(field, choice.value)" :disabled="disabled"
+            <div v-if="hasChoices(field)" class="question__choices">
+                <button v-for="choice in choices(field)" :key="String(choice.value)" type="button" class="question__choice" :data-many="field.type === 'multiselect' || undefined"
+                    :aria-pressed="isPicked(field, choice.value)" :disabled="disabled"
                     @click="pick(field, choice.value)"><span>{{ choice.label }}</span><span v-if="'description' in choice && choice.description"
                         class="question__hint">{{ choice.description }}</span></button>
             </div>
-            <select v-else-if="field.options" :id="`${ids}-${index}`" class="question__input" :disabled="disabled"
-                :multiple="field.type === 'multiselect'" :aria-required="field.required || undefined"
-                :aria-invalid="problem(field) ? 'true' : undefined" :aria-describedby="describedBy(field, index)"
-                @change="choose(field, $event)">
-                <option v-if="field.type === 'select'" value="" :selected="!values[field.id]">Choose…</option>
-                <option v-for="option in field.options" :key="option.value" :value="option.value"
-                    :selected="isPicked(field, option.value)">{{ option.label }}</option>
-            </select>
             <component :is="long(field) ? 'textarea' : 'input'" v-else :id="`${ids}-${index}`" class="question__input"
                 :type="long(field) ? undefined : field.format ? inputTypes[field.format] : 'text'"
                 :inputmode="isNumber(field) ? 'decimal' : undefined" :rows="long(field) ? 2 : undefined"
@@ -127,9 +123,14 @@ async function submit() {
                 :aria-invalid="problem(field) ? 'true' : undefined" :aria-describedby="describedBy(field, index)"
                 @input="type(field, $event)" @keydown.enter="($event.metaKey || $event.ctrlKey) && submit()" />
 
-            <input v-if="note(field)" class="question__input" type="text" maxlength="8000" autocomplete="off" enterkeyhint="send"
-                placeholder="Or write your own answer" :aria-label="`Your own answer to: ${field.label}`"
-                :value="values[note(field)!.id]" :disabled="disabled" @input="type(note(field)!, $event)" />
+            <div v-if="note(field)" class="question__custom">
+                <input class="question__input" type="text" maxlength="8000" autocomplete="off" :enterkeyhint="oneTap ? 'send' : undefined"
+                    placeholder="Or write your own answer" :aria-label="`Your own answer to: ${field.label}`"
+                    :value="values[note(field)!.id]" :disabled="disabled" @input="type(note(field)!, $event)" />
+                <UButton v-if="oneTap" type="submit" square size="sm" color="neutral" variant="ghost" data-answer
+                    :icon="sendIcon" aria-label="Send answer" :loading="busy"
+                    :disabled="disabled || (!hasNote(field) && values[field.id] === undefined)" />
+            </div>
             <p v-if="problem(field)" :id="`${ids}-${index}-error`" class="question__error" role="alert">{{ problem(field) }}</p>
         </component>
         <p v-if="empty" class="question__error" role="alert">{{ questions.length > 1 ? 'Answer at least one question, or skip.' : 'Choose or write an answer.' }}</p>
@@ -137,7 +138,6 @@ async function submit() {
             <slot name="meta" />
             <span class="question__gap" />
             <slot />
-            <!-- One tap answers. Only written words need sending. -->
             <UButton v-if="!oneTap" type="submit" color="primary" size="sm" data-answer :disabled="disabled" :loading="busy">{{ submitLabel }}</UButton>
         </div>
     </form>
@@ -145,46 +145,62 @@ async function submit() {
 
 <style scoped>
 .question { display: flex; flex-direction: column; gap: 1rem; }
+.question--single { gap: 0.5rem; }
 .question__field { display: flex; min-width: 0; flex-direction: column; gap: 0.375rem; margin: 0; padding: 0; border: 0; }
 .question__label { padding: 0; font-weight: 500; overflow-wrap: anywhere; }
 .question--single .question__label { font-size: 0.9375rem; font-weight: 600; }
 .question__optional, .question__hint { font-weight: 400; color: var(--md-on-surface-variant); }
 .question__hint { margin: 0; font-size: 0.8125rem; overflow-wrap: anywhere; }
-.question__choices { display: flex; flex-wrap: wrap; gap: 0.375rem; }
-.question__pill {
-    min-height: 2.25rem;
-    padding: 0.25rem 0.875rem;
-    border: var(--md-border-width) solid var(--md-border-color);
-    border-radius: var(--app-radius-pill, 9999px);
-    text-align: start;
-    overflow-wrap: anywhere;
+/* Each row is a single target. Long lists scroll without pushing the input away. */
+.question__choices {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    gap: 0.375rem;
+    max-height: min(21rem, 45dvh);
+    overflow-y: auto;
+    margin-block-start: 0.375rem;
 }
-.question__pill:hover:not(:disabled) { background: var(--md-surface-hover); }
-.question__pill[aria-pressed='true'] { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
-/* Choices read as one list. The mark says whether one or several can be picked. */
-.question__choices--list { flex-direction: column; flex-wrap: nowrap; gap: 0.125rem; margin-inline: -0.5rem; }
-.question__choices--list .question__pill {
+.question__choice {
     display: grid;
     grid-template-columns: 1rem minmax(0, 1fr);
     align-items: center;
     column-gap: 0.625rem;
-    padding: 0.375rem 0.5rem;
-    border: 0;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.5rem 0.75rem;
+    border: var(--md-border-width) solid var(--md-border-color);
     border-radius: var(--md-border-radius-small);
+    text-align: start;
+    overflow-wrap: anywhere;
 }
-.question__choices--list .question__pill::before {
+.question__choice:hover:not(:disabled) { background: var(--md-surface-hover); }
+.question__choice[aria-pressed='true'] { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
+.question__choice:focus-visible { outline-offset: -2px; }
+.question__choice::before {
     content: '';
     width: 1rem;
     height: 1rem;
     border: max(1px, var(--md-border-width)) solid var(--md-outline);
     border-radius: 50%;
 }
-.question__choices--list .question__pill[data-many]::before { border-radius: min(0.25rem, var(--md-border-radius-small)); }
-.question__choices--list .question__pill[aria-pressed='true']::before { border: 0.3125rem solid var(--md-primary); }
-.question__choices--list .question__hint { grid-column: 2; }
+.question__choice[data-many]::before { border-radius: min(0.25rem, var(--md-border-radius-small)); }
+.question__choice[aria-pressed='true']::before { border: 0.3125rem solid var(--md-primary); }
+.question__choice .question__hint { grid-column: 2; }
+.question__custom { position: relative; }
+.question__custom:has([data-answer]) .question__input { padding-inline-end: 3rem; }
+.question__custom [data-answer] {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    width: 2.75rem;
+    height: 100%;
+    justify-content: center;
+}
 /* 16px keeps iOS from zooming into the field. */
 .question__input {
     width: 100%;
+    min-width: 0;
     min-height: 2.5rem;
     padding: 0.5rem 0.75rem;
     border: var(--md-border-width) solid var(--md-border-color);
@@ -196,11 +212,11 @@ async function submit() {
 }
 .question__input::placeholder { color: var(--md-on-surface-variant); }
 .question__input[aria-invalid='true'] { border-color: var(--md-error); }
-.question__pill:focus-visible, .question__input:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); }
-.question__pill:disabled, .question__input:disabled { opacity: 0.6; }
+.question__choice:focus-visible, .question__input:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); }
+.question__choice:disabled, .question__input:disabled { opacity: 0.6; }
 .question__error { margin: 0; font-size: 0.75rem; color: var(--md-error); }
 .question__actions { display: flex; min-height: 2rem; align-items: center; gap: 0.5rem; }
 .question__gap { flex: 1; }
 @media (min-width: 640px) { .question__input { font-size: 0.875rem; } }
-@media (pointer: coarse) { .question__choices--list .question__pill { min-height: 2.75rem; } }
+@media (pointer: coarse) { .question__custom .question__input { min-height: 2.75rem; } }
 </style>

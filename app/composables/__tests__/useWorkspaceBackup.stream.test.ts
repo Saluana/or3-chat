@@ -502,6 +502,37 @@ describe('useWorkspaceBackup stream export', () => {
         expect(await db.table('sync_state').get('sync_history')).toMatchObject({ firstBindEligible: true });
     });
 
+    it('restores blank prompt titles in active and deleted Dexie rows', async () => {
+        const db = new Dexie(`backup-prompts-${crypto.randomUUID()}`);
+        db.version(1).stores({ posts: 'id', sync_state: 'id' });
+        importDatabases.push(db);
+        backupContext.db = db;
+        const rows = [false, true].map(deleted => ({
+            id: deleted ? 'trashed' : 'active',
+            postType: 'prompt',
+            title: '',
+            content: '{"type":"doc","content":[]}',
+            deleted,
+            created_at: 1,
+            updated_at: 2,
+            clock: 3,
+            meta: '{}',
+        }));
+        await db.table('posts').bulkPut(rows);
+        const { exportDB } = await import('dexie-export-import');
+        const file = await exportDB(db);
+        await db.table('posts').clear();
+
+        const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+        const backup = useWorkspaceBackup();
+        backup.state.importMode.value = 'replace';
+        await backup.importWorkspace(file);
+        expect(backup.state.currentStep.value).toBe('done');
+        expect(await db.table('posts').toArray()).toEqual(
+            rows.map(row => ({ ...row, title: 'Untitled Prompt' }))
+        );
+    });
+
     it('validates decoded legacy file bytes against their declared digest before replacement', async () => {
         const db = new Dexie(`backup-digest-${crypto.randomUUID()}`);
         db.version(1).stores({ file_blobs: 'hash', sync_state: 'id' });

@@ -360,13 +360,16 @@ try {
         const slow = pretend(null, { '/api/server-info': (_, response) => {
             answer = () => response.setHeader('content-type', 'application/json').end(JSON.stringify({ or3: true, name: 'Slow', version: '1', accounts: false, appSignIn: false, agentLink: [1], agents: false }));
         } });
+        // The app only signs in from its own screens while they are open.
+        await page('agents');
+        await where('panel');
         await step('sign-in http://127.0.0.1:' + (await listen(slow.server)));
         await until(() => answer, 'the question');
         await ask({ action: 'cancel' });
         answer();
         await delay(700);
         assert.equal((await ask({ action: 'status' })).origin, origin);
-        await where(`workspace|OR3 · 127.0.0.1:${port}|`);
+        await where(`panel|OR3 · 127.0.0.1:${port}|`);
     });
     await quit();
     assert.ok(!mac.log.includes('CHECK forced stop'));

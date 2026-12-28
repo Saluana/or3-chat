@@ -1,9 +1,11 @@
 export const CONTINUE_TAIL_CHARS = 1200;
 export const CONTINUATION_PREFIX = '>>';
+/** Stop keeps short held text. Longer held text is almost always a replay cut short. */
+const STOPPED_TAIL_CHARS = 24;
 
 export interface ContinuationDeltaNormalizer {
     push(value: unknown): string;
-    finish(reason?: 'interrupted'): string;
+    finish(reason?: 'interrupted' | 'stopped'): string;
 }
 
 function needsContinuationBoundarySpace(
@@ -36,6 +38,7 @@ export function createContinuationDeltaNormalizer(
     const overlapSource = existingText.slice(-CONTINUE_TAIL_CHARS);
     let prefixPending = prefix.length > 0;
     let prefixBuffer = '';
+    let marked = false;
     let overlapPending = overlapSource.length > 0;
     let overlapBuffer = '';
     let boundaryPending = true;
@@ -43,7 +46,7 @@ export function createContinuationDeltaNormalizer(
     const withBoundary = (value: string): string => {
         if (!value || !boundaryPending) return value;
         boundaryPending = false;
-        return needsContinuationBoundarySpace(existingText, value)
+        return !marked && needsContinuationBoundarySpace(existingText, value)
             ? ` ${value}`
             : value;
     };
@@ -68,6 +71,24 @@ export function createContinuationDeltaNormalizer(
                 break;
             }
         }
+        if (marked && overlap) {
+            // A marked continuation can legitimately repeat digits, punctuation,
+            // a syllable or a space followed by the same word. Only trim a
+            // substantial word or phrase echoed from a word boundary.
+            const start = existingText.length - overlap;
+            if (
+                overlap < 3 ||
+                !/^\p{L}/u.test(overlapBuffer) ||
+                (start > 0 && !/\s/.test(existingText.charAt(start - 1)))
+            ) {
+                overlap = 0;
+            } else if (!atEnd && overlap === overlapBuffer.length) {
+                // Wait for a boundary. "bar" could still grow into "barian".
+                return '';
+            } else if (/^[\p{L}\p{M}\p{N}_]/u.test(overlapBuffer.slice(overlap))) {
+                overlap = 0;
+            }
+        }
         const output = overlapBuffer.slice(overlap);
         overlapBuffer = '';
         overlapPending = false;
@@ -80,7 +101,7 @@ export function createContinuationDeltaNormalizer(
         if (!atEnd && prefixBuffer.length < prefix.length) return '';
         if (prefixBuffer.startsWith(prefix)) {
             // The marker promises the exact next character, including any space.
-            boundaryPending = false;
+            marked = true;
             prefixBuffer = prefixBuffer.slice(prefix.length);
         }
         prefixPending = false;
@@ -99,12 +120,13 @@ export function createContinuationDeltaNormalizer(
             return resolveOverlap(false);
         },
         finish(reason): string {
-            // A disconnect between the two marker characters must not append
+            // A disconnect or Stop between the two marker characters must not append
             // a stray ">" to the saved reply. Keep other one-character text.
-            if (reason === 'interrupted' && prefixPending && prefix.startsWith(prefixBuffer)) prefixBuffer = '';
+            if (reason && prefixPending && prefix.startsWith(prefixBuffer)) prefixBuffer = '';
             const unprefixed = consumePrefix('', true);
             if (unprefixed) overlapBuffer += unprefixed;
-            return resolveOverlap(true);
+            const tail = resolveOverlap(true);
+            return reason === 'stopped' && tail.length > STOPPED_TAIL_CHARS ? '' : tail;
         },
     };
 }

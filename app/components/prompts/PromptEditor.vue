@@ -166,6 +166,7 @@ import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSe
 import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import { getWorkspaceGeneration } from '~/db/client';
 import { isBrowser } from '~/utils/env';
+import { UNTITLED_PROMPT } from '~/utils/chat/prompt-utils';
 import { replaceEditorDocument } from '~/utils/editor/replace-editor-document';
 
 // selectTitle: a just-created prompt's fallback title is selected, so typing names it.
@@ -292,7 +293,10 @@ async function savePending(id: string) {
                 if (remaining[field] === patch[field]) delete remaining[field];
             }
             pending.value = Object.keys(remaining).length ? remaining : undefined;
-            if (remaining.title === undefined) titleDraft.value = updated.title;
+            // Keep the fallback as a placeholder while the user is renaming a prompt.
+            if (remaining.title === undefined && titleDraft.value.trim()) {
+                titleDraft.value = updated.title;
+            }
             emit('saved', updated);
         }
         status.value = 'idle';
@@ -442,7 +446,7 @@ const promptTitleInputProps = computed(() => {
         .join(' ')
         .trim();
     return {
-        placeholder: 'Untitled Prompt',
+        placeholder: UNTITLED_PROMPT,
         label: 'Prompt Title',
         size: 'md' as const,
         ...restOverrides,

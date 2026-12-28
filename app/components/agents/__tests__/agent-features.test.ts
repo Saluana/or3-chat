@@ -71,9 +71,9 @@ describe('question form', () => {
         const press = (label: string) => wrapper.findAll('button').find(b => b.text() === label)!.trigger('click');
         await press('Blue');
         await press('No');
-        const days = wrapper.get('select');
-        for (const option of days.element.options) option.selected = ['d1', 'd2'].includes(option.value);
-        await days.trigger('change');
+        expect(wrapper.findAll('button[data-many]')).toHaveLength(7);
+        await press('Day 1');
+        await press('Day 2');
         await wrapper.get('form').trigger('submit');
         await wrapper.get('form').trigger('submit');
         expect(wrapper.emitted('decide')).toEqual([
@@ -124,10 +124,6 @@ describe('a quick question', () => {
         expect(wrapper.text().match(/Which color\?/g)).toHaveLength(1);
         expect(wrapper.text()).not.toMatch(/Expires|optional/);
         expect(wrapper.find('[data-answer]').exists()).toBe(false);
-        const hint = wrapper.get('.question__hint');
-        expect(hint.text()).toContain('sends your answer');
-        expect(wrapper.get('fieldset').attributes('aria-describedby')).toBe(hint.attributes('id'));
-        expect(wrapper.get('.question__pill').attributes('aria-pressed')).toBeUndefined();
         await press(wrapper, 'Red');
         expect(wrapper.emitted('decide')).toEqual([['submit', { color: 'Red' }]]);
         const urgent = open([color], { expiresAt: Date.now() + 60_000 });
@@ -136,7 +132,7 @@ describe('a quick question', () => {
 
     it('shows what a choice means, and ignores a tap meant for what was there before', async () => {
         const wrapper = open([{ ...color, options: [{ value: 'Red', label: 'Red', description: 'Matches the brand' }] }]);
-        const choice = wrapper.get('.question__pill');
+        const choice = wrapper.get('.question__choice');
         expect(choice.text()).toContain('Matches the brand');
         const tap = () => choice.element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
         tap();
@@ -154,14 +150,27 @@ describe('a quick question', () => {
         expect(wrapper.get('[role="alert"]').text()).toBe('Choose or write an answer.');
         await wrapper.get('input').setValue('Teal');
         expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-        expect(wrapper.text()).not.toContain('sends your answer');
-        expect(wrapper.get('.question__pill').attributes('aria-pressed')).toBe('false');
         // With words already written, a choice adds to them instead of sending.
         await press(wrapper, 'Blue');
         expect(wrapper.emitted('decide')).toBeUndefined();
         await press(wrapper, 'Blue');
         await wrapper.get('form').trigger('submit');
         expect(wrapper.emitted('decide')).toEqual([['submit', { color_note: 'Teal' }]]);
+    });
+
+    it('offers a written alternative below the presets only when the agent accepts it', async () => {
+        expect(open([color]).find('input').exists()).toBe(false);
+        const wrapper = open([{ ...color, required: true }, note]);
+        expect(wrapper.findAll('.question__field button, .question__field input').map(node => node.text() || node.attributes('aria-label')))
+            .toEqual(['Blue', 'Red', 'Your own answer to: Which color?', 'Send answer']);
+        const send = wrapper.get('[data-answer]');
+        expect(send.attributes('disabled')).toBeDefined();
+        await wrapper.get('input').setValue('   ');
+        expect(send.attributes('disabled')).toBeDefined();
+        await wrapper.get('input').setValue('Sea green');
+        expect(send.attributes('disabled')).toBeUndefined();
+        await wrapper.get('form').trigger('submit');
+        expect(wrapper.emitted('decide')).toEqual([['submit', { color_note: 'Sea green' }]]);
     });
 });
 
@@ -240,13 +249,31 @@ describe('rename and delete dialogs', () => {
 });
 
 describe('queued messages', () => {
+    it('locks only the row being edited unless the whole queue is unavailable', async () => {
+        const items = ['first', 'second'].map(id => ({ id, text: id, fileNames: [], state: 'held' as const }));
+        const wrapper = mount(AgentQueuedMessages, { props: { items, isChanging: id => id === 'first' } });
+        const disabled = () => wrapper.findAll('button:disabled').length;
+        expect(disabled()).toBe(3);
+        expect(wrapper.findAll('li')[1]!.find('button:disabled').exists()).toBe(false);
+        await wrapper.setProps({ busy: true });
+        expect(disabled()).toBe(6);
+        await wrapper.setProps({ busy: false, isChanging: () => false });
+        expect(disabled()).toBe(0);
+    });
+
     it('offers Send only for a message that waits on the owner', async () => {
         const item = { text: 'Two\nlines', fileNames: [] };
         const wrapper = mount(AgentQueuedMessages, { props: { items: [
             { ...item, id: 'a', state: 'waiting' as const }, { ...item, id: 'b', state: 'held' as const }, { ...item, id: 'c', state: 'unsure' as const },
         ] } });
         expect(wrapper.findAll('.agent-queue__text')[0]!.text()).toBe('Two lines');
-        expect(wrapper.findAll('[data-queue-send]').map(b => b.text())).toEqual(['Send', 'Send']);
+        const sends = wrapper.findAll('[data-queue-send]');
+        expect(sends.map(b => b.text())).toEqual(['', '']);
+        expect(sends[0]!.attributes('aria-label')).toBe('Send queued message');
+        expect(wrapper.get('[data-status="held"] > .agent-queue__icon').attributes('data-name')).toBe('glyph.pause');
+        expect(wrapper.get('[data-status="unsure"] > .agent-queue__icon').attributes('data-name')).toBe('ui.warning');
+        expect(wrapper.find('[data-status="held"] .agent-queue__status').exists()).toBe(false);
+        expect(wrapper.get('[data-status="unsure"] .agent-queue__status').text()).toBe('May have been sent');
         expect(wrapper.get('[data-status="unsure"] [data-queue-send]').attributes('aria-label')).toBe('Send again');
         expect(wrapper.text()).toContain('May have been sent');
         await wrapper.findAll('[data-queue-send]')[0]!.trigger('click');

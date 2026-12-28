@@ -88,11 +88,14 @@ class Middle {
         for (const secret of secrets) assert.ok(!all.includes(Buffer.from(secret).toString('latin1')), secret);
     }
 }
-/** What came of it. A person gives up on a connection that went quiet, so this does too. */
-async function settle<T>(f: Setup, work: Promise<T>): Promise<T | undefined> {
+/**
+ * What came of it. A person gives up on a connection that went quiet, so this does too.
+ * An honest connection gets longer: checking a PIN is slow on purpose, and slower on a busy computer.
+ */
+async function settle<T>(f: Setup, middle: Middle, work: Promise<T>): Promise<T | undefined> {
     const done = work.catch(() => undefined);
     const quiet = Symbol();
-    if (await Promise.race([done, wait(150).then(() => quiet)]) === quiet) f.network.cut();
+    if (await Promise.race([done, wait(middle.cheat ? 150 : 3000).then(() => quiet)]) === quiet) f.network.cut();
     return done;
 }
 async function linked(t: TestContext) {
@@ -101,7 +104,7 @@ async function linked(t: TestContext) {
     const middle = new Middle(f.network);
     const cheated = createLinkedAccess({ provider: middle.provider, store, origin, now: () => Date.now() + f.clock.passed });
     /** Over the cheating network. Undefined when it doesn't get that far. */
-    const run = <T>(work: (tab: Tab) => Promise<T>) => settle(f, connect(cheated).then(work));
+    const run = <T>(work: (tab: Tab) => Promise<T>) => settle(f, middle, connect(cheated).then(work));
     /** An honest connection afterwards, to ask what is true. */
     const honest = async <T>(work: (tab: Tab) => Promise<T>) => {
         await middle.late;
@@ -124,7 +127,7 @@ test('linking: a cheat never links anyone, reads anything or leaves this browser
         const access = createLinkedAccess({ provider: middle.provider, store, origin });
         const offer = await f.offer();
         // The person presses Allow every time, which is the worst case.
-        const outcome = await settle(f, access.link(offer, 'Safari on iPad').outcome);
+        const outcome = await settle(f, middle, access.link(offer, 'Safari on iPad').outcome);
         await f.owner('DELETE', '/api/link');
         const devices = f.store.linkedDevices();
         assert.ok(devices.length <= 1, name);

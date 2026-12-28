@@ -3,7 +3,9 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { ref } from 'vue';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { continueMessageImpl, type ContinueMessageContext } from '../continue';
-import { createChatRequest } from '../requestController';
+import { cancelRequest, createChatRequest } from '../requestController';
+import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
+import { CANONICAL_MESSAGE_FIXED_BYTES, MAX_CANONICAL_MESSAGE_OUTPUT_BYTES, utf8Bytes } from '~~/shared/chat/tool-limits';
 import { BackgroundTrackerConflict } from '../background-tracker-conflict';
 import { storedMessagesToCanonicalTranscript } from '~/utils/chat/transcript';
 import { captureUsagePrefix, attachRequestUsage } from '~~/shared/chat/request-usage';
@@ -45,6 +47,18 @@ function continuationFixture() {
     return { db, request, ctx, accumulator };
 }
 
+it('keeps repeated digits in the visible and saved continuation', async () => {
+    const { db, ctx, accumulator } = continuationFixture();
+    await db.messages.update('assistant', { error: 'stream_interrupted', data: { content: 'Total: 100' } });
+    provider.mockImplementationOnce(async function* () {
+        for (const text of ['>', '>0', '0 items.']) yield { type: 'text', text };
+    });
+    await continueMessageImpl(ctx, 'assistant');
+    const stored = (await db.messages.get('assistant'))!;
+    expect(storedMessagesToCanonicalTranscript([stored])[0]?.content).toBe('Total: 10000 items.');
+    expect(accumulator.append.mock.calls.map(([text]) => text).join('')).toBe('Total: 10000 items.');
+});
+
 it.each(['disconnect', 'lost view', 'complete'])('handles buffered continuation on %s', async (end) => {
     const { db, request, ctx, accumulator } = continuationFixture();
     const base = 'She opened the door and he';
@@ -75,6 +89,117 @@ it.each([['>', 'Hello'], ['!', 'Hello!']])('handles a disconnect after just %s',
     const stored = (await db.messages.get('assistant'))!;
     expect(stored.error).toBe('stream_interrupted');
     expect(storedMessagesToCanonicalTranscript([stored])[0]?.content).toBe(expected);
+});
+
+const STOP_BASE = 'She opened the door and he';
+/** Stop a Continue whose text is still held, in the order abortChat() uses. */
+async function stopHeldContinuation(parts: string[], options: {
+    base?: string; spareBytes?: number; end?: 'error' | 'return' | 'late event'; failFirst?: boolean;
+    beforeStop?: (fixture: ReturnType<typeof continuationFixture>) => unknown;
+    afterStop?: (fixture: ReturnType<typeof continuationFixture>, accumulator: ReturnType<typeof createStreamAccumulator>) => void;
+} = {}) {
+    const fixture = continuationFixture();
+    const { db, request, ctx } = fixture;
+    const accumulator = createStreamAccumulator();
+    Object.assign(request, { accumulator });
+    ctx.streamAcc = accumulator; ctx.streamState = accumulator.state;
+    // As in useAi, Stop alone does not release the view.
+    request.ownsView = () => true;
+    await db.messages.update('assistant', { error: 'stream_interrupted',
+        data: { content: options.base ?? STOP_BASE, reasoning_text: '' } });
+    if (options.spareBytes !== undefined) {
+        // Metadata counts once and text twice toward the output limit. Pad until about this much text fits.
+        const row = (await db.messages.get('assistant'))!;
+        const data = { ...row.data as object, plugin_owned: '' };
+        const used = utf8Bytes(JSON.stringify({ ...row, data: { ...data, content: '' }, content: '' }))
+            + utf8Bytes(options.base ?? STOP_BASE) * 2 + CANONICAL_MESSAGE_FIXED_BYTES;
+        await db.messages.update('assistant', { data: { ...data,
+            plugin_owned: 'x'.repeat(MAX_CANONICAL_MESSAGE_OUTPUT_BYTES - used - options.spareBytes * 2) } });
+    }
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    provider.mockImplementation(async function* ({ signal }: { signal: AbortSignal }) {
+        const stopped = new Promise<void>(resolve => signal.addEventListener('abort', () => resolve()));
+        for (const text of parts) yield { type: 'text', text };
+        if (options.failFirst) { setTimeout(release, 0); throw new Error('Provider disconnected'); }
+        release();
+        await stopped;
+        // The provider settles only after Stop has finalized the view.
+        await new Promise(resolve => setTimeout(resolve, 5));
+        if (options.end === 'late event') yield { type: 'text', text: ' LATE' };
+        if (options.end !== 'return') throw new DOMException('Stop', 'AbortError');
+    });
+    const done = continueMessageImpl(ctx, 'assistant');
+    await Promise.race([held, done]);
+    await options.beforeStop?.(fixture);
+    cancelRequest(request);
+    accumulator.finalize({ aborted: true });
+    const shown = accumulator.state.text;
+    options.afterStop?.(fixture, accumulator);
+    await done;
+    const row = (await db.messages.get('assistant'))!;
+    return { shown, saved: (row.data as { content: string }).content, row, accumulator };
+}
+
+it.each([
+    ['a held phrase', STOP_BASE, ['>', '> opened', ' the door'], STOP_BASE + ' opened the door'],
+    ['a held character', 'Hello', ['!'], 'Hello!'],
+    ['a finished replay', STOP_BASE, ['>>and he'], STOP_BASE],
+    ['half a marker', STOP_BASE, ['>'], STOP_BASE],
+    ['a long unfinished replay', 'The quick brown fox jumps over the lazy dog', ['>>The quick brown fox jumps over'], 'The quick brown fox jumps over the lazy dog'],
+] as const)('settles %s when Continue is stopped', async (_name, base, parts, expected) => {
+    for (const end of ['error', 'return'] as const) {
+        const { shown, saved, row } = await stopHeldContinuation([...parts], { base, end });
+        expect({ shown, saved }).toEqual({ shown: expected, saved: expected });
+        expect(row).toMatchObject({ pending: false, error: 'stopped' });
+    }
+});
+
+it.each([
+    ['a second Stop', { afterStop: ({ request }) => cancelRequest(request) }],
+    ['a late event', { end: 'late event' }],
+    ['a provider error before Stop', { failFirst: true }],
+] as [string, Parameters<typeof stopHeldContinuation>[1]][])('keeps one copy of held text after %s', async (_name, options) => {
+    const { shown, saved } = await stopHeldContinuation(['>> opened the door'], options);
+    expect({ shown, saved }).toEqual({ shown: STOP_BASE + ' opened the door', saved: STOP_BASE + ' opened the door' });
+});
+
+it('leaves a row owned by another generation unchanged on Stop', async () => {
+    const successor = { content: 'SUCCESSOR', generation_id: 'other', generation_lease_id: 'other', generation_state: 'streaming' };
+    const { row } = await stopHeldContinuation(['>> opened the door'], {
+        beforeStop: ({ db }) => db.messages.update('assistant', { data: successor }),
+    });
+    expect(row).toMatchObject({ pending: true, data: successor });
+});
+
+it('does not write held text after the view changes owner', async () => {
+    const { shown, saved } = await stopHeldContinuation(['>> opened the door'], {
+        beforeStop: ({ request }) => { request.ownsView = () => false; },
+    });
+    expect({ shown, saved }).toEqual({ shown: STOP_BASE, saved: STOP_BASE });
+});
+
+it('keeps stopped text out of a new turn that reuses the accumulator', async () => {
+    const { saved, accumulator } = await stopHeldContinuation(['>> opened the door'], {
+        afterStop: ({ request }, next) => {
+            request.ownsView = () => false;
+            next.reset();
+            next.append('NEXT TURN', { kind: 'text' });
+        },
+    });
+    expect(saved).toBe(STOP_BASE + ' opened the door');
+    expect(accumulator.getText()).toBe('NEXT TURN');
+});
+
+it('saves the accepted text when held text exceeds the output limit on Stop', async () => {
+    // 24 held characters need 72 bytes, well clear of the few bytes Continue adds to the row.
+    const held = '界'.repeat(24);
+    const base = `Start ${held} end`;
+    for (const [spareBytes, expected] of [[200, base + held], [40, base]] as const) {
+        const { shown, saved, row } = await stopHeldContinuation(['>>' + held], { base, spareBytes });
+        expect({ shown, saved }).toEqual({ shown: expected, saved: expected });
+        expect(row).toMatchObject({ pending: false, error: 'stopped' });
+    }
 });
 
 it('deduplicates replay after a second disconnect and recovers on the same reply', async () => {

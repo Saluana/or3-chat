@@ -63,6 +63,8 @@ export type ServerRequest =
     | { action: 'check'; address?: string }
     /** Opens the normal browser, then shows the workspace. Without an address, the server in use. */
     | { action: 'signIn'; address?: string }
+    /** Stops the switch requested by the app's server screen, leaving other browser sessions alone. */
+    | { action: 'cancelServer' }
     /** Ends whatever the browser was asked: signing in, or connecting OpenRouter. */
     | { action: 'cancel' }
     /** Shows the workspace. With a chat, rejects unless the workspace could open it. */

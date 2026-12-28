@@ -53,6 +53,7 @@ const shown: Record<string, (value: never, viewer: Viewer) => unknown> = {
     catalog: () => [],
     lastEventId: same,
     // Search
+    partial: same,
     results: (list: { thread: AgentThread }[], { shared }) =>
         list.filter((item) => shared(item.thread.bindingId)).map((item) => ({ ...item, thread: thread(item.thread) })),
     // One chat. Access to it was checked before it was read.

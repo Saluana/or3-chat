@@ -23,6 +23,7 @@ import Dexie from 'dexie';
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
 import { bytesToBase64 } from './bytes-to-base64';
+import { UNTITLED_PROMPT } from './chat/prompt-utils';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { FALLBACK_NOTIFICATION_USER_ID } from '~/core/notifications/notification-user';
 import { getHookBridge, getLocalOnlyKvNames } from '~/core/sync/hook-bridge';
@@ -170,6 +171,15 @@ export async function checkBackupDestination(table: Dexie.Table, keys: Indexable
 const decodedFile = z.object({ hash: z.string().min(1), blob: z.instanceof(Blob) });
 
 export function validateBackupRow(name: string, row: unknown, decoded = false) {
+    // Older prompt edits allowed a blank title. Both importers persist the
+    // decoded row itself, so repair just that field before normal validation.
+    if (
+        name === 'posts' && row && typeof row === 'object' &&
+        'postType' in row && row.postType === 'prompt' &&
+        'title' in row && typeof row.title === 'string' && !row.title.trim()
+    ) {
+        row.title = UNTITLED_PROMPT;
+    }
     const schema = decoded && name === 'file_blobs' ? decodedFile : rowSchemas[name];
     if (!schema?.safeParse(row).success) throw new Error(`Invalid row in table "${name}".`);
 }

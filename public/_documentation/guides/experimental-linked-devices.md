@@ -20,11 +20,9 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
 
-You have two minutes, and each try uses up the offer. If the browser says the offer ended, check **Your devices** on the Mac. Finish there if you see a code. Otherwise, choose **Link your device** again.
+You have two minutes, and each try uses up the offer. If it runs out, choose **Link your device** on the Mac again.
 
 The new device can use every agent that is connected when you link it. Approvals are off. An agent you connect later is not shared until you tick it on the Mac.
-
-If OR3 can’t check for your computer, it retries while the page is open. Check the connection on this device before restarting the link.
 
 ## Choose how to unlock
 
@@ -37,7 +35,7 @@ Passkeys need a site with a name, such as `https://chat.example.com` or `localho
 
 ## Locked and unlocked
 
-You can read your chats without unlocking. **Stop** always works.
+You can read your chats without unlocking. **Stop** always works. Search is limited to agents shared with this device.
 
 Sending needs an unlock. So do new chats, answering questions, changing the model, editing the queue and renaming or deleting a chat. When the device is locked, the message box becomes the unlock button. Your draft stays.
 
@@ -72,7 +70,7 @@ Connecting, renaming, pausing or disconnecting agents, installing them, signing 
 
 Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
 
-Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. Nothing is held unless you choose it. Commands that need a yes from you, such as `/undo`, can't wait.
+Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. If the agent is no longer shared when the computer reconnects, OR3 returns the held message to its draft. Commands that need a yes from you, such as `/undo`, can't wait.
 
 OR3 never sends a message twice on its own. If a connection drops while sending, check the result before you send again.
 

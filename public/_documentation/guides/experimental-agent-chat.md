@@ -32,7 +32,7 @@ Only link a local OR3 app and plugins you trust. Code running in that browser or
 
 ## Connect an agent
 
-Select **Agents** below **Projects**, then **+ Agent** at the top. Turn on Agents if prompted and choose **Connect**. The connector detects installed agents and uses their existing account settings.
+Select **Agents** below **Projects**, then **+ Agent** at the top. Turn on Agents if prompted and choose **Connect**. For a single agent, this opens the first chat. The connector detects installed agents and uses their existing account settings.
 
 One program can hold several agents: Hermes and Codex have profiles, and OpenClaw can have more than one agent. They share a row that says how many there are. Choose **Connect**, untick any you don’t want, then choose **Add**. Each one you add gets its own row in the sidebar and its own chats, with its own name and picture if it has them. If one can’t be added, the others stay. Read what it says, then choose **Try again**.
 
@@ -72,7 +72,9 @@ Open tabs share chat and agent changes, replies and approval requests. Reloading
 
 Scroll up to read earlier messages while the agent works. New text and images won’t pull you back down. Select the down arrow above the composer to jump to the latest reply and follow it again.
 
-You can write another message while the agent works. **Send** queues messages in order above the composer. When the agent supports it and no other message is queued, choose **Add to current reply** to give it the instructions straight away. Slash commands always wait. Edit or remove queued messages above the composer. **Undo** returns a removed message to the queue and holds it until you choose **Send**. The connector keeps waiting messages encrypted on your computer and sends them itself, so you can reload or close the tab. If the reply is stopped or fails, its result is uncertain, or the connector restarts, OR3 holds what was waiting until you choose **Send**. After an uncertain result, sending a message also continues the conversation without checking that result. A message that couldn’t be sent, for example because sign-in expired, goes back to the same place. **Stop** stays beside **Send** throughout. You can stop a request while its session opens. If the agent can’t confirm a stop, check the chat before trying again.
+You can write another message while the agent works. **Send** queues messages in order above the composer. When the agent supports it and no other message is queued, choose **Add to current reply** to give it the instructions straight away. Slash commands always wait. Edit or remove queued messages above the composer. While a change is saving, the buttons on that message are disabled. **Undo** returns a removed message to the queue. The connector keeps waiting messages encrypted on your computer and sends them itself, so you can reload or close the tab. If the reply is stopped or fails, its result is uncertain, or the connector restarts, OR3 holds queued messages. A pause icon marks held messages. Tap **→** to send one. If you see **May have been sent**, check the chat before sending again. After an uncertain result, sending a message also continues the conversation without checking that result. A message that couldn’t be sent, for example because sign-in expired, goes back to the same place.
+
+**Stop** works as soon as you send. If the reply just finished and the next queued message started automatically, **Stop** stops that follow-up. A separate request started on another device keeps running. If the agent can’t confirm a stop, check the chat before trying again.
 
 When an agent shares its thinking, it appears in a collapsed section above the reply, as in regular chat. It is stored encrypted with the conversation and stays available after a reload. Very long thinking is cut short. Agents that share none show only the indicator.
 
@@ -84,7 +86,9 @@ When Codex reports subagents, expand the subagent count to see their names and p
 
 To rename an agent, open its chat, choose the settings button beside the paperclip, then select the pencil next to its name and **Save**. The name applies to all of that agent’s conversations on this computer. Its profile and sign-in stay the same.
 
-Use the **paperclip** to choose files, drop them on the composer, or paste a screenshot. Review or remove attachments before sending. If a file is unsupported or the total is too large, the suggested removal affects only the indicated file. Choose **Undo** to put it back. Agents that accept images can receive up to 5 MB in total per message in the formats shown by the picker. The connector stores new uploads and supported files returned by the agent encrypted on this computer. Select an image in chat to enlarge it, or use the download link below a file. Earlier uploads show only their filenames. The agent and its provider may keep their own copies. Small TXT, Markdown, CSV, JSON and log files are included as ordinary message text and count toward the 64,000-character message limit. OpenClaw receives them as files instead.
+Use the **paperclip** to choose files, drop them on the composer, or paste a screenshot. Use **×** on a preview to remove just that file. If the combined size is too large, OR3 shows the limit and keeps your draft so you can choose which files to remove.
+
+Agents that accept images can receive up to 5 MB in total per message in the formats shown by the picker. The connector stores new uploads and supported files returned by the agent encrypted on this computer. Select an image in chat to enlarge it, or use the download link below a file. Earlier uploads show only their filenames. The agent and its provider may keep their own copies. Small TXT, Markdown, CSV, JSON and log files are included as ordinary message text and count toward the 64,000-character message limit. OpenClaw receives them as files instead.
 
 ACP replies can include images, playable audio and video, and downloadable documents (up to 16 files and 10 MB combined per reply). OR3 can also recover earlier Codex images when the original PNG is still in the matching session folder. A path or URL in a reply does not give OR3 permission to open it.
 
@@ -139,7 +143,7 @@ Type a message and press **Enter** or **Send**. On a phone-sized screen, **Enter
 Sometimes the agent stops and asks you something. The request appears at the end of the conversation:
 
 - A **Permission request** is asking to do something. It shows the action and the exact target, such as the command or file. Choose **Allow once** or **Deny**, or type a short reply such as "yes", "go ahead" or "no". Allowing once never grants standing access.
-- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. It may be a set of choices or a short form. When the question says your answer sends immediately, tap a choice to send it. If you write a note first, you can select a choice and then send both together. You can also choose **Skip**. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
+- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. Tap an answer row to choose it. When the agent accepts a custom answer, type it below the choices and tap **→** or press **Enter**. For a longer form, complete the fields and choose **Send**. Choose **Skip** to leave a question unanswered. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
 
 A typed reply answers the open permission request while its card is on screen, and the agent never sees the words. If you have scrolled away, OR3 takes you to the card first. It counts only when it is the whole message. "Yes, but use the other folder" goes to the agent as an ordinary message. When several requests are open, use their buttons. If a request appears while you are already typing, OR3 asks you to check it and send your reply again.
 
@@ -149,9 +153,11 @@ Not every agent action asks first. Each agent decides what needs permission.
 
 ## When something goes wrong
 
-If the chat opens with **Couldn’t load this conversation**, choose **Try again** to reload its messages. This won’t resend anything.
+If a chat fails to load, leave it open. OR3 retries automatically. You can open a new chat or fork even while the conversation list is refreshing.
 
-OR3 never sends a message again on its own.
+If the connection drops while you send a follow-up, OR3 checks whether the message is queued or already sent before returning it to your draft. It never sends a message again on its own.
+
+If a send is uncertain, choose **Check result**. A message still waiting in the queue stays there. If the connector has no record of it, OR3 puts the text and attachments back in your draft. If you lose the connection while editing a queued message, check the queue before sending the recovered draft.
 
 If the agent can’t resume a conversation, choose **Start a new chat**. The old chat stays in the sidebar. In the new one, the agent starts without earlier messages, and nothing is sent automatically.
 

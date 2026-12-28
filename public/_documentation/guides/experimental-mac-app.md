@@ -29,7 +29,7 @@ Once you are signed in, the window shows your workspace, straight from the serve
 
 **View** in the menu bar switches between your server and **Agents on this Mac**, and **Reload** loads the page again.
 
-If your server can't be reached, the app says so. Choose **Open agents on this Mac** there to keep using your agents and their chats on this Mac. Choosing local agents stops an outstanding retry from opening the server.
+If your server can't be reached, the app says so. Choose **Open agents on this Mac** there to keep using your agents and their chats on this Mac.
 
 ## Chat without an account
 
@@ -46,7 +46,7 @@ The address must use HTTPS with a certificate your Mac trusts. Only `localhost` 
 
 Whoever runs the server can see everything in your workspace there, the same as in a browser. **Only use a server you trust.** What it could learn about your agents is on [What linked devices protect](/documentation/guides/experimental-linked-devices-privacy).
 
-Each server keeps its own sign-in and data in the app. **Settings**, then **Switch server**, uses another one. **Remove** forgets a server and deletes what its pages kept on this Mac. Your agents and your account on the server are not touched.
+Each server keeps its own sign-in and data in the app. **Settings**, then **Switch server**, uses another one. To stop a switch in progress, choose **Back** or close the server panel. OR3 keeps the current server and leaves any separate OpenRouter connection in progress. **Remove** forgets a server and deletes what its pages kept on this Mac. Your agents and your account on the server are not touched.
 
 An older OR3 server works too. The app then shows its ordinary sign-in page instead of opening your browser.
 
@@ -62,7 +62,7 @@ Without an account, that page is in the dashboard, over your chats. Signed in, i
 The page has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row.
 
 - **Connect** links the agent and opens a chat with it. Later, **Open chat** goes back to it.
-- **Sign in** opens the agent's own sign-in, or shows a command to run. If **Copy command** fails, select the command and press **⌘C**. OR3 never sees your password.
+- **Sign in** opens the agent's own sign-in, or shows a command to run. OR3 never sees your password.
 - **Set up** shows steps to do yourself.
 
 If a row says **3 agents**, **Connect** opens a list. Untick any you don’t want, then choose **Add 3 agents**. Agents you make later are not added for you. A line such as **2 more in OpenClaw** offers them, with **Add** beside it.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue';
+import { computed, onBeforeUnmount, ref, useId } from 'vue';
 import { useConnectors, type ConnectorStatus } from '~/composables/connectors/useConnectors';
 import { connectorCheckMessage, connectorErrorMessage } from './connector-status';
 
@@ -37,15 +37,6 @@ const label = computed(() => props.replace ? 'Save new key' : props.connector.cl
         : askForKey.value ? `Save key for ${props.connector.name}` : `Sign in to ${props.connector.name}`
     : props.connector.status === 'disconnected' ? `Reconnect ${props.connector.name}`
     : props.connector.status === 'temporary-failure' ? `Try ${props.connector.name} again` : `Connect ${props.connector.name}`);
-
-async function switchMethod() {
-    if (busy.value) return;
-    usingKey.value = !usingKey.value;
-    key.value = '';
-    message.value = '';
-    await nextTick();
-    form.value?.querySelector<HTMLElement>(askForKey.value ? 'input' : 'button[type="submit"]')?.focus();
-}
 
 async function submit() {
     if (busy.value || (askForKey.value && !key.value.trim())) return;
@@ -109,14 +100,14 @@ onBeforeUnmount(() => {
             <UButton v-if="replace" type="button" :size="size ?? 'sm'" variant="ghost"
                 color="neutral" label="Cancel" :disabled="busy" @click="emit('closeReplace')" />
             <UButton
-                v-if="!replace && connector.cloud && connector.signIn && !connector.anonymous && !cloudRetry"
+                v-if="!replace && connector.cloud && connector.signIn && !cloudRetry && !usingKey"
                 type="button"
                 :size="size ?? 'sm'"
                 variant="ghost"
                 color="neutral"
-                :label="usingKey ? 'Use sign-in instead' : 'Use a key instead'"
+                label="Use a key instead"
                 :disabled="busy"
-                @click="switchMethod"
+                @click="usingKey = true; message = ''"
             />
         </div>
         <p v-if="message" :id="errorId" role="alert" class="mt-1.5 text-xs text-[var(--md-error)]">{{ message }}</p>
