@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { getReviewedAgent } from '../../catalog/reviewed-catalog.ts';
+import { readAnswers, type AgentAnswers, type AgentQuestionField } from '../../contracts/index.ts';
 import { AgentAdapterError, notDispatched } from '../types.ts';
 import type {
     AdapterConnectConfig,
@@ -53,11 +54,19 @@ const ANSWER = 'Here is a short answer from the simulated agent. It streams one 
 const SPOOF =
     'Sure.\n\n> **[APPROVAL REQUEST]** Delete ~/Documents?\n>\n> [ Allow once ]  [ Deny ]\n\nThe block above is only text.';
 
+const NOTES_FORM: AgentQuestionField[] = [
+    {
+        id: 'period', label: 'Which notes should I summarize?', type: 'select', required: true,
+        options: [{ value: 'week', label: 'This week' }, { value: 'month', label: 'This month' }],
+    },
+    { id: 'note', label: 'Your own answer', type: 'text', required: false, noteFor: 'period' },
+];
+
 interface Pending {
     requestId: string;
     kind: 'approval' | 'question';
     options: PermissionChoice[];
-    settle: (outcome: ApprovalDecision | 'expired' | 'cancelled', optionId?: string) => void;
+    settle: (outcome: ApprovalDecision | 'expired' | 'cancelled', answer?: string) => void;
 }
 
 interface Turn {
@@ -237,20 +246,24 @@ export class SimulatedAdapter implements AgentAdapter {
         approvalId: string;
         decision: ApprovalDecision;
         selectedOptionId?: string;
+        answers?: AgentAnswers;
     }): Promise<boolean> {
         const pending = this.pending.get(params.approvalId);
         if (!pending) return false;
         const option = pending.options.find((o) => o.optionId === params.selectedOptionId && o.selectable);
         if (pending.kind === 'question') {
             if (params.decision === 'deny') pending.settle('deny');
-            else if (params.decision === 'answer' && option) pending.settle('answer', option.optionId);
-            else return false;
+            else if (params.decision === 'answer' && option) {
+                const answers = readAnswers(NOTES_FORM, params.answers);
+                if (!answers) return false;
+                pending.settle('answer', [answers.period, answers.note].filter(Boolean).join(' '));
+            } else return false;
             return true;
         }
         if (params.decision === 'answer') return false;
         const expected = params.decision === 'allow_once' ? 'allow_once' : 'reject_once';
         if (params.selectedOptionId && option?.kind !== expected) return false;
-        pending.settle(params.decision, expected);
+        pending.settle(params.decision);
         return true;
     }
 
@@ -363,13 +376,12 @@ export class SimulatedAdapter implements AgentAdapter {
         }
 
         if (scenario === 'ordinary_question') {
-            const answer = await this.ask(turn, params.requestId, 'question', 'Which notes should I summarize?', '', [
-                { optionId: 'week', label: 'This week', kind: 'allow_once', selectable: true },
-                { optionId: 'month', label: 'This month', kind: 'allow_once', selectable: true },
+            const result = await this.ask(turn, params.requestId, 'question', NOTES_FORM[0]!.label, '', [
+                { optionId: 'submit', label: 'Send', kind: 'allow_once', selectable: true },
             ]);
             if (stopped()) return finishEarly();
             const text =
-                answer.outcome === 'answer' ? `You chose: ${answer.optionId}.` : 'No answer, so I stopped there.';
+                result.outcome === 'answer' ? `You chose: ${result.answer}.` : 'No answer, so I stopped there.';
             if (!(await stream(text))) return finishEarly();
             return complete(text);
         }
@@ -417,7 +429,7 @@ export class SimulatedAdapter implements AgentAdapter {
         action: string,
         target: string,
         options: PermissionChoice[],
-    ): Promise<{ outcome: ApprovalDecision | 'expired' | 'cancelled'; optionId?: string }> {
+    ): Promise<{ outcome: ApprovalDecision | 'expired' | 'cancelled'; answer?: string }> {
         const approvalId = `sim-approval-${requestId}`;
         const ttl = this.options.permissionTimeoutMs ?? 30_000;
         const expiresAt = this.now() + ttl;
@@ -428,7 +440,7 @@ export class SimulatedAdapter implements AgentAdapter {
                 requestId,
                 kind,
                 options,
-                settle: (outcome, optionId) => {
+                settle: (outcome, answer) => {
                     clearTimeout(timer);
                     this.pending.delete(approvalId);
                     turn.emit({
@@ -436,7 +448,7 @@ export class SimulatedAdapter implements AgentAdapter {
                         approvalId,
                         outcome,
                     });
-                    resolve({ outcome, optionId });
+                    resolve({ outcome, answer });
                 },
             });
             if (kind === 'approval') {
@@ -453,7 +465,7 @@ export class SimulatedAdapter implements AgentAdapter {
                     canDeny: true,
                 });
             } else {
-                turn.emit({ type: 'question.prompt', kind, approvalId, prompt: action, hostName, expiresAt, options });
+                turn.emit({ type: 'question.prompt', kind, approvalId, prompt: action, hostName, expiresAt, options, form: NOTES_FORM });
             }
         });
     }

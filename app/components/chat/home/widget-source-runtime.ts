@@ -58,12 +58,6 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
     let timer: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | undefined;
     let revoked = false;
-    function finish() {
-        state.busy = false;
-        request = undefined;
-        deadline = Date.now() + refreshMs;
-        timer = setTimeout(refresh, refreshMs);
-    }
     async function refresh() {
         clearTimeout(timer);
         const read = readers.values().next().value;
@@ -75,15 +69,6 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
         const controller = request = new AbortController();
         state.busy = true;
         state.error = '';
-        // A disconnected reader may never settle, even when asked to abort.
-        const timeout = setTimeout(() => {
-            if (request !== controller) return;
-            controller.abort();
-            if (connector || tool) state.values = undefined;
-            state.error = 'This widget took too long to refresh. Try again.';
-            finish();
-        }, 60_000);
-        controller.signal.addEventListener('abort', () => clearTimeout(timeout), { once: true });
         try {
             const { rows, values } = await read(controller.signal);
             if (controller.signal.aborted) return;
@@ -104,8 +89,12 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
                 ? 'Couldn’t read this connector. Check Dashboard → Connectors.'
                 : publicSourceError(error);
         } finally {
-            clearTimeout(timeout);
-            if (request === controller) finish();
+            if (!controller.signal.aborted) {
+                state.busy = false;
+                request = undefined;
+                deadline = Date.now() + refreshMs;
+                timer = setTimeout(refresh, refreshMs);
+            }
         }
     }
     return {

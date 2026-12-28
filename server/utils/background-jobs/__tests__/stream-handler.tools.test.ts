@@ -1408,6 +1408,16 @@ describe('background usage through terminal history', () => {
         return { job: reloaded, snapshot: delivered[0]! };
     }
 
+    it.each([false, true])('keeps repeated digits in saved continuations (tools %s)', async (tools) => {
+        const { jobId, context } = await admitted(tools);
+        Object.assign(context.execution, { contentBase: 'Total: 100', continuation: { prefix: '>>' } });
+        context.execution.history.kind = 'continuation';
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeTextResponse('>>00 items.')));
+        await executeBackgroundJob(jobId, context, memoryJobProvider);
+        const { snapshot } = await terminal(jobId);
+        expect(snapshot.content).toBe('Total: 10000 items.');
+    });
+
     it.each([
         [false, 'disconnect'], [true, 'disconnect'],
         [false, 'partial marker'], [true, 'partial marker'],

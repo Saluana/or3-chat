@@ -16,6 +16,7 @@ import { getDb, getWorkspaceGeneration, type Or3DB } from './client';
 import { newId, nowSec, nextClock } from './util';
 import { withPostWrite } from './post-write';
 import { useHooks } from '../core/hooks/useHooks';
+import { UNTITLED_PROMPT } from '~/utils/chat/prompt-utils';
 import type {
     DbCreatePayload,
     DbDeletePayload,
@@ -141,13 +142,12 @@ function toPromptEntity(row: PromptRow): PromptEntity {
 }
 
 function promptEntityToRow(entity: PromptEntity, base?: PromptRow): PromptRow {
+    const title = normalizeTitle(entity.name);
     const fallback: PromptRow =
         base ??
         ({
             id: entity.id,
-            title: normalizeTitle(entity.name, {
-                allowEmpty: false,
-            }),
+            title,
             content: entity.text,
             postType: 'prompt',
             created_at: nowSec(),
@@ -161,7 +161,7 @@ function promptEntityToRow(entity: PromptEntity, base?: PromptRow): PromptRow {
     return {
         ...fallback,
         id: entity.id,
-        title: entity.name,
+        title,
         content: entity.text,
         created_at: fallback.created_at,
         updated_at: fallback.updated_at,
@@ -261,17 +261,8 @@ function serializePromptMeta(
     } satisfies PromptMeta);
 }
 
-function normalizeTitle(
-    title?: string | null,
-    {
-        fallback = 'Untitled Prompt',
-        allowEmpty = true,
-    }: { fallback?: string; allowEmpty?: boolean } = {}
-): string {
-    const raw = title ?? '';
-    const trimmed = raw.trim();
-    if (!trimmed && !allowEmpty) return fallback;
-    return trimmed; // may be '' when allowEmpty true
+function normalizeTitle(title?: string | null): string {
+    return title?.trim() || UNTITLED_PROMPT;
 }
 
 function parseContent(raw: string | null | undefined): TipTapDocument {
@@ -316,7 +307,7 @@ function rowToRecord(row: PromptRow): PromptRecord {
  * Allows optional title and TipTap JSON content.
  *
  * Constraints:
- * - Title is normalized and may be empty when allowed.
+ * - Blank titles use the same fallback as edited prompts.
  *
  * Non-Goals:
  * - Does not accept markdown or other formats.
@@ -352,7 +343,7 @@ export async function createPrompt(
     const generation = getWorkspaceGeneration();
     const baseRow: PromptRow = {
         id: newId(),
-        title: normalizeTitle(input.title, { allowEmpty: false }),
+        title: normalizeTitle(input.title),
         content: JSON.stringify(input.content ?? emptyPromptJSON()),
         postType: 'prompt',
         created_at: nowSec(),
@@ -534,10 +525,7 @@ async function writePrompt(id: string, patch: UpdatePromptPatch, baseline?: stri
     const existingMeta = parsePromptMeta(existingRow.meta);
     const updatedRow: PromptRow = {
         id: existingRow.id,
-        title:
-            patch.title !== undefined
-                ? normalizeTitle(patch.title, { allowEmpty: true })
-                : existingRow.title,
+        title: normalizeTitle(patch.title ?? existingRow.title),
         content:
             patch.content !== undefined
                 ? JSON.stringify(patch.content ?? emptyPromptJSON())
@@ -608,7 +596,13 @@ async function deletePrompt(id: string, kind: 'soft' | 'hard'): Promise<void> {
     };
     await hooks.doAction(`db.prompts.delete:action:${kind}:before`, payload);
     await putPromptPostRow(db, generation, existing, kind === 'soft'
-        ? { ...row, deleted: true, updated_at: nowSec(), clock: nextClock(row.clock) }
+        ? {
+            ...row,
+            title: normalizeTitle(row.title),
+            deleted: true,
+            updated_at: nowSec(),
+            clock: nextClock(row.clock),
+        }
         : undefined);
     await hooks.doAction(`db.prompts.delete:action:${kind}:after`, payload);
 }

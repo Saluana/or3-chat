@@ -49,29 +49,6 @@ it('restores retired keys on redesign and clears archived progress on reset', as
     expect(await readMemory(scope, keys)).toEqual({});
 });
 
-it.each(['feed', 'connector:slow', 'tool:slow'])('allows retry after a stalled %s read and ignores a late result', async id => {
-    vi.useFakeTimers();
-    let finish!: (payload: { rows: { title: string }[] }) => void;
-    const read = vi.fn(async (_signal: AbortSignal) => ({ rows: [{ title: 'Fresh' }] }))
-        .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const sub = subscribeSource(id, read);
-    try {
-        sub.visible(true);
-        await vi.advanceTimersByTimeAsync(60_000);
-        expect(read.mock.calls[0]![0].aborted).toBe(true);
-        expect(sub.state.busy).toBe(false);
-        expect(sub.state.error).toContain('too long');
-        sub.retry();
-        await vi.advanceTimersByTimeAsync(0);
-        finish({ rows: [{ title: 'Late' }] });
-        await vi.advanceTimersByTimeAsync(0);
-        expect(sub.state.rows).toEqual([{ title: 'Fresh' }]);
-        expect(sub.state.error).toBe('');
-    } finally {
-        sub.dispose();
-    }
-});
-
 it('shares reads and deadlines, cancels on last hide and discards revoked rows', async () => {
     vi.useFakeTimers();
     const read = vi.fn(async (_signal: AbortSignal) => ({ rows: [{ title: 'One' }] }));

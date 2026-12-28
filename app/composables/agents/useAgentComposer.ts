@@ -102,13 +102,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
         if (!isolation.isAgent.value) return null;
         const { attachments } = options.read();
         const check = isolation.checkAttachments(attachments.map((a) => a.file));
-        if (check.ok) return null;
-        const target = attachments[check.blockedIndex]!;
-        const name = target.file.name;
-        const duplicate = attachments.some((a, i) => i !== check.blockedIndex && a.file.name === name);
-        const removeLabel = attachments.length === 1 ? undefined
-            : duplicate || name.length > 22 ? `Remove file ${check.blockedIndex + 1}` : `Remove ${name}`;
-        return { target, removeLabel, message: check.message };
+        return check.ok ? null : check;
     });
     const modelBusy = computed(() => !!session.state.modelBusy[options.threadId() ?? '']);
     /** A busy agent can still take a message: into the running reply, or after it. */
@@ -118,10 +112,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
         if (!isolation.isAgent.value) return null;
         const state = isolation.banner.value;
         if (state?.kind === 'uncertain') return { ...state, checking: checking.value };
-        if (unsupported.value) {
-            const { message, removeLabel } = unsupported.value;
-            return { kind: 'unsupported_attachment', message, removeLabel };
-        }
+        if (unsupported.value) return { kind: 'unsupported_attachment', message: unsupported.value.message };
         if (state) return state;
         return sendError.value ? { kind: 'send_failed', message: sendError.value } : null;
     });
@@ -273,36 +264,6 @@ export function useAgentComposer(options: AgentComposerOptions) {
         }
     }
 
-    function removeUnsupported() {
-        const check = unsupported.value;
-        if (!check) return;
-        const draft = options.read();
-        const index = draft.attachments.indexOf(check.target);
-        if (index < 0) return;
-        const attachments = draft.attachments.slice();
-        attachments.splice(index, 1);
-        const file = check.target.file;
-        releaseAttachment(check.target);
-        options.write({ ...draft, attachments });
-        const scope = fileScope;
-        const epoch = session.scopeEpoch;
-        let undone = false;
-        return () => {
-            if (undone || disposed || scope !== fileScope || session.scopeEpoch !== epoch || session.state.readingLocked) return;
-            const current = options.read();
-            if (current.attachments.length + current.largeTexts.length >= options.maxFiles) {
-                options.notify('Remove another attachment first.');
-                return;
-            }
-            const restored = attach(file);
-            if (!restored) return;
-            undone = true;
-            const files = current.attachments.slice();
-            files.splice(index, 0, restored);
-            options.write({ ...current, attachments: files });
-        };
-    }
-
     function reviewRetry() {
         if (isolation.binding.value?.protocol !== 'acp' || !commands.value?.some(c => c.name === 'retry')) return;
         const draft = options.read();
@@ -442,14 +403,15 @@ export function useAgentComposer(options: AgentComposerOptions) {
         session.setDraft(threadId, null);
     }
 
-    async function takeQueued(id: string) {
+    async function takeQueued(id: string, purpose: 'edit' | 'remove') {
         const threadId = options.threadId();
-        const result = threadId && (await session.takeQueued(threadId, id));
+        const result = threadId && (await session.takeQueued(threadId, id, purpose));
         if (!result) return;
         if (!result.ok) {
             if (result.error) options.notify(result.error);
             return;
         }
+        if (result.unconfirmed) options.notify('Draft recovered', 'The original may still be queued. Check before sending again.');
         const draft = (result.draft as AgentComposerDraft | undefined) ?? {
             ...EMPTY(), text: result.text, attachments: result.files.flatMap(file => attach(file) ?? []),
         };
@@ -458,13 +420,13 @@ export function useAgentComposer(options: AgentComposerOptions) {
 
     /** Puts a queued message back in the composer, after anything already written there. */
     async function editQueued(id: string) {
-        const taken = await takeQueued(id);
+        const taken = await takeQueued(id, 'edit');
         if (taken && giveBack(taken.threadId, taken.draft, false)) options.focus?.();
     }
 
     /** Returns a way to get the message back. */
     async function removeQueued(id: string) {
-        const taken = await takeQueued(id);
+        const taken = await takeQueued(id, 'remove');
         if (!taken) return;
         const { threadId, draft } = taken;
         draft.attachments.forEach(releaseAttachment);
@@ -488,7 +450,8 @@ export function useAgentComposer(options: AgentComposerOptions) {
         const result = await run(threadId);
         if (options.threadId() !== threadId) return;
         checking.value = false;
-        if (!result.ok && result.error) options.notify(title, result.error);
+        if (result.ok && result.restored) options.notify('Message wasn’t sent', 'Your draft is back.');
+        else if (!result.ok && result.error) options.notify(title, result.error);
     }
 
     async function reconnect() {
@@ -518,7 +481,6 @@ export function useAgentComposer(options: AgentComposerOptions) {
         send,
         addFiles,
         handlePaste,
-        removeUnsupported,
         checkResult: () => settle(session.checkResult, 'Still not confirmed'),
         acknowledge: () => settle(session.acknowledgeTurn, 'Couldn’t continue yet'),
         signIn: async () => {

@@ -54,7 +54,7 @@ export interface AgentMessage {
 }
 
 export type AgentActivity = Pick<Extract<AgentEvent, { type: 'tool.activity' }>,
-    'seq' | 'toolCallId' | 'toolName' | 'status' | 'summary' | 'subagent' | 'parentToolCallId'> & { timestamp?: number };
+    'seq' | 'toolCallId' | 'toolName' | 'status' | 'summary' | 'subagent' | 'parentToolCallId'>;
 
 export interface AgentTurn {
     requestId: string;
@@ -185,5 +185,5 @@ export type AgentTurnBannerState =
     | { kind: 'sign_in'; command?: string; signingIn?: boolean }
     | { kind: 'uncertain'; requestId: string; checking?: boolean }
     | { kind: 'send_failed'; message: string }
-    | { kind: 'unsupported_attachment'; message: string; removeLabel?: string }
+    | { kind: 'unsupported_attachment'; message: string }
     | { kind: 'disconnected' };

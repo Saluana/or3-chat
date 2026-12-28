@@ -154,7 +154,7 @@ function choose(optionId: string, values?: AgentAnswers) {
             <div class="approval__buttons" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
                 <template v-if="isQuestion">
                     <UButton v-for="option in answers" :key="option.id" type="button" color="neutral" variant="outline" size="sm"
-                        :disabled="locked" :loading="chosen === option.id" @click="choose(option.id)">{{ option.label }}</UButton>
+                        class="approval__answer" :disabled="locked" :loading="chosen === option.id" @click="choose(option.id)">{{ option.label }}</UButton>
                     <UButton v-if="skip" type="button" color="neutral" variant="ghost" size="sm" data-skip
                         :disabled="locked" @click="choose(skip.id)">Skip</UButton>
                 </template>
@@ -210,7 +210,17 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval__meta { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .approval__about { margin-inline-start: -0.25rem; color: var(--md-on-surface-variant); }
 .approval__buttons { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem; margin-inline-start: auto; }
-.approval--question .approval__buttons { margin-inline-start: 0; }
+.approval--question .approval__buttons { width: 100%; flex-direction: column; gap: 0.375rem; }
+.approval__answer {
+    width: 100%;
+    min-height: 2.5rem;
+    justify-content: flex-start;
+    padding: 0.5rem 0.75rem;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.approval__buttons [data-skip] { align-self: flex-end; }
 .approval__choice { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 0.25rem; }
 /* Allow stays first for a screen reader and ends up on the outside edge. */
 .approval__choice:has([data-decision='deny']) { order: -1; }
@@ -227,7 +237,7 @@ function choose(optionId: string, values?: AgentAnswers) {
 /* In the base layer so it beats the app's smaller height for every button on a phone. */
 @media (pointer: coarse) {
     @layer base {
-        .approval__buttons button, .approval :deep(.question__actions button), .approval :deep(.question__pill) {
+        .approval__buttons button, .approval :deep(.question__actions button), .approval :deep(.question__choice) {
             min-height: calc(44px / var(--app-ui-zoom, 1)) !important;
         }
         .approval :deep(.question__actions button) { min-width: calc(44px / var(--app-ui-zoom, 1)); justify-content: center; }

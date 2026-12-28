@@ -25,6 +25,8 @@ export interface WorkspaceChatTabDraft {
     attachmentRefs?: PersistedDraftAttachment[];
     /** Saved attachments whose bytes are gone, so the user must attach them again. */
     missingAttachments?: PersistedDraftAttachment[];
+    /** Original slots of unavailable files. Runtime only, to keep saved references in order. */
+    missingAttachmentPositions?: number[];
     largeTextBlocks: LargeTextBlock[];
     quotes?: PassageQuote[];
     composer?: WorkspaceDraftComposerSettings;
@@ -145,8 +147,12 @@ function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft |
                 : []
         ),
         ...(draft.attachmentRefs ?? []),
-        ...(draft.missingAttachments ?? []),
     ];
+    // Rebuild the original list. Moving unavailable files to the end would turn
+    // opening a saved draft into an edit and trigger an unnecessary unload warning.
+    draft.missingAttachments?.forEach((file, i) => {
+        attachments.splice(draft.missingAttachmentPositions?.[i] ?? attachments.length, 0, file);
+    });
     if (!draft.text.trim() && !attachments.length && !draft.largeTextBlocks.length && !draft.quotes?.length
         && typeof draft.composer?.pendingPromptId !== 'string') return null;
     const serialized = JSON.stringify({
@@ -603,9 +609,10 @@ export function useWorkspaceTabDrafts() {
         scope = currentWorkspaceDraftScope()
     ): Promise<WorkspaceChatTabDraft | undefined> {
         if (!tabId) return undefined;
-        await hydrate(scope, tabId);
         const key = memoryKey(scope, tabId);
+        // Reopening cancels a scheduled discard. A close during the read still wins.
         clearDiscardTimer(key);
+        await hydrate(scope, tabId);
         const entry = drafts.get(key);
         if (entry) entry.unopened = false;
         const refs = entry?.draft.attachmentRefs;
@@ -634,12 +641,13 @@ export function useWorkspaceTabDrafts() {
             releaseResolvedUrls();
             throw failed.reason;
         }
-        const missing = refs.filter((_, index) => !resolved[index]);
+        const missing = resolved.flatMap((file, index) => file ? [] : [index]);
         const next: WorkspaceChatTabDraft = {
             ...entry.draft,
             attachments: [...entry.draft.attachments, ...resolved.filter((item): item is UploadedImage => !!item)],
             attachmentRefs: undefined,
-            missingAttachments: missing.length ? missing : undefined,
+            missingAttachments: missing.length ? missing.map(i => refs[i]!) : undefined,
+            missingAttachmentPositions: missing.length ? missing.map(i => entry.draft.attachments.length + i) : undefined,
         };
         drafts.set(key, { ...entry, draft: next });
         return next;

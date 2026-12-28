@@ -6,7 +6,7 @@ import { agentName } from '~~/shared/agents/names';
 import './agent-rows.css';
 
 const props = defineProps<{ threadId: string; disabled?: boolean; settings?: boolean }>();
-const { thread, binding, session, readiness } = useAgentThreadIsolation(() => props.threadId);
+const { binding, session, readiness } = useAgentThreadIsolation(() => props.threadId);
 const theme = useThemeOverrides({
     component: 'popover', context: 'chat', identifier: 'chat.agent-permission', isNuxtUI: true,
 });
@@ -23,7 +23,7 @@ const disabled = computed(() => props.disabled || !readiness.value.ready);
 const fullAccess = (id: string) => id === 'agent-full-access' || id === 'session';
 const icon = (id: string) => fullAccess(id) ? 'i-lucide-shield-alert' : 'i-lucide-shield-check';
 
-watch([open, () => props.threadId, () => thread.value?.workingDirectory?.path, () => permission.value?.current, () => binding.value?.bindingGeneration], () => {
+watch([open, () => props.threadId, () => permission.value?.current, () => binding.value?.bindingGeneration], () => {
     candidate.value = '';
     error.value = '';
 });
@@ -84,7 +84,7 @@ async function apply() {
                 <div v-else class="space-y-3 p-3" @keydown.esc.prevent.stop="candidate = ''">
                     <h3 class="font-medium">Switch to {{ pending.label }}?</h3>
                     <p class="text-(--md-on-surface-variant)">{{ pending.description || 'This changes what the agent can do in this session.' }}</p>
-                    <p class="wrap-anywhere text-xs text-(--md-on-surface-variant)">{{ binding && agentName(binding) }} · {{ thread?.workingDirectory?.path ?? binding?.workingDirectory.path }}</p>
+                    <p class="wrap-anywhere text-xs text-(--md-on-surface-variant)">{{ binding && agentName(binding) }} · {{ binding?.workingDirectory.path }}</p>
                     <div class="flex justify-end gap-2">
                         <UButton type="button" size="sm" color="neutral" variant="ghost" data-cancel
                             :disabled="busy" @click="candidate = ''">Cancel</UButton>

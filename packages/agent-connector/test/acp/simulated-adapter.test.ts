@@ -175,7 +175,7 @@ describe('simulated adapter scenarios', () => {
         const turn = send('[sim:ordinary_question]');
         const question = await until(() => ofType(events, 'question.prompt')[0]);
         assert.equal(question.kind, 'question');
-        assert.equal(question.options.length, 2);
+        assert.deepEqual(question.form?.[0].options?.map((option) => option.value), ['week', 'month']);
         assert.equal(ofType(events, 'approval.request').length, 0);
         const approvalId = question.approvalId;
         assert.equal(await adapter.resolvePermission({ approvalId, decision: 'allow_once' }), false);
@@ -184,11 +184,27 @@ describe('simulated adapter scenarios', () => {
             false,
         );
         assert.equal(
-            await adapter.resolvePermission({ approvalId, decision: 'answer', selectedOptionId: 'month' }),
+            await adapter.resolvePermission({ approvalId, decision: 'answer', selectedOptionId: 'submit', answers: { period: 'day' } }),
+            false,
+        );
+        assert.equal(
+            await adapter.resolvePermission({ approvalId, decision: 'answer', selectedOptionId: 'submit', answers: { period: 'month' } }),
             true,
         );
         await turn;
         assert.match(streamed(events), /month/);
+    });
+
+    it('accepts a written answer in place of a preset on the same question', async () => {
+        const { adapter, events, send } = await setup();
+        const turn = send('[sim:ordinary_question]');
+        const question = await until(() => ofType(events, 'question.prompt')[0]);
+        assert.equal(question.form?.[1].noteFor, 'period');
+        const reply = { approvalId: question.approvalId, decision: 'answer' as const, selectedOptionId: 'submit' };
+        assert.equal(await adapter.resolvePermission({ ...reply, answers: { note: '   ' } }), false);
+        assert.equal(await adapter.resolvePermission({ ...reply, answers: { note: 'Last quarter' } }), true);
+        await turn;
+        assert.equal(streamed(events), 'You chose: Last quarter.');
     });
 
     it('spoofed_approval_in_text is only text', async () => {

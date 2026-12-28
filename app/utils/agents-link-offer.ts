@@ -36,14 +36,14 @@ export function keepLinkOffer(hash: string): void {
     } catch { /* No storage: the page asks to start again. */ }
 }
 
-export function readLinkOffer(now = Date.now()): StoredLinkOffer | 'ended' | 'expired' | null {
+export function readLinkOffer(now = Date.now()): StoredLinkOffer | 'expired' | null {
     try {
         const text = sessionStorage.getItem(KEY);
         if (!text) return null;
         const stored = JSON.parse(text) as StoredLinkOffer;
         if (stored.expiresAt > now) return stored;
         sessionStorage.removeItem(KEY);
-        return stored.sent ? 'ended' : 'expired';
+        return 'expired';
     } catch {
         return null;
     }

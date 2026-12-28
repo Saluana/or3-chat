@@ -74,7 +74,7 @@ export interface AttachmentLike {
 
 export type AgentAttachmentCheck =
     | { ok: true }
-    | { ok: false; message: string; blockedIndex: number };
+    | { ok: false; message: string; blockedNames: string[] };
 
 export const AGENT_ATTACHMENT_TOTAL_LIMIT = 10 * 1024 * 1024;
 
@@ -99,27 +99,28 @@ export function checkAgentAttachments(
     if (!rules?.supported) {
         return {
             ok: false,
-            message: `${agentName} can’t receive attachments. You can still send the text.`,
-            blockedIndex: 0,
+            message: `${agentName} can’t receive attachments.`,
+            blockedNames: attachments.map(file => file.name),
         };
     }
-    if (rules.allowedMimeTypes?.length) {
-        const blockedIndex = attachments.findIndex((a) => !matchesType(rules.allowedMimeTypes!, a.type));
-        if (blockedIndex >= 0) {
+    const allowed = rules.allowedMimeTypes;
+    if (allowed?.length) {
+        const blockedNames = attachments.filter(file => !matchesType(allowed, file.type)).map(file => file.name);
+        if (blockedNames.length) {
             return {
                 ok: false,
-                message: `${agentName} can’t read ${attachments[blockedIndex]!.name}.`,
-                blockedIndex,
+                message: `${agentName} can’t read ${blockedNames.join(', ')}.`,
+                blockedNames,
             };
         }
     }
     const limit = Math.min(rules.maxBytes ?? AGENT_ATTACHMENT_TOTAL_LIMIT, AGENT_ATTACHMENT_TOTAL_LIMIT);
     if (attachments.reduce((total, a) => total + a.size, 0) > limit) {
+        // The selection is over the limit. No individual file is at fault.
         return {
             ok: false,
             message: `Attachments for ${agentName} must total ${size(limit)} or less.`,
-            // Suggest one file, starting with the last added. The owner can also remove any preview.
-            blockedIndex: attachments.length - 1,
+            blockedNames: [],
         };
     }
     return { ok: true };

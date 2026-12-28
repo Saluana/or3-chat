@@ -10,13 +10,6 @@ const emit = defineEmits<{ complete: [pin: string] }>();
 
 const input = ref<HTMLInputElement>();
 const count = ref(0);
-// The next box always represents the end. Keep select-all available for replacing the PIN.
-function alignCaret() {
-    const field = input.value;
-    if (field && field.selectionStart === field.selectionEnd && field.selectionEnd !== field.value.length) {
-        field.setSelectionRange(field.value.length, field.value.length);
-    }
-}
 function onInput(event: Event) {
     const field = event.target as HTMLInputElement;
     // Not `maxlength`: a pasted "493 817" would lose its last digit to the space.
@@ -38,8 +31,7 @@ defineExpose({
     <div class="linked-pin" :data-invalid="invalid || undefined">
         <input ref="input" class="linked-pin__input" type="password" inputmode="numeric" pattern="[0-9]*"
             autocomplete="one-time-code" :aria-label="label" :aria-invalid="invalid || undefined"
-            :aria-describedby="describedby" :disabled="disabled" @input="onInput"
-            @click="alignCaret" @keyup="alignCaret" @beforeinput="alignCaret" />
+            :aria-describedby="describedby" :disabled="disabled" @input="onInput" />
         <span v-for="index in 6" :key="index" class="linked-pin__box" aria-hidden="true"
             :data-filled="index <= count || undefined" :data-next="index === Math.min(count + 1, 6) || undefined" />
     </div>

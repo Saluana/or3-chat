@@ -30,11 +30,6 @@ function afterLeave() {
     emit('afterLeave');
 }
 const destinationLabel = computed(() => visibleFolders.value.find(folder => folder.id === destination.value)?.path || props.label + ' root');
-function cancelFolder() {
-    adding.value = false;
-    folderName.value = '';
-    localError.value = '';
-}
 async function submitFolder() {
     if (!open.value || !props.createFolder || saving.value || !folderName.value.trim()) return;
     saving.value = true;
@@ -89,8 +84,6 @@ onBeforeUnmount(() => { opening++; });
             <form v-if="adding" class="flex flex-wrap items-center gap-2" @submit.prevent="submitFolder">
                 <UInput v-model="folderName" aria-label="Folder name" size="workspace" class="flex-1" />
                 <UButton type="submit" size="workspace" label="Create folder" :loading="saving" :disabled="!folderName.trim()" />
-                <UButton type="button" size="workspace" color="neutral" variant="ghost"
-                    label="Cancel folder creation" :disabled="saving" @click="cancelFolder" />
             </form>
             <UButton v-else color="neutral" variant="ghost" :label="'New folder in ' + destinationLabel" size="workspace"
                 :disabled="busy || visibleFolders.find(folder => folder.id === destination)?.disabled" @click="adding = true" />

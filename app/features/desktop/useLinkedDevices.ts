@@ -27,10 +27,7 @@ export function useLinkedDevices() {
     known.set(session, shared);
     const { link, devices, loaded, available } = shared;
 
-    let disposed = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    async function read(retried = false) {
-        clearTimeout(retry);
+    async function read() {
         if (session.state.status !== 'ready') return;
         const ticket = ++shared.reads;
         const [status, list] = await Promise.all([
@@ -46,11 +43,6 @@ export function useLinkedDevices() {
             // A later change is already on the screen and still on its way.
             if (!shared.changing) devices.value = list.value.devices;
             loaded.value = true;
-        } else if (!loaded.value && !retried && !disposed) {
-            // A missed first list hides the entire section, including Link your device.
-            retry = setTimeout(() => {
-                if (ticket === shared.reads) void read(true);
-            }, 1000);
         }
     }
 
@@ -87,11 +79,7 @@ export function useLinkedDevices() {
         if (what === 'link' || what === 'devices') void read();
     });
     watch(() => session.state.status, () => void read(), { immediate: true });
-    onScopeDispose(() => {
-        disposed = true;
-        clearTimeout(retry);
-        stop();
-    });
+    onScopeDispose(stop);
 
     return {
         link,

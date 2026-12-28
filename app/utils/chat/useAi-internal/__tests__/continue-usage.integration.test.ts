@@ -45,6 +45,18 @@ function continuationFixture() {
     return { db, request, ctx, accumulator };
 }
 
+it('keeps repeated digits in the visible and saved continuation', async () => {
+    const { db, ctx, accumulator } = continuationFixture();
+    await db.messages.update('assistant', { error: 'stream_interrupted', data: { content: 'Total: 100' } });
+    provider.mockImplementationOnce(async function* () {
+        for (const text of ['>', '>0', '0 items.']) yield { type: 'text', text };
+    });
+    await continueMessageImpl(ctx, 'assistant');
+    const stored = (await db.messages.get('assistant'))!;
+    expect(storedMessagesToCanonicalTranscript([stored])[0]?.content).toBe('Total: 10000 items.');
+    expect(accumulator.append.mock.calls.map(([text]) => text).join('')).toBe('Total: 10000 items.');
+});
+
 it.each(['disconnect', 'lost view', 'complete'])('handles buffered continuation on %s', async (end) => {
     const { db, request, ctx, accumulator } = continuationFixture();
     const base = 'She opened the door and he';

@@ -73,38 +73,26 @@ export function useServer() {
         await readServer();
         return true;
     }
-    function abandonCheck() {
+    function cancel() {
         tries++;
         doing.value = '';
-    }
-    function cancel() {
-        abandonCheck();
         void ask({ action: 'cancel' });
     }
     /** Opens the workspace. After a problem it looks first, so a failure stays on this screen. */
     async function open() {
-        const mine = ++tries;
         failed.value = undefined;
         if (status.value?.problem) {
             doing.value = 'checking';
             const found = await ask({ action: 'check' });
-            if (mine !== tries) return false;
+            doing.value = '';
             if (!found || found.problem) {
-                doing.value = '';
-                failed.value = found ?? status.value;
+                failed.value = found;
                 return false;
             }
         }
-        doing.value = 'checking';
-        const opened = await ask({ action: 'open' });
-        if (mine !== tries) return false;
-        doing.value = '';
-        if (!opened || opened.problem) {
-            failed.value = opened ?? status.value;
-            return false;
-        }
+        await ask({ action: 'open' });
         await readServer();
-        return mine === tries;
+        return true;
     }
     /** Opens an agent's chat beside the person's other chats. False when the workspace can't. */
     async function openChat(threadId: string) {
@@ -120,7 +108,7 @@ export function useServer() {
     onMounted(readServer);
 
     return {
-        status, failed, doing, refresh: readServer, signIn, cancel, abandonCheck, open, openChat, forget,
+        status, failed, doing, refresh: readServer, signIn, cancel, open, openChat, forget,
         host: computed(() => hostOf(status.value?.origin ?? USUAL_ORIGIN)),
         inUse: computed(() => status.value?.inUse === true),
         /** Most people never need to see an address. */

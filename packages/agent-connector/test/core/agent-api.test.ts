@@ -273,3 +273,171 @@ test('the installer signs its agent in, and says how big things are in plain siz
     assert.deepEqual([failed.status === 200, JSON.stringify(failed.body).includes('private detail')], [false, false]);
     assert.equal((await f.ask('POST', '/api/sign-in', { agentKey: 'hermes' })).code, 'host_only');
 });
+
+test('sends, queue mutations and detached answers are rejected while a chat is being deleted', async t => {
+    const f = fixture(t);
+    let releaseDelete!: () => void;
+    let enteredDelete!: () => void;
+    const deleteStarted = new Promise<void>(resolve => { enteredDelete = resolve; });
+    const waitDelete = new Promise<void>(resolve => { releaseDelete = resolve; });
+    const slowRuntime = {
+        ...runtime,
+        removeThread: async () => { enteredDelete(); await waitDelete; },
+    } as unknown as AdapterRuntime;
+    const api = new AgentApi({ store: f.store, runtime: slowRuntime });
+    await api.start();
+    t.after(() => api.close());
+    const host = api.connect({ kind: 'local' });
+    const device = api.connect({ kind: 'device', deviceId: 'tablet',
+        access: () => ({ agentIds: ['binding'], unlocked: true, approvals: false, lockReading: false }) });
+    const generations = { hostGeneration: 1, bindingGeneration: 1 };
+    const thread = f.thread;
+    const prev = f.queue();
+    f.store.markDispatched(owner, prev.requestId);
+    const question = {
+        kind: 'question' as const,
+        approvalId: 'detached-q',
+        requestId: prev.requestId,
+        bindingId: 'binding',
+        threadId: thread.id,
+        hostName: 'Test Computer',
+        hostGeneration: 1,
+        bindingGeneration: 1,
+        status: 'pending' as const,
+        detached: true as const,
+        createdAt: 1000,
+        expiresAt: 10_000,
+        action: 'Ask',
+        target: 'Pick one',
+        summary: 'Pick one',
+        options: [{ id: 'answer', label: 'Send', kind: 'answer' as const }],
+        form: [{ id: 'q1', type: 'text' as const, label: 'Pick one', required: true }],
+    };
+    f.store.createApproval(owner, question);
+    f.store.markCompleted(owner, prev.requestId);
+
+    const deleting = host.request({ method: 'DELETE', path: connectorApi.thread(thread.id), body: generations });
+    await deleteStarted;
+    try {
+        const sent = await device.request({
+            method: 'POST',
+            path: connectorApi.messages(thread.id),
+            body: { text: 'do not lose me', idempotencyKey: 'key-during-delete', ...generations },
+            proven: { signed: true },
+        });
+        const queued = await device.request({
+            method: 'POST',
+            path: connectorApi.queue(thread.id),
+            body: { text: 'also do not lose me', idempotencyKey: 'queue-during-delete', ...generations },
+            proven: { signed: true },
+        });
+        const answered = await device.request({
+            method: 'POST',
+            path: connectorApi.resolveApproval(question.approvalId),
+            body: { optionId: 'answer', action: 'Ask', target: 'Pick one', answers: { q1: 'Yes' }, ...generations },
+            proven: { signed: true },
+        });
+        assert.equal(sent.status, 409);
+        assert.equal(queued.status, 409);
+        assert.equal(answered.status, 409);
+        assert.equal(f.store.listQueued(owner, thread.id).length, 0);
+    } finally {
+        releaseDelete();
+    }
+    assert.equal((await deleting).status, 200);
+});
+
+test('device search skips unshared bindings before applying limits and keeps partial', async t => {
+    const f = await setup(t);
+    f.store.createBinding(binding('private'));
+    const shared = f.store.createThread(owner, { bindingId: 'binding', title: 'Shared chat' });
+    const turn = f.store.storeTurn(owner, {
+        threadId: shared.id, idempotencyKey: 'older-shared', userText: 'Shared needle', ...f.generations,
+    }).turn;
+    f.store.markDispatched(owner, turn.requestId);
+    f.store.markCompleted(owner, turn.requestId);
+    f.advance(10);
+    // 55 newer private threads matching the query would exhaust the 50-result cap if scanned first.
+    for (let i = 0; i < 55; i++) {
+        f.store.createThread(owner, { bindingId: 'private', title: `Private needle ${i}` });
+    }
+    const first = await f.ask('GET', connectorApi.search('needle'));
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.results.map((r: { thread: { id: string } }) => r.thread.id), [shared.id]);
+    assert.equal(first.partial, false);
+
+    // 50 more shared matches make the device search partial, and `partial` must survive filtering.
+    for (let i = 0; i < 50; i++) {
+        f.store.createThread(owner, { bindingId: 'binding', title: `Shared needle extra ${i}` });
+    }
+    const capped = await f.ask('GET', connectorApi.search('needle'));
+    assert.equal(capped.status, 200);
+    assert.equal(capped.results.length, 50);
+    assert.equal(capped.partial, true);
+});
+
+test('a failed deletion releases the thread for further messages', async t => {
+    const f = fixture(t);
+    const api = new AgentApi({ store: f.store, runtime: {
+        ...runtime, removeThread: async () => { throw new Error('agent_offline'); },
+    } as AdapterRuntime });
+    await api.start();
+    t.after(() => api.close());
+    const host = api.connect({ kind: 'local' });
+    const generations = { hostGeneration: 1, bindingGeneration: 1 };
+    const deletion = await host.request({ method: 'DELETE', path: connectorApi.thread(f.thread.id), body: generations });
+    assert.equal(deletion.status, 409);
+    const sent = await host.request({
+        method: 'POST', path: connectorApi.messages(f.thread.id),
+        body: { text: 'still here', idempotencyKey: 'after-deletion-failed', ...generations },
+    });
+    assert.equal(sent.status, 200);
+});
+
+test('early Stop accepts the send key only for a turn in the same thread', async t => {
+    const f = await setup(t);
+    const active = f.queue('local-1');
+    f.store.markDispatched(owner, active.requestId);
+    const other = f.store.createThread(owner, { bindingId: 'binding', title: 'Other thread' });
+    assert.equal((await f.ask('POST', connectorApi.cancelTurn(other.id, 'local-1'))).status, 409);
+    assert.equal((await f.ask('POST', connectorApi.cancelTurn(f.thread.id, 'unknown'))).status, 409);
+    assert.equal((await f.ask('POST', connectorApi.checkTurn(f.thread.id, 'local-1'))).status, 409);
+    assert.equal(f.store.getTurn(owner, active.requestId).state, 'dispatched');
+    const stopped = await f.ask('POST', connectorApi.cancelTurn(f.thread.id, 'local-1'));
+    assert.equal(stopped.status, 200);
+    assert.equal(stopped.turn.requestId, active.requestId);
+    assert.equal(f.store.getTurn(owner, active.requestId).state, 'cancelled');
+});
+
+test('early Stop holds the exact queued item with its files without cancelling another turn', async t => {
+    const f = await setup(t);
+    const active = f.queue();
+    f.store.markDispatched(owner, active.requestId);
+    const files = [{ name: 'hi.txt', mimeType: 'text/plain', sizeBytes: 2, dataBase64: 'aGk=' }];
+    f.store.enqueue(owner, f.thread.id, { id: 'earlier', text: 'first', files: [], state: 'waiting' });
+    f.store.enqueue(owner, f.thread.id, { id: 'mine', text: 'second', files, state: 'waiting' });
+    const other = f.store.createThread(owner, { bindingId: 'binding', title: 'Other thread' });
+    assert.equal((await f.ask('POST', connectorApi.cancelTurn(other.id, 'mine'))).status, 409);
+    assert.equal(f.store.getQueued(owner, f.thread.id, 'mine')?.state, 'waiting');
+    const stopped = await f.ask('POST', connectorApi.cancelTurn(f.thread.id, 'mine'));
+    assert.equal(stopped.status, 200);
+    assert.equal(stopped.outcome, 'queued');
+    assert.deepEqual(stopped.queue.map((item: { state: string }) => item.state), ['waiting', 'held']);
+    assert.deepEqual(f.store.getQueued(owner, f.thread.id, 'mine')?.files, files);
+    assert.equal(f.store.getTurn(owner, active.requestId).state, 'dispatched');
+});
+
+test('late Stop leaves an unrelated new send and its queue alone', async t => {
+    const f = await setup(t);
+    const first = f.queue();
+    f.store.markDispatched(owner, first.requestId);
+    f.store.markCompleted(owner, first.requestId);
+    const active = f.queue();
+    f.store.markDispatched(owner, active.requestId);
+    f.store.enqueue(owner, f.thread.id, { id: 'later', text: 'third', files: [], state: 'waiting' });
+    const stopped = await f.ask('POST', connectorApi.cancelTurn(f.thread.id, first.requestId));
+    assert.equal(stopped.status, 200);
+    assert.equal(stopped.turn.state, 'completed');
+    assert.equal(f.store.getTurn(owner, active.requestId).state, 'dispatched');
+    assert.equal(f.store.getQueued(owner, f.thread.id, 'later')?.state, 'waiting');
+});
