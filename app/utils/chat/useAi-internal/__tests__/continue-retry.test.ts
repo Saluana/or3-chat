@@ -605,7 +605,7 @@ describe('continue/retry regressions', () => {
     });
 
     it('continues one selected answer with its tool calls and results', async () => {
-        // Stopped mid-turn: one call finished (durable tool row), one never did.
+        // Include both current and legacy result links and one unfinished call.
         const revision = { answer_revision_group: 'archived-u', answer_revision_id: 'u1',
             answer_revision_selection: { clock: 2, hlc: 'selected', version_id: 'u1' } };
         const rows = [
@@ -614,9 +614,18 @@ describe('continue/retry regressions', () => {
                 data: { ...revision, content: 'Reading chapter one', tool_calls: [
                     { id: 'c1', name: 'workspace_read', args: '{"item":{"kind":"document","id":"d1"}}', status: 'complete', result: 'Chapter one text', text_offset: 19 },
                     { id: 'c2', name: 'workspace_read', args: '{"item":{"kind":"document","id":"d2"}}', status: 'loading' },
+                    { id: 'c3', name: 'workspace_read', args: '{}', status: 'complete' },
+                    { id: 'c4', name: 'workspace_read', args: '{}', status: 'complete' },
                 ] } },
             { id: 'r1', role: 'tool', thread_id: 't1', index: 3, content: 'Chapter one text', deleted: false, clock: 1,
                 data: { tool_call_id: 'c1', tool_name: 'workspace_read', parent_assistant_id: 'a1' } },
+            { id: 'r3', role: 'tool', thread_id: 't1', index: 4, content: 'Adjacent result',
+                data: { tool_call_id: 'c3', tool_name: 'workspace_read' } },
+            { id: 'r4', role: 'tool', thread_id: 't1', index: 5, content: 'Legacy link',
+                data: { tool_call_id: 'c4', tool_name: 'workspace_read', parent_turn_id: 'a1' } },
+            { id: 'later', role: 'user', thread_id: 't1', index: 6, content: 'Future question' },
+            { id: 'other', role: 'tool', thread_id: 't1', index: 7, content: 'Unrelated',
+                data: { tool_call_id: 'c2', tool_name: 'workspace_read' } },
             { id: 'archived-u', role: 'user', thread_id: 't1', index: -2, deleted: false, clock: 1, data: {
                 ...revision, answer_revision_id: 'archived-u', content: 'Rate the chapters',
             } },
@@ -649,7 +658,10 @@ describe('continue/retry regressions', () => {
         const { input } = encodeOpenAiResponseRequest(encodeOpenAiRequest({ model: '@openai/gpt-5.4', messages: history })) as { input: Array<{ type?: string; call_id?: string }> };
         const calls = input.filter(item => item.type === 'function_call').map(item => item.call_id).sort();
         const outputs = input.filter(item => item.type === 'function_call_output').map(item => item.call_id).sort();
-        expect(calls).toEqual(['c1', 'c2']);
+        expect(history.find(row => row.tool_call_id === 'c2')?.content).toContain('TOOL_OUTCOME_UNRESOLVED');
+        expect(history.find(row => row.tool_call_id === 'c3')?.content).toBe('Adjacent result');
+        expect(history.find(row => row.tool_call_id === 'c4')?.content).toBe('Legacy link');
+        expect(calls).toEqual(['c1', 'c2', 'c3', 'c4']);
         expect(outputs).toEqual(calls);
     });
 

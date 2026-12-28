@@ -2,7 +2,7 @@ import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import { addUsageTotals, readMeasuredRequestUsage } from '~~/shared/chat/request-usage';
 import { readRequestUsage, type RequestUsage } from '~~/shared/chat/compaction';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
-import { answerRevisionOf, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
+import { answerRevisionOf, answerRevisionParentId, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
 import { ChatContextAdmissionError, contextAdmissionFailureReason, type ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { BackgroundTrackerConflict } from './background-tracker-conflict';
 import { resolveOpenRouterLegacySelection } from '~~/shared/openrouter/selection';
@@ -304,8 +304,18 @@ export async function continueMessageImpl(
             : await readSelectedLocalRows();
         const anchor = selected.findIndex(row => row.id === target.id);
         if (anchor < 0) return;
-        const all = selected.filter((row, index) => index <= anchor
-            || (row.role === 'tool' && (row.data as Record<string, unknown> | undefined)?.parent_assistant_id === target.id));
+        // Legacy tool rows can omit their parent. Only adjacent results for a
+        // call on the selected answer qualify, even if a later turn reuses IDs.
+        let adjacent = true;
+        const all = selected.filter((row, index) => {
+            if (index <= anchor) return true;
+            if (row.role !== 'tool') { adjacent = false; return false; }
+            if (row.thread_id !== originThreadId) return false;
+            const parent = answerRevisionParentId(row);
+            if (parent !== undefined) return parent === target.id;
+            const callId = (row.data as Record<string, unknown> | undefined)?.tool_call_id;
+            return adjacent && normalizedTarget.toolCalls.some(call => call.id === callId);
+        });
         if (!ownsThread()) return;
 
         // Project history exactly as send does: wire-format tool calls, each
