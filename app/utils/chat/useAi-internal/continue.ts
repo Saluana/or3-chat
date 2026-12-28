@@ -740,7 +740,10 @@ export async function continueMessageImpl(
 
         let requestUsage: RequestUsage | undefined;
         // A continuation extends the reply, so its request adds to what was already spent.
-        const priorUsageTotals = readRequestUsage((target.data as Record<string, unknown> | null | undefined)?.usage)?.totals;
+        const priorUsage = readRequestUsage((target.data as Record<string, unknown> | null | undefined)?.usage);
+        // Before running totals, only a single-request reply had a complete measurement.
+        const priorUsageTotals = priorUsage?.totals
+            ?? (priorUsage?.iteration === 1 ? addUsageTotals(undefined, priorUsage) : undefined);
         const writeCoalescer = createStreamWriteCoalescer({
             recovery: originDb.name ? {
                 dbName: originDb.name,
