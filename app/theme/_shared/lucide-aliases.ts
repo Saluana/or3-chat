@@ -124,6 +124,7 @@ const LUCIDE_ICON_TOKENS: Record<string, IconToken> = {
     italic: 'editor.format.italic',
     'key-round': 'connectors.key',
     languages: 'chat.web_search',
+    laptop: 'glyph.laptop',
     layers: 'glyph.layers',
     'layout-dashboard': 'dashboard.home',
     'layout-grid': 'catalog.all',

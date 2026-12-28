@@ -345,6 +345,7 @@ export default {
     'glyph.hash': 'carbon:hashtag',
     'glyph.heart-pulse': 'carbon:activity',
     'glyph.image-off': 'carbon:no-image',
+    'glyph.laptop': 'carbon:laptop',
     'glyph.layers': 'carbon:layers',
     'glyph.layout-list': 'carbon:list-boxes',
     'glyph.library': 'carbon:book',

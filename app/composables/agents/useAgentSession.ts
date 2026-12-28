@@ -778,6 +778,11 @@ export function createAgentSession(options: AgentSessionOptions) {
         failures++;
     }
 
+    /** Hiding chats when the unlocked time runs out also drops the read a connection attempt was waiting for. */
+    function keepLooking() {
+        if ((state.status === 'reconnecting' || state.status === 'connecting') && !reconnectTimer) retryConnection();
+    }
+
     /** Everything read from the computer leaves the screen. Drafts and the held message stay. */
     function hideUntilUnlocked(status: AgentSessionState['status'] = 'unavailable') {
         for (const finish of pendingStops.values()) finish();
@@ -997,12 +1002,19 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
         if ((state.status === 'ready' && unsubscribe) || connecting) return true;
         clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
         const epoch = scopeEpoch;
         connecting = true;
         if (state.status !== 'reconnecting') state.status = 'connecting';
         try {
             if (launchNonce) await transport.exchange(launchNonce);
-            if (!current(epoch) || !(await refresh()) || !current(epoch)) return false;
+            if (!current(epoch)) return false;
+            const loaded = await refresh();
+            if (!current(epoch)) return false;
+            if (!loaded) {
+                keepLooking();
+                return false;
+            }
             unsubscribe?.();
             unsubscribe = transport.subscribe({
                 event: (value) => current(epoch) && applyEvent(value),

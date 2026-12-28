@@ -338,6 +338,7 @@ export default {
     'glyph.hash': 'glass:grid',
     'glyph.heart-pulse': 'glass:pulse-rectangle-01',
     'glyph.image-off': 'glass:image-delete-02',
+    'glyph.laptop': 'glass:laptop',
     'glyph.layers': 'glass:layers-01',
     'glyph.layout-list': 'glass:left-to-right-list-bullet',
     'glyph.library': 'glass:library',

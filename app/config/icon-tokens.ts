@@ -333,6 +333,7 @@ export const DEFAULT_ICONS = {
     'glyph.hash': 'pixelarticons:hash',
     'glyph.heart-pulse': 'pixelarticons:heart',
     'glyph.image-off': 'pixelarticons:image-broken',
+    'glyph.laptop': 'pixelarticons:laptop',
     'glyph.layers': 'pixelarticons:card-stack',
     'glyph.layout-list': 'pixelarticons:layout-rows',
     'glyph.library': 'pixelarticons:library',
