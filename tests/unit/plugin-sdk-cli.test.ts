@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { testV2Package } from '../../packages/plugin-sdk/src/cli/test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -72,6 +73,17 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         for (const path of ['node_modules/', 'dist/', '.or3-pack/', '.or3-dev/']) {
             expect(ignored).toContain(path);
         }
+    });
+
+    it('preserves quoted display names in generated modules and settings', () => {
+        const directory = tempDir('or3-sdk-cli-name-');
+        const name = `Sam's "Tools" $& More`;
+        createV2Package({ pluginId: 'or3.tools', directory, name });
+        for (const file of ['client.mjs', '.authoring/profile.config.mjs']) {
+            execFileSync(process.execPath, ['--check', resolve(directory, file)]);
+        }
+        const schema = JSON.parse(readFileSync(resolve(directory, 'settings.schema.json'), 'utf8'));
+        expect(schema.title).toBe(`${name} Settings`);
     });
 
     it('links an existing host locally and rejects missing or incompatible hosts', () => {
