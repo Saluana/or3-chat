@@ -167,9 +167,7 @@ export class PaletteSourceIndex {
             } catch (error) {
                 // A batch may have landed before interruption. Remove its
                 // deterministic IDs before a retry inserts the same chunks.
-                for (const doc of docs) {
-                    try { await removeDoc(db, doc.id); } catch { /* absent chunk */ }
-                }
+                await this.removeChunks(db, docs.map(doc => doc.id));
                 throw error;
             }
         }
@@ -206,12 +204,21 @@ export class PaletteSourceIndex {
         const chunkIds = this.tracker.remove(resourceKey);
         const db = this.db;
         if (!db || !this.oramaAvailable) return;
-        for (const id of chunkIds) {
-            try {
-                await removeDoc(db, id);
-            } catch {
-                // Ignore missing docs during incremental cleanup.
-            }
+        await this.removeChunks(db, chunkIds);
+    }
+
+    private async removeChunks(db: unknown, chunkIds: string[]): Promise<void> {
+        try {
+            for (const id of chunkIds) await removeDoc(db, id);
+        } catch {
+            // Missing documents are harmless, but a thrown removal can leave
+            // obsolete text searchable under the replacement resource's key.
+            if (db !== this.db) return;
+            this.revision += 1;
+            this.oramaAvailable = false;
+            this.db = null;
+            this.tracker.clear();
+            this.chatChunks.clear();
         }
     }
 

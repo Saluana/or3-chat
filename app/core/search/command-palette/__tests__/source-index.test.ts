@@ -97,6 +97,21 @@ describe('PaletteSourceIndex', () => {
         }
     });
 
+    it('never returns obsolete body text when chunk removal fails during an edit', async () => {
+        vi.doUnmock('~/core/search/orama');
+        const orama = await import('~/core/search/orama');
+        const { PaletteSourceIndex } = await import('../source-index');
+        const index = new PaletteSourceIndex('chat');
+        const row = resources[0]!;
+        await index.replaceAll([row]);
+        const remove = vi.spyOn(orama, 'removeDoc').mockRejectedValueOnce(new Error('Remove failed'));
+        try {
+            await index.upsertResource({ ...row, content: 'replacement', revision: 'new' });
+            expect((await index.search({ term: 'unique' })).results).toEqual([]);
+            expect((await index.search({ term: 'replacement' })).results[0]?.key).toBe(row.key);
+        } finally { remove.mockRestore(); index.dispose(); }
+    });
+
     it('does not reuse unbuilt, removed or plugin chunks', async () => {
         vi.doUnmock('~/core/search/orama');
         const orama = await import('~/core/search/orama');
