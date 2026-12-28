@@ -120,6 +120,15 @@ for (const button of ['back', 'workspace', 'cancel-sign-in']) {
     };
 }
 Object.assign(tests, {
+    'account: Back stops the browser sign-in started by this screen': async () => {
+        const url = await inBrowser();
+        await click('back');
+        await returned(url);
+        await wait(500);
+        const now = await state();
+        same([now.origin, now.saved, now.front], [A, A, 'panel'], 'server, saved server and view');
+        same(now.returnWaits, true, 'nobody listens for the browser');
+    },
     'account: a click beside the panel ends the browser sign-in': async () => {
         const url = await inBrowser();
         await act('beside');
