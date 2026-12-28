@@ -199,9 +199,16 @@ it('serializes canonical tools once with explicit Unicode excerpt/media omission
     await getDb().messages.put({ id: 'tool', thread_id: 'source', role: 'tool', index: 1.5, pending: false, deleted: false, created_at: 1, updated_at: 1, clock: 1,
         data: { content: `CANONICAL_START${'😀'.repeat(10000)}CANONICAL_END`, tool_call_id: 'call', tool_name: 'lookup', parent_assistant_id: 'm1' } });
     await getDb().messages.update('m2', { file_hashes: JSON.stringify(['owned-hash']), data: { content: `Media caption data:image/png;base64,AAAA ${'Task facts '.repeat(300)}` } });
+    await getDb().messages.update('m3', { data: { content: 'Processed media', tool_calls: [{
+        id: 'media', name: 'convert', status: 'complete',
+        args: JSON.stringify({ input: 'data:video/mp4;base64,QUJD' }),
+        result: 'Poster: data:image/png;base64,' + 'A'.repeat(9000) + ' (saved)',
+    }] } });
     await generate(); const body = bodyAt();
+    expect(body).not.toContain('base64,');
+    expect(body).toContain('Poster: [Media payload omitted] (saved)');
     expect(body).toContain('CANONICAL_START'); expect(body).toContain('CANONICAL_END'); expect(body).toContain('middle omitted');
-    expect(body).not.toContain('DUPLICATE_EMBEDDED_OUTPUT'); expect(body).not.toContain('PRIVATE_REASONING_EXCLUDE'); expect(body).not.toContain('base64,AAAA');
+    expect(body).not.toContain('DUPLICATE_EMBEDDED_OUTPUT'); expect(body).not.toContain('PRIVATE_REASONING_EXCLUDE');
     expect(body).toContain('Media caption'); expect(body).toContain('owned-hash'); expect(body).toContain('Image/PDF/audio contents omitted');
     const record = toolRecord(body);
     expect(record.display_index).toBe(3);

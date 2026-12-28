@@ -30,9 +30,14 @@ const guard = [
 function quoted(value: unknown): string {
     return JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');
 }
+function omitMedia(text: string): string {
+    return text.replace(/data:(?:(?:image|audio|video)\/[^;,\s]+|application\/(?:pdf|octet-stream));base64,[A-Za-z0-9+/=]+/gi, '[Media payload omitted]');
+}
 /** Bounds only summary tool excerpts; conversational turns and previous summaries remain whole. */
 function excerpt(text: string | undefined, limit: number): string | undefined {
     if (text === undefined) return undefined;
+    // Remove whole payloads before clipping so the tail cannot retain bare base64.
+    text = omitMedia(text);
     const characters = Array.from(text); if (characters.length <= limit) return text;
     const marker = `\n[tool excerpt: ${characters.length} Unicode characters; middle omitted]\n`;
     const available = Math.max(0, limit - Array.from(marker).length); const head = Math.ceil(available / 2);
@@ -46,10 +51,10 @@ function reference(capture: CompactionCapture, taskSystemPrompt: string | null |
     if (prior?.compaction) blocks.push('<previous-summary>', quoted({ summary_markdown: prior.compaction.summary_markdown, landmarks: prior.compaction.landmarks }), '</previous-summary>');
     for (const [position, row] of capture.messages.entries()) {
         if (row === prior) continue;
-        const raw = getTextFromContent(row.content).replace(/data:(?:image|audio)\/[^;,\s]+;base64,[A-Za-z0-9+/=]+|data:application\/(?:pdf|octet-stream);base64,[A-Za-z0-9+/=]+/g, '[Media payload omitted]');
+        const raw = getTextFromContent(row.content);
         const media = row.fileHashes.length > 0 || Array.isArray(row.content) && row.content.some((part) => part.type !== 'text');
         const record = { message_id: row.id, display_index: position + 1, role: row.role, thread_id: row.threadId,
-            content: row.role === 'tool' ? excerpt(raw, toolLimit) : raw,
+            content: row.role === 'tool' ? excerpt(raw, toolLimit) : omitMedia(raw),
             ...(media ? { file_hashes: row.fileHashes, media_note: 'Image/PDF/audio contents omitted; only available text and file hashes are included.' } : {}),
             ...(row.callId ? { tool_call_id: row.callId, tool_name: row.toolName, tool_state: row.error ? 'error' : 'complete', error: excerpt(row.error ?? undefined, 2000) } : {}),
             ...(row.toolCalls.length ? { tool_calls: row.toolCalls.map((call) => ({ call_id: call.callId, name: call.name,
