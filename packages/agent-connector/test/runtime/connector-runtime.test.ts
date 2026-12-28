@@ -1129,6 +1129,28 @@ test('an owner title wins over the agent and reaches it once there is a session'
     assert.equal(s.store.freshSession(owner, thread.id).titleLocked, true);
 });
 
+test('deleting a chat closes the ACP session opened to read models before the first prompt', async t => {
+    const s = await setupCodex(t);
+    const path = 'threads/' + s.thread.id;
+    await s.api(path + '/models', s.auth);
+    assert.equal(s.received('session/new').length, 1);
+    assert.equal(s.store.getThread(owner, s.thread.id).remoteSessionId, undefined);
+    await s.api(path, { ...s.auth, deleteAgentCopy: true }, 'DELETE');
+    const closed = s.received('session/close');
+    assert.equal(closed.length, 1);
+    assert.deepEqual(s.received('session/delete'), closed);
+});
+
+test('a refused deletion keeps the unsent session available for retry', async t => {
+    const s = await setupCodex(t, { MOCK_ACP_DELETE_FAILS: '1' });
+    const path = 'threads/' + s.thread.id;
+    await s.api(path + '/models', s.auth);
+    const remove = () => s.api(path, { ...s.auth, deleteAgentCopy: true }, 'DELETE');
+    await assert.rejects(remove(), /agent_error/);
+    await assert.rejects(remove(), /agent_error/);
+    assert.equal(s.received('session/delete').length, 2);
+});
+
 test('deleting stops the reply, removes every row and tells open tabs', async (t) => {
     const s = await setupCodex(t);
     await s.wait(await s.send('hello'), 'completed');

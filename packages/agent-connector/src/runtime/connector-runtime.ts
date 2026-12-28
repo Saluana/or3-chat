@@ -605,12 +605,16 @@ export class ConnectorRuntime implements AdapterRuntime {
     }
     async removeThread(binding: AgentBinding, thread: AgentThread, deleteAgentCopy: boolean) {
         const adapter = this.live(binding);
-        const sessionId = thread.remoteSessionId;
+        const sessionId = thread.remoteSessionId ?? adapter?.getOpenSessionId?.(thread.id);
         try {
-            if (sessionId) await adapter?.closeSession?.(sessionId);
-            if (!deleteAgentCopy || !sessionId) return;
-            if (!adapter?.deleteSession) throw Error('agent_offline');
-            await adapter.deleteSession(sessionId);
+            if (!sessionId) return;
+            if (thread.remoteSessionId) await adapter?.closeSession?.(sessionId);
+            if (deleteAgentCopy) {
+                if (!adapter?.deleteSession) throw Error('agent_offline');
+                await adapter.deleteSession(sessionId);
+            }
+            // Before the first prompt only the adapter knows the ID. Keep it if deletion failed.
+            if (!thread.remoteSessionId) await adapter?.closeSession?.(sessionId);
         } catch (error) {
             throw Error(safeCode(error));
         }

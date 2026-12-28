@@ -271,6 +271,8 @@ export interface AgentAdapter {
      */
     disconnect(): Promise<void>;
     openSession(params: OpenSessionParams): Promise<OpenSessionResult>;
+    /** A session opened for model selection may not have a journal destination yet. */
+    getOpenSessionId?(threadId: string): string | undefined;
     forkSession?(sourceId: string, threadId: string): Promise<string>;
     sessionModels?(sessionId: string, modelId?: string, effortId?: string, permissionId?: string): Promise<import('../contracts/index.ts').AgentModelCatalog>;
     /** A `requestId` that was already dispatched is never dispatched again. */
