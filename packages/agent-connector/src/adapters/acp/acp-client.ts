@@ -872,8 +872,9 @@ export class AcpAdapter implements AgentAdapter {
             turn.emit({ type: 'turn.state', state: 'uncertain', detail: 'The agent did not say how the turn ended.' });
             return { accepted: true, completed: false, uncertain: true };
         }
+        let saved = true;
         if (turn.text || turn.media.length) {
-            turn.emit({
+            saved = turn.emit({
                 type: 'message.complete',
                 ...(turn.media.length ? { media: turn.media } : {}),
                 messageId: `${turn.remoteSessionId}:${turn.requestId}`,
@@ -890,6 +891,12 @@ export class AcpAdapter implements AgentAdapter {
                 text: 'The agent asked a question that OR3 can’t show. Ask it to write the question in the chat.',
                 finalOnly: true,
             });
+        }
+        // Nobody has the whole answer, so nobody may call this finished. "Check" asks here too.
+        if (!saved) {
+            turn.status = 'uncertain';
+            turn.emit({ type: 'turn.state', state: 'uncertain', detail: 'The answer could not be saved.' });
+            return { accepted: true, completed: false, uncertain: true };
         }
         turn.status = 'completed';
         turn.emit({ type: 'turn.state', state: 'completed' });
