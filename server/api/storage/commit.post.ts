@@ -17,17 +17,15 @@
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { defineEventHandler, createError } from 'h3';
 import {
-    readLimitedJsonBody,
-    STORAGE_CONTROL_BODY_LIMIT_BYTES,
-} from '../../utils/security/limited-json-body';
+    readStorageControlBody,
+    requireStorageAdapter,
+    requireStorageControl,
+} from '../../utils/storage/control-request';
 import { z } from 'zod';
 import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
 import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { requireCan } from '../../auth/can';
-import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
-import { isStorageEnabled } from '../../utils/storage/is-storage-enabled';
-import { getActiveStorageGatewayAdapter } from '../../storage/gateway/registry';
 import { recordUploadComplete } from '../../utils/storage/metrics';
 import {
     checkSyncRateLimit,
@@ -72,26 +70,19 @@ const BodySchema = z.object({
  * - 401: Unauthorized.
  */
 export default defineEventHandler(async (event) => {
-    if (!isSsrAuthEnabled(event) || !isStorageEnabled(event)) {
-        throw createError({ statusCode: 404, statusMessage: 'Not Found' });
-    }
+    requireStorageControl(event);
 
     requireCloudMutation(event);
 
     // Commit is a small control message, never the uploaded file bytes. Bound
     // declared and streamed bytes before authentication or provider work.
-    const body = BodySchema.safeParse(
-        await readLimitedJsonBody(event, STORAGE_CONTROL_BODY_LIMIT_BYTES)
-    );
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = await readStorageControlBody(event, BodySchema);
 
     const session = await resolveSessionContext(event);
     requireExpectedStorageAccount(event, session.user?.id);
     requireCan(session, 'workspace.write', {
         kind: 'workspace',
-        id: body.data.workspace_id,
+        id: body.workspace_id,
     });
 
     const userId = session.user?.id;
@@ -104,36 +95,33 @@ export default defineEventHandler(async (event) => {
     enforceRateLimit(event, rateLimitResult);
 
     if (
-        body.data.kind === 'file' ||
-        classifyFileKind(body.data.mime_type) === 'file'
+        body.kind === 'file' ||
+        classifyFileKind(body.mime_type) === 'file'
     ) {
-        requireFileKindCapability(body.data.file_kind_capability);
+        requireFileKindCapability(body.file_kind_capability);
     }
 
     // Get storage gateway adapter from registry
-    const adapter = getActiveStorageGatewayAdapter();
-    if (!adapter) {
-        throw createError({ statusCode: 500, statusMessage: 'Storage adapter not configured' });
-    }
+    const adapter = requireStorageAdapter();
 
     // Reserve the request before provider work so concurrent calls cannot
     // all pass the same remaining rate-limit slot.
     recordSyncRequest(userId, 'storage:commit');
 
     if (adapter.externalStorageGenerations) {
-        if (!adapter.commit || !body.data.intent_id) {
+        if (!adapter.commit || !body.intent_id) {
             throw createError({ statusCode: 409, statusMessage: 'Upload authorization required' });
         }
-        await requireStorageWorkspaceAccess(event, session, body.data.workspace_id, 'workspace.write');
+        await requireStorageWorkspaceAccess(event, session, body.workspace_id, 'workspace.write');
     }
     // Check if adapter supports commit
     if (adapter.commit) {
         // Dispatch to adapter
-        await adapter.commit(event, body.data);
+        await adapter.commit(event, body);
     }
     // If adapter doesn't support commit, it's a no-op (files are committed on upload)
 
-    recordUploadComplete(body.data.size_bytes);
+    recordUploadComplete(body.size_bytes);
 
     return { ok: true };
 });
