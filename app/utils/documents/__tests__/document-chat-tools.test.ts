@@ -1185,6 +1185,30 @@ describe('chat document tools', () => {
         expect(outline.error).toMatch(/unavailable|available/i);
     });
 
+    it('previews the inherited transcript through the open branch’s anchor', async () => {
+        const db = getDb();
+        const parent = (await db.threads.get('thread-a'))!;
+        await db.threads.put({ ...parent, id: 'branch', forked: true, branch_mode: 'reference',
+            parent_thread_id: parent.id, anchor_message_id: 'anchor', anchor_index: 1 });
+        const row = { thread_id: parent.id, role: 'user' as const, created_at: 1, updated_at: 1, clock: 1, deleted: false };
+        await db.messages.bulkPut([
+            { ...row, id: 'anchor', index: 1, data: { content: 'Inherited question' } },
+            { ...row, id: 'later', index: 2, data: { content: 'Parent only' } },
+        ]);
+        disposers.push(setWorkspaceTabPaletteProvider(() => [{
+            id: 'tab-branch', resource: { kind: 'chat', threadId: 'branch' },
+            cachedTitle: 'Branch', createdAt: 1, lastActivatedAt: 1, ephemeral: false,
+        }]), registerDocumentChatTools());
+        const registry = useToolRegistry();
+        registry.setEnabled('get_open_pane_context', true);
+        const result = await registry.executeTool('get_open_pane_context', '{"tabId":"tab-branch"}', {
+            subject: null, workspaceId: 'workspace-a', threadId: parent.id, messageId: null,
+            callId: 'preview', requestId: 'branch-preview', abortSignal: new AbortController().signal,
+        });
+        expect(result.error).toBeUndefined();
+        expect(JSON.parse(result.result!).content).toBe('user: Inherited question');
+    });
+
     it('lists a blank chat and returns that list when tabId is blank or unknown', async () => {
         disposers.push(setWorkspaceTabPaletteProvider(() => [
             {

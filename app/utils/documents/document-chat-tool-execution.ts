@@ -11,7 +11,7 @@ import { getActiveDocumentEditorSession } from '~/composables/documents/useDocum
 import { getOpenWorkspaceTabs } from '~/core/search/command-palette/sources/workspace-tab-source';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
 import { tiptapToPlainText, normalizeMessageContent } from '~/core/search/command-palette/normalize';
-import { messagesByThread } from '~/db/messages';
+import { resolveThreadProjection } from '~/utils/chat/compaction/history';
 import { getThread } from '~/db/threads';
 
 const MAX_CONTEXT_CHARS = 18_000;
@@ -218,9 +218,9 @@ export async function openPaneContext(tabId: string | undefined, context: ToolEx
         const db = getDb();
         const thread = await getThread(resource.threadId);
         if (!thread || thread.deleted) throw new Error('This chat is no longer available.');
-        const messages = await messagesByThread(resource.threadId, db) as
-            Array<{ role: string; content?: unknown; data?: unknown; deleted?: boolean }> | undefined;
-        content = (messages ?? []).filter((message) => !message.deleted).slice(-30)
+        // Use the same anchored branch and selected answers as read_thread.
+        const { messages } = await resolveThreadProjection(resource.threadId, db);
+        content = messages.slice(-30)
             .map((message) => `${message.role}: ${normalizeMessageContent(message).slice(0, 2_000)}`)
             .join('\n');
         if (!content.trim()) {
