@@ -9,6 +9,7 @@ import {
     lstatSync,
     readFileSync,
     renameSync,
+    rmSync,
     writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -135,6 +136,7 @@ export abstract class HostStore {
             requireCondition(existsSync(join(dataDir, 'owner.key')), 'missing_owner_key');
         this.envelope = new Envelope(keyStore ?? new LocalKeyStore(dataDir));
         this.db = new DatabaseSync(this.databasePath);
+        let creatingFence = false as boolean;
         try {
             this.backUpBeforeLinking(dataDir);
             this.db.exec(schema + connectorSchema);
@@ -160,12 +162,20 @@ export abstract class HostStore {
                         hostId,
                         this.envelope.encrypt(identity, 'identity', hostId),
                     );
+                    // Set first: writing can still fail after the fence is in place.
+                    creatingFence = true;
                     this.writeFence({ generation: 1, revoked: {} });
                     return identity;
                 }
                 return this.envelope.decrypt<Identity>(meta.identity, 'identity', String(meta.host_id));
             });
         } catch (e) {
+            // The fence is in place before the identity commits. Without one it would refuse every later start.
+            try {
+                if (creatingFence && !this.get('SELECT 1 FROM host_meta')) rmSync(this.#fencePath, { force: true });
+            } catch {
+                /* The identity may have been saved, so the fence stays. */
+            }
             this.db.close();
             this.envelope.clear();
             throw e;
@@ -232,7 +242,8 @@ export abstract class HostStore {
             requireCondition(!(result instanceof Promise), 'async_transaction');
             this.db.exec('COMMIT');
         } catch (error) {
-            this.db.exec('ROLLBACK');
+            // SQLite rolls back by itself when the disk is full.
+            if (this.db.isTransaction) this.db.exec('ROLLBACK');
             throw error;
         } finally {
             this.#events = undefined;
@@ -293,12 +304,21 @@ export abstract class HostStore {
     private writeFence(fence: Fence) {
         const hostId = String(this.get('SELECT host_id FROM host_meta')!.host_id);
         const tmp = this.#fencePath + '.' + randomUUID();
-        writeFileSync(tmp, this.envelope.encrypt(fence, 'fence', hostId), {
-            mode: 0o600,
-            flag: 'wx',
-            flush: true,
-        });
-        renameSync(tmp, this.#fencePath);
+        try {
+            writeFileSync(tmp, this.envelope.encrypt(fence, 'fence', hostId), {
+                mode: 0o600,
+                flag: 'wx',
+                flush: true,
+            });
+            renameSync(tmp, this.#fencePath);
+        } catch (error) {
+            try {
+                rmSync(tmp, { force: true });
+            } catch {
+                /* The failed write is what matters. */
+            }
+            throw error;
+        }
         if (process.platform !== 'win32') {
             const fd = openSync(dirname(this.#fencePath), 'r');
             try {
