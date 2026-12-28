@@ -12,19 +12,16 @@
  */
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import {
-    readLimitedJsonBody,
-    STORAGE_CONTROL_BODY_LIMIT_BYTES,
-} from '../../utils/security/limited-json-body';
+    readStorageControlBody,
+    requireStorageAdapter,
+    requireStorageControl,
+    requireStorageSession,
+} from '../../utils/storage/control-request';
 import { defineEventHandler, createError } from 'h3';
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
-import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
-import { resolveSessionContext } from '../../auth/session';
 import { requireCan } from '../../auth/can';
 import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
-import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
-import { isStorageEnabled } from '../../utils/storage/is-storage-enabled';
-import { getActiveStorageGatewayAdapter } from '../../storage/gateway/registry';
 import { readFilePolicy } from '../../utils/storage/file-policy';
 import { requireNotPaused } from '../../admin/pauses';
 import { DEFAULT_STORAGE_ALLOWED_MIME_TYPES } from '~~/shared/config/constants';
@@ -89,9 +86,7 @@ function toPositiveFiniteNumber(value: unknown): number | undefined {
  * - Empty files are valid when their size is zero.
  */
 export default defineEventHandler(async (event) => {
-    if (!isSsrAuthEnabled(event) || !isStorageEnabled(event)) {
-        throw createError({ statusCode: 404, statusMessage: 'Not Found' });
-    }
+    requireStorageControl(event);
 
     // Prevent caching of sensitive storage presign URLs
     setNoCacheHeaders(event);
@@ -100,21 +95,12 @@ export default defineEventHandler(async (event) => {
 
     // A presign request is a small control message; bound it before parsing,
     // ahead of authentication, so an oversized body is a 413 and never buffered.
-    const body = BodySchema.safeParse(
-        await readLimitedJsonBody(event, STORAGE_CONTROL_BODY_LIMIT_BYTES)
-    );
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = await readStorageControlBody(event, BodySchema);
 
-    const session = await resolveSessionContext(event);
-    requireExpectedStorageAccount(event, session.user?.id);
-    if (!session.authenticated || !session.user) {
-        throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-    }
+    const { session, userId } = await requireStorageSession(event);
     requireCan(session, 'workspace.write', {
         kind: 'workspace',
-        id: body.data.workspace_id,
+        id: body.workspace_id,
     });
 
     const runtimeConfig = useRuntimeConfig(event);
@@ -127,13 +113,12 @@ export default defineEventHandler(async (event) => {
         | undefined;
 
     // Rate limiting
-    const userId = session.user.id;
     const rateLimitResult = checkAndRecordSyncRateLimit(userId, 'storage:upload');
     enforceRateLimit(event, rateLimitResult);
 
     // Private admin settings override the initial configured workspace limit.
-    const MAX_FILE_SIZE = (await readFilePolicy(event, body.data.workspace_id)).maxUploadBytes;
-    if (body.data.size_bytes > MAX_FILE_SIZE) {
+    const MAX_FILE_SIZE = (await readFilePolicy(event, body.workspace_id)).maxUploadBytes;
+    if (body.size_bytes > MAX_FILE_SIZE) {
         throw createError({
             statusCode: 413,
             statusMessage: `File size exceeds maximum of ${MAX_FILE_SIZE} bytes`
@@ -149,30 +134,27 @@ export default defineEventHandler(async (event) => {
     const allowedMimeTypes = new Set(
         configuredAllowlist.map((mime) => normalizeMimeType(mime))
     );
-    const requestedMime = normalizeMimeType(body.data.mime_type);
+    const requestedMime = normalizeMimeType(body.mime_type);
 
     const allowAnyFileType = storageConfig?.allowAnyFileType === true;
     if (!allowAnyFileType && !allowedMimeTypes.has(requestedMime)) {
         throw createError({
             statusCode: 415,
-            statusMessage: `MIME type ${body.data.mime_type} not allowed`
+            statusMessage: `MIME type ${body.mime_type} not allowed`
         });
     }
 
     if (classifyFileKind(requestedMime) === 'file') {
-        requireFileKindCapability(body.data.file_kind_capability);
+        requireFileKindCapability(body.file_kind_capability);
     }
 
     // Operator pause of new uploads. Downloads and already issued upload links are unaffected.
     await requireNotPaused(event, 'uploads');
 
     // Get storage gateway adapter from registry
-    const adapter = getActiveStorageGatewayAdapter();
-    if (!adapter) {
-        throw createError({ statusCode: 500, statusMessage: 'Storage adapter not configured' });
-    }
+    const adapter = requireStorageAdapter();
 
-    const expectedStorageId = body.data.expected_storage_id;
+    const expectedStorageId = body.expected_storage_id;
     if (expectedStorageId && !adapter.externalStorageGenerations) {
         throw createError({ statusCode: 409, statusMessage: 'Generation restore unavailable' });
     }
@@ -184,14 +166,14 @@ export default defineEventHandler(async (event) => {
     if (workspaceQuotaBytes !== undefined && adapter.atomicUploadQuota !== 'retained-v1') {
         const usage = await getWorkspaceStorageUsageSnapshot(
             event,
-            body.data.workspace_id
+            body.workspace_id
         );
-        const hashKey = normalizeStorageHash(body.data.hash, ['sha256']);
+        const hashKey = normalizeStorageHash(body.hash, ['sha256']);
         const alreadyStored = usage.filesByHash.has(hashKey);
         const committedAndReservedBytes = usage.usedBytes + usage.reservedBytes;
         const projectedBytes = alreadyStored
             ? committedAndReservedBytes
-            : committedAndReservedBytes + body.data.size_bytes;
+            : committedAndReservedBytes + body.size_bytes;
         if (projectedBytes > workspaceQuotaBytes) {
             throw createError({
                 statusCode: 413,
@@ -203,22 +185,22 @@ export default defineEventHandler(async (event) => {
     }
 
     // Quota reads can suspend beyond a cached request session's membership.
-    await requireStorageWorkspaceAccess(event, session, body.data.workspace_id, 'workspace.write');
+    await requireStorageWorkspaceAccess(event, session, body.workspace_id, 'workspace.write');
 
     // Dispatch to adapter
     const result = await adapter.presignUpload(event, {
-        workspaceId: body.data.workspace_id,
-        hash: body.data.hash,
-        mimeType: body.data.mime_type,
-        sizeBytes: body.data.size_bytes,
-        expiresInMs: body.data.expires_in_ms,
-        disposition: body.data.disposition,
+        workspaceId: body.workspace_id,
+        hash: body.hash,
+        mimeType: body.mime_type,
+        sizeBytes: body.size_bytes,
+        expiresInMs: body.expires_in_ms,
+        disposition: body.disposition,
         workspaceQuotaBytes,
         ...(expectedStorageId ? { expectedStorageId } : {}),
     });
 
     // Do not deliver an upload authority after the writer was removed/demoted.
-    await requireStorageWorkspaceAccess(event, session, body.data.workspace_id, 'workspace.write');
+    await requireStorageWorkspaceAccess(event, session, body.workspace_id, 'workspace.write');
 
     if ((expectedStorageId && (!result.reused || result.storageId !== expectedStorageId)) ||
         (result.reused && (!adapter.externalStorageGenerations || result.url !== '' || !result.storageId))) {
@@ -230,7 +212,7 @@ export default defineEventHandler(async (event) => {
         url: result.url,
         ...(result.reused ? { reused: true } : {}),
         expiresAt: result.expiresAt,
-        disposition: body.data.disposition,
+        disposition: body.disposition,
         ...(typeof result.method === 'string' ? { method: result.method } : {}),
         ...(result.headers ? { headers: result.headers } : {}),
         ...(typeof result.storageId === 'string' ? { storageId: result.storageId } : {}),

@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
+import {
+    resetStorageSession,
+    resolveSessionContextMock,
+    requireCanMock,
+    getActiveStorageGatewayAdapterMock,
+} from './control-fixture';
 import { requireCloudMutation } from '../../../utils/security/cloud-mutation';
 
 const admit = vi.fn(() => ({ allowed: true }));
@@ -19,30 +25,7 @@ vi.mock('h3', async (original) => ({
         Object.assign(new Error(opts.statusMessage), { statusCode: opts.statusCode }),
 }));
 
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock,
-}));
-
-const requireCanMock = vi.fn();
-vi.mock('../../../auth/can', () => ({ requireCan: requireCanMock }));
-
-const isSsrAuthEnabledMock = vi.fn();
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock,
-}));
-
-const isStorageEnabledMock = vi.fn();
-vi.mock('../../../utils/storage/is-storage-enabled', () => ({
-    isStorageEnabled: isStorageEnabledMock,
-}));
-
 const deleteObjectMock = vi.fn();
-const getActiveStorageGatewayAdapterMock = vi.fn();
-vi.mock('../../../storage/gateway/registry', () => ({
-    getActiveStorageGatewayAdapter: getActiveStorageGatewayAdapterMock,
-}));
-
 const queryCanonicalStorageMock = vi.fn();
 const getActiveSyncGatewayAdapterMock = vi.fn();
 vi.mock('../../../sync/gateway/registry', () => ({getActiveSyncGatewayAdapter: getActiveSyncGatewayAdapterMock}));
@@ -88,14 +71,7 @@ describe('POST /api/storage/delete', () => {
             hash: 'sha256:' + 'a'.repeat(64),
             storage_id: 'ws-1/sha256:abc',
         });
-        resolveSessionContextMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
-        });
-        requireCanMock.mockReset();
-        isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
-        isStorageEnabledMock.mockReset().mockReturnValue(true);
+        resetStorageSession();
         deleteObjectMock.mockReset().mockResolvedValue(undefined);
         queryCanonicalStorageMock.mockReset().mockResolvedValue({items: [], hasMore: false});
         getActiveSyncGatewayAdapterMock.mockReset().mockReturnValue({id: 'test', queryCanonicalStorage: queryCanonicalStorageMock});

@@ -10,17 +10,17 @@ import { normalizeStorageHash } from '../../utils/storage/normalize-hash';
 import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { checkAndRecordSyncRateLimit } from '../../utils/sync/rate-limiter';
 import { enforceRateLimit } from '../../utils/rate-limit/enforce';
-import { readLimitedJsonBody, STORAGE_CONTROL_BODY_LIMIT_BYTES } from '../../utils/security/limited-json-body';
+import {
+    readStorageControlBody,
+    requireStorageAdapter,
+    requireStorageControl,
+    requireStorageSession,
+} from '../../utils/storage/control-request';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireCan } from '../../auth/can';
-import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
-import { resolveSessionContext } from '../../auth/session';
-import { getActiveStorageGatewayAdapter } from '../../storage/gateway/registry';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
-import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
-import { isStorageEnabled } from '../../utils/storage/is-storage-enabled';
 
 const BodySchema = z.object({
     workspace_id: z.string().trim().min(1),
@@ -30,39 +30,27 @@ const BodySchema = z.object({
 
 export default defineEventHandler(async (event) => {
     setNoCacheHeaders(event);
-    if (!isSsrAuthEnabled(event) || !isStorageEnabled(event)) {
-        throw createError({ statusCode: 404, statusMessage: 'Not Found' });
-    }
+    requireStorageControl(event);
 
     requireCloudMutation(event);
 
-    const session = await resolveSessionContext(event);
-    requireExpectedStorageAccount(event, session.user?.id);
-    if (!session.authenticated || !session.user) {
-        throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-    }
+    const { session, userId } = await requireStorageSession(event);
 
-    const body = BodySchema.safeParse(await readLimitedJsonBody(event, STORAGE_CONTROL_BODY_LIMIT_BYTES));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = await readStorageControlBody(event, BodySchema);
 
     requireCan(session, 'workspace.write', {
         kind: 'workspace',
-        id: body.data.workspace_id,
+        id: body.workspace_id,
     });
 
-    if (!/^(?:(?:sha256:)?[a-f0-9]{64}|(?:md5:)?[a-f0-9]{32})$/i.test(body.data.hash)) {
+    if (!/^(?:(?:sha256:)?[a-f0-9]{64}|(?:md5:)?[a-f0-9]{32})$/i.test(body.hash)) {
         throw createError({ statusCode: 400, statusMessage: 'Invalid storage hash' });
     }
-    const digest = normalizeStorageHash(body.data.hash, ['sha256', 'md5']);
+    const digest = normalizeStorageHash(body.hash, ['sha256', 'md5']);
     const hash = digest.length === 64 ? `sha256:${digest}` : `md5:${digest}`;
-    enforceRateLimit(event, checkAndRecordSyncRateLimit(session.user.id, 'storage:delete'));
+    enforceRateLimit(event, checkAndRecordSyncRateLimit(userId, 'storage:delete'));
 
-    const adapter = getActiveStorageGatewayAdapter();
-    if (!adapter) {
-        throw createError({ statusCode: 500, statusMessage: 'Storage adapter not configured' });
-    }
+    const adapter = requireStorageAdapter();
     if (!adapter.deleteObject) {
         throw createError({ statusCode: 501, statusMessage: 'Delete not supported by adapter' });
     }
@@ -77,7 +65,7 @@ export default defineEventHandler(async (event) => {
         let cursor: string | undefined;
         for (let pageNumber = 0; ; pageNumber++) {
             const page = await sync.queryCanonicalStorage(event, {
-                scope: { workspaceId: body.data.workspace_id }, kind,
+                scope: { workspaceId: body.workspace_id }, kind,
                 hash, cursor, limit: 100,
             });
             if (page.items.length) {
@@ -95,11 +83,11 @@ export default defineEventHandler(async (event) => {
         || adapter.deletionCoordination.syncProviderId !== sync.id) {
         throw createError({ statusCode: 503, statusMessage: 'Provider-owned deletion coordination is required' });
     }
-    await requireStorageWorkspaceAccess(event, session, body.data.workspace_id, 'workspace.write');
+    await requireStorageWorkspaceAccess(event, session, body.workspace_id, 'workspace.write');
     await adapter.deleteObject(event, {
-        workspaceId: body.data.workspace_id,
+        workspaceId: body.workspace_id,
         hash,
-        storageId: body.data.storage_id,
+        storageId: body.storage_id,
     });
 
     return { ok: true };

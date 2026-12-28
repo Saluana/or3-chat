@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
+import {
+    resetStorageSession,
+    resolveSessionContextMock,
+    requireCanMock,
+    isSsrAuthEnabledMock,
+    isStorageEnabledMock,
+    getActiveStorageGatewayAdapterMock,
+} from './control-fixture';
 import { testRuntimeConfig } from '../../../../tests/setup';
 import { STORAGE_CONTROL_BODY_LIMIT_BYTES } from '../../../utils/security/limited-json-body';
 
@@ -28,26 +36,6 @@ vi.mock('h3', () => ({
     },
 }));
 
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock as any,
-}));
-
-const requireCanMock = vi.fn();
-vi.mock('../../../auth/can', () => ({
-    requireCan: requireCanMock as any,
-}));
-
-const isSsrAuthEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock as any,
-}));
-
-const isStorageEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/storage/is-storage-enabled', () => ({
-    isStorageEnabled: isStorageEnabledMock as any,
-}));
-
 const checkSyncRateLimitMock = vi.fn();
 const recordSyncRequestMock = vi.fn();
 vi.mock('../../../utils/sync/rate-limiter', async (importOriginal) => ({
@@ -62,11 +50,6 @@ vi.mock('../../../utils/storage/metrics', () => ({
 }));
 
 const commitMock = vi.fn();
-const getActiveStorageGatewayAdapterMock = vi.fn();
-vi.mock('../../../storage/gateway/registry', () => ({
-    getActiveStorageGatewayAdapter: getActiveStorageGatewayAdapterMock as any,
-}));
-
 function makeEvent(): H3Event {
     return { context: {}, node: { req: { headers: {} } } } as H3Event;
 }
@@ -95,14 +78,7 @@ describe('POST /api/storage/commit', () => {
         requireCloudMutationMock.mockReset();
         setResponseHeaderMock.mockReset();
         setHeaderMock.mockReset();
-        resolveSessionContextMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
-        });
-        requireCanMock.mockReset();
-        isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
-        isStorageEnabledMock.mockReset().mockReturnValue(true);
+        resetStorageSession();
         checkSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true, remaining: 10 });
         recordSyncRequestMock.mockReset();
         recordUploadCompleteMock.mockReset();
