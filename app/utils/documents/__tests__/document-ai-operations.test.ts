@@ -134,3 +134,19 @@ it('edits a selection from a nested list into the next item without losing the o
     ]);
     expect(candidate).toEqual(JSON.parse(replaceText(snapshot.content)));
 });
+
+it('fits a list across two paragraphs without dropping the surrounding text', () => {
+    const current = makeEditor();
+    current.commands.setContent('<p>Keep A</p><p>B end</p>');
+    current.commands.setTextSelection({ from: 6, to: 10 });
+    const list = {
+        type: 'bulletList', content: [{ type: 'listItem', content: [
+            { type: 'paragraph', content: [{ type: 'text', text: 'item' }] },
+        ] }],
+    };
+    const candidate = buildDocumentAiCandidate(current, freezeDocumentForAi(current), [
+        { kind: 'replace_selection', content: [list] },
+    ]);
+    expect(current.schema.nodeFromJSON(candidate).textContent).toBe('Keep item end');
+    expect(candidate.content?.[1]?.type).toBe('bulletList');
+});

@@ -1,5 +1,5 @@
 import type { Editor, JSONContent } from '@tiptap/core';
-import { Fragment, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { Fragment, ReplaceError, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { documentNodeText } from './document-content';
 import { isAllowedDocumentHref } from './document-href';
@@ -203,11 +203,16 @@ export function buildDocumentAiCandidate(
             validateInsertedNodes('open-slice', operation.content);
             // An open list item may start after its required first paragraph.
             // Join the edges exactly, then validate the complete structure.
-            const candidate = doc.replace(from, to, slice);
-            candidate.check();
-            return candidate.toJSON();
+            try {
+                const candidate = doc.replace(from, to, slice);
+                candidate.check();
+                return candidate.toJSON();
+            } catch (error) {
+                // A complete block with different edges (e.g. a list across
+                // paragraphs) can still be fitted after standalone validation.
+                if (!(error instanceof ReplaceError)) throw error;
+            }
         }
-        // A shallower replacement still uses the existing fitting behavior.
         validateInsertedNodes(editor, operation.content);
         const tr = EditorState.create({ doc }).tr.replace(from, to, slice);
         return tr.doc.toJSON();
