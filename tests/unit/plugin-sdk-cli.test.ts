@@ -241,6 +241,18 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         ).rejects.toThrow(/inside the pack tree/);
     });
 
+    it('does not offer state initialization for a version the package cannot read', async () => {
+        const directory = createPortable('or3-sdk-cli-unreadable-');
+        const path = resolve(directory, 'or3.manifest.json');
+        const manifest = JSON.parse(readFileSync(path, 'utf8'));
+        manifest.stateCompatibility = { version: 1, reads: { minimum: 2, maximum: 3 }, rollback: 'safe' };
+        writeFileSync(path, JSON.stringify(manifest));
+
+        const inspected = await inspectV2Package(directory);
+        expect(inspected.statePreflight).toBeNull();
+        expect(inspected.conformanceStatus).toBe('nonconformant');
+    });
+
     it('inspect reads a root and an archive with the same digest and no findings', async () => {
         const directory = createPortable('or3-sdk-cli-inspect-');
         const output = tempDir('or3-sdk-cli-inspect-out-');
