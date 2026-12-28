@@ -1,9 +1,8 @@
 # Frontend performance audit — 22 October 2026
 
 The audit goal was wrapped up at the user's requested stopping point after
-section 22. See the [consolidated report](FRONTEND-PERFORMANCE-REPORT.md) for
-all investigated sections, measured improvements, validation failures, remaining
-evaluation and publication status. The section 1 evidence follows.
+section 22. The consolidated report and individual section reports/probes are
+archived at commit `ec130227f`. The section 1 evidence follows.
 
 ## Section 1: settled chat rows during streaming
 
@@ -85,27 +84,27 @@ not an application API or a production instrumentation hook.
 
 ### Remaining audit sections
 
-Completed follow-up work is recorded in [virtual sidebar recycling](SIDEBAR.md),
-[sidebar mount work and pagination](SIDEBAR-WORK.md), and
-[project/model list mount work](CATALOG-PROJECTS.md), and
-[rich streaming style invalidation](RICH-STREAMING.md), and
-[on-demand syntax grammars](HIGHLIGHTING.md), and
-[icon setup during virtual recycling](ICON-RESOLUTION.md), and
-[scaled sidebar pointer tracking](SIDEBAR-DRAG.md), and
-[saved sidebar startup geometry](SIDEBAR-STARTUP.md), and
-[retained project buttons and full-list endpoints](PROJECT-ROW-HANDLERS.md), and
-[per-conversation history observers and concurrent panes](PANE-HISTORY.md), and
-[completed math DOM stability](RICH-MATH-CLASSES.md), and
-[mobile More stacking and stream style scope](MORE-SHEET-STYLE.md), and
-[owned syntax highlighting workers](COLD-HIGHLIGHTING.md), and
-[painted virtual-scroll coverage and large-jump controls](SCROLL-PAINT.md), and
-[stable lazy message handlers and shell update scope](SHELL-WRAPPERS.md), and
-[stable stream projections and bottom controls](STREAM-PROJECTIONS.md), and
-[unchanged rows during canonical history settlement](HISTORY-SETTLEMENT.md), and
-[styles before the first math reply](FIRST-MATH-STYLES.md), and
-[composited generating-loader motion](LOADER-MOTION.md), and
-[reduced motion without cascading transitions](REDUCED-MOTION.md), and
-[stable attachment loading during text streams](STREAM-THUMBNAILS.md), with separate production
+Completed follow-up work (archived at commit `ec130227f`) covered virtual sidebar recycling,
+sidebar mount work and pagination,
+project/model list mount work,
+rich streaming style invalidation,
+on-demand syntax grammars,
+icon setup during virtual recycling,
+scaled sidebar pointer tracking,
+saved sidebar startup geometry,
+retained project buttons and full-list endpoints,
+per-conversation history observers and concurrent panes,
+completed math DOM stability,
+mobile More stacking and stream style scope,
+owned syntax highlighting workers,
+painted virtual-scroll coverage and large-jump controls,
+stable lazy message handlers and shell update scope,
+stable stream projections and bottom controls,
+unchanged rows during canonical history settlement,
+styles before the first math reply,
+composited generating-loader motion,
+reduced motion without cascading transitions, and
+stable attachment loading during text streams, with separate production
 receipts and explicit limits.
 
 The goal is closed at the requested stopping point. The following broader

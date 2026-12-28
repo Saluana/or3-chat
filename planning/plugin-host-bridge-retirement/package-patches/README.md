@@ -2,16 +2,7 @@
 
 Both sibling directories have been edited directly. They are outside the host Git repository, so this PR also includes their source patches. Generated bundles and installed dependencies are excluded; rebuild them from the patched source.
 
-Each patch is relative to its own package root. Apply to the original 0.1.1 directory, **not** to the already edited local directory:
-
-```sh
-cd ../or3-plugin-external-agents
-git apply --check ../or3-chat/planning/plugin-host-bridge-retirement/package-patches/or3-plugin-external-agents.patch
-git apply ../or3-chat/planning/plugin-host-bridge-retirement/package-patches/or3-plugin-external-agents.patch
-cd ../or3-plugin-workflows
-git apply --check ../or3-chat/planning/plugin-host-bridge-retirement/package-patches/or3-plugin-workflows.patch
-git apply ../or3-chat/planning/plugin-host-bridge-retirement/package-patches/or3-plugin-workflows.patch
-```
+The historical `.patch` files and `source-receipt.json` from this completed October 2026 migration are archived at commit `ec130227f`. Each patch was relative to its own package root (`or3-plugin-external-agents` and `or3-plugin-workflows`, applied to the original 0.1.1 directory).
 
 `git apply` also works in a directory without a Git repository. `source-receipt.json` records patch digests and original file hashes to identify the exact input. The host checkout must contain SDK 2.1.0 before installing these packages' local development dependencies. Production package manifests require the public SDK API floor and the advertised trusted features; they do not use sibling aliases at runtime.
 

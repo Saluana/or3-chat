@@ -6,23 +6,25 @@ This directory contains complete documentation for the provider decoupling imple
 
 ---
 
+> **Archive note**: Sibling planning documents in this completed February 2026 directory are archived at commit `ec130227f`.
+
 ## 🚀 Quick Start
 
-**New to this project?** Read these in order:
+**New to this project?** Historical reading order (documents archived at `ec130227f`):
 
-1. **[PROGRESS_SUMMARY.md](PROGRESS_SUMMARY.md)** ⭐ **START HERE**
+1. **PROGRESS_SUMMARY.md** ⭐ **START HERE**
    - Complete status overview
    - What's done, what remains
    - Timeline and next steps
    - ~15 min read
 
-2. **[tasks.md](tasks.md)** - Implementation Checklist
+2. **tasks.md** - Implementation Checklist
    - Phase-by-phase task list
    - ✅ marks completed items
    - Clear acceptance criteria
    - ~5 min read
 
-3. **[QUICK_START_GUIDE.md](QUICK_START_GUIDE.md)** - Implementation Guide
+3. **QUICK_START_GUIDE.md** - Implementation Guide
    - Step-by-step instructions
    - Code examples for each phase
    - Common pitfalls and solutions
@@ -35,29 +37,29 @@ This directory contains complete documentation for the provider decoupling imple
 ### Status & Progress
 | Document | Purpose | Read Time |
 |----------|---------|-----------|
-| **[PROGRESS_SUMMARY.md](PROGRESS_SUMMARY.md)** ⭐ | Current status, completed work, remaining tasks | 15 min |
-| **[tasks.md](tasks.md)** | Checklist with ✅ progress markers | 5 min |
+| **PROGRESS_SUMMARY.md** ⭐ | Current status, completed work, remaining tasks | 15 min |
+| **tasks.md** | Checklist with ✅ progress markers | 5 min |
 
 ### Implementation Guides
 | Document | Purpose | Read Time |
 |----------|---------|-----------|
-| **[phase-3-task.md](phase-3-task.md)** | Final execution-order runbook to complete decoupling | 20 min |
-| **[QUICK_START_GUIDE.md](QUICK_START_GUIDE.md)** | Complete step-by-step implementation guide | 30 min |
-| **[implementation-guide.md](implementation-guide.md)** | Code patterns and examples | 20 min |
-| **[IMPLEMENTATION_FLOWCHART.md](IMPLEMENTATION_FLOWCHART.md)** | Visual diagrams and architecture | 15 min |
+| **phase-3-task.md** | Final execution-order runbook to complete decoupling | 20 min |
+| **QUICK_START_GUIDE.md** | Complete step-by-step implementation guide | 30 min |
+| **implementation-guide.md** | Code patterns and examples | 20 min |
+| **IMPLEMENTATION_FLOWCHART.md** | Visual diagrams and architecture | 15 min |
 
 ### Planning & Architecture
 | Document | Purpose | Read Time |
 |----------|---------|-----------|
-| **[requirements.md](requirements.md)** | Original requirements and acceptance criteria | 10 min |
-| **[design.md](design.md)** | Architecture decisions and rationale | 15 min |
-| **[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)** | Detailed technical plan | 20 min |
+| **requirements.md** | Original requirements and acceptance criteria | 10 min |
+| **design.md** | Architecture decisions and rationale | 15 min |
+| **IMPLEMENTATION_PLAN.md** | Detailed technical plan | 20 min |
 
 ### Reference & Context
 | Document | Purpose | Read Time |
 |----------|---------|-----------|
-| **[dumb-issues.md](dumb-issues.md)** | Specific coupling points identified | 10 min |
-| **[intern-notes.md](intern-notes.md)** | Practical advice and gotchas | 10 min |
+| **Archived coupling issue log** | Specific coupling points identified | 10 min |
+| **intern-notes.md** | Practical advice and gotchas | 10 min |
 
 ---
 
@@ -95,7 +97,7 @@ This directory contains complete documentation for the provider decoupling imple
 2. Refactor `server/api/sync/pull.post.ts`
 3. Test, commit, repeat for other endpoints
 
-**See**: [PROGRESS_SUMMARY.md](PROGRESS_SUMMARY.md) for detailed next steps
+**See**: `PROGRESS_SUMMARY.md` (archived at `ec130227f`) for detailed next steps
 
 ---
 
@@ -254,7 +256,7 @@ All abstractions follow the same pattern:
 ## ❓ Common Questions
 
 **Q: Where do I start?**  
-A: Read [PROGRESS_SUMMARY.md](PROGRESS_SUMMARY.md), then start Phase 2.2 (sync endpoints).
+A: Read `PROGRESS_SUMMARY.md` (archived at `ec130227f`), then start Phase 2.2 (sync endpoints).
 
 **Q: Can I skip to Phase 3 (packages)?**  
 A: No. Must complete Phase 2 first to remove all direct imports.
@@ -263,7 +265,7 @@ A: No. Must complete Phase 2 first to remove all direct imports.
 A: Each commit is safe. Revert if needed. Test after each file.
 
 **Q: How do I know what to do next?**  
-A: Check [tasks.md](tasks.md) for unchecked items. Follow order in [PROGRESS_SUMMARY.md](PROGRESS_SUMMARY.md).
+A: Check `tasks.md` for unchecked items. Follow order in `PROGRESS_SUMMARY.md` (both archived at `ec130227f`).
 
 **Q: Can I change the architecture?**  
 A: Major decisions are made. Minor improvements OK. Document changes.
@@ -285,9 +287,9 @@ A: Major decisions are made. Minor improvements OK. Document changes.
 4. Update docs as you learn
 
 ### If Stuck
-1. Check [dumb-issues.md](dumb-issues.md) for known problems
-2. Read [intern-notes.md](intern-notes.md) for practical advice
-3. Review [QUICK_START_GUIDE.md](QUICK_START_GUIDE.md) for patterns
+1. Check the archived coupling issue log (`ec130227f`) for known problems
+2. Read `intern-notes.md` (archived at `ec130227f`) for practical advice
+3. Review `QUICK_START_GUIDE.md` (archived at `ec130227f`) for patterns
 4. Ask questions in PR/issue
 
 ---

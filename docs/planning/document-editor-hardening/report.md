@@ -2,7 +2,7 @@
 
 Branch: `codex/document-editor-hardening`.
 Base: `8e8557404d91eb6057a1d8d49faf9f7de6f34230`.
-The original review is preserved in `app/components/documents/dumb-issues.md`;
+The original review is preserved in git history (commit `ec130227f`);
 its findings describe the baseline, not the implementation below.
 
 All 20 numbered findings have implementations and production-boundary regression
