@@ -448,7 +448,13 @@ For one-time downloads, forward GET and HEAD on `/api/mcp/attachments/<token>` a
 
 For an isolated ChatGPT Dot trial, enable MCP, Dot and dispatch together. Use a dedicated HTTPS origin and the exact OAuth redirect below. Keep the plugin private. Any conversation that can use the installed plugin may act on the connected inbox. Grok is restricted to the loopback test harness. For a Muse trial, set `OR3_MCP_ENABLED=true` and `OR3_MCP_MUSE_ENABLED=true`. Muse can run alone or alongside Dot. It uses public client ID `or3-muse`, the fixed redirect `https://agent.meta.ai/api/hatch/oauth/callback` and the inbox read and reply scopes. Muse alone needs neither the Dot client settings nor dispatch. It checks on request or through an opt-in hook.
 
-For automatic replies, forward GET requests to `/api/mcp?muse-signal=<32 lowercase hex digits>` on the configured public origin. Also accept the exact suffix `&backup=1` for optional 15-minute backup checks. These return immediately without marking the primary hook online. Preserve the query, disable caching and allow at least 100 seconds upstream. The unauthenticated response reveals only an opaque marker for a waiting message, 204 after 90 idle seconds (immediate for backups) or 410 for an invalidated channel. Markers rotate after 15 and 30 minutes without pickup and can recur for stalled replies using the original request ID. Keep query strings out of logs. The hook needs no credentials. Only the authenticated MCP tools can read and reply. Muse access tokens last 15 minutes. Rotating the refresh token renews the connection for 30 days. Neither polling nor a one-time download extends access.
+For automatic replies, forward GET requests to `/api/mcp?muse-signal=<32 lowercase hex digits>` on the configured public origin. Also accept the exact suffix `&backup=1` for optional 15-minute backup checks. These return immediately without marking the primary hook online. Preserve the query, disable caching and allow at least 100 seconds upstream. The unauthenticated response reveals only an opaque marker for a waiting message, 204 after 90 idle seconds (immediate for backups) or 410 for an invalidated channel. Keep query strings out of logs. The hook needs no credentials. Only the authenticated MCP tools can read and reply. Muse access tokens last 15 minutes. Rotating the refresh token renews the connection for 30 days. Neither polling nor a one-time download extends access.
+
+Keep one primary poll in flight, with five seconds between requests. Each process accepts at most two primary requests and one independent backup per inbox within a shared limit of 256. Primary contact expires after three minutes. The optional five-minute schedule adds two clock checks between backups. These run inside Muse and do not call OR3.
+
+The primary marker rotates after three and six minutes unread. The backup marker stays stable across these rotations so it can confirm the same waiting request after 60 seconds. For automatic replies, `inbox_read` claims a message once per eligible pickup. A fetched request becomes eligible after five minutes without a reply, with two automatic retries measured from actual pickups. A recorded tool call suppresses automatic and owner retries to prevent repeated actions. Polls never consume a pickup. Look for `muse_pickup` in the audit log and `muse_primary` or `muse_backup` for concurrency rejections.
+
+Clients sending `x-or3-muse-recovery: 1` receive optional `museRecovery` on current turn pages for delayed requests, even when the cursor has no new turns. A signed-in owner can POST an empty JSON object to `/api/agents/cloud/:id/turns/:requestId/retry` only when `stalled` is true and the hook is enabled. The operation signals the same request, preserves its read time and rejects early or duplicate retries. See [Muse setup and recovery](/documentation/guides/experimental-agent-chat#muse).
 
 Allow at least 30 seconds for MCP POST responses. An opted-in Muse `inbox_reply` with `waitForNext=true` saves the reply immediately and can hold the response for 22 seconds. It rechecks access before returning a queued follow-up. Keep signal and MCP requests on the same process for immediate delivery. First retrieval timestamps require SQLite migration 041.
 
@@ -460,10 +466,10 @@ Use a stable HTTPS origin. Verify both discovery GETs and server-to-server POSTs
 
 They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
 
-**Dot, Muse and local inbox tests** require a matching SQLite checkout with migration 041, setup cancellation and Muse recovery. The pinned `0.0.39` package lacks the inbox. From the host checkout with dependencies installed in both repositories, run
+**Dot, Muse and local inbox tests** require a matching SQLite checkout with migrations 041 and 042, setup cancellation and the `claimMuse`, `museRecovery` and `retryMuse` methods. The pinned `0.0.39` package lacks the inbox. From the host checkout with dependencies installed in both repositories, adjust the path to your matching provider and run
 
 ```sh
-export OR3_PROJECT_SQLITE_SOURCE=../or3-mcp-sqlite
+export OR3_PROJECT_SQLITE_SOURCE=../worktrees/or3-agent-tools-sqlite
 (cd "$OR3_PROJECT_SQLITE_SOURCE" && bun run build)
 bun run test server/mcp
 ```

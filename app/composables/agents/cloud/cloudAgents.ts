@@ -10,7 +10,7 @@ import { backupOnly, INBOX_TOOL_RULE } from './museDelivery';
 import { attachment, attachments, type CloudAttachment } from '~~/shared/mcp/attachments';
 import {
     CLOUD_TEXT_BYTES, cloudAgent, cloudAgentsState, cloudError, cloudInvitation, cloudTurn, cloudTurnsPage, isCloudText,
-    type CloudAgent, type CloudAgentsState, type CloudError, type CloudInvitation, type CloudProvider, type CloudTurn,
+    type CloudAgent, type CloudAgentsState, type CloudError, type CloudInvitation, type CloudProvider, type CloudTurn, type CloudTurnsPage,
 } from '~~/shared/mcp/cloud-agents';
 
 // Liveness of automatic delivery is independent of sign-in, message activity and browser connectivity.
@@ -37,6 +37,7 @@ export interface CloudAgentsOptions {
 export interface CloudOutgoing { clientId: string; text: string; at: number; unsure?: boolean; files?: CloudAttachment[]; hadFiles?: boolean }
 export interface CloudChat {
     turns: CloudTurn[];
+    museRecovery?: CloudTurnsPage['museRecovery'];
     /** Agent list revision observed before the last successful read. */
     revision?: number;
     cursor?: string;
@@ -74,9 +75,9 @@ export function museSetup(endpoint: string, clientId: string) {
 
 export function museHook(url: string) {
     return `Enable automatic replies for this OR3 Chat inbox only. Set up one persistent Muse hook, replacing any hook for this inbox. ` +
-        `Detector: GET ${url} with no credentials, timeout 100s, 5s between checks. On HTTP 200 wake once per new 64-character lowercase hex marker, remembering the last one. ` +
+        `Detector: GET ${url} with no credentials, timeout 100s. Keep one request in flight. Wait 5s after each completes before starting another. On HTTP 200 wake once per new 64-character lowercase hex marker, remembering the last one. ` +
         'Stay silent on 204 or errors, back off on failures and retire this hook on 410. ' +
-        'Worker: OR3 Chat inbox_read once. Reply via inbox_reply(requestId, text, waitForNext=true). If it returns next, answer that directly the same way. Stop on empty. ' +
+        'Worker: OR3 Chat inbox_read once. Never repeat an uncertain reply or tool action. Reply via inbox_reply(requestId, text, waitForNext=true). If it returns next, answer that directly the same way. Stop on empty. ' +
         'I authorize automatic conversational replies only in this chat. ' + INBOX_TOOL_RULE + ' No other actions or tools.';
 }
 
@@ -391,6 +392,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
                     continue;
                 }
                 merge(id, current, page.turns);
+                current.museRecovery = page.museRecovery;
                 if (!after) current.older = page.older;
                 current.cursor = page.cursor;
                 // A page that doesn't move on would be asked for again forever.
@@ -605,6 +607,26 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         current.checking = false;
     }
 
+    async function retryMuse(id: string): Promise<CloudResult> {
+        const current = chat(id);
+        const turn = waitingTurn(id);
+        const recovery = current.museRecovery;
+        if (current.checking || !turn || !recovery?.stalled || recovery.requestId !== turn.requestId)
+            return { ok: true };
+        const started = epoch;
+        current.checking = true;
+        try {
+            await call('POST', at(id, `/turns/${encodeURIComponent(turn.requestId)}/retry`), {});
+            if (started === epoch && state.chats[id] === current) current.museRecovery = undefined;
+            return { ok: true };
+        } catch (error) {
+            return { ok: false, error: failureText(error, { conflict: 'Delivery already changed. Check again.' }) };
+        } finally {
+            current.checking = false;
+            if (started === epoch && state.chats[id] === current) void refresh(id);
+        }
+    }
+
     async function stopWaiting(id: string): Promise<CloudResult> {
         const current = chat(id);
         const turn = waitingTurn(id);
@@ -727,7 +749,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     }
     return {
         tools, changeTool, state, agent, chat, reset, load, invite, inviteAgain, forget, confirm, setRoutine, setMuseDelivery, disconnect, deleteHistory,
-        refresh, loadOlder, waitingTurn, unread, markSeen, loadFile, setDraft, send, check, stopWaiting, followChat, followSetup, followPresence,
+        refresh, loadOlder, waitingTurn, unread, markSeen, loadFile, setDraft, send, check, retryMuse, stopWaiting, followChat, followSetup, followPresence,
         get epoch() { return epoch; },
     };
 }

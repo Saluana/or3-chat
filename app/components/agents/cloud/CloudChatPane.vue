@@ -207,6 +207,20 @@ const notice = computed<Notice | undefined>(() => {
         text: `${name.value} couldn’t be reached. Your message is kept, and ${name.value} can still read it.`, tone: 'warning',
         actions: [{ id: 'about', label: 'Fix connection' }, stop],
     };
+    const recovery = current.museRecovery;
+    if (agent.value.delivery.kind === 'hook' && waiting.value && recovery?.requestId === waiting.value.requestId) {
+        const unread = waiting.value.state === 'queued';
+        if (recovery.stalled) return {
+            text: unread ? 'Muse hasn’t picked up your message. Retry delivery without sending another copy.'
+                : 'Muse read your message but hasn’t answered. You can ask it to pick up the same request again.',
+            tone: 'warning', actions: [{ id: 'retry', label: 'Retry delivery', busy: current.checking }, stop],
+        };
+        return {
+            text: unread ? 'Muse hasn’t picked up your message yet. OR3 is still signaling it.'
+                : 'Muse read your message. OR3 is checking for a stalled reply.',
+            actions: [{ id: 'about', label: 'Check connection' }, stop],
+        };
+    }
     if (agent.value.provider !== 'muse' && waiting.value && tool.value?.state !== 'pending' && (impatient.value || now.value - waiting.value.createdAt > PATIENCE_MS)) return {
         text: `Still waiting for ${name.value}. It may still be working, or asking for your OK in its own app.`, actions: [check, stop],
     };
@@ -221,8 +235,10 @@ async function act(what: string) {
         await cloud.check(id.value);
     }
     else {
-        const result = await cloud.stopWaiting(id.value);
-        if (!result.ok) actionError.value = result.error;
+        const current = id.value;
+        const request = waiting.value?.requestId;
+        const result = what === 'retry' ? await cloud.retryMuse(current) : await cloud.stopWaiting(current);
+        if (!result.ok && current === id.value && request === waiting.value?.requestId) actionError.value = result.error;
     }
     // The pressed button may be gone. Keep a keyboard in the chat, but don't open a phone's.
     await nextTick();

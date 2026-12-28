@@ -11,9 +11,11 @@ const cloud = useCloudAgents();
 const busy = ref(false);
 const error = ref('');
 const includeBackup = ref(false);
+const fiveMinutes = ref(false);
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 watch([() => props.agent.id, () => props.agent.delivery.kind === 'hook' && props.agent.delivery.url], () => {
     includeBackup.value = false;
+    fiveMinutes.value = false;
     error.value = '';
 });
 async function setEnabled(enabled: boolean) {
@@ -46,17 +48,34 @@ watch(() => props.agent.delivery.kind === 'hook' && !props.agent.delivery.ready 
                         <input v-model="includeBackup" type="checkbox" />
                         Include 15-minute backup checks
                     </label>
-                    <p v-if="includeBackup && !agent.lastBackupAt">Up to 96 checks a day may count toward your Muse allowance.</p>
+                    <template v-if="includeBackup && !agent.lastBackupAt">
+                        <label class="flex items-center gap-2 py-2">
+                            <input v-model="fiveMinutes" type="checkbox" />
+                            Add silent clock checks for 5-minute spacing
+                        </label>
+                        <p>Up to {{ fiveMinutes ? 288 : 96 }} checks a day may count toward your Muse allowance.</p>
+                    </template>
                     <CloudCopyField label="Send in Muse" action-label="Copy Muse setup message" prose
-                        :value="museHook(agent.delivery.url) + (includeBackup && !agent.lastBackupAt ? ' ' + museBackup(agent.delivery.url) : '')" />
+                        :value="museHook(agent.delivery.url) + (includeBackup && !agent.lastBackupAt ? ' ' + museBackup(agent.delivery.url, fiveMinutes) : '')" />
                 </details>
             </template>
             <details v-if="agent.delivery.ready || agent.lastBackupAt" class="w-full">
                 <summary class="cursor-pointer">Backup checks</summary>
                 <p v-if="agent.lastBackupAt">Last checked {{ when.format(agent.lastBackupAt) }}</p>
-                <p>Send this in Muse to check every 15 minutes. Up to 96 checks a day may count toward your allowance.</p>
-                <CloudCopyField label="Backup message" action-label="Copy Muse backup message" prose :value="museBackup(agent.delivery.url)" />
+                <p>The backup checks the inbox every 15 minutes.</p>
+                <label class="flex items-center gap-2 py-2">
+                    <input v-model="fiveMinutes" type="checkbox" />
+                    Add silent clock checks for 5-minute spacing
+                </label>
+                <p>Up to {{ fiveMinutes ? 288 : 96 }} checks a day may count toward your Muse allowance.</p>
+                <p>Manage or remove scheduled checks in Muse.</p>
+                <CloudCopyField label="Backup message" action-label="Copy Muse backup message" prose :value="museBackup(agent.delivery.url, fiveMinutes)" />
             </details>
+            <details v-if="agent.delivery.ready" class="w-full">
+                <summary class="cursor-pointer">Update automatic replies</summary>
+                <CloudCopyField label="Send in Muse" action-label="Copy Muse setup message" prose :value="museHook(agent.delivery.url)" />
+            </details>
+            <p v-if="agent.lastBackupAt || fiveMinutes">Turning off replies won’t remove scheduled clock checks in Muse.</p>
             <UButton color="neutral" :variant="!agent.delivery.ready && !agent.lastContactAt ? 'ghost' : 'soft'" :loading="busy" @click="setEnabled(false)">Turn off automatic replies</UButton>
         </template>
         <template v-else>

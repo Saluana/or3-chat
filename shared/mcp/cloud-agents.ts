@@ -117,6 +117,8 @@ export type CloudTurn = z.infer<typeof cloudTurn>;
  */
 export const cloudTurnsPage = z.strictObject({
     turns: z.array(cloudTurn).max(CLOUD_PAGE_SIZE),
+    // Evaluated on every page poll, including those without turn changes.
+    museRecovery: z.strictObject({ requestId: id, stalled: z.boolean() }).optional(),
     /** Pass back as `after`. Always present. */
     cursor: z.string(),
     /** Pass back as `before`. Absent when there is nothing older. */
@@ -131,6 +133,7 @@ export type CloudTurnsPage = z.infer<typeof cloudTurnsPage>;
  * `POST /api/agents/cloud/:id/turns`. The same `clientId` with the same text and files answers with the first receipt.
  * `GET /api/agents/cloud/:id/turns/:clientId` finds out what happened to a send that got no answer.
  * `POST /api/agents/cloud/:id/turns/:requestId/stop` stops waiting.
+ * `POST /api/agents/cloud/:id/turns/:requestId/retry` re-signals only a stalled Muse turn.
  * `DELETE /api/agents/cloud/:id/setup` cancels an unfinished setup only. Activation wins a race with cancellation.
  * `DELETE /api/agents/cloud/:id` disconnects and keeps the chat. `DELETE /api/agents/cloud/:id/history` deletes it.
  */

@@ -40,7 +40,7 @@ const paging = z.strictObject({ after: cursor.optional(), before: cursor.optiona
 function fail(code: CloudError): never { throw Error(code); }
 const statuses = { invalid: 400, too_long: 413, waiting: 409, conflict: 409, expired: 410,
     denied: 403, missing: 404, limited: 429, unavailable: 503 };
-type Action = 'tools' | 'cancelSetup' | 'wake' | 'list' | 'invite' | 'consent' | 'confirm' | 'routine' | 'disconnect' | 'erase' | 'page' | 'send' | 'status' | 'stop';
+type Action = 'tools' | 'cancelSetup' | 'wake' | 'list' | 'invite' | 'consent' | 'confirm' | 'routine' | 'disconnect' | 'erase' | 'page' | 'send' | 'status' | 'stop' | 'retry';
 
 async function handle(event: H3Event, action: Action) {
     setResponseHeader(event, 'Cache-Control', 'no-store');
@@ -137,6 +137,9 @@ async function handle(event: H3Event, action: Action) {
         case 'page': {
             const query = paging.parse(getQuery(event));
             const page = store.page(id, query.after, query.before);
+            // Strict older clients don't understand the optional status.
+            if (!query.before && getHeader(event, 'x-or3-muse-recovery') === '1' && isMuse(g.binding) &&
+                app.muse && store.findIssuer('MuseSignal', id)) page.museRecovery = store.museRecovery?.(id);
             return { ...page, turns: page.turns.map(turn => {
                 const item = presentTurn(turn);
                 if (tools && g.status === 'active' && turn.state === 'fetched') {
@@ -195,6 +198,15 @@ async function handle(event: H3Event, action: Action) {
             const turn = store.send(id, input.clientId, packQuestion(input.text, input.attachments));
             if (isMuse(g.binding)) wakeMuse(id);
             return presentTurn(turn);
+        }
+        case 'retry': {
+            z.strictObject({}).parse(body);
+            const { grant } = await authorize(id);
+            if (!isMuse(grant.binding) || grant.status !== 'active' || !store.retryMuse ||
+                !store.findIssuer('MuseSignal', id)) fail('denied');
+            store.retryMuse(id, getRouterParam(event, 'request') ?? '');
+            wakeMuse(id);
+            return { ok: true };
         }
         case 'stop':
             await authorize(id);

@@ -49,6 +49,7 @@ sqliteTest('pairs and answers through HTTP with SQLite, enforces ownership, reda
         .delete('/owner/:id/setup', ownerRoute('cancelSetup')).delete('/owner/:id/history', ownerRoute('erase'))
         .post('/owner', ownerRoute('invite')).post('/owner/consent', ownerRoute('consent'))
         .post('/owner/:id/confirm', ownerRoute('confirm')).put('/owner/:id/routine', ownerRoute('routine'))
+        .put('/owner/:id/wake', ownerRoute('wake')).post('/owner/:id/turns/:request/retry', ownerRoute('retry'))
         .post('/owner/:id/turns', ownerRoute('send')).get('/owner/:id/turns', ownerRoute('page'))
         .get('/owner/:id/turns/:client', ownerRoute('status')).delete('/owner/:id', ownerRoute('disconnect'));
     app.use(router);
@@ -80,7 +81,7 @@ sqliteTest('pairs and answers through HTTP with SQLite, enforces ownership, reda
         async function call(url: string, body?: unknown, method = body ? 'POST' : 'GET', current = true) {
             const response = await fetch(new URL(url, origin), {
                 method, redirect: 'manual', body: JSON.stringify(body), headers: {
-                    ...(current ? { 'x-or3-inbox-version': '2' } : {}),
+                    ...(current ? { 'x-or3-inbox-version': '2', 'x-or3-muse-recovery': '1' } : {}),
                     origin, accept: 'text/html', 'content-type': 'application/json', 'x-or3-agents-intent': 'link',
                     'x-or3-cloud-intent': 'mutation', cookie: [...jar.values()].join('; '),
                 },
@@ -202,6 +203,43 @@ sqliteTest('pairs and answers through HTTP with SQLite, enforces ownership, reda
         expect(store.get(expiring.id)?.status).toBe('revoked');
         expect(fixture.secret).toBe('');
         expect(store.claim()).toBeUndefined();
+        vi.useRealTimers();
+        // Switch the same local fixture to Muse. No external connector or live data.
+        vi.stubEnv('OR3_MCP_MUSE_ENABLED', 'true');
+        const muse = store.invite(actor, 'muse', 'muse-digest', 1);
+        store.pair(actor, 'muse-digest', 'muse:fixture', 'challenge', 1);
+        store.confirm(muse.id, 'challenge');
+        store.routine(muse.id);
+        store.reply(muse.id, store.read(muse.id)!.requestId, 'challenge');
+        const path = '/owner/' + muse.id;
+        const messages = path + '/turns';
+        expect((await call(path + '/wake', { enabled: true }, 'PUT')).status).toBe(200);
+        const sent = cloudTurn.parse(await (await call(messages, { text: 'hello', clientId: 'fixture' })).json());
+        const retry = messages + '/' + sent.requestId + '/retry';
+        expect((await call(retry, {})).status).toBe(409);
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(sent.createdAt + 3 * 60_000);
+        const delayed = cloudTurnsPage.parse(await (await call(messages)).json());
+        expect(delayed.museRecovery).toEqual({ requestId: sent.requestId, stalled: false });
+        expect(await (await call(messages, undefined, 'GET', false)).json()).not.toHaveProperty('museRecovery');
+        vi.setSystemTime(sent.createdAt + 9 * 60_000);
+        const changes = cloudTurnsPage.parse(await (await call(messages + '?after=' + delayed.cursor)).json());
+        expect(changes.turns).toHaveLength(0);
+        expect(changes.museRecovery?.stalled).toBe(true);
+        fixture.workspace = 'another';
+        expect((await call(retry, {})).status).toBe(404);
+        fixture.workspace = 'ws';
+        expect((await call(retry, { text: 'replace' })).status).toBe(400);
+        const originalMarker = store.museSignal(muse.id);
+        expect((await call(retry, {})).status).toBe(200);
+        expect((await call(retry, {})).status).toBe(409);
+        expect(store.museSignal(muse.id)).not.toBe(originalMarker);
+        expect(store.page(muse.id).turns).toHaveLength(2);
+        expect(store.claimMuse(muse.id)?.requestId).toBe(sent.requestId);
+        expect(store.claimMuse(muse.id)).toBeUndefined();
+        vi.setSystemTime(Date.now() + 9 * 60_000);
+        expect((await call(path + '/wake', { enabled: false }, 'PUT')).status).toBe(200);
+        expect((await call(retry, {})).status).toBe(403);
         vi.useRealTimers();
         fixture.enabled = false;
         expect((await call('/api/mcp')).status).toBe(404);

@@ -1,5 +1,8 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events';
+import { IncomingMessage, ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
+import { waitForFollowup } from '../muse-followup';
 import { expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import { museDelivery, pollMuse, setMuseDelivery, wakeMuse } from '../muse';
@@ -7,7 +10,7 @@ import type { Grant, InboxStore, IssuerRecord } from '../store';
 
 vi.mock('../runtime', () => ({
     visitor: () => ({ host: 'test.example', address: 'fixture' }),
-    limit: vi.fn(),
+    limit: vi.fn(), audit: vi.fn(),
     availability: () => ({ store, muse: true, origin: 'https://test.example' }),
     authorize: () => ({ grant }),
 }));
@@ -65,9 +68,9 @@ it('allows short pauses and recovers on a fresh poll without reading a turn', as
         queued = 'pending';
         await request(channel).result;
         const seen = Date.now();
-        vi.setSystemTime(seen + 3_599_999);
+        vi.setSystemTime(seen + 179_999);
         expect(status()).toMatchObject({ lastContactAt: seen, delivery: { ready: true } });
-        vi.setSystemTime(seen + 3_600_000);
+        vi.setSystemTime(seen + 180_000);
         expect(status()).toMatchObject({ lastContactAt: seen, delivery: { ready: false } });
         await request(channel).result;
         expect(status()).toMatchObject({ lastContactAt: Date.now(), delivery: { ready: true } });
@@ -122,6 +125,15 @@ it('times out without sending data, releases waiters and limits concurrent check
         await vi.advanceTimersByTimeAsync(1);
         await excess.result;
         expect(excess.res.statusCode).toBe(429);
+        const backup = request(channel + '&backup=1');
+        const duplicate = request(channel + '&backup=1');
+        await Promise.all([backup.result, duplicate.result]);
+        expect(backup.res.statusCode).toBe(204);
+        expect(duplicate.res.statusCode).toBe(429);
+        expect(backup.res.listenerCount('close')).toBe(0);
+        queued = 'pending';
+        expect(await request(channel + '&backup=1').result).toMatch(/^[a-f0-9]{64}$/);
+        queued = undefined;
         await vi.advanceTimersByTimeAsync(90000);
         for (const poll of [first, second]) {
             expect(await poll.result).toBe('');
@@ -130,6 +142,54 @@ it('times out without sending data, releases waiters and limits concurrent check
         }
         expect(row!.expires).toBe(grant.expires);
     } finally {
+        setMuseDelivery(store, grant, false);
+        vi.useRealTimers();
+    }
+});
+
+it('does not extend primary readiness when a held request disconnects', async () => {
+    vi.useFakeTimers();
+    try {
+        setMuseDelivery(store, grant, true);
+        const poll = request(row!.uid!);
+        await vi.advanceTimersByTimeAsync(60_000);
+        const before = museDelivery(store, grant, 'https://test.example').lastContactAt;
+        expect(before).toBeTruthy();
+        vi.setSystemTime(Date.now() + 1000);
+        poll.res.emit('close');
+        expect(await poll.result).toBe('');
+        expect(museDelivery(store, grant, 'https://test.example').lastContactAt).toBe(before);
+        expect(poll.res.listenerCount('close')).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    } finally {
+        setMuseDelivery(store, grant, false);
+        vi.useRealTimers();
+    }
+});
+
+it('immediately releases a waiting primary when the direct handoff fails its recheck', async () => {
+    vi.useFakeTimers();
+    try {
+        setMuseDelivery(store, grant, true);
+        const poll = request(row!.uid!);
+        const res = new ServerResponse(new IncomingMessage(new Socket()));
+        const access = Promise.withResolvers<{ grant: Grant; store: InboxStore }>();
+        const read = vi.fn();
+        const handoff = waitForFollowup(store, grant, res, () => access.promise, read);
+        await vi.advanceTimersByTimeAsync(1);
+        queued = 'pending';
+        wakeMuse(grant.id);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(poll.res.listenerCount('close')).toBe(1);
+        access.reject(Error('denied'));
+        await expect(handoff).rejects.toThrow('denied');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(read).not.toHaveBeenCalled();
+        expect(poll.res.listenerCount('close')).toBe(0);
+        expect(await poll.result).toMatch(/^[a-f0-9]{64}$/);
+        expect(vi.getTimerCount()).toBe(0);
+    } finally {
+        queued = undefined;
         setMuseDelivery(store, grant, false);
         vi.useRealTimers();
     }

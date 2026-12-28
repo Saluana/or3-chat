@@ -67,7 +67,8 @@ export async function availability() {
     const store = inboxStore();
     // Older version-1 providers predate atomic cancellation and Muse recovery.
     if (!store?.cancelSetup || (process.env.OR3_MCP_MUSE_ENABLED === 'true' &&
-        (!store.museSignal || !store.queuedMuse || !store.renewMuse || !store.replyOnce))) return 'no_store';
+        (!store.museSignal || !store.queuedMuse || !store.renewMuse || !store.replyOnce ||
+            !store.claimMuse || !store.museRecovery || !store.retryMuse))) return 'no_store';
     try {
         if (!getActiveSecretStore()) return 'no_store';
     } catch { return 'no_store'; }

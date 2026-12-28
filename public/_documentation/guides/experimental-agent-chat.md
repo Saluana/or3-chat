@@ -198,7 +198,7 @@ Open **About** with the sliders beside the attachment button. While a message is
 
 A sleeping bird marked **Offline** means automatic delivery has stopped checking in. Choose the sliders beside the attachment button to see connection details. The chat and drafts stay in place. OR3 checks delivery status once a minute while visible and when you return. It uses existing check-ins without sending test messages.
 
-- **Muse** goes offline after an hour without a poll from a previously active hook. A new poll wakes the bird. **Backup only** means the primary hook is quiet but a backup checked within 45 minutes. Messages can still wait in the inbox. Manual chats and hooks awaiting their first poll have no inactivity timeout.
+- **Muse** shows **Offline** after three minutes without contact from a previously active hook. A new poll wakes the bird. **Backup only** means the primary hook is quiet but a backup checked within 45 minutes. Messages can still wait in the inbox. Manual chats and hooks awaiting their first poll have no inactivity timeout.
 - **Dot** goes offline if ChatGPT stops monitoring the chat or lets its subscription expire. Subscriptions last up to an hour. Monitoring resumes when ChatGPT renews or subscribes again. OR3 then retries notifications it knows were never sent. If delivery was uncertain, ask your Dot to check once.
 
 A check-in only shows that the delivery channel is active. It does not mean the agent has read your message or can answer immediately.
@@ -215,13 +215,17 @@ If Muse reports **403** during the token exchange, approval alone did not connec
 
 To get automatic replies, choose **Set up automatic replies** after the test or in **About**. Expand **Setup message**, copy it into Muse and approve replies for this chat. Keep the hook running in Muse. Anyone with the signal link can detect a waiting message. Only the authenticated connector can read or answer it.
 
-For a fallback, select **Include 15-minute backup checks** before copying the setup message. If the hook is already running, open **Backup checks** and send that message in Muse. This can use up to 96 scheduled checks per day. The backup waits a minute and checks again before acting. Timing depends on Muse. To stop just the backup, disable the task in Muse.
+For a fallback, select **Include 15-minute backup checks** before copying the setup message. If the hook is already running, open **Backup checks**. Send the message in Muse and review the schedule there. The backup checks the inbox every 15 minutes and confirms a waiting message a minute later. This can use up to 96 scheduled checks per day.
 
-**Waiting for Muse** means the message is queued. **Queued for the next backup check** means only the backup is checking for messages. OR3 shows **Muse is replying…** until the answer arrives. If pickup or a reply stalls, OR3 can signal the same request again after 15 and 30 minutes. The read time stays at the first pickup. Older messages without a recorded pickup stay unmarked.
+For more frequent activity, select **Add silent clock checks for 5-minute spacing**. This asks Muse to check the local clock five and ten minutes after each backup, for up to 288 scheduled checks per day in total. The extra checks can count toward your Muse allowance. Only the backup checks the inbox. Scheduling and delivery depend on Muse. OR3 cannot see when the clock checks run. Changing the checkbox only changes the message you copy. Remove unwanted tasks in Muse.
 
-With the updated hook, a follow-up sent within about 22 seconds of a reply can reach the same worker immediately. After that, the hook wakes Muse again. If you have an earlier hook, ask Muse to update its existing OR3 Chat worker to use `inbox_reply` with `waitForNext=true` and answer any returned `next` message using its own request ID. Keep the same chat-only permissions.
+**Waiting for Muse** means OR3 saved your message. **Queued for the next backup check** means only the backup is checking for messages. A recent poll does not prove Muse has read it. After three minutes unread, OR3 shows a delay and changes the signal. It changes again after six minutes. At nine minutes you can choose **Retry delivery** to signal the same message again.
 
-**Turn off automatic replies** invalidates the signal link. A reply already underway can still arrive. Remove any remaining hook and backup task in Muse. Use **Disconnect** to revoke the connector. The connection expires after 30 days without a successful token refresh. Idle checks alone don’t renew it.
+**Muse is replying…** means Muse picked up your message. If there’s no reply after five minutes, OR3 offers the same request for recovery, up to two additional pickups. The first read time stays the same. **Retry delivery** also appears if a recovery signal goes unanswered for three minutes or the last pickup goes five minutes without a reply. A slow worker can still answer. Only one answer is saved. Once a tool call is recorded, OR3 avoids starting a second worker for that message. Check the tool’s status before taking further action.
+
+With the updated hook, a follow-up sent within about 22 seconds of a reply can reach the same worker immediately. After that, the hook wakes Muse again. To update an existing hook, open **Update automatic replies**, copy the instructions and send them to Muse. They keep one poll open at a time and let the same worker answer a follow-up with its own request ID.
+
+**Turn off automatic replies** invalidates the signal link. A reply already underway can still arrive. Remove the hook, backup and any clock checks in Muse. Clock checks can keep running after you turn off replies. Use **Disconnect** to revoke the connector. The connection expires after 30 days without a successful token refresh. Idle checks alone don’t renew it.
 
 For a single check, choose **Check once** in **About** or send this in Muse:
 

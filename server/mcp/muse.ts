@@ -1,10 +1,12 @@
-import { hasWorker, notifyWorker } from './muse-followup';
+import { hasWorker, waiting, wakeMuse } from './muse-followup';
 import { createHash, randomBytes } from 'node:crypto';
 import { setResponseHeader, setResponseStatus, type H3Event } from 'h3';
 import type { CloudAgent } from '../../shared/mcp/cloud-agents';
 import type { Grant, InboxStore } from './store';
-import { availability, authorize, limit, visitor } from './runtime';
+import { audit, availability, authorize, limit, visitor } from './runtime';
 import { isMuse } from './issuer';
+
+export { wakeMuse };
 
 const kind = 'MuseSignal';
 type Signal = { id: string; channel: string; seen: number; backup?: number };
@@ -17,9 +19,8 @@ function save(store: InboxStore, grant: Grant, value: Signal) {
         owner: grant.owner, expires: grant.expires, payload: JSON.stringify(value) });
 }
 
-// Two missed half-hour check-ins. Short pauses in Muse's scheduler are normal.
 // The signal link proves only that the listener is polling, never that a message was read.
-const OFFLINE_AFTER_MS = 60 * 60_000;
+const OFFLINE_AFTER_MS = 3 * 60_000;
 export function museDelivery(store: InboxStore, grant: Grant, origin: string): Pick<CloudAgent, 'delivery' | 'lastContactAt' | 'lastBackupAt'> {
     const value = grant.status === 'active' && grant.expires > Date.now() && signal(store, grant.id);
     if (!value) return { delivery: { kind: 'manual' } };
@@ -42,13 +43,9 @@ export function setMuseDelivery(store: InboxStore, grant: Grant, enabled: boolea
     }
 }
 
-// Wake locally on send. Recheck periodically for a different worker, expiry or revocation.
-const waiting = new Map<string, Set<() => void>>();
+// Backups never hold a long poll. A busy primary pool must leave room for one.
+const backups = new Set<string>();
 let active = 0;
-export function wakeMuse(id: string) {
-    notifyWorker(id);
-    waiting.get(id)?.forEach(wake => wake());
-}
 
 export async function pollMuse(event: H3Event) {
     setResponseHeader(event, 'Cache-Control', 'private, no-store');
@@ -68,18 +65,28 @@ export async function pollMuse(event: H3Event) {
     if (!value) return empty(410);
     const { id } = value;
     const listeners = waiting.get(id) ?? new Set<() => void>();
-    if (active >= 256 || listeners.size >= 2) return empty(429);
+    if (active >= 256 || (backup ? backups.has(id) : listeners.size >= 2)) {
+        audit(backup ? 'muse_backup' : 'muse_primary', active >= 256 ? 'global_limit' : 'inbox_limit', id);
+        return empty(429);
+    }
     const res = event.node.res;
     let notify: (() => void) | undefined;
     const wake = () => notify?.();
-    listeners.add(wake);
-    waiting.set(id, listeners);
+    if (backup) backups.add(id);
+    else {
+        listeners.add(wake);
+        waiting.set(id, listeners);
+    }
     active++;
-    res.once('close', wake);
+    let closed = false;
+    const disconnected = () => closed || res.destroyed;
+    const close = () => { closed = true; wake(); };
+    res.once('close', close);
     const deadline = Date.now() + 90_000;
     try {
-        while (Date.now() < deadline) {
+        while (!disconnected() && Date.now() < deadline) {
             const { grant } = await authorize(id);
+            if (disconnected()) break;
             if (!isMuse(grant.binding) || grant.status !== 'active') return empty(410);
             const current = signal(store, id);
             if (current?.channel !== channel) return empty(410);
@@ -87,11 +94,11 @@ export async function pollMuse(event: H3Event) {
             if (!current[field] || current[field] < Date.now() - 60_000)
                 save(store, grant, { ...current, [field]: Date.now() });
             // Never mark a turn fetched. Only the authenticated connector can do that.
-            const request = !hasWorker(id) && store.museSignal!(id);
+            const request = !hasWorker(id) && store.museSignal!(id, backup);
             if (request) return createHash('sha256').update(channel + request).digest('hex');
             if (backup) return empty(204);
             const remaining = deadline - Date.now();
-            if (remaining <= 0 || res.destroyed) break;
+            if (remaining <= 0) break;
             await new Promise<void>(resolve => {
                 const timer = setTimeout(resolve, Math.min(10_000, remaining));
                 notify = () => { clearTimeout(timer); resolve(); };
@@ -101,9 +108,12 @@ export async function pollMuse(event: H3Event) {
     } catch (error) {
         return empty(error instanceof Error && error.message === 'denied' ? 410 : 503);
     } finally {
-        res.off('close', wake);
-        listeners.delete(wake);
-        if (!listeners.size) waiting.delete(id);
+        res.off('close', close);
+        if (backup) backups.delete(id);
+        else {
+            listeners.delete(wake);
+            if (!listeners.size) waiting.delete(id);
+        }
         active--;
     }
 }

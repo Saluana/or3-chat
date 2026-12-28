@@ -49,6 +49,7 @@ it('stores the reply before waiting, then delivers only a newly authenticated fo
         findIssuer: () => enabled ? { payload: JSON.stringify({ channel: 'one' }) } : undefined,
         queuedMuse: () => queued,
         read: vi.fn(() => ({ requestId: queued, text: 'follow up' })),
+        claimMuse: vi.fn(() => undefined),
     } as unknown as InboxStore;
     const access = vi.fn(async () => ({ grant, store }));
     const server = new McpServer({ name: 'or3', version: '1' });
@@ -60,12 +61,16 @@ it('stores the reply before waiting, then delivers only a newly authenticated fo
     const reply = () => client.callTool({ name: 'inbox_reply',
         arguments: { requestId: crypto.randomUUID(), text: 'hi', waitForNext: true } });
     try {
+        const pickup = await client.callTool({ name: 'inbox_read', arguments: {} });
+        expect(pickup.structuredContent).toEqual({ items: [] });
+        expect(store.claimMuse).toHaveBeenCalledWith('m');
+        expect(store.read).not.toHaveBeenCalled();
         const pending = reply();
         await vi.waitFor(() => expect(hasWorker('m')).toBe(true));
         queued = crypto.randomUUID();
         notifyWorker('m');
         expect((await pending).structuredContent).toEqual({ replyId: receipt, next: { requestId: queued, text: 'follow up' } });
-        expect(access).toHaveBeenCalledTimes(2);
+        expect(access).toHaveBeenCalledTimes(3);
         expect(hasWorker('m')).toBe(false);
         expect(store.read).toHaveBeenCalledWith('m', true);
         fresh = false;
@@ -111,4 +116,23 @@ it('releases idle and disconnected workers and rechecks authorization before a q
         expect(hasWorker(grant.id)).toBe(false);
         expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
+});
+
+it('leaves the next message queued when the reply socket closes during authorization', async () => {
+    const res = new ServerResponse(new IncomingMessage(new Socket()));
+    const grant = { id: 'lost', binding: 'muse:3', status: 'active' } as Grant;
+    const store = {
+        findIssuer: () => ({ payload: JSON.stringify({ channel: 'three' }) }),
+        queuedMuse: () => 'pending',
+    } as unknown as InboxStore;
+    const read = vi.fn();
+    const access = vi.fn(async () => {
+        res.emit('close');
+        return { grant, store };
+    });
+    await waitForFollowup(store, grant, res, access, read);
+    expect(access).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(hasWorker(grant.id)).toBe(false);
+    expect(res.listenerCount('close')).toBe(0);
 });

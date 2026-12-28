@@ -38,7 +38,10 @@ export interface InboxStore {
     pending(alert: Alert): boolean;
     finish(alert: Alert, outcome: 'accepted' | 'failed' | 'uncertain' | 'deferred'): void;
     queuedMuse?(id: string): string | undefined;
-    museSignal?(id: string): string | undefined;
+    museSignal?(id: string, backup?: boolean): string | undefined;
+    claimMuse?(id: string): CloudTurn | undefined;
+    museRecovery?(id: string): { requestId: string; stalled: boolean } | undefined;
+    retryMuse?(id: string, request: string): void;
     renewMuse?(binding: string, owner: string, expires: number, key: string, payload: string): void;
     saveIssuer(record: IssuerRecord): void;
     findIssuer(kind: string, id: string, byUid?: boolean): { payload: string; consumed: number | null } | undefined;

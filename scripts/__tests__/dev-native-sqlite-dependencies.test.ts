@@ -393,8 +393,9 @@ describe('local provider dev selection', () => {
         const entry = join(provider, 'dist/module.mjs');
         const build = vi.fn(async () => {
             writeFileSync(entry, 'export default {}');
-            writeFileSync(join(runtime, 'db/migrations/041_inbox_read_time.js'), '');
-            writeFileSync(join(runtime, 'mcp/store.js'), 'export function createInboxStore(){ return {cancelSetup(){},museSignal(){},queuedMuse(){},renewMuse(){},replyOnce(){}} }');
+            for (const migration of ['041_inbox_read_time.js', '042_agent_tools.js'])
+                writeFileSync(join(runtime, 'db/migrations', migration), '');
+            writeFileSync(join(runtime, 'mcp/store.js'), 'export function createInboxStore(){ return {cancelSetup(){},museSignal(){},queuedMuse(){},renewMuse(){},replyOnce(){},claimMuse(){},museRecovery(){},retryMuse(){}} }');
         });
         expect(await prepareLocalProviders(f.project, env, build)).toEqual({ 'or3-provider-sqlite/nuxt': entry });
         expect(build).toHaveBeenCalledWith(provider, 'or3-provider-sqlite');
@@ -405,14 +406,15 @@ describe('local provider dev selection', () => {
         await expect(prepareLocalProviders(f.project, env, async () => { throw new Error('rebuild failed'); })).rejects.toThrow('rebuild failed');
     });
 
-    it.each(['cancelSetup', 'museSignal', 'queuedMuse'])('rejects an explicitly selected provider missing %s', async missing => {
+    it.each(['cancelSetup', 'museSignal', 'queuedMuse', 'renewMuse', 'replyOnce', 'claimMuse', 'museRecovery', 'retryMuse'])('rejects an explicitly selected provider missing %s', async missing => {
         const f = fixture();
         const runtime = join(f.provider, 'dist/runtime/server');
         mkdirSync(join(runtime, 'mcp'), { recursive: true });
         mkdirSync(join(runtime, 'db/migrations'), { recursive: true });
         writeFileSync(f.entry, 'export default {}');
-        writeFileSync(join(runtime, 'db/migrations/041_inbox_read_time.js'), '');
-        const methods = ['cancelSetup', 'museSignal', 'queuedMuse'].filter(name => name !== missing);
+        for (const migration of ['041_inbox_read_time.js', '042_agent_tools.js'])
+            writeFileSync(join(runtime, 'db/migrations', migration), '');
+        const methods = ['cancelSetup', 'museSignal', 'queuedMuse', 'renewMuse', 'replyOnce', 'claimMuse', 'museRecovery', 'retryMuse'].filter(name => name !== missing);
         writeFileSync(join(runtime, 'mcp/store.js'), `export function createInboxStore(){ return {${methods.map(name => name + '(){}').join(',')}} }`);
         await expect(prepareLocalProviders(f.project, { OR3_PROJECT_SQLITE_SOURCE: f.provider }, async () => {})).rejects.toThrow(missing);
     });

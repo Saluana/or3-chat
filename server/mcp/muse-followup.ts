@@ -5,6 +5,13 @@ const workers = new Map<string, () => void>();
 export const hasWorker = (id: string) => workers.has(id);
 export const notifyWorker = (id: string) => workers.get(id)?.();
 
+// Wake locally on send. Polls also check periodically for cross-process sends.
+export const waiting = new Map<string, Set<() => void>>();
+export function wakeMuse(id: string) {
+    notifyWorker(id);
+    waiting.get(id)?.forEach(wake => wake());
+}
+
 // The reply is already durable. Hold only the authenticated worker's response,
 // leaving headroom for the 30-second upstream timeout. No database lock is held.
 export async function waitForFollowup(store: InboxStore, grant: Grant, res: ServerResponse,
@@ -16,13 +23,15 @@ export async function waitForFollowup(store: InboxStore, grant: Grant, res: Serv
     const channel = (JSON.parse(initial.payload) as { channel: string }).channel;
     if (!channel) return;
     let finish: () => void = () => {};
-    const closed = () => res.destroyed;
+    let disconnected = false;
+    const close = () => { disconnected = true; finish(); };
+    const closed = () => disconnected || res.destroyed;
     try {
         await new Promise<void>(resolve => {
             const timer = setTimeout(() => finish(), 22_000);
             finish = () => { clearTimeout(timer); resolve(); };
             workers.set(id, finish);
-            res.once('close', finish);
+            res.once('close', close);
             if (store.queuedMuse?.(id)) finish();
         });
         if (closed() || !store.queuedMuse(id)) return;
@@ -33,7 +42,10 @@ export async function waitForFollowup(store: InboxStore, grant: Grant, res: Serv
             !store.findIssuer('MuseSignal', channel, true)) return;
         read();
     } finally {
-        res.off('close', finish);
+        res.off('close', close);
         workers.delete(id);
+        // A send can wake the poll before the handoff fails its access recheck.
+        // Release that suppression immediately, even on a disconnect.
+        wakeMuse(id);
     }
 }

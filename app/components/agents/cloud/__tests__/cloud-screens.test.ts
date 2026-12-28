@@ -325,6 +325,35 @@ describe('a cloud chat', () => {
         expect(wrapper.text()).toContain('You stopped waiting');
     });
 
+    it('reports delayed pickup despite a healthy hook and retries only the original stalled request', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse',
+            delivery: { kind: 'hook', ready: true, url: 'https://example.org/api/mcp' } })] });
+        const { requestId } = server.add('Hello');
+        const wrapper = await pane();
+        const refresh = async () => { await cloud.refresh('grok-1'); await flushPromises(); };
+        server.museRecovery = { requestId, stalled: false };
+        await refresh();
+        expect(wrapper.text()).toContain('hasn’t picked up');
+        expect(wrapper.find('[data-act=retry]').exists()).toBe(false);
+        server.museRecovery = { requestId: 'old', stalled: true };
+        await refresh();
+        expect(wrapper.find('[data-act=retry]').exists()).toBe(false);
+        server.museRecovery = { requestId, stalled: true };
+        await refresh();
+        await wrapper.get('[data-act=retry]').trigger('click');
+        await flushPromises();
+        expect(server.calls.filter(c => c.startsWith('POST'))).toEqual(['POST /grok-1/turns/r1/retry']);
+        expect(cloud.waitingTurn('grok-1')?.requestId).toBe(requestId);
+        expect(wrapper.find('[data-act=retry]').exists()).toBe(false);
+        server.update(requestId, { state: 'fetched', readAt: Date.now() });
+        server.museRecovery = { requestId, stalled: true };
+        await refresh();
+        expect(wrapper.text()).toContain('hasn’t answered');
+        server.answer(requestId, 'Done');
+        await refresh();
+        expect(wrapper.find('[data-act=retry]').exists()).toBe(false);
+    });
+
     it('allows file-only sends, removes previews and restores rejected files without storing them in localStorage', async () => {
         const { cloud, server, drafts } = await start();
         const wrapper = await pane();

@@ -34,6 +34,7 @@ export function fakeCloud({ agents = [cloudAgentRow()], pageSize = 25, scope = '
         /** Runs after the work is done, so throwing loses only the answer. */
         after: undefined as ((method: CloudMethod, path: string) => void | Promise<void>) | undefined,
         change: 0, invites: 0,
+        museRecovery: undefined as { requestId: string; stalled: boolean } | undefined,
         add(text: string, patch: Partial<CloudTurn> = {}, id = 'grok-1') {
             const list = (turns[id] ??= []);
             const n = list.length + 1;
@@ -86,6 +87,11 @@ export function fakeCloud({ agents = [cloudAgentRow()], pageSize = 25, scope = '
             return { ok: true };
         }
         if (!part) return server.setAgent(id, { status: 'revoked' });
+        if (last === 'retry') {
+            if (server.museRecovery?.requestId !== ref || !server.museRecovery?.stalled) throw refuse(409, 'conflict');
+            server.museRecovery = undefined;
+            return { ok: true };
+        }
         if (last === 'stop') {
             const turn = list.find(t => t.requestId === ref)!;
             if (turn.state !== 'replied') server.update(ref!, { state: 'stopped' }, id);
@@ -110,13 +116,13 @@ export function fakeCloud({ agents = [cloudAgentRow()], pageSize = 25, scope = '
         if (after !== null) {
             const changed = list.filter(t => t.change > Number(after)).sort((a, b) => a.change - b.change);
             const page = changed.slice(0, pageSize);
-            return { turns: page.map(clean), cursor: String(page.at(-1)?.change ?? after), more: changed.length > page.length };
+            return { museRecovery: server.museRecovery, turns: page.map(clean), cursor: String(page.at(-1)?.change ?? after), more: changed.length > page.length };
         }
         const before = Number(url.searchParams.get('before') ?? Infinity);
         const older = list.filter(t => t.order < before);
         const page = older.slice(-pageSize);
         return {
-            turns: page.map(clean), cursor: String(server.change), more: false,
+            museRecovery: server.museRecovery, turns: page.map(clean), cursor: String(server.change), more: false,
             ...(older.length > page.length && { older: String(page[0]!.order) }),
         };
     }
