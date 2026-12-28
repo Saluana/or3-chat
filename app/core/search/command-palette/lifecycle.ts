@@ -1,4 +1,4 @@
-import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
 import { subscribeFileMetadata } from '~/db/file-cache-invalidation';
 import { useHooks } from '~/core/hooks/useHooks';
 import type { PaletteCoordinator } from './coordinator';
@@ -89,6 +89,7 @@ export function bindPaletteLifecycle(
         {
             names: [
                 'ai.chat.answer:action:selected',
+                'ai.chat.job:action:finished',
                 'db.threads.create:action:after',
                 'db.threads.upsert:action:after',
                 'db.threads.fork:action:after',
@@ -163,6 +164,11 @@ export function bindPaletteLifecycle(
     for (const group of localMutationGroups) {
         for (const name of group.names) {
             const listener = (payload?: unknown) => {
+                // Background answers are written directly to the message table.
+                // Their completion hook can arrive after a workspace switch.
+                if (name === 'ai.chat.job:action:finished' &&
+                    (payload as { workspaceId?: string } | undefined)?.workspaceId !==
+                        (getActiveWorkspaceId() ?? 'local')) return;
                 const records = new Map<string, readonly string[]>();
                 const chatIds = chatThreadIds(name, payload);
                 if (chatIds) records.set('chat', chatIds);
