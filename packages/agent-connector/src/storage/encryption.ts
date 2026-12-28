@@ -8,6 +8,7 @@ import {
     mkdirSync,
     openSync,
     readFileSync,
+    unlinkSync,
     writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -34,6 +35,14 @@ export class LocalKeyStore implements KeyStore {
             try {
                 writeFileSync(fd, randomBytes(32));
                 fsyncSync(fd);
+            } catch (error) {
+                // Another process may already use a complete key. Nobody can use an incomplete one.
+                try {
+                    if (fstatSync(fd).size !== 32) unlinkSync(this.#path);
+                } catch {
+                    /* The failed write is what matters. */
+                }
+                throw error;
             } finally {
                 closeSync(fd);
             }
