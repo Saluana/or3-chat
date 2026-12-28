@@ -319,6 +319,28 @@ describe('createPaletteCoordinator', () => {
         coordinator.dispose();
     });
 
+    it('caps each source before filling empty-query suggestions', async () => {
+        const limits = await import('../types');
+        const cap = vi.spyOn(limits, 'PALETTE_MAX_PER_SOURCE', 'get').mockReturnValue(1);
+        const { createPaletteCoordinator } = await import('../coordinator');
+        registerPaletteCommand({ id: 'first', label: 'First', order: 1 }, () => ({ ok: true }));
+        registerPaletteCommand({ id: 'second', label: 'Second', order: 2 }, () => ({ ok: true }));
+        registerPaletteSource({
+            id: 'chat', label: 'Chats', order: 20,
+            category: CORE_PALETTE_CATEGORIES.find(category => category.id === 'chat')!,
+            load: async () => [
+                makeResource({ key: 'chat:a', recordId: 'a', updatedAt: 1 }),
+                makeResource({ key: 'chat:b', recordId: 'b', updatedAt: 2 }),
+            ],
+        });
+        const coordinator = createPaletteCoordinator();
+        try {
+            await coordinator.ensureWarm();
+            expect(coordinator.getSnapshot().results.map(item => item.key))
+                .toEqual(['command:first', 'chat:b']);
+        } finally { coordinator.dispose(); cap.mockRestore(); }
+    });
+
     it('removes a source before loading or displaying a newly denied replacement', async () => {
         vi.useRealTimers();
         const chatCategory = CORE_PALETTE_CATEGORIES.find(

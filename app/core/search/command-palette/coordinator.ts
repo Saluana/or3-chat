@@ -598,6 +598,7 @@ export function createPaletteCoordinator(options?: {
                 )
                 .slice(0, PALETTE_EMPTY_COMMANDS);
             out.push(...commands.map(commandToResult));
+            if (out.length > PALETTE_MAX_PER_SOURCE) out.length = PALETTE_MAX_PER_SOURCE;
         }
 
         if (kind === 'all' || (categoryId && categoryId !== 'command')) {
@@ -618,10 +619,16 @@ export function createPaletteCoordinator(options?: {
                 })
                 .flatMap((entry) => entry.index.getResources())
                 .filter((resource) => kind !== 'category' || resource.categoryId === categoryId)
-                .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-                .slice(0, PALETTE_EMPTY_RECENTS)
-                .map((resource) => resourceToResult(resource));
-            out.push(...recentResources);
+                .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+            const counts = new Map<string, number>();
+            let remaining = PALETTE_EMPTY_RECENTS;
+            for (const resource of recentResources) {
+                const count = counts.get(resource.sourceId) ?? 0;
+                if (count >= PALETTE_MAX_PER_SOURCE) continue;
+                counts.set(resource.sourceId, count + 1);
+                out.push(resourceToResult(resource));
+                if (--remaining === 0) break;
+            }
         }
 
         return out.slice(0, PALETTE_MAX_TOTAL);
