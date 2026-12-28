@@ -172,7 +172,11 @@ export abstract class HostStore {
         } catch (e) {
             // The fence is in place before the identity commits. Without one it would refuse every later start.
             try {
-                if (creatingFence && !this.get('SELECT 1 FROM host_meta')) rmSync(this.#fencePath, { force: true });
+                // Rollback released the writer lock. Hold it again so another start cannot publish a new fence
+                // between checking for a committed identity and removing the failed start's file.
+                if (creatingFence) this.transaction(() => {
+                    if (!this.get('SELECT 1 FROM host_meta')) rmSync(this.#fencePath, { force: true });
+                });
             } catch {
                 /* The identity may have been saved, so the fence stays. */
             }

@@ -144,6 +144,27 @@ test('first start recovers after COMMIT runs out of space, also twice in a row',
     assert.equal(opens(dir), hostId);
 });
 
+test('another first start cannot replace the fence between the identity check and cleanup', (t) => {
+    const dir = directory(t);
+    let writerBlocked = false;
+    withFs(t, 'rmSync', (remove) => (path: string, options: import('node:fs').RmOptions) => {
+        if (path === join(dir, 'authority.fence')) {
+            const other = new DatabaseSync(join(dir, 'journal.sqlite'));
+            try {
+                other.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
+            } catch (error) {
+                writerBlocked = (error as { errcode?: number }).errcode === 5;
+            } finally {
+                other.close();
+            }
+        }
+        remove(path, options);
+    }, () => withFullCommit(t, () => assert.throws(() => new JournalStore(dir), /database or disk is full/)));
+    assert.ok(writerBlocked);
+    assert.deepEqual(fenceFiles(dir), []);
+    opens(dir);
+});
+
 test('first start recovers after different steps fail in turn', (t) => {
     const dir = directory(t);
     withFs(t, 'writeFileSync', shortWrite(0, isDescriptor), () =>
