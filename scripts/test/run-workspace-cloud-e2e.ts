@@ -309,6 +309,7 @@ ${adapter}`);
         // Playwright treats this as a path filter: every tests/e2e/workspace-chat-home*.spec.ts file.
         : generatedWidgets ? ['tests/e2e/workspace-chat-home-generated.spec.ts']
         : chatHome ? ['tests/e2e/workspace-chat-home']
+        : process.env.PW_EXPLORER_CLOUD_PROFILE === 'true' ? ['tests/e2e/shared-file-explorer-cloud.spec.ts']
         : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile'];
     const command = process.argv.includes('--build') ? ['bun', 'run', 'build']
         : watch ? ['bun', 'run', 'dev', '--host', '127.0.0.1', '--port', String(port)]

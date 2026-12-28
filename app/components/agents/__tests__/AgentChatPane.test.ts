@@ -11,7 +11,7 @@ vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: 
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({ value: {} }) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: () => ({ value: 'arrow-down' }) }));
 vi.mock('~/components/chat/ChatMessage.vue', () => ({
-    default: { props: ['agent', 'message'], template: '<span :data-thinking="message.reasoning_text">{{ message.text || (message.pending ? "Waiting" : "") }}</span>' },
+    default: { props: ['agent', 'message'], template: '<span data-test-message :data-thinking="message.reasoning_text">{{ message.text || (message.pending ? "Waiting" : "") }}</span><slot name="agent-receipt" />' },
 }));
 vi.mock('~/components/chat/ChatInputDropper.vue', () => ({
     default: { name: 'ChatInputDropper', props: ['noticesTarget', 'showRequest'], emits: ['resize'], methods: { focus() {} }, template: '<div />' },
@@ -127,12 +127,22 @@ describe('an agent question', () => {
         const { wrapper } = await openPane(1, [approvalRequest()]);
         const composer = wrapper.getComponent({ name: 'ChatInputDropper' });
         let top = 100;
+        let cardHeight = 200;
         vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-            return this.classList.contains('approval') ? new DOMRect(0, top, 600, 200) : new DOMRect(0, 0, 800, 800);
+            return this.classList.contains('approval') ? new DOMRect(0, top, 600, cardHeight) : new DOMRect(0, 0, 800, 800);
         });
         const showRequest = composer.props('showRequest') as (id: string) => boolean;
         expect(showRequest('approval-1')).toBe(true);
         top = 700;
+        expect(showRequest('approval-1')).toBe(false);
+        // The buttons are visible, but the action above them has scrolled away.
+        top = -300;
+        cardHeight = 850;
+        expect(showRequest('approval-1')).toBe(false);
+        top = 100;
+        cardHeight = 200;
+        const target = wrapper.get('.approval__target').element;
+        Object.defineProperty(target, 'scrollHeight', { value: 500 });
         expect(showRequest('approval-1')).toBe(false);
         expect(showRequest('other')).toBe(false);
     });
@@ -169,7 +179,7 @@ describe('agent transcript', () => {
         const { wrapper } = await openPane(250);
         const list = wrapper.getComponent({ name: 'Or3Scroll' });
         expect(wrapper.findAll('.chat-message-row').length).toBeLessThan(40);
-        expect(wrapper.get('[data-msg-id="m-249"]').text()).toBe('Reply 249');
+        expect(wrapper.get('[data-msg-id="m-249"] [data-test-message]').text()).toBe('Reply 249');
         expect(list.props('contentKey')).toBe(THREAD);
         wrapper.getComponent({ name: 'ChatInputDropper' }).vm.$emit('resize', { height: 210 });
         await nextTick();
@@ -250,7 +260,7 @@ describe('agent transcript', () => {
         expect(wrapper.get(stream).element).toBe(row.element);
         connector.emit({ ...base, type: 'message.complete', eventId: 'done', seq: 4, role: 'assistant', messageId: 'answer', content: 'Partial answer' });
         await flushPromises();
-        expect(wrapper.findAll('.chat-message-row').map(row => row.text())).toEqual(['Question', 'Partial answer']);
+        expect(wrapper.findAll('.chat-message-row').map(row => row.get('[data-test-message]').text())).toEqual(['Question', 'Partial answer']);
         expect(wrapper.find(stream).exists()).toBe(false);
     });
 
@@ -269,6 +279,7 @@ describe('agent transcript', () => {
         await emit({ type: 'tool.activity', toolCallId: 't1', toolName: 'read', summary: 'Read notes', status: 'running' });
         await emit({ type: 'message.delta', role: 'assistant', delta: 'Draft' });
         expect(row.textContent).toBe('Draft');
+        expect(row.querySelector('time')).toBeNull();
         expect(row.querySelector('[data-thinking]')?.getAttribute('data-thinking')).toBe('Hm.');
         expect(wrapper.text()).toContain('Read notes');
         await emit({ type: 'question.prompt', question: approvalRequest({ approvalId: 'ask', requestId: 'server-1', kind: 'question',
@@ -278,6 +289,7 @@ describe('agent transcript', () => {
         await emit({ type: 'approval.resolved', approvalId: 'ask', status: 'answered', resolvedAt: 3 });
         await emit({ type: 'message.complete', role: 'assistant', messageId: 'answer', content: 'Final' });
         expect(wrapper.get('[data-msg-id="answer"]').element).toBe(row);
+        expect(row.querySelector('time')?.dateTime).toBe(new Date(base.timestamp).toISOString());
         await emit({ type: 'turn.state', state: 'completed' });
         // A later read of the saved history changes nothing on screen.
         connector.detail.messages = [

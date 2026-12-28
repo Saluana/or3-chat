@@ -17,6 +17,7 @@ import { safeLocalDashboardUrl } from '~~/shared/agents/safety';
 import type { AgentBinding, AgentThread } from '~~/shared/agents/types';
 import AgentPermissionSelector from './AgentPermissionSelector.vue';
 import AgentAvatar from './AgentAvatar.vue';
+import AgentBirdSettings from './AgentBirdSettings.vue';
 import AgentCommand from './AgentCommand.vue';
 import AgentTrustedDevicesPanel from './AgentTrustedDevicesPanel.vue';
 import LinkedUnlink from './link/LinkedUnlink.vue';
@@ -57,13 +58,23 @@ const local = computed(() => props.isResponsibleDevice ?? isHostClient());
 /** A linked device leaves the computer's own settings to the computer. */
 const linked = agentClientKind() === 'linked';
 /** Inside the Mac app the computer's own screens are one click away. */
-const showAgents = linked ? useLinkedDevice()?.showAgents : undefined;
+const mac = linked ? useLinkedDevice() : undefined;
+const showAgents = mac?.showAgents;
+function changeBird() {
+    if (!linked) return go('bird');
+    if (mac?.showBird && binding.value) {
+        mac.showBird(binding.value.id);
+        emit('close');
+    }
+}
 const onComputer = computed(() => `Do this on ${binding.value?.hostName.replace(/\.local$/, '')}`);
 const dashboardUrl = computed(() => local.value
     ? safeLocalDashboardUrl(binding.value?.capabilities.localDashboardUrl) : null);
 const paused = computed(() => binding.value?.status === 'paused' || binding.value?.pausedAt !== undefined);
 
-type View = 'main' | 'connection' | 'devices';
+type View = 'main' | 'connection' | 'devices' | 'bird';
+const birdButton = ref<HTMLButtonElement>();
+const birdPicker = ref<InstanceType<typeof AgentBirdSettings>>();
 const view = ref<View>('main');
 const busy = ref(false);
 const error = ref('');
@@ -78,6 +89,11 @@ const about = computed(() => binding.value
     : '');
 
 async function startRename() {
+    if (linked) {
+        if (binding.value) mac?.showRename?.(binding.value.id);
+        emit('close');
+        return;
+    }
     nextName.value = name.value;
     editingName.value = true;
     error.value = '';
@@ -95,6 +111,7 @@ async function saveName() {
 }
 const backButton = ref<HTMLButtonElement | null>(null);
 const title = computed(() => view.value === 'devices' ? 'Devices'
+    : view.value === 'bird' ? 'Change bird'
     : view.value === 'connection' ? 'Connection' : 'Agent settings');
 
 watch(() => props.threadId, () => {
@@ -114,8 +131,10 @@ async function go(next: View) {
     backButton.value?.focus();
 }
 
-function back() {
-    void go(view.value === 'devices' ? 'connection' : 'main');
+async function back() {
+    const wasBird = view.value === 'bird';
+    await go(view.value === 'devices' ? 'connection' : 'main');
+    if (wasBird) birdButton.value?.focus();
 }
 
 /** Results for a thread the user has since left are ignored. */
@@ -173,7 +192,7 @@ async function disconnect() {
     <div class="agent-settings" :data-view="view">
         <header class="agent-settings__header">
             <template v-if="view === 'main' && binding">
-                <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :sleeping="!online" />
+                <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :bird="binding.bird" :sleeping="!online" />
                 <form v-if="editingName" class="agent-settings__rename" @submit.prevent="saveName"
                     @keydown.esc.stop.prevent="editingName = false">
                     <input ref="nameInput" v-model="nextName" aria-label="Agent name" maxlength="60"
@@ -185,7 +204,7 @@ async function disconnect() {
                 <div v-else class="agent-settings__identity">
                     <div class="agent-settings__line">
                         <h2 class="agent-settings__name">{{ name }}</h2>
-                        <UButton v-if="!linked" color="neutral" variant="ghost" size="xs" square aria-label="Rename agent" data-rename
+                        <UButton v-if="!linked || mac?.showRename" color="neutral" variant="ghost" size="xs" square aria-label="Rename agent" title="Rename agent" data-rename
                             :disabled="busy" @click="startRename">
                             <UIcon :name="iconRename" class="size-3.5" />
                         </UButton>
@@ -208,7 +227,7 @@ async function disconnect() {
             </template>
             <template v-else>
                 <button v-if="view !== 'main'" ref="backButton" type="button" class="agent-settings__back"
-                    :aria-label="view === 'devices' ? 'Back to connection' : 'Back to agent settings'" @click="back">
+                    :aria-label="view === 'devices' ? 'Back to connection' : view === 'bird' ? 'Back' : 'Back to agent settings'" @click="birdPicker ? birdPicker.back() : back()">
                     <UIcon :name="iconBack" class="size-4" />
                 </button>
                 <h2 class="agent-settings__title" :aria-hidden="sheet && view === 'main' ? true : undefined">{{ title }}</h2>
@@ -278,6 +297,12 @@ async function disconnect() {
                     <UIcon :name="iconRename" class="agent-settings__icon" aria-hidden="true" />
                     <span class="agent-settings__row-title">Rename chat</span>
                 </button>
+                <button v-if="linked ? mac?.showBird : session.state.birdIds?.length" ref="birdButton" type="button"
+                    class="agent-settings__row" data-change-bird @click="changeBird">
+                    <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :bird="binding.bird" size="sm" />
+                    <span class="agent-settings__row-title">Change bird</span>
+                    <UIcon :name="iconNext" class="agent-settings__icon" aria-hidden="true" />
+                </button>
                 <button type="button" class="agent-settings__row" data-connection @click="go('connection')">
                     <UIcon :name="iconConnection" class="agent-settings__icon" aria-hidden="true" />
                     <span class="agent-settings__row-title">Connection</span>
@@ -320,6 +345,8 @@ async function disconnect() {
                     <span class="agent-settings__row-title">Disconnect…</span>
                 </button>
             </div>
+
+            <AgentBirdSettings v-else-if="view === 'bird' && !linked" ref="birdPicker" :key="binding.id" :binding="binding" @done="back" />
 
             <AgentTrustedDevicesPanel v-else :computer-name="binding.hostName" />
 

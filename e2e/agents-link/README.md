@@ -31,7 +31,11 @@ PLAYWRIGHT_BROWSERS_PATH=/path/to/browsers node e2e/agents-link/server.mjs /path
     /path/to/Check.app /path/to/or3-provider-basic-auth/dist/module.mjs
 ```
 
-An admin sets up a relay in the browser. The check has to name each thing that can go wrong: a name that leads nowhere, no relay, an old secret, and a relay that can't reach OR3. Then the Mac app signs in through that browser, uses the practice agent in the server's own page, and links a second browser without opening one on the Mac. Signing out in the browser must leave the app signed in.
+An admin sets up a relay in the browser. The check has to name each thing that can go wrong: a name that leads nowhere, no relay, an old secret, and a relay that can't reach OR3. Then the Mac app signs in through that browser and links a second browser without opening one on the Mac. Signing out in the browser must leave the app signed in.
+
+In the server's page, **Agents** must first open the app's private agent list without linking anything. Opening a chat there asks permission once and shows the chat in the same page. Opening it again must not ask, reload the page or lose an unsent message. The list never offers the practice agent, so the check makes its chat and sends the command that **Open chat** sends. It does not press that button. macOS dialogs are answered by the check build.
+
+The check app bundles `desktop/check-link.js` and `desktop/check-workspace.js`, so build it again after either changes.
 
 Leave out the last two arguments to run only the admin's part. The provider is an or3-provider-basic-auth build that has app sign-in. The relay runs from the downloaded folder's secret, but directly and without Docker, so the gate and certificates are not covered here.
 

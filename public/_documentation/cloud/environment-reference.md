@@ -442,6 +442,54 @@ The Content Security Policy allows the relay by itself. A web server of your own
 
 The relay holds the same secret as `OR3_AGENT_RELAY_TOKEN` in its own `.env`. Link offers wait in the server's memory, so run one OR3 server process.
 
+## Cloud agents (trial)
+
+For one-time downloads, forward GET and HEAD on `/api/mcp/attachments/<token>` at the MCP origin. Exclude this route from access logs, caches and URL analytics. Preserve Range, If-Range, ETag, Content-Range and Content-Disposition. HEAD and requests marked as previews or prefetches do not consume a link. A scanner that performs an ordinary GET can consume it. After a broken transfer detected by OR3, a client can resume once within 60 seconds using `Range: bytes=<offset>-` and the original ETag in If-Range. Otherwise request a fresh link. Audit events record the grant, operation and outcome without the link or file data.
+
+For an isolated ChatGPT Dot trial, enable MCP, Dot and dispatch together. Use a dedicated HTTPS origin and the exact OAuth redirect below. Keep the plugin private. Any conversation that can use the installed plugin may act on the connected inbox. Grok is restricted to the loopback test harness. For a Muse trial, set `OR3_MCP_ENABLED=true` and `OR3_MCP_MUSE_ENABLED=true`. Muse can run alone or alongside Dot. It uses public client ID `or3-muse`, the fixed redirect `https://agent.meta.ai/api/hatch/oauth/callback` and the inbox read and reply scopes. Muse alone needs neither the Dot client settings nor dispatch. It checks on request or through an opt-in hook.
+
+For automatic replies, forward GET requests to `/api/mcp?muse-signal=<32 lowercase hex digits>` on the configured public origin. Also accept the exact suffix `&backup=1` for optional 15-minute backup checks. These return immediately without marking the primary hook online. Preserve the query, disable caching and allow at least 100 seconds upstream. The unauthenticated response reveals only an opaque marker for a waiting message, 204 after 90 idle seconds (immediate for backups) or 410 for an invalidated channel. Markers rotate after 15 and 30 minutes without pickup and can recur for stalled replies using the original request ID. Keep query strings out of logs. The hook needs no credentials. Only the authenticated MCP tools can read and reply. Muse access tokens last 15 minutes. Rotating the refresh token renews the connection for 30 days. Neither polling nor a one-time download extends access.
+
+Allow at least 30 seconds for MCP POST responses. An opted-in Muse `inbox_reply` with `waitForNext=true` saves the reply immediately and can hold the response for 22 seconds. It rechecks access before returning a queued follow-up. Keep signal and MCP requests on the same process for immediate delivery. First retrieval timestamps require SQLite migration 041.
+
+Optional [agent tools](/documentation/guides/experimental-agent-chat#choose-agent-tools) require SQLite migration 042 and an active inbox. Keep the owner routes under `/api/agents/cloud` private to the signed-in app. The new client opts into the extra fields with `x-or3-agent-tools: 1`. Older clients can still chat.
+
+The MCP endpoint uses the existing inbox identity. A workspace editor or owner must separately grant each tool to the connection. Refresh cached tool lists for `or3_list_tools`, `or3_call_tool` and `or3_tool_result`. The service never needs direct access to a browser’s plugin runtime.
+
+Use a stable HTTPS origin. Verify both discovery GETs and server-to-server POSTs to `/api/mcp-issuer/token` and `/api/mcp`. If Muse reports 403 but no POST appears in the OR3 gateway logs, check with the hosting and connector providers. Log status and path only. Never log authorization headers, query strings or request bodies.
+
+They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
+
+**Dot, Muse and local inbox tests** require a matching SQLite checkout with migration 041, setup cancellation and Muse recovery. The pinned `0.0.39` package lacks the inbox. From the host checkout with dependencies installed in both repositories, run
+
+```sh
+export OR3_PROJECT_SQLITE_SOURCE=../or3-mcp-sqlite
+(cd "$OR3_PROJECT_SQLITE_SOURCE" && bun run build)
+bun run test server/mcp
+```
+
+Use an authenticated SQLite sync profile with `OR3_SQLITE_DRIVER=better-sqlite3` and a disposable database. With the same variable, `bun run dev` rebuilds the local provider and `bun run build --inbox-sqlite` selects it for an SSR qualification build. Ordinary builds keep the installed package. Never open the migrated database with the older provider.
+
+The built-in client requests `x-or3-inbox-version: 2` for chat revisions and separate backup timestamps. Cancel an unfinished setup with `DELETE /api/agents/cloud/:id/setup`. Once active, disconnect it first. Version 2 is required to disconnect or delete history because older clients also used disconnect to cancel setup. Refresh older tabs before managing connections.
+
+| Variable | Default | Purpose |
+|---|---:|---|
+| `OR3_MCP_ENABLED` | off | `true` turns on the connection address and its sign-in. |
+| `OR3_MCP_MUSE_ENABLED` | off | `true` offers Muse as a private inbox with optional automatic replies. |
+| `OR3_MCP_DOT_ENABLED` | off | `true` enables ChatGPT OAuth and MCP Events. |
+| `OR3_MCP_DISPATCH` | off | `true` lets OR3 notify the subscribed Dot or test routine when a message arrives. Turn it off to stop all calls. Messages are kept. |
+| `OR3_MCP_ORIGIN` | unset | Public `https://` address of this server, without a path. |
+| `OR3_MCP_CLIENT_ID` | unset | Required public client ID for manual setup if ChatGPT cannot use automatic client discovery. |
+| `OR3_MCP_REDIRECT_URI` | unset | For Dot use `https://chatgpt.com/connector_platform_oauth_redirect` exactly. |
+| `OR3_MCP_KEY` | unset | Secret. 32 random bytes in base64url. Encrypts sign-in records and event subscriptions. |
+| `OR3_MCP_JWKS` | unset | Secret. JSON set with the private signing key. |
+| `OR3_MCP_ROUTINE_HOST` | unset | The only host whose routines OR3 may call. Without it, no routine can be saved. |
+| `OR3_MCP_RETENTION_DAYS` | keep | Whole days to keep old messages. Unset keeps them until the owner deletes them. |
+
+Use a stable public client ID such as `or3-dot` and a private RSA signing key in JWKS format. The trial uses OAuth authorization code with S256 PKCE. Serve `/api/mcp`, `/api/mcp-issuer/*` and both OAuth discovery paths under `/.well-known/`. Preserve the public host. Allow outbound HTTPS to ChatGPT’s [client metadata document](https://chatgpt.com/oauth/client.json) for automatic setup (CIMD), and for callback verification and delivery. OR3 accepts only that document URL and the configured callback. The signed-in owner approves one new chat in the selected workspace. Callback data contains a request ID only. Subscription refresh is hourly or sooner, within a 24-hour grant. Disabling dispatch pauses deliveries. Disconnect in OR3 to revoke the grant.
+
+Keep both secrets in the server’s environment, never in the browser or a log. What a person sees is in the [agent guide](/documentation/guides/experimental-agent-chat#cloud-agents).
+
 ## Wizard and operator tooling
 
 | Variable | Scope | Purpose |

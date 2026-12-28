@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentPublicInstance } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import * as transport from '~/composables/agents/agentTransport';
+import * as linkedDevice from '~/composables/agents/linked/useLinkedDevice';
 import AgentChatSettingsView from '../AgentChatSettingsView.vue';
 import { createAgentSession, setAgentSession } from '../../../composables/agents/useAgentSession';
 import { THREAD, agentBinding, agentThread, fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
@@ -123,5 +125,173 @@ describe('AgentChatSettingsView', () => {
         await wrapper.get('[data-connection]').trigger('click');
         await wrapper.get('[data-pause]').trigger('click');
         expect(JSON.stringify({ ...localStorage })).toBe(before);
+    });
+});
+
+describe('Rename agent', () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('is asked of the Mac app from a workspace, and hidden where nobody can', async () => {
+        vi.spyOn(transport, 'agentClientKind').mockReturnValue('linked');
+        const showRename = vi.fn();
+        const mock = vi.mocked(vi.spyOn(linkedDevice, 'useLinkedDevice'), { partial: true });
+        mock.mockReturnValue({ showRename });
+        const { wrapper } = await open();
+        await wrapper.get('[data-rename]').trigger('click');
+        expect(showRename.mock.calls).toEqual([['binding-1']]);
+        expect(wrapper.emitted('close')).toHaveLength(1);
+        expect(wrapper.find('[aria-label="Agent name"]').exists()).toBe(false);
+        mock.mockReturnValue(undefined);
+        expect((await open()).wrapper.find('[data-rename]').exists()).toBe(false);
+    });
+});
+
+describe('Change bird', () => {
+    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+    it('opens the Mac picker for this binding only in a supported workspace', async () => {
+        vi.spyOn(transport, 'agentClientKind').mockReturnValue('linked');
+        const showBird = vi.fn();
+        const mock = vi.mocked(vi.spyOn(linkedDevice, 'useLinkedDevice'), { partial: true });
+        mock.mockReturnValue({ showBird });
+        const { wrapper, connector } = await open();
+        await wrapper.get('[data-change-bird]').trigger('click');
+        expect(showBird.mock.calls).toEqual([['binding-1']]);
+        expect(wrapper.emitted('close')).toHaveLength(1);
+        expect(connector.calls.some(call => call.method === 'PATCH')).toBe(false);
+        mock.mockReturnValue(undefined);
+        const browser = await open();
+        expect(browser.wrapper.find('[data-change-bird]').exists()).toBe(false);
+    });
+
+    it('resumes a saved hatch once when multiple avatars appear after reload', async () => {
+        const id = 'custom-12345678-1234-4123-8123-123456789abc';
+        const { connector, session } = await open(agentBinding({ bird: { mode: 'hatched', lastHatch: id } }));
+        const recipe = { version: 1, config: { bodyColor: '#ccff00' } };
+        const poses = 'data:image/webp;base64,AQ==';
+        const render = vi.fn();
+        vi.stubGlobal('Worker', class {
+            onmessage?: (value: unknown) => void;
+            postMessage(input: unknown) {
+                render(input);
+                this.onmessage?.({ data: { recipe, image: poses } });
+            }
+            terminate() {}
+        });
+        const route = `/api/bindings/binding-1/pending-hatch/${id}`;
+        connector.on('GET ' + route, () => ({ recipe: JSON.stringify(recipe) }));
+        // Linked clients never fetch a private recipe.
+        await session.loadBird(id, 'poses');
+        expect(connector.calls.some(call => call.path === route)).toBe(false);
+        session.state.canHatch = true;
+        await Promise.all([session.loadBird(id, 'poses'), session.loadBird(id, 'poses')]);
+        await flushPromises();
+        expect(render.mock.calls).toEqual([[recipe]]);
+        expect(connector.calls.filter(call => call.path === route)).toHaveLength(1);
+        expect(connector.calls.filter(c => c.method === 'PATCH').map(c => c.body))
+            .toEqual([{ birdAnimation: { id, poses } }]);
+        expect(await session.loadBird(id, 'poses')).toBe(poses);
+    });
+
+    it('drops a pending export if the user disconnects before the recipe arrives', async () => {
+        const id = 'custom-12345678-1234-4123-8123-123456789abc';
+        const { connector, session } = await open(agentBinding({ bird: { mode: 'hatched', lastHatch: id } }));
+        session.state.canHatch = true;
+        const worker = vi.fn();
+        vi.stubGlobal('Worker', worker);
+        connector.on(`GET /api/bindings/binding-1/pending-hatch/${id}`, () => {
+            session.disconnect();
+            return { recipe: '{"version":1}' };
+        });
+        await session.loadBird(id, 'poses');
+        await flushPromises();
+        expect(worker).not.toHaveBeenCalled();
+        expect(connector.calls.some(call => call.method === 'PATCH')).toBe(false);
+    });
+
+    it('keeps previews local and saves the exact result after Skip', async () => {
+        vi.stubGlobal('Image', class { decode = async () => {}; });
+        const id = 'custom-12345678-1234-4123-8123-123456789abc';
+        const art = { portrait: 'data:image/webp;base64,AQ==', recipe: '{"version":1}' };
+        vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce('02345678-1234-4123-8123-123456789abc')
+            .mockReturnValue('12345678-1234-4123-8123-123456789abc');
+        vi.stubGlobal('Worker', class {
+            onmessage?: (value: unknown) => void;
+            postMessage(input: unknown) {
+                this.onmessage?.({ data: { recipe: JSON.parse(art.recipe), image: input ? 'poses' : art.portrait } });
+            }
+            terminate() {}
+        });
+        const { wrapper, connector, session } = await open();
+        expect(wrapper.find('[data-change-bird]').exists()).toBe(false);
+        session.state.canHatch = true;
+        session.state.birdIds = ['pip'];
+        await flushPromises();
+        const patches = () => connector.calls.filter(c => c.method === 'PATCH');
+        await wrapper.get('[data-change-bird]').trigger('click');
+        await wrapper.get('[data-hatch]').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('.shell').attributes('style')).toContain('/agent-birds/hatch-');
+        await wrapper.get('.agent-settings__back').trigger('click');
+        expect(patches()).toHaveLength(0);
+        expect(wrapper.find('.flock').exists()).toBe(true);
+        await wrapper.get('[data-hatch]').trigger('click');
+        await flushPromises();
+        await wrapper.get('.bird-settings button').trigger('click');
+        expect(wrapper.text()).toContain('Keep Poppy');
+        const updated = agentBinding({ bird: { mode: 'hatched', lastHatch: id } });
+        connector.on('PATCH /api/bindings/binding-1', () => ({ binding: updated }));
+        await wrapper.get('.bird-settings button').trigger('click');
+        await flushPromises();
+        expect(patches().map(call => call.body)).toEqual([
+            { bird: { kind: 'hatched', id, art } }, { birdAnimation: { id, poses: 'poses' } },
+        ]);
+        expect(session.bindingFor(THREAD)?.bird).toMatchObject({ lastHatch: id, animated: true });
+        expect(wrapper.find('.bird-settings').exists()).toBe(false);
+    });
+
+    it.each([['codex', 'gpt'], ['hermes', 'barry'], ['openclaw', 'berry'], ['simulated', 'sprout']])(
+        'offers Hatch first, a single default and shared presets for %s', async (agentKey, base) => {
+            const { wrapper, session, connector } = await open(agentBinding({
+                agentKey, bird: { mode: 'base', lastHatch: 'pip' },
+            }));
+            session.state.canHatch = true;
+            session.state.birdIds = ['pip', 'maple', 'pebble'];
+            session.state.birdPresetIds = ['pip', 'maple', base, 'unrecognized'];
+            await flushPromises();
+            await wrapper.get('[data-change-bird]').trigger('click');
+            const items = wrapper.findAll('.flock button');
+            expect(items.map(item => item.text())).toEqual(['Hatch', 'Default', 'Pip', 'Maple']);
+            expect(items[1]!.attributes('aria-pressed')).toBe('true');
+            expect(items[1]!.get('img').attributes('src')).toContain('/' + base + '-portrait-');
+            expect(wrapper.findAll('.flock img').every(img => img.attributes('src')?.includes('-portrait-'))).toBe(true);
+            const updated = agentBinding({ agentKey, bird: { mode: 'preset', id: 'maple', lastHatch: 'pip' } });
+            connector.on('PATCH /api/bindings/binding-1', () => ({ binding: updated }));
+            await wrapper.get('[data-bird="maple"]').trigger('click');
+            await flushPromises();
+            expect(connector.calls.filter(c => c.method === 'PATCH').map(c => c.body))
+                .toEqual([{ bird: { kind: 'preset', id: 'maple' } }]);
+            await wrapper.get('[data-change-bird]').trigger('click');
+            expect(wrapper.get('[aria-pressed="true"]').text()).toBe('Maple');
+            expect(wrapper.find('[data-bird="pip"]').exists()).toBe(true);
+        },
+    );
+
+    it('does not mistake an older preset for an interrupted save', async () => {
+        const { connector, session } = await open(agentBinding({ bird: { mode: 'preset', id: 'maple' } }));
+        connector.on('PATCH /api/bindings/binding-1', () => { throw new Error('response lost'); });
+        expect((await session.chooseBird('binding-1', { kind: 'preset', id: 'pip' })).ok).toBe(false);
+        expect(connector.calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
+    });
+
+    it('reconciles an interrupted confirmation without replaying the save', async () => {
+        const { connector, session } = await open();
+        connector.on('PATCH /api/bindings/binding-1', () => {
+            connector.snapshot.bindings[0]!.bird = { mode: 'hatched', lastHatch: 'pip' };
+            throw new Error('response lost');
+        });
+        expect(await session.chooseBird('binding-1', { kind: 'hatched', id: 'pip' })).toEqual({ ok: true });
+        expect(connector.calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
+        expect(session.bindingFor(THREAD)?.bird?.lastHatch).toBe('pip');
     });
 });

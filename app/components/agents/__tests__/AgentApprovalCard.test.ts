@@ -7,6 +7,19 @@ enableAutoUnmount(afterEach);
 const labels = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('button').map((b) => b.text());
 
 describe('AgentApprovalCard', () => {
+    it('explains a blocked action without suggesting typed approval', () => {
+        const approval = approvalRequest({
+            target: '[terminal content that OR3 cannot show]',
+            options: [{ id: 'no', kind: 'deny', label: 'Deny' }],
+        });
+        const wrapper = mount(AgentApprovalCard, { props: { approval, replyable: true } });
+        expect(labels(wrapper)).toEqual(['Deny']);
+        expect(wrapper.get('details').element.open).toBe(false);
+        expect(wrapper.get('details').text()).toContain('terminal content');
+        expect(wrapper.text()).toContain('Approval blocked');
+        expect(wrapper.text()).not.toContain('reply yes');
+    });
+
     it('shows fixed Allow once and Deny labels and resolves only the first tap', async () => {
         const wrapper = mount(AgentApprovalCard, { props: { approval: approvalRequest(), replyable: true } });
         // Agent-supplied option labels never rename an authorization button.
@@ -19,7 +32,17 @@ describe('AgentApprovalCard', () => {
         expect(wrapper.emitted('decide')).toEqual([['yes']]);
     });
 
-    it('shows the agent’s own wording under fixed verbs and the whole target', async () => {
+    it.each(["Don't allow", 'Don’t allow', 'Nope'])('omits a redundant %s decision label', label => {
+        const approval = approvalRequest({ options: [
+            { id: 'yes', label: 'Yes please', kind: 'allow_once' },
+            { id: 'no', label, kind: 'deny' },
+        ] });
+        const wrapper = mount(AgentApprovalCard, { props: { approval } });
+        expect(wrapper.get('[role="group"]').text()).toBe('Allow onceDeny');
+        expect(wrapper.find('[aria-describedby]').exists()).toBe(false);
+    });
+
+    it('distinguishes different scopes beside fixed verbs and shows the whole target', async () => {
         const target = `rm -rf ${'/very/long/folder'.repeat(20)}\n--- a/notes.txt\n+++ b/notes.txt`;
         const wrapper = mount(AgentApprovalCard, {
             props: {
@@ -55,9 +78,9 @@ describe('AgentApprovalCard', () => {
                 }),
             },
         });
-        expect(wrapper.findAll('.approval__hint').map((hint) => hint.text())).toEqual([
-            'Allow once (option 1)',
-            'Allow once (option 2)',
+        expect(wrapper.findAll('.approval__scope').map((hint) => hint.text())).toEqual([
+            'Option 1',
+            'Option 2',
         ]);
     });
 
@@ -90,5 +113,17 @@ describe('AgentApprovalCard', () => {
         });
         expect(labels(wrapper)).toEqual(['Allow once', 'Deny']);
         expect(wrapper.text()).toContain('<button data-decision="allow">');
+    });
+
+    it('re-enables buttons if busy clears without an error while the request is still pending', async () => {
+        const wrapper = mount(AgentApprovalCard, {
+            props: { approval: approvalRequest(), busy: false },
+        });
+        await wrapper.get('[data-decision="allow"]').trigger('click');
+        expect(wrapper.emitted('decide')).toHaveLength(1);
+        await wrapper.setProps({ busy: true });
+        expect(wrapper.get('[data-decision="allow"]').attributes('disabled')).toBeDefined();
+        await wrapper.setProps({ busy: false, error: undefined });
+        expect(wrapper.get('[data-decision="allow"]').attributes('disabled')).toBeUndefined();
     });
 });

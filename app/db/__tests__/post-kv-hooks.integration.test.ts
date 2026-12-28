@@ -27,6 +27,18 @@ afterEach(async () => {
 
 const post = { id: 'p', title: 'Post', postType: 'markdown', content: '', meta: '', created_at: 1, updated_at: 1, deleted: false, clock: 1 };
 
+it('refuses reviewed writes when the post changed or disappeared after reading it', async () => {
+    await upsertPost(post);
+    const scope = { db, assertCurrent: () => {}, expectedClock: (await db.posts.get(post.id))!.clock };
+    await upsertPost({ ...post, title: 'Renamed' });
+    await expect(upsertPost(post, scope)).rejects.toThrow('changed');
+    await expect(softDeletePost(post.id, scope)).rejects.toThrow('changed');
+    expect((await db.posts.get(post.id))?.title).toBe('Renamed');
+    await hardDeletePost(post.id);
+    await expect(upsertPost(post, scope)).rejects.toThrow('changed');
+    expect(await db.posts.get(post.id)).toBeUndefined();
+});
+
 it('runs delayed KV and post actions outside IndexedDB write transactions', async () => {
     const observed: string[] = [];
     hooks.doAction.mockImplementation(async name => {

@@ -400,6 +400,15 @@ static int connectPeer(NSString *name, pid_t pid) {
         @"id" : n
     }];
 }
+- (void)chatPipe:(NSString *)threadId origin:(NSString *)origin then:(void (^)(NSNumber *))then {
+    [self shell:@"GET"
+           path:@"/api/desktop/chat-pipe"
+           body:@{@"origin" : origin, @"threadId" : threadId}
+           then:^(NSDictionary *body) {
+               NSNumber *pipe = body[@"pipe"];
+               then([pipe isKindOfClass:NSNumber.class] ? pipe : nil);
+           }];
+}
 - (NSNumber *)openPipe:(NSString *)origin event:(PipeEvent)event {
     if (!_ready)
         return nil;

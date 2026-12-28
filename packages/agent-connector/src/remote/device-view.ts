@@ -4,7 +4,7 @@
  */
 import type { ApiEvent } from '../../../agent-link/src/contract/index.ts';
 import type { AgentBinding, AgentEvent, AgentThread, ApprovalRequest, WorkingDirectoryPolicy } from '../contracts/index.ts';
-import { isRecord } from '../contracts/index.ts';
+import { isBirdAppearance, isRecord } from '../contracts/index.ts';
 import { profileDisplayName } from '../catalog/reviewed-catalog.ts';
 import type { HostState } from '../storage/index.ts';
 
@@ -20,6 +20,9 @@ function binding(b: AgentBinding): AgentBinding {
     return {
         id: b.id, schemaVersion: b.schemaVersion, ownerId: b.ownerId, workspaceId: b.workspaceId, hostName: b.hostName, agentKey: b.agentKey,
         displayName: profileDisplayName(b), avatar: b.avatar, profileId: 'default', protocol: b.protocol, status: b.status, capabilities,
+        // Keep an unused hatch private on the host.
+        bird: b.bird?.mode === 'preset' ? { mode: 'preset', id: b.bird.id } :
+            b.bird?.mode === 'hatched' ? b.bird : b.bird?.mode === 'base' ? { mode: 'base' } : undefined,
         workingDirectory: folder(b.workingDirectory), lastFolder: b.lastFolder && folder(b.lastFolder),
         effectiveAccessSummary: '', billingAccountSummary: '', dataDestinationSummary: '',
         hostGeneration: b.hostGeneration, bindingGeneration: b.bindingGeneration, createdAt: b.createdAt,
@@ -61,8 +64,8 @@ const shown: Record<string, (value: never, viewer: Viewer) => unknown> = {
     approvals: (list: ApprovalRequest[], { deviceId }) => list.map((item) => approval(item, deviceId)),
     approval: (item: ApprovalRequest, { deviceId }) => approval(item, deviceId),
     ...Object.fromEntries([
-        'messages', 'message', 'preview', 'after', 'turns', 'turn', 'activity', 'reasoning', 'partials', 'queue', 'queueRevision',
-        'outcome', 'duplicate', 'dataBase64', 'ok',
+        'messages', 'message', 'preview', 'after', 'partial', 'turns', 'turn', 'activity', 'reasoning', 'partials', 'queue', 'queueRevision',
+        'outcome', 'duplicate', 'dataBase64', 'birdImage', 'ok',
         // An agent's choices
         'commands', 'permission', 'canFork', 'models', 'currentModelId', 'effort',
     ].map((name) => [name, same])),
@@ -70,8 +73,10 @@ const shown: Record<string, (value: never, viewer: Viewer) => unknown> = {
 
 export function answerForDevice(value: unknown, viewer: Viewer): unknown {
     if (!isRecord(value)) return null;
-    return Object.fromEntries(Object.entries(value).flatMap(([name, part]) =>
-        Object.hasOwn(shown, name) ? [[name, part === undefined ? undefined : shown[name]!(part as never, viewer)]] : []));
+    return Object.fromEntries(Object.entries(value).flatMap(([name, part]) => {
+        if (name === 'birdAppearance') return typeof value.birdImage === 'string' && isBirdAppearance(part) ? [[name, part]] : [];
+        return Object.hasOwn(shown, name) ? [[name, part === undefined ? undefined : shown[name]!(part as never, viewer)]] : [];
+    }));
 }
 
 export function eventForDevice(item: ApiEvent, { deviceId }: Viewer): ApiEvent {

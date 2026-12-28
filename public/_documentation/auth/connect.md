@@ -11,7 +11,14 @@ OpenRouter models need an OpenRouter key. A Cloud operator can supply an instanc
 3. Complete the OpenRouter authorization flow in the browser.
 4. Return through OR3's callback page, then select a model and send a message.
 
-OR3 uses S256 PKCE to exchange the returned code for a key. In local mode, this also works on HTTP development origins where Web Crypto is unavailable. Start and finish the connection in the same tab. OR3 keeps the verifier and expected state together in that tab’s session storage. If the browser blocks session storage, you can retry Connect after enabling it. In Cloud mode, the server owns the transaction. Use the same browser and OR3 origin throughout the flow.
+OR3 uses S256 PKCE to exchange the returned code for a key. In local mode, this also works on HTTP development origins where Web Crypto is unavailable. Start and finish the connection in the same tab. OR3 keeps the verifier and expected state together in that tab’s session storage. If the browser blocks session storage, you can retry Connect after enabling it. In Cloud mode, the server owns the transaction. Use the same browser and OR3 origin throughout the flow. [OR3 for Mac](#connect-in-or3-for-mac) does this differently.
+
+## Connect in OR3 for Mac
+
+The [Mac app](/documentation/guides/experimental-mac-app) opens OpenRouter in your normal browser, both in a signed-in workspace and without an account. Agree there and the app comes back by itself. You don't need to sign in to OR3 in that browser.
+
+- **Signed-in workspace:** this is still the Cloud flow above. The app returns the code and state to the workspace that started it, and the server exchanges the code and stores the key in your account.
+- **Without an account:** this is the local flow. The app keeps the key on that Mac.
 
 ## Paste an existing key
 
@@ -35,6 +42,15 @@ on each load or over the connection dialog. Errors from **Connect**, saving a
 key, or an approved legacy-key migration remain visible. A failed migration
 keeps the browser copy so you can retry the connection safely.
 
+A signed-in workspace confirms the connection status after you agree at
+OpenRouter, then returns you to chat automatically. If OR3 can't confirm it,
+
+1. Choose **Check again** to check the status. This does not start a new authorization.
+2. Or choose **Back to OR3** and verify that you are using the same account.
+3. If OR3 shows that OpenRouter is connected, you don't need to connect again.
+
+For other problems, use the matching recovery below.
+
 | Symptom | Recovery |
 | --- | --- |
 | OR3 asks you to sign in | The Cloud instance requires an authenticated session before linking OpenRouter. |
@@ -57,6 +73,6 @@ and upstream response bodies are excluded. Check these server diagnostics and
 deep provider health to distinguish a rejected callback from an exchange or
 credential-storage outage.
 
-The failure page offers **Try again** and **Back to OR3**. **Continue** appears only after a successful connection. Source developers preparing a manual preview must build with `OR3_PRODUCTION_JOURNEY_TEST_HARNESS=false`; that harness replaces OpenRouter with a local test endpoint for automated journeys and is unsuitable for real account connections. If network requests go to `/api/__or3-e2e`, rebuild with the harness disabled and reload the preview.
+When a connection fails or is incomplete, the callback page offers **Try again** and **Back to OR3**. If OR3 can't confirm the connection status, it offers **Check again** and **Back to OR3**. If the attempt can't be verified in a signed-in workspace, it offers only **Back to OR3** so you can check the connection there. **Continue** appears only after a successful connection. Source developers preparing a manual preview must build with `OR3_PRODUCTION_JOURNEY_TEST_HARNESS=false`; that harness replaces OpenRouter with a local test endpoint for automated journeys and is unsuitable for real account connections. If network requests go to `/api/__or3-e2e`, rebuild with the harness disabled and reload the preview.
 
 See [connection API details](/documentation/auth/reference) for the implementation and [Cloud troubleshooting](/documentation/cloud/troubleshooting) for instance-side problems.

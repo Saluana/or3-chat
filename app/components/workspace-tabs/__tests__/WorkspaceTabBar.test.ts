@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { fakeCloud, cloudAgentRow } from '~/composables/agents/cloud/__tests__/fake-cloud';
+import { CLOUD_PANE, setCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import WorkspaceTabBar from '../WorkspaceTabBar.vue';
 import { computed, nextTick, ref, TransitionGroup, watch } from 'vue';
 import WorkspaceChrome from '../WorkspaceChrome.vue';
@@ -68,6 +70,22 @@ function contextMenu(): HTMLElement | null {
 describe('WorkspaceTabBar', () => {
     afterEach(() => {
         document.body.innerHTML = '';
+        setCloudAgents(null);
+    });
+
+    it('uses the provider bird in Dot tabs and puts it to sleep on disconnect', async () => {
+        const { server, open } = fakeCloud({ agents: [cloudAgentRow({ provider: 'chatgpt', id: 'dot' })] });
+        const cloud = open();
+        setCloudAgents(cloud);
+        await cloud.load();
+        const wrapper = mountBar();
+        await wrapper.setProps({ tabs: [{ ...tabs[0]!, resource: { kind: 'app', appId: CLOUD_PANE, recordId: 'dot' } }] });
+        expect(wrapper.getComponent({ name: 'AgentAvatar' }).props()).toMatchObject({ agentKey: 'chatgpt', sleeping: false, size: 'tab' });
+        server.setAgent('dot', { status: 'revoked' });
+        await cloud.load();
+        await nextTick();
+        expect(wrapper.getComponent({ name: 'AgentAvatar' }).props('sleeping')).toBe(true);
+        wrapper.unmount();
     });
 
     it('updates theme and registry icons without updating or measuring the tab group', async () => {

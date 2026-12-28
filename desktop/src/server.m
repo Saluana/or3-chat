@@ -212,11 +212,14 @@ static NSString *randomSecret(void) {
     return base64url([NSData dataWithBytes:bytes length:sizeof(bytes)]);
 }
 
-static NSDictionary *queryOf(NSURL *url) {
+NSDictionary *queryOf(NSURL *url) {
     NSMutableDictionary *query = [NSMutableDictionary new];
     if (url)
-        for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems)
+        for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems) {
+            if (!item.value || query[item.name])
+                return nil;
             query[item.name] = item.value;
+        }
     return query;
 }
 BOOL matches(id text, NSString *pattern) {
@@ -354,7 +357,7 @@ static NSURL *answerBrowser(int client, NSString *state) {
     BOOL good = NO;
     if ([url.path isEqual:@"/openrouter"]) {
         NSString *code = query[@"code"];
-        good = [query[@"state"] isEqual:state] && matches(code, @"^[!-~]{1,1024}$");
+        good = !query[@"error"] && [query[@"state"] isEqual:state] && matches(code, @"^[!-~]{1,1024}$");
         // A refusal comes without the state. It only counts where the session itself follows it to or3-mac:.
         if (good)
             back.queryItems = @[ [NSURLQueryItem queryItemWithName:@"code" value:code],
@@ -373,7 +376,8 @@ static NSURL *answerBrowser(int client, NSString *state) {
     close(client);
     return good ? back.URL : nil;
 }
-void connectOpenRouter(NSString *challenge, NSString *state, NSWindow *window, void (^then)(NSString *, NSString *)) {
+dispatch_block_t connectOpenRouter(NSString *challenge, NSString *state, NSString *clientID, NSString *site, NSWindow *window,
+                                   void (^then)(NSString *, NSString *)) {
     struct sockaddr_in address = {.sin_len = sizeof(address), .sin_family = AF_INET};
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t size = sizeof(address);
@@ -385,22 +389,24 @@ void connectOpenRouter(NSString *challenge, NSString *state, NSWindow *window, v
         if (listener >= 0)
             close(listener);
         then(nil, @"sign_in");
-        return;
+        return nil;
     }
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     dispatch_source_t ready = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)listener, 0, queue);
     NSURLComponents *url = [NSURLComponents componentsWithString:@"https://openrouter.ai/auth"];
     NSString *back = [NSString stringWithFormat:@"http://localhost:%d/openrouter", ntohs(address.sin_port)];
     NSMutableArray *items = [NSMutableArray new];
+    if (clientID)
+        [items addObject:[NSURLQueryItem queryItemWithName:@"client_id" value:clientID]];
     [@{@"callback_url" : back, @"state" : state, @"code_challenge" : challenge, @"code_challenge_method" : @"S256",
-       @"key_label" : @"OR3 for Mac"}
+       @"key_label" : site ? [@"OR3 · " stringByAppendingString:hostOf(site)] : @"OR3 for Mac"}
         enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSString *value, BOOL *stop) {
             [items addObject:[NSURLQueryItem queryItemWithName:name value:value]];
         }];
     url.queryItems = items;
     browse(url.URL, @"openrouter", window, ^(NSDictionary *query, NSString *problem) {
         dispatch_source_cancel(ready);
-        if (query && [query[@"state"] isEqual:state] && query[@"code"])
+        if (!query[@"error"] && [query[@"state"] isEqual:state] && matches(query[@"code"], @"^[!-~]{1,1024}$"))
             then(query[@"code"], nil);
         else
             then(nil, problem ?: @"sign_in");
@@ -434,4 +440,8 @@ void connectOpenRouter(NSString *challenge, NSString *state, NSWindow *window, v
     });
     dispatch_source_set_cancel_handler(ready, ^{ close(listener); });
     dispatch_resume(ready);
+    return ^{
+        if (browser == mine)
+            cancelSignIn();
+    };
 }

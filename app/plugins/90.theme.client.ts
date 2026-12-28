@@ -1,6 +1,6 @@
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { prefetchNavigationView } from '~/utils/sidebar/prefetch-view';
-import { ref, shallowRef } from 'vue';
+import { ref, shallowRef, watch } from 'vue';
 import {
     defineNuxtPlugin,
     onNuxtReady,
@@ -275,7 +275,13 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
     };
 
+    /** Shown in place of this page's own choice, and never saved. See `follow` below. */
+    let followed: { readonly mode: string; ownTheme: string } | null = null;
+    /** Set without its `preference`, which color mode would save. Readonly only in the module's types. */
+    const shownMode: { value: string } = colorMode;
+
     const read = () => {
+        if (followed) return followed.mode;
         // Nuxt temporarily writes its SSR preference to storage while unknown.
         // Keep the pre-paint script's resolved class until hydration restores it.
         const scheme = colorMode.unknown
@@ -287,8 +293,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     apply(current.value);
 
     const set = (name: string) => {
-        current.value = name;
-        apply(name);
+        // Saved for later while another page's mode is shown.
+        if (!followed) {
+            current.value = name;
+            apply(name);
+        }
         colorMode.preference = name;
         writeStorage(storageKey, name);
     };
@@ -305,6 +314,10 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     };
     media.addEventListener('change', onChange);
     registerCleanup(() => media.removeEventListener('change', onChange));
+    // Color mode puts the saved mode back on every navigation. Sync, so it never reaches the page.
+    registerCleanup(watch(() => colorMode.value, value => {
+        if (followed && value !== followed.mode) shownMode.value = followed.mode;
+    }, { flush: 'sync' }));
 
     nuxtApp.hook('app:beforeMount', () => {
         current.value = read() || getSystemPref();
@@ -470,7 +483,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     async function setActiveTheme(
         themeName: string, isValid?: () => boolean, persist = true,
-        source: 'user' | 'reconcile' | 'template' | 'hydrate' = 'user',
+        source: 'user' | 'reconcile' | 'template' | 'hydrate' | 'follow' = 'user',
         commitPalette?: () => void
     ): Promise<ThemeSwitchResult> {
         const capturedDb = getDb();
@@ -488,6 +501,14 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         const requested = sanitizeTheme(themeName);
         if (!requested || (disabledThemes.has(requested) && (source === 'user' || requested !== DEFAULT_THEME))) {
             return result('failed', requested ? 'disabled' : 'unavailable');
+        }
+        // This page's own theme is remembered and waits until it stops following.
+        if (followed && source !== 'follow' && source !== 'hydrate') {
+            if (!canCommit()) return result('superseded');
+            followed.ownTheme = requested;
+            commitPalette?.();
+            if (persist) persistChoice(requested, capturedDb, source === 'user');
+            return result('noop');
         }
         if (requested === appliedThemeName && !needsResourceRetry) {
             if (!canCommit()) return result('superseded');
@@ -733,6 +754,21 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             if (intent !== userIntentRevision) applyPalette();
         },
         setActiveTheme, // Function to switch themes
+        async follow(look) {
+            if (!look && !followed) return;
+            // A saved theme may still be on its way when this starts.
+            const saved = !templateWorkspace && selectionRepository.isLoaded()
+                ? enabledStoredTheme(selectionRepository.selectedTheme.value) : null;
+            const ownTheme = followed?.ownTheme ?? saved ?? activeTheme.value;
+            const mine = followed = look && THEME_CLASSES.includes(look.mode) ? { mode: look.mode, ownTheme } : null;
+            const mode = read() || getSystemPref();
+            current.value = mode;
+            apply(mode);
+            shownMode.value = mode;
+            // A theme this build doesn't have changes nothing but the mode.
+            const theme = (mine && enabledStoredTheme(look?.theme ?? null)) || ownTheme;
+            await setActiveTheme(theme, () => followed === mine, false, 'follow');
+        },
         getResolver, // Function to get resolver for a theme
         loadTheme, // Function to dynamically load a theme
         getTheme: (themeName: string) => themeRegistry.get(themeName) || null, // Get cached theme

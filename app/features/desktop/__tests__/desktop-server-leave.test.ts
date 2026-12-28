@@ -237,7 +237,7 @@ describe('leaving while the browser is signing in', () => {
         const app = await mac({ signedIn: false, component: DesktopSettings });
         await app.click('sign-in');
         await app.release(0);
-        await see(() => expect(app.wrapper.text()).toContain(SIGNING_IN));
+        await see(() => expect(app.wrapper.text()).toContain('Continue in your browser.'));
         app.wrapper.unmount();
         await app.settle();
         expect(app.asked).toEqual(['check', `signIn ${A}`]);

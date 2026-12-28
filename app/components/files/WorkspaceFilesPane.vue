@@ -44,6 +44,7 @@ import { reportError } from '~/utils/errors';
 import { isCloudFileStorageEnabled, isCloudFileStorageConfigured } from '~/core/storage/file-policy';
 import type { StoredAttachment } from '~/components/chat/file-upload-utils';
 
+const FileShareDialog = defineAsyncComponent(() => import('./FileShareDialog.vue'));
 const ExplorerMoveDialog = defineAsyncComponent(() => import('./ExplorerMoveDialog.vue'));
 const WorkspaceFilePreview = defineAsyncComponent(() => import('./WorkspaceFilePreview.vue'));
 
@@ -129,6 +130,7 @@ const folderName = ref('');
 const organizationError = ref('');
 const folderFormError = ref('');
 const moveDialog = ref(false);
+const moveKeys = ref(new Set<string>());
 const moveMounted = ref(false);
 const folderRemoval = shallowRef<Awaited<ReturnType<typeof planExplorerFolderRemoval>>>();
 const removeFolderDialog = ref(false);
@@ -143,7 +145,7 @@ const icons = {
     search: useIcon('ui.search'), more: useIcon('ui.more'), trash: useIcon('ui.trash'),
     file: useIcon('external-agent.file'), text: useIcon('external-agent.file.text'),
     pdf: useIcon('external-agent.file.pdf'), download: useIcon('ui.download'),
-    chat: useIcon('sidebar.chat'), edit: useIcon('ui.edit'),
+    chat: useIcon('sidebar.chat'), edit: useIcon('ui.edit'), share: useIcon('glyph.share'),
     check: useIcon('ui.check'), warning: useIcon('ui.warning'),
 };
 const query = ref('');
@@ -422,7 +424,7 @@ const destinations = computed(() => {
     return [...tree.folders.values()].filter(folder => !folder.deleted).map(folder => {
         const path = tree.path(folder.id);
         return { id: folder.id, path: path.map(tree.label).join(' / '),
-            disabled: path.some(part => selectedRows.value.has(part.id)) };
+            disabled: path.some(part => moveKeys.value.has(part.id)) };
     }).sort((a, b) => a.path.localeCompare(b.path));
 });
 function filePath(row: FileListRow) {
@@ -527,21 +529,18 @@ async function runOrganization(action: (origin: WorkspaceOperationScope) => Prom
         errorTarget.value = cause instanceof Error ? cause.message : 'Files organization could not be saved.';
     } finally { busy.value = false; }
 }
-function openMove() {
+function openMove(singleKey?: string) {
+    moveKeys.value = new Set(singleKey ? [singleKey] : selectedRows.value);
     organizationError.value = '';
     moveMounted.value = true;
     moveDialog.value = true;
-}
-function selectRowMenu(key: string) {
-    if (!activeExplorer.value || selectedRows.value.has(key)) return;
-    clearSelection();
-    choose(key);
 }
 function folderActions(folder: ExplorerFolderRow) {
     const disabled = busy.value || readOnly.value;
     const multiple = selectedRows.value.has(folder.id) && selectedRows.value.size > 1;
     const move = { label: multiple ? `Move ${selectedRows.value.size} items to…` : 'Move to…',
-        disabled: disabled || selectedRows.value.size > EXPLORER_MAX_WRITES, onSelect: openMove };
+        disabled: disabled || (multiple && selectedRows.value.size > EXPLORER_MAX_WRITES),
+        onSelect: () => openMove(multiple ? undefined : folder.id) };
     if (multiple) return [move];
     return [
         { label: 'Rename folder', disabled, onSelect: () => openFolderDialog(folder) },
@@ -549,9 +548,9 @@ function folderActions(folder: ExplorerFolderRow) {
         move,
     ];
 }
-async function moveSelection(destination: string | null) {
-    const selected = listRows.value.filter(row => selectedRows.value.has(row.key));
-    if (switchingView.value || !selected.length) return;
+async function moveSelection(destination: string | null, keys = selectedRows.value) {
+    const selected = listRows.value.filter(row => keys.has(row.key));
+    if (switchingView.value || !selected.length || selected.length !== keys.size) return;
     const records = organization.value?.canonical;
     await runOrganization(async origin => {
         const targets = await Promise.all(selected.map(async (row): Promise<ExplorerMoveRow> => {
@@ -562,7 +561,7 @@ async function moveSelection(destination: string | null) {
         }));
         await moveExplorerRows(origin, filesScope, targets, destination, receipt => undo.save(origin, receipt, 'Files locations updated'));
         moveDialog.value = false;
-        clearSelection();
+        if (selected.some(row => selectedRows.value.has(row.key))) clearSelection();
         feedback.value = 'Files locations updated.';
     });
 }
@@ -636,8 +635,7 @@ function listKey(event: KeyboardEvent) {
             if (readOnly.value || busy.value) return;
             if (!selectedRows.value.has(entry.key)) { clearSelection(); choose(entry.key); }
             if (entry.kind === 'folder' && selectedRows.value.size === 1) void confirmRemoveFolder(entry.folder);
-            else if (selectedIncludesFolders.value) organizationError.value = 'Select files and documents only to move them to Trash.';
-            else if (selectedRows.value.size <= EXPLORER_MAX_WRITES) bulkTrash.value = true;
+            else if (!selectedIncludesFolders.value && selectedRows.value.size <= EXPLORER_MAX_WRITES) bulkTrash.value = true;
             return;
     }
     if (event.altKey || event.ctrlKey || event.metaKey || event.key.length !== 1) return;
@@ -771,7 +769,21 @@ function textCoverage(row: Post) {
     const coverage = workspaceItemMetadata(row.meta)?.text?.coverage;
     return coverage === 'full' ? 'Text searchable' : coverage === 'prefix' ? 'Text prefix searchable' : 'Filename searchable';
 }
+const shareTarget = shallowRef<{ owner: string; workspace: string; row: FileListRow; hash: string }>();
+function linkSource(row: FileListRow) {
+    if (!scope?.subject || !scope.writable || row.postType !== FILE_CATALOG_POST_TYPE
+        || !detail(row)?.storage_id || !isCloudFileStorageEnabled()) return;
+    const hash = parseFileHashes(row.file_hashes)[0];
+    if (hash && /^sha256:[a-f0-9]{64}$/.test(hash))
+        return { owner: scope.subject, workspace: scope.workspaceId, row, hash };
+}
+function shareOnDevice() {
+    const row = shareTarget.value?.row;
+    shareTarget.value = undefined;
+    if (row) void exportItem(row, true);
+}
 function rowActions(row: FileListRow) {
+    const source = linkSource(row);
     const kind = row.postType === 'doc' ? 'document' : 'file';
     const extensions = pluginFileActions.value.filter(action => !action.kinds || action.kinds.includes(kind)).map(action => ({
         label: action.label, icon: action.icon ?? 'i-lucide-puzzle', disabled: busy.value || (action.requiresWrite && readOnly.value),
@@ -780,7 +792,8 @@ function rowActions(row: FileListRow) {
     const key = explorerItemKey(contentRef(row));
     const multiple = activeExplorer.value && selectedRows.value.has(key) && selectedRows.value.size > 1;
     const moveAction = { label: multiple ? `Move ${selectedRows.value.size} items to…` : 'Move to…', icon: icons.folder.value,
-        disabled: readOnly.value || busy.value || selectedRows.value.size > EXPLORER_MAX_WRITES, onSelect: openMove };
+        disabled: readOnly.value || busy.value || (multiple && selectedRows.value.size > EXPLORER_MAX_WRITES),
+        onSelect: () => openMove(multiple ? undefined : key) };
     if (multiple) return [[moveAction, { label: bulkTrashLabel.value, icon: icons.trash.value, color: 'error' as const,
         disabled: selectedIncludesFolders.value || moveAction.disabled, onSelect: () => { bulkTrash.value = true; } }]];
     return [
@@ -788,6 +801,11 @@ function rowActions(row: FileListRow) {
             ...(activeExplorer.value ? [moveAction] : []),
             ...(row.postType === 'doc' ? [{ label: 'Open document', icon: icons.document.value, onSelect: () => withFileRow(row, openEditor) }] : []),
             { label: 'Ask in chat', icon: icons.chat.value, onSelect: () => withFileRow(row, askInChat) },
+            ...(source || deviceSharing ? [{ label: 'Share…', icon: icons.share.value, disabled: busy.value,
+                onSelect: () => {
+                    if (!source) return exportItem(row, true);
+                    return withFileRow(row, () => { shareTarget.value = linkSource(row); });
+                } }] : []),
             { label: row.postType === 'doc' ? 'Download as Markdown' : 'Download original', icon: icons.download.value,
                 onSelect: () => { void download(row); } },
             { label: 'Add to project', icon: icons.folder.value, disabled: busy.value || readOnly.value,
@@ -1301,12 +1319,26 @@ async function openEditor(row: Post) {
         if (request === previewGeneration) error.value = fileErrorMessage(caught, 'This document could not be opened. Refresh Files and try again.');
     }
 }
-async function download(row: Pick<Post, 'id' | 'postType'> | null = selected.value) {
+const deviceSharing = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+    && typeof navigator.canShare === 'function';
+function download(row: Pick<Post, 'id' | 'postType'> | null = selected.value) {
+    if (row) return exportItem(row, false);
+}
+async function exportItem(row: Pick<Post, 'id' | 'postType'>, share: boolean) {
     error.value = '';
     let origin: WorkspaceOperationScope | null = null;
     try {
         origin = scope ?? capture();
-        if (!row) return;
+        const deliver = async (blob: Blob, name: string) => {
+            if (disposed || scope !== origin) return;
+            if (!share) return downloadBlob(blob, name);
+            const files = [new File([blob], name, { type: blob.type })];
+            if (!navigator.canShare({ files })) {
+                error.value = 'This device can’t share this file type. Download it instead.';
+                return;
+            }
+            await navigator.share({ files });
+        };
         if (row.postType === 'doc') {
             const { settleWorkspaceDocumentEditors } = await import('~/composables/documents/useDocumentEditorSessions');
             origin.assertCurrent();
@@ -1324,7 +1356,7 @@ async function download(row: Pick<Post, 'id' | 'postType'> | null = selected.val
             if (!latest || !isVisibleWorkspaceItem(latest) || JSON.stringify(latest) !== JSON.stringify(current)) {
                 throw new Error('This document changed. Download it again.');
             }
-            downloadBlob(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), `${current.title}.md`);
+            await deliver(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), `${current.title}.md`);
             return;
         }
         const hash = parseFileHashes(current.file_hashes)[0];
@@ -1341,9 +1373,11 @@ async function download(row: Pick<Post, 'id' | 'postType'> | null = selected.val
             || parseFileHashes(latest.file_hashes)[0] !== hash || !metadata || metadata.deleted) {
             throw new Error('This file changed. Refresh Files before downloading again.');
         }
-        downloadBlob(blob, latest.title);
+        await deliver(blob, latest.title);
     } catch (caught) {
-        if (!disposed && (!origin || scope === origin)) error.value = fileErrorMessage(caught, 'The download could not be completed. Try again.');
+        if (share && caught instanceof Error && caught.name === 'AbortError') return;
+        if (!disposed && (!origin || scope === origin)) error.value = fileErrorMessage(caught,
+            share ? 'Couldn’t share this file. Try downloading it instead.' : 'The download could not be completed. Try again.');
     }
 }
 
@@ -1540,6 +1574,7 @@ watch(() => props.recordId, id => {
     else clearPreview();
 });
 function resetScope(resumePreviewId?: string) {
+    shareTarget.value = undefined;
     if (disposed) return;
     undo.clear();
     requestedTrash.value = trash.value;
@@ -1721,7 +1756,7 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                     <UButton v-if="trash" class="files-back" size="workspace" color="neutral" variant="ghost" label="Files" aria-label="Back to files"
                         :icon="backIcon" @click="setTrashView(false)" />
                     <h1 ref="filesHeading" tabindex="-1">{{ trash ? 'Trash' : 'Files' }}</h1>
-                    <p v-if="!compact || trash">{{ trash ? 'Restore items to put them back where they were.' : 'Your documents and uploads, all in one place.' }}</p>
+                    <p v-if="trash">Restore items to put them back where they were.</p>
                 </div>
                 <div v-if="!trash" class="files-header-actions">
                     <template v-if="compact">
@@ -1826,8 +1861,7 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                         :aria-label="bulkTrashLabel" :icon="compact ? icons.trash.value : undefined" :square="compact"
                         :title="selectedIncludesFolders ? 'Select files and documents only' : undefined"
                         :disabled="selectedIncludesFolders || !selectedRows.size || selectedRows.size > EXPLORER_MAX_WRITES || busy || readOnly" @click="bulkTrash = true" />
-                    <span v-if="selectedIncludesFolders" class="files-selection-note text-muted text-xs">Select files and documents only to move them to Trash.</span>
-                    <UButton size="workspace" label="Move to…" :disabled="!selectedRows.size || selectedRows.size > EXPLORER_MAX_WRITES || busy || readOnly" @click="openMove" />
+                    <UButton size="workspace" label="Move to…" :disabled="!selectedRows.size || selectedRows.size > EXPLORER_MAX_WRITES || busy || readOnly" @click="openMove()" />
                 </div>
                 <UAlert v-if="organizationError && !folderDialog" role="alert" :description="organizationError" color="error" variant="soft" class="mb-3" />
             </template>
@@ -1869,8 +1903,8 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                             </div>
                             <span class="files-type-column">Folder</span><span class="files-project-column" /><span class="files-date-column" /><span class="files-size-column" />
                             <div class="files-row-actions">
-                                <FileRowMenu :icon="icons.more.value" :label="'More actions for ' + entry.folder.payload.name" @activate="selectRowMenu(entry.key)">
-                                    <UDropdownMenu default-open :ui="menuUi" :items="folderActions(entry.folder)" @update:open="open => { if (open) selectRowMenu(entry.key); }">
+                                <FileRowMenu :icon="icons.more.value" :label="'More actions for ' + entry.folder.payload.name">
+                                    <UDropdownMenu default-open :ui="menuUi" :items="folderActions(entry.folder)">
                                         <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + entry.folder.payload.name" color="neutral" variant="ghost" square />
                                     </UDropdownMenu>
                                 </FileRowMenu>
@@ -1913,9 +1947,8 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                                     </UDropdownMenu>
                                 </FileRowMenu>
                             </template>
-                            <FileRowMenu v-else :icon="icons.more.value" :label="'More actions for ' + row.title" @activate="selectRowMenu(entry.key)">
-                                <UDropdownMenu default-open :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="rowActions(row)"
-                                    @update:open="open => { if (open) selectRowMenu(entry.key); }">
+                            <FileRowMenu v-else :icon="icons.more.value" :label="'More actions for ' + row.title">
+                                <UDropdownMenu default-open :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="rowActions(row)">
                                     <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + row.title" color="neutral" variant="ghost" square />
                                 </UDropdownMenu>
                             </FileRowMenu>
@@ -1944,7 +1977,10 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
             </div>
         </aside>
         </Transition>
-        <ExplorerMoveDialog v-if="activeExplorer && moveMounted" v-model="moveDialog" @after-leave="!moveDialog && (moveMounted = false)" label="Files" :folders="destinations" :busy="busy" :error="organizationError" :create-folder="createMoveDestination" @move="moveDialog && moveSelection($event)" />
+        <FileShareDialog v-if="shareTarget" :name="shareTarget.row.title" :hash="shareTarget.hash"
+            :workspace="shareTarget.workspace" :owner="shareTarget.owner" :device="deviceSharing"
+            @close="shareTarget = undefined" @device="shareOnDevice" />
+        <ExplorerMoveDialog v-if="activeExplorer && moveMounted" v-model="moveDialog" @after-leave="!moveDialog && (moveMounted = false)" label="Files" :folders="destinations" :busy="busy" :error="organizationError" :create-folder="createMoveDestination" @move="moveDialog && moveSelection($event, moveKeys)" />
         <AppModal v-if="removeFolderDialogMounted" v-model:open="removeFolderDialog" title="Remove folder, keep contents">
             <p v-if="folderRemoval">
                 {{ folderRemoval.counts.file }} {{ folderRemoval.counts.file === 1 ? 'file' : 'files' }},
@@ -2158,7 +2194,6 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
     .files-explorer-tools:not(.files-selection-bar) .files-breadcrumbs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
     .files-breadcrumbs > * { flex-shrink: 0; }
     .files-selection-bar { margin-bottom: 8px; flex-wrap: wrap; padding: 4px 4px 4px 14px; gap: 0 4px; }
-    .files-selection-note { order: 10; flex-basis: 100%; padding-bottom: 6px; }
     /* Edge-to-edge list with inset separators, like a native list. */
     .files-list { border: 0; border-radius: 0; box-shadow: none; margin-inline: -16px; overflow: visible; }
     .files-columns { display: none; }

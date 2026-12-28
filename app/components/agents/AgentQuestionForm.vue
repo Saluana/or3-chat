@@ -181,7 +181,7 @@ async function submit() {
     content: '';
     width: 1rem;
     height: 1rem;
-    border: max(1px, var(--md-border-width)) solid var(--md-outline);
+    border: max(1.5px, var(--md-border-width)) solid color-mix(in srgb, var(--md-on-surface) 52%, var(--md-surface));
     border-radius: 50%;
 }
 .question__choice[data-many]::before { border-radius: min(0.25rem, var(--md-border-radius-small)); }

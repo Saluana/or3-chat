@@ -39,9 +39,12 @@ onBeforeUnmount(() => clearInterval(timer));
 
 /** Set on the first tap, before any request goes out. */
 const chosen = ref<string | null>(null);
-watch(() => [props.approval.approvalId, props.busy, props.error] as const, ([id, busy, error], [oldId]) => {
-    if (id !== oldId || (!busy && error)) chosen.value = null;
-});
+watch(
+    () => [props.approval.approvalId, props.busy, props.error, props.approval.status, props.elsewhere] as const,
+    ([id, busy, error, status, elsewhere], [oldId, oldBusy]) => {
+        if (id !== oldId || (oldBusy && !busy) || (!busy && error) || status !== 'pending' || elsewhere) chosen.value = null;
+    },
+);
 
 const isQuestion = computed(() => props.approval.kind === 'question');
 const agent = computed(() => props.agentName || 'Your agent');
@@ -70,6 +73,8 @@ const repeated = computed(() => {
 });
 const ids = useId();
 const decisions = computed(() => decisionOptions(props.approval));
+const hasDescriptions = computed(() => !isQuestion.value && decisions.value.some(choice => !!choice.description));
+const denyOnly = computed(() => !isQuestion.value && !decisions.value.some(({ option }) => option.kind === 'allow_once'));
 const details = computed(() => {
     const { summary, action, target } = props.approval;
     return summary && summary !== action && summary !== target ? summary : '';
@@ -109,18 +114,20 @@ function choose(optionId: string, values?: AgentAnswers) {
         <template v-else>
             <header class="approval__header">
                 <UIcon :name="shieldIcon" class="approval__icon" aria-hidden="true" />
-                <p role="heading" aria-level="3" class="approval__title">{{ agent }} needs your permission</p>
+                <p role="heading" aria-level="3" class="approval__title">{{ denyOnly ? agent : agent + ' needs your permission' }}</p>
             </header>
             <dl class="approval__facts">
                 <dt class="sr-only">Action</dt>
                 <dd><span class="approval__action">{{ approval.action }}</span> <span class="approval__host">on {{ approval.hostName }}</span></dd>
-                <template v-if="approval.target">
-                    <dt class="sr-only">Target</dt>
-                    <dd><pre class="approval__target" tabindex="0">{{ approval.target }}</pre></dd>
-                </template>
-                <template v-if="details">
-                    <dt class="sr-only">Details</dt>
-                    <dd><pre class="approval__target" tabindex="0">{{ details }}</pre></dd>
+                <template v-if="approval.target || details">
+                    <dt class="sr-only">Request details</dt>
+                    <dd>
+                        <component :is="denyOnly ? 'details' : 'div'">
+                            <summary v-if="denyOnly" class="cursor-pointer py-2">Request details</summary>
+                            <pre v-if="approval.target" class="approval__target" tabindex="0">{{ approval.target }}</pre>
+                            <pre v-if="details" class="approval__target" tabindex="0">{{ details }}</pre>
+                        </component>
+                    </dd>
                 </template>
             </dl>
         </template>
@@ -147,11 +154,16 @@ function choose(optionId: string, values?: AgentAnswers) {
         </AgentQuestionForm>
 
         <div v-else-if="open" class="approval__footer">
-            <span v-if="replyable || hurry" class="approval__meta">
-                <span v-if="replyable">{{ APPROVAL_CHAT_NOTE }}</span>
+            <p v-if="denyOnly" class="approval__elsewhere">
+                {{ approval.target?.includes('content that OR3 cannot show')
+                    ? 'Approval blocked because OR3 can’t show the full action.'
+                    : 'This request doesn’t support one-time approval.' }}
+            </p>
+            <span v-if="(!denyOnly && replyable) || hurry" class="approval__meta">
+                <span v-if="replyable && !denyOnly">{{ APPROVAL_CHAT_NOTE }}</span>
                 <span v-if="hurry">Expires in {{ countdown }}</span>
             </span>
-            <div class="approval__buttons" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
+            <div class="approval__buttons" :class="{ 'approval__buttons--described': hasDescriptions }" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
                 <template v-if="isQuestion">
                     <UButton v-for="option in answers" :key="option.id" type="button" color="neutral" variant="outline" size="sm"
                         class="approval__answer" :disabled="locked" :loading="chosen === option.id" @click="choose(option.id)">{{ option.label }}</UButton>
@@ -167,7 +179,7 @@ function choose(optionId: string, values?: AgentAnswers) {
                             class="approval__button" :disabled="locked" :loading="chosen === choice.option.id"
                             :aria-describedby="choice.description ? `${ids}-${index}` : undefined"
                             @click="choose(choice.option.id)">{{ choice.verb }}</UButton>
-                        <span v-if="choice.description" :id="`${ids}-${index}`" class="approval__hint">{{ choice.description }}</span>
+                        <span v-if="choice.description" :id="`${ids}-${index}`" class="approval__scope">{{ choice.description }}</span>
                     </div>
                 </template>
             </div>
@@ -194,7 +206,8 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval__title { margin: 0; font-size: 0.9375rem; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approval__facts { display: grid; gap: 0.5rem; margin: 0; }
 .approval__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.approval__host, .approval__meta, .approval__hint { color: var(--md-on-surface-variant); }
+.approval__host, .approval__meta, .approval__scope { color: var(--md-on-surface-variant); }
+.approval__target + .approval__target { margin-top: 0.5rem; }
 .approval__target {
     max-height: 10rem;
     margin: 0;
@@ -221,18 +234,23 @@ function choose(optionId: string, values?: AgentAnswers) {
     overflow-wrap: anywhere;
 }
 .approval__buttons [data-skip] { align-self: flex-end; }
-.approval__choice { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 0.25rem; }
+.approval__choice { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
 /* Allow stays first for a screen reader and ends up on the outside edge. */
 .approval__choice:has([data-decision='deny']) { order: -1; }
 .approval__button { min-width: 5rem; justify-content: center; }
-.approval__hint { font-size: 0.75rem; overflow-wrap: anywhere; }
+.approval__scope { font-size: 0.75rem; overflow-wrap: anywhere; }
 .approval__outcome { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .approval__error { margin: 0; font-size: 0.8125rem; color: var(--md-error); }
 .approval__elsewhere { margin: 0; font-size: 0.8125rem; font-weight: 500; }
 @media (width < 640px), (pointer: coarse) {
     .approval--permission .approval__buttons { width: 100%; }
-    .approval__choice { flex: 1 1 8rem; }
+    .approval__choice { flex: 1 1 6rem; }
     .approval__button { width: 100%; min-height: 2.75rem; }
+    .approval__buttons--described { flex-direction: column; align-items: stretch; margin-inline-start: 0; }
+    .approval__buttons--described .approval__choice { flex: 0 0 auto; width: 100%; gap: 0.625rem; }
+    .approval__buttons--described .approval__choice:has([data-decision='deny']) { order: 1; }
+    .approval__buttons--described .approval__button { width: auto; flex: none; min-width: 6.5rem; }
+    .approval__buttons--described .approval__scope { flex: 1 1 auto; }
 }
 /* In the base layer so it beats the app's smaller height for every button on a phone. */
 @media (pointer: coarse) {

@@ -63,12 +63,12 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
         <p :id="`${ids}-title`" class="linked-setup__title">{{ title }}</p>
         <p :id="`${ids}-note`" class="linked-setup__note" :class="{ 'linked-setup__note--error': error }"
             :role="error ? 'alert' : undefined">
-            {{ error || (step === 'passkey' ? 'Use Face ID, Touch ID, Windows Hello or a security key. You can also approve agent actions with it.' : 'You’ll unlock with it before sending. Approving agent actions needs a passkey.') }}
+            {{ error || (step === 'passkey' ? 'Approving agent actions requires a passkey.' : 'A PIN unlocks sending. Approvals require a passkey.') }}
         </p>
-        <template v-if="step === 'passkey'">
+        <div v-if="step === 'passkey'" class="linked-setup__choices">
             <UButton class="linked-setup__main" :loading="device.busy" :disabled="device.busy" @click="save()">Use a passkey</UButton>
             <UButton type="button" color="neutral" variant="ghost" class="linked-setup__other" :disabled="device.busy" @click="usePin">Use a PIN instead</UButton>
-        </template>
+        </div>
         <template v-else>
             <LinkedPinInput ref="pin" :label="title" :disabled="device.busy" :invalid="!!error"
                 :describedby="`${ids}-note`" @complete="typed" />
@@ -83,10 +83,10 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
 .linked-setup__title { margin: 0; font-size: 0.9375rem; font-weight: 600; }
 .linked-setup__note { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
 .linked-setup__note--error { color: var(--md-error); }
-.linked-setup__main { min-height: calc(44px / var(--app-ui-zoom, 1)); padding-inline: 1.5rem; justify-content: center; }
+.linked-setup__choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.25rem; }
+.linked-setup__main, .linked-setup__other { min-height: 2.25rem; justify-content: center; }
 /* In the base layer so it beats the app's smaller height for every button on a phone. */
 @media (pointer: coarse) {
     @layer base { .linked-setup__main, .linked-setup__other { min-height: calc(44px / var(--app-ui-zoom, 1)) !important; } }
 }
-.linked-setup__other { justify-content: center; }
 </style>

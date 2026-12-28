@@ -14,6 +14,7 @@ import { EventStreams, type EventSink } from './event-stream.ts';
 import { HostPrompts } from './host-prompts.ts';
 import { AgentInstalls } from './installs.ts';
 import {
+    birdAppearanceFromRecipe,
     isSafeErrorCode,
     safeErrors,
     isRecord,
@@ -22,6 +23,8 @@ import {
     type AgentThread,
     type ApprovalRequest,
 } from '../contracts/index.ts';
+import { birdImage, birdRecipe } from './bird-art.ts';
+import { birdIds, birdPresetIds } from '../contracts/bird-ids.ts';
 import { answerForDevice, eventForDevice, type Viewer } from '../remote/device-view.ts';
 import { changesPermission, soundsLikeDecision } from '../remote/device-text.ts';
 import { removeUpgradeCopies } from '../storage/upgrade-copies.ts';
@@ -307,7 +310,7 @@ export class AgentApi {
             const url = new URL(path, 'http://connector');
             this.authorize(caller, action, request.proven, body);
             const answer = (value: unknown): ApiResult =>
-                ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.viewer(caller)) : value });
+                ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.snapshotViewer(caller)) : value });
             if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url, caller));
             const result = await this.mutate(method, url.pathname, body, client, signal);
             if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result && !('unchanged' in result)))
@@ -328,6 +331,15 @@ export class AgentApi {
         if (action.name === 'state' || action.name === 'search') return check(action);
         let { class: needed } = action;
         let bindingId: unknown;
+        if (action.name === 'birdImage') {
+            check(action);
+            const id = action.params.binding!;
+            requireApi(caller.access()?.agentIds.includes(id), 403, 'agent_not_shared');
+            const binding = this.binding(id);
+            requireApi(binding.status !== 'disconnected' && binding.bird?.mode === 'hatched' &&
+                binding.bird.lastHatch === action.params.bird, 404, 'not_found');
+            return;
+        }
         if (action.name === 'createThread') bindingId = body.bindingId;
         else if (action.name === 'resolveApproval') {
             const asked = this.store.getApproval(this.ownerId, action.params.approval!);
@@ -359,6 +371,11 @@ export class AgentApi {
     private viewer(caller: Extract<Caller, { kind: 'device' }>): Viewer {
         return { deviceId: caller.deviceId, shared: (id) => caller.access()?.agentIds.includes(id) === true };
     }
+    /** Resolves a device's allowed bindings once per response projection instead of re-reading storage per row. */
+    private snapshotViewer(caller: Extract<Caller, { kind: 'device' }>): Viewer {
+        const allowed = new Set(caller.access()?.agentIds ?? []);
+        return { deviceId: caller.deviceId, shared: (id) => allowed.has(id) };
+    }
     private readHost(path: string) {
         if (path === '/api/installs') return { installs: this.#installs.list() };
         if (path === '/api/prompts') return { prompts: this.prompts.list() };
@@ -385,8 +402,13 @@ export class AgentApi {
                 this.#cursor = event.seq;
                 if (this.store.getThread(this.ownerId, event.threadId).workspaceId !== this.workspaceId) continue;
                 this.#streams.publish(event);
-                if (event.type === 'turn.state')
+                if (event.type === 'turn.state') {
+                    if ((event.state === 'failed' || event.state === 'uncertain') &&
+                        this.store.listQueued(this.ownerId, event.threadId).some(item => item.state === 'held')) {
+                        this.queueChanged();
+                    }
                     queueMicrotask(() => this.advanceQueue(event.threadId, event.state === 'completed' ? event.requestId : undefined));
+                }
                 if (
                     event.type === 'approval.resolved' &&
                     (event.status === 'expired' || event.status === 'cancelled')
@@ -465,11 +487,14 @@ export class AgentApi {
                 host,
                 toggles: { instanceEnabled, userEnabled, hostRemoteEnabled, hostGeneration },
                 bindings,
+                birdIds,
+                birdPresetIds,
+                canHatch: true,
                 pastBindings,
                 threads: threads.filter((t) => ids.has(t.bindingId) && !t.archived),
                 pastThreads: threads.filter((t) => !ids.has(t.bindingId) || t.archived),
                 lastEventId: store.latestSeq(),
-                needsYou: store.getNeedsYouItems(ownerId).filter((i) => ids.has(i.bindingId)),
+                needsYou: store.getNeedsYouItems(ownerId, { bindings: all, threads }).filter((i) => ids.has(i.bindingId)),
                 catalog,
             };
         }
@@ -484,6 +509,30 @@ export class AgentApi {
             const item = store.getQueued(ownerId, this.thread(queued[1]).id, queued[2]!);
             requireApi(item, 404, 'not_found');
             return { message: { text: item.text, attachments: item.files } };
+        }
+        const pending = /^\/api\/bindings\/([^/]+)\/pending-hatch\/(custom-[a-f0-9-]+)$/.exec(url.pathname);
+        if (pending) {
+            const binding = this.binding(pending[1]);
+            requireApi(binding.status !== 'disconnected' && binding.bird?.lastHatch === pending[2], 404, 'not_found');
+            if (binding.bird.animated) return { animated: true };
+            const recipe = store.readBird(ownerId, binding.id, pending[2], 'recipe');
+            requireApi(recipe, 404, 'not_found');
+            return { recipe };
+        }
+        const bird = /^\/api\/bindings\/([^/]+)\/birds\/(custom-[a-f0-9-]+)\/(portrait|poses)$/.exec(url.pathname);
+        if (bird) {
+            const binding = this.binding(bird[1]);
+            requireApi(binding.status !== 'disconnected' && binding.bird?.lastHatch === bird[2], 404, 'not_found');
+            const birdImage = store.readBird(ownerId, binding.id, bird[2], bird[3] === 'poses' ? 'poses' : 'portrait');
+            requireApi(birdImage, 404, 'not_found');
+            if (bird[3] === 'portrait' && binding.bird.mode === 'hatched') {
+                // The portrait and recipe are independently encrypted. A bad recipe mustn't hide the portrait.
+                try {
+                    const birdAppearance = birdAppearanceFromRecipe(store.readBird(ownerId, binding.id, bird[2], 'recipe'));
+                    if (birdAppearance) return { birdImage, birdAppearance };
+                } catch { /* Use the saved artwork alone. */ }
+            }
+            return { birdImage };
         }
         const media = /^\/api\/threads\/([^/]+)\/media\/([a-f0-9-]+)$/.exec(url.pathname);
         if (media) {
@@ -742,6 +791,7 @@ export class AgentApi {
         // Asked again after the first answer was lost.
         if (this.knownFollowUp(thread.id, message)) return outcome();
         const binding = store.requireActiveBinding(ownerId, thread.bindingId);
+        requireApi(!this.#deleting.has(thread.id), 409, 'agent_error');
         requireApi(!thread.archived, 409, 'agent_offline');
         const turn = store.runningTurn(ownerId, thread.id);
         const joins = steer && !!turn && turn.state !== 'stored' && !!runtime?.steer && binding.capabilities.steering === true &&
@@ -785,6 +835,7 @@ export class AgentApi {
         const option = a.options.find(({ id }) => id === body.optionId);
         requireApi(option);
         if (option.kind === 'answer' && a.status === 'pending') {
+            requireApi(!this.#deleting.has(a.threadId), 409, 'agent_error');
             const thread = this.thread(a.threadId);
             this.requireGeneration(this.binding(thread.bindingId), body);
             const answers = checkAnswers(a.form!, body.answers);
@@ -1021,6 +1072,37 @@ export class AgentApi {
         if (resource === 'bindings' && id && !requestId) {
             const b = this.binding(id);
             if (method === 'PATCH' && !action) {
+                requireApi(Object.keys(body).length === 1);
+                if ('birdAnimation' in body) {
+                    const animation = body.birdAnimation;
+                    requireApi(isRecord(animation) && Object.keys(animation).length === 2 &&
+                        typeof animation.id === 'string' && animation.id.startsWith('custom-') && birdImage(animation.poses, 41));
+                    return { binding: store.saveBirdPoses(ownerId, id, animation.id, animation.poses) };
+                }
+                if ('bird' in body) {
+                    const choice = body.bird;
+                    requireApi(isRecord(choice));
+                    const { kind, id: birdId } = choice;
+                    if (kind === 'hatched' && typeof birdId === 'string' && /^custom-[a-f0-9-]{36}$/.test(birdId)) {
+                        const art = choice.art;
+                        if (art === undefined) {
+                            requireApi(Object.keys(choice).length === 2 && b.bird?.lastHatch === birdId);
+                            return { binding: store.chooseBird(ownerId, id, { kind, id: birdId }) };
+                        }
+                        requireApi(Object.keys(choice).length === 3 && isRecord(art) && Object.keys(art).length === 2 &&
+                            birdRecipe(art.recipe) && birdImage(art.portrait, 2));
+                        return { binding: store.chooseBird(ownerId, id, { kind, id: birdId,
+                            art: { recipe: art.recipe, portrait: art.portrait } }) };
+                    }
+                    if (kind === 'hatched' || kind === 'preset') {
+                        const allowed = kind === 'preset' ? birdPresetIds : birdIds;
+                        requireApi(Object.keys(choice).length === 2 && typeof birdId === 'string' &&
+                            allowed.some(candidate => candidate === birdId));
+                        return { binding: store.chooseBird(ownerId, id, { kind, id: birdId }) };
+                    }
+                    requireApi(Object.keys(choice).length === 1 && (kind === 'base' || kind === 'auto'));
+                    return { binding: store.chooseBird(ownerId, id, { kind }) };
+                }
                 requireApi(typeof body.displayName === 'string');
                 return { binding: store.renameBinding(ownerId, id, body.displayName) };
             }
@@ -1278,7 +1360,7 @@ export class AgentApi {
         }
         if (resource === 'devices' && id && method === 'PATCH') {
             requireApi(isLinkedDeviceChange(body));
-            for (const agentId of body.agentIds ?? []) this.binding(agentId);
+            for (const agentId of body.agentIds ?? []) requireApi(this.binding(agentId).status !== 'disconnected', 404, 'not_found');
             return { device: await this.requireLink().change(id, body) };
         }
         if (resource === 'devices' && id && action === 'allow-again') return { device: this.requireLink().allowAgain(id) };

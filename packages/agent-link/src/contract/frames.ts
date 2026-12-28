@@ -290,4 +290,9 @@ export class BodyAssembler {
         this.#open.delete(id);
         this.#waiting -= entry.split.bytes;
     }
+    /** Drops every unfinished body when a session ends. */
+    clear() {
+        this.#open.clear();
+        this.#waiting = 0;
+    }
 }

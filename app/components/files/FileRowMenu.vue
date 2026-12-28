@@ -2,7 +2,6 @@
 import { ref } from 'vue';
 
 defineProps<{ label: string; icon: string }>();
-const emit = defineEmits<{ activate: [] }>();
 const mounted = ref(false);
 
 // Match Reka's trigger until first use. Keep the real trigger mounted after
@@ -11,7 +10,6 @@ function activate(event: MouseEvent | KeyboardEvent) {
     if (event.defaultPrevented || ('button' in event && (event.button !== 0 || event.ctrlKey))) return;
     event.preventDefault();
     mounted.value = true;
-    emit('activate');
 }
 </script>
 

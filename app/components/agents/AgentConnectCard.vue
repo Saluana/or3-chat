@@ -1,20 +1,26 @@
 <script setup lang="ts">
 /** One row: who it is, one plain sentence, one action. The rest waits behind Details. */
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, inject, nextTick, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
+import type { AgentActionResult } from '~/composables/agents/useAgentSession';
 import AgentAvatar from './AgentAvatar.vue';
 import AgentCommand from './AgentCommand.vue';
+import { askedRename } from './asked-rename';
 import './agent-rows.css';
 import './connect-row.css';
-import { agentName } from '~~/shared/agents/names';
+import { agentName, harnessName } from '~~/shared/agents/names';
 import { isInstalling } from '~/features/desktop/useInstalls';
-import type { DetectedAgentCard } from '~~/shared/agents/types';
+import type { BirdPreference, DetectedAgentCard } from '~~/shared/agents/types';
 import type { InstallState } from '../../../packages/agent-link/src/contract';
 
 const props = defineProps<{
-    card: DetectedAgentCard;
+    card: DetectedAgentCard & { bird?: BirdPreference };
     /** What to call it here. */
     name?: string;
+    /** Its name by itself, to edit. `name` may add which one it is. */
+    givenName?: string;
+    /** Given where the agent can be renamed. */
+    rename?: (name: string) => Promise<AgentActionResult>;
     /** Inside an open list of one product's agents: smaller, with only what it still needs. */
     compact?: boolean;
     presence?: { online: boolean; label: string };
@@ -42,6 +48,7 @@ const emit = defineEmits<{
     disconnect: [bindingId: string];
 }>();
 
+const changeBird = inject<((id: string) => void) | undefined>('or3:agents:change-bird', undefined);
 const ids = useId();
 const confirmed = ref(false);
 const iconMore = useIcon('ui.chevron.down');
@@ -81,18 +88,26 @@ const folder = computed(() => props.card.workingDirectory.path);
 const existingProject = computed(() => !props.card.workingDirectory.isDefaultSafeDir);
 watch(folder, () => { confirmed.value = false; });
 
-const SETUP = { install: 'Not installed yet.', sign_in: 'Sign in to use it.', enable_plugin: 'One step left.', update: 'Needs an update.' };
+const SETUP = { install: 'Not installed', sign_in: 'Signed out', enable_plugin: 'OR3 plugin required', update: 'Update required' };
 /** Before connecting, this sentence is what the owner agrees to: whose account, and what it can reach. */
 const summary = computed(() => {
     if (installing.value || failed.value) return props.install!.sentence;
-    if (connected.value) return props.presence && !props.presence.online ? props.presence.label.split(' · ')[0] : 'Connected';
-    if (props.signingIn) return 'Finish signing in on the page that opened.';
+    if (connected.value) {
+        if (props.presence && !props.presence.online) return props.presence.label.split(' · ')[0];
+        const harness = harnessName(props.card.agentKey);
+        // Profile and duplicate names can already include the product as a separate part.
+        const parts = fullName.value.split(' · ').map(part => part.trim().toLowerCase());
+        return harness && !parts.includes(harness.toLowerCase()) ? `${harness} · Connected` : 'Connected';
+    }
+    if (props.signingIn) return 'Finish signing in on the browser page.';
     if (needsSetup.value) {
         if (props.install?.phase === 'needs_sign_in' || props.install?.phase === 'ready') return props.install.sentence;
-        return finishing.value ? 'Installing didn’t finish.' : SETUP[props.card.recoveryAction?.kind ?? 'enable_plugin'];
+        if (finishing.value || finishInApp.value) return 'Installation incomplete';
+        const kind = props.card.recoveryAction?.kind;
+        return kind ? SETUP[kind] : 'Setup required';
     }
     if (props.install?.phase === 'ready') return props.install.sentence;
-    if (practice.value) return 'Try it out. Nothing leaves this computer.';
+    if (practice.value) return 'Nothing leaves this computer.';
     return `Uses your ${product.value} account and permissions.`;
 });
 const progress = computed(() => props.install?.progress === undefined ? undefined : Math.round(props.install.progress * 100));
@@ -116,6 +131,55 @@ watch(() => [installing.value, failed.value, needsSetup.value, connected.value, 
     row.value?.querySelector<HTMLElement>('button.connect-row__action')?.focus();
 });
 
+const editing = ref(false);
+const nextName = ref('');
+const saving = ref(false);
+const renameError = ref('');
+const canRename = computed(() => connected.value && !!props.rename);
+const requested = inject(askedRename, undefined);
+let answering = false;
+async function startRename() {
+    nextName.value = props.givenName ?? fullName.value;
+    renameError.value = '';
+    editing.value = true;
+    await nextTick();
+    const input = row.value?.querySelector<HTMLInputElement>('[data-agent-name] input, input[data-agent-name]');
+    input?.focus();
+    input?.select();
+}
+async function endRename() {
+    if (saving.value) return;
+    editing.value = false;
+    renameError.value = '';
+    if (answering) {
+        answering = false;
+        return requested?.done();
+    }
+    await nextTick();
+    (row.value?.querySelector<HTMLElement>('[data-rename-agent]') ?? row.value?.querySelector<HTMLElement>('[data-details]'))?.focus();
+}
+async function saveName() {
+    const next = nextName.value.trim();
+    if (!next || saving.value || !props.rename) return;
+    if (next !== props.givenName) {
+        saving.value = true;
+        renameError.value = '';
+        const result = await props.rename(next);
+        saving.value = false;
+        if (!result.ok) {
+            renameError.value = result.error;
+            return;
+        }
+    }
+    await endRename();
+}
+watch(() => canRename.value && !!requested && requested.id.value === props.card.connectedBindingId, asked => {
+    if (asked) void startRename();
+    else if (answering) editing.value = false;
+    answering = asked;
+}, { immediate: true });
+watch(canRename, can => { if (!can) editing.value = false; });
+
 function connect() {
     if (ready.value && !props.busy) emit('connect');
 }
@@ -123,40 +187,47 @@ function connect() {
 
 <template>
     <article ref="row" class="connect-row" :class="{ 'connect-row--compact': compact }" :aria-labelledby="`${ids}-title`">
-        <header class="connect-row__header agent-wide-row">
-            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar"
+        <header class="connect-row__header" :class="{ 'agent-wide-row': !compact && !editing }">
+            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar" :bird="card.bird" :hide-harness="compact"
                 :sleeping="presence ? !presence.online : needsSetup && !installing" />
-            <h3 :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
-            <p class="connect-row__summary" role="status" :title="presence?.label">
+            <form v-if="editing" class="connect-row__rename" data-rename-form @submit.prevent="saveName" @keydown.esc.stop.prevent="endRename">
+                <UInput v-model="nextName" size="sm" class="connect-row__name-input" data-agent-name aria-label="Agent name" maxlength="60"
+                    autocomplete="off" :aria-invalid="!!renameError" :aria-describedby="renameError ? `${ids}-rename-error` : undefined" />
+                <UButton type="submit" size="sm" data-save-name :loading="saving" :disabled="saving || !nextName.trim()">Save</UButton>
+                <UButton type="button" color="neutral" variant="ghost" size="sm" data-cancel-rename :disabled="saving" @click="endRename">Cancel</UButton>
+            </form>
+            <h3 v-show="!editing" :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
+            <p v-show="!editing" class="connect-row__summary" role="status" :title="presence?.label">
                 <UIcon v-if="failed" :name="iconWarning" class="connect-row__warning" aria-hidden="true" />
                 {{ summary }}
             </p>
-            <UButton v-if="!compact" color="neutral" variant="ghost" size="sm" square :aria-label="`About ${fullName}`" title="Details"
-                class="connect-row__details" data-details :aria-expanded="detailsOpen"
+            <UButton v-if="!compact && !editing" color="neutral" variant="ghost" size="sm" square :aria-label="`About ${fullName}`" title="Details"
+                class="connect-row__details size-8 justify-center max-md:px-0!" data-details :aria-expanded="detailsOpen"
                 :aria-controls="detailsOpen ? `${ids}-details` : undefined" @click="detailsOpen = !detailsOpen">
-                <UIcon :name="iconMore" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': detailsOpen }" />
+                <UIcon aria-hidden="true" :name="iconMore" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': detailsOpen }" />
             </UButton>
-            <UButton v-if="installing" color="neutral" variant="soft" class="connect-row__action"
+            <template v-if="editing" />
+            <UButton v-else-if="installing" size="sm" color="neutral" variant="soft" class="connect-row__action"
                 :class="{ invisible: !install!.canCancel }" data-cancel-install :aria-label="`Cancel installing ${fullName}`"
                 @click="emit('cancel-install')">Cancel</UButton>
-            <UButton v-else-if="failed" color="primary" variant="soft" class="connect-row__action" data-retry
+            <UButton v-else-if="failed" size="sm" color="primary" variant="soft" class="connect-row__action" data-retry
                 :aria-label="`Try again with ${fullName}`" :disabled="busy" @click="emit('install', false)">Try again</UButton>
-            <UButton v-else-if="card.connectedBindingId" color="neutral" variant="soft" class="connect-row__action"
+            <UButton v-else-if="card.connectedBindingId" size="sm" color="neutral" variant="soft" class="connect-row__action"
                 :aria-label="`Open chat with ${fullName}`" @click="emit('open-chat', card.connectedBindingId)">Open chat</UButton>
             <template v-else-if="needsSetup">
-                <UButton v-if="signingIn" color="neutral" variant="soft" class="connect-row__action"
+                <UButton v-if="signingIn" size="sm" color="neutral" variant="soft" class="connect-row__action"
                     data-cancel-sign-in aria-label="Cancel sign-in" @click="emit('cancel-sign-in')">Cancel</UButton>
-                <UButton v-else-if="installLabel" color="primary" :variant="installLabel === 'Connect' ? 'solid' : 'soft'"
+                <UButton v-else-if="installLabel" size="sm" color="primary" :variant="installLabel === 'Connect' ? 'solid' : 'soft'"
                     class="connect-row__action" data-install :aria-label="`${installLabel} ${fullName}`" :disabled="busy"
                     :loading="busy" @click="emit('install', installLabel === 'Connect')">{{ installLabel }}</UButton>
-                <UButton v-else-if="canSignIn" color="primary" :variant="app ? 'soft' : 'solid'" class="connect-row__action"
+                <UButton v-else-if="canSignIn" size="sm" color="primary" :variant="app ? 'soft' : 'solid'" class="connect-row__action"
                     data-sign-in :aria-label="app ? `Sign in to ${fullName}` : card.recoveryAction!.label" :disabled="busy"
                     @click="emit('sign-in')">Sign in</UButton>
-                <UButton v-else-if="!showSetup" color="neutral" variant="soft" class="connect-row__action" data-setup
+                <UButton v-else-if="!showSetup" size="sm" color="neutral" variant="soft" class="connect-row__action" data-setup
                     :aria-label="`Set up ${fullName}`" @click="setupOpen = true">Set up</UButton>
                 <span v-else class="connect-row__action" aria-hidden="true" />
             </template>
-            <UButton v-else :color="practice ? 'neutral' : 'primary'" :variant="practice ? 'soft' : 'solid'"
+            <UButton v-else size="sm" :color="practice ? 'neutral' : 'primary'" :variant="practice ? 'soft' : 'solid'"
                 class="connect-row__action" data-connect :aria-label="`Connect ${fullName}`"
                 :disabled="!ready || busy" :loading="busy" @click="connect">Connect</UButton>
         </header>
@@ -167,12 +238,13 @@ function connect() {
                 :style="progress === undefined ? undefined : { inlineSize: `${progress}%` }" />
         </div>
 
+        <p v-if="renameError" :id="`${ids}-rename-error`" role="alert" class="connect-row__error">{{ renameError }}</p>
         <p v-if="error" role="alert" class="connect-row__error">{{ error }}</p>
 
         <div v-if="showSetup" class="connect-row__setup">
             <p>{{ card.prerequisiteHint }} {{ card.recoveryAction?.instructions }}</p>
             <AgentCommand v-if="card.recoveryAction?.displayCommand" :command="card.recoveryAction.displayCommand" />
-            <UButton color="primary" class="self-start" :loading="busy" :disabled="busy"
+            <UButton color="primary" size="sm" class="self-start" :loading="busy" :disabled="busy"
                 @click="emit('check-again')">Check again</UButton>
         </div>
 
@@ -198,13 +270,19 @@ function connect() {
         </dl>
         <div v-if="app && detailsOpen && card.connectedBindingId" class="connect-row__disconnect">
             <template v-if="disconnecting">
-                <p>{{ product }}, its sign-in and your files stay as they are. Your chats come back when you connect it again.</p>
+                <p>Disconnect {{ fullName }}? Your files and sign-in won’t change. Reconnect to see your chats again.</p>
                 <UButton size="sm" color="error" data-confirm-disconnect :loading="busy" :disabled="busy"
                     @click="emit('disconnect', card.connectedBindingId)">Disconnect</UButton>
                 <UButton size="sm" color="neutral" variant="ghost" :disabled="busy" @click="disconnecting = false">Keep connected</UButton>
             </template>
-            <UButton v-else size="sm" color="error" variant="ghost" data-disconnect :aria-label="`Disconnect ${fullName}`"
-                @click="disconnecting = true">Disconnect</UButton>
+            <template v-else>
+                <UButton v-if="canRename" size="sm" color="neutral" variant="soft" data-rename-agent
+                    :aria-label="`Rename agent ${fullName}`" :disabled="editing" @click="startRename">Rename agent</UButton>
+                <UButton v-if="changeBird" size="sm" color="neutral" variant="soft" data-change-bird
+                    @click="changeBird(card.connectedBindingId)">Change bird</UButton>
+                <UButton size="sm" color="error" variant="ghost" data-disconnect :aria-label="`Disconnect ${fullName}`"
+                    @click="disconnecting = true">Disconnect</UButton>
+            </template>
         </div>
     </article>
 </template>
@@ -212,8 +290,11 @@ function connect() {
 <style scoped>
 .connect-row__warning { width: 0.875rem; height: 0.875rem; margin-inline-end: 0.25rem; vertical-align: -0.125rem; color: var(--md-error); }
 /* Stretch the disclosure over the header, keeping the separate action above it. */
-.connect-row__details { position: static; scale: none !important; grid-area: details; align-self: center; }
-.connect-row__details::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.connect-row__details { position: static; scale: none !important; grid-area: details; align-self: center; background: transparent !important; color: var(--md-on-surface-variant); }
+.connect-row__details::after { content: ''; position: absolute; inset: 0; cursor: pointer; border-radius: var(--md-border-radius-small); }
+.connect-row__details:focus-visible::after { outline: 2px solid var(--md-focus-ring); }
+.connect-row__rename { position: relative; z-index: 1; display: flex; grid-column: 2 / -1; grid-row: 1 / -1; align-items: center; gap: 0.375rem; min-width: 0; }
+.connect-row__name-input { flex: 1; min-width: 0; }
 .connect-row__progress {
     position: absolute;
     inset-inline: 3.25rem 0;
@@ -240,7 +321,6 @@ function connect() {
 .connect-row__facts dt { color: var(--md-on-surface-variant); }
 .connect-row__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .connect-row__disconnect { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.connect-row__disconnect > button:only-child { margin-inline-start: -0.625rem; }
 .connect-row__disconnect p { flex-basis: 100%; margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .connect-row__version-note { display: block; color: var(--md-on-surface-variant); }
 .connect-row__error { margin: 0; font-size: 0.8125rem; color: var(--md-error); }

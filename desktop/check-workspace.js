@@ -16,12 +16,15 @@ window.checkMac ??= async (step) => {
         button.click();
         return 'ok';
     }
-    if (action === 'write') {
-        const editor = visible('.agent-composer .tiptap.ProseMirror[contenteditable=true]')[0];
+    if (action === 'write' || action === 'writeDocument') {
+        const editor = visible(action === 'writeDocument'
+            ? '[aria-label="Document body"][contenteditable=true]'
+            : '.agent-composer .tiptap.ProseMirror[contenteditable=true]')[0];
         if (!editor) return;
         editor.focus();
         return document.execCommand('insertText', false, value) ? 'ok' : undefined;
     }
     if (action === 'path') return location.pathname;
+    if (action === 'mark') return (window.checkDocument ??= value);
     return 'failed';
 };

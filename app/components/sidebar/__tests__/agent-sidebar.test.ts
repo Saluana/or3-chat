@@ -1,15 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { nextTick, ref } from 'vue';
+import { nextTick, reactive, ref } from 'vue';
 import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
 import { agentBinding, agentThread, approvalRequest, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
+import { setCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
+import { fakeCloud } from '~/composables/agents/cloud/__tests__/fake-cloud';
 import { previewText } from '~/utils/sidebar/agent-history';
+import { isMobile } from '~/state/global';
+import { provideCachedViewActivity } from '~/composables/core/useCachedViewActivity';
+import LinkedComposerLock from '~/components/agents/link/LinkedComposerLock.vue';
+import LinkedComposerStatus from '~/components/agents/link/LinkedComposerStatus.vue';
+import LinkedPaneState from '~/components/agents/link/LinkedPaneState.vue';
+import type { useAgentComposer } from '~/composables/agents/useAgentComposer';
 import SidebarAgentsPage from '../SidebarAgentsPage.vue';
 
+vi.mock('~/composables/chat/useChatInputTheme', () => ({ useChatInputTheme: () => ({ stopButtonProps: {} }) }));
+vi.mock('~~/packages/agent-link/src/secure/passkey', () => ({ canUsePasskey: async () => true }));
 vi.mock('#imports', () => ({ useRoute: () => ({}) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ useActiveSidebarPage: () => ({}) }));
-vi.mock('~/composables/agents/useAgentAccess', () => ({ useAgentAccess: () => ({}) }));
+const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined }));
+vi.mock('~/composables/agents/linked/useLinkedDevice', () => ({ useLinkedDevice: () => linked.device }));
+vi.mock('~/composables/agents/useAgentAccess', () => ({ useAgentAccess: () => ({ trustedClient: true }) }));
 vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: () => ({}) }));
 vi.mock('~/composables/auth/useViewOnlyAccess', () => ({ useViewOnlyAccess: () => ref(false) }));
 vi.mock('~/components/agents/AgentConnectDialog.vue', () => ({ default: {} }));
@@ -17,7 +29,7 @@ vi.mock('~/components/agents/AgentThreadMenu.vue', () => ({ default: {} }));
 vi.mock('~/components/agents/AgentAvatar.vue', () => ({ default: {} }));
 
 enableAutoUnmount(afterEach);
-afterEach(() => { setAgentSession(null); vi.useRealTimers(); });
+afterEach(() => { isMobile.value = false; linked.device = undefined; setAgentSession(null); setCloudAgents(null); vi.useRealTimers(); });
 async function setup() {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const thread = agentThread({ title: 'Plans', updatedAt: 3 });
@@ -26,7 +38,7 @@ async function setup() {
     setAgentSession(session);
     await session.connect();
     const wrapper = mount(SidebarAgentsPage, {
-        global: { stubs: { UButton: true, UIcon: true, AgentAvatar: true, AgentThreadMenu: true, NuxtLink: true, UTooltip: { template: '<div><slot /></div>' } } },
+        global: { stubs: { UButton: { template: "<button><slot /></button>" }, UIcon: true, AgentAvatar: true, AgentThreadMenu: true, NuxtLink: true, UTooltip: { template: '<div><slot /></div>' } } },
     });
     async function search(sidebarQuery: string) {
         await wrapper.setProps({ sidebarQuery });
@@ -37,6 +49,20 @@ async function setup() {
 }
 
 describe('Agents sidebar', () => {
+    it('shows one empty search result when neither cloud nor local agents match', async () => {
+        const cloud = fakeCloud().open();
+        setCloudAgents(cloud);
+        await cloud.load();
+        const { wrapper, search } = await setup();
+        await search('missing');
+        expect(wrapper.text().match(/No matching agents or chats/g)).toHaveLength(1);
+        await search('grok');
+        expect(wrapper.find('[data-cloud-agent]').exists()).toBe(true);
+        expect(wrapper.text()).not.toContain('No matching');
+        await search('hermes');
+        expect(wrapper.text()).not.toContain('No matching');
+    });
+
     it('adds an agent in place, and in the Mac app also opens the agents page', async () => {
         const here = await setup();
         expect(here.wrapper.find('[data-add-agent]').exists()).toBe(true);
@@ -50,6 +76,90 @@ describe('Agents sidebar', () => {
         expect(wrapper.find('[data-add-agent]').exists()).toBe(true);
         expect(wrapper.find('[data-manage-agents]').attributes('aria-label')).toBe('Manage agents');
         vi.unstubAllGlobals();
+    });
+
+    it('offers one way to choose agents while the Mac app’s workspace is not linked', async () => {
+        const showAgents = vi.fn();
+        const lookForOffer = vi.fn();
+        linked.device = { saved: null, linking: { step: 'ready' }, offer: null, showAgents, lookForOffer };
+        const { wrapper } = await setup();
+        await wrapper.get('[data-choose-agents]').trigger('click');
+        expect(showAgents).toHaveBeenCalledOnce();
+        expect(wrapper.find('[data-add-agent]').exists()).toBe(false);
+        expect(wrapper.find('[data-manage-agents]').exists()).toBe(false);
+        expect(wrapper.find('[data-link]').exists()).toBe(false);
+        expect(lookForOffer).not.toHaveBeenCalled();
+    });
+
+    it('shows setup once beside a visible desktop chat and restores it for a hidden chat or mobile drawer', async () => {
+        linked.device = reactive({ saved: {}, linking: { step: 'ready' }, lock: { state: 'setup' }, covered: true });
+        const { wrapper } = await setup();
+        expect(wrapper.find('.linked-setup').exists()).toBe(true);
+        const active = ref(true);
+        const chat = mount({
+            components: { LinkedComposerLock },
+            setup() { provideCachedViewActivity(active); },
+            template: '<LinkedComposerLock><textarea /></LinkedComposerLock>',
+        });
+        await flushPromises();
+        expect(chat.get('.linked-setup').text()).toContain('Choose how to unlock');
+        expect(chat.get('.linked-lock__under').attributes()).toHaveProperty('inert');
+        expect(wrapper.find('.linked-setup').exists()).toBe(false);
+        isMobile.value = true;
+        await nextTick();
+        expect(wrapper.find('.linked-setup').exists()).toBe(true);
+        isMobile.value = false;
+        active.value = false;
+        await nextTick();
+        expect(wrapper.find('.linked-setup').exists()).toBe(true);
+        active.value = true;
+        await nextTick();
+        expect(wrapper.find('.linked-setup').exists()).toBe(false);
+        chat.unmount();
+        await nextTick();
+        expect(wrapper.find('.linked-setup').exists()).toBe(true);
+    });
+
+    it('keeps one retry in the chat and unlink below the rows, with retry back in the sidebar after closing', async () => {
+        const tryAgain = vi.fn();
+        linked.device = reactive({ saved: {}, linking: { step: 'ready' }, problem: 'Office Mac is asleep.',
+            retryLabel: 'Try again', tryAgain, unlink: vi.fn() });
+        const { wrapper, session } = await setup();
+        session.state.status = 'reconnecting';
+        const controller = { session, thread: ref(agentThread()), binding: ref(agentBinding()), banner: ref(null),
+            hasDraft: ref(false), readingFiles: ref(false), sendWhenBack: vi.fn() };
+        const dock = mount(LinkedComposerStatus, {
+            props: { controller: controller as unknown as ReturnType<typeof useAgentComposer> },
+        });
+        await nextTick();
+        expect(wrapper.text()).not.toContain('Office Mac is asleep.');
+        expect(wrapper.text()).toContain('Reconnecting…');
+        expect(wrapper.find('[data-unlink]').exists()).toBe(true);
+        await dock.get('[data-problem] button').trigger('click');
+        expect(tryAgain).toHaveBeenCalledOnce();
+        controller.hasDraft.value = true;
+        await nextTick();
+        await dock.get('[data-problem] button').trigger('click');
+        expect(controller.sendWhenBack).toHaveBeenCalledOnce();
+        dock.unmount();
+        await nextTick();
+        expect(wrapper.get('.linked-notice').text()).toContain('Office Mac is asleep.');
+        expect(wrapper.find('.agent-notice').exists()).toBe(false);
+        await wrapper.get('.linked-notice button').trigger('click');
+        expect(tryAgain).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the reading lock in the pane when the list has been cleared', async () => {
+        linked.device = { saved: {}, linking: { step: 'ready' }, lock: { state: 'locked', method: 'pin' }, covered: true };
+        const { wrapper, session } = await setup();
+        session.hideUntilUnlocked();
+        const pane = mount(LinkedPaneState);
+        await nextTick();
+        expect(pane.text()).toContain('Unlock to read and send');
+        expect(wrapper.find('.linked-unlock').exists()).toBe(false);
+        pane.unmount();
+        await nextTick();
+        expect(wrapper.get('.linked-unlock').text()).toContain('Unlock to read and send');
     });
 
     it('keeps agents in the order they were added, whatever is active', async () => {
@@ -82,6 +192,8 @@ describe('Agents sidebar', () => {
         await search('');
         expect(wrapper.find('.history-row').exists()).toBe(false);
         await wrapper.get('[aria-expanded]').trigger('click');
+        // An open row holds its chats and nothing else.
+        expect(wrapper.get('.agent-history').findAll('button')).toHaveLength(wrapper.findAll('.history-row').length);
         await search('Plans');
         expect(wrapper.get('mark').text()).toBe('Plans');
         await search('');
@@ -168,5 +280,20 @@ describe('Agents sidebar', () => {
     it('preserves ordinary punctuation while stripping Markdown', () => {
         expect(previewText('## **Heading**\n> [link](url)\n- snake_case file_name.txt 2 * 3 C#\n```js\nx\n```\n| a | b |\n| --- | --- |\n| c | d |'))
             .toBe('Heading link snake_case file_name.txt 2 * 3 C# x a | b c | d');
+    });
+
+    it('surfaces sidebar recovery failures and clears them on retry', async () => {
+        const { session, wrapper, connector } = await setup();
+        session.state.bindings[0]!.status = 'paused';
+        await nextTick();
+        connector.on('POST /api/bindings/binding-1/resume', () => { throw new Error('boom'); });
+        await wrapper.findAll('button').find(b => b.text() === 'Resume')!.trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role="alert"]').text()).toBeTruthy();
+
+        connector.on('POST /api/bindings/binding-1/resume', () => ({ binding: agentBinding({ status: 'connected' }) }));
+        await wrapper.findAll('button').find(b => b.text() === 'Resume')!.trigger('click');
+        await flushPromises();
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     });
 });

@@ -299,7 +299,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
         const isNew = !noticed.includes(request.approvalId);
         if (options.showRequest?.(request.approvalId) === false || isNew) {
             notice();
-            options.notify(isNew ? 'This request just arrived' : 'This request was out of view', 'Check it, then send your reply again.');
+            options.notify(isNew ? 'This request just arrived' : 'Review the full request', 'Read the action and use the buttons on the card.');
             return;
         }
         if (session.state.deciding[request.approvalId]) return;

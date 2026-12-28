@@ -71,7 +71,7 @@ export default defineNitroPlugin(() => {
     // catalog service; other callers fail closed without receiving credentials.
     registerServerTool({ ...modelSearchDefinition, runtime: 'server' }, () => {
         throw new Error('Model catalog is unavailable for this execution.');
-    }, { runtime: 'server', timeoutMs: 16_000, override: true });
+    }, { runtime: 'server', requiresJob: true, timeoutMs: 16_000, override: true });
     registerServerTool(
         calculateTool,
         async (args) => {

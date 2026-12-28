@@ -26,7 +26,7 @@ export type TypedToolDefinition<TArgs extends Record<string, unknown>> =
     ExtendedToolDefinition & { readonly __toolArgs?: TArgs };
 
 export interface ToolAvailabilityContext {
-    origin?: 'widget';
+    origin?: 'widget' | 'agent';
     workspaceId: string | null;
     threadId: string | null;
 }

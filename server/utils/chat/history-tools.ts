@@ -33,7 +33,7 @@ export function registerServerHistoryTools(): () => void {
                 if (execution.abortSignal.aborted) throw error;
                 return JSON.stringify({ status: 'scope_incomplete', reason: 'Authorized canonical history is unavailable. Sync the lineage or use foreground retrieval.' });
             }
-        }, { runtime: 'hybrid' }));
+        }, { runtime: 'hybrid', requiresJob: true }));
     } catch (error) { disposers.forEach((dispose) => dispose()); throw error; }
     return () => disposers.forEach((dispose) => dispose());
 }

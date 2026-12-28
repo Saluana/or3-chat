@@ -2,9 +2,16 @@
 
 Apple Silicon, macOS 14 or newer. Double-click **OR3.app**. Use an agent's existing sign-in or choose **Install**. Closing the window leaves the connector in the menu bar. **Quit OR3** stops it.
 
-The app opens on the login page, with **Sign in to OR3**, **Use without an account** and **Use your own server**. Once that is answered it opens on the chats. After signing in, the window shows that server's own pages. The default server is `https://or3.chat`. Without an account, chats use the bundled client and stay in this app's local WebKit store. Agents, linking and the app's settings are dashboard pages there. With a server they are a panel over its pages. The panel is the app's own view, so the server's page can neither read it nor draw on it.
+The app opens on the login page, with **Sign in to OR3**, **Use without an account** and **Use your own server**. Once that is answered it opens on the chats. From a local chat, use the account menu to sign in, or choose **More** → **Sign in** in a narrow window. After signing in, the window shows that server's own pages. The default server is `https://or3.chat`. Without an account, chats use the bundled client and stay in this app's local WebKit store. Agents, linking and the app's settings are dashboard pages there. With a server they are a panel over its pages. The panel is the app's own view, so the server's page can neither read it nor draw on it. **Use without an account** and **Open agents on this Mac** are explicit choices. A signed-in workspace never falls back to the bundled client by itself.
 
-**Connect with OpenRouter** opens the normal browser. OpenRouter can't return to the packaged WebKit origin, so the app listens on a free port of 127.0.0.1 until the browser comes back. That port accepts a code only at `/openrouter` with the right state, and sends the browser on to `or3-mac://openrouter`. The page keeps the PKCE secret, and the code is worth nothing without it.
+In the bundled client and in a signed-in server workspace, **Connect with OpenRouter** opens the normal browser through the native `connectOpenRouter`. OpenRouter can't return to either WebKit view from there, so the app listens on a free port of 127.0.0.1 until the browser comes back. That port accepts a code only at `/openrouter` with the right state, and sends the browser on to `or3-mac://openrouter`. The code is worth nothing without the PKCE secret, which the browser never sees.
+
+Who holds that secret depends on the mode:
+
+- **Bundled (no account):** the local page keeps the secret, exchanges the code and saves the key in the app's local store.
+- **Signed-in workspace:** the server's account-bound OAuth transaction is unchanged. The app routes the returned code and state back to the workspace that started the connection, and the server exchanges the code and stores the key as it does for that account on the web. The browser needs no OR3 sign-in.
+
+A normal web browser doesn't use this path. It goes to OpenRouter and returns to the OR3 site itself.
 
 ## Build and run
 
@@ -55,7 +62,7 @@ The terminal check uses port 26371, declines once, then authorizes only its own 
 
 ## What has access
 
-The app boots an empty local document. It removes generic WebKit and Tauri IPC scripts and handlers, installs a main-frame-only script, and loads the bundled client. Native code checks the WebKit view, frame and security origin on every message. The bridge has seven commands: connector requests, events, HTTPS links, a notification, settings, the server (check, sign in, open, forget), and connecting OpenRouter. The shell derives content-free notices from connector state. The web view cannot submit prompt answers or choose programs or files for the shell to run. Downloads require a native save dialog.
+The app boots an empty local document. It removes generic WebKit and Tauri IPC scripts and handlers, installs a main-frame-only script, and loads the bundled client. Native code checks the WebKit view, frame and security origin on every message. The bridge has eight commands: connector requests, events, HTTPS links, a notification, settings, the server (check, sign in, open, forget), connecting OpenRouter, and how the server's page looks. The shell derives content-free notices from connector state. The web view cannot submit prompt answers or choose programs or files for the shell to run. Downloads require a native save dialog.
 
 The connector runs without its development HTTP server. It listens on `desktop.sock` in the private data folder. A private, temporary directory alias keeps long paths within macOS's socket limit. The shell checks file type, owner, permissions, peer UID and child PID before authenticating with the one-time key supplied over stdin. Losing the parent pipe or socket stops the helper. No requests are replayed after a crash.
 
@@ -65,18 +72,28 @@ The relay comes from the server in use. The app asks `/api/server-info` at start
 
 ## The window and icon
 
-The title bar takes the page's own colour, and its text turns light or dark to match. Pages still follow macOS's setting, not the window's. The window opens where it was, in the size it had. Started by macOS at login, OR3 shows only its menu bar item.
+The title bar takes the page's own colour, and its text turns light or dark to match. Pages still follow macOS's setting, not the window's. The app's screens over a server's page take that page's mode and theme instead, so the panel is never light over a dark workspace. The page reports two names, such as `dark` and `blank`. `workspace.m` refuses anything else, and the bundled client uses its own copy of that theme or keeps its own. No colours, styles or scripts cross over. The names are kept for the server in use and forgotten with it. The app's own saved theme isn't changed, and applies in chats opened without an account. The window opens where it was, in the size it had. Started by macOS at login, OR3 shows only its menu bar item.
 
 `icons.mjs` cuts `icons-src/app-icon.svg` into layers, and Xcode's `actool` turns them into `Assets.car` for macOS 26 and later and `OR3.icns` for older ones. Don't replace the second with a hand-made one. Newer versions then put a grey plate behind the small sizes.
 
 ## The server's window
 
-`workspace.m` shows the server's pages in a second web view with its own data store for each server, in the same window. It never gets the bridge above. `workspace.js` puts one small object on the top frame at exactly that address. Through it the page can show the app's agent screens, start signing in, and collect the sign-in code once. Nothing else is open to it.
+`workspace.m` shows the server's pages in a second web view with its own data store for each server, in the same window. It never gets the bridge above. `workspace.js` puts one small object on the top frame at exactly that address. Through it the page can show the app's agent screens, start signing in, and collect the sign-in code once. The script also reports the page's mode and theme, as described above. Nothing else is open to it.
 
+- **Connect with OpenRouter** uses the browser and the local port described above, not a window inside the app.
 - Links to other sites open in the browser. A payment or sign-in page that has to come back opens in a small window without that object, and only if it has something to show. Google refuses embedded sign-in, so it goes through the browser.
 - Signing in opens the browser with `ASWebAuthenticationSession`. A server without app sign-in shows its own sign-in page in the window instead.
 - WebKit seals keys that pages save with one of its own in the login keychain, named after the bundle ID. An ad hoc build changes its signature every time, so macOS may ask about that item again.
 - `defaults write net.or3.mac workspaceAgents -bool YES` lets the server's pages use the agents, after macOS asks. It is for development, and stays off until somebody outside the project has reviewed it. [The security design](../packages/agent-link/SECURITY-DESIGN.md) describes it.
+
+With `workspaceAgents` on, as in the test launcher:
+
+- **Agents** first opens the app's private chooser of detected agents, before anything is linked. A server with hosted agents still lets the person choose the Mac's.
+- **Change bird** in signed-in chat settings opens the Mac picker for that agent. Only the binding ID crosses the workspace bridge. The bundled app handles previews and saves. The same picker is available from the connected agent’s expanded row.
+- **Rename agent** in chat settings works the same way: the page sends the binding ID and the app opens the name for editing. The page can't suggest a name. Saving or cancelling returns to the workspace.
+- The first **Open chat** asks to link this workspace. The chat then opens in that workspace. With workspace tabs, the open document stays in its tab and the same chat reuses its agent tab.
+- The workspace grant covers all connected agents. The pages can read their chats and send while unlocked. Approvals stay in native dialogs.
+- Denial or an error never sends a signed-in person to the bundled client. With the setting off, the panel explains why and offers **Open chat without an account** only after a chat is selected.
 
 HTTP works only for localhost or 127.0.0.1. Only `/agents/link` on that exact HTTP host and port can open through the bridge. Notification clicks send `#or3-mac=thread&threadId=<encoded ID>` to the bundled page. The shell gets the ID from the connector and keeps message text out of the notification.
 

@@ -19,7 +19,7 @@ export async function listenDesktop(
     api: AgentApi,
     key: string,
     stop: () => void,
-    remote?: Pick<RemoteHost, 'power' | 'relay' | 'window'>,
+    remote?: Pick<RemoteHost, 'power' | 'relay' | 'window' | 'chatPipe'>,
 ) {
     const stale = lstatSync(path, { throwIfNoEntry: false });
     if (stale) {
@@ -125,6 +125,13 @@ export async function listenDesktop(
             )
                 return send({ type: 'response', id, status: 413, body: {} });
             // Menu controls never enter the action table exposed to browsers or devices.
+            if (frame.from === 'shell' && frame.path === '/api/desktop/chat-pipe') {
+                const { body } = frame;
+                if (frame.method !== 'GET' || !isRecord(body) || typeof body.origin !== 'string' || typeof body.threadId !== 'string')
+                    return send({ type: 'response', id, status: 400, body: {} });
+                const pipe = remote?.chatPipe(body.origin, body.threadId);
+                return send({ type: 'response', id, status: 200, body: { pipe: pipe ?? null } });
+            }
             if (frame.from === 'shell' && frame.path === '/api/desktop/status') {
                 const { store, ownerId } = api;
                 if (

@@ -60,6 +60,8 @@ const DASHBOARD_PAGES: Partial<Record<Screen, { dashboard: string; page: string 
 };
 /** Set when linking was asked for from outside the page, which then shows its button and forgets this. */
 export const linkAsked = ref(false);
+/** A chat the workspace couldn't open. The agents page says so and offers another try. */
+export const unopenedThread = ref('');
 export const dashboardOf = (screen: Screen) => DASHBOARD_PAGES[screen];
 /** Beside a server's own pages they stand alone. The shell adds the same mark while a server is in use. */
 const BESIDE_SERVER = '&server';

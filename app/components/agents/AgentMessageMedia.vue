@@ -5,8 +5,8 @@ import type { AgentMedia } from '~~/packages/agent-connector/src/contracts';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useIcon } from '~/composables/useIcon';
 
-const props = defineProps<{ threadId: string; file: AgentMedia; compact: boolean }>();
-const session = useAgentSession();
+const props = defineProps<{ threadId: string; file: AgentMedia; compact: boolean; load?: () => Promise<Blob> }>();
+const session = props.load ? undefined : useAgentSession();
 const container = ref<HTMLElement>();
 const ImagePreviewDialog = defineAsyncComponent(() => import('~/components/chat/ImagePreviewDialog.vue'));
 const viewerOpen = ref(false);
@@ -40,7 +40,7 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
         url.value = '';
     });
     try {
-        const blob = await session.loadMedia(props.threadId, props.file);
+        const blob = props.load ? await props.load() : await session?.loadMedia(props.threadId, props.file);
         if (stale) return;
         if (blob) url.value = URL.createObjectURL(blob);
         else failed.value = true;
@@ -51,7 +51,7 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
 </script>
 
 <template>
-    <div ref="container" class="min-w-0 max-w-full">
+    <div ref="container" class="min-w-0 max-w-full" :class="{ 'agent-preview-frame': image, 'agent-preview-frame--compact': image && compact }">
         <button v-if="!url" type="button" class="agent-file" :disabled="!failed"
             :aria-label="(failed ? 'Retry loading ' : 'Loading ') + file.name" @click="attempt++">
             <span class="agent-file__icon"><UIcon :name="failed ? retryIcon : icon" class="size-4.5" aria-hidden="true" /></span>
@@ -63,7 +63,7 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
         <template v-else>
             <template v-if="image && !failed">
                 <button type="button" class="agent-image" :aria-label="'Enlarge ' + file.name" :title="file.name" @click="viewerOpen = true">
-                    <img :src="url" :alt="file.name" :class="compact ? 'max-h-40' : 'max-h-[min(52dvh,32rem)]'" @error="failed = true" />
+                    <img :src="url" :alt="file.name" @error="failed = true" />
                 </button>
                 <a ref="download" :href="url" :download="file.name" hidden />
             </template>
@@ -118,12 +118,23 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
 .agent-file__copy { display: flex; min-width: 0; flex-direction: column; line-height: 1.35; }
 .agent-file__name { overflow: hidden; font-size: 0.8125rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .agent-file__size { font-size: 0.75rem; color: var(--md-on-surface-variant); }
-/* A tiny picture still gets a frame large enough to see and tap. */
+/* Attachments lack dimensions until fetched. Keep a stable frame during loading and retries. */
+.agent-preview-frame {
+    display: grid;
+    width: min(32rem, 52dvh);
+    aspect-ratio: 1;
+    place-items: center;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.agent-preview-frame--compact { width: 10rem; }
+.agent-preview-frame .agent-file { width: 100%; height: 100%; justify-content: center; }
+.agent-preview-frame--compact .agent-file { flex-direction: column; text-align: center; }
+.agent-preview-frame--compact .agent-file__copy { max-width: 100%; }
 .agent-image {
     display: grid;
-    min-width: 3.25rem;
-    min-height: 3.25rem;
-    max-width: 100%;
+    width: 100%;
+    height: 100%;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
     overflow: hidden;
     border: var(--md-border-width) solid var(--md-border-color);
@@ -131,6 +142,6 @@ watch([visible, () => props.threadId, () => props.file.id, attempt], async (_, _
     background: color-mix(in srgb, var(--md-on-surface) 3%, var(--md-surface));
     cursor: zoom-in;
 }
-.agent-image img { display: block; max-width: 100%; object-fit: contain; }
+.agent-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .agent-video { max-width: 100%; max-height: 52dvh; border-radius: var(--md-border-radius); }
 </style>

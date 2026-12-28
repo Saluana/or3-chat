@@ -280,9 +280,11 @@ it('renders the first virtual range from a single snapshot without a resize even
     expect(trigger.attributes('aria-haspopup')).toBe('menu');
     await trigger.trigger('keydown', { key: 'ArrowDown' });
     expect(pane.findAll('.files-row-actions u-dropdown-menu-stub')).toHaveLength(1);
-    expect(pane.get('[data-list-index="0"]').attributes('data-selected')).toBe('true');
+    expect(pane.get('[data-list-index="0"]').attributes('data-selected')).toBe('false');
+    await pane.get('input[aria-label="Select Document 0"]').trigger('click');
     await pane.get('button[aria-label="More actions for Document 1"]').trigger('click');
-    expect(pane.get('[data-list-index="1"]').attributes('data-selected')).toBe('true');
+    expect(pane.get('[data-list-index="0"]').attributes('data-selected')).toBe('true');
+    expect(pane.get('[data-list-index="1"]').attributes('data-selected')).toBe('false');
     onWorkspaceChange();
     observers[0]!.next({ projects: [], rows: [row('Retired')], metadata: {}, more: false });
     await nextTick();

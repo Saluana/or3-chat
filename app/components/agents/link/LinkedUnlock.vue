@@ -43,7 +43,11 @@ async function unlock(value?: string) {
     pin.value?.clear();
     pin.value?.focus();
 }
-onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'mac')) void unlock(); });
+onMounted(() => {
+    if (!now) return;
+    if (method.value === 'passkey' || method.value === 'mac') void unlock();
+    else if (method.value === 'pin') void nextTick(() => pin.value?.focus());
+});
 </script>
 
 <template>
@@ -70,6 +74,7 @@ onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'ma
             <p :id="`${ids}-note`" class="linked-unlock__note" :class="{ 'linked-unlock__note--error': error }"
                 :role="error ? 'alert' : undefined">{{ error || tries }}</p>
         </template>
+        <p v-else class="linked-unlock__note" role="status">Reconnecting to {{ device.hostName }}…</p>
     </div>
 </template>
 
@@ -94,6 +99,6 @@ onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'ma
 .linked-unlock__button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
 .linked-unlock__note, .linked-unlock__blocked { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
 .linked-unlock__note:empty { display: none; }
-.linked-unlock__note--error { color: var(--md-error); }
+.linked-unlock__note--error { color: color-mix(in srgb, var(--md-error) 76%, var(--md-on-surface)); }
 .linked-unlock__blocked { padding-block: 0.75rem; color: var(--md-on-surface); }
 </style>

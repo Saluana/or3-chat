@@ -78,7 +78,7 @@ test('reload waits for OpenRouter status and explicit connection failures remain
     await page.getByRole('button', { name: 'Connect to OpenRouter', exact: true }).click();
     await page.getByRole('button', { name: 'Connect with OpenRouter', exact: true }).click();
     await expect(page.getByText('OpenRouter connection unavailable', { exact: true })).toBeVisible();
-    await expect(page.getByText('Refresh your session and try again, or contact the administrator.', { exact: true })).toBeVisible();
+    await expect(page.getByText('This server can’t save your OpenRouter key. Contact the administrator.', { exact: true })).toBeVisible();
 
     status = 'disconnected';
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -105,6 +105,63 @@ test('failed legacy migration retains the browser key and reports the requested 
     expect(await page.evaluate(() => localStorage.getItem('openrouter_api_key'))).toBe(JSON.stringify({ owner, key: canary }));
     expect(hydration).toEqual([]);
     await info.attach('migration-failure-receipt', { contentType: 'application/json', body: JSON.stringify({ sourceRetained: true, hydration }) });
+});
+
+test('a signed-in visitor landing on the connected callback returns to OR3 while startup status is still pending', async ({ page, context, baseURL }, info) => {
+    expect(process.env.OR3_CREDENTIAL_E2E).toBe('true');
+    await signIn(context, baseURL!);
+    const session = await (await page.request.get('/api/auth/session')).json();
+    const owner = JSON.stringify([session.session.provider, session.session.user.id]);
+    // A stale browser copy makes exposure observable; the persisted status must discard it unsent.
+    await page.addInitScript(({ owner, canary }) => {
+        if (location.pathname === '/openrouter-callback') localStorage.setItem('openrouter_api_key', JSON.stringify({ owner, key: canary }));
+        new MutationObserver(() => {
+            if (/could not be saved|connection not completed|key migration failed/i.test(document.body?.textContent ?? '')) {
+                document.documentElement.dataset.openRouterSaveFailureSeen = 'true';
+            }
+        }).observe(document, { childList: true, characterData: true, subtree: true });
+    }, { owner, canary });
+    const operations: string[] = [];
+    const authorizations: string[] = [];
+    const exposures: string[] = [];
+    const dialogs: string[] = [];
+    let releaseStatus!: () => void;
+    const statusGate = new Promise<void>(resolve => { releaseStatus = resolve; });
+    page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === '/api/openrouter/oauth' || (url.hostname === 'openrouter.ai' && /\/auth(?:\/|$)/.test(url.pathname))) authorizations.push(url.pathname);
+        if ([request.url(), request.postData() ?? '', JSON.stringify(request.headers())].some(value => value.includes(canary))) exposures.push(`request ${url.pathname}`);
+    });
+    page.on('console', message => { if (message.text().includes(canary)) exposures.push('console'); });
+    page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.dismiss(); });
+    await context.route('https://openrouter.ai/**', route => route.abort());
+    await page.route('**/api/openrouter/oauth**', route => route.abort());
+    await page.route('**/api/openrouter/models', route => route.fulfill({ status: 503, json: { message: 'Synthetic catalog outage' } }));
+    await page.route('**/api/openrouter/credentials', async route => {
+        const { operation } = route.request().postDataJSON();
+        operations.push(operation);
+        if (operation !== 'status') return route.abort();
+        await statusGate;
+        return route.fulfill({ json: { connected: true, persisted: true } });
+    });
+    try {
+        await page.goto('/openrouter-callback?connection=connected');
+        await expect.poll(() => operations.length).toBeGreaterThan(0);
+        // Keep the callback's request in flight while the app:mounted hook runs.
+        await page.waitForTimeout(900);
+    } finally {
+        releaseStatus();
+    }
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 30_000 }).toMatch(/^\/(?:chat(?:\/.*)?)?$/);
+    await expect(page.getByRole('button', { name: 'Disconnect from OpenRouter', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('openrouter_api_key'))).toBeNull();
+    expect(await page.locator('html').getAttribute('data-open-router-save-failure-seen')).toBeNull();
+    expect(await page.content()).not.toContain(canary);
+    expect(operations.filter(operation => operation !== 'status')).toEqual([]);
+    expect(authorizations).toEqual([]);
+    expect(exposures).toEqual([]);
+    expect(dialogs).toEqual([]);
+    await info.attach('callback-receipt', { contentType: 'application/json', body: JSON.stringify({ operations, authorizations, exposures }) });
 });
 
 test('Cloud migration and cross-device deletion use only server connection metadata', async ({ page, context, browser, baseURL }, info) => {

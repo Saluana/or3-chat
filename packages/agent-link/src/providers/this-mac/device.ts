@@ -17,6 +17,10 @@ export interface ThisMac {
     };
     /** Shows the app's own agent screens. */
     showAgents(): void;
+    /** Opens the local picker. The workspace never receives a recipe or permission to save one. */
+    showBird?(bindingId: string): void;
+    /** Opens the agent's name for editing on the app's own screen. The workspace can't set a name. */
+    showRename?(bindingId: string): void;
     /** Starts signing in through the normal browser. */
     signIn?(): void;
     /** What signing in through the browser left for this page. Given once, then null. */

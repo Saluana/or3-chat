@@ -1,0 +1,202 @@
+{
+    "egg": "hatch-8587c25346a1.webp",
+    "eggPortrait": "egg-portrait-e24c98261a79.webp",
+    "birds": {
+        "pip": {
+            "portrait": "pip-portrait-a70fcda7f491.webp",
+            "poses": "pip-poses-2dc47bc4ccd9.webp"
+        },
+        "frost": {
+            "portrait": "frost-portrait-12bf94d73eb2.webp",
+            "poses": "frost-poses-3c01e1f006f4.webp"
+        },
+        "maple": {
+            "portrait": "maple-portrait-3eace7c0f5ea.webp",
+            "poses": "maple-poses-9e8281965ef0.webp"
+        },
+        "crow": {
+            "portrait": "crow-portrait-ef318ec3ac38.webp",
+            "poses": "crow-poses-2b0310c9b8d3.webp"
+        },
+        "gizmo": {
+            "portrait": "gizmo-portrait-d0b3b28c9fae.webp",
+            "poses": "gizmo-poses-e21f08e54ca9.webp"
+        },
+        "nova": {
+            "portrait": "nova-portrait-f2048672e15c.webp",
+            "poses": "nova-poses-891b0664e86b.webp"
+        },
+        "vinny": {
+            "portrait": "vinny-portrait-f174fbe740d4.webp",
+            "poses": "vinny-poses-0084ee538455.webp"
+        },
+        "biscuit": {
+            "portrait": "biscuit-portrait-86d4242a2673.webp",
+            "poses": "biscuit-poses-9ce0005021fc.webp"
+        },
+        "chicken": {
+            "portrait": "chicken-portrait-fa1465271036.webp",
+            "poses": "chicken-poses-fda8466b8d5e.webp"
+        },
+        "pigeon": {
+            "portrait": "pigeon-portrait-789111654fb4.webp",
+            "poses": "pigeon-poses-048297f78cbf.webp"
+        },
+        "rosie": {
+            "portrait": "rosie-portrait-cbc708b27014.webp",
+            "poses": "rosie-poses-f74a97f8a991.webp"
+        },
+        "lilac": {
+            "portrait": "lilac-portrait-c47256fed29b.webp",
+            "poses": "lilac-poses-a4f7fa99ef71.webp"
+        },
+        "claude": {
+            "portrait": "claude-portrait-79d0618ed964.webp",
+            "poses": "claude-poses-8ceaa494e579.webp"
+        },
+        "gemini": {
+            "portrait": "gemini-portrait-a57036f29b91.webp",
+            "poses": "gemini-poses-50110136772b.webp"
+        },
+        "grok": {
+            "portrait": "grok-portrait-9cbc13751370.webp",
+            "poses": "grok-poses-fa3c81c3a474.webp"
+        },
+        "inky": {
+            "portrait": "inky-portrait-21570888d942.webp",
+            "poses": "inky-poses-fd4ce29427ff.webp"
+        },
+        "pixel": {
+            "portrait": "pixel-portrait-6a80e0ace61a.webp",
+            "poses": "pixel-poses-79065cfa607d.webp"
+        },
+        "glint": {
+            "portrait": "glint-portrait-7a208e6a309a.webp",
+            "poses": "glint-poses-8156255f5525.webp"
+        },
+        "holly": {
+            "portrait": "holly-portrait-80ba5a3fc65e.webp",
+            "poses": "holly-poses-2502344b4585.webp"
+        },
+        "winnie": {
+            "portrait": "winnie-portrait-cd1d2a29767a.webp",
+            "poses": "winnie-poses-0206fdc6e705.webp"
+        },
+        "cloud": {
+            "portrait": "cloud-portrait-3bc605c83742.webp",
+            "poses": "cloud-poses-510be52bec88.webp"
+        },
+        "ziggy": {
+            "portrait": "ziggy-portrait-b5e047c0d1a9.webp",
+            "poses": "ziggy-poses-e215a844044f.webp"
+        },
+        "doomlet": {
+            "portrait": "doomlet-portrait-6dfa4e4ea3b5.webp",
+            "poses": "doomlet-poses-53583abfe141.webp"
+        },
+        "carol": {
+            "portrait": "carol-portrait-e1dd04bbbd01.webp",
+            "poses": "carol-poses-878e4bf8921e.webp"
+        },
+        "pout": {
+            "portrait": "pout-portrait-6513d9735b3e.webp",
+            "poses": "pout-poses-82d8e81002f3.webp"
+        },
+        "momo": {
+            "portrait": "momo-portrait-6acc2bb7cf67.webp",
+            "poses": "momo-poses-f6a706b7945e.webp"
+        },
+        "grumble": {
+            "portrait": "grumble-portrait-de0133f5fbe1.webp",
+            "poses": "grumble-poses-b721ab970389.webp"
+        },
+        "plushbarry": {
+            "portrait": "plushbarry-portrait-80a3e3778275.webp",
+            "poses": "plushbarry-poses-76399809d5d0.webp"
+        },
+        "keynote": {
+            "portrait": "keynote-portrait-ce185c68f668.webp",
+            "poses": "keynote-poses-a536a3b0afba.webp"
+        },
+        "teddy": {
+            "portrait": "teddy-portrait-a9982e365d53.webp",
+            "poses": "teddy-poses-dd97336d13e2.webp"
+        },
+        "dusty": {
+            "portrait": "dusty-portrait-730946bee4b4.webp",
+            "poses": "dusty-poses-c09cf1c65445.webp"
+        },
+        "hummingbird": {
+            "portrait": "hummingbird-portrait-bd3a0783efd2.webp",
+            "poses": "hummingbird-poses-a9b3964bbcc1.webp"
+        },
+        "raven": {
+            "portrait": "raven-portrait-382a66ed95a8.webp",
+            "poses": "raven-poses-da203815b829.webp"
+        },
+        "ledger": {
+            "portrait": "ledger-portrait-50647a9e744e.webp",
+            "poses": "ledger-poses-44ee0ea92a87.webp"
+        },
+        "snip": {
+            "portrait": "snip-portrait-d9cab0a8cc97.webp",
+            "poses": "snip-poses-c30631b4bcc0.webp"
+        },
+        "quill": {
+            "portrait": "quill-portrait-34060ea5cce5.webp",
+            "poses": "quill-poses-5da2305c1b31.webp"
+        },
+        "ripple": {
+            "portrait": "ripple-portrait-ac969bd0a4d2.webp",
+            "poses": "ripple-poses-149d2612b49d.webp"
+        },
+        "pebble": {
+            "portrait": "pebble-portrait-098dbe2d6751.webp",
+            "poses": "pebble-poses-fb3fb8a42e17.webp"
+        },
+        "mango": {
+            "portrait": "mango-portrait-b0005105a3be.webp",
+            "poses": "mango-poses-339b54ee3c70.webp"
+        },
+        "misty": {
+            "portrait": "misty-portrait-30f8c58c12b4.webp",
+            "poses": "misty-poses-637fb55f125d.webp"
+        },
+        "mochi": {
+            "portrait": "mochi-portrait-ed2769f205e7.webp",
+            "poses": "mochi-poses-1a4d12f03378.webp"
+        },
+        "juno": {
+            "portrait": "juno-portrait-1bf0a693a4e2.webp",
+            "poses": "juno-poses-6b9bc5214625.webp"
+        },
+        "fern": {
+            "portrait": "fern-portrait-104fa53490ee.webp",
+            "poses": "fern-poses-fd29550878af.webp"
+        },
+        "coco": {
+            "portrait": "coco-portrait-ef4f591520ea.webp",
+            "poses": "coco-poses-9ec09c2ba5b0.webp"
+        },
+        "sunny": {
+            "portrait": "sunny-portrait-9725b80613d6.webp",
+            "poses": "sunny-poses-a6040f303530.webp"
+        },
+        "barry": {
+            "portrait": "barry-portrait-c4af2facb193.webp",
+            "poses": "barry-poses.webp"
+        },
+        "gpt": {
+            "portrait": "gpt-portrait-f8b3ee4b0698.webp",
+            "poses": "gpt-poses.webp"
+        },
+        "sprout": {
+            "portrait": "sprout-portrait-d56ed0953289.webp",
+            "poses": "sprout-poses.webp"
+        },
+        "berry": {
+            "portrait": "berry-portrait-0af6de207de9.webp",
+            "poses": "berry-poses.webp"
+        }
+    }
+}

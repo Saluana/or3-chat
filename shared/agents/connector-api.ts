@@ -27,8 +27,12 @@ export const connectorApi = {
     events: (ticket: string) => `/api/events?ticket=${id(ticket)}`,
     /** POST {agentKey, profileId} → {binding} */
     bindings: () => '/api/bindings',
-    /** DELETE to disconnect. */
+    /** PATCH {displayName} or {bird: BirdChoice} → {binding}. DELETE to disconnect. */
     binding: (bindingId: string) => `/api/bindings/${id(bindingId)}`,
+    pendingHatch: (bindingId: string, birdId: string) =>
+        `/api/bindings/${id(bindingId)}/pending-hatch/${id(birdId)}`,
+    birdImage: (bindingId: string, birdId: string, part: 'portrait' | 'poses') =>
+        `/api/bindings/${id(bindingId)}/birds/${id(birdId)}/${part}`,
     pause: (bindingId: string) => `/api/bindings/${id(bindingId)}/pause`,
     resume: (bindingId: string) => `/api/bindings/${id(bindingId)}/resume`,
     reconnect: (bindingId: string) => `/api/bindings/${id(bindingId)}/reconnect`,

@@ -70,12 +70,12 @@ function escape(event: KeyboardEvent) {
 
 <template>
     <section ref="root" class="connect-row connect-group" :class="{ 'connect-group--more': more }" :aria-labelledby="`${ids}-title`">
-        <header class="connect-row__header agent-wide-row">
+        <header class="connect-row__header" :class="{ 'agent-wide-row': !open && !disabled }">
             <AgentAvatar v-if="!more" class="connect-row__avatar" :agent-key="cards[0]!.agentKey" />
             <h3 :id="`${ids}-title`" class="connect-row__title">{{ title }}</h3>
             <p v-if="!more" class="connect-row__summary">{{ agentListCopy.count(cards.length) }}</p>
-            <UButton :color="more ? 'neutral' : 'primary'" :variant="more ? 'soft' : 'solid'"
-                class="connect-row__action connect-group__open" :class="{ invisible: open }" data-open-list aria-expanded="false"
+            <UButton size="sm" :color="more ? 'neutral' : 'primary'" :variant="more ? 'soft' : 'solid'"
+                class="connect-row__action connect-group__open" :class="{ invisible: open }" data-open-list :aria-expanded="open"
                 :aria-label="more ? `Add ${title}` : `Connect ${product}, ${agentListCopy.count(cards.length)}`"
                 :disabled="disabled" @click="emit('open')">{{ more ? 'Add' : 'Connect' }}</UButton>
         </header>
@@ -86,7 +86,7 @@ function escape(event: KeyboardEvent) {
                 <li v-for="card in shown" :key="card.id">
                     <slot v-if="card.status !== 'ready'" name="unready" :card="card" />
                     <label v-else class="connect-group__pick" :data-pick="card.id">
-                        <span class="connect-group__picture"><AgentAvatar :agent-key="card.agentKey" :avatar="card.avatar" size="tab" /></span>
+                        <span class="connect-group__picture"><AgentAvatar :agent-key="card.agentKey" :avatar="card.avatar" :bird="card.bird" size="tab" /></span>
                         <span class="connect-group__who">
                             <span :title="card.name" class="connect-group__name">{{ card.name }}</span>
                             <span v-if="errors[card.id]" :id="`${ids}-${card.id}`" class="connect-group__error">{{ errors[card.id] }}</span>
@@ -102,11 +102,11 @@ function escape(event: KeyboardEvent) {
                 </li>
             </ul>
             <div class="connect-group__foot">
-                <UButton v-if="ready.length >= MANY" type="button" color="neutral" variant="link" size="sm" class="-ms-2.5" data-tick-all :disabled="busy"
+                <UButton v-if="ready.length >= MANY" type="button" color="neutral" variant="link" size="sm" class="-ms-3" data-tick-all :disabled="busy"
                     @click="emit('tick', ready.map(card => card.id), !ticked.length)">{{ ticked.length ? 'Untick all' : 'Tick all' }}</UButton>
                 <span class="flex-1" />
-                <UButton type="button" color="neutral" variant="ghost" data-cancel-list :disabled="busy" @click="emit('cancel')">Cancel</UButton>
-                <UButton type="submit" color="primary" class="connect-group__add" data-add-agents :title="ticked.length === 1 ? addLabel : undefined"
+                <UButton type="button" color="neutral" variant="ghost" size="sm" data-cancel-list :disabled="busy" @click="emit('cancel')">Cancel</UButton>
+                <UButton type="submit" color="primary" size="sm" class="connect-group__add" data-add-agents :title="ticked.length === 1 ? addLabel : undefined"
                     :loading="busy" :disabled="busy || disabled || !ticked.length"><span class="truncate">{{ addLabel }}</span></UButton>
             </div>
         </form>
@@ -143,7 +143,7 @@ function escape(event: KeyboardEvent) {
 .connect-group__busy { color: var(--md-on-surface-variant); }
 .connect-group__foot { display: flex; align-items: center; gap: 0.5rem; }
 /* Room for the spinner, so Cancel doesn't move when adding starts. */
-.connect-group__add { min-width: 10rem; max-width: 14rem; min-height: 2.25rem; justify-content: center; }
+.connect-group__add { min-width: 10rem; max-width: 14rem; justify-content: center; }
 @media (prefers-reduced-motion: no-preference) {
     .connect-group__form { animation: connect-group-open var(--app-motion-duration-fast, 150ms) var(--app-motion-easing-standard, ease); }
     .connect-group__busy { animation: connect-group-busy 1s linear infinite; }

@@ -19,6 +19,81 @@ async function connected(connector = fakeConnector()) {
     return { session, connector };
 }
 
+describe('saved bird appearances', () => {
+    const id = 'custom-12345678-1234-4123-8123-123456789abc';
+    const bird = { mode: 'hatched', lastHatch: id, animated: true } as const;
+    const birdImage = 'data:image/webp;base64,QUJD';
+    const birdAppearance = { bodyColor: '#7d50ac', hat: 'wingedCap', irisColor: '#854dff', irises: true };
+    const path = connectorApi.birdImage('binding-1', id, 'portrait');
+
+    it('shares one portrait request and drops the appearance while using a different bird', async () => {
+        const { session, connector } = await connected(fakeConnector({ binding: agentBinding({ bird }) }));
+        connector.on('GET ' + path, () => ({ birdImage, birdAppearance }));
+        expect(await Promise.all([session.loadBirdAppearance(id), session.loadBird(id, 'portrait')]))
+            .toEqual([birdAppearance, birdImage]);
+        expect(connector.calls.filter(c => c.path === path)).toHaveLength(1);
+        connector.snapshot.bindings = [agentBinding({ bird: { ...bird, mode: 'base' } })];
+        await session.refresh();
+        expect(await session.loadBirdAppearance(id)).toBeUndefined();
+        connector.on('GET ' + path, () => ({ birdImage }));
+        expect(await session.loadBird(id, 'portrait')).toBe(birdImage);
+        connector.snapshot.bindings = [agentBinding({ bird })];
+        await session.refresh();
+        connector.on('GET ' + path, () => ({ birdImage, birdAppearance }));
+        expect(await session.loadBirdAppearance(id)).toEqual(birdAppearance);
+        session.disconnect('logout');
+        expect(await session.loadBirdAppearance(id)).toBeUndefined();
+    });
+
+    it('rechecks a legacy portrait on connector reconnect, even with the same binding and hatch', async () => {
+        const connector = fakeConnector({ binding: agentBinding({ bird }) });
+        const subscribe = vi.spyOn(connector.transport, 'subscribe');
+        const { session } = await connected(connector);
+        connector.on('GET ' + path, () => ({ birdImage }));
+        expect(await session.loadBird(id, 'portrait')).toBe(birdImage);
+        connector.on('GET ' + path, () => ({ birdImage, birdAppearance }));
+        await session.refresh();
+        expect(await session.loadBirdAppearance(id)).toBeUndefined();
+        expect(connector.calls.filter(c => c.path === path)).toHaveLength(1);
+        subscribe.mock.calls[0]![0].lost();
+        expect(session.state.status).toBe('reconnecting');
+        expect(await session.connect()).toBe(true);
+        expect(await Promise.all([session.loadBird(id, 'portrait'), session.loadBirdAppearance(id)]))
+            .toEqual([birdImage, birdAppearance]);
+        expect(connector.calls.filter(c => c.path === path)).toHaveLength(2);
+        session.disconnect();
+    });
+
+    it('drops an in-flight appearance after the agent stops being shared', async () => {
+        const { session, connector } = await connected(fakeConnector({ binding: agentBinding({ bird }) }));
+        const pending = Promise.withResolvers<unknown>();
+        connector.on('GET ' + path, () => pending.promise);
+        const result = session.loadBirdAppearance(id);
+        connector.snapshot.bindings = [];
+        await session.refresh();
+        pending.resolve({ birdImage, birdAppearance });
+        expect(await result).toBeUndefined();
+    });
+
+    it.each([undefined, { ...birdAppearance, hat: 'https://example.invalid' }, { ...birdAppearance, name: 'private' }])(
+        'uses the original portrait when the optional appearance is missing or invalid (%#)', async value => {
+            const { session, connector } = await connected(fakeConnector({ binding: agentBinding({ bird }) }));
+            connector.on('GET ' + path, () => ({ birdImage, birdAppearance: value }));
+            expect(await session.loadBirdAppearance(id)).toBeUndefined();
+            expect(await session.loadBird(id, 'portrait')).toBe(birdImage);
+        });
+
+    it('shows a newly kept local bird immediately without caching its private recipe', async () => {
+        const { session, connector } = await connected();
+        const recipe = JSON.stringify({ version: 1, pose: 'portrait', config: { ...birdAppearance, name: 'Private' } });
+        connector.on('PATCH ' + connectorApi.binding('binding-1'), () => ({ binding: agentBinding({ bird }) }));
+        expect((await session.chooseBird('binding-1', { kind: 'hatched', id, art: { recipe, portrait: birdImage } })).ok).toBe(true);
+        expect(await session.loadBirdAppearance(id)).toEqual(birdAppearance);
+        expect(await session.loadBird(id, 'portrait')).toBe(birdImage);
+        expect(connector.calls.some(c => c.path === path)).toBe(false);
+    });
+});
+
 describe('experimental access', () => {
     const combos = Array.from({ length: 16 }, (_, bits): AgentAccessInputs => ({
         instanceEnabled: !!(bits & 1),
@@ -423,6 +498,24 @@ describe('agent session', () => {
         expect(connector.sends()).toHaveLength(1);
     });
 
+    it('reconciles a queued send during Check result instead of telling the user to resend', async () => {
+        const { session, connector } = await connected();
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => {
+            throw new AgentRequestError(null);
+        });
+        await session.sendMessage(THREAD, { text: 'Ship the order' });
+        connector.on(`GET ${connectorApi.sendOutcome(THREAD, 'local-1')}`, () => ({
+            outcome: 'queued',
+            queue: [{ id: 'local-1', text: 'Ship the order', state: 'waiting', fileNames: [] }],
+            queueRevision: 2,
+        }));
+        const result = await session.checkResult(THREAD);
+        expect(result).toMatchObject({ ok: true });
+        expect(session.state.queue[THREAD]?.map(item => item.id)).toEqual(['local-1']);
+        expect(session.state.messages[THREAD]?.some(m => m.id === 'local:local-1')).toBe(false);
+        expect(session.activeTurn(THREAD)).toBeUndefined();
+    });
+
     it('keeps history isolated and starts fresh with only the reviewed summary', async () => {
         const connector = fakeConnector();
         connector.snapshot.pastThreads = [agentThread({ id: 'old-thread', bindingId: 'gone' })];
@@ -535,6 +628,23 @@ describe('agent session', () => {
         await expect(session.cancelTurn(THREAD)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('has not stopped yet') });
     });
 
+    it('cancels the connector turn when Stop is pressed before Send returns its requestId', async () => {
+        const { session, connector } = await connected();
+        let finishSend!: (value: unknown) => void;
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => new Promise(resolve => { finishSend = resolve; }));
+        connector.on('GET ' + connectorApi.sendOutcome(THREAD, 'local-1'), () => { throw new AgentRequestError(404); });
+
+        const sending = session.sendMessage(THREAD, { text: 'Slow link prompt' });
+        await Promise.resolve();
+        const stopping = session.cancelTurn(THREAD);
+        expect(connector.calls.some(c => c.path === connectorApi.cancelTurn(THREAD, 'local-1'))).toBe(false);
+
+        finishSend({ turn: { requestId: 'server-99', state: 'dispatched' } });
+        await sending;
+        await expect(stopping).resolves.toMatchObject({ ok: true });
+        expect(connector.calls.some(c => c.method === 'POST' && c.path === connectorApi.cancelTurn(THREAD, 'server-99'))).toBe(true);
+    });
+
     it('tells unavailable detection apart from finding nothing', async () => {
         const { session, connector } = await connected();
         connector.on('POST /api/catalog/detect', () => ({ catalog: [] }));
@@ -552,5 +662,130 @@ describe('agent session', () => {
         await expect(session.connect()).resolves.toBe(false);
         expect(session.state.status).toBe('launcher');
         await expect(session.sendMessage(THREAD, { text: 'Hello' })).resolves.toMatchObject({ outcome: 'rejected' });
+    });
+
+    it('releases an orphaned held message when its agent disappears from a snapshot', async () => {
+        const { session, connector } = await connected();
+        const draft = { text: 'Hold for agent A', attachments: [], largeTexts: [] };
+        expect(session.holdMessage(THREAD, { text: draft.text, files: [], draft })).toBe(true);
+        expect(session.state.held?.threadId).toBe(THREAD);
+
+        connector.snapshot.bindings = [];
+        connector.snapshot.threads = [];
+        await session.refresh();
+        expect(session.state.held).toBeNull();
+        expect(session.draft(THREAD)?.text).toBe('Hold for agent A');
+    });
+
+    it('preserves prefetched queued text and file when Edit DELETE and reconciliation GET both lose answers', async () => {
+        const { session, connector } = await connected();
+        connector.detail.queue = [{ id: 'q-1', text: 'Send invoice', state: 'held', fileNames: ['bill.txt'] }];
+        connector.detail.queueRevision = 1;
+        await session.openThread(THREAD);
+        connector.on(`GET ${connectorApi.queued(THREAD, 'q-1')}`, () => ({
+            message: { text: 'Send invoice', attachments: [{ name: 'bill.txt', mimeType: 'text/plain', sizeBytes: 4, dataBase64: 'YmlsbA==' }] },
+        }));
+        connector.on(`DELETE ${connectorApi.queued(THREAD, 'q-1')}`, () => { throw new AgentRequestError(null); });
+        connector.on(`GET ${connectorApi.messages(THREAD)}`, () => { throw new AgentRequestError(null); });
+
+        const taken = await session.takeQueued(THREAD, 'q-1');
+        expect(taken.ok).toBe(true);
+        if (taken.ok) {
+            expect(taken.text).toBe('Send invoice');
+            expect(taken.files.map(f => f.name)).toEqual(['bill.txt']);
+        }
+    });
+
+    it('deduplicates preload and openThread requests and skips unread_briefing history floods on refresh', async () => {
+        const threads = Array.from({ length: 40 }, (_, i) => agentThread({ id: `t-${i}`, unreadCount: 1 }));
+        const connector = fakeConnector({ threads });
+        connector.snapshot.needsYou = threads.map(t => ({
+            id: t.id, kind: 'unread_briefing', bindingId: 'binding-1', threadId: t.id,
+            agentName: 'Hermes', hostName: 'Office Mac', title: t.title, subtitle: '1 unread', createdAt: 1,
+        }));
+        const session = createAgentSession({ transport: connector.transport });
+        await session.connect();
+        // Unread briefings do not trigger 40 simultaneous history downloads on connect.
+        expect(connector.calls.filter(c => c.method === 'GET' && c.path.endsWith('/messages'))).toHaveLength(0);
+
+        let resolveRead!: (value: unknown) => void;
+        connector.on(`GET ${connectorApi.messages('t-0')}`, () => new Promise(resolve => { resolveRead = resolve; }));
+        session.preload('t-0');
+        const opening = session.openThread('t-0');
+        expect(connector.calls.filter(c => c.method === 'GET' && c.path === connectorApi.messages('t-0'))).toHaveLength(1);
+        resolveRead({ messages: [], turns: [], approvals: [] });
+        await opening;
+    });
+
+    it('refreshes stale cached messages on reconnect when updatedAt advances without unreadCount and retries failed required reads', async () => {
+        vi.useFakeTimers();
+        try {
+            const { session, connector } = await connected();
+            connector.detail.messages = [{
+                seq: 1, eventId: 'e1', ownerId: 'owner', bindingId: 'binding-1', threadId: THREAD, timestamp: 1,
+                type: 'message.complete', messageId: 'm-1', role: 'assistant', content: 'Old reply',
+            } as never];
+            await session.openThread(THREAD);
+            expect(session.state.messages[THREAD]?.at(-1)?.content).toBe('Old reply');
+            await session.openThread(null);
+
+            // Answer happened on Mac and was read there (unreadCount stays 0, updatedAt advances).
+            connector.snapshot.threads[0]!.updatedAt = 20;
+            connector.detail.messages.push({
+                seq: 2, eventId: 'e2', ownerId: 'owner', bindingId: 'binding-1', threadId: THREAD, timestamp: 20,
+                type: 'message.complete', messageId: 'm-2', role: 'assistant', content: 'New Mac reply',
+            } as never);
+            await session.refresh();
+            expect(session.state.messages[THREAD]?.at(-1)?.content).toBe('New Mac reply');
+
+            // Required read failure during refresh schedules a retry that settles an active turn.
+            session.state.turns['req-live'] = { requestId: 'req-live', threadId: THREAD, state: 'agent_accepted' };
+            let attempts = 0;
+            connector.on(`GET ${connectorApi.messages(THREAD)}`, () => {
+                attempts++;
+                if (attempts === 1) throw new AgentRequestError(null);
+                return {
+                    messages: [],
+                    turns: [{ requestId: 'req-live', idempotencyKey: 'req-live', threadId: THREAD, state: 'completed' }],
+                    approvals: [],
+                };
+            });
+            await session.refresh();
+            expect(session.state.turns['req-live']?.state).toBe('agent_accepted');
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(session.state.turns['req-live']?.state).toBe('completed');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('rejects queued edit/remove while offline and avoids false removal on lost DELETE responses', async () => {
+        const { session, connector } = await connected();
+        session.state.queue[THREAD] = [{ id: 'q-off', text: 'Queued item', state: 'held', fileNames: [] }];
+
+        session.state.status = 'reconnecting';
+        expect(await session.takeQueued(THREAD, 'q-off', 'remove')).toMatchObject({ ok: false });
+        expect(await session.takeQueued(THREAD, 'q-off', 'edit')).toMatchObject({ ok: false });
+
+        session.state.status = 'ready';
+        connector.on(`DELETE ${connectorApi.queued(THREAD, 'q-off')}`, () => { throw new AgentRequestError(null); });
+        connector.on(`GET ${connectorApi.messages(THREAD)}`, () => { throw new AgentRequestError(null); });
+        expect(await session.takeQueued(THREAD, 'q-off', 'remove')).toMatchObject({ ok: false });
+    });
+
+    it('drops phantom local user bubble and turn when Check result confirms outcome none', async () => {
+        const { session, connector } = await connected();
+        connector.on(`POST ${connectorApi.messages(THREAD)}`, () => { throw new AgentRequestError(null); });
+        const sent = await session.sendMessage(THREAD, { text: 'Never reached' });
+        expect(sent.outcome).toBe('uncertain');
+        const requestId = sent.requestId!;
+        expect(session.state.messages[THREAD]?.some(m => m.id === `local:${requestId}`)).toBe(true);
+
+        connector.on(`GET ${connectorApi.sendOutcome(THREAD, requestId)}`, () => ({ outcome: 'none' }));
+        const checked = await session.checkResult(THREAD);
+        expect(checked).toMatchObject({ ok: true, state: 'failed', restored: true });
+        expect(session.draft(THREAD)?.text).toBe('Never reached');
+        expect(session.state.messages[THREAD]?.some(m => m.id === `local:${requestId}`)).toBe(false);
+        expect(session.state.turns[requestId]).toBeUndefined();
     });
 });

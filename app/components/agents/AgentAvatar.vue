@@ -1,31 +1,31 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
+import { harnessName } from '~~/shared/agents/names';
+import type { BirdPreference } from '~~/shared/agents/types';
+import AgentBirdPortrait from './AgentBirdPortrait.vue';
+import { activeBird, baseBird, displayedBird, preferredPhoto } from './birds';
 
 const props = withDefaults(defineProps<{
     agentKey: string;
     /** The agent's own picture, which it sent itself. Anything but a small one gives way to the bird. */
     avatar?: string;
+    bird?: BirdPreference;
     size?: 'sm' | 'md' | 'tab';
     sleeping?: boolean;
+    hideHarness?: boolean;
 }>(), { size: 'md' });
 
-const bird = computed(() => {
-    switch (props.agentKey) {
-        case 'codex': return 'gpt';
-        case 'openclaw': return 'berry';
-        case 'simulated': return 'sprout';
-        default: return 'barry';
-    }
-});
+const harness = computed(() => props.size === 'md' && !props.hideHarness
+    ? harnessName(props.agentKey)
+    : undefined);
 
-const MAX_PICTURE = 64 * 1024;
-/** One that turned out not to be a picture. */
+// One request for the entire strip, independent of which agents are connected.
+const logoPosition = computed(() => props.agentKey === 'codex' ? '0%' : props.agentKey === 'hermes' ? '50%' : '100%');
+
+const base = computed(() => '/agent-birds/' + baseBird(props.agentKey) + '-poses.webp');
+const custom = computed(() => displayedBird(activeBird(props.bird)));
 const broken = ref<string>();
-const picture = computed(() => {
-    const { avatar } = props;
-    return avatar && avatar !== broken.value && avatar.length <= MAX_PICTURE &&
-        /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar) ? avatar : undefined;
-});
+const picture = computed(() => props.avatar === broken.value ? undefined : preferredPhoto(props.avatar, props.bird));
 
 // Each occurrence needs its own clock, even across several rows for one agent.
 // Vue IDs stay stable through hydration and re-renders. Spread adjacent IDs
@@ -41,15 +41,19 @@ const timing = {
 </script>
 
 <template>
-    <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2, pictured: picture }]"
+    <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2, pictured: picture, still: bird?.animated === false }]"
         :style="timing" aria-hidden="true">
         <img v-if="picture" class="picture" :src="picture" alt="" draggable="false" decoding="async" @error="broken = picture" />
-        <span v-else class="bird" :style="{ backgroundImage: `url(/agent-birds/${bird}-poses.webp)` }" />
+        <AgentBirdPortrait v-else-if="custom" :key="custom.id" class="bird" :bird="custom" :fallback="base" :animated="bird?.animated" />
+        <span v-else class="bird" :style="{ backgroundImage: `url(${base})` }" />
         <svg v-if="sleeping" class="dream" viewBox="0 0 40 40" fill="none" stroke="currentColor"
             stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
             <path class="small-z" d="M25 10h4l-4 4h4" />
             <path class="big-z" d="M31 2h6l-6 6h6" />
         </svg>
+        <span v-if="harness" class="harness-badge" :title="harness">
+            <span class="harness-logo" :style="{ backgroundPositionX: logoPosition }" />
+        </span>
     </span>
 </template>
 
@@ -60,6 +64,26 @@ const timing = {
     flex: none;
     width: 40px;
     height: 40px;
+}
+.agent-avatar--md { container: agent-avatar / inline-size; }
+.harness-badge {
+    display: none;
+    position: absolute;
+    right: -3px;
+    bottom: -4px;
+    width: clamp(16px, 50cqi, 20px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 0 0 2px var(--md-surface, Canvas);
+}
+.harness-logo {
+    position: absolute;
+    inset: 1px;
+    background: url(/agent-harnesses/badges.svg) 0 center / 300% 100% no-repeat;
+}
+@container agent-avatar (min-width: 32px) {
+    .harness-badge { display: block; }
 }
 .agent-avatar--sm { width: 21px; height: 21px; }
 .agent-avatar--tab { width: 100%; height: 100%; }
@@ -110,6 +134,10 @@ const timing = {
     .sleeping .bird { animation: sleep var(--breath) step-end var(--offset) infinite; }
     .dream { animation: drift var(--breath) ease-in-out var(--offset) infinite; }
 }
+.still .bird, .still .dream { animation: none; }
+.bird.waiting { background-color: color-mix(in srgb, currentColor 6%, transparent); }
+.bird.portrait { background-size: 200% 100%; animation: none; }
+.sleeping .bird.portrait { background-position-x: 100%; animation: none; }
 @keyframes idle {
     /* Two glances with different holds. Step directly between neutral frames. */
     0%, 56% { background-position-x: 77.5%; animation-timing-function: steps(3); }

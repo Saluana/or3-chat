@@ -33,7 +33,7 @@ export interface LinkedSupport {
     /** Other computers are found through the site's relay, so without one there is nothing to show. */
     needsRelay?: boolean;
     /** The page is inside the Mac app, on the computer itself. macOS asks for everything there. */
-    thisMac?: Pick<ThisMac, 'showAgents'>;
+    thisMac?: Pick<ThisMac, 'showAgents' | 'showBird' | 'showRename'>;
 }
 
 export interface LinkedState {
@@ -91,6 +91,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
         state.connection = 'connecting';
         let live: DeviceSession | undefined;
         let onEnd = (end: SessionEnd) => { state.end = end; };
+        const onAbort = () => live?.close();
         try {
             const pipe = await access.open(link, signal);
             if (ended()) {
@@ -105,7 +106,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
                 route: route => void access.saveRoute(route).catch(() => { /* The old one may still work. */ }),
                 ended: end => onEnd(end),
             });
-            signal.addEventListener('abort', () => live?.close(), { once: true });
+            signal.addEventListener('abort', onAbort, { once: true });
             const welcome = await live.welcome;
             signal.throwIfAborted();
             session = { link, live, welcome };
@@ -114,6 +115,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
                 lockReading: welcome.lockReading === true, asleep: false, end: null,
             } satisfies Partial<LinkedState>);
             onEnd = (end) => {
+                signal.removeEventListener('abort', onAbort);
                 if (session?.live !== live) return;
                 session = undefined;
                 Object.assign(state, { connection: 'closed', lock: null, end } satisfies Partial<LinkedState>);
@@ -127,6 +129,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
             onEnd(live.end);
             throw refused(409, 'host_unreachable', link.hostName);
         } catch (error) {
+            signal.removeEventListener('abort', onAbort);
             live?.close();
             if (ended()) throw new AgentRequestError(401, 'session_required');
             state.connection = 'closed';

@@ -11,9 +11,12 @@ import { state } from '~/state/global';
 import { catalogConnectionChanged, catalogSessionChanged } from './catalog-identity';
 
 const cloudConnection = ref<{ owner: string; connected: boolean } | null>(null);
+// A new successful status read can confirm a connection even if the boolean
+// value was already true before OAuth. Saves and disconnects are not reads.
+const statusRevision = ref(0);
 const cleanedOwners = new Set<string>();
 const cloudMode = () => useRuntimeConfig().public.ssrAuthEnabled === true;
-let pendingConnection: { owner: string; promise: Promise<void> } | null = null;
+let pendingConnection: { owner: string; generation: number; promise: Promise<void> } | null = null;
 
 async function credentialRequest(operation: string, key?: string) {
     const owner = currentKeyOwner();
@@ -21,6 +24,7 @@ async function credentialRequest(operation: string, key?: string) {
     // A mutation fences status reads both before it starts and while it runs.
     const generation = operation === 'status' ? kvHydrationGeneration : ++kvHydrationGeneration;
     const response = await fetch('/api/openrouter/credentials', {
+        ...(operation === 'status' ? { signal: AbortSignal.timeout(15_000) } : {}),
         method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'x-or3-account': owner },
         body: JSON.stringify({ operation, ...(key === undefined ? {} : { key }) }),
@@ -107,14 +111,20 @@ async function discardLegacyKeys(owner: string): Promise<boolean> {
 export async function refreshOpenRouterConnection(): Promise<void> {
     if (!cloudMode() || currentKeyOwner() === 'guest') return;
     const owner = currentKeyOwner();
-    if (pendingConnection?.owner === owner) return pendingConnection.promise;
+    const generation = kvHydrationGeneration;
+    if (pendingConnection?.owner === owner && pendingConnection.generation === generation) return pendingConnection.promise;
     const promise = (async () => {
         const result = await credentialRequest('status');
         if (result.persisted && !cleanedOwners.has(owner)) {
             if (await discardLegacyKeys(owner)) cleanedOwners.add(owner);
+            // A newer account or mutation may have finished during device cleanup.
+            if (owner !== currentKeyOwner() || generation !== kvHydrationGeneration) {
+                throw new Error('The connection or signed-in account changed.');
+            }
         }
+        statusRevision.value++;
     })().finally(() => { if (pendingConnection?.promise === promise) pendingConnection = null; });
-    pendingConnection = { owner, promise };
+    pendingConnection = { owner, generation, promise };
     return promise;
 }
 
@@ -363,6 +373,7 @@ export function useUserApiKey() {
     return {
         apiKey,
         connectionStatus,
+        statusRevision: computed(() => statusRevision.value),
         connected: computed(() => connectionStatus.value === 'connected'),
         setKey,
         clearKey,

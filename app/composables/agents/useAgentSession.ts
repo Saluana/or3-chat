@@ -8,6 +8,9 @@
  */
 import { computed, nextTick, reactive, shallowReactive, shallowRef, type ComputedRef } from 'vue';
 import {
+    birdAppearanceFromRecipe,
+    isBirdAppearance,
+    type BirdAppearance,
     isAgentEvent,
     isSafeErrorCode,
     safeErrors,
@@ -20,6 +23,7 @@ import {
     type TurnRecord,
 } from '../../../packages/agent-connector/src/contracts';
 import { isLinkErrorCode, type ApiEvent, type LinkErrorCode } from '../../../packages/agent-link/src/contract';
+import { birdGenerator } from '~/components/agents/bird-generator';
 import { untouchedMetadata } from '~/utils/sidebar/agent-history';
 import { connectorApi } from '~~/shared/agents/connector-api';
 import { agentName } from '~~/shared/agents/names';
@@ -32,6 +36,7 @@ import {
     type AgentAnswer,
     type AgentAnswers,
     type AgentBinding,
+    type BirdChoice,
     type AgentDraft,
     type AgentHostState,
     type AgentMessage,
@@ -124,6 +129,9 @@ export interface AgentSessionState {
     modelBusy: Record<string, boolean>;
     turns: Record<string, AgentTurn>;
     approvals: ApprovalRequest[];
+    birdIds?: string[];
+    birdPresetIds?: string[];
+    canHatch?: boolean;
     detected: DetectedAgentCard[];
     deciding: Record<string, boolean>;
     /** What the owner answered, in this tab. The connector keeps only that they did. */
@@ -169,6 +177,9 @@ function emptyState(status: AgentSessionStatus): AgentSessionState {
         modelBusy: {},
         turns: {},
         approvals: [],
+        birdIds: undefined,
+        birdPresetIds: undefined,
+        canHatch: false,
         detected: [],
         deciding: {},
         answers: {},
@@ -193,6 +204,9 @@ export interface ConnectorState {
     pastThreads?: AgentThread[];
     needsYou: { threadId?: string; kind?: NeedsYouItem['kind'] }[];
     catalog: unknown;
+    birdIds?: string[];
+    birdPresetIds?: string[];
+    canHatch?: boolean;
     /** Journal position this snapshot reflects. */
     lastEventId?: number;
 }
@@ -403,6 +417,10 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.pastBindings = snapshot.pastBindings ?? [];
         state.pastThreads = (snapshot.pastThreads ?? []).filter(t => !removed.has(t.id));
         for (const thread of state.pastThreads) knownAgentThreadIds.add(thread.id);
+        state.birdIds = snapshot.birdIds;
+        state.birdPresetIds = snapshot.birdPresetIds;
+        state.canHatch = snapshot.canHatch === true;
+        pruneBirds();
         state.detected = detectedCards(snapshot.catalog);
         state.detection = Array.isArray(snapshot.catalog) ? 'ready' : 'unavailable';
         snapshotSeq = snapshot.lastEventId;
@@ -796,6 +814,12 @@ export function createAgentSession(options: AgentSessionOptions) {
             const before = state.threads;
             const snapshot = await transport.request<ConnectorState>('GET', connectorApi.state());
             if (revision !== refreshRevision) return superseded();
+            // A restarted connector can now include the 3D appearance with
+            // an unchanged portrait. Keep sharing the read on ordinary refreshes.
+            if (state.status !== 'ready') {
+                for (const key of artwork.keys()) if (key.endsWith('/portrait')) artwork.delete(key);
+                state.decisionErrors = {};
+            }
             applySnapshot(snapshot, before);
             // Restored panes register their thread when its metadata first appears.
             if (state.status !== 'ready') await nextTick();
@@ -920,6 +944,8 @@ export function createAgentSession(options: AgentSessionOptions) {
         for (const finish of pendingStops.values()) finish();
         panes.clear();
         invalidateReads();
+        artwork.clear();
+        exportingBirds.clear();
         clearTimeout(reconnectTimer);
         failures = 0;
         connecting = false;
@@ -1982,6 +2008,117 @@ export function createAgentSession(options: AgentSessionOptions) {
         return thread;
     }
 
+    // Session-scoped and shared across tabs, sidebar rows and the current chat.
+    type BirdArt = { birdImage: string; birdAppearance?: BirdAppearance };
+    const artwork = new Map<string, Promise<BirdArt>>();
+    function birdKey(agent: AgentBinding) {
+        return [agent.id, agent.bindingGeneration, agent.bird?.lastHatch, agent.bird?.mode].join('/');
+    }
+    const exportingBirds = new Set<string>();
+    function pruneBirds() {
+        const kept = new Set(state.bindings.map(birdKey));
+        for (const key of artwork.keys()) if (!kept.has(key.slice(0, key.lastIndexOf('/')))) artwork.delete(key);
+    }
+    async function loadBird(id: string, part: 'portrait' | 'poses') {
+        return (await readBirdArt(id, part))?.birdImage;
+    }
+    async function loadBirdAppearance(id: string) {
+        if (!id.startsWith('custom-')) return;
+        return (await readBirdArt(id, 'portrait', true))?.birdAppearance;
+    }
+    async function readBirdArt(id: string, part: 'portrait' | 'poses', activeOnly = false) {
+        const agent = state.bindings.find(b => b.bird?.lastHatch === id && (!activeOnly || b.bird.mode === 'hatched'));
+        if (!agent || !transport) return;
+        if (part === 'poses' && !agent.bird?.animated) {
+            // Only a visible, motion-enabled host avatar needs to resume an interrupted export.
+            if (state.canHatch && state.status === 'ready' && id.startsWith('custom-')) {
+                void finishBird(agent.id, id);
+            }
+            return;
+        }
+        const key = birdKey(agent) + '/' + part;
+        let pending = artwork.get(key);
+        if (!pending) {
+            pending = transport.request<BirdArt>('GET', connectorApi.birdImage(agent.id, id, part))
+                .then(({ birdImage, birdAppearance }) => {
+                    if (!/^data:image\/(webp|png);base64,[a-zA-Z0-9+/]+={0,2}$/.test(birdImage)) throw Error('Invalid portrait');
+                    return part === 'portrait' && isBirdAppearance(birdAppearance) ? { birdImage, birdAppearance } : { birdImage };
+                });
+            artwork.set(key, pending);
+        }
+        try {
+            const value = await pending;
+            if (artwork.get(key) === pending) return value;
+        } catch {
+            if (artwork.get(key) === pending) artwork.delete(key);
+        }
+    }
+
+    async function finishBird(bindingId: string, id: string, render?: () => Promise<string>) {
+        if (!transport || exportingBirds.has(id)) return;
+        const epoch = scopeEpoch;
+        const binding = () => current(epoch) && state.bindings.find(b => b.id === bindingId && b.bird?.lastHatch === id);
+        exportingBirds.add(id);
+        try {
+            if (!render) {
+                const pending = await transport.request<{ recipe: string } | { animated: true }>(
+                    'GET', connectorApi.pendingHatch(bindingId, id));
+                const live = binding();
+                if (!live || !live.bird || live.bird.animated) return;
+                // A different window may already have saved the strip.
+                if ('animated' in pending) {
+                    live.bird = { ...live.bird, animated: true };
+                    return;
+                }
+                render = () => birdGenerator().animate(pending.recipe);
+            }
+            const poses = await render();
+            if (!binding()) return;
+            const saved = await mutate('PATCH', connectorApi.binding(bindingId), { birdAnimation: { id, poses } },
+                'Couldn’t save the animation.');
+            const live = binding();
+            if (saved.ok && live && live.bird) {
+                artwork.set(birdKey(live) + '/poses', Promise.resolve({ birdImage: poses }));
+                live.bird = { ...live.bird, animated: true };
+            }
+        } catch {
+            // The saved portrait remains usable until the next visit or reconnect.
+        } finally {
+            if (current(epoch)) exportingBirds.delete(id);
+        }
+    }
+
+    async function chooseBird(bindingId: string, bird: BirdChoice): Promise<AgentActionResult> {
+        const epoch = scopeEpoch;
+        const result = await mutate<{ binding?: AgentBinding }>('PATCH', connectorApi.binding(bindingId), { bird },
+            'Couldn’t save this bird. Check the connection and try again.');
+        if (!current(epoch)) return { ok: false, error: '' };
+        if (result.ok) {
+            const live = state.bindings.find(item => item.id === bindingId);
+            const saved = result.value.binding;
+            if (live && saved?.bird && saved.id === bindingId && saved.bindingGeneration === live.bindingGeneration) {
+                live.bird = saved.bird;
+                pruneBirds();
+                if (bird.kind === 'hatched' && bird.art && saved.bird.mode === 'hatched' && saved.bird.lastHatch === bird.id) {
+                    artwork.set(birdKey(live) + '/portrait', Promise.resolve({
+                        birdImage: bird.art.portrait,
+                        birdAppearance: birdAppearanceFromRecipe(bird.art.recipe),
+                    }));
+                }
+                return { ok: true };
+            }
+            return { ok: false, error: 'The agent changed. Reopen settings and try again.' };
+        }
+        // The write may have reached the computer even if its reply was lost.
+        if (!result.status && await refresh() && current(epoch)) {
+            const saved = state.bindings.find(item => item.id === bindingId)?.bird;
+            if (saved?.mode === bird.kind &&
+                (bird.kind !== 'hatched' || bird.id === saved.lastHatch) &&
+                (bird.kind !== 'preset' || (saved.mode === 'preset' && bird.id === saved.id))) return { ok: true };
+        }
+        return result;
+    }
+
     async function change(
         path: string,
         body: unknown,
@@ -2027,6 +2164,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             isAgentThreadId(threadId) || state.threads.some((t) => t.id === threadId),
         sendMessage,
         sendWhileWorking,
+        heldPreview(threadId: string) {
+            if (state.readingLocked || state.held?.threadId !== threadId || !heldInput) return '';
+            const text = heldInput.text.trim().replace(/\s+/g, ' ');
+            const count = heldInput.files.length;
+            return [text.length > 80 ? text.slice(0, 79) + '…' : text,
+                count ? count + (count === 1 ? ' attachment' : ' attachments') : ''].filter(Boolean).join(' · ');
+        },
         holdMessage,
         cancelHeld,
         sendHeld,
@@ -2090,6 +2234,10 @@ export function createAgentSession(options: AgentSessionOptions) {
         cardFor,
         signIn,
         cancelSignIn: () => signInAttempt?.abort(),
+        chooseBird,
+        finishBird,
+        loadBird,
+        loadBirdAppearance,
         renameAgent: (bindingId: string, displayName: string) =>
             change(connectorApi.binding(bindingId), { displayName }, 'Couldn’t rename the agent. Try again.', 'PATCH'),
         disconnectAgent: (bindingId: string) =>
@@ -2105,17 +2253,18 @@ export type AgentSession = ReturnType<typeof createAgentSession>;
 
 let shared: AgentSession | null = null;
 
-function identity() {
+/** Whose agents these are: the account and workspace in this tab. */
+export function agentScope() {
     return `${getLocalWorkspaceSession()?.user?.id ?? 'local'}|${getActiveWorkspaceId() ?? 'local'}`;
 }
 
 /** Logout or an account/workspace switch drops everything at once. */
 function watchScope(session: AgentSession) {
     if (typeof window === 'undefined') return;
-    let owner = identity();
+    let owner = agentScope();
     let account = getLocalWorkspaceSession()?.user?.id;
     const check = () => {
-        const next = identity();
+        const next = agentScope();
         if (next === owner) return;
         owner = next;
         const nextAccount = getLocalWorkspaceSession()?.user?.id;
@@ -2129,7 +2278,7 @@ function watchScope(session: AgentSession) {
 export function useAgentSession(): AgentSession {
     if (!shared) {
         shared = createAgentSession({
-            transport: createAgentTransport(identity),
+            transport: createAgentTransport(agentScope),
             ...(agentClientKind() === 'linked' && { retryDelays: LINKED_RETRY_DELAYS }),
         });
         watchScope(shared);

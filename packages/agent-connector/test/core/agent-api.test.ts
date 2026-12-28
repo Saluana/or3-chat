@@ -274,6 +274,136 @@ test('the installer signs its agent in, and says how big things are in plain siz
     assert.equal((await f.ask('POST', '/api/sign-in', { agentKey: 'hermes' })).code, 'host_only');
 });
 
+test('only the host chooses a catalog bird and only the active choice is shared', async (t) => {
+    const f = await setup(t);
+    const host = f.api.connect({ kind: 'local' });
+    const path = connectorApi.binding('binding');
+    const patch = (body: object) => host.request({ method: 'PATCH', path, body });
+    const hatch = { bird: { kind: 'hatched', id: 'pip' } };
+    assert.equal((await f.ask('PATCH', path, hatch)).code, 'host_only');
+    for (const body of [{ bird: null }, { bird: 'pip' }, { bird: { kind: 'base', id: 'pip' } },
+        { bird: { kind: 'preset', id: '../untrusted' } }, { bird: { kind: 'preset', id: 'pebble' } },
+        { bird: { kind: 'hatched', id: '../untrusted' } }, { ...hatch, displayName: 'New' }]) {
+        assert.equal((await patch(body)).status, 400);
+    }
+    assert.equal(f.store.getBinding(owner, 'binding').bird, undefined);
+    assert.equal((await patch(hatch)).status, 200);
+    assert.equal((await patch({ displayName: 'Personal' })).status, 200);
+    const state = await f.ask('GET', '/api/state');
+    assert.equal(state.birdIds, undefined);
+    assert.equal(state.birdPresetIds, undefined);
+    assert.deepEqual(state.bindings[0].bird, { mode: 'hatched', lastHatch: 'pip' });
+    const preset = { bird: { kind: 'preset', id: 'maple' } };
+    assert.equal((await f.ask('PATCH', path, preset)).code, 'host_only');
+    assert.equal((await patch(preset)).status, 200);
+    assert.deepEqual(f.store.getBinding(owner, 'binding').bird, { mode: 'preset', id: 'maple', lastHatch: 'pip' });
+    assert.deepEqual((await f.ask('GET', '/api/state')).bindings[0].bird, { mode: 'preset', id: 'maple' });
+    assert.equal((await patch({ bird: { kind: 'base' } })).status, 200);
+    assert.deepEqual((await f.ask('GET', '/api/state')).bindings[0].bird, { mode: 'base' });
+    assert.deepEqual(f.store.getBinding(owner, 'binding').bird, { mode: 'base', lastHatch: 'pip' });
+    f.access.agentIds = [];
+    assert.deepEqual((await f.ask('GET', '/api/state')).bindings, []);
+});
+
+test('a hatch stays with one profile across pause, restart and restoring its disconnected binding', t => {
+    const f = fixture(t);
+    f.store.createBinding(binding('other'));
+    f.store.chooseBird(owner, 'binding', { kind: 'hatched', id: 'pip' });
+    f.store.chooseBird(owner, 'binding', { kind: 'hatched', id: 'crow' });
+    f.store.setBindingStatus(owner, 'binding', 'paused');
+    const store = f.reopen();
+    assert.equal(store.getBinding(owner, 'binding').bird?.lastHatch, 'crow');
+    const old = store.setBindingStatus(owner, 'binding', 'disconnected');
+    const restored = store.createBinding({ ...binding(), bindingGeneration: old.bindingGeneration + 1 });
+    assert.deepEqual(restored.bird, { mode: 'hatched', lastHatch: 'crow' });
+    assert.equal(store.getBinding(owner, 'other').bird, undefined);
+    assert.throws(() => store.chooseBird('other-owner', 'binding', { kind: 'base' }));
+});
+
+test('generated art is local until kept, shared only while active, and replaced atomically', async t => {
+    const f = await setup(t);
+    const host = f.api.connect({ kind: 'local' });
+    const patch = (body: object) => host.request({ method: 'PATCH', path: connectorApi.binding('binding'), body });
+    const id = 'custom-12345678-1234-4123-8123-123456789abc';
+    const birdAppearance = { bodyColor: '#ccff00', hat: 'wingedCap', irises: true, irisColor: '#7f4abe', eyeSize: 1 };
+    const recipe = JSON.stringify({ version: 1, pose: 'portrait', preset: 'private', seed: 829,
+        config: { ...birdAppearance, name: 'Private', photo: 'https://example.invalid', speed: 1, prop: 'none' } });
+    function image(frames: number) {
+        const header = Buffer.alloc(30);
+        header.write('RIFF');
+        header.write('WEBPVP8X', 8);
+        header.writeUIntLE(96 * frames - 1, 24, 3);
+        header.writeUIntLE(95, 27, 3);
+        return 'data:image/webp;base64,' + header.toString('base64');
+    }
+    const portrait = image(2);
+    const poses = image(41);
+    const bird = { kind: 'hatched', id, art: { recipe, portrait } };
+    const get = connectorApi.birdImage('binding', id, 'portrait');
+    const animate = { birdAnimation: { id, poses } };
+    assert.equal((await patch({ bird: { ...bird, art: { recipe, portrait: poses } } })).status, 400);
+    assert.equal((await patch({ bird: { ...bird, art: { recipe, portrait: 'https://example.invalid' } } })).status, 400);
+    assert.equal((await patch({ bird })).status, 200);
+    assert.equal((await f.ask('PATCH', connectorApi.binding('binding'), animate)).code, 'host_only');
+    const pending = connectorApi.pendingHatch('binding', id);
+    assert.equal((await f.ask('GET', pending)).code, 'host_only');
+    assert.deepEqual((await host.request({ method: 'GET', path: pending })).body, { recipe });
+    const visible = { birdImage: portrait, birdAppearance };
+    assert.deepEqual(await f.ask('GET', get), { status: 200, ...visible });
+    assert.deepEqual((await host.request({ method: 'GET', path: get })).body, visible);
+    Object.assign(f.access, { unlocked: false, lockReading: true });
+    assert.equal((await f.ask('GET', get)).code, 'locked');
+    f.access.unlocked = true;
+    assert.equal((await f.ask('GET', connectorApi.birdImage('binding', id, 'poses'))).status, 404);
+    f.access.agentIds = [];
+    assert.equal((await f.ask('GET', get)).code, 'agent_not_shared');
+    f.access.agentIds = ['binding'];
+    await patch({ bird: { kind: 'base' } });
+    assert.equal((await f.ask('GET', get)).status, 404);
+    assert.deepEqual((await host.request({ method: 'GET', path: get })).body, { birdImage: portrait });
+    assert.equal((await patch(animate)).status, 200);
+    assert.deepEqual((await host.request({ method: 'GET', path: pending })).body, { animated: true });
+    assert.equal(f.store.getBinding(owner, 'binding').bird?.mode, 'base');
+    await patch({ bird: { kind: 'hatched', id } });
+    assert.deepEqual((await f.ask('GET', '/api/state')).bindings[0].bird, { mode: 'hatched', lastHatch: id, animated: true });
+    assert.deepEqual(await f.ask('GET', connectorApi.birdImage('binding', id, 'poses')), { status: 200, birdImage: poses });
+    assert.deepEqual(await f.ask('GET', get), { status: 200, ...visible });
+    const next = id.replace('1234', '5678');
+    const unsupported = recipe.replace('wingedCap', 'https://example.invalid');
+    assert.equal((await patch({ bird: { ...bird, id: next, art: { recipe: unsupported, portrait } } })).status, 200);
+    assert.equal((await f.ask('GET', get)).status, 404);
+    assert.deepEqual(await f.ask('GET', connectorApi.birdImage('binding', next, 'portrait')), { status: 200, birdImage: portrait });
+    assert.notEqual((await patch(animate)).status, 200);
+    assert.equal((await host.request({ method: 'GET', path: pending })).status, 404);
+    assert.equal(f.store.readBird(owner, 'binding', id, 'portrait'), undefined);
+    assert.equal(f.store.readBird(owner, 'binding', next, 'poses'), undefined);
+});
+
+test('a completed hatch saved before restart renders locally and on a linked device without re-export', async t => {
+    const f = fixture(t);
+    const id = 'custom-aa345678-1234-4123-8123-123456789abc';
+    const portrait = 'data:image/webp;base64,QUJD';
+    const birdAppearance = { bodyColor: '#7758bc', hat: 'wingedCap', irises: true, irisColor: '#8451c4' };
+    const recipe = JSON.stringify({ version: 1, pose: 'portrait', preset: 'barry',
+        config: { ...birdAppearance, name: 'Local', prop: 'none', speed: 1, accessory: 'none' } });
+    f.store.chooseBird(owner, 'binding', { kind: 'hatched', id, art: { recipe, portrait } });
+    f.store.saveBirdPoses(owner, 'binding', id, 'saved strip');
+
+    const store = f.reopen();
+    const api = new AgentApi({ store, runtime });
+    await api.start();
+    t.after(() => api.close());
+    const host = api.connect({ kind: 'local' });
+    const device = api.connect({ kind: 'device', deviceId: 'tablet',
+        access: () => ({ agentIds: ['binding'], unlocked: true, approvals: false, lockReading: false }) });
+    for (const client of [host, device]) {
+        const path = connectorApi.birdImage('binding', id, 'portrait');
+        assert.deepEqual(await client.request({ method: 'GET', path }), { status: 200, body: { birdImage: portrait, birdAppearance } });
+    }
+    assert.equal(store.readBird(owner, 'binding', id, 'recipe'), recipe);
+    assert.equal(store.readBird(owner, 'binding', id, 'poses'), 'saved strip');
+});
+
 test('sends, queue mutations and detached answers are rejected while a chat is being deleted', async t => {
     const f = fixture(t);
     let releaseDelete!: () => void;
@@ -440,4 +570,39 @@ test('late Stop leaves an unrelated new send and its queue alone', async t => {
     assert.equal(stopped.turn.state, 'completed');
     assert.equal(f.store.getTurn(owner, active.requestId).state, 'dispatched');
     assert.equal(f.store.getQueued(owner, f.thread.id, 'later')?.state, 'waiting');
+});
+
+test('device state projection resolves access once and notifies subscribers when a failed turn holds queued follow-ups', async t => {
+    const f = fixture(t);
+    for (let i = 0; i < 40; i++) f.store.createThread(owner, { bindingId: 'binding', title: `Chat ${i}` });
+    const api = new AgentApi({ store: f.store, runtime });
+    await api.start();
+    t.after(() => api.close());
+
+    let accessReads = 0;
+    const device = api.connect({
+        kind: 'device',
+        deviceId: 'tablet',
+        access: () => {
+            accessReads++;
+            return { agentIds: ['binding'], unlocked: true, approvals: false, lockReading: false };
+        },
+    });
+    const state = await device.request({ method: 'GET', path: connectorApi.state() });
+    assert.equal(state.status, 200);
+    // Once for authorization, once for projecting the entire 41-thread response.
+    assert.ok(accessReads <= 3, `expected constant access reads, got ${accessReads}`);
+
+    const events: ApiEvent[] = [];
+    const unsubscribe = device.subscribe({ send: (event) => { events.push(event); }, end() {} });
+    t.after(unsubscribe);
+    const turn = f.queue('turn-fail-hold');
+    f.store.markDispatched(owner, turn.requestId);
+    f.store.enqueue(owner, f.thread.id, { id: 'follow-up-1', text: 'Next step', files: [], state: 'waiting' });
+    events.length = 0;
+
+    f.store.markFailed(owner, turn.requestId, 'agent_error');
+    await wait(20);
+    assert.ok(events.some(e => e.type === 'reset'));
+    assert.equal(f.store.listQueued(owner, f.thread.id)[0]?.state, 'held');
 });

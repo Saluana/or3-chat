@@ -26,6 +26,7 @@ import {
     chatBottomPadding,
     DEFAULT_INPUT_HEIGHT, inputWrapperClass, innerInputContainerClass,
 } from '~/components/chat/message-layout';
+import AgentMessageTime from './AgentMessageTime.vue';
 import ChatMessage from '~/components/chat/ChatMessage.vue';
 import ReasoningAccordion from '~/components/chat/ReasoningAccordion.vue';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
@@ -76,7 +77,13 @@ const { height: noticesHeight } = useObservedElementSize(notices, undefined, 'bo
 const inputHeight = computed(() => Math.round(composerHeight.value + noticesHeight.value));
 const bottomPad = computed<number>((previous) => {
     if (!viewActive.value && previous !== undefined) return previous;
-    return chatBottomPadding(inputHeight.value, height.value, isMobile.value);
+    const input = inputHeight.value;
+    if (approvals.value.some(request => request.kind === 'approval')) return input + 20;
+    const normal = chatBottomPadding(input, height.value, isMobile.value);
+    // Save room for both sides of a short exchange on compact windows.
+    if (!height.value) return normal;
+    const gap = Math.max(20, Math.round((height.value - input - 280) / 3));
+    return Math.min(normal, input + gap);
 });
 function onInputResize({ height }: { height: number }) {
     if (height > 0) composerHeight.value = height;
@@ -107,19 +114,30 @@ function withoutQuestionEcho(text: string, question: ApprovalRequest) {
 const messages = computed(() => {
     if (!thread.value) return [];
     const rows = session.state.messages[thread.value.id] ?? [];
-    const forms = session.state.approvals.filter(a => a.threadId === thread.value?.id && a.kind === 'question' &&
-        a.form?.length && a.status !== 'cancelled');
-    if (!forms.length) return rows;
-    return rows.flatMap(row => {
-        if (row.role !== 'assistant') return [row];
-        let content = row.content;
-        for (const form of forms) {
-            if (form.requestId === row.requestId) content = withoutQuestionEcho(content, form);
+    const formsByRequest = new Map<string, ApprovalRequest[]>();
+    for (const approval of session.state.approvals) {
+        if (approval.threadId !== thread.value.id || approval.kind !== 'question' ||
+            !approval.form?.length || approval.status === 'cancelled') continue;
+        const list = formsByRequest.get(approval.requestId);
+        if (list) list.push(approval);
+        else formsByRequest.set(approval.requestId, [approval]);
+    }
+    if (!formsByRequest.size) return rows;
+    const out: AgentMessage[] = [];
+    for (const row of rows) {
+        const forms = row.role === 'assistant' && row.requestId ? formsByRequest.get(row.requestId) : undefined;
+        if (!forms) {
+            out.push(row);
+            continue;
         }
-        if (content === row.content) return [row];
-        if (!content && !row.media?.length && !row.incomplete && !session.state.reasoning[row.requestId!]) return [];
-        return [{ ...row, content }];
-    });
+        let content = row.content;
+        for (const form of forms) content = withoutQuestionEcho(content, form);
+        if (content === row.content) out.push(row);
+        else if (content || row.media?.length || row.incomplete || session.state.reasoning[row.requestId!]) {
+            out.push({ ...row, content });
+        }
+    }
+    return out;
 });
 const last = computed(() => messages.value.at(-1));
 const waiting = computed(() => working.value && last.value?.role === 'user' && !approvals.value.some(a => !a.detached));
@@ -160,25 +178,52 @@ const requestRow = (request: ApprovalRequest): Row => ({ id: `${request.kind}:${
 /** Whatever is waiting for the owner comes last, so the newest text never pushes it out of reach. */
 const rows = computed<Row[]>(() => {
     const list = displayMessages.value;
+    const closedByRequest = new Map<string, Row[]>();
+    for (const question of closed.value) {
+        const bucket = closedByRequest.get(question.requestId);
+        const item = requestRow(question);
+        if (bucket) bucket.push(item);
+        else closedByRequest.set(question.requestId, [item]);
+    }
+    const lastIndex = new Map<string, number>();
+    if (closedByRequest.size) {
+        for (let i = 0; i < list.length; i++) {
+            const requestId = list[i]!.requestId;
+            if (requestId && closedByRequest.has(requestId)) lastIndex.set(requestId, i);
+        }
+    }
+    const keys = replyKeys.value;
     const result: Row[] = [];
-    list.forEach((message, index) => {
-        result.push({ id: message.id, key: replyKeys.value.get(message.id), message });
+    for (let index = 0; index < list.length; index++) {
+        const message = list[index]!;
+        result.push({ id: message.id, key: keys.get(message.id), message });
         const { requestId } = message;
-        if (requestId && !list.slice(index + 1).some(other => other.requestId === requestId))
-            result.push(...closed.value.filter(question => question.requestId === requestId).map(requestRow));
-    });
-    return [...result, ...approvals.value.map(requestRow)];
+        if (requestId && lastIndex.get(requestId) === index) {
+            result.push(...closedByRequest.get(requestId)!);
+        }
+    }
+    for (const request of approvals.value) result.push(requestRow(request));
+    return result;
 });
 const announcement = computed(() => {
     return waitingFor.value || (waiting.value ? progress.value || `Waiting for ${name.value}` : '');
 });
-/** A typed "yes" only counts for a request the owner can see. On a small screen the end of it is enough. */
+/** A typed "yes" only counts for a request the owner can see. Keep tall requests on explicit buttons. */
 function showRequest(approvalId: string) {
-    const card = container.value?.querySelector(`[data-msg-id="${CSS.escape(`approval:${approvalId}`)}"] .approval`)?.getBoundingClientRect();
+    const cardElement = container.value?.querySelector(`[data-msg-id="${CSS.escape(`approval:${approvalId}`)}"] .approval`);
+    const card = cardElement?.getBoundingClientRect();
     const list = container.value?.querySelector('.or3-scroll')?.getBoundingClientRect();
-    if (card && list) {
+    if (cardElement && card && list) {
         const end = list.bottom - inputHeight.value;
-        if (card.bottom > list.top && card.bottom <= end && (card.top >= list.top || card.height > end - list.top)) return true;
+        if (card.height > end - list.top) {
+            cardElement.scrollIntoView?.({ block: 'start' });
+            return false;
+        }
+        if (card.top >= list.top && card.bottom <= end) {
+            return !Array.from(cardElement.querySelectorAll('.approval__target')).some(
+                target => target.scrollHeight > target.clientHeight || target.scrollWidth > target.clientWidth
+            );
+        }
     }
     scroller.value?.scrollToBottom?.({ smooth: false });
     return false;
@@ -316,7 +361,7 @@ watch(() => last.value?.id, (id, previous) => {
         <template v-if="thread && binding">
             <header class="flex justify-center px-4 py-2.5">
                 <div class="agent-name">
-                    <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" size="sm" :sleeping="!presence.online" />
+                    <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :bird="binding.bird" size="sm" :sleeping="!presence.online" />
                     <span class="truncate">{{ name }}</span>
                     <span v-if="waiting && progress && progress !== 'Thinking'"
                         class="max-w-[40cqw] truncate text-xs font-normal text-(--md-on-surface-variant)"
@@ -364,6 +409,9 @@ watch(() => last.value?.id, (id, previous) => {
                             @retry="composer?.reviewAgentRetry()"
                             @fork="fork"
                             @reuse-text="composer?.reuseAgentText($event)">
+                            <template v-if="message.role === 'assistant' && !message.streaming && !message.incomplete && message.createdAt" #agent-receipt>
+                                <AgentMessageTime :at="message.createdAt" />
+                            </template>
                             <template #agent-media>
                                 <div v-if="message.media?.length" class="not-prose flex flex-wrap items-start gap-2" :class="{ 'mt-3': message.content }">
                                     <AgentMessageMedia v-for="file in message.media" :key="file.id"

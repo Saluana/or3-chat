@@ -12,6 +12,8 @@ const MAX_PIPES = 16;
 export interface ThisMacHost extends HostProvider {
     /** False when it can't be taken. */
     open(id: number, origin: string, wire: LocalWire): boolean;
+    /** The shell's handle for this exact pipe while it remains open. */
+    idOf(pipe: MessagePipe): number | undefined;
     receive(id: number, frame: Uint8Array): void;
     end(id: number, reason: PipeEnd): void;
 }
@@ -41,6 +43,9 @@ export function createThisMacHost(): ThisMacHost {
             void local.pipe.closed.then(() => open.delete(id));
             inbox.push(local.pipe);
             return true;
+        },
+        idOf(pipe) {
+            for (const [id, local] of open) if (local.pipe === pipe) return id;
         },
         receive: (id, frame) => open.get(id)?.receive(frame),
         end: (id, reason) => open.get(id)?.end(reason),

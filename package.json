@@ -194,6 +194,7 @@
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1194.0",
         "@cfworker/json-schema": "4.1.9",
+        "@modelcontextprotocol/sdk": "1.32.3",
         "@noble/hashes": "^2.5.1",
         "@nuxt/ui": "4.13.3",
         "@openrouter/sdk": "^1.5.266",
@@ -229,6 +230,7 @@
         "lru-cache": "^11.6.4",
         "mammoth": "^1.13.1",
         "nuxt": "4.7.1",
+        "oidc-provider": "9.16.3",
         "or3-provider-basic-auth": "0.0.23",
         "or3-provider-clerk": "0.0.16",
         "or3-provider-convex": "0.0.33",
@@ -284,6 +286,7 @@
         "@tauri-apps/cli": "2.13.1",
         "@types/jsonwebtoken": "^9.0.10",
         "@types/node": "^24.19.5",
+        "@types/oidc-provider": "9.16.1",
         "@types/better-sqlite3": "^9.6.0",
         "@types/semver": "^7.8.0",
         "@types/spark-md5": "^3.0.5",

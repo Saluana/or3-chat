@@ -151,7 +151,10 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
             }
             const queued = /^\/api\/threads\/[^/]+\/queue(?:\/([^/]+))?(\/send)?$/.exec(path);
             if (queued) return queue(method, queued[1], body as QueuePost) as T;
-            if (method === 'POST' && path === '/api/threads') return { thread: agentThread({ id: 'thread-new' }) } as T;
+            if (method === 'POST' && path === '/api/threads') {
+                const { bindingId } = body as { bindingId: string };
+                return { thread: agentThread({ id: 'thread-new', bindingId }) } as T;
+            }
             return {} as T;
         },
     };

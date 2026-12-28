@@ -35,6 +35,17 @@ const screen = computed<Screen>(() => {
 const login = computed(() => !inUse.value && (screen.value === 'sign-in' || screen.value === 'server'));
 const panel = computed(() => inUse.value && !status.value?.problem && screen.value !== 'offline');
 const localChats = useLocalChats();
+/** The panel is as narrow as a phone, but it is on a Mac: controls keep their desktop size. */
+const compact = {
+    props: { button: { size: 'sm' as const } },
+    ui: {
+        button: { base: 'max-md:min-h-0! max-md:px-3! max-md:text-[14px]!' },
+        input: { base: 'max-lg:text-[14px]! max-md:min-h-0! max-md:text-[14px]!' },
+    },
+};
+
+/** While the server in use has a trouble state, chats can open locally in this window. */
+const offline = computed(() => status.value?.inUse && status.value.problem ? status.value.origin : undefined);
 const title = computed(() => {
     switch (screen.value) {
         case 'server': return 'Switch server';
@@ -99,41 +110,43 @@ async function forgotten() {
             <UButton color="neutral" variant="link" size="sm" :icon="iconBack" data-back @click="backToSignIn">Back</UButton>
         </DesktopServer>
     </LockPageShell>
-    <FocusScope v-else as="main" class="desktop-screen" :class="{ 'desktop-screen--panel': panel }" :trapped="panel" :loop="panel"
-        @mount-auto-focus.prevent @unmount-auto-focus.prevent @keydown.esc="closePanel">
-        <header v-if="panel" class="desktop-screen__bar">
-            <UButton v-if="screen !== 'agents'" color="neutral" variant="ghost" square :icon="iconBack" :aria-label="screen === 'server' ? 'Back to settings' : 'Back to agents'" data-back
-                @click="show(screen === 'server' ? 'settings' : 'agents')" />
-            <h1 ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
-            <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" square :icon="iconSettings" aria-label="Settings" data-settings
-                @click="show('settings')" />
-            <UButton color="neutral" variant="ghost" square :icon="iconClose" aria-label="Close" data-workspace @click="server.open()" />
-        </header>
-        <nav v-else class="desktop-screen__nav" aria-label="OR3">
-            <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" :icon="iconBack" data-back @click="show('offline')">Back</UButton>
-            <UButton v-else-if="screen !== 'offline'" color="neutral" variant="ghost" :icon="iconBack" data-back
-                @click="show('agents')">Agents</UButton>
-            <span class="flex-1" />
-            <UButton v-if="screen !== 'settings'" color="neutral" variant="ghost" :icon="iconSettings" data-settings
-                @click="show('settings')">Settings</UButton>
-        </nav>
+    <UTheme v-else v-bind="panel ? compact : {}">
+        <FocusScope as="main" class="desktop-screen" :class="{ 'desktop-screen--panel': panel }" :trapped="panel" :loop="panel"
+            @mount-auto-focus.prevent @unmount-auto-focus.prevent @keydown.esc="closePanel">
+            <header v-if="panel" class="desktop-screen__bar">
+                <UButton v-if="screen !== 'agents'" color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconBack" :aria-label="screen === 'server' ? 'Back to settings' : 'Back to agents'" data-back
+                    @click="show(screen === 'server' ? 'settings' : 'agents')" />
+                <h1 ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
+                <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconSettings" aria-label="Settings" data-settings
+                    @click="show('settings')" />
+                <UButton color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconClose" aria-label="Close" data-workspace @click="server.open()" />
+            </header>
+            <nav v-else class="desktop-screen__nav" aria-label="OR3">
+                <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" :icon="iconBack" data-back @click="show('offline')">Back</UButton>
+                <UButton v-else-if="screen !== 'offline'" color="neutral" variant="ghost" :icon="iconBack" data-back
+                    @click="show('agents')">Agents</UButton>
+                <span class="flex-1" />
+                <UButton v-if="screen !== 'settings'" color="neutral" variant="ghost" :icon="iconSettings" data-settings
+                    @click="show('settings')">Settings</UButton>
+            </nav>
 
-        <div class="desktop-screen__column">
-            <h1 v-if="!panel" ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
+            <div class="desktop-screen__column">
+                <h1 v-if="!panel" ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
 
-            <DesktopServer v-if="screen === 'server' || screen === 'offline'" :key="screen" class="desktop-screen__server" :server="server" :mode="screen"
-                @agents="openOfflineAgents" @done="show('agents')" />
-            <template v-else-if="screen === 'agents'">
-                <p v-if="status?.old" class="desktop-screen__note">Update your OR3 server to use agents at {{ host }}.</p>
-                <DesktopAgentsPage />
-            </template>
-            <template v-else>
-                <DesktopSettings @forgotten="forgotten" />
-                <!-- Chats made without an account stay here. Signing in never moves them. -->
-                <UButton v-if="localChats" color="neutral" variant="link" class="self-start px-0!" data-chats @click="toChats">Chats without an account</UButton>
-            </template>
-        </div>
-    </FocusScope>
+                <DesktopServer v-if="screen === 'server' || screen === 'offline'" :key="screen" class="desktop-screen__server" :server="server" :mode="screen"
+                    @agents="openOfflineAgents" @done="show('agents')" />
+                <template v-else-if="screen === 'agents'">
+                    <p v-if="status?.old" class="desktop-screen__note">Update your OR3 server to use agents at {{ host }}.</p>
+                    <DesktopAgentsPage :offline="offline" />
+                </template>
+                <template v-else>
+                    <DesktopSettings @forgotten="forgotten" />
+                    <!-- Chats made without an account stay here. Signing in never moves them. -->
+                    <UButton v-if="localChats" color="neutral" variant="link" class="self-start px-0!" data-chats @click="toChats">Chats without an account</UButton>
+                </template>
+            </div>
+        </FocusScope>
+    </UTheme>
 </template>
 
 <style scoped>
@@ -162,7 +175,7 @@ async function forgotten() {
 /* The dashboard's look, since that is where these are without a server. The shell rounds the corners. */
 .desktop-screen__bar {
     position: sticky;
-    z-index: 1;
+    z-index: 2;
     top: 0;
     display: flex;
     flex: none;
@@ -183,7 +196,7 @@ async function forgotten() {
     padding: clamp(1.5rem, 8vh, 5rem) 1.5rem 3rem;
 }
 .desktop-screen--panel .desktop-screen__column { padding-block: 1.5rem 2rem; }
-.desktop-screen__title { margin: 0; font-size: clamp(1.375rem, 4vw, 1.75rem); font-weight: 650; line-height: 1.25; text-align: center; text-wrap: balance; }
+.desktop-screen__title { margin: 0; font-size: clamp(1.375rem, 4vw, 1.75rem); font-weight: 650; line-height: 1.25; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
 .desktop-screen__bar .desktop-screen__title { flex: 1; padding-inline-start: 0.5rem; font-size: 1.0625rem; text-align: start; }
 .desktop-screen__title:focus { outline: none; }
 .desktop-screen__server { max-width: 21rem; margin-inline: auto; }

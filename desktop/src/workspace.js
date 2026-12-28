@@ -20,6 +20,8 @@
         value: Object.freeze({
             version: 1,
             ...(options.agents && {
+                showBird: (bindingId) => quietly({ cmd: 'showBird', bindingId }),
+                showRename: (bindingId) => quietly({ cmd: 'showRename', bindingId }),
                 openPipe(listener) {
                     const id = ++serial;
                     pipes.set(id, listener);
@@ -37,4 +39,21 @@
             takeSignIn: () => send({ cmd: 'takeSignIn' }),
         }),
     });
+    // The app's screens open over this page, so they take its mode and theme. Only the two names are sent.
+    const modes = ['light', 'dark', 'light-high-contrast', 'dark-high-contrast', 'light-medium-contrast', 'dark-medium-contrast'];
+    let told;
+    function look() {
+        const root = document.documentElement;
+        const mode = modes.find((name) => root.classList.contains(name));
+        const theme = root.getAttribute('data-theme') ?? undefined;
+        if (!mode || told === mode + ' ' + theme) return;
+        told = mode + ' ' + theme;
+        // One that didn't arrive counts as untold.
+        send({ cmd: 'look', mode, ...(theme && { theme }) }).catch(() => (told = undefined));
+    }
+    // The page's first script may still change what the server wrote, so this waits for the finished page.
+    addEventListener('DOMContentLoaded', () => {
+        look();
+        new MutationObserver(look).observe(document.documentElement, { attributeFilter: ['class', 'data-theme'] });
+    }, { once: true });
 })();

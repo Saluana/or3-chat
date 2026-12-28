@@ -87,5 +87,5 @@ async function tryAgain() {
 .desktop-server__line { font-size: 1rem; line-height: 1.5; text-align: center; text-wrap: balance; }
 .desktop-server__ways { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.25rem 1rem; }
 .desktop-server__label { font-size: 0.9375rem; font-weight: 500; }
-.desktop-server__error { font-size: 0.875rem; line-height: 1.45; color: var(--md-error); overflow-wrap: anywhere; }
+.desktop-server__error { font-size: 0.875rem; line-height: 1.45; color: color-mix(in srgb, var(--md-error) 76%, var(--md-on-surface)); overflow-wrap: anywhere; }
 </style>

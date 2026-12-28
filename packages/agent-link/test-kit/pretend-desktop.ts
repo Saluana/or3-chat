@@ -1,5 +1,5 @@
 /** The Mac app's bridge without a Mac app. Put it on `window` under `DESKTOP_BRIDGE_KEY`. */
-import { isDesktopSettingsChange, type DesktopBridge, type DesktopNotification, type DesktopSettings, type ServerRequest, type ServerStatus } from '../src/contract/index.ts';
+import { isDesktopSettingsChange, type DesktopBridge, type DesktopNotification, type DesktopSettings, type ServerRequest, type ServerStatus, type WorkspaceLook } from '../src/contract/index.ts';
 import type { PretendConnector } from './pretend-connector.ts';
 
 export interface PretendDesktop extends DesktopBridge {
@@ -11,6 +11,8 @@ export interface PretendDesktop extends DesktopBridge {
     readonly servers: Map<string, Omit<ServerStatus, 'origin' | 'inUse'>>;
     /** The workspace in use can't be shown. */
     setProblem(problem: ServerStatus['problem']): void;
+    /** The server's page changed how it looks. Null when no server is in use. */
+    setLook(next: WorkspaceLook | null): void;
     /** Ends every event stream, as a connector crash would. */
     crash(): void;
 }
@@ -23,6 +25,8 @@ export function pretendDesktop(connector: PretendConnector): PretendDesktop {
     let inUse = false;
     let problem: ServerStatus['problem'];
     const about = (origin: string): ServerStatus => ({ origin, inUse, ...(servers.get(origin) ?? { old: false, problem: 'unreachable' }) });
+    let look: WorkspaceLook | null = null;
+    const looking = new Set<(look: WorkspaceLook | null) => void>();
     const streams = new Set<() => void>();
     const opened: string[] = [];
     const notified: DesktopNotification[] = [];
@@ -34,6 +38,15 @@ export function pretendDesktop(connector: PretendConnector): PretendDesktop {
         servers,
         setProblem(next) {
             problem = next;
+        },
+        setLook(next) {
+            look = next;
+            for (const listener of looking) listener(look);
+        },
+        look(listener) {
+            looking.add(listener);
+            queueMicrotask(() => { if (looking.has(listener)) listener(look); });
+            return () => { looking.delete(listener); };
         },
         async server(request = { action: 'status' }) {
             asked.push(request);

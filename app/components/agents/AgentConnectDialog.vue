@@ -6,6 +6,9 @@ import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import AgentConnectList from './AgentConnectList.vue';
 import AgentListSkeleton from './AgentListSkeleton.vue';
+import CloudAgentAdd from './cloud/CloudAgentAdd.vue';
+import { useCloudOffered } from '~/composables/agents/cloud/useCloudAgents';
+import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import DesktopAgentList from '~/features/desktop/DesktopAgentList.vue';
 import { desktopBridge } from '~/features/desktop/shell';
 import { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
@@ -21,6 +24,13 @@ const unreachable = computed(() => ['reconnecting', 'idle', 'disabled'].includes
 const userEnabled = computed(() => session.state.host?.userEnabled === true);
 const found = computed(() => session.state.detected.length > 0);
 const enabling = ref(false);
+/** A cloud agent is being set up. */
+const cloudSetup = ref(false);
+const linked = useLinkedDevice();
+const cloudOffered = useCloudOffered();
+/** The agents of this computer, which only it can add. */
+const showLocal = computed(() => !cloudSetup.value && !linked &&
+    (!cloudOffered.value || access.trustedClient || access.visible.value));
 const actions = useAgentCardActions(openThread);
 const { errors } = actions;
 
@@ -34,7 +44,7 @@ watch(() => props.open, (open) => {
 
 /** Looks again each time, so an agent made since is offered. What is already known stays on screen meanwhile. */
 async function look() {
-    if (await session.connect() && !inApp) await session.rescan();
+    if (await session.connect() && !inApp && !linked) await session.rescan();
 }
 
 function openThread(threadId: string) {
@@ -65,8 +75,8 @@ async function enable() {
 
 <template>
     <AppModal :open="open" title="Add agent" @update:open="emit('update:open', $event)">
-        <DesktopAgentList v-if="inApp" @open-thread="openThread" />
-        <div v-else class="agent-connect">
+        <DesktopAgentList v-if="inApp && showLocal" @open-thread="openThread" />
+        <div v-else-if="showLocal" class="agent-connect">
             <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
             <template v-if="!access.visible.value">
                 <p class="agent-connect__lead">Chat with the AI agents on this computer</p>
@@ -106,6 +116,7 @@ async function enable() {
                 </p>
             </template>
         </div>
+        <CloudAgentAdd v-model:active="cloudSetup" @close="emit('update:open', false)" />
     </AppModal>
 </template>
 

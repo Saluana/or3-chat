@@ -16,8 +16,8 @@ const overrides = (action: string) => useThemeOverrides({
 });
 const trigger = overrides('trigger');
 const actions = [
-    { kind: 'rename', label: 'Rename', icon: useIcon('ui.edit'), theme: overrides('rename'), class: '' },
-    { kind: 'delete', label: 'Delete', icon: useIcon('ui.trash'), theme: overrides('delete'),
+    { kind: 'rename', label: 'Rename chat', icon: useIcon('ui.edit'), theme: overrides('rename'), class: '' },
+    { kind: 'delete', label: 'Delete chat', icon: useIcon('ui.trash'), theme: overrides('delete'),
         class: 'text-[var(--md-error)] hover:bg-[var(--md-error)]/10' },
 ] as const;
 const triggerProps = computed(() => ({

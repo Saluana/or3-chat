@@ -1,5 +1,5 @@
 /**
- * The bridge between the Mac app's window and its shell. Seven commands and nothing else: no shell
+ * The bridge between the Mac app's window and its shell. Eight commands and nothing else: no shell
  * commands and no file access. The shell puts one object under `DESKTOP_BRIDGE_KEY` on `window` before
  * the page's own code runs, so nothing in the app depends on Tauri.
  */
@@ -51,6 +51,8 @@ export interface ServerStatus {
     name?: string;
     /** The person's workspace on the server in use is part of this app. */
     inUse: boolean;
+    /** The Mac app allows workspace agent requests. Older shells omit this flag. */
+    workspaceAgents?: boolean;
     /** From before the Mac app. Ordinary chat works, agents don't. */
     old: boolean;
     problem?: ServerProblem;
@@ -71,6 +73,20 @@ export type ServerRequest =
     | { action: 'open'; threadId?: string }
     /** Signs out here and deletes what the server kept in this app, after a macOS dialog. */
     | { action: 'forget' };
+
+/** How the server's page looks right now: two names, and never a colour, a style or a script. */
+export const LOOK_MODES = [
+    'light', 'dark', 'light-high-contrast', 'dark-high-contrast', 'light-medium-contrast', 'dark-medium-contrast',
+] as const;
+export interface WorkspaceLook {
+    mode: (typeof LOOK_MODES)[number];
+    /** A theme's name. One this app doesn't have is ignored. */
+    theme?: string;
+}
+export const isWorkspaceLook = (value: unknown): value is WorkspaceLook =>
+    hasShape(value, { mode: isOneOf(...LOOK_MODES) }, {
+        theme: (name): name is string => typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(name),
+    });
 
 export interface DesktopBridge {
     readonly version: typeof DESKTOP_BRIDGE_VERSION;
@@ -94,6 +110,11 @@ export interface DesktopBridge {
      * exchange, or nothing when the person gave up or started again.
      */
     openRouter(attempt: { challenge: string; state: string }): Promise<string | null | undefined>;
+    /**
+     * 8. Follow how the page of the server in use looks, so the app's screens over it match. The listener gets
+     * what is known now and every change, or null without a server. Older shells don't have it.
+     */
+    look?(listener: (look: WorkspaceLook | null) => void): () => void;
 }
 
 /** What every transport gets from the connector, whichever way it travels. */

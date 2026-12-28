@@ -166,3 +166,15 @@ Portable plugin registrations have a separate manual Home permission. A chat def
 List only display-safe string, number and boolean paths. Use `text` for plain text. Bind a repeated field such as `tasks[].title` with `<div data-repeat="tasks"><span data-bind="title"></span></div>`. The default limit is four items and the maximum is eight. Results are bounded to 512 characters per string and 64 KiB total.
 
 For an action on a row, declare `row: { repeat: 'tasks', label: 'title', path: 'id', argument: 'taskId' }` on the widget action alongside its tool, plugin ID and fixed args. The read and action must belong to the same plugin. Display the label in the repeated markup. Omit the dynamic argument from fixed args. The host takes the ID from the approved result, validates the complete arguments and refreshes automatic reads after success. Manual reads require another user confirmation. Never accept arbitrary tool names or arguments from a frame.
+
+## Tools for MCP inbox agents
+
+Register tools with the existing client or server registry. For plugins, provide a stable owner and an updated revision when behavior changes. Portable tools use their installed source descriptor. Each [agent grant](/documentation/guides/experimental-agent-chat#choose-agent-tools) records the runtime, source, description and schema. A client call runs against the current registration with an authenticated workspace, `origin: 'agent'`, a null thread and a one-use call ID. Keep source and workspace checks through the write. A global chat selection never grants an agent access.
+
+Use `ui.label`, `ui.category` and `ui.descriptionHint` for the permission list. An optional `ui.postReferences` map associates argument keys with post types. Approvals show matching local titles, falling back to the supplied IDs. The lookup does not change the input or send the titles to the agent. For a plain-language prompt, supply `ui.approval` with a `question` containing scalar `{key}` placeholders and a `rememberLabel` describing the ongoing permission. The review lists additional arguments underneath.
+
+When `inbox_read` includes `toolsAvailable`, use `or3_list_tools` with an optional `query` to search up to eight summaries at a time. Pass `nextOffset` as `offset` to continue. Pass `name` to inspect a schema. A single search hit includes it directly.
+
+Call `or3_call_tool` with the current `requestId`, a unique `callId`, `name` and an `arguments` object. Keep the same IDs on retry. If the state is `pending` or `running`, use `or3_tool_result` with both IDs. Check the actual tool response before reporting success. Never replay uncertain writes. Send `inbox_reply` after completing the calls.
+
+A message accepts up to 16 calls, one at a time. Each argument object and encoded result has a 32 KiB limit. Stopping or answering closes that request and removes stored arguments and results.

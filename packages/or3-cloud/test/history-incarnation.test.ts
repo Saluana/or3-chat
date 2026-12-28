@@ -42,6 +42,28 @@ test('P0-5.10 offline rotation invalidates sessions/ACKs, retains evidence and r
     expect(() => assertHistoryResetProfile({ contract: 1, sqlite: '0.0.30' })).toThrow(/not qualified/);
 });
 
+test('a restored database disconnects every cloud agent, in the same step or not at all', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agents-reset-')); roots.push(root); const path = join(root, 'db.sqlite');
+    const db = new Database(path);
+    db.exec(`CREATE TABLE kysely_migration(name TEXT); INSERT INTO kysely_migration VALUES('040_agent_inbox');
+        CREATE TABLE sync_history(id INTEGER PRIMARY KEY, incarnation TEXT NOT NULL); INSERT INTO sync_history VALUES(1,'I');
+        CREATE TABLE sync_snapshots(id TEXT); CREATE TABLE sync_snapshot_items(id TEXT); CREATE TABLE device_cursors(version INTEGER);
+        CREATE TABLE mcp_grants(id TEXT, status TEXT, sequence INTEGER, digest TEXT, challenge TEXT, ready INTEGER);
+        INSERT INTO mcp_grants VALUES('used','active',4,NULL,NULL,1),('new','pending',0,'code','123456',0);
+        CREATE TABLE mcp_issuer(id TEXT); INSERT INTO mcp_issuer VALUES('token');
+        CREATE TRIGGER fault BEFORE DELETE ON mcp_issuer BEGIN SELECT RAISE(ABORT,'fault'); END`);
+    const agents = () => db.query('SELECT status,sequence,digest,challenge,ready FROM mcp_grants').values();
+    const before = agents();
+    expect(() => resetHistory(OfflineDatabase, path, crypto.randomUUID(), ['040_agent_inbox'])).toThrow('fault');
+    expect(agents()).toEqual(before);
+    db.exec('DROP TRIGGER fault');
+    resetHistory(OfflineDatabase, path, crypto.randomUUID(), ['040_agent_inbox']);
+    // What still has a routine keeps saying so, until the server has removed its key.
+    expect(agents()).toEqual([['revoked', 5, null, null, 1], ['revoked', 1, null, null, 0]]);
+    expect(db.query('SELECT * FROM mcp_issuer').all()).toEqual([]);
+    db.close();
+});
+
 test('P0-5.7 repeated managed restore journals a fresh token per extraction and retains terminal proof', async () => {
     const s = await createSandbox(); sandboxes.push(s);
     expect((await s.cli(['backup'])).exitCode).toBe(0); const [backup] = await s.backupIds();

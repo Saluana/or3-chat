@@ -259,8 +259,10 @@ async function sendMessageToThread(
 /** Register cross-thread search, read, and send tools with chat. */
 export function registerThreadChatTools(): () => void {
     const registry = useToolRegistry();
+    const needsThread = (context: Parameters<typeof workspaceToolsAvailable>[0]) =>
+        !!context.threadId && workspaceToolsAvailable(context);
     const handles = [
-        registry.registerTool(delegationDefinition, delegateChat, { runtime: 'client', available: workspaceToolsAvailable, timeoutMs: delegationTimeoutMs }),
+        registry.registerTool(delegationDefinition, delegateChat, { runtime: 'client', available: needsThread, timeoutMs: delegationTimeoutMs }),
         registry.registerTool(modelSearchDefinition, searchModels, { runtime: 'client', available: workspaceToolsAvailable }),
         registry.registerTool(searchThreadsDefinition, ({ query }, context) =>
             searchThreads(String(query), context), { runtime: 'client', available: workspaceToolsAvailable }),
@@ -276,7 +278,7 @@ export function registerThreadChatTools(): () => void {
                 String(content),
                 typeof role === 'string' ? role : undefined,
                 context,
-            ), { runtime: 'client', available: workspaceToolsAvailable }),
+            ), { runtime: 'client', available: needsThread }),
     ];
     return () => handles.forEach((handle) => handle.dispose());
 }

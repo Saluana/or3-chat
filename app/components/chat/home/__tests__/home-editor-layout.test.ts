@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { ref } from 'vue';
+import { ref, shallowRef } from 'vue';
 import type { WorkspaceHomeBlock } from '~~/shared/workspace-chat-home/schema';
 import HomeGrid from '../HomeGrid.vue';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import { saveWidget, removeWidget, draftWidgetHtml } from '../widget-library';
 import WorkspaceChatHomeEditor from '../WorkspaceChatHomeEditor.vue';
 import { deleteWorkspaceHomeDraft, writeWorkspaceHomeDraft } from '../workspace-chat-home-drafts';
 
-vi.mock('#imports', () => ({ useNuxtApp: () => ({ $theme: { current: ref('light') } }) }));
+vi.mock('#imports', () => ({ useCookie: () => ref(null), useNuxtApp: () => ({ $theme: { current: ref('light') } }) }));
 vi.mock('~/state/global', () => ({ isMobile: ref(false) }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({ data: ref({ session: { role: 'owner', workspace: { id: 'ws' }, user: { id: 'user' } } }) }),
@@ -16,7 +16,14 @@ vi.mock('~/composables/chat/useWorkspaceChatHomeTheme', () => ({
     useWorkspaceChatHomeTheme: () => ({ appearance: ref(null), mediaVariants: ref(), themeLayout: ref({ version: 1, rows: [] }) }),
 }));
 vi.mock('~/composables/plugins/useChatHomeWidgets', () => ({
-    useChatHomeWidgets: () => ref([]), useChatHomeWidgetSourcesReady: () => ref(true),
+    useChatHomeWidgets: () => shallowRef([{
+        pluginId: 'or3-agents', id: 'single-agent', label: 'Single agent', available: true,
+        component: {
+            props: ['editing'], emits: ['agentChosen'],
+            template: `<button v-if="editing" data-home-control @click="$emit('agentChosen', true)">Change agent</button>`,
+        },
+    }]),
+    useChatHomeWidgetSourcesReady: () => ref(true), chatHomeWidgetSettings: () => ({}),
 }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: () => ref('') }));
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ref({}) }));
@@ -49,7 +56,7 @@ async function editor(shortcut?: WorkspaceHomeBlock) {
         props: { open: true, availableActions: ['start-chat', 'create-document'] },
         global: { stubs: {
             GeneratedHomeWidget: true, UIcon: true, UButton: { template: '<button><slot /></button>' },
-            NuxtErrorBoundary: true, UTooltip: { inheritAttrs: false, template: '<slot />' }, UDropdownMenu: true, UModal: { props: ['open'], template: '<div v-if="open"><slot name="content"/><slot name="body"/><slot name="footer"/></div>' },
+            NuxtErrorBoundary: { template: '<slot />' }, UTooltip: { inheritAttrs: false, template: '<slot />' }, UDropdownMenu: true, UModal: { props: ['open'], template: '<div v-if="open"><slot name="content"/><slot name="body"/><slot name="footer"/></div>' },
             UInput: { props: ['modelValue', 'size'], emits: ['update:modelValue'], template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />` },
             UPopover: {
                 props: ['open'], emits: ['update:open'], data: () => ({ expanded: false }),
@@ -66,6 +73,57 @@ async function editor(shortcut?: WorkspaceHomeBlock) {
 const pointer = { pointerId: 10, isPrimary: true, button: 0, clientX: 0, clientY: 0 };
 const originalRow = '[data-block="a-text"]';
 const draft = () => vi.mocked(writeWorkspaceHomeDraft).mock.calls.at(-1)?.[1].layout;
+
+const singleAgent = { id: 'a-text', kind: 'widget', pluginId: 'or3-agents', widgetId: 'single-agent' } as const;
+
+it('finishes an explicit personal choice without creating a draft or publishing', async () => {
+    const wrapper = await editor(singleAgent);
+    try {
+        expect(wrapper.get<HTMLButtonElement>('[aria-label="Publish"]').element.disabled).toBe(true);
+        await wrapper.get('[data-home-control]').trigger('click');
+        expect(wrapper.find('[aria-label="Publish"]').exists()).toBe(false);
+        expect(wrapper.get('.home-edit-status').text()).toBe('Agent saved on this device');
+        await wrapper.get('[aria-label="Done"]').trigger('click');
+        await flushPromises();
+        expect(wrapper.emitted('update:open')).toEqual([[false]]);
+        expect(wrapper.emitted('published')).toBeUndefined();
+        expect(writeWorkspaceHomeDraft).not.toHaveBeenCalled();
+        expect(deleteWorkspaceHomeDraft).not.toHaveBeenCalled();
+        expect($fetch).toHaveBeenCalledOnce();
+    } finally { wrapper.unmount(); }
+});
+
+it('switches between Done and Publish with layout history and keeps conflict protection', async () => {
+    const wrapper = await editor(singleAgent);
+    try {
+        const choose = () => wrapper.get('[data-home-control]').trigger('click');
+        const publish = () => wrapper.get<HTMLButtonElement>('[aria-label="Publish"]');
+        await choose();
+        await wrapper.get(originalRow + ' .tile-grip').trigger('click');
+        await wrapper.get('[data-edge="bottom"]').trigger('keydown', { key: 'ArrowDown' });
+        await flushPromises();
+        expect(publish().element.disabled).toBe(false);
+        expect(wrapper.get('.home-edit-status').text()).toBe('Draft saved on this device');
+        await wrapper.get('[aria-label="Undo layout change"]').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[aria-label="Done"]').text()).toBe('Done');
+        await wrapper.get('[aria-label="Redo layout change"]').trigger('click');
+        await choose();
+        expect(publish().element.disabled).toBe(false);
+        const request = vi.fn().mockRejectedValue({ statusCode: 409 });
+        vi.stubGlobal('$fetch', request);
+        await publish().trigger('click');
+        expect(request).not.toHaveBeenCalled();
+        await wrapper.get('[title="Publish start screen?"] button:last-child').trigger('click');
+        await flushPromises();
+        expect(request).toHaveBeenCalledOnce();
+        await choose();
+        expect(publish().element.disabled).toBe(true);
+        expect(wrapper.get('.home-edit-status').text()).toBe('Draft out of date');
+        expect(wrapper.find('[aria-label="Done"]').exists()).toBe(false);
+        expect(wrapper.emitted('update:open')).toBeUndefined();
+    } finally { wrapper.unmount(); }
+});
 
 it('previews a full row move, supports cancel, commits only on release and restores the layout on undo', async () => {
     const wrapper = await editor();

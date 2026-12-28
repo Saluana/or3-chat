@@ -43,14 +43,14 @@
                     Continue
                 </UButton>
                 <UButton
-                    v-if="errorMessage"
+                    v-if="errorMessage && retryAction"
                     block
                     size="touch"
                     class="gap-2"
                     :icon="retryIcon"
-                    @click="startAgain"
+                    @click="retryAction === 'status' ? checkConnection() : startAgain()"
                 >
-                    Try again
+                    {{ retryAction === 'status' ? 'Check again' : 'Try again' }}
                 </UButton>
                 <UButton
                     v-if="errorMessage"
@@ -69,9 +69,11 @@
 
 <script setup lang="ts">
 import { useToast } from '#imports';
+import { watch } from 'vue';
+import { getCachedSessionContext, refreshCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { reportError, err } from '~/utils/errors';
 import { exchangeOpenRouterCode } from '~/core/auth/openrouter-auth';
-import { persistUserApiKey, refreshOpenRouterConnection } from '~/core/auth/useUserApiKey';
+import { persistUserApiKey, refreshOpenRouterConnection, useUserApiKey } from '~/core/auth/useUserApiKey';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import {
     clearOpenRouterPkceAttempt,
@@ -93,6 +95,10 @@ const loading = ref(true);
 const ready = ref(false);
 const redirecting = ref(false);
 const errorMessage = ref('');
+const account = useRuntimeConfig().public.ssrAuthEnabled === true ? useUserApiKey() : null;
+let expectedOwner: string | undefined;
+let disposed = false;
+const retryAction = ref<'login' | 'status' | null>('login');
 // A confirmed CSP violation is distinct from an unclassified network failure.
 const cspViolation = ref(false);
 
@@ -131,13 +137,14 @@ async function startAgain() {
             'Could not start the connection again. Return home and retry from the chat screen.';
     }
 }
-const title = computed(() =>
-    errorMessage.value
-        ? 'OpenRouter connection not completed'
-        : ready.value
-        ? 'Login complete'
-        : 'Completing login…'
-);
+const title = computed(() => {
+    if (errorMessage.value) {
+        return retryAction.value === 'login'
+            ? 'OpenRouter connection not completed'
+            : 'Check your OpenRouter connection';
+    }
+    return ready.value ? 'Login complete' : 'Completing login…';
+});
 const subtitle = computed(() => {
     if (errorMessage.value) return errorMessage.value;
     if (ready.value && !redirecting.value)
@@ -160,8 +167,8 @@ async function goHome() {
     redirecting.value = true;
     log("goHome() invoked. Trying router.replace('/').");
     try {
-        await router.replace('/');
-        log("router.replace('/') resolved");
+        const failure = await router.replace('/');
+        if (failure) redirecting.value = false;
         return;
     } catch (e: any) {
         // intentionally ignored: navigation fallback
@@ -173,20 +180,71 @@ async function goHome() {
     } catch (e: any) {
         // intentionally ignored: navigation fallback
     }
+    redirecting.value = false;
+}
+
+function sessionOwner() {
+    const session = getCachedSessionContext();
+    if (session?.authenticated && session.user?.id) return JSON.stringify([session.provider, session.user.id]);
+}
+
+function confirmed() {
+    return expectedOwner && sessionOwner() === expectedOwner && account?.connected.value;
+}
+
+async function finishConnection() {
+    if (disposed || ready.value) return;
+    errorMessage.value = '';
+    ready.value = true;
+    await goHome();
+}
+
+// The server already handled the exchange. A failed status read or navigation
+// must never ask the user to authorize again or replay the code.
+async function checkConnection() {
+    const rechecking = retryAction.value === 'status';
+    loading.value = true;
+    errorMessage.value = '';
+    retryAction.value = 'status';
+    try {
+        if (rechecking || !sessionOwner()) await refreshCachedSessionContext();
+        const owner = sessionOwner();
+        expectedOwner ??= owner;
+        if (!owner || owner !== expectedOwner) {
+            errorMessage.value = 'Return to OR3 and sign in with the same OR3 account to check your OpenRouter connection.';
+            return;
+        }
+        await refreshOpenRouterConnection();
+        if (!confirmed()) throw new Error('Connection unconfirmed');
+    } catch {
+        errorMessage.value = 'OR3 couldn’t confirm your OpenRouter connection. Check again or return to OR3.';
+        return;
+    } finally {
+        loading.value = false;
+    }
+    await finishConnection();
 }
 
 onMounted(async () => {
-    if (useRuntimeConfig().public.ssrAuthEnabled === true) {
-        try {
-            if (route.query.connection !== 'connected') throw new Error('Connection failed');
-            await refreshOpenRouterConnection();
-            loading.value = false; ready.value = true;
-            await router.replace('/');
-        } catch {
-            loading.value = false; ready.value = true;
-            errorMessage.value = route.query.connection === 'incomplete'
-                ? 'No key was saved. Start the connection again.'
-                : 'The connection could not be saved. Start the connection again or contact the administrator.';
+    if (account) {
+        const outcome = route.query.connection;
+        if (outcome === 'connected') {
+            expectedOwner = sessionOwner();
+            // A later online/visibility refresh can recover a failed check.
+            // Ignore the cached key and all results from other accounts.
+            watch(account.statusRevision, () => {
+                if (!loading.value && errorMessage.value && confirmed()) void finishConnection();
+            });
+            return checkConnection();
+        }
+        loading.value = false;
+        if (outcome === 'incomplete') {
+            errorMessage.value = 'No key was saved. Start the connection again.';
+        } else if (outcome === 'failed') {
+            errorMessage.value = 'The connection could not be saved. Start the connection again or contact the administrator.';
+        } else {
+            retryAction.value = null;
+            errorMessage.value = 'This connection attempt could not be verified. Return to OR3 to check your connection.';
         }
         return;
     }
@@ -346,6 +404,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+    disposed = true;
     document.removeEventListener('securitypolicyviolation', onSecurityPolicyViolation);
 });
 </script>

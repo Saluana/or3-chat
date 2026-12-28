@@ -123,6 +123,34 @@ describe('home grid', () => {
         expect(screenTiles(home, false, visible)[0]).toMatchObject({ id: 'block0', y: 4 });
     });
 
+    describe('a tile this person has no use for', () => {
+        const blocks = (...ids: string[]) => [{ id: 'row', columns: 1 as const, cells: [{ id: 'cell', span: 1 as const, blocks: ids.map(id => ({ kind: 'text' as const, text: id, id })) }] }];
+        const closed = (id: string) => id === 'agents';
+        const show = (grid: HomeTile[], compact = false) => screenTiles({
+            version: 1, rows: blocks(...grid.map(t => t.id)), ...(compact ? { compactColumns: 3, compactGrid: grid } : { grid }),
+        }, compact, id => !closed(id), closed);
+
+        it('leaves no row behind, even at a height chosen by hand', () => {
+            const grid: HomeTile[] = [tile('title', 0, 0, 12, 1), { ...tile('agents', 0, 1, 12, 5), fixed: true }, tile('chat', 0, 7, 6, 2), tile('doc', 6, 7, 6, 2)];
+            const source = structuredClone(grid);
+            // The empty line the owner left below it is theirs.
+            expect(show(grid)).toEqual([tile('title', 0, 0, 12, 1), tile('chat', 0, 2, 6, 2), tile('doc', 6, 2, 6, 2)]);
+            expect(show(grid, true).map(t => t.y)).toEqual([0, 2, 2]);
+            expect(grid).toEqual(source);
+        });
+
+        it('lets its neighbors fill the row, and keeps phone squares square', () => {
+            expect(show([tile('agents', 0, 0, 4, 3), tile('a', 4, 0, 4, 2), tile('b', 8, 0, 4, 2)])).toEqual([tile('a', 0, 0, 6, 2), tile('b', 6, 0, 6, 2)]);
+            expect(show([tile('a', 0, 0, 8, 2), tile('agents', 8, 0, 4, 3)])).toEqual([tile('a', 0, 0, 12, 2)]);
+            expect(show([tile('agents', 0, 0, 4, 1), tile('a', 4, 0, 4, 1)], true)).toEqual([tile('a', 0, 0, 4, 1)]);
+        });
+
+        it('changes nothing for anyone else', () => {
+            const grid = [tile('agents', 0, 0, 4, 3), tile('a', 4, 0, 8, 2)];
+            expect(screenTiles({ version: 1, rows: blocks('agents', 'a'), grid }, false, () => true, () => false)).toEqual(grid);
+        });
+    });
+
     it('reflows hidden tiles only in automatic layouts', () => {
         const home = layout();
         const visible = (id: string) => id !== 'block0';

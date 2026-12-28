@@ -1,14 +1,20 @@
 /** The hosted app's agent surfaces: connection cards and the admin switch. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { harnessName } from '~~/shared/agents/names';
+import AgentListSkeleton from '../AgentListSkeleton.vue';
 import AgentConnectCard from '../AgentConnectCard.vue';
 import FeaturesPage from '../../../pages/admin/features.vue';
 import AgentConnectDialog from '../AgentConnectDialog.vue';
+import LinkedLinking from '../link/LinkedLinking.vue';
+import { setLinkedSupport } from '../../../composables/agents/linkedTransport';
+import { useLinkedDevice } from '../../../composables/agents/linked/useLinkedDevice';
 import { fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
 import { createAgentSession, setAgentSession } from '../../../composables/agents/useAgentSession';
 enableAutoUnmount(afterEach);
 afterEach(() => {
     setAgentSession(null);
+    setLinkedSupport(undefined);
     vi.unstubAllGlobals();
 });
 
@@ -31,6 +37,19 @@ const stubs = { AdminConfigEditor: true, USwitch: {
     template: '<button role="switch" :aria-checked="String(modelValue)" :disabled="disabled" @click="$emit(\'update:modelValue\', !modelValue)" />',
 } };
 
+describe('agent list loading', () => {
+    it('reserves each Mac row and uses the compact layout for sidebar rows', async () => {
+        const wrapper = mount(AgentListSkeleton, { props: { rows: 2, label: 'Looking for agents…' } });
+        expect(wrapper.get('[role=status]').text()).toBe('Looking for agents…');
+        expect(wrapper.findAll('.connect-row__header .connect-row__action')).toHaveLength(2);
+        expect(wrapper.findAll('.connect-row__details')).toHaveLength(2);
+        expect(wrapper.find('button').exists()).toBe(false);
+        await wrapper.setProps({ compact: true });
+        expect(wrapper.findAll('.agent-skeleton__sidebar')).toHaveLength(2);
+        expect(wrapper.find('.connect-row__action').exists()).toBe(false);
+    });
+});
+
 describe('agent connect card', () => {
     const card = {
         agentKey: 'openclaw',
@@ -49,6 +68,32 @@ describe('agent connect card', () => {
         dataDestinationSummary: 'Your model provider',
         effectiveAccessSummary: 'Reads and writes files',
     };
+    it('recognizes only exact harness keys', () => {
+        expect(['hermes', 'codex', 'openclaw'].map(harnessName)).toEqual(['Hermes', 'Codex', 'OpenClaw']);
+        for (const key of ['Codex', ' hermes', 'simulated', 'constructor', '__proto__']) {
+            expect(harnessName(key)).toBeUndefined();
+        }
+    });
+
+    it('identifies renamed connections without repeating names or changing recovery messages', async () => {
+        const connected = { ...card, connectedBindingId: 'binding' };
+        const wrapper = mount(AgentConnectCard, { props: { card: connected, userEnabled: true, name: 'strawbz' } });
+        const status = () => wrapper.get('[role=status]').text();
+        expect(status()).toBe('OpenClaw · Connected');
+        for (const name of ['OpenClaw', '  OPENclaw ', 'OpenClaw · work', 'strawbz · OpenClaw']) {
+            await wrapper.setProps({ name });
+            expect(status()).toBe('Connected');
+        }
+        await wrapper.setProps({ name: 'strawbz', card: { ...connected, agentKey: 'unknown' } });
+        expect(status()).toBe('Connected');
+        await wrapper.setProps({ card: connected, presence: { online: false, label: 'Offline · Last seen yesterday' } });
+        expect(status()).toBe('Offline');
+        await wrapper.setProps({ compact: true, card: { ...card, status: 'missing_prerequisite' }, error: 'Try again.' });
+        expect(wrapper.getComponent({ name: 'AgentAvatar' }).props('hideHarness')).toBe(true);
+        expect(status()).toBe('Setup required');
+        expect(wrapper.get('[role=alert]').text()).toBe('Try again.');
+    });
+
     it('does not connect when opened after opting out', async () => {
         const connector = fakeConnector();
         setAgentSession(createAgentSession({ transport: connector.transport }));
@@ -112,8 +157,8 @@ describe('agent connect card', () => {
         // What the owner agrees to stays in sight: whose account, what it can reach, and a folder of their own.
         expect(cards()[0]!.get('[role=status]').text()).toBe('Uses your OpenClaw account and permissions.');
         expect(cards()[0]!.find('[data-consent]').exists()).toBe(true);
-        expect(cards()[1]!.get('[role=status]').text()).toBe('Sign in to use it.');
-        expect(cards()[3]!.get('[role=status]').text()).toBe('Try it out. Nothing leaves this computer.');
+        expect(cards()[1]!.get('[role=status]').text()).toBe('Signed out');
+        expect(cards()[3]!.get('[role=status]').text()).toBe('Nothing leaves this computer.');
         for (const row of cards()) expect(row.find('dl').exists()).toBe(false);
         const connected = cards()[2]!;
         expect(connected.get('[role=status]').text()).toContain('Offline');
@@ -173,5 +218,37 @@ describe('admin Features page', () => {
         await flushPromises();
         expect(wrapper.text()).toContain('Only a super admin can see or change this.');
         expect(wrapper.find('[role="switch"]').exists()).toBe(false);
+    });
+});
+
+describe('linked device linking recovery', () => {
+    it('shows next-step instructions when linking was refused and no offer is active', async () => {
+        setLinkedSupport({
+            access: {
+                saved: async () => undefined,
+                open: async () => { throw new Error('unused'); },
+                saveRoute: async () => {},
+                forget: async () => {},
+                prove: async () => { throw new Error('unused'); },
+                link: () => ({
+                    code: Promise.resolve('123 456'),
+                    outcome: Promise.resolve({ allowed: false, reason: 'link_refused' }),
+                    cancel() {},
+                }),
+            },
+            offers: async () => [],
+            passkey: async () => ({}),
+        });
+        setAgentSession(createAgentSession({ transport: null }));
+        const device = useLinkedDevice()!;
+        device.offer = { offerId: 'offer-1', route: {} as never, endsAt: Date.now() + 60_000 };
+        device.startLinking();
+        await flushPromises();
+        device.offer = null;
+
+        const wrapper = mount(LinkedLinking, { global: { stubs } });
+        expect(wrapper.text()).toContain('wasn’t allowed');
+        expect(wrapper.text()).toContain('OR3 → Link your device');
+        expect(wrapper.text()).toContain('Your devices');
     });
 });

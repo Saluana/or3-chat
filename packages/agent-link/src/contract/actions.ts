@@ -31,6 +31,8 @@ export const actions = {
     state: { method: 'GET', path: '/api/state', class: 'read' },
     search: { method: 'GET', path: '/api/search', class: 'read' },
     messages: { method: 'GET', path: '/api/threads/:thread/messages', class: 'read' },
+    pendingHatch: { method: 'GET', path: '/api/bindings/:binding/pending-hatch/:bird', class: 'host' },
+    birdImage: { method: 'GET', path: '/api/bindings/:binding/birds/:bird/:part', class: 'read' },
     media: { method: 'GET', path: '/api/threads/:thread/media/:media', class: 'read' },
     queuedContent: { method: 'GET', path: '/api/threads/:thread/queue/:message', class: 'read' },
     /** What happened to a send whose answer was lost. */

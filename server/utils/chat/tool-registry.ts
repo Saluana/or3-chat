@@ -53,6 +53,7 @@ export type ContextualToolHandler<TArgs = Record<string, unknown>> = (
 export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;
 
 export interface RegisteredServerTool {
+    requiresJob?: boolean;
     definition: ToolDefinition;
     handler: ContextualToolHandler<Record<string, unknown>>;
     runtime: ToolRuntime;
@@ -62,6 +63,7 @@ export interface RegisteredServerTool {
 }
 
 export interface RegisterServerToolOptions {
+    requiresJob?: boolean;
     runtime?: ToolRuntime;
     timeoutMs?: number;
     override?: boolean;
@@ -130,6 +132,7 @@ export function registerServerTool<
         handler: normalizedHandler,
         runtime,
         timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        requiresJob: opts.requiresJob,
         workflowPolicy: opts.workflowPolicy,
         owner,
     };

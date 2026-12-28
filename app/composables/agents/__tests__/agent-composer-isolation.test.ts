@@ -178,7 +178,11 @@ describe('agent thread composer', () => {
         const { wrapper } = mountComposer();
         await flushPromises();
         await type(wrapper, 'look at this');
-        // The composer requests the agent's model catalog on mount.
+        // Lazy controls may mount after the editor. Wait for their catalog POST
+        // before counting requests caused by selecting the file.
+        await vi.waitFor(() => expect(connector.calls.some(
+            c => c.method === 'POST' && c.path === `/api/threads/${THREAD}/models`
+        )).toBe(true));
         const beforeAttachment = connector.calls.length;
         const input = wrapper.get<HTMLInputElement>('[data-agent-file-input]');
         const file = new File(['x'], 'photo.png', { type: 'image/png' });

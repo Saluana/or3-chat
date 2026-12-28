@@ -132,3 +132,54 @@ test('an Explorer backup restores folders and original bytes into a separate wor
         .toMatchObject({ parentId: receipt.survivingFolder, recovery: 'removed-folder' });
     await info.attach('explorer-restore-receipt', { body: JSON.stringify({ ...receipt, destination }), contentType: 'application/json' });
 });
+
+test('one-time Files link downloads anonymously once and can be revoked', async ({ page, browser }, info) => {
+    const origin = new URL(info.project.use.baseURL!).origin;
+    expect(new URL(origin).hostname).toBe('127.0.0.1');
+    const login = await page.request.post('/api/basic-auth/sign-in', {
+        headers: { origin, 'x-or3-cloud-intent': 'mutation' },
+        data: { email: 'workspace-e2e@example.test', password: 'DisposableWorkspaceE2e!123' },
+    });
+    expect(login.ok()).toBe(true);
+    await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome' }), button => button.click());
+    await page.goto('/chat');
+    await page.getByRole('complementary', { name: 'Navigation' }).getByRole('button', { name: 'Files', exact: true }).click({ timeout: 45_000 });
+    const files = page.getByRole('region', { name: 'Workspace Files' });
+    const bytes = Buffer.from('A single disposable original.');
+    const name = 'handout.txt';
+    await files.getByLabel('Upload files', { exact: true }).setInputFiles({ name, mimeType: 'text/plain', buffer: bytes });
+    const menu = files.getByRole('button', { name: 'More actions for ' + name });
+    const share = page.getByRole('menuitem', { name: 'Share…' });
+    await expect(async () => {
+        if (!await share.isVisible()) {
+            await page.keyboard.press('Escape');
+            await menu.click({ timeout: 1500 });
+        }
+        await expect(share).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 35000 });
+    const dialog = page.getByRole('dialog', { name: 'Share file' });
+    const create = async () => {
+        await share.click();
+        await dialog.getByRole('button', { name: 'Create link' }).click({ timeout: 8000 });
+        return dialog.getByLabel('Download link').inputValue({ timeout: 10000 });
+    };
+    const first = await create();
+    const guest = await browser.newPage();
+    try {
+        await guest.goto(first);
+        await guest.reload();
+        const download = guest.waitForEvent('download', { timeout: 8000 });
+        await guest.getByRole('button', { name: 'Download file' }).click();
+        const saved = await download;
+        expect(saved.suggestedFilename()).toBe(name);
+        expect(await readFile(await saved.path())).toEqual(bytes);
+        const attempt = (url: string) => guest.request.post(origin + '/api/shared-file', { data: { token: new URL(url).hash.slice(1) } });
+        expect((await attempt(first)).status()).toBe(404);
+        await page.keyboard.press('Escape');
+        await menu.click();
+        const second = await create();
+        await dialog.getByRole('button', { name: 'Revoke link' }).click();
+        await expect(dialog.getByRole('button', { name: 'Create link' })).toBeVisible();
+        expect((await attempt(second)).status()).toBe(404);
+    } finally { await guest.close(); }
+});

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import './connect-row.css';
+
 /** The shape of a list of agents while it loads. A quick answer never shows it. */
 withDefaults(defineProps<{
     label: string;
@@ -9,39 +11,36 @@ withDefaults(defineProps<{
 </script>
 
 <template>
-    <div class="agent-skeleton or3-loading-delay" :class="{ 'agent-skeleton--compact': compact }">
+    <div class="agent-skeleton or3-loading-delay">
         <p class="sr-only" role="status">{{ label }}</p>
-        <div v-for="row in rows" :key="row" class="agent-skeleton__row" aria-hidden="true">
-            <span /><i /><i /><b v-if="!compact" />
+        <div v-if="compact" aria-hidden="true">
+            <div v-for="row in rows" :key="row" class="agent-skeleton__sidebar">
+                <span /><i /><i />
+            </div>
+        </div>
+        <!-- Use the actual row grid, including its narrow layout and button widths. -->
+        <div v-else aria-hidden="true">
+            <div v-for="row in rows" :key="row" class="connect-row">
+                <div class="connect-row__header">
+                    <span class="connect-row__avatar" />
+                    <i class="connect-row__title" />
+                    <i class="connect-row__summary" />
+                    <b class="connect-row__action" />
+                    <b class="connect-row__details" />
+                </div>
+            </div>
         </div>
     </div>
 </template>
 
 <style scoped>
-/* Mirrors the connect row, including the summary below the button on narrow screens. */
-.agent-skeleton { container-type: inline-size; }
-.agent-skeleton__row {
-    display: grid;
-    grid-template-columns: 40px minmax(0, 1fr) 6.25rem;
-    grid-template-rows: 1.5rem 1.5rem;
-    align-items: center;
-    column-gap: 0.75rem;
-    padding: 0.875rem 0;
-}
-.agent-skeleton__row:first-of-type { padding-top: 0; }
-.agent-skeleton__row + .agent-skeleton__row { border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
-.agent-skeleton__row > * { background: color-mix(in srgb, var(--md-on-surface) 7%, transparent); }
-.agent-skeleton__row span { grid-row: 1 / 3; height: 40px; border-radius: 50%; }
-.agent-skeleton__row i { grid-column: 2; width: min(6rem, 100%); height: 0.625rem; border-radius: var(--app-radius-pill, 9999px); }
-.agent-skeleton__row i + i { width: min(11rem, 100%); }
-.agent-skeleton__row b { grid-area: 1 / 3 / 3; height: 2.25rem; border-radius: var(--md-border-radius); }
-@container (max-width: 24rem) {
-    .agent-skeleton__row { grid-template-rows: 40px 1lh; row-gap: 0.125rem; font-size: 0.8125rem; line-height: 1.4; }
-    .agent-skeleton__row span, .agent-skeleton__row b { grid-row: 1; height: 40px; }
-    .agent-skeleton__row i + i { grid-column: 2 / -1; }
-}
-/* Mirrors a sidebar row: the bird, its name and one line below. */
-.agent-skeleton--compact .agent-skeleton__row { grid-template: 20px 20px / 40px minmax(0, 1fr); gap: 0 10px; margin-bottom: 4px; padding: 9px 8px; border: 0; }
-.agent-skeleton--compact .agent-skeleton__row span { grid-row: 1 / 3; }
-.agent-skeleton--compact .agent-skeleton__row i { grid-column: 2; }
+.agent-skeleton :is(span, i, b) { background: color-mix(in srgb, var(--md-on-surface) 7%, transparent); }
+.agent-skeleton span { width: 40px; height: 40px; border-radius: 50%; }
+.agent-skeleton i { align-self: center; width: min(6rem, 100%); height: 0.625rem; border-radius: var(--md-border-radius-small); }
+.agent-skeleton i + i { width: min(11rem, 100%); }
+.agent-skeleton b { border-radius: var(--md-border-radius); }
+.agent-skeleton .connect-row__details { grid-area: details; align-self: center; width: 2rem; height: 2rem; visibility: hidden; }
+.agent-skeleton .connect-row__summary { margin-block: calc((1.4em - 0.625rem) / 2); }
+.agent-skeleton__sidebar { display: grid; grid-template: 20px 20px / 40px minmax(0, 1fr); column-gap: 10px; margin-bottom: 4px; padding: 9px 8px; }
+.agent-skeleton__sidebar span { grid-row: 1 / 3; }
 </style>

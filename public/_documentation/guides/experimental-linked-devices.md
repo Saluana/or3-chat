@@ -16,7 +16,7 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 ## Link
 
 1. On the Mac, click the OR3 icon in the menu bar and choose **Link your device**. That opens **Your devices** on the app's agents page. Choose the **Link your device** button there. If you are signed in to the app, that is all. Otherwise your browser opens a page on your OR3 site. Sign in if asked, then choose **Link your device** there too. Only do that if you just started this on your own computer. It says **This computer is ready to link.**
-2. On the other device, open OR3 and sign in. It says **A computer is ready to link.** Choose **Link your device**. You can also find it under **Agents**.
+2. On the other device, open OR3 and sign in. It says **A computer is ready to link.** Choose **Link your device**. If the notice hasn’t appeared yet, open **Agents** on the other device and leave it open while the Mac offers the link.
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
 
@@ -26,7 +26,7 @@ The new device can use every agent that is connected when you link it. Approvals
 
 ## Choose how to unlock
 
-The new device asks once how you want to unlock it.
+Choose how to unlock in the open agent chat, or in **Agents** if no chat is open. On a phone you can also do this in the sidebar.
 
 - **Use a passkey.** Face ID, Touch ID, Windows Hello or a security key.
 - **Use a PIN instead.** Six digits, entered twice. Easy ones are refused.
@@ -45,7 +45,7 @@ Turn on **Also lock reading** for a device to ask for the unlock before any chat
 
 ## Blocked
 
-Five wrong PINs in a row block that device. It says to choose **Allow again** on the computer. Do that in the device list there. The device then chooses a new way to unlock. No chats are deleted.
+Five wrong PINs in a row block that device. On the Mac, open **Your devices** and choose **Allow again** beside the blocked device. The device then chooses a new way to unlock. No chats are deleted.
 
 ## Approvals
 
@@ -68,15 +68,15 @@ Connecting, renaming, pausing or disconnecting agents, installing them, signing 
 - **Office Mac uses another OR3 server now** means someone switched servers in the Mac app. The device connects again when the Mac switches back.
 - **This page can't reach Office Mac any more** means the site moved to another relay while the page was open. Copy anything you haven't sent, then choose **Reload**.
 
-Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
+Look above the message box for the connection status. If no agent chat is open, check **Agents** in the sidebar. Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
 
-Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. If the agent is no longer shared when the computer reconnects, OR3 returns the held message to its draft. Commands that need a yes from you, such as `/undo`, can't wait.
+Write a message and choose **Send when it's back** to hold one message. A preview above the message box shows which message is waiting. It is held in that tab only. Keep the tab open, or choose **Cancel**. If the agent is no longer shared when the computer reconnects, OR3 returns the held message to its draft. Commands that need a yes from you, such as `/undo`, can't wait.
 
 OR3 never sends a message twice on its own. If a connection drops while sending, check the result before you send again.
 
 ## Remove a device
 
-On the Mac, **Your devices** on the agents page lists your devices and when each was last used. Choose one to see what it can do.
+On the Mac, **Your devices** on the agents page lists your devices and when each was last used. Click a device row to change its permissions and choose which agents to share.
 
 - **Remove**, under the device, ends its access right away. What it already saw can't be taken back.
 - **Stop all access** ends every device at once. It works even when the OR3 server is down.

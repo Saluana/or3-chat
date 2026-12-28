@@ -181,19 +181,23 @@ it('looks again soon, then less often, for two minutes, and never while hidden',
     offers = [];
     await open();
     expect(fetch).toHaveBeenCalledTimes(1);
-    await tick(3_900);
+    await tick(2_999);
     expect(fetch).toHaveBeenCalledTimes(1);
+    await tick(12_001);
+    expect(fetch).toHaveBeenCalledTimes(6);
+    await tick(105_000);
+    const checks = fetch.mock.calls.length;
+    expect(checks).toBeGreaterThan(6);
+    expect(checks).toBeLessThan(20);
     await tick(10 * 60_000);
-    expect(fetch).toHaveBeenCalledTimes(7);
+    expect(fetch).toHaveBeenCalledTimes(checks);
     look('hidden');
-    await tick(10 * 60_000);
-    expect(fetch).toHaveBeenCalledTimes(7);
     look('visible');
     await tick();
-    expect(fetch).toHaveBeenCalledTimes(8);
+    expect(fetch).toHaveBeenCalledTimes(checks + 1);
     look('hidden');
     await tick(10 * 60_000);
-    expect(fetch).toHaveBeenCalledTimes(8);
+    expect(fetch).toHaveBeenCalledTimes(checks + 1);
 });
 
 it('stays far inside the limit however often the tab is switched to', async () => {

@@ -1,3 +1,4 @@
+import { SINGLE_AGENT_WIDGET } from '../agents/home-widget';
 import { generatedBlock } from './generated';
 import { z } from 'zod';
 import { EMPTY_CHAT_ACTION_IDS } from '../../app/theme/_shared/chat-empty-state';
@@ -46,7 +47,9 @@ const block = z.discriminatedUnion('kind', [
         settings: z.record(settingKey, widgetId)
             .refine((entries) => Object.keys(entries).length <= 5, 'Use at most five display settings')
             .optional(),
-    }),
+    }).refine(block => block.pluginId !== SINGLE_AGENT_WIDGET.pluginId ||
+        block.widgetId !== SINGLE_AGENT_WIDGET.id || block.settings === undefined,
+        'Choose a single agent on your own device'),
 ]);
 const cell = z.strictObject({ id, span: columns, blocks: z.array(block).max(workspaceHomeMaxBlocks) });
 /** Optional row look. Omitted fields follow the theme. */

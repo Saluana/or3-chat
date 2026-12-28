@@ -1,0 +1,49 @@
+import { pollMuse } from '../mcp/muse';
+import { defineEventHandler, createError, getHeader, setResponseHeader } from 'h3';
+import { readLimitedJsonBody } from '../utils/security/limited-json-body';
+import { audit, availability, authorize, limit, visitor } from '../mcp/runtime';
+import { registerDot } from '../mcp/dot';
+import { registerInbox } from '../mcp/tools';
+import { mcpHandler } from '../mcp/transport';
+import { isMuse, scope } from '../mcp/issuer';
+
+const handleMcp = mcpHandler(async event => {
+    const app = await availability();
+    if (typeof app === 'string') return null;
+    setResponseHeader(event, 'Cache-Control', 'no-store');
+    const origin = getHeader(event, 'origin');
+    if (origin && origin !== app.origin) throw createError({ statusCode: 403 });
+    await limit(event, 'transport:' + visitor(event).address, 180);
+    const bearer = /^Bearer ([\w.-]{16,2048})$/i.exec(getHeader(event, 'authorization') ?? '')?.[1];
+    const access = async (handshake = false) => {
+        const token = bearer && await app.verify(bearer);
+        const g = token && app.store.bound(token.binding);
+        if (!token || !g || g.owner !== token.owner) {
+            audit('authenticate', 'denied');
+            setResponseHeader(event, 'WWW-Authenticate',
+                `Bearer resource_metadata="${app.origin}/.well-known/oauth-protected-resource/api/mcp", scope="${scope}"`);
+            throw createError({ statusCode: 401 });
+        }
+        try { return await authorize(g.id, handshake); }
+        catch {
+            audit('authorize', 'denied', g.id);
+            throw createError({ statusCode: 403 });
+        }
+    };
+    const { grant } = await access(true);
+    await limit(event, 'grant:' + grant.id, 90);
+    if (event.method !== 'POST') throw createError({ statusCode: 405 });
+    if (getHeader(event, 'content-type')?.split(';')[0] !== 'application/json') throw createError({ statusCode: 415 });
+    const body = await readLimitedJsonBody(event, 65536);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 });
+    return { body, register: server => {
+        // ChatGPT scans tools at install time. Their calls still require owner confirmation.
+        if (app.dot || grant.status !== 'confirm') registerInbox(server, access, audit, app, isMuse(grant.binding) ? event.node.res : undefined);
+        if (app.dot && !isMuse(grant.binding)) registerDot(server, app, access);
+    } };
+});
+
+export default defineEventHandler(event => {
+    if (event.method === 'GET' && event.node.req.url?.startsWith('/api/mcp?muse-signal=')) return pollMuse(event);
+    return handleMcp(event);
+});

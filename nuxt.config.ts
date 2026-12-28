@@ -293,7 +293,9 @@ export default defineNuxtConfig({
     ...(process.env.NODE_ENV !== 'production' && process.env.OR3_CONNECTORS_BACKGROUND_ROUTING === 'true'
         ? { plugins: [resolve(__dirname, 'tests/e2e/fixtures/connector-routing-plugin.client.ts')] }
         : {}),
-    ...(process.env.OR3_PLUGIN_WATCH_ROOT && process.env.OR3_PLUGIN_DEV_PROFILE
+    ...(process.env.OR3_DOT_TRIAL === 'true' && process.env.NODE_ENV !== 'production'
+        ? { buildDir: resolve(__dirname, '.nuxt-dot-trial') }
+        : process.env.OR3_PLUGIN_WATCH_ROOT && process.env.OR3_PLUGIN_DEV_PROFILE
         ? { buildDir: resolve(__dirname, '.nuxt-plugin-dev', basename(process.env.OR3_PLUGIN_DEV_PROFILE)) }
         : process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true'
             ? { buildDir: resolve(__dirname, '.nuxt-e2e-journeys') }
@@ -504,6 +506,10 @@ export default defineNuxtConfig({
         provider: 'local',
     },
     nitro: {
+        handlers: isStaticGenerateBuild ? [] : [
+            { route: '/.well-known/oauth-protected-resource/api/mcp', handler: '~~/server/mcp/discovery' },
+            { route: '/.well-known/oauth-authorization-server/api/mcp-issuer', handler: '~~/server/mcp/discovery' },
+        ],
         replace: { __OR3_BUILD_POLICY__: JSON.stringify({ ...operator.publicPolicy, ...operator.privatePolicy }) },
         hooks: {
             'build:before'(nitro) {
@@ -935,6 +941,10 @@ export default defineNuxtConfig({
         '**/__tests__/**',
         'tests/**',
         ...(isStaticGenerateBuild ? [
+            'server/api/mcp.ts',
+            'server/api/mcp-issuer/**',
+            'server/api/agents/cloud/**',
+            'server/plugins/mcp.ts',
             'server/routes/or3/tool-card-frame/**',
             'server/routes/or3/home-widget-frame.get.ts',
             'server/routes/or3/tool-card-probe.get.ts',

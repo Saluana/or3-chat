@@ -19,6 +19,9 @@ const props = defineProps<{
     editing?: boolean;
     selected?: string;
     visible: (block: WorkspaceHomeBlock) => boolean;
+    /** Not for this person. Unlike other hidden blocks, it leaves no gap. */
+    closed?: (block: WorkspaceHomeBlock) => boolean;
+    hasControl?: (block: WorkspaceHomeBlock) => boolean;
     typing?: (block: WorkspaceHomeBlock) => boolean;
     label?: (block: WorkspaceHomeBlock) => string;
 }>();
@@ -33,11 +36,12 @@ const emit = defineEmits<{
 }>();
 const root = ref<HTMLElement>();
 const blocks = computed(() => new Map(blocksOf(props.layout).filter(props.visible).map(b => [b.id, b])));
+const closed = computed(() => new Set(blocksOf(props.layout).filter(b => props.closed?.(b)).map(b => b.id)));
 const step = computed(() => props.compact ? phoneStep(props.paneWidth) : gridStep);
 const pixels = ref(new Map<string, number>());
 
 const projection = computed(() => {
-    const tiles = screenTiles(props.layout, props.compact, id => blocks.value.has(id));
+    const tiles = screenTiles(props.layout, props.compact, id => blocks.value.has(id), id => closed.value.has(id));
     if (props.editing || props.compact) return { tiles, stacked: new Set<string>() };
     return desktopProjection(tiles, props.paneWidth, id => blocks.value.get(id)!.kind);
 });
@@ -68,7 +72,7 @@ const tiles = computed(() => sizeTiles(projection.value.tiles, props.compact, pr
 // nodes so CSS can select them before hydration, without mounting widgets twice.
 const initialPhone = computed(() => {
     if (!props.initialLayout) return;
-    const phone = screenTiles(props.layout, true, id => blocks.value.has(id));
+    const phone = screenTiles(props.layout, true, id => blocks.value.has(id), id => closed.value.has(id));
     return new Map(sizeTiles(phone, true).map(t => [t.id, t]));
 });
 // Stacked shortcuts occupy a full row on their own. Let CSS fit that row
@@ -388,7 +392,7 @@ function vacant(event: MouseEvent) {
             :data-align="tile.style?.align" :data-kind="block.kind" :data-span="tile.w" :data-tall="tile.h > 1 || undefined"
             :class="{ selected: editing && selected === tile.id, explicit: tile.fixed, lifted: preview && gesture?.from.id === tile.id }"
             :style="style">
-            <div class="tile-scroll" @pointerdown="dragSelectedShortcut($event, tile)">
+            <div class="tile-scroll" :class="{ 'with-control': editing && hasControl?.(block) }" @pointerdown="dragSelectedShortcut($event, tile)">
                 <div v-measure class="tile-content" :data-measure="tile.id">
                     <slot :block="block" :width="tile.w" />
                 </div>
@@ -482,6 +486,11 @@ function vacant(event: MouseEvent) {
     container: home-tile / inline-size;
 }
 .tile-scroll { max-height: 100%; overflow: auto; border-radius: inherit; scrollbar-width: thin; }
+/* Let the picker receive a tap. Everywhere else still hits the drag overlay,
+   with move and resize handles above both, including on a phone. */
+.tile-scroll.with-control { position: relative; z-index: 1; pointer-events: none; }
+.with-control :deep([data-home-control]) { pointer-events: auto; }
+.with-control ~ :is(.tile-grip, .tile-edge, .tile-hint) { z-index: 2; }
 .tile-content { display: flow-root; min-width: 0; }
 /* Auto-sized shortcuts already grow to fit. A nested scroll clip can
    round off their last border pixel at fractional interface scales. */
