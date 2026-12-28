@@ -244,9 +244,14 @@ function makeBackgroundAdmissionError(
 }
 
 async function readErrorPayload(
-    response: Response
+    response: Response,
+    signal?: AbortSignal,
+    timeoutMs?: number
 ): Promise<{ error?: string; code?: string }> {
-    const data = (await response.json().catch(() => null)) as unknown;
+    // Error details are optional. A stalled body must not hide the HTTP
+    // status or keep a cancelled job waiting after headers have arrived.
+    const data = await readResponseJsonWithIdleDeadline<unknown>(response, { signal, timeoutMs }).catch(() => null);
+    signal?.throwIfAborted();
     if (data && typeof data === 'object') {
         const error = (data as { error?: unknown }).error;
         if (error && typeof error === 'object') {
@@ -264,9 +269,10 @@ async function readErrorPayload(
 
 async function readErrorMessage(
     response: Response,
-    fallback: string
+    fallback: string,
+    signal?: AbortSignal
 ): Promise<string> {
-    const payload = await readErrorPayload(response);
+    const payload = await readErrorPayload(response, signal);
     return payload.error ?? fallback;
 }
 
@@ -424,7 +430,7 @@ export async function startBackgroundStream(params: {
             });
 
             if (!resp.ok) {
-                const payload = await readErrorPayload(resp);
+                const payload = await readErrorPayload(resp, params.signal, params.idleTimeoutMs);
                 const message =
                     payload.error ?? `Background stream failed: ${resp.status}`;
                 if (payload.code === 'background_capacity_exceeded' || payload.code === 'background_delegation_unsupported') {
@@ -671,7 +677,8 @@ export async function pollJobStatus(
     if (!resp.ok) {
         const message = await readErrorMessage(
             resp,
-            `Job status failed: ${resp.status}`
+            `Job status failed: ${resp.status}`,
+            signal
         );
         const retryAfter = resp.headers.get('retry-after');
         const retryAfterMs = retryAfter
