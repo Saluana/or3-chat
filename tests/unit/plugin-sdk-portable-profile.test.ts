@@ -208,7 +208,11 @@ describe('defineOr3PortableProfile determinism', () => {
 
 describe('applyPortableProfileToManifest', () => {
     it('merges the feature flag and settings schema without mutating its input', () => {
-        const manifest = validManifest();
+        const base = validManifest();
+        const manifest = {
+            ...base,
+            features: { ...base.features, optional: ['or3.portable.example', 'or3.extra'] },
+        };
         const profile = defineOr3PortableProfile(baseConfig);
         const applied = applyPortableProfileToManifest(manifest, profile);
         expect(applied).not.toBe(manifest);
@@ -216,6 +220,8 @@ describe('applyPortableProfileToManifest', () => {
             PORTABLE_PROFILE_ID,
             'or3.portable.example',
         ]);
+        expect(applied.features.optional).toEqual(['or3.extra']);
+        expect(manifest.features.optional).toEqual(['or3.portable.example', 'or3.extra']);
         expect(applied.settings.schema).toBe('settings.schema.json');
         expect(manifest.features.required).toEqual([PORTABLE_PROFILE_ID]);
         expect(manifest.settings.schema).toBe('settings.schema.json');

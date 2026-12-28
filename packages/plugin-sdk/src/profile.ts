@@ -628,6 +628,7 @@ export function applyPortableProfileToManifest(
         features: {
             ...features,
             required,
+            optional: features.optional.filter((feature) => !required.includes(feature)),
         },
         settings: {
             ...(manifest.settings),
