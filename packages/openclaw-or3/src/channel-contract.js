@@ -27,13 +27,14 @@
  *   openclaw.media?.load(sessionKey, file) / sweep(needed)
  *     The bytes of a file the agent sends.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   fsyncSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeSync,
 } from "node:fs";
 import { fitMedia, MAX_MEDIA_BYTES, MAX_MEDIA_FILES } from "./media.js";
@@ -177,15 +178,30 @@ export function createFileChannelStore(path) {
       }
     },
     write(state) {
-      const temporary = `${path}.${process.pid}.tmp`;
-      const file = openSync(temporary, "w", 0o600);
+      const payload = Buffer.from(JSON.stringify(state), "utf8");
+      const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+      const file = openSync(temporary, "wx", 0o600);
       try {
-        writeSync(file, JSON.stringify(state));
-        fsyncSync(file);
-      } finally {
-        closeSync(file);
+        try {
+          // On a nearly full disk a write can store only part of the data without failing.
+          for (let offset = 0; offset < payload.length; ) {
+            const written = writeSync(file, payload, offset, payload.length - offset);
+            if (written <= 0) throw new Error("The OR3 delivery queue could not be saved.");
+            offset += written;
+          }
+          fsyncSync(file);
+        } finally {
+          closeSync(file);
+        }
+        renameSync(temporary, path);
+      } catch (error) {
+        try {
+          rmSync(temporary, { force: true });
+        } catch {
+          // The failed write is what matters to the caller.
+        }
+        throw error;
       }
-      renameSync(temporary, path);
     },
   };
 }
