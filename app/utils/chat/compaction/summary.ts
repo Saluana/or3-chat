@@ -3,7 +3,7 @@ import { getTextFromContent } from '~/utils/chat/messages';
 import { openRouterStream, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
 import { countTokensApprox } from '~/utils/chat/tokens';
 import { admitChatContext, ChatContextAdmissionError, type ContextModelMetadata } from '~~/shared/chat/context-budget';
-import type { CanonicalTranscriptRecord } from '~/utils/chat/transcript';
+import { toolResultKey, type CanonicalTranscriptRecord } from '~/utils/chat/transcript';
 
 interface SummaryOptions {
     modelMetadata?: ContextModelMetadata | null;
@@ -40,7 +40,8 @@ function excerpt(text: string | undefined, limit: number): string | undefined {
 }
 function reference(capture: CompactionCapture, taskSystemPrompt: string | null | undefined, toolLimit: number): string {
     const prior = capture.messages.find((row) => row.compaction);
-    const toolRows = new Set(capture.messages.filter((row) => row.role === 'tool').map((row) => row.callId));
+    const toolRows = new Set(capture.messages.filter((row) => row.role === 'tool' && row.callId)
+        .map((row) => toolResultKey(row.threadId, row.parentAssistantId, row.callId!)));
     const blocks: string[] = ['<conversation-reference>'];
     if (taskSystemPrompt) blocks.push(quoted({ role: 'system', task_system_prompt: taskSystemPrompt }));
     if (prior?.compaction) blocks.push('<previous-summary>', quoted({ summary_markdown: prior.compaction.summary_markdown, landmarks: prior.compaction.landmarks }), '</previous-summary>');
@@ -54,7 +55,7 @@ function reference(capture: CompactionCapture, taskSystemPrompt: string | null |
             ...(row.callId ? { tool_call_id: row.callId, tool_name: row.toolName, tool_state: row.error ? 'error' : 'complete', error: excerpt(row.error ?? undefined, 2000) } : {}),
             ...(row.toolCalls.length ? { tool_calls: row.toolCalls.map((call) => ({ call_id: call.callId, name: call.name,
                 arguments: excerpt(call.arguments, 2000), status: call.status, error: excerpt(call.error, 2000),
-                ...(!toolRows.has(call.callId) ? { result: excerpt(call.result, toolLimit) } : {}) })) } : {}) };
+                ...(!toolRows.has(toolResultKey(row.threadId, row.id, call.callId)) ? { result: excerpt(call.result, toolLimit) } : {}) })) } : {}) };
         blocks.push(quoted(record));
     }
     blocks.push('</conversation-reference>', 'End of conversation history.'); return blocks.join('\n');
