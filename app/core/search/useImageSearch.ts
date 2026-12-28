@@ -144,6 +144,12 @@ export function useImageSearch(
             status.value = 'idle';
             return;
         }
+        // Orama splits MIME types at the slash and matches every image on
+        // the shared "image" token. Keep explicit type filters literal.
+        if (/^image\/[\w.+-]+$/i.test(raw)) {
+            publish(fallback(raw), token);
+            return;
+        }
         status.value = 'pending';
         await ensureIndex();
         if (token !== queryToken) return;
