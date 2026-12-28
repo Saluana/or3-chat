@@ -530,7 +530,7 @@ describe('the first screen and the server', () => {
         await see(() => expect(wrapper.get('[role=status]').text()).toBe('Finish signing in in your browser.'));
         await wrapper.get('[data-cancel-sign-in]').trigger('click');
         await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
-        expect(bridge.asked.at(-1)).toEqual({ action: 'cancel' });
+        expect(bridge.asked.at(-1)).toEqual({ action: 'cancelServer' });
         finish();
     });
 

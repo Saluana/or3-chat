@@ -107,7 +107,28 @@ for (const [how, leave] of [['a click beside the panel', 'beside'], ['View → s
         await stillA([`signIn ${B}`]);
     };
 }
+for (const button of ['back', 'workspace', 'cancel-sign-in']) {
+    tests[`OpenRouter stays connected when ${button} stops a pending server switch`] = async () => {
+        const code = await openRouter();
+        await signingIn();
+        await click(button);
+        same(await code(), 'good', 'OpenRouter code');
+        await server('open', B);
+        await wait(500);
+        const now = await state();
+        same([now.origin, now.saved], [A, A], 'server and saved server');
+    };
+}
 Object.assign(tests, {
+    'account: Back stops the browser sign-in started by this screen': async () => {
+        const url = await inBrowser();
+        await click('back');
+        await returned(url);
+        await wait(500);
+        const now = await state();
+        same([now.origin, now.saved, now.front], [A, A, 'panel'], 'server, saved server and view');
+        same(now.returnWaits, true, 'nobody listens for the browser');
+    },
     'account: a click beside the panel ends the browser sign-in': async () => {
         const url = await inBrowser();
         await act('beside');

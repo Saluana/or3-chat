@@ -656,13 +656,16 @@ static const CGFloat dimmed = .4;
 }
 /// The person left the app's screens for the server's page. A switch they had begun there would otherwise go on
 /// unseen and take over the window. Connecting OpenRouter goes on, and so does signing in from the server's page.
+- (void)cancelServerSwitch {
+    if (!_screenSignIn || _screenSignIn != _signIns)
+        return;
+    _signIns++;
+    if (_browserSignIn == _screenSignIn)
+        cancelSignIn();
+}
 - (void)backToWorkspace {
     if (!_view.hidden) {
-        if (_screenSignIn && _screenSignIn == _signIns) {
-            _signIns++;
-            if (_browserSignIn == _screenSignIn)
-                cancelSignIn();
-        }
+        [self cancelServerSwitch];
         for (dispatch_block_t cancel in _waiting.allValues)
             cancel();
     }
@@ -941,6 +944,9 @@ static const CGFloat dimmed = .4;
             [self signIn:origin reply:[self wait:origin reply:reply]];
             _screenSignIn = _signIns;
         }
+    } else if ([action isEqual:@"cancelServer"]) {
+        [self cancelServerSwitch];
+        reply([self about:_info], nil);
     } else if ([action isEqual:@"cancel"]) {
         _signIns++;
         cancelSignIn();

@@ -1,5 +1,5 @@
 /** The OR3 server behind the workspace window. The Mac app does the asking and the signing in, and we show it. */
-import { computed, onMounted, ref, type Ref } from 'vue';
+import { computed, onMounted, onScopeDispose, ref, type Ref } from 'vue';
 import type { ServerRequest, ServerStatus } from '../../../packages/agent-link/src/contract';
 import { desktopBridge } from './shell';
 import { askToSignIn, finishSignIn } from './start';
@@ -73,26 +73,48 @@ export function useServer() {
         await readServer();
         return true;
     }
-    function cancel() {
+    function abandonCheck() {
         tries++;
         doing.value = '';
-        void ask({ action: 'cancel' });
     }
+    function cancel() {
+        abandonCheck();
+        void ask({ action: 'cancelServer' });
+    }
+    /** Going elsewhere drops the try, so a late answer can't change servers behind the person's back. */
+    function leave() {
+        if (doing.value === 'signing-in') cancel();
+        else if (doing.value === 'checking') abandonCheck();
+    }
+    // Closing Settings lets a sign-in already in the browser finish.
+    onScopeDispose(() => {
+        if (doing.value === 'checking') abandonCheck();
+    });
     /** Opens the workspace. After a problem it looks first, so a failure stays on this screen. */
     async function open() {
+        leave();
+        const mine = ++tries;
         failed.value = undefined;
         if (status.value?.problem) {
             doing.value = 'checking';
             const found = await ask({ action: 'check' });
-            doing.value = '';
+            if (mine !== tries) return false;
             if (!found || found.problem) {
-                failed.value = found;
+                doing.value = '';
+                failed.value = found ?? status.value;
                 return false;
             }
         }
-        await ask({ action: 'open' });
+        doing.value = 'checking';
+        const opened = await ask({ action: 'open' });
+        if (mine !== tries) return false;
+        doing.value = '';
+        if (!opened || opened.problem) {
+            failed.value = opened ?? status.value;
+            return false;
+        }
         await readServer();
-        return true;
+        return mine === tries;
     }
     /** Opens an agent's chat beside the person's other chats. False when the workspace can't. */
     async function openChat(threadId: string) {
@@ -108,7 +130,7 @@ export function useServer() {
     onMounted(readServer);
 
     return {
-        status, failed, doing, refresh: readServer, signIn, cancel, open, openChat, forget,
+        status, failed, doing, refresh: readServer, signIn, cancel, abandonCheck, leave, open, openChat, forget,
         host: computed(() => hostOf(status.value?.origin ?? USUAL_ORIGIN)),
         inUse: computed(() => status.value?.inUse === true),
         /** Most people never need to see an address. */
