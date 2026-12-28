@@ -199,6 +199,33 @@ describe('createPaletteCoordinator', () => {
         } finally { coordinator.dispose(); }
     });
 
+    it('recovers a missed edit when the next delta affects a different chat', async () => {
+        const first = makeResource({ key: 'chat:a', recordId: 'a', title: 'Original' });
+        const second = makeResource({ key: 'chat:b', recordId: 'b' });
+        let rows = [first, second];
+        registerPaletteSource({
+            id: 'chat', label: 'Chats', order: 20,
+            category: CORE_PALETTE_CATEGORIES.find(category => category.id === 'chat')!,
+            load: async () => rows,
+            loadRecords: async (_context, ids) => {
+                if (ids.includes('a')) throw new Error('Read interrupted');
+                return { resources: rows.filter(row => ids.includes(row.recordId)), removedKeys: [] };
+            },
+        });
+        const { createPaletteCoordinator } = await import('../coordinator');
+        const coordinator = createPaletteCoordinator();
+        try {
+            await coordinator.ensureWarm();
+            rows = [{ ...first, title: 'Edited' }, second];
+            await coordinator.refreshSources(['chat'], new Map([['chat', ['a']]]));
+            expect(coordinator.getSnapshot().statuses[0]?.state).toBe('error');
+            rows = [rows[0]!, { ...second, title: 'Another edit' }];
+            await coordinator.refreshSources(['chat'], new Map([['chat', ['b']]]));
+            expect(coordinator.getSnapshot().results.map(row => row.title).sort())
+                .toEqual(['Another edit', 'Edited']);
+        } finally { coordinator.dispose(); }
+    });
+
     it('reconciles existing source data and removes unregistered sources', async () => {
         vi.useRealTimers();
         const chatCategory = CORE_PALETTE_CATEGORIES.find((c) => c.id === 'chat')!;

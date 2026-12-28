@@ -281,6 +281,9 @@ export function createPaletteCoordinator(options?: {
                     if (isAbortError(error)) return;
                     if (isDisposed() || generation !== workspaceGeneration) return;
                     if (bound.get(source.id) !== entry) return;
+                    // A later delta may cover different records. Reload this
+                    // source in full before trusting incremental changes again.
+                    entry.ready = false;
                     entry.status = {
                         sourceId: source.id,
                         state: 'error',
