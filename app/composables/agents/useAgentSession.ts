@@ -293,7 +293,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Half-written answers, by question. They outlast scrolling away and switching chats. */
     const answerDrafts = new Map<string, Record<string, AgentAnswer | undefined>>();
     const seenEvents = new Set<string>();
-    const sending = new Set<string>();
+    const sending = shallowReactive(new Set<string>());
     /** A Stop pressed before the send was acknowledged belongs to that send alone. */
     const pendingStops = new Map<string, (requestId?: string) => void>();
     /** Chats whose settings are being read without holding up the composer. */
@@ -431,7 +431,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (!requestId) return;
         const calls = state.activityByRequest[requestId] ??= [];
         const index = calls.findIndex(call => call.toolCallId === toolCallId);
-        const call: AgentActivity = { toolCallId, toolName, status, summary, seq, subagent, parentToolCallId };
+        const call: AgentActivity = { timestamp: event.timestamp, toolCallId, toolName, status, summary, seq, subagent, parentToolCallId };
         // A snapshot can arrive after a newer live update.
         if (index < 0) calls.push(call);
         else if (calls[index]!.seq < seq) calls[index] = call;
@@ -2162,6 +2162,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         activeTurn,
         isAgentThread: (threadId: string | null | undefined) =>
             isAgentThreadId(threadId) || state.threads.some((t) => t.id === threadId),
+        isSending: (threadId: string) => sending.has(threadId),
         sendMessage,
         sendWhileWorking,
         heldPreview(threadId: string) {

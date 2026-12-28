@@ -57,6 +57,44 @@ function composer(thread: string, text = '') {
 }
 
 describe('linking', () => {
+    it('distinguishes a failed check from an empty list and recovers on the next check', async () => {
+        const { connection, view } = await setUp({ link: false });
+        const lookup = vi.spyOn(connection, 'offers').mockRejectedValueOnce(new Error('offline'));
+        expect(view.offerStatus).toBe('checking');
+        await Promise.all([view.lookForOffer(), view.lookForOffer()]);
+        expect(lookup).toHaveBeenCalledOnce();
+        expect(view.offerStatus).toBe('unavailable');
+        await view.lookForOffer();
+        expect(view.offerStatus).toBe('ready');
+        expect(view.offer).toBeNull();
+    });
+
+    it('forgets an old refusal when an offer appears and does not restore it when that offer ends', async () => {
+        const { host, connection, view } = await setUp({ link: false });
+        view.linking = { step: 'failed', reason: 'link_refused', message: 'Refused' };
+        await host.startLink();
+        await view.lookForOffer();
+        expect(view.offer).not.toBeNull();
+        vi.spyOn(connection, 'offers').mockResolvedValueOnce([]);
+        await view.lookForOffer();
+        expect(view.offer).toBeNull();
+        expect(view.linking.step).toBe('ready');
+    });
+
+    it('ignores a delayed offer after the lookup was cancelled', async () => {
+        const { connection, view, host } = await setUp({ link: false });
+        const offer = await host.startLink();
+        let finish!: () => void;
+        vi.spyOn(connection, 'offers').mockImplementationOnce(() => new Promise(resolve => {
+            finish = () => resolve([offer]);
+        }));
+        const pending = view.lookForOffer();
+        view.cancelLinking();
+        finish();
+        await pending;
+        expect(view.offer).toBeNull();
+    });
+
     it('shows the code, then connects once the computer allows it', async () => {
         const { host, session, view } = await setUp({ link: false });
         await vi.waitFor(() => expect(view.saved).toBeNull());
@@ -146,6 +184,31 @@ describe('the lock', () => {
 });
 
 describe('Send when it’s back', () => {
+    it('rechecks a waiting message when an earlier attachment finishes after wake', async () => {
+        const { host, session, view, thread } = await setUp();
+        let rejectRead!: () => void;
+        const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (this: FileReader) {
+            rejectRead = () => this.dispatchEvent(new ProgressEvent('error'));
+        });
+        try {
+            const pending = session.sendMessage(thread, { text: 'First', files: [new File(['one'], 'one.txt', { type: 'text/plain' })] });
+            expect(read).toHaveBeenCalledOnce();
+            await host.sleep();
+            await vi.waitFor(() => expect(view.problem).toBe('Office Mac is asleep.'));
+            composer(thread, 'Second').controller.sendWhenBack();
+            host.wake();
+            await vi.waitFor(() => expect(session.state.status).toBe('ready'), 3000);
+            await vi.waitFor(() => expect(view.locked).toBe(false));
+            expect(session.state.held?.sending).toBe(false);
+            rejectRead();
+            expect((await pending).outcome).toBe('rejected');
+            await vi.waitFor(() => expect(host.agents.received).toHaveLength(1));
+            await vi.waitFor(() => expect(session.state.held).toBeNull());
+        } finally {
+            read.mockRestore();
+        }
+    });
+
     it('waits, then sends once', async () => {
         const { host, session, view, thread } = await setUp();
         await host.sleep();

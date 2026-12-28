@@ -29,7 +29,7 @@ Once you are signed in, the window shows your workspace, straight from the serve
 
 **View** in the menu bar switches between your server and **Agents on this Mac**, and **Reload** loads the page again.
 
-If your server can't be reached, the app says so. Choose **Open agents on this Mac** there to keep using your agents and their chats on this Mac. That is your choice to make. While you are signed in, the app doesn't move you to its own chats by itself.
+If your server can't be reached, the app says so. Choose **Open agents on this Mac** there to keep using your agents and their chats on this Mac. Choosing local agents stops an outstanding retry from opening the server.
 
 ## Chat without an account
 
@@ -67,7 +67,7 @@ Without an account, that page is in the dashboard, over your chats. Signed in, i
 The page has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row. A badge at the bottom right of the larger picture identifies the program. If you rename OpenClaw to **strawbz**, the line below says **OpenClaw · Connected** while it’s online. With the default name it just says **Connected**.
 
 - **Connect** links the agent and opens a chat with it. Later, **Open chat** goes back to it. Signed in, see [where the chat opens](#chat-in-your-workspace).
-- **Sign in** opens the agent's own sign-in, or shows a command to run. OR3 never sees your password.
+- **Sign in** opens the agent's own sign-in, or shows a command to run. If **Copy command** fails, select the command and press **⌘C**. OR3 never sees your password.
 - **Set up** shows steps to do yourself.
 
 If a row says **3 agents**, **Connect** opens a list. Untick any you don’t want, then choose **Add 3 agents**. Agents you make later are not added for you. A line such as **2 more in OpenClaw** offers them, with **Add** beside it.

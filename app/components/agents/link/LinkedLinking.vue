@@ -42,15 +42,17 @@ onBeforeUnmount(() => {
                 <p class="linked-linking__text">If the codes match, choose Allow on your computer.</p>
             </template>
             <p v-else-if="device.linking.step === 'connecting'" class="linked-linking__text">Connecting to your computer…</p>
-            <template v-else-if="device.linking.step === 'failed'">
+            <p v-else-if="device.offerStatus === 'unavailable' && !device.offer" class="linked-linking__text">Couldn’t check for your computer. Trying again…</p>
+            <template v-else-if="device.linking.step === 'failed' && !device.offer">
                 <p class="linked-linking__text">{{ device.linking.message }}</p>
-                <p v-if="!device.offer" class="linked-linking__hint">
-                    In your Mac’s menu bar, choose <strong>OR3 → Link your device</strong>, then choose it again under <strong>Your devices</strong>.
+                <p v-if="device.linking.reason === 'link_refused'" class="linked-linking__hint">
+                    To try again, choose <strong>OR3 → Link your device</strong> in your Mac’s menu bar.
                 </p>
             </template>
             <p v-else-if="device.offer" class="linked-linking__text">
                 {{ device.removed ? linkErrorText('removed') : 'A computer is ready to link.' }}
             </p>
+            <p v-else-if="device.offerStatus === 'checking'" class="linked-linking__text">Looking for your computer…</p>
             <p v-else class="linked-linking__text">
                 <span v-if="device.removed">This device was removed. </span>
                 In your Mac’s menu bar, choose <strong>OR3 → Link your device</strong>.

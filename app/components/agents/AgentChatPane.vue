@@ -16,7 +16,6 @@ import AgentAvatar from './AgentAvatar.vue';
 import AgentChatSkeleton from './AgentChatSkeleton.vue';
 import AgentFolderControl from './AgentFolderControl.vue';
 import { agentPresence } from './agent-presence';
-import AgentPlan from './AgentPlan.vue';
 import AgentToolActivity from './AgentToolActivity.vue';
 import AgentMessageMedia from './AgentMessageMedia.vue';
 import LinkedComposerLock from './link/LinkedComposerLock.vue';
@@ -328,15 +327,19 @@ watch([started, composer, viewActive], async () => {
 const pane = Symbol(props.paneId);
 /** A chat with a past looks like one while it is read, not like a new one. */
 const opening = ref<string>();
-const loading = computed(() => {
+// A successful read always installs an array, even for an empty conversation.
+const missingHistory = computed(() => {
     const chat = thread.value;
-    return !!chat && opening.value === chat.id && !session.state.messages[chat.id] && chat.updatedAt > chat.createdAt;
+    return !!chat && !session.state.messages[chat.id] && chat.updatedAt > chat.createdAt;
 });
-watch(() => viewActive.value ? thread.value?.id : undefined, async id => {
-    resetArrival();
+async function openConversation(id?: string) {
     opening.value = id;
     await session.openThread(id ?? null, pane);
     if (opening.value === id) opening.value = undefined;
+}
+watch(() => viewActive.value ? thread.value?.id : undefined, id => {
+    resetArrival();
+    void openConversation(id);
 }, { immediate: true });
 function onVisibility() {
     if (!document.hidden && viewActive.value && thread.value) void session.openThread(thread.value.id, pane);
@@ -419,13 +422,11 @@ watch(() => last.value?.id, (id, previous) => {
                                 </div>
                             </template>
                         </ChatMessage>
-                        <AgentPlan
-                            v-if="message.role === 'user' && message.requestId && session.state.plans[message.requestId]?.entries.length"
-                            :steps="session.state.plans[message.requestId]!.entries"
-                            :active="working && turn?.requestId === message.requestId" />
                         <AgentToolActivity
-                            v-if="message.role === 'user' && message.requestId && session.state.activityByRequest[message.requestId]?.length"
-                            :calls="session.state.activityByRequest[message.requestId]!"
+                            v-if="message.role === 'user' && message.requestId &&
+                                (session.state.plans[message.requestId]?.entries.length || session.state.activityByRequest[message.requestId]?.length)"
+                            :steps="session.state.plans[message.requestId]?.entries"
+                            :calls="session.state.activityByRequest[message.requestId] ?? []" :started-at="message.createdAt"
                             :active="working && turn?.requestId === message.requestId"
                             :awaiting-decision="approvals.some(a => a.requestId === message.requestId && !a.detached)" />
                         <ReasoningAccordion v-if="strayReasoning(message)" class="px-4" :content="strayReasoning(message)" />
@@ -433,11 +434,15 @@ watch(() => last.value?.id, (id, previous) => {
                     </template>
                 </template>
             </ChatTranscript>
-            <div v-else-if="loading" class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden" :style="{ paddingBottom: inputHeight + 'px' }">
+            <div v-else-if="missingHistory && opening === thread.id" class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden" :style="{ paddingBottom: inputHeight + 'px' }">
                 <AgentChatSkeleton />
             </div>
             <div v-else class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4" :style="{ paddingBottom: inputHeight + 'px' }">
-                <template v-if="!working">
+                <template v-if="missingHistory && session.state.status === 'ready'">
+                    <p role="alert" class="text-sm text-error">Couldn’t load this conversation.</p>
+                    <UButton color="neutral" variant="soft" @click="openConversation(thread.id)">Try again</UButton>
+                </template>
+                <template v-else-if="!working">
                     <p class="max-w-full truncate text-xl font-medium">Message {{ name }}</p>
                     <AgentFolderControl :thread="thread" :binding="binding" />
                 </template>

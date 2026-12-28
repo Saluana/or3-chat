@@ -72,6 +72,6 @@ function act(action = copy.value.action) {
 .agent-banner[data-tone='error'] .agent-banner__icon { color: var(--md-error); }
 .agent-banner__copy { flex: 1; min-width: 12rem; }
 .agent-banner__title { margin: 0; font-weight: 600; }
-.agent-banner__detail { margin: 0.125rem 0 0; color: var(--md-on-surface-variant); }
-.agent-banner__actions { display: flex; flex-wrap: wrap; align-self: center; gap: 0.375rem; }
+.agent-banner__detail { overflow-wrap: anywhere; margin: 0.125rem 0 0; color: var(--md-on-surface-variant); }
+.agent-banner__actions { max-width: 100%; display: flex; flex-wrap: wrap; align-self: center; gap: 0.375rem; }
 </style>

@@ -124,6 +124,10 @@ describe('a quick question', () => {
         expect(wrapper.text().match(/Which color\?/g)).toHaveLength(1);
         expect(wrapper.text()).not.toMatch(/Expires|optional/);
         expect(wrapper.find('[data-answer]').exists()).toBe(false);
+        const hint = wrapper.get('.question__hint');
+        expect(hint.text()).toContain('sends your answer');
+        expect(wrapper.get('fieldset').attributes('aria-describedby')).toBe(hint.attributes('id'));
+        expect(wrapper.get('.question__choice').attributes('aria-pressed')).toBeUndefined();
         await press(wrapper, 'Red');
         expect(wrapper.emitted('decide')).toEqual([['submit', { color: 'Red' }]]);
         const urgent = open([color], { expiresAt: Date.now() + 60_000 });
@@ -150,6 +154,8 @@ describe('a quick question', () => {
         expect(wrapper.get('[role="alert"]').text()).toBe('Choose or write an answer.');
         await wrapper.get('input').setValue('Teal');
         expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+        expect(wrapper.text()).not.toContain('sends your answer');
+        expect(wrapper.get('.question__choice').attributes('aria-pressed')).toBe('false');
         // With words already written, a choice adds to them instead of sending.
         await press(wrapper, 'Blue');
         expect(wrapper.emitted('decide')).toBeUndefined();

@@ -146,6 +146,8 @@ workspaces; a failed workspace write can leave a partial result for you to retry
 
 ## Recover an interrupted installation
 
+After you choose **Cancel**, wait for the operation status to update. **Continue** and **Retry** are unavailable while cancellation is pending.
+
 | Message or problem | Next step |
 | --- | --- |
 | Continue / interrupted | Resume the same recorded operation |

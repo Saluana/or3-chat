@@ -5,7 +5,7 @@ import HomeGrid from '../HomeGrid.vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { saveWidget, removeWidget, draftWidgetHtml } from '../widget-library';
 import WorkspaceChatHomeEditor from '../WorkspaceChatHomeEditor.vue';
-import { deleteWorkspaceHomeDraft, writeWorkspaceHomeDraft } from '../workspace-chat-home-drafts';
+import { deleteWorkspaceHomeDraft, readWorkspaceHomeDraft, writeWorkspaceHomeDraft } from '../workspace-chat-home-drafts';
 
 vi.mock('#imports', () => ({ useCookie: () => ref(null), useNuxtApp: () => ({ $theme: { current: ref('light') } }) }));
 vi.mock('~/state/global', () => ({ isMobile: ref(false) }));
@@ -43,7 +43,7 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-async function editor(shortcut?: WorkspaceHomeBlock) {
+async function editor(shortcut?: WorkspaceHomeBlock, widgetEdit?: { blockId: string; action: 'remove' }) {
     const cell = (id: string) => ({ id, span: 1 as const, blocks: [{ id: id + '-text', kind: 'text' as const, text: id }] });
     const rows = [
         { id: 'first', columns: 2, cells: [cell('a'), cell('b')] },
@@ -53,7 +53,7 @@ async function editor(shortcut?: WorkspaceHomeBlock) {
     vi.stubGlobal('$fetch', vi.fn(async () => ({ revision: 2, canEdit: true, canUploadArtwork: true, layout: { version: 1, rows } })));
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
     const wrapper = mount(WorkspaceChatHomeEditor, {
-        props: { open: true, availableActions: ['start-chat', 'create-document'] },
+        props: { open: true, widgetEdit, availableActions: ['start-chat', 'create-document'] },
         global: { stubs: {
             GeneratedHomeWidget: true, UIcon: true, UButton: { template: '<button><slot /></button>' },
             NuxtErrorBoundary: { template: '<slot />' }, UTooltip: { inheritAttrs: false, template: '<slot />' }, UDropdownMenu: true, UModal: { props: ['open'], template: '<div v-if="open"><slot name="content"/><slot name="body"/><slot name="footer"/></div>' },
@@ -341,4 +341,23 @@ it('offers an explicit way out when local draft persistence keeps failing', asyn
         vi.mocked(writeWorkspaceHomeDraft).mockReset();
         wrapper.unmount();
     }
+});
+
+it('does not repeat a widget removal when loading the other tab’s draft', async () => {
+    const singleAgent = { id: 'a-text', kind: 'widget', pluginId: 'test', widgetId: 'unavailable' } as const;
+    vi.mocked(writeWorkspaceHomeDraft).mockResolvedValueOnce(false);
+    const wrapper = await editor(singleAgent, { blockId: singleAgent.id, action: 'remove' });
+    try {
+        vi.mocked(readWorkspaceHomeDraft).mockResolvedValueOnce({
+            revision: 2, version: 'other', images: {},
+            layout: { version: 1, rows: [{ id: 'changed', columns: 1,
+                cells: [{ id: 'other', span: 1, blocks: [singleAgent] }] }] },
+        });
+        await wrapper.findAll('button').find(button => button.text() === 'Load other draft')!.trigger('click');
+        await wrapper.get('[data-home-confirm]').trigger('click');
+        await flushPromises();
+        expect(readWorkspaceHomeDraft).toHaveBeenCalledTimes(2);
+        expect(writeWorkspaceHomeDraft).toHaveBeenCalledOnce();
+        expect(wrapper.find(originalRow).exists()).toBe(true);
+    } finally { wrapper.unmount(); }
 });

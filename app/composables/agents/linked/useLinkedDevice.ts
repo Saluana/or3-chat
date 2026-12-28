@@ -3,7 +3,7 @@
  * connection, and linking. One per page. The computer decides everything; this only follows.
  */
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
-import { linkErrorText, type LinkAttempt, type LinkOffer, type LockState } from '../../../../packages/agent-link/src/contract';
+import { linkErrorText, type LinkAttempt, type LinkOffer, type LinkRefusal, type LockState } from '../../../../packages/agent-link/src/contract';
 import { nameThisDevice } from '../../../../packages/agent-link/src/secure/passkey';
 import { agentClientKind } from '../agentTransport';
 import { useLinkedConnection, type LinkedConnection, type UnlockResult } from '../linkedTransport';
@@ -14,7 +14,7 @@ export type Linking =
     | { step: 'ready' }
     | { step: 'connecting' }
     | { step: 'code'; code: string }
-    | { step: 'failed'; message: string };
+    | { step: 'failed'; reason: LinkRefusal | 'code_mismatch'; message: string };
 
 /** When this tab last heard from the computer. A time, and nothing about it. */
 const CONTACT_KEY = 'or3:agents:linked-contact';
@@ -96,11 +96,28 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     const offer = shallowRef<LinkOffer | null>(null);
     const removed = ref(false);
     let attempt: LinkAttempt | undefined;
-    async function lookForOffer() {
-        const found = await connection.offers().catch(() => []);
-        // OR3 leaves out the ones that ended. This device's clock may be wrong.
-        offer.value = found.sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
+    const offerStatus = ref<'checking' | 'ready' | 'unavailable'>('checking');
+    let lookup: Promise<void> | undefined;
+    function lookForOffer(): Promise<void> {
+        if (attempt) return Promise.resolve();
+        if (lookup) return lookup;
+        const current = connection.offers().then(found => {
+            if (lookup !== current) return;
+            // OR3 leaves out the ones that ended. This device's clock may be wrong.
+            offer.value = found.sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
+            // A later empty poll must not bring back a previous attempt’s refusal.
+            if (offer.value && linking.value.step === 'failed') linking.value = { step: 'ready' };
+            offerStatus.value = 'ready';
+        }).catch(() => {
+            if (lookup !== current) return;
+            offer.value = null;
+            offerStatus.value = 'unavailable';
+        }).finally(() => {
+            if (lookup === current) lookup = undefined;
+        });
+        return lookup = current;
     }
+    onScopeDispose(() => { lookup = undefined; });
     let finishing: Promise<boolean> | undefined;
     /** Resolves to whether this device is now linked. A second call shares the question already asked. */
     function startLinking(): Promise<boolean> {
@@ -108,6 +125,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         const chosen = offer.value;
         if (!chosen) return Promise.resolve(false);
         linking.value = { step: 'connecting' };
+        lookup = undefined;
         const mine = attempt = connection.link(chosen, nameThisDevice());
         void mine.code.then(code => { if (attempt === mine) linking.value = { step: 'code', code }; }, () => {});
         return finishing = mine.outcome.then(async outcome => {
@@ -123,6 +141,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
             }
             linking.value = outcome.reason === 'cancelled' ? { step: 'ready' } : {
                 step: 'failed',
+                reason: outcome.reason,
                 message: !thisMac || outcome.reason === 'remote_off' ? linkErrorText(outcome.reason, hostName.value)
                     : outcome.reason === 'link_refused' ? 'Not allowed. Your agents stay in the OR3 app.' : 'That didn’t work. Try again.',
             };
@@ -135,6 +154,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         return wanted() ? startLinking() : false;
     }
     function cancelLinking() {
+        lookup = undefined;
         attempt?.cancel();
         attempt = undefined;
         offer.value = null;
@@ -235,7 +255,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     // "Send when it's back" goes as soon as the agent can take it, and only from an unlocked device.
     watch(() => {
         const { held, status, host, modelBusy } = session.state;
-        if (!held || held.sending || status !== 'ready' || lock.value?.state !== 'unlocked' || state.asleep || state.connection !== 'open') return '';
+        if (!held || held.sending || session.isSending(held.threadId) || status !== 'ready' || lock.value?.state !== 'unlocked' || state.asleep || state.connection !== 'open') return '';
         const binding = session.bindingFor(held.threadId);
         return [held.id, binding?.status, binding?.pausedAt, host?.paused, !!modelBusy[held.threadId]].join('|');
     }, key => { if (key) void session.sendHeld(); });
@@ -262,7 +282,7 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         saved, hostName, lock, locked, busy,
         /** The message box stays the unlock button until the unlock has finished. */
         covered: computed(() => locked.value || busy.value),
-        problem, mustReload, trying, tryAgain, removed, linking, offer,
+        problem, mustReload, trying, tryAgain, removed, linking, offer, offerStatus,
         /** What the button beside the problem says. */
         retryLabel: computed(() => mustReload.value ? 'Reload' : 'Try again'),
         /** Opens the app's own agent screens. Only inside the Mac app. */

@@ -68,7 +68,7 @@ To try a different direction after a reply, use the fork button under the latest
 
 When the agent reports context usage, select the ring beside **Send** to see the percentage and token count from its last report. This measures the space used in the conversation’s context window. It does not measure account credits.
 
-When the agent shares a task plan, the checklist opens as it works. Expand the step count to review the plan later. OR3 enables the native checklist tool for Codex without changing your global settings or read-only permissions. Both Codex and Hermes decide when to send a plan. For longer tasks, ask them to track progress with their planning tool. Checkboxes in ordinary replies stay in the message.
+When the agent shares a task plan, expand the step count to see the checklist and tool activity together. OR3 enables the native checklist tool for Codex without changing your global settings or read-only permissions. Both Codex and Hermes decide when to send a plan. For longer tasks, ask them to track progress with their planning tool. Checkboxes in ordinary replies stay in the message.
 
 If the agent offers no choices, the composer shows its current model or **Agent default**. Availability and cost depend on your agent’s provider and account.
 
@@ -84,7 +84,7 @@ When an agent shares its thinking, it appears in a collapsed section above the r
 
 While you wait, the same indicator you see in regular chat appears where the agent’s reply will start. It disappears when the first text arrives or the agent asks you for a decision.
 
-When an agent reports tool calls, **Tool activity** shows each action below your message as it runs. Once the reply finishes, expand the tool count to review the actions. Failed, denied and unconfirmed calls are marked separately. Approval requests still appear on their own.
+When an agent reports tool calls, expand the summary below your message to review its actions while it works or after it finishes. If shown, the elapsed time runs from your message to the last reported tool action. Failed, denied and unconfirmed calls are marked separately. Approval requests still appear on their own.
 
 When Codex reports subagents, expand the subagent count to see their names and progress. Expand a name to inspect its reported tool calls. Hermes reports delegation requests. **Delegated** confirms the handoff. Check the reply for the result.
 
@@ -157,7 +157,7 @@ Type a message and press **Enter** or **Send**. On a phone-sized screen, **Enter
 Sometimes the agent stops and asks you something. The request appears at the end of the conversation:
 
 - A **Permission request** is asking to do something. It shows the action and the exact target, such as the command or file. Choose **Allow once** or **Deny**, or type a short reply such as "yes", "go ahead" or "no". Allowing once never grants standing access.
-- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. Tap an answer row to choose it. When the agent accepts a custom answer, type it below the choices and tap **→** or press **Enter**. For a longer form, complete the fields and choose **Send**. Choose **Skip** to leave a question unanswered. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
+- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. Tap a row to answer immediately when indicated. If you write a note first, you can select a choice before sending. When the agent accepts a custom answer, type it below the choices and tap **→** or press **Enter**. For a longer form, complete the fields and choose **Send**. Choose **Skip** to leave a question unanswered. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
 
 If **Deny** is the only button, OR3 can’t offer one-time approval. This can happen when the agent hasn’t provided the full action in a form OR3 can display. Deny the request and ask for a simpler action.
 
@@ -288,7 +288,7 @@ If Grok is missing from **Add agent**, your server doesn’t offer it. Operators
 
 ## When something goes wrong
 
-If a chat fails to load, leave it open. OR3 retries automatically. You can open a new chat or fork even while the conversation list is refreshing.
+If a chat fails to load, OR3 retries automatically. Choose **Try again** to reload the messages yourself. You can open a new chat or fork even while the conversation list is refreshing.
 
 If the connection drops while you send a follow-up, OR3 checks whether the message is queued or already sent before returning it to your draft. It never sends a message again on its own.
 

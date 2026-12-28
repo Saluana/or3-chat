@@ -20,9 +20,11 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
 
-You have two minutes, and each try uses up the offer. If it runs out, choose **Link your device** on the Mac again.
+You have two minutes, and each try uses up the offer. If the browser says the offer ended, check **Your devices** on the Mac. Finish there if you see a code. Otherwise, choose **Link your device** again.
 
 The new device can use every agent that is connected when you link it. Approvals are off. An agent you connect later is not shared until you tick it on the Mac.
+
+If OR3 can’t check for your computer, it retries while the page is open. Check the connection on this device before restarting the link.
 
 ## Choose how to unlock
 

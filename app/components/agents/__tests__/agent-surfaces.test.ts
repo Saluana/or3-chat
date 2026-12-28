@@ -11,6 +11,9 @@ import { setLinkedSupport } from '../../../composables/agents/linkedTransport';
 import { useLinkedDevice } from '../../../composables/agents/linked/useLinkedDevice';
 import { fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
 import { createAgentSession, setAgentSession } from '../../../composables/agents/useAgentSession';
+import LinkedLinking from '../link/LinkedLinking.vue';
+import { setLinkedSupport } from '../../../composables/agents/linkedTransport';
+import { useLinkedDevice } from '../../../composables/agents/linked/useLinkedDevice';
 enableAutoUnmount(afterEach);
 afterEach(() => {
     setAgentSession(null);
@@ -246,9 +249,14 @@ describe('linked device linking recovery', () => {
         await flushPromises();
         device.offer = null;
 
-        const wrapper = mount(LinkedLinking, { global: { stubs } });
+        const wrapper = mount(LinkedLinking, { global: { stubs: { ...stubs, UButton: { template: '<button><slot /></button>' } } } });
+        await flushPromises();
         expect(wrapper.text()).toContain('wasn’t allowed');
         expect(wrapper.text()).toContain('OR3 → Link your device');
-        expect(wrapper.text()).toContain('Your devices');
+        expect(wrapper.text()).not.toContain('Your devices');
+        device.offer = { offerId: 'offer-2', route: {} as never, endsAt: Date.now() + 60_000 };
+        await flushPromises();
+        expect(wrapper.find('[data-link]').exists()).toBe(true);
+        expect(wrapper.text()).not.toContain('wasn’t allowed');
     });
 });

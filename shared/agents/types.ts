@@ -56,7 +56,7 @@ export interface AgentMessage {
 }
 
 export type AgentActivity = Pick<Extract<AgentEvent, { type: 'tool.activity' }>,
-    'seq' | 'toolCallId' | 'toolName' | 'status' | 'summary' | 'subagent' | 'parentToolCallId'>;
+    'seq' | 'toolCallId' | 'toolName' | 'status' | 'summary' | 'subagent' | 'parentToolCallId'> & { timestamp?: number };
 
 export interface AgentTurn {
     requestId: string;

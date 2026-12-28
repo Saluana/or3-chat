@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import ToolCallIndicator from '~/components/chat/ToolCallIndicator.vue';
+import { activitySummary } from './activity-summary';
+import AgentPlan from './AgentPlan.vue';
+import type { AgentPlanStep } from '~~/packages/agent-connector/src/contracts';
 import AgentActivityItem from './AgentActivityItem.vue';
 import type { AgentActivity } from '~~/shared/agents/types';
 
 const props = defineProps<{
     calls: AgentActivity[];
+    steps?: AgentPlanStep[];
     active: boolean;
+    startedAt?: number;
     awaitingDecision: boolean;
 }>();
 
@@ -37,26 +42,23 @@ const tree = computed(() => {
     return { roots, children };
 });
 const header = computed(() => {
-    const agents = props.calls.filter(call => call.toolName === 'subagent' && call.subagent).length;
-    const delegated = props.calls.filter(call => call.toolName === 'delegation' && call.subagent).length;
-    const tools = props.calls.length - agents - delegated;
-    const issues = props.calls.filter(call => call.status === 'failed' || call.status === 'denied' ||
-        (!props.active && call.status === 'running')).length;
-    const counts = [agents && (agents === 1 ? '1 subagent' : agents + ' subagents'),
-        delegated && (delegated === 1 ? '1 delegation' : delegated + ' delegations'),
-        tools && (tools === 1 ? '1 tool' : tools + ' tools')].filter(Boolean).join(' · ');
+    const summary = activitySummary(props.calls, props.active, props.startedAt);
+    if (!props.steps?.length) return summary;
+    const done = props.steps.filter(step => step.status === 'completed').length;
+    const total = props.steps.length;
+    const unit = total === 1 ? 'step' : 'steps';
+    const plan = done === total ? `Completed ${total} ${unit}` : `${done} of ${total} ${unit} complete`;
     return {
-        label: issues ? counts + ' · ' + issues + ' incomplete'
-            : agents || delegated ? counts : props.active ? 'Tool activity' : 'Used ' + counts,
-        icon: issues ? 'i-lucide-circle-alert' : agents || delegated ? 'i-lucide-network' : props.active ? 'i-lucide-activity' : 'i-lucide-check',
-        expanded: props.active,
-        running: false,
+        ...summary,
+        icon: props.calls.length ? summary.icon : done === total ? 'i-lucide-circle-check' : 'i-lucide-list-checks',
+        label: summary.label ? plan + ' · ' + summary.label : plan,
     };
 });
 </script>
 
 <template>
     <ToolCallIndicator :tool-calls="[]" :activity="header" class="mb-0! mt-4! px-3 sm:px-7">
+        <AgentPlan v-if="steps?.length" :steps="steps" :active="active" />
         <AgentActivityItem v-for="call in tree.roots" :key="call.toolCallId" :call="call"
             :children-by-id="tree.children" :active="active" :awaiting-decision="awaitingDecision" />
     </ToolCallIndicator>

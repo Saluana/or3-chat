@@ -87,6 +87,7 @@ function offerUndo(label: string) {
 const widgetEditNotice = ref('');
 // Only an explicit pick on a published tile can finish without a layout change.
 const agentChoice = shallowRef<{ placementId: string; persisted: boolean }>();
+let handledWidgetEdit = false;
 /** Text typed on the canvas, committed when the field loses focus. */
 const pendingCopy = shallowRef<{ id: string; field: CopyField; text: string }>();
 const baseRevision = ref(0);
@@ -449,7 +450,9 @@ async function load() {
         conflict.value = baseRevision.value !== published.revision;
         if (restored && !published.readFailed && !conflict.value && !dirty.value) void persistDraft();
         if (published.readFailed) error.value = 'Could not read the published start screen.';
-        if (published.canEdit && props.widgetEdit) {
+        if (published.canEdit && props.widgetEdit && !handledWidgetEdit) {
+            // Loading another tab’s draft must not replay the action that opened the editor.
+            handledWidgetEdit = true;
             preview.value = false;
             const { blockId, action } = props.widgetEdit;
             const location = locate(canvas.value, blockId);
@@ -479,8 +482,10 @@ watch([open, key], ([visible, scope], previous) => {
         ++generation;
         return;
     }
-    if (visible) void load();
-    else {
+    if (visible) {
+        handledWidgetEdit = false;
+        void load();
+    } else {
         target.value = undefined;
         confirm.value = false;
         ++generation;

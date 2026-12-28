@@ -58,8 +58,9 @@ const hasNote = (field: AgentQuestionField) => {
     return written && !!String(values[written.id] ?? '').trim();
 };
 const long = (field: AgentQuestionField) => field.type === 'text' && !field.format && (field.max ?? 1000) > 200;
+const immediate = computed(() => oneTap.value && !hasNote(questions.value[0]!));
 const describedBy = (field: AgentQuestionField, index: number) => [
-    field.description && `${ids}-${index}-hint`, problem(field) && `${ids}-${index}-error`,
+    immediate.value && `${ids}-immediate`, field.description && `${ids}-${index}-hint`, problem(field) && `${ids}-${index}-error`,
 ].filter(Boolean).join(' ') || undefined;
 const choices = (field: AgentQuestionField) => field.type === 'boolean'
     ? [{ value: true, label: 'Yes' }, { value: false, label: 'No' }]
@@ -79,7 +80,7 @@ function type(field: AgentQuestionField, event: Event) {
 const isPicked = (field: AgentQuestionField, value: string | boolean) => field.type === 'multiselect'
     ? (values[field.id] as string[]).includes(value as string) : values[field.id] === value;
 function pick(field: AgentQuestionField, value: string | boolean) {
-    if (oneTap.value && !hasNote(field)) {
+    if (immediate.value) {
         values[field.id] = value;
         return submit();
     }
@@ -110,9 +111,10 @@ async function submit() {
             </component>
             <p v-if="field.description" :id="`${ids}-${index}-hint`" class="question__hint">{{ field.description }}</p>
 
+            <p v-if="immediate" :id="`${ids}-immediate`" class="question__hint">Choosing an option sends your answer immediately.</p>
             <div v-if="hasChoices(field)" class="question__choices">
                 <button v-for="choice in choices(field)" :key="String(choice.value)" type="button" class="question__choice" :data-many="field.type === 'multiselect' || undefined"
-                    :aria-pressed="isPicked(field, choice.value)" :disabled="disabled"
+                    :aria-pressed="immediate ? undefined : isPicked(field, choice.value)" :disabled="disabled"
                     @click="pick(field, choice.value)"><span>{{ choice.label }}</span><span v-if="'description' in choice && choice.description"
                         class="question__hint">{{ choice.description }}</span></button>
             </div>
