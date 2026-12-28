@@ -829,7 +829,9 @@ export class ConnectorRuntime implements AdapterRuntime {
                             : { ...base, type: 'question.prompt', question: { ...a, kind: 'question' } },
                     );
                     if (!a.detached) this.#prompts.set(a.approvalId, adapter);
-                } catch {
+                } catch (error) {
+                    // Detached questions have no live request to decline. Let the adapter record its fallback.
+                    if (a.detached) throw error;
                     void adapter.resolvePermission({ approvalId: a.approvalId, decision: 'deny' }).catch(() => {});
                 }
                 return;
