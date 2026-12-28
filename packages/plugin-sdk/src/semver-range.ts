@@ -50,7 +50,7 @@ export function parseVersion(input: string): ParsedVersion | null {
     };
 }
 
-function parsePartial(token: string): PartialVersion | null {
+function parsePartial(token: string, truncateAtWildcard = false): PartialVersion | null {
     const match = PARTIAL_PATTERN.exec(token.trim());
     if (!match) return null;
     const part = (value: string | undefined): number | null => {
@@ -62,12 +62,16 @@ function parsePartial(token: string): PartialVersion | null {
     const major = part(match[1]);
     const minor = match[2] === undefined ? null : part(match[2]);
     const patch = match[3] === undefined ? null : part(match[3]);
-    if (major === null && (match[2] !== undefined || match[3] !== undefined)) return null;
+    // Plain comparators reject numbers after a wildcard. Carets, tildes
+    // and hyphen endpoints expand only up to the first wildcard.
+    if (!truncateAtWildcard && ((major === null && minor !== null) || (minor === null && patch !== null))) {
+        return null;
+    }
     return {
         major,
-        minor,
-        patch,
-        prerelease: match[4] ? prereleaseParts(match[4]) : [],
+        minor: major === null ? null : minor,
+        patch: major === null || minor === null ? null : patch,
+        prerelease: match[4] && major !== null && minor !== null && patch !== null ? prereleaseParts(match[4]) : [],
     };
 }
 
@@ -83,8 +87,10 @@ function version(
 function expandComparator(operator: ComparatorOperator, partial: PartialVersion): ComparatorSet | null {
     const major = partial.major;
     if (major === null) {
-        // A wildcard major matches any release version.
-        return operator === '<' ? [{ operator: '<', version: version(0, 0, 0) }] : [];
+        // Strictly above or below every version is an empty range.
+        return operator === '<' || operator === '>'
+            ? [{ operator: '<', version: version(0, 0, 0, [0]) }]
+            : [];
     }
     const minor = partial.minor;
     const patch = partial.patch;
@@ -158,7 +164,7 @@ function expandToken(token: string): ComparatorSet | null {
     const match = /^(>=|<=|>|<|\^|~|=)?\s*(.+)$/.exec(token);
     if (!match) return null;
     const operator = match[1];
-    const partial = parsePartial(match[2]!);
+    const partial = parsePartial(match[2]!, operator === '^' || operator === '~');
     if (!partial) return null;
     switch (operator) {
         case '^':
@@ -174,32 +180,12 @@ function expandToken(token: string): ComparatorSet | null {
 }
 
 function expandHyphen(lowerToken: string, upperToken: string): ComparatorSet | null {
-    const lowerPartial = parsePartial(lowerToken);
-    const upperPartial = parsePartial(upperToken);
-    if (!lowerPartial || !upperPartial || lowerPartial.major === null || upperPartial.major === null) {
-        return null;
-    }
+    const lowerPartial = parsePartial(lowerToken, true);
+    const upperPartial = parsePartial(upperToken, true);
+    if (!lowerPartial || !upperPartial) return null;
     const lower = expandComparator('>=', lowerPartial);
-    if (!lower) return null;
-    let upper: ComparatorSet;
-    if (upperPartial.minor === null) {
-        upper = [{ operator: '<', version: version(upperPartial.major + 1, 0, 0) }];
-    } else if (upperPartial.patch === null) {
-        upper = [{ operator: '<', version: version(upperPartial.major, upperPartial.minor + 1, 0) }];
-    } else {
-        upper = [
-            {
-                operator: '<=',
-                version: version(
-                    upperPartial.major,
-                    upperPartial.minor,
-                    upperPartial.patch,
-                    upperPartial.prerelease
-                ),
-            },
-        ];
-    }
-    return [...lower, ...upper];
+    const upper = expandComparator('<=', upperPartial);
+    return lower && upper ? [...lower, ...upper] : null;
 }
 
 function parseRange(range: string): ComparatorSet[] | null {
