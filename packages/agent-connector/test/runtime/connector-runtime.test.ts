@@ -1116,6 +1116,25 @@ test('a question the agent did not wait for stays until it is answered, and the 
     assert.equal(said(), 1, 'a question that can’t be shown leaves a note');
 });
 
+test('forking after a restart preserves the reviewed summary for the parent retry', async (t) => {
+    const s = await setupCodex(t);
+    const summaryText = 'Reviewed context';
+    const { thread } = await s.api<{ thread: AgentThread }>('threads/' + s.thread.id + '/fresh-session', { summaryText });
+    await s.wait(await s.send('[fail]{}', thread.id), 'failed');
+    const api = await s.restart();
+    await api('bindings/' + s.binding.id + '/reconnect', {});
+    const { auth } = follow(s);
+    const path = 'threads/' + thread.id;
+    await api(path + '/fork', auth());
+    const { turn } = await api<{ turn: TurnRecord }>(path + '/messages', {
+        ...auth(), text: 'retry', idempotencyKey: randomUUID(),
+    });
+    await s.wait(turn, 'completed');
+    const [first, retry] = s.received('session/prompt');
+    assert.ok(first.prompt[0].text.endsWith(summaryText));
+    assert.deepEqual(retry.prompt, [first.prompt[0], { type: 'text', text: 'retry' }]);
+});
+
 test('a maximum-length ACP session ID can resume and save the streamed answer', async (t) => {
     const s = await setupCodex(t);
     const sessionId = 's'.repeat(512);

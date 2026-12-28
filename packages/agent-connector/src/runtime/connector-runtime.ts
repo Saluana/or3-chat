@@ -534,6 +534,7 @@ export class ConnectorRuntime implements AdapterRuntime {
             requireCurrent();
             const source = await adapter.openSession({
                 threadId: thread.id, workingDirectory: folderOf(binding, thread), resumeSessionId: sourceId,
+                summaryContext: thread.summaryText,
             });
             requireCurrent();
             if (!source.resumed || source.remoteSessionId !== sourceId) throw Error('session_resume_failed');
