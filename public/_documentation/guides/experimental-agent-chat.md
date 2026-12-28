@@ -171,7 +171,20 @@ The time beside **Copy** on a completed agent reply is when OR3 or your local co
 
 > Cloud agents are an opt-in trial. [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Muse supports optional automatic replies. Grok remains a local fixture.
 
-A cloud agent runs in its provider’s service, so it can answer while your computer sleeps. It gets one private chat with you. It can’t see your other chats, your documents or anything else in OR3. It never sees your computer’s agents, and it stays when they disconnect.
+A cloud agent runs in its provider’s service. It gets one private chat and the messages and attachments you send there. You can give it access to individual tools in this workspace.
+
+### Choose agent tools
+
+1. Open the connected agent’s chat, select its name above the messages and open **Tool access**.
+2. Search for a tool or select **Show more tools**. **Enabled only** shows the tools you’ve allowed. A link to a filtered list reopens it for users who already have access to the agent.
+3. Select a tool. Each starts **Off**. Choose **Ask first** to review each request or **Always allow** to let the agent use it without asking. On a phone, swipe down from the handle to close settings.
+4. Send a request. Keep the chat open for tools that run on your device. Review the action and choose **Allow once** or **Decline**. To approve this and future requests, open the arrow beside **Allow once** and choose **Always allow**. OR3 saves that permission for this agent and tool after the action succeeds.
+
+Each permission covers the whole tool, including the records it can access. The result goes to the connected service. Anyone who can use the same connection may exercise those permissions while a message is waiting. For example, you can allow a plugin to search and require approval for edits.
+
+To revoke a permission, choose **Off**. This blocks new calls and further result retrieval. Work that has already started may finish. Check the destination before repeating an uncertain action. If a tool changed, turn it off and review the new version.
+
+If **Tool access** is missing, check workspace write access and the [inbox provider](/documentation/cloud/environment-reference). If the agent only sees inbox tools, refresh its MCP tool list. If your existing Muse automation forbids all other tools, review and copy the updated instructions for its hook and backup. Tools that require an ordinary chat, its attachments, or a background job need that context.
 
 ### Automatic delivery and offline birds
 

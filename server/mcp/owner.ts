@@ -1,3 +1,6 @@
+import { can } from '../auth/can';
+import { toolAction } from '../../shared/mcp/agent-tools';
+import { catalog, configure, decide, reviews } from './agent-tools';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { createError, defineEventHandler, getHeader, getQuery, getRouterParam, setResponseHeader, type H3Event } from 'h3';
 import { z } from 'zod';
@@ -37,7 +40,7 @@ const paging = z.strictObject({ after: cursor.optional(), before: cursor.optiona
 function fail(code: CloudError): never { throw Error(code); }
 const statuses = { invalid: 400, too_long: 413, waiting: 409, conflict: 409, expired: 410,
     denied: 403, missing: 404, limited: 429, unavailable: 503 };
-type Action = 'cancelSetup' | 'wake' | 'list' | 'invite' | 'consent' | 'confirm' | 'routine' | 'disconnect' | 'erase' | 'page' | 'send' | 'status' | 'stop';
+type Action = 'tools' | 'cancelSetup' | 'wake' | 'list' | 'invite' | 'consent' | 'confirm' | 'routine' | 'disconnect' | 'erase' | 'page' | 'send' | 'status' | 'stop';
 
 async function handle(event: H3Event, action: Action) {
     setResponseHeader(event, 'Cache-Control', 'no-store');
@@ -60,10 +63,13 @@ async function handle(event: H3Event, action: Action) {
     const body = event.method === 'GET' ? undefined : await readLimitedJsonBody(event, action === 'send' ? 1280 * 1024 : 65536);
     // Older tabs validate responses strictly and used disconnect + erase for setup cancellation.
     const currentClient = getHeader(event, 'x-or3-inbox-version') === '2';
+    const tools = !!store.agentTools && getHeader(event, 'x-or3-agent-tools') === '1' &&
+        can(session, 'workspace.write', { kind: 'workspace', id: workspace }).allowed;
     const view = (g: Grant) => {
         const agent = present(g, app);
         if (currentClient) agent.revision = g.sequence;
         else delete agent.lastBackupAt;
+        if (tools && agent.status === 'active') agent.tools = true;
         return agent;
     };
     const direct = app.dot || app.muse;
@@ -121,10 +127,24 @@ async function handle(event: H3Event, action: Action) {
     if (!owns(g, owner, workspace)) fail('missing');
     event.context.inboxGrantId = g.id;
     switch (action) {
+        case 'tools': {
+            const { grant, mayUseTools } = await authorize(id);
+            if (!tools || !mayUseTools) fail('denied');
+            if (event.method === 'GET') return catalog(store, grant);
+            const change = toolAction.parse(body);
+            return change.action === 'set' ? configure(store, grant, change) : decide(store, grant, change);
+        }
         case 'page': {
             const query = paging.parse(getQuery(event));
             const page = store.page(id, query.after, query.before);
-            return { ...page, turns: page.turns.map(presentTurn) };
+            return { ...page, turns: page.turns.map(turn => {
+                const item = presentTurn(turn);
+                if (tools && g.status === 'active' && turn.state === 'fetched') {
+                    const calls = reviews(store, g, turn.requestId);
+                    if (calls.length) return { ...item, tools: calls };
+                }
+                return item;
+            }) };
         }
         case 'status': {
             const turn = store.status(id, getRouterParam(event, 'client') ?? '') ?? fail('missing');

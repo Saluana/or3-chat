@@ -197,7 +197,7 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
                     manualWidget: !!definition.widget,
                     requiresChatOptIn,
                     available: context => stillCurrent() && (!recordingMetadata || Boolean(canReadRecordings()) && workspaceToolsAvailable(context) && workspaceFilesAvailable()) && (!fileOperation
-                        || (workspaceToolsAvailable(context) && !getOfflineWorkspace() && workspaceFilesAvailable())),
+                        || (!!context.threadId && workspaceToolsAvailable(context) && !getOfflineWorkspace() && workspaceFilesAvailable())),
                 }
             ));
             if (resultCard) {

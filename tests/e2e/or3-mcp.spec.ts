@@ -275,10 +275,12 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await page.locator('.cloud-name').click();
         await picture(page, '15-about');
         await page.locator('[data-ask-end]').click();
-        await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused();
+        await expect(page.locator('.cloud-details').getByRole('button', { name: 'Cancel' })).toBeFocused();
         await picture(page, '16-disconnect');
+        // Taking pictures at both widths replaces the sheet with the desktop dialog.
+        if (!dot) await page.locator('.app-modal [data-ask-end]').click();
         await page.locator('[data-end]').click();
-        await expect(page.locator('.cloud-details')).toContainText('Disconnected');
+        await expect(page.getByRole('dialog').filter({ has: page.locator('.cloud-details') })).toContainText('Disconnected');
         await page.keyboard.press('Escape');
         await expect(page.locator('.cloud-notice')).toContainText(agentName + ' is disconnected');
         await expect(box(page)).toHaveCount(0);

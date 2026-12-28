@@ -36,10 +36,9 @@ watch(() => props.agent.delivery.kind === 'hook' && !props.agent.delivery.ready 
 <template>
     <section class="flex flex-col items-start gap-3 text-sm">
         <template v-if="agent.delivery.kind === 'hook'">
-            <p v-if="agent.delivery.ready" role="status">Automatic replies are on.</p>
-            <template v-else>
-                <p v-if="backupOnly(agent)">Only backup checks are reaching OR3. Restart the hook in Muse for faster replies.</p>
-                <p v-else-if="agent.lastContactAt">Muse hasn’t checked in for an hour. Check that the hook is running in Muse.</p>
+            <template v-if="!agent.delivery.ready">
+                <p v-if="backupOnly(agent)">Restart automatic replies in Muse.</p>
+                <p v-else-if="agent.lastContactAt">Check that automatic replies are on in Muse.</p>
                 <p v-else>Send this in <a href="https://muse.ai/" target="_blank" rel="noopener noreferrer" class="underline">Muse</a> and approve automatic replies for this chat.</p>
                 <details class="w-full" :open="!agent.lastContactAt && !backupOnly(agent)">
                     <summary class="cursor-pointer">Setup message</summary>
@@ -51,12 +50,11 @@ watch(() => props.agent.delivery.kind === 'hook' && !props.agent.delivery.ready 
                     <CloudCopyField label="Send in Muse" action-label="Copy Muse setup message" prose
                         :value="museHook(agent.delivery.url) + (includeBackup && !agent.lastBackupAt ? ' ' + museBackup(agent.delivery.url) : '')" />
                 </details>
-                <p v-if="!agent.lastContactAt && !backupOnly(agent)" role="status">Waiting for Muse to start checking…</p>
             </template>
             <details v-if="agent.delivery.ready || agent.lastBackupAt" class="w-full">
                 <summary class="cursor-pointer">Backup checks</summary>
-                <p v-if="agent.lastBackupAt">Last backup check · {{ when.format(agent.lastBackupAt) }}</p>
-                <p>For a check every 15 minutes, send this in Muse. Up to 96 checks a day may count toward your allowance.</p>
+                <p v-if="agent.lastBackupAt">Last checked {{ when.format(agent.lastBackupAt) }}</p>
+                <p>Send this in Muse to check every 15 minutes. Up to 96 checks a day may count toward your allowance.</p>
                 <CloudCopyField label="Backup message" action-label="Copy Muse backup message" prose :value="museBackup(agent.delivery.url)" />
             </details>
             <UButton color="neutral" :variant="!agent.delivery.ready && !agent.lastContactAt ? 'ghost' : 'soft'" :loading="busy" @click="setEnabled(false)">Turn off automatic replies</UButton>
@@ -66,7 +64,7 @@ watch(() => props.agent.delivery.kind === 'hook' && !props.agent.delivery.ready 
             <UButton color="neutral" variant="soft" :loading="busy" @click="setEnabled(true)">Set up automatic replies</UButton>
         </template>
         <details class="w-full">
-            <summary class="cursor-pointer">Check once instead</summary>
+            <summary class="cursor-pointer">Check once</summary>
             <CloudCopyField label="Send in Muse" action-label="Copy one-time check message" prose :value="MUSE_REQUEST" />
         </details>
         <p v-if="error" role="alert">{{ error }}</p>

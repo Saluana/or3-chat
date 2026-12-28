@@ -22,9 +22,11 @@ import { useObservedElementSize } from '~/composables/ui/useObservedElementSize'
 import { isMobile } from '~/state/global';
 import { getComposerShell } from '~/theme/_shared/composer-shell';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
+import { TOOL_RUNNING_MS } from '~~/shared/mcp/agent-tools';
 import type { CloudTurn } from '~~/shared/mcp/cloud-agents';
 import CloudAgentDialog from './CloudAgentDialog.vue';
 import CloudCopyField from './CloudCopyField.vue';
+import CloudToolReview from './CloudToolReview.vue';
 import CloudComposer from './CloudComposer.vue';
 import CloudNotice, { type CloudNoticeAction } from './CloudNotice.vue';
 
@@ -46,6 +48,7 @@ interface Line { id: string; readAt?: number; receivedAt?: number; role: 'user' 
 interface Row { id: string; line?: Line; note?: string; waiting?: boolean; older?: boolean }
 const LATE = 'This answer came after you stopped waiting.';
 function progress(turn: CloudTurn) {
+    if (turn.tools?.some(call => call.state === 'pending' && call.mode === 'ask')) return 'Waiting for your approval';
     return turn.state === 'fetched' ? `${name.value} is replying…` : `Waiting for ${name.value}`;
 }
 function turnRows(turn: CloudTurn): Row[] {
@@ -54,7 +57,7 @@ function turnRows(turn: CloudTurn): Row[] {
     const rows: Row[] = [{ id: clientId, line: { id: clientId, role: 'user', text, readAt: turn.readAt, attachments: turn.attachments } }];
     const answer = `answer:${requestId}`;
     if (reply) rows.push({ id: answer, line: { id: answer, role: 'assistant', text: reply.text, receivedAt: reply.at } });
-    else if (isWaiting(turn)) rows.push({ id: answer, note: progress(turn), waiting: true });
+    else if (isWaiting(turn) && !turn.tools?.some(t => t.state === 'pending' && t.mode === 'ask')) rows.push({ id: answer, note: progress(turn), waiting: true });
     if (reply?.late) rows.push({ id: `note:${requestId}`, note: LATE });
     else if (state === 'stopped' && !reply)
         rows.push({ id: `note:${requestId}`, note: `You stopped waiting. If ${name.value} still answers, it appears here.` });
@@ -104,6 +107,12 @@ const bottomPad = computed<number>(previous => !viewActive.value && previous !==
 
 // ---- Looking for the answer, while this chat is on the screen
 const now = ref(Date.now());
+const tool = computed(() => {
+    const current = waiting.value?.tools?.at(-1);
+    if (current?.state === 'running' && now.value - current.started > TOOL_RUNNING_MS)
+        return { ...current, state: 'uncertain' as const };
+    return current;
+});
 let clock: ReturnType<typeof setInterval> | undefined;
 let follow: ReturnType<typeof cloud.followChat> | undefined;
 const shown = computed(() => viewActive.value && agent.value && !['pending', 'confirm'].includes(agent.value.status) ? id.value : '');
@@ -192,7 +201,7 @@ const notice = computed<Notice | undefined>(() => {
         text: `${name.value} couldn’t be reached. Your message is kept, and ${name.value} can still read it.`, tone: 'warning',
         actions: [{ id: 'about', label: 'Fix connection' }, stop],
     };
-    if (agent.value.provider !== 'muse' && waiting.value && (impatient.value || now.value - waiting.value.createdAt > PATIENCE_MS)) return {
+    if (agent.value.provider !== 'muse' && waiting.value && tool.value?.state !== 'pending' && (impatient.value || now.value - waiting.value.createdAt > PATIENCE_MS)) return {
         text: `Still waiting for ${name.value}. It may still be working, or asking for your OK in its own app.`, actions: [check, stop],
     };
     if (current.error) return { text: current.error, tone: 'warning', actions: [{ ...check, label: 'Try again' }] };
@@ -222,6 +231,7 @@ const waitingAction = computed(() => {
     }
     return 'stop';
 });
+
 const announcement = computed(() => waiting.value ? progress(waiting.value) : '');
 </script>
 
@@ -281,7 +291,10 @@ const announcement = computed(() => waiting.value ? progress(waiting.value) : ''
                     <ChatScrollToBottom v-if="rows.length" :distance="jumpDistance" :gap="bottomPad - inputHeight"
                         @jump="scroller?.scrollToBottom?.($event)" />
                     <div ref="dock" class="flex w-full min-w-0 max-w-[780px] flex-col">
-                        <CloudNotice v-if="notice" v-bind="notice" class="pointer-events-auto mx-auto mb-2 max-w-[calc(100%-1rem)] md:max-w-full"
+                        <CloudToolReview v-if="shown && tool && ['pending', 'running', 'uncertain'].includes(tool.state)" :key="tool.requestId + tool.callId"
+                            :agent-id="id" :review="tool" :name="name"
+                            :style="{ width: composerWidth ? `${composerWidth}px` : '100%' }" />
+                        <CloudNotice v-else-if="notice" v-bind="notice" class="pointer-events-auto mx-auto mb-2 max-w-[calc(100%-1rem)] md:max-w-full"
                             :style="{ width: composerWidth ? `${composerWidth}px` : '100%' }" @act="act" />
                         <div v-if="!ended || draft || chat.files.length" :class="composerShell?.shellClass ?? 'contents'">
                             <CloudComposer ref="composer" :key="id" v-model="draft" v-model:files="chat.files" :name="name" :ready="ready" :sending="sending"

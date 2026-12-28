@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { isMobile } from '~/state/global';
 import { cloudAgentRow, fakeCloud, refuse } from '~/composables/agents/cloud/__tests__/fake-cloud';
 import { setCloudAgents, startWriting } from '~/composables/agents/cloud/useCloudAgents';
+import { toolFilters } from '~/composables/agents/cloud/toolFilters';
 import CloudAgentAdd from '../CloudAgentAdd.vue';
+import CloudAgentDialog from '../CloudAgentDialog.vue';
 import CloudAgentDetails from '../CloudAgentDetails.vue';
 import CloudAgentRows from '../CloudAgentRows.vue';
 import CloudAgentSetup from '../CloudAgentSetup.vue';
@@ -23,7 +26,11 @@ const UInput = {
     props: ['modelValue'], emits: ['update:modelValue'],
     template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
 };
-const global = { stubs: { AgentAvatar: true, UIcon: true, AppModal: { props: ['title'], template: '<div role="dialog" :aria-label="title"><slot /></div>' }, UButton, UInput } };
+const UPopover = {
+    data: () => ({ open: false }),
+    template: '<div><span @click="open = true"><slot /></span><slot v-if="open" name="content" /></div>',
+};
+const global = { stubs: { UPopover, UFieldGroup: { template: '<div><slot /></div>' }, AgentAvatar: true, UIcon: true, AppModal: { props: ['title'], template: '<div role="dialog" :aria-label="title"><slot name="title" /><slot /></div>' }, UButton, UInput } };
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
@@ -34,6 +41,7 @@ beforeEach(() => {
     });
 });
 afterEach(() => {
+    isMobile.value = false;
     vi.useRealTimers();
     vi.restoreAllMocks();
     setCloudAgents(null);
@@ -526,7 +534,7 @@ describe('the sidebar and details', () => {
         server.setAgent('grok-1', { delivery: { kind: 'events', ready: false } });
         await cloud.load();
         await flushPromises();
-        expect(wrapper.text()).toContain('resume monitoring');
+        expect(wrapper.text()).toContain('resume automatic replies');
     });
 
     it('reports a working backup when Muse has stopped primary checks', async () => {
@@ -542,8 +550,8 @@ describe('the sidebar and details', () => {
     it('surfaces awaiting Muse setup with an open keyboard-scrollable copy field', async () => {
         await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse',
             delivery: { kind: 'hook', ready: false, url: 'https://example.org/api/mcp' } })] });
-        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
-        expect(wrapper.text()).toContain('Automatic replies awaiting setup');
+        const wrapper = mount(CloudAgentDialog, { props: { agentId: 'grok-1' }, global });
+        expect(wrapper.text()).toContain('Setup required');
         const setupDetails = wrapper.findAll('details')[0]!;
         expect(setupDetails.attributes('open')).toBeDefined();
         const copyButton = setupDetails.get('button[aria-label="Copy Muse setup message"]');
@@ -551,10 +559,130 @@ describe('the sidebar and details', () => {
         expect(copyButton.element.contains(proseRegion.element)).toBe(false);
     });
 
+    it('keeps standing access opt-in and identifies the chat that needs approval', async () => {
+        const { cloud, server } = await start({ agents: [cloudAgentRow({ tools: true })] });
+        const requestId = crypto.randomUUID();
+        server.add('Use a tool', {
+            requestId, state: 'fetched', tools: [{
+                requestId, callId: 'one', arguments: { text: 'Hello' }, name: 'notes_append',
+                mode: 'ask', state: 'pending', started: Date.now(), runtime: 'client', version: crypto.randomUUID(),
+            }],
+        });
+        const change = vi.spyOn(cloud, 'changeTool');
+        const wrapper = await pane();
+        const sidebar = mount(CloudAgentRows, { global });
+        expect(sidebar.text()).toContain('Needs approval');
+        expect(wrapper.text()).toContain('needs your approval');
+        expect(wrapper.find('.cloud-line[data-waiting]').exists()).toBe(false);
+        const allow = wrapper.findAll('button').find(button => button.text() === 'Allow once')!;
+        expect(allow.attributes('disabled')).toBeDefined();
+        await tick(520);
+        expect(allow.attributes('disabled')).toBeUndefined();
+        expect(wrapper.text()).not.toContain('Always allow');
+        expect(wrapper.find('[role=checkbox], input[type=checkbox]').exists()).toBe(false);
+        await wrapper.get('[aria-label="More approval options"]').trigger('click');
+        expect(wrapper.text()).toContain('Always allow this tool');
+        expect(allow.text()).toBe('Allow once');
+        await allow.trigger('click');
+        expect(change).not.toHaveBeenCalled();
+    });
+
+    it('offers tools only on a supporting active connection', async () => {
+        await start({ agents: [cloudAgentRow({ tools: true })] });
+        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
+        const tools = wrapper.get('.cloud-details__tools');
+        expect(tools.text()).toBe('Tool access');
+        await tools.trigger('click');
+        expect(wrapper.emitted('tools')).toHaveLength(1);
+        await wrapper.get('[data-ask-end]').trigger('click');
+        expect(wrapper.find('.cloud-details__tools').exists()).toBe(false);
+    });
+
+    it('shows the last check-in only while delivery is offline', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow({
+            provider: 'chatgpt', delivery: { kind: 'events', ready: true }, lastContactAt: Date.now(),
+        })] });
+        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
+        expect(wrapper.text()).not.toContain('Last check-in');
+        server.setAgent('grok-1', { delivery: { kind: 'events', ready: false } });
+        await cloud.load();
+        expect(wrapper.text()).toContain('Last check-in');
+    });
+
+    it('searches beyond the visible tools and restores only the filters from a link', async () => {
+        const { cloud } = await start({ agents: [cloudAgentRow({ tools: true })] });
+        const server = Array.from({ length: 15 }, (_, index) => ({
+            name: 'notes_' + (index + 10), description: 'Notes', plugin: 'Notes',
+            runtime: 'server' as const, parameters: { type: 'object' as const },
+        }));
+        vi.spyOn(cloud, 'tools').mockResolvedValue({ grants: [], server });
+        const change = vi.spyOn(cloud, 'changeTool');
+        const open = async () => {
+            const wrapper = mount(CloudAgentDialog, {
+                props: { agentId: 'grok-1', initialTools: true },
+                global: { stubs: { ...global.stubs, UCheckbox: true, USelect: { template: '<button />' } } },
+            });
+            await flushPromises();
+            return wrapper;
+        };
+        const original = location.href;
+        try {
+            const first = await open();
+            expect(first.findAll('[data-tool]')).toHaveLength(12);
+            await first.findAll('button').find(b => b.text() === 'Show more tools')!.trigger('click');
+            expect(first.findAll('[data-tool]').length).toBeGreaterThanOrEqual(15);
+            await first.get('input').setValue('notes_24');
+            const hash = location.hash;
+            expect(toolFilters(hash)).toEqual({ id: 'grok-1', query: 'notes_24', enabledOnly: false });
+            first.unmount();
+            expect(location.hash).toBe('');
+            history.replaceState(history.state, '', hash);
+            const restored = await open();
+            expect(restored.findAll('[data-tool]')).toHaveLength(1);
+            expect(restored.get('[data-tool]').attributes('data-tool')).toBe('notes_24');
+            await restored.get('[aria-label="Back to Grok"]').trigger('click');
+            expect(location.hash).toBe('');
+            expect(change).not.toHaveBeenCalled();
+        } finally {
+            history.replaceState(history.state, '', original);
+        }
+    });
+
+    it('keeps the same bottom sheet size when navigating agent settings on mobile', async () => {
+        isMobile.value = true;
+        await start({ agents: [cloudAgentRow({ tools: true })] });
+        const USlideover = {
+            props: ['side', 'open', 'title', 'ui'], emits: ['after:leave'],
+            template: '<div :data-side="side" :aria-label="title"><slot name="content" /></div>',
+        };
+        const wrapper = mount(CloudAgentDialog, {
+            props: { agentId: 'grok-1' }, attachTo: document.body,
+            global: { components: { USlideover }, stubs: { ...global.stubs, UPopover: true, CloudTools: true } },
+        });
+        const sheet = wrapper.getComponent(USlideover);
+        const overviewUI = sheet.props('ui');
+        expect(sheet.props()).toMatchObject({ side: 'bottom', open: true, title: 'Grok' });
+        expect(wrapper.find('[role=dialog]').exists()).toBe(false);
+        await sheet.get('.cloud-details__tools').trigger('click');
+        expect(sheet.props('title')).toBe('Tool access');
+        expect(sheet.props('ui')).toEqual(overviewUI);
+        const back = sheet.get('[aria-label="Back to Grok"]');
+        expect(document.activeElement).toBe(back.element);
+        await back.trigger('click');
+        expect(sheet.props('ui')).toEqual(overviewUI);
+        expect(document.activeElement).toBe(sheet.get('.cloud-details__tools').element);
+        await sheet.get('[aria-label="Close agent settings"]').trigger('click');
+        expect(sheet.props('open')).toBe(false);
+        expect(wrapper.emitted('close')).toBeUndefined();
+        sheet.vm.$emit('after:leave');
+        expect(wrapper.emitted('close')).toHaveLength(1);
+    });
+
     it('asks once before disconnecting, in the same dialog', async () => {
         const { server } = await start();
-        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
-        expect(wrapper.text()).toContain('See or change anything else in OR3');
+        const wrapper = mount(CloudAgentDialog, { props: { agentId: 'grok-1' }, global });
+        expect(wrapper.text()).toContain('read and reply to this chat');
+        expect(wrapper.find('.cloud-details__tools').exists()).toBe(false);
         await wrapper.get('[data-ask-end]').trigger('click');
         expect(wrapper.get('[role=alert]').text()).toContain('Your chat stays');
         expect(server.agents[0]!.status).toBe('active');

@@ -3,6 +3,7 @@
  * Everything belongs to the signed-in owner and the open workspace. Secrets only ever go in, never out.
  */
 import { z } from 'zod';
+import { toolReview } from './agent-tools';
 import { attachmentInfo, attachments, MAX_FILES } from './attachments';
 
 export const CLOUD_TEXT_BYTES = 16 * 1024;
@@ -50,6 +51,7 @@ export const cloudAgent = z.strictObject({
     createdAt: z.number(),
     lastContactAt: z.number().optional(),
     lastBackupAt: z.number().optional(),
+    tools: z.literal(true).optional(),
     revision: z.number().int().nonnegative().optional(),
 });
 export type CloudAgent = z.infer<typeof cloudAgent>;
@@ -101,6 +103,7 @@ export const cloudTurn = z.strictObject({
     /** How the wake-up went. `uncertain` is never tried again by itself. */
     alert: z.enum(['none', 'waiting', 'accepted', 'failed', 'uncertain']),
     createdAt: z.number(),
+    tools: z.array(toolReview).optional(),
     readAt: z.number().int().positive().optional(),
     /** Stable order in the chat. Not the same as the change cursor. */
     order: z.number().int(),

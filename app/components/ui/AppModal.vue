@@ -112,6 +112,7 @@ const modalUi = computed<ModalProps['ui']>(() => ({
         :content="contained ? containedContent : dialogContent"
         @update:open="emit('update:open', $event)"
     >
+        <template v-if="$slots.title" #title><slot name="title" /></template>
         <template v-if="closeLabel" #close="{ ui }">
             <UButton
                 :icon="closeIcon"

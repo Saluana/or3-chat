@@ -29,7 +29,7 @@ function start(): CloudAgents {
     const cloud = createCloudAgents({
         request: (method, path, body, signal) => $fetch<unknown>(`/api/agents/cloud${path}`, {
             method, signal, cache: 'no-store', retry: 0, timeout: CLOUD_REQUEST_TIMEOUT,
-            headers: { 'x-or3-inbox-version': '2', ...(method === 'GET' ? {} : CLOUD_WRITE_HEADERS) },
+            headers: { 'x-or3-inbox-version': '2', 'x-or3-agent-tools': '1', ...(method === 'GET' ? {} : CLOUD_WRITE_HEADERS) },
             ...(method !== 'GET' && { body: body ?? {} }),
         }),
         scope,

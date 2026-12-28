@@ -452,6 +452,10 @@ For automatic replies, forward GET requests to `/api/mcp?muse-signal=<32 lowerca
 
 Allow at least 30 seconds for MCP POST responses. An opted-in Muse `inbox_reply` with `waitForNext=true` saves the reply immediately and can hold the response for 22 seconds. It rechecks access before returning a queued follow-up. Keep signal and MCP requests on the same process for immediate delivery. First retrieval timestamps require SQLite migration 041.
 
+Optional [agent tools](/documentation/guides/experimental-agent-chat#choose-agent-tools) require SQLite migration 042 and an active inbox. Keep the owner routes under `/api/agents/cloud` private to the signed-in app. The new client opts into the extra fields with `x-or3-agent-tools: 1`. Older clients can still chat.
+
+The MCP endpoint uses the existing inbox identity. A workspace editor or owner must separately grant each tool to the connection. Refresh cached tool lists for `or3_list_tools`, `or3_call_tool` and `or3_tool_result`. The service never needs direct access to a browser’s plugin runtime.
+
 Use a stable HTTPS origin. Verify both discovery GETs and server-to-server POSTs to `/api/mcp-issuer/token` and `/api/mcp`. If Muse reports 403 but no POST appears in the OR3 gateway logs, check with the hosting and connector providers. Log status and path only. Never log authorization headers, query strings or request bodies.
 
 They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.

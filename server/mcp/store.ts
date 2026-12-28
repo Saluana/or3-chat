@@ -14,6 +14,8 @@ export type IssuerRecord = {
 };
 export interface InboxStore {
     version: 1;
+    agentTools?<T>(id: string, request: string | null, update: (grants: string, calls: string) =>
+        { value: T; grants?: string; calls?: string }): T;
     list(owner: Owner): Grant[];
     get(id: string): Grant | undefined;
     bound(binding: string): Grant | undefined;

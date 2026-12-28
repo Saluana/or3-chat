@@ -104,7 +104,7 @@ export async function authorize(id: string, allowConfirm = false) {
     const grant = store.get(id);
     if (!grant || grant.generation !== generation || grant.expires <= Date.now() ||
         (!['testing', 'active'].includes(grant.status) && !(allowConfirm && grant.status === 'confirm')) || grant.binding !== g.binding) throw Error('denied');
-    return { grant, store };
+    return { grant, store, mayUseTools: can(session, 'workspace.write', { kind: 'workspace', id: g.workspace }).allowed };
 }
 
 export function owns(grant: Grant | undefined, owner: string, workspace: string): grant is Grant {

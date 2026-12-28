@@ -439,6 +439,10 @@ export function useToolRegistry() {
             };
         }
 
+        if (context?.origin === 'agent' && (context.threadId !== null || connectorError || tool.chatOptInKey ||
+            !admission || admission.ignoreGlobalEnabled || !context.assertToolAuthorized)) {
+            return { result: null, toolName, error: 'This tool needs an authorized agent request.', timedOut: false };
+        }
         if (context?.origin === 'widget' && (!tool.widget || context.threadId !== null ||
             connectorError || tool.chatOptInKey || tool.requiresChatOptIn || !admission || admission.ignoreGlobalEnabled)) {
             return { result: null, toolName, error: 'Tool unavailable on Home.', timedOut: false };
@@ -453,6 +457,9 @@ export function useToolRegistry() {
         // Loaded before any handler transaction: awaiting import() inside one loses Dexie's zone.
         const { readChatToolPreferences } = await import('./tool-preferences');
         const isEnabled = async () => {
+            // Agent grants are independent of normal chat selections. Portable plugins
+            // default off in chat and still require their live workspace registration.
+            if (context?.origin === 'agent') return true;
             if (tool.chatOptInKey) {
                 if (!context?.threadId || admission?.ignoreGlobalEnabled) return false;
                 const preferences = await readChatToolPreferences(chatDb, context.threadId);

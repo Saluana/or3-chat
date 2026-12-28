@@ -114,8 +114,19 @@ export interface PostData extends Omit<Post, 'meta'> {
     meta?: unknown;
 }
 
+type ToolContext = import('~/utils/chat/types').ToolExecutionContext;
+type PostReview = { context: ToolContext; clock: number };
+
+async function toolWriteScope(context: ToolContext, expectedClock?: number) {
+    const scope = (await import('~/utils/chat/workspace-access')).captureWorkspaceOperation(context);
+    await context.assertToolAuthorized?.();
+    scope.assertCurrent('write');
+    return { db: scope.db, expectedClock, assertCurrent: () => scope.assertCurrent('write') };
+}
+
 /** Options for creating a new post */
 export interface CreatePostOptions {
+    context?: ToolContext;
     postType: string;
     title: string;
     content?: string;
@@ -125,6 +136,8 @@ export interface CreatePostOptions {
 
 /** Options for updating an existing post */
 export interface UpdatePostOptions {
+    /** A reviewed edit may only write the exact post version that was read. */
+    review?: PostReview;
     id: string;
     patch: Partial<Pick<Post, 'title' | 'content' | 'postType'>> & {
         meta?: unknown;
@@ -140,6 +153,7 @@ export interface ListPostsByTypeOptions {
 
 /** Options for deleting a post */
 export interface DeletePostOptions {
+    review?: PostReview;
     id: string;
     source: string;
 }
@@ -491,6 +505,7 @@ function makeApi(): PanePluginApi {
                 content = '',
                 meta,
                 source,
+                context,
             }: CreatePostOptions) {
                 if (!source) return err('missing_source', 'source required');
                 if (!postType || typeof postType !== 'string' || isInternalPostType(postType))
@@ -505,7 +520,7 @@ function makeApi(): PanePluginApi {
                         postType,
                         meta: meta as Post['meta'], // Schema will normalize
                     };
-                    const created = await createPost(input);
+                    const created = context ? await createPost(input, await toolWriteScope(context)) : await createPost(input);
                     log('posts.create', { source, postType, id: created.id });
                     return { ok: true, id: created.id };
                 } catch (e: unknown) {
@@ -542,11 +557,12 @@ function makeApi(): PanePluginApi {
                 }
             },
 
-            async update({ id, patch, source }: UpdatePostOptions) {
+            async update({ id, patch, source, review }: UpdatePostOptions) {
                 if (!source) return err('missing_source', 'source required');
                 if (!id) return err('post_not_found', 'id required');
 
                 try {
+                    const scope = review && await toolWriteScope(review.context, review.clock);
                     const existing = await getPost(id);
                     if (!existing || isInternalPostType((existing as unknown as Post).postType) || (patch.postType && isInternalPostType(patch.postType)))
                         return err('post_not_found', 'post not found');
@@ -566,7 +582,9 @@ function makeApi(): PanePluginApi {
                         updated_at: nowSec(),
                     };
 
-                    await upsertPost(updated);
+                    await review?.context.assertToolAuthorized?.();
+                    if (scope) await upsertPost(updated, scope);
+                    else await upsertPost(updated);
                     log('posts.update', { source, id });
                     return { ok: true };
                 } catch (e: unknown) {
@@ -577,7 +595,7 @@ function makeApi(): PanePluginApi {
                 }
             },
 
-            async delete({ id, source }: DeletePostOptions) {
+            async delete({ id, source, review }: DeletePostOptions) {
                 if (!source) return err('missing_source', 'source required');
                 if (!id) return err('post_not_found', 'id required');
 
@@ -586,7 +604,8 @@ function makeApi(): PanePluginApi {
                     if (!existing || isInternalPostType((existing as unknown as Post).postType))
                         return err('post_not_found', 'post not found');
 
-                    await softDeletePost(id);
+                    if (review) await softDeletePost(id, await toolWriteScope(review.context, review.clock));
+                    else await softDeletePost(id);
                     log('posts.delete', { source, id });
                     return { ok: true };
                 } catch (e: unknown) {

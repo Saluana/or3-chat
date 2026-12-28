@@ -26,7 +26,7 @@ import {
 } from './schema';
 import type { PostEntity } from '../core/hooks/hook-types';
 
-interface PostWriteScope { readonly db: Or3DB; assertCurrent(): void }
+interface PostWriteScope { readonly db: Or3DB; assertCurrent(): void; expectedClock?: number }
 import { changeFileRefRows, notifyFileRefChanges, type FileRefNotification } from './files';
 import { parseFileHashes } from './files-util';
 import { isInternalPostType } from '~~/shared/posts/visibility';
@@ -227,6 +227,9 @@ export async function upsertPost(value: Post, scope?: PostWriteScope): Promise<v
             entity: 'posts',
             action: 'get',
         });
+        if (scope?.expectedClock !== undefined &&
+            (!existing || existing.deleted || existing.clock !== scope.expectedClock))
+            throw Error('This post changed while you were editing it.');
         const next = {
             ...validated,
             clock: nextClock(existing?.clock ?? validated.clock),
@@ -343,6 +346,8 @@ export async function softDeletePost(id: string, scope?: PostWriteScope): Promis
     const hooks = useHooks();
     const existing = await dbRequired(() => db.posts.get(id), { op: 'read', entity: 'posts', action: 'get' });
     if (!existing || existing.deleted) return;
+    if (scope?.expectedClock !== undefined && existing.clock !== scope.expectedClock)
+        throw Error('Post changed before deletion.');
     const payload = { entity: toPostEntity(existing), id, tableName: 'posts' };
     await hooks.doAction('db.posts.delete:action:soft:before', payload);
     await db.transaction('rw', getWriteTxTableNames(db, 'posts', { includeTombstones: true }), async () => {

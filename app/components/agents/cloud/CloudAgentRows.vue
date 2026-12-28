@@ -27,10 +27,11 @@ function lastWords(agent: CloudAgent) {
     if (unfinished(agent)) return 'Finish setting up';
     const chat = cloud.chat(agent.id);
     const { draft, outgoing } = chat;
+    if (cloud.waitingTurn(agent.id)?.tools?.some(t => t.state === 'pending' && t.mode === 'ask')) return 'Needs approval';
     if (draft.trim()) return `Draft · ${previewText(draft)}`;
     if (agent.status === 'revoked') return 'Disconnected';
     if (backupOnly(agent)) return 'Backup only';
-    if (deliveryOffline(agent)) return cloud.waitingTurn(agent.id) ? 'Offline · Message waiting' : 'Offline';
+    if (deliveryOffline(agent)) return cloud.waitingTurn(agent.id) ? 'Offline with a message waiting' : 'Offline';
     if (outgoing || cloud.waitingTurn(agent.id)) return 'Waiting for an answer';
     const last = spokenTurns(chat).at(-1);
     return last ? previewText(last.reply?.text ?? last.text) : 'Connected';

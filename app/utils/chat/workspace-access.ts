@@ -43,7 +43,7 @@ export function captureWorkspaceOperation(context: ToolExecutionContext): Worksp
         writable: !authenticated || role === 'owner' || role === 'editor',
         assertCurrent(access = 'read') {
             context.abortSignal.throwIfAborted();
-            if ((!context.threadId && context.origin !== 'widget') || context.workspaceId !== workspaceId
+            if ((!context.threadId && context.origin !== 'widget' && context.origin !== 'agent') || context.workspaceId !== workspaceId
                 || workspaceId !== (getActiveWorkspaceId() ?? 'local')
                 || db !== getDb() || generation !== getWorkspaceGeneration()) {
                 throw new Error('The originating workspace is no longer available.');
@@ -68,12 +68,12 @@ export function captureWorkspaceOperation(context: ToolExecutionContext): Worksp
     return scope;
 }
 
-export function workspaceToolsAvailable(context: { workspaceId: string | null; threadId: string | null }): boolean {
-    return Boolean(context.threadId && context.workspaceId
+export function workspaceToolsAvailable(context: { origin?: ToolExecutionContext['origin']; workspaceId: string | null; threadId: string | null }): boolean {
+    return Boolean((context.threadId || context.origin === 'agent') && context.workspaceId
         && context.workspaceId === (getActiveWorkspaceId() ?? 'local'));
 }
 
-export function homeOrChatToolsAvailable(context: { workspaceId: string | null; threadId: string | null; origin?: 'widget' }) {
+export function homeOrChatToolsAvailable(context: { workspaceId: string | null; threadId: string | null; origin?: 'widget' | 'agent' }) {
     return workspaceToolsAvailable(context) || (context.origin === 'widget' && context.threadId === null &&
         !!context.workspaceId && context.workspaceId === getActiveWorkspaceId());
 }

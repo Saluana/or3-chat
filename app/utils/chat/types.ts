@@ -118,7 +118,7 @@ export type ToolRuntime = 'hybrid' | 'client' | 'server';
 /** Request-scoped authority and cancellation passed to every tool handler. */
 export interface ToolExecutionContext {
     /** Explicit host execution without a chat or a model. */
-    origin?: 'widget';
+    origin?: 'widget' | 'agent';
     /** Recheck captured registry/project authority inside a host mutation transaction. */
     assertToolAuthorized?: () => Promise<void>;
     projectId?: string | null;
@@ -166,6 +166,10 @@ export interface ToolDefinition {
         label?: string;
         icon?: string;
         descriptionHint?: string;
+        /** Resolve post IDs to local titles for human review. Never sent to the agent. */
+        postReferences?: Record<string, string>;
+        /** Optional plain-text approval copy. {key} inserts a scalar argument. */
+        approval?: { question: string; rememberLabel: string };
         defaultEnabled?: boolean;
         category?: string;
         /** Host-only connection identity captured with an admitted Cloud connector tool. */
