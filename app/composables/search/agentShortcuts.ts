@@ -1,5 +1,5 @@
 import { shallowReactive } from 'vue';
-import type { PaletteResult } from '~/core/search/command-palette/types';
+import { PALETTE_MAX_PER_SOURCE, type PaletteResult } from '~/core/search/command-palette/types';
 
 interface AgentChat {
     id: string;
@@ -42,5 +42,6 @@ export function agentShortcuts(query: string): PaletteResult[] {
             });
         }
     }
-    return matches.sort((a, b) => b.score! - a.score! || b.updatedAt! - a.updatedAt!).slice(0, 8);
+    return matches.sort((a, b) => b.score! - a.score! || b.updatedAt! - a.updatedAt!)
+        .slice(0, PALETTE_MAX_PER_SOURCE);
 }

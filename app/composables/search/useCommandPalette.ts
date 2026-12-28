@@ -24,6 +24,7 @@ import type {
     PaletteCoordinatorSnapshot,
 } from '~/core/search/command-palette/coordinator';
 import { bindPaletteLifecycle } from '~/core/search/command-palette/lifecycle';
+import { PALETTE_MAX_TOTAL } from '~/core/search/command-palette/types';
 import { loadCommandPaletteSearchModule } from '~/core/search/command-palette/prewarm';
 import {
     listPaletteCategories,
@@ -277,6 +278,14 @@ const groups = computed<PaletteResultGroup[]>(() => {
         const group = { categoryId: 'agents', label: 'Agents', icon: 'i-lucide-bot', results: liveChats.value };
         if (group.results[0]?.score === 2) ordered.unshift(group);
         else ordered.push(group);
+
+        // Live titles join after the coordinator has capped its own results.
+        let remaining = PALETTE_MAX_TOTAL;
+        for (const entry of ordered) {
+            if (entry.results.length > remaining) entry.results = entry.results.slice(0, remaining);
+            remaining -= entry.results.length;
+        }
+        return ordered.filter(entry => entry.results.length);
     }
     return ordered;
 });
