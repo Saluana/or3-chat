@@ -69,7 +69,7 @@ export async function prepareLocalProviders(
         /^or3-provider-[a-z0-9-]+$/.test(name) && (!watchedAuthProvider || name === watchedAuthProvider)
     ).sort()) {
         if (name === 'or3-provider-sqlite' && env.OR3_PROJECT_SQLITE_SOURCE) {
-            // No fallback to the pre-inbox package for an explicit checkout.
+            // No fallback to the installed package for an explicit checkout.
             modules[`${name}/nuxt`] = await buildInboxSqlite(
                 resolve(projectRoot, env.OR3_PROJECT_SQLITE_SOURCE), build,
             );

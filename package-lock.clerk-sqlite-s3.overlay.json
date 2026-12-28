@@ -1,5 +1,5 @@
 {
-  "sha256": "a7863307fef9b175b3de3d03475480f9730fe7b7a2cb53cf47687e8b493d51b7",
+  "sha256": "a6d0319ba406b79972ac53f2ea5cea9bf7d26a79f68c1b7a56d8f1af0cbd6fa5",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -52,7 +52,7 @@
         "oidc-provider": "9.16.3",
         "or3-provider-clerk": "0.0.16",
         "or3-provider-s3": "0.0.21",
-        "or3-provider-sqlite": "0.0.39",
+        "or3-provider-sqlite": "0.0.41",
         "or3-scroll": "0.1.9",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",

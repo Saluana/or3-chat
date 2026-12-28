@@ -117,7 +117,7 @@ describe('managed Docker profile projection', () => {
         const { result, manifest } = await project('clerk-sqlite-s3');
         expect(result.status, result.stderr).toBe(0);
         expect(manifest.dependencies).toMatchObject({
-            'or3-provider-clerk': '0.0.16', 'or3-provider-sqlite': '0.0.39', 'or3-provider-s3': '0.0.21',
+            'or3-provider-clerk': '0.0.16', 'or3-provider-sqlite': '0.0.41', 'or3-provider-s3': '0.0.21',
         });
         expect(manifest.dependencies['or3-provider-basic-auth']).toBeUndefined();
         expect(manifest.dependencies['or3-provider-fs']).toBeUndefined();
@@ -173,10 +173,10 @@ describe('managed Docker profile projection', () => {
         } finally { await rm(directory, { recursive: true, force: true }); }
     });
 
-    it('makes the published 039 Basic profile executable without accepting old or future reset runtimes', async () => {
+    it('makes the published 042 Basic profile executable without accepting old or future reset runtimes', async () => {
         const directory = await realpath(await mkdtemp(join(tmpdir(), 'or3-history-profile-')));
         try {
-            for (const [name, version] of [['or3-provider-sqlite', '0.0.39'], ['or3-provider-fs', '0.0.20']]) {
+            for (const [name, version] of [['or3-provider-sqlite', '0.0.41'], ['or3-provider-fs', '0.0.20']]) {
                 const target = join(directory, 'node_modules', name);
                 await mkdir(target, { recursive: true });
                 await writeFile(join(target, 'package.json'), JSON.stringify({ version }));
@@ -207,10 +207,10 @@ describe('managed Docker profile projection', () => {
             await rm(join(migrations, `${HISTORY_MIGRATIONS.at(-1)}.js`));
             expect(generate().status).not.toBe(0);
             await writeFile(join(migrations, `${HISTORY_MIGRATIONS.at(-1)}.js`), '');
-            await writeFile(join(migrations, '040_unqualified.js'), '');
+            await writeFile(join(migrations, '043_unqualified.js'), '');
             expect(generate().status).not.toBe(0);
-            await rm(join(migrations, '040_unqualified.js'));
-            for (const version of ['0.0.31', '0.0.35', '0.0.37', '0.0.38', '0.0.40']) {
+            await rm(join(migrations, '043_unqualified.js'));
+            for (const version of ['0.0.31', '0.0.35', '0.0.37', '0.0.38', '0.0.39', '0.0.40', '0.0.42']) {
                 await writeFile(join(directory, 'node_modules/or3-provider-sqlite/package.json'), JSON.stringify({ version }));
                 expect(generate().status).not.toBe(0);
             }
@@ -220,7 +220,7 @@ describe('managed Docker profile projection', () => {
     it('builds the exact launch inspection contract without filesystem dependencies', async () => {
         const directory = await mkdtemp(join(tmpdir(), 'or3-inspection-profile-'));
         try {
-            for (const [name, version] of [['or3-provider-sqlite', '0.0.39'], ['or3-provider-s3', '0.0.21']]) {
+            for (const [name, version] of [['or3-provider-sqlite', '0.0.41'], ['or3-provider-s3', '0.0.21']]) {
                 const packageDir = join(directory, 'node_modules', name);
                 await mkdir(packageDir, { recursive: true });
                 await writeFile(join(packageDir, 'package.json'), JSON.stringify({ version }));
@@ -237,7 +237,7 @@ describe('managed Docker profile projection', () => {
             const profile = JSON.parse(await readFile(join(directory, 'scripts/docker/backup-inspection-profile.json'), 'utf8'));
             expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
             expect(() => assertS3InspectionProfile(profile)).not.toThrow();
-            expect(profile).toEqual({ contract: 2, sqlite: '0.0.39', s3: '0.0.21', historyIncarnation: 'unqualified', healthValidation: 'unqualified' });
+            expect(profile).toEqual({ contract: 2, sqlite: '0.0.41', s3: '0.0.21', historyIncarnation: 'unqualified', healthValidation: 'unqualified' });
             await writeFile(join(directory, 'node_modules/or3-provider-s3/package.json'), JSON.stringify({ version: '0.0.14' }));
             expect(run('clerk-sqlite-s3').status).not.toBe(0);
             expect(run('unknown').status).not.toBe(0);

@@ -5,7 +5,7 @@
   "or3-provider-convex": "0.0.33",
   "or3-provider-fs": "0.0.20",
   "or3-provider-s3": "0.0.21",
-  "or3-provider-sqlite": "0.0.39",
+  "or3-provider-sqlite": "0.0.41",
   "or3-scroll": "0.1.9",
   "or3-workflow-core": "0.1.4",
   "or3-workflow-vue": "0.1.6"
