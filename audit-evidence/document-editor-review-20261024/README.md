@@ -1,6 +1,6 @@
 # Document editor review evidence
 
-Review: [dumb-issues.md](../../app/components/documents/dumb-issues.md)
+Review: October document-editor review (archived at commit `ec130227f`).
 
 Reviewed commit: `8e8557404d91eb6057a1d8d49faf9f7de6f34230`. Review date: 2026-10-24, America/Los_Angeles.
 
@@ -12,11 +12,7 @@ No production exports, flags, or test-only behavior were added. Production sourc
 
 ## Reproduction command
 
-From the repository root:
-
-```sh
-bunx vitest run --config audit-evidence/document-editor-review-20261024/vitest.config.ts
-```
+The probe files and dedicated Vitest config for this review are archived at commit `ec130227f`.
 
 Final result: **18 passing probes in 5 files**, captured in [probes-output.txt](probes-output.txt).
 

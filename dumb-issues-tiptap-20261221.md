@@ -4,7 +4,7 @@ Reviewed on 2026-12-21 against `or3-cloud` at commit `2fadda93e`.
 
 **35 findings: 2 P1, 21 P2, 12 P3.** The two worst: pasting a phone number into a document makes that document unopenable, and fixing a typo in a reply destroys its tables, task lists and images. P1 means fix promptly. P2 means a concrete defect in correctness, reliability or user-visible behavior. P3 means duplication, dead code and smaller losses.
 
-Line numbers describe the reviewed commit, before the fixes. The 20 document editor issues in [the October report](app/components/documents/dumb-issues.md) are already remediated and are not repeated here.
+Line numbers describe the reviewed commit, before the fixes. The 20 document editor issues in the October document-editor report (archived at commit `ec130227f`) are already remediated and are not repeated here.
 
 ## Remediation progress
 

@@ -16,9 +16,11 @@ Both phases build on the completed Phase 1 & 2 work (core registries and refacto
 
 ## Files in This Directory
 
+> **Archive note**: Sibling planning documents in this completed February 2026 directory are archived at commit `ec130227f`.
+
 ### Main Task Lists
 
-1. **[PHASE_3_TASKS.md](./PHASE_3_TASKS.md)** (14.9KB)
+1. **PHASE_3_TASKS.md** (14.9KB, archived at `ec130227f`)
    - **Time**: 3-5 days
    - **Goal**: Extract provider implementations into optional npm packages
    - **Sections**:
@@ -28,7 +30,7 @@ Both phases build on the completed Phase 1 & 2 work (core registries and refacto
      - 3.4: Create provider installation wizard
      - 3.5: Verification & testing
 
-2. **[PHASE_4_TASKS.md](./PHASE_4_TASKS.md)** (17.2KB)
+2. **PHASE_4_TASKS.md** (17.2KB, archived at `ec130227f`)
    - **Time**: 2-3 days
    - **Goal**: Polish and complete remaining features
    - **Sections**:
@@ -38,18 +40,18 @@ Both phases build on the completed Phase 1 & 2 work (core registries and refacto
      - 4.4: Final verification & optimization
      - 4.5: Optional refinements
 
-3. **[dumb-issues.md](./dumb-issues.md)** (Updated)
+3. **Archived review issue log** (`ec130227f`)
    - **Critical Issues**: 19 new issues added from neckbeard review
    - **Categories**: Build errors, security holes, architectural problems, planning issues
    - **Purpose**: Document all problems found during review
 
 ### Supporting Documentation
 
-- **[FINAL_STATUS.md](./FINAL_STATUS.md)** - Phase 1 & 2 completion status
-- **[PROGRESS_SUMMARY.md](./PROGRESS_SUMMARY.md)** - Detailed progress tracking
+- **FINAL_STATUS.md** (archived) - Phase 1 & 2 completion status
+- **PROGRESS_SUMMARY.md** (archived) - Detailed progress tracking
 - **[README.md](./README.md)** - Overall navigation guide
-- **[QUICK_START_GUIDE.md](./QUICK_START_GUIDE.md)** - Implementation guide for completed phases
-- **[tasks.md](./tasks.md)** - Original master checklist
+- **QUICK_START_GUIDE.md** (archived) - Implementation guide for completed phases
+- **tasks.md** (archived) - Original master checklist
 
 ---
 
@@ -58,14 +60,14 @@ Both phases build on the completed Phase 1 & 2 work (core registries and refacto
 ### For Implementers
 
 1. **Start with Phase 3** if you want provider packages, or **skip to Phase 4** if you want to complete features first
-2. **Read dumb-issues.md** BEFORE implementing - it documents critical errors in the task lists
+2. **Read the archived review issue log** BEFORE implementing - it documents critical errors in the task lists
 3. **Follow each task sequentially** - they're ordered for a reason
 4. **Test after each section** - don't wait until the end
 5. **Update the checklist** - Mark items complete as you go
 
 ### For Reviewers
 
-1. **Check dumb-issues.md** - See what problems were found
+1. **Check the archived review issue log** - See what problems were found
 2. **Review task structure** - Ensure implementer can follow it
 3. **Verify code examples** - Make sure they're correct
 4. **Challenge time estimates** - Current estimates may be 2-3x off
@@ -171,7 +173,7 @@ packages/
 
 ## Critical Issues from Neckbeard Review
 
-**Read dumb-issues.md for full details.** Here are the top issues:
+**Read the archived review issue log (`ec130227f`) for full details.** Here are the top issues:
 
 ### Build Breakers (Fix Before Implementing)
 
@@ -258,7 +260,7 @@ Before starting Phase 3 or 4:
 - ✅ Phase 2 complete (all endpoints refactored)
 - ✅ Bun installed and working
 - ✅ Understanding of Nuxt modules
-- ✅ Read dumb-issues.md issues #17-23
+- ✅ Read archived review issues #17-23
 
 ### Phase 4 Prerequisites
 
@@ -266,7 +268,7 @@ Before starting Phase 3 or 4:
 - ✅ Phase 2 complete (all endpoints refactored)
 - ⚠️ Phase 3 optional (affects plugin strategy)
 - ✅ Understanding of Nitro event handlers
-- ✅ Read dumb-issues.md issues #24-35
+- ✅ Read archived review issues #24-35
 
 ---
 
@@ -277,7 +279,7 @@ Before starting Phase 3 or 4:
 1. Keep temporary implementations in `server/*/impls/`
 2. Keep `server/plugins/00.register-providers.ts`
 3. Don't delete old code until new packages work
-4. Document what blocked completion in dumb-issues.md
+4. Document what blocked completion in the review issue log
 
 **Fallback**: Phase 2 implementation works perfectly as-is
 
@@ -316,7 +318,7 @@ Before starting Phase 3 or 4:
 
 ### When Stuck
 
-1. **Check dumb-issues.md** - See if your issue is already documented
+1. **Check the archived review issue log** - See if your issue is already documented
 2. **Re-read the task section** - You might have missed a step
 3. **Look at Phase 1/2 code** - Similar patterns already work
 4. **Simplify first** - Get basic version working, then add features
@@ -326,7 +328,7 @@ Before starting Phase 3 or 4:
 
 If you encounter issues:
 
-1. **Add to dumb-issues.md** - Help the next person
+1. **Add to the review issue log** - Help the next person
 2. **Update time estimates** - Track actual vs planned
 3. **Note dependencies** - What wasn't obvious from the task list?
 4. **Document workarounds** - What did you do instead?
@@ -364,7 +366,7 @@ After completing Phase 3 and/or 4:
 
 - [ ] `FINAL_STATUS.md` - Add Phase 3/4 completion status
 - [ ] `PROGRESS_SUMMARY.md` - Update with actual time spent
-- [ ] `dumb-issues.md` - Add any new issues found
+- [ ] Review issue log - Add any new issues found
 - [ ] `README.md` - Update phase completion status
 - [ ] `IMPLEMENTATION_COMPLETE.md` - Add Phase 3/4 sections
 
@@ -389,12 +391,13 @@ You've completed a major refactoring. The codebase is now:
 
 ## Quick Links
 
-- [Phase 3 Full Task List](./PHASE_3_TASKS.md)
-- [Phase 4 Full Task List](./PHASE_4_TASKS.md)
-- [Critical Issues to Fix](./dumb-issues.md)
-- [Phase 1 & 2 Status](./FINAL_STATUS.md)
-- [Overall Progress](./PROGRESS_SUMMARY.md)
-- [Quick Start Guide](./QUICK_START_GUIDE.md)
+Sibling task lists and status reports are archived at commit `ec130227f`:
+- Phase 3 Full Task List (`PHASE_3_TASKS.md`)
+- Phase 4 Full Task List (`PHASE_4_TASKS.md`)
+- Critical Issues to Fix (archived review issue log)
+- Phase 1 & 2 Status (`FINAL_STATUS.md`)
+- Overall Progress (`PROGRESS_SUMMARY.md`)
+- Quick Start Guide (`QUICK_START_GUIDE.md`)
 
 ---
 
