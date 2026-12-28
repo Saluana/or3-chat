@@ -341,6 +341,7 @@ export default {
     'glyph.hash': 'm3-symbols:tag',
     'glyph.heart-pulse': 'm3-symbols:cardiology',
     'glyph.image-off': 'm3-symbols:hide-image-outline',
+    'glyph.laptop': 'm3-symbols:laptop-mac-outline',
     'glyph.layers': 'm3-symbols:layers-outline',
     'glyph.layout-list': 'm3-symbols:view-list-outline',
     'glyph.library': 'm3-symbols:library-books-outline',

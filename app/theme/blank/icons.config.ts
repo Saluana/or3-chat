@@ -340,6 +340,7 @@ export default {
     'glyph.hash': 'blank-solar:hashtag-linear',
     'glyph.heart-pulse': 'blank-solar:heart-pulse-linear',
     'glyph.image-off': 'blank-solar:gallery-remove-linear',
+    'glyph.laptop': 'blank-solar:laptop-2-linear',
     'glyph.layers': 'blank-solar:layers-linear',
     'glyph.layout-list': 'blank-solar:list-linear',
     'glyph.library': 'blank-solar:library-linear',
