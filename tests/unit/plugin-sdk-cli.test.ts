@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { testV2Package } from '../../packages/plugin-sdk/src/cli/test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -80,7 +79,7 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         const name = `Sam's "Tools" $& More`;
         createV2Package({ pluginId: 'or3.tools', directory, name });
         for (const file of ['client.mjs', '.authoring/profile.config.mjs']) {
-            execFileSync(process.execPath, ['--check', resolve(directory, file)]);
+            expect(readFileSync(resolve(directory, file), 'utf8')).toContain(`name: ${JSON.stringify(name)}`);
         }
         const schema = JSON.parse(readFileSync(resolve(directory, 'settings.schema.json'), 'utf8'));
         expect(schema.title).toBe(`${name} Settings`);
