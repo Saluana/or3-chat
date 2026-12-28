@@ -75,6 +75,7 @@ interface Turn {
     result: Promise<SendTurnResult>;
     cancelled: boolean;
     refusesCancel: boolean;
+    answerLost?: boolean;
     /** Streamed so far and not yet part of a complete message. */
     text: string;
     messageId: string;
@@ -188,7 +189,8 @@ export class SimulatedAdapter implements AgentAdapter {
             const turn = this.turns.get(params.requestId);
             if (turn && event.type === 'message.delta') turn.text += event.delta;
             if (turn && event.type === 'message.complete') turn.text = '';
-            this.deliver(params, event);
+            const saved = this.deliver(params, event);
+            if (turn && event.type === 'message.complete' && !saved) turn.answerLost = true;
             return event;
         };
 
@@ -301,11 +303,20 @@ export class SimulatedAdapter implements AgentAdapter {
             }
             return true;
         };
-        const complete = (text: string, finalOnly = false): SendTurnResult => {
-            emit({ type: 'message.complete', messageId, text, finalOnly });
+        const finish = (): SendTurnResult => {
+            // Replayed events have the same ID and the runtime ignores them.
+            if (turn.answerLost) {
+                turn.status = 'uncertain';
+                state('uncertain');
+                return { accepted: true, completed: false, uncertain: true };
+            }
             turn.status = 'completed';
             state('completed');
             return { accepted: true, completed: true };
+        };
+        const complete = (text: string, finalOnly = false): SendTurnResult => {
+            emit({ type: 'message.complete', messageId, text, finalOnly });
+            return finish();
         };
 
         // Start on a later tick so `sendTurn` has registered the turn.
@@ -404,9 +415,7 @@ export class SimulatedAdapter implements AgentAdapter {
             sent.push(done);
             if (scenario === 'duplicate_delivery') this.deliver(params, { ...done });
             else for (const event of sent) this.deliver(params, { ...event });
-            turn.status = 'completed';
-            state('completed');
-            return { accepted: true, completed: true };
+            return finish();
         }
 
         // happy_stream, and forgot_session (whose turn succeeds, then the session is lost).
@@ -496,11 +505,12 @@ export class SimulatedAdapter implements AgentAdapter {
         turn.text = '';
     }
 
-    private deliver(params: SendTurnParams, event: AdapterEvent): void {
+    private deliver(params: SendTurnParams, event: AdapterEvent): boolean {
         try {
             params.onEvent(event);
+            return true;
         } catch {
-            // A consumer error must not change what the agent did.
+            return false;
         }
     }
 

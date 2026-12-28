@@ -51,6 +51,23 @@ const streamed = (events: AdapterEvent[]) => ofType(events, 'message.delta').map
 const states = (events: AdapterEvent[]) => ofType(events, 'turn.state').map((e) => e.state);
 
 describe('simulated adapter scenarios', () => {
+    for (const scenario of ['happy_stream', 'final_only', 'duplicate_delivery', 'replay_history'] as const) {
+        it(`${scenario} stays uncertain when the final answer cannot be saved`, async () => {
+            const { adapter, remoteSessionId, events } = await setup({ scenario });
+            const request = { remoteSessionId, requestId: 'full' };
+            const result = await adapter.sendTurn({
+                ...request, threadId: 't1', text: 'hello',
+                onEvent(event) {
+                    if (event.type === 'message.complete') throw Error('disk full');
+                    events.push(event);
+                },
+            });
+            assert.deepEqual(result, { accepted: true, completed: false, uncertain: true });
+            assert.equal(states(events).at(-1), 'uncertain');
+            assert.equal(await adapter.reconcileTurn(request), 'uncertain');
+        });
+    }
+
     it('happy_stream streams, shows a harmless tool and completes', async () => {
         const { events, send } = await setup();
         assert.deepEqual(await send('hi'), { accepted: true, completed: true });
