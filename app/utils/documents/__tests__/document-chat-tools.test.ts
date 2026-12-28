@@ -12,7 +12,7 @@ import { setKvByName } from '~/db/kv';
 import { chatToolPreferenceKey } from '~/utils/chat/tool-preferences';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { setHookEngine } from '~/core/hooks/useHooks';
+import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import { registerDocumentChatTools } from '../document-chat-tools';
 import { registerWorkspaceChatTools } from '~/utils/chat/workspace-chat-tools';
 import { testRuntimeConfig } from '~~/tests/setup';
@@ -1189,12 +1189,15 @@ describe('chat document tools', () => {
         const db = getDb();
         const parent = (await db.threads.get('thread-a'))!;
         await db.threads.put({ ...parent, id: 'branch', forked: true, branch_mode: 'reference',
-            parent_thread_id: parent.id, anchor_message_id: 'anchor', anchor_index: 1 });
+            parent_thread_id: parent.id, anchor_message_id: 'anchor', anchor_index: 2 });
         const row = { thread_id: parent.id, role: 'user' as const, created_at: 1, updated_at: 1, clock: 1, deleted: false };
         await db.messages.bulkPut([
-            { ...row, id: 'anchor', index: 1, data: { content: 'Inherited question' } },
-            { ...row, id: 'later', index: 2, data: { content: 'Parent only' } },
+            { ...row, id: 'filtered', index: 0, data: { content: 'Hidden by a plugin' } },
+            { ...row, id: 'tool', index: 1, role: 'tool', data: { content: 'Internal result' } },
+            { ...row, id: 'anchor', index: 2, data: { content: 'Inherited question' } },
+            { ...row, id: 'later', index: 3, data: { content: 'Parent only' } },
         ]);
+        useHooks().addFilter('db.messages.byThread:filter:output', rows => rows.filter(item => item.id !== 'filtered'));
         disposers.push(setWorkspaceTabPaletteProvider(() => [{
             id: 'tab-branch', resource: { kind: 'chat', threadId: 'branch' },
             cachedTitle: 'Branch', createdAt: 1, lastActivatedAt: 1, ephemeral: false,

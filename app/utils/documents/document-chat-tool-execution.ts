@@ -11,6 +11,7 @@ import { getActiveDocumentEditorSession } from '~/composables/documents/useDocum
 import { getOpenWorkspaceTabs } from '~/core/search/command-palette/sources/workspace-tab-source';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
 import { tiptapToPlainText, normalizeMessageContent } from '~/core/search/command-palette/normalize';
+import { useHooks } from '~/core/hooks/useHooks';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
 import { getThread } from '~/db/threads';
 
@@ -220,7 +221,10 @@ export async function openPaneContext(tabId: string | undefined, context: ToolEx
         if (!thread || thread.deleted) throw new Error('This chat is no longer available.');
         // Use the same anchored branch and selected answers as read_thread.
         const { messages } = await resolveThreadProjection(resource.threadId, db);
-        content = messages.slice(-30)
+        const filtered = await useHooks().applyFilters('db.messages.byThread:filter:output', messages);
+        content = (filtered ?? [])
+            .filter(message => !message.deleted && (message.role === 'user' || message.role === 'assistant'))
+            .slice(-30)
             .map((message) => `${message.role}: ${normalizeMessageContent(message).slice(0, 2_000)}`)
             .join('\n');
         if (!content.trim()) {
