@@ -48,7 +48,11 @@ interface Row { id: string; line?: Line; note?: string; waiting?: boolean; older
 const LATE = 'This answer came after you stopped waiting.';
 function progress(turn: CloudTurn) {
     if (turn.tools?.some(call => call.state === 'pending' && call.mode === 'ask')) return 'Waiting for your approval';
-    return turn.state === 'fetched' ? `${name.value} is replying…` : `Waiting for ${name.value}`;
+    if (turn.state === 'fetched') return `${name.value} is replying…`;
+    const current = agent.value;
+    if (current && backupOnly(current)) return 'Queued for the next backup check';
+    if (current && (deliveryOffline(current) || current.delivery.kind === 'manual')) return `Queued for ${name.value}`;
+    return `Waiting for ${name.value}`;
 }
 function turnRows(turn: CloudTurn): Row[] {
     const { requestId, clientId, text, state, reply } = turn;

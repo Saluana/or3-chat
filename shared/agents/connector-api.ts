@@ -75,6 +75,8 @@ export const connectorApi = {
     queue: (threadId: string) => `/api/threads/${id(threadId)}/queue`,
     /** GET → {message: {text, attachments}}; DELETE → {message, queue, queueRevision}, for editing. */
     queued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}`,
+    /** Begin editing a waiting row or finish with its edit ID. */
+    editQueued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}/edit`,
     /** Restore the removed message as held, optionally before a sibling. */
     restoreQueued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}/restore`,
     sendQueued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}/send`,

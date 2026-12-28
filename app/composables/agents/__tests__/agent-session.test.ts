@@ -677,6 +677,36 @@ describe('agent session', () => {
         expect(session.draft(THREAD)?.text).toBe('Hold for agent A');
     });
 
+    it('recovers a queue edit after Begin and refresh both lose their replies, including on a new tab', async () => {
+        const { session, connector } = await connected();
+        const item = { id: 'q', text: 'Invoice', state: 'held' as const, fileNames: ['bill.txt'] };
+        connector.detail.queue = [item];
+        connector.detail.queueRevision = 1;
+        await session.openThread(THREAD);
+        const path = connectorApi.editQueued(THREAD, item.id);
+        connector.on('POST ' + path, () => {
+            connector.detail.queue = [{ ...item, editId: 'edit-1' }];
+            connector.detail.queueRevision = 2;
+            throw new AgentRequestError(null);
+        });
+        connector.on('GET ' + connectorApi.messages(THREAD), () => { throw new AgentRequestError(null); });
+        expect(await session.editQueued(THREAD, item)).toMatchObject({ ok: false });
+        expect(session.isQueueChanging(item.id)).toBe(false);
+        expect(session.state.queue[THREAD]).toEqual([item]);
+        const { session: reopened } = await connected(connector);
+        connector.on('GET ' + connectorApi.messages(THREAD), () => structuredClone(connector.detail));
+        await reopened.openThread(THREAD);
+        const pending = reopened.state.queue[THREAD]![0]!;
+        expect(pending).toEqual({ ...item, editId: 'edit-1' });
+        connector.on('POST ' + path, body => {
+            expect(body).toMatchObject({ phase: 'save', editId: 'edit-1', text: 'Revised invoice' });
+            return { queue: [{ ...item, text: 'Revised invoice' }], queueRevision: 3 };
+        });
+        expect(await reopened.editQueued(THREAD, pending, 'Revised invoice')).toEqual({ ok: true });
+        expect(reopened.state.queue[THREAD]).toEqual([{ ...item, text: 'Revised invoice' }]);
+        expect(connector.calls.some(call => call.method === 'DELETE')).toBe(false);
+    });
+
     it('preserves prefetched queued text and file when Edit DELETE and reconciliation GET both lose answers', async () => {
         const { session, connector } = await connected();
         connector.detail.queue = [{ id: 'q-1', text: 'Send invoice', state: 'held', fileNames: ['bill.txt'] }];

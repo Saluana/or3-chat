@@ -812,7 +812,7 @@ test('thinking is streamed, encrypted, redacted and still there after a restart'
     assert.equal(readFileSync(s.store.databasePath).includes('Plan it'), false);
 });
 
-interface QueueReply { outcome?: string; message?: { messageId: string }; queue: { id: string; text: string; state: string; fileNames: string[] }[] }
+interface QueueReply { outcome?: string; message?: { messageId: string }; queue: { id: string; editId?: string; text: string; state: string; fileNames: string[] }[] }
 function follow(s: Awaited<ReturnType<typeof setup>>) {
     const path = 'threads/' + s.thread.id + '/queue';
     const auth = () => {
@@ -883,6 +883,51 @@ test('a refused message goes out after the reply, a command waits for its own re
     await f.add('go', 'finish', { steer: true });
     await t.waitFor(() => assert.ok(f.idle(1)));
     assert.deepEqual(f.states(), ['maybe:unsure']);
+});
+
+test('a queue edit holds its place across completion, rejects stale saves and resumes in order', async t => {
+    const s = await setup(t);
+    const f = follow(s);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const sendTurn = SimulatedAdapter.prototype.sendTurn;
+    t.mock.method(SimulatedAdapter.prototype, 'sendTurn', async function (this: SimulatedAdapter, params: Parameters<typeof sendTurn>[0]) {
+        await gate;
+        return sendTurn.call(this, params);
+    });
+    await s.send('one');
+    await f.add('two', 'two');
+    await f.add('three', 'three');
+    const edit = (phase: string, editId?: string, text?: string) =>
+        s.api<QueueReply>(f.path + '/two/edit', { ...f.auth(), phase, original: 'two', editId, text });
+    const key = (await edit('begin')).queue[0]!.editId;
+    assert.ok(key);
+    await assert.rejects(s.api(f.path + '/two', {}, 'DELETE'));
+    await assert.rejects(s.api(f.path + '/two/send', f.auth()));
+    await assert.rejects(edit('save', 'earlier', 'bad'));
+    await assert.rejects(edit('save', key, '/undo'));
+    release();
+    await t.waitFor(() => assert.ok(f.idle(1)));
+    await s.api('threads/' + s.thread.id + '/messages', { ...f.auth(), idempotencyKey: 'four', text: 'four' });
+    assert.deepEqual(f.states(), ['two:waiting', 'three:waiting', 'four:waiting']);
+    await edit('save', key, 'revised');
+    await t.waitFor(() => assert.ok(f.idle(4)));
+    assert.deepEqual(f.said(), ['one', 'revised', 'three', 'four']);
+    await assert.rejects(edit('begin'));
+});
+
+test('a Stop during editing keeps the message paused even after Cancel', async t => {
+    const s = await setupCodex(t);
+    const f = follow(s);
+    const turn = await s.send('[steerable]');
+    await t.waitFor(() => assert.equal(s.received('session/prompt').length, 1));
+    await f.add('first', 'original');
+    const path = f.path + '/first/edit';
+    const { queue } = await s.api<QueueReply>(path, { ...f.auth(), phase: 'begin', original: 'original' });
+    await s.api('threads/' + s.thread.id + '/turns/' + turn.requestId + '/cancel', {});
+    await s.api(path, { ...f.auth(), phase: 'cancel', editId: queue[0]!.editId });
+    assert.deepEqual(f.states(), ['original:held']);
+    assert.equal(s.store.getQueued(owner, s.thread.id, 'first')?.editId, undefined);
 });
 
 test('queued messages go out in order with no browser open, and survive a restart', async (t) => {
@@ -1347,6 +1392,11 @@ test('channel file-only sends survive queue restore and Check result without rep
     const removed = await (await app.remove(item)).json() as { message: { attachments: unknown[] } };
     assert.equal(removed.message.attachments.length, 1);
     assert.ok((await app.post(item + '/restore', { ...queued, ...removed.message })).ok);
+    const { queue } = await (await app.post(item + '/edit', { ...auth, phase: 'begin', original: '' })).json() as QueueReply;
+    const editId = queue[0]!.editId;
+    assert.ok(editId);
+    const saved = await (await app.post(item + '/edit', { ...auth, phase: 'save', editId, text: 'Read this' })).json() as QueueReply;
+    assert.deepEqual(saved.queue, [{ id: queued.idempotencyKey, text: 'Read this', fileNames: [file.name], state: 'held' }]);
     assert.ok((await app.deliver({}, 'or3-' + id, request, 'outcome_unknown')).ok);
     assert.ok((await app.post(path + '/turns/' + request + '/check', {})).ok);
     assert.deepEqual(app.lookups, [request]);

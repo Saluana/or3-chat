@@ -508,12 +508,27 @@ describe('the sidebar and details', () => {
         expect(wrapper.findAll('[data-cloud-agent]').map(r => r.text())).toEqual(['GrokThe last words', 'Travel BotFinish setting up']);
         cloud.setDraft('grok-1', 'Half');
         await flushPromises();
-        expect(wrapper.text()).toContain('Draft · Half');
+        expect(wrapper.text()).toContain('Draft: Half');
         await wrapper.findAll('.cloud-row__open')[1]!.trigger('click');
         await flushPromises();
         expect(wrapper.get('.cloud-setup').attributes('data-step')).toBe('routine');
         await wrapper.setProps({ query: 'travel' });
         expect(wrapper.findAll('[data-cloud-agent]')).toHaveLength(1);
+    });
+
+    it('folds disconnected conversations until expanded or searched', async () => {
+        await start({ agents: [cloudAgentRow(), cloudAgentRow({ id: 'two', name: 'Old bot', status: 'revoked' })] });
+        const wrapper = mount(CloudAgentRows, { global });
+        const rows = () => wrapper.findAll('[data-cloud-agent]').map(row => row.attributes('data-cloud-agent'));
+        expect(rows()).toEqual(['grok-1']);
+        const toggle = wrapper.get('button[aria-controls]');
+        await toggle.trigger('click');
+        expect(rows()).toEqual(['grok-1', 'two']);
+        await toggle.trigger('click');
+        await wrapper.setProps({ query: 'OLD' });
+        expect(rows()).toEqual(['two']);
+        await wrapper.setProps({ query: '' });
+        expect(rows()).toEqual(['grok-1']);
     });
 
     it('cancels a pending disconnect when another device disconnects instead of offering deletion in its place', async () => {
@@ -551,6 +566,11 @@ describe('the sidebar and details', () => {
         const chat = await pane();
         expect(sidebar.text()).toContain('Backup only');
         expect(chat.get('.cloud-composer').text()).toContain('Backup only');
+        await chat.get('textarea').setValue('Hi Muse');
+        await chat.get('textarea').trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+        expect(chat.text()).toContain('Queued for the next backup check');
+        expect(sidebar.text()).toContain('Queued for the next backup check');
         expect(chat.get('.cloud-composer').text()).not.toContain('Offline');
     });
 

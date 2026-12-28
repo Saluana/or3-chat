@@ -91,7 +91,7 @@ export interface AgentApiOptions {
 
 /** The largest body this request may have. Only messages can carry files. */
 export function bodyLimit(method: string, path: string) {
-    return method === 'POST' && /^\/api\/threads\/[^/]+\/(?:messages|queue|queue\/[^/]+\/restore)$/.test(path)
+    return method === 'POST' && /^\/api\/threads\/[^/]+\/(?:messages|queue|queue\/[^/]+\/(?:restore|edit))$/.test(path)
         ? MAX_BODY_BYTES : 256 * 1024;
 }
 export const isApiPath = (path: string) =>
@@ -359,8 +359,9 @@ export class AgentApi {
             const typed = Object.values(body.answers ?? {}).flat().filter((value) => typeof value === 'string');
             return requireApi(!typed.some(changesPermission), 422, 'text_command_blocked');
         }
-        const text = name === 'sendQueued' ? this.store.getQueued(this.ownerId, thread, message)?.text
-            : name === 'sendMessage' || name === 'queueMessage' || name === 'restoreQueued' ? body.text ?? body.userText
+        const text = name === 'sendQueued' || (name === 'editQueued' && body.phase === 'cancel')
+            ? this.store.getQueued(this.ownerId, thread, message)?.text
+            : name === 'sendMessage' || name === 'queueMessage' || name === 'restoreQueued' || name === 'editQueued' ? body.text ?? body.userText
             : name === 'freshSession' ? body.summaryText : undefined;
         if (typeof text !== 'string') return;
         requireApi(!changesPermission(text), 422, 'text_command_blocked');
@@ -744,7 +745,7 @@ export class AgentApi {
             if (this.isBusy(threadId)) return;
             this.#queueHandoffs.delete(threadId);
             const next = store.nextQueued(ownerId, threadId);
-            if (!next) return;
+            if (!next || next.editId) return;
             try {
                 const result = this.startTurn(threadId, next, this.binding(this.thread(threadId).bindingId), true);
                 if (after && result.created) this.#queueHandoffs.set(threadId, { from: after, to: result.turn.requestId });
@@ -806,7 +807,7 @@ export class AgentApi {
         requireApi(!thread.archived, 409, 'agent_offline');
         const turn = store.runningTurn(ownerId, thread.id);
         const joins = steer && !!turn && turn.state !== 'stored' && !!runtime?.steer && binding.capabilities.steering === true &&
-            !/^\s*\//.test(text) && !store.nextQueued(ownerId, thread.id);
+            !/^\s*\//.test(text) && !store.nextQueuedId(ownerId, thread.id);
         // Saved before it leaves. If the connector stops now, the owner still finds it.
         store.enqueue(ownerId, thread.id, { id, text, files, state: joins ? 'unsure' : 'waiting' });
         if (joins) {
@@ -828,7 +829,7 @@ export class AgentApi {
                 const failed = ['failed', 'uncertain'].includes(store.getTurn(ownerId, turn.requestId).state);
                 store.setQueued(ownerId, id, delivery.held || failed ? 'held' : 'waiting');
             }
-        } else if (!this.isBusy(thread.id)) {
+        } else if (!this.isBusy(thread.id) && store.nextQueuedId(ownerId, thread.id) === id) {
             try {
                 this.startTurn(thread.id, message, binding, true);
             } catch (error) {
@@ -1210,7 +1211,8 @@ export class AgentApi {
                 const message = this.readMessage(thread, body);
                 // The sender may not know yet that a reply is running, or that this message already arrived.
                 if (!store.hasTurn(ownerId, message.id) &&
-                    (this.isBusy(id) || store.getQueued(ownerId, id, message.id) || store.getMessage(ownerId, id, message.id))) {
+                    (this.isBusy(id) || store.nextQueuedId(ownerId, id) ||
+                        store.getQueued(ownerId, id, message.id) || store.getMessage(ownerId, id, message.id))) {
                     this.requireGeneration(this.binding(thread.bindingId), body);
                     return { ...(await this.followUp(thread, message)), ...this.queueState(id) };
                 }
@@ -1221,6 +1223,31 @@ export class AgentApi {
                 const message = this.readMessage(thread, body);
                 this.requireGeneration(this.binding(thread.bindingId), body);
                 return { ...(await this.followUp(thread, message, body.steer === true)), ...this.queueState(id) };
+            }
+            if (post && action === 'queue' && requestId && verb === 'edit') {
+                this.requireGeneration(this.binding(thread.bindingId), body);
+                const item = store.getQueued(ownerId, id, requestId);
+                requireApi(item && !this.#followUps.has(requestId) && !thread.archived, 404, 'not_found');
+                if (body.phase === 'begin') {
+                    requireApi(!item.editId && item.text === body.original, 409);
+                    item.editId = randomUUID();
+                } else {
+                    requireApi(item.editId && item.editId === body.editId, 409);
+                    requireApi(body.phase === 'cancel' || body.phase === 'save');
+                    if (body.phase === 'save') {
+                        const { text } = this.readMessage(thread, {
+                            text: body.text, idempotencyKey: item.id, attachments: item.files,
+                        });
+                        // Commands go through the main composer's confirmation flow.
+                        requireApi(text === item.text || !/^\s*\//.test(text), 422, 'text_command_blocked');
+                        item.text = text;
+                    }
+                    delete item.editId;
+                }
+                store.editQueued(ownerId, id, item);
+                this.queueChanged();
+                if (!item.editId) this.advanceQueue(id);
+                return this.queueState(id);
             }
             if (post && action === 'queue' && requestId && verb === 'restore') {
                 this.requireGeneration(this.binding(thread.bindingId), body);
@@ -1237,6 +1264,7 @@ export class AgentApi {
             if (action === 'queue' && requestId && (post ? verb === 'send' : method === 'DELETE' && !verb)) {
                 const item = store.getQueued(ownerId, id, requestId);
                 requireApi(item && !this.#followUps.has(item.id), 404, 'not_found');
+                requireApi(!item.editId, 409);
                 if (!post) {
                     store.removeQueued(ownerId, item.id);
                     this.queueChanged();
@@ -1245,8 +1273,10 @@ export class AgentApi {
                 }
                 const binding = this.binding(thread.bindingId);
                 this.requireGeneration(binding, body);
-                if (this.isBusy(id)) store.setQueued(ownerId, item.id, 'waiting');
-                else this.startTurn(id, item, binding, true);
+                if (this.isBusy(id) || store.nextQueuedId(ownerId, id)) {
+                    store.setQueued(ownerId, item.id, 'waiting');
+                    this.advanceQueue(id);
+                } else this.startTurn(id, item, binding, true);
                 this.queueChanged();
                 return this.queueState(id);
             }

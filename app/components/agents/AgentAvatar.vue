@@ -1,5 +1,5 @@
 <script lang="ts">
-export type AgentMood = 'working' | 'attention';
+export type AgentMood = 'thinking' | 'working' | 'waiting' | 'attention' | 'finished' | 'error';
 
 // One observer for an entire conversation list. CSS preserves each bird's
 // current pose while its row is scrolled out of view.
@@ -150,13 +150,24 @@ const timing = {
 
 @media (prefers-reduced-motion: no-preference) {
     .bird { animation: idle var(--idle) step-end var(--offset) infinite; }
+    [data-mood="thinking"] .bird:not(.portrait) { animation: ponder 5s step-end var(--offset) infinite; }
     [data-mood="working"] .bird:not(.portrait) { animation: focus 3.4s step-end var(--offset) infinite; }
+    [data-mood="waiting"] .bird:not(.portrait) { animation: focus 6s step-end var(--offset) infinite; }
     [data-mood="attention"] .bird:not(.portrait) { animation: tilt 6s step-end infinite; }
+    [data-mood="error"] .bird:not(.portrait) { animation: lower 600ms steps(5) forwards; }
+    [data-mood="finished"] .bird { animation: bounce 530ms ease-out, idle var(--idle) step-end var(--offset) infinite; }
     .sleeping .bird { animation: sleep var(--breath) step-end var(--offset) infinite; }
     .dream { animation: drift var(--breath) ease-in-out var(--offset) infinite; }
 }
 .agent-avatar.still .bird, .agent-avatar.still .dream { animation: none; }
 .agent-avatar.offscreen .bird, .agent-avatar.offscreen .dream { animation-play-state: paused; }
+@keyframes ponder {
+    0%, 100% { background-position-x: 35%; }
+    10% { background-position-x: 35%; animation-timing-function: steps(8); }
+    16% { background-position-x: 55%; }
+    46% { background-position-x: 55%; animation-timing-function: steps(8); }
+    52% { background-position-x: 35%; }
+}
 @keyframes focus {
     0%, 100% { background-position-x: 77.5%; animation-timing-function: steps(3); }
     45% { background-position-x: 85%; animation-timing-function: steps(3); }
@@ -170,6 +181,15 @@ const timing = {
     5% { background-position-x: 32.5%; }
     34% { background-position-x: 32.5%; animation-timing-function: steps(8); }
     39%, 100% { background-position-x: 12.5%; }
+}
+@keyframes lower {
+    from { background-position-x: 57.5%; }
+    to { background-position-x: 70%; }
+}
+@keyframes bounce {
+    0%, 100% { transform: translateY(0); }
+    30% { transform: translateY(-10%); }
+    65% { transform: translateY(2%); }
 }
 .bird.waiting { background-color: color-mix(in srgb, currentColor 6%, transparent); }
 .bird.portrait { background-size: 200% 100%; animation: none; }

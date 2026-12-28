@@ -52,6 +52,29 @@ async function setup() {
 }
 
 describe('Agents sidebar', () => {
+    it('uses the turn state for bird animations', async () => {
+        const { session, wrapper, thread } = await setup();
+        const mood = () => wrapper.get('agent-avatar-stub').attributes('mood');
+        const { state } = session;
+        state.turns.t = { threadId: thread.id, requestId: 't', state: 'dispatched' };
+        await nextTick();
+        expect(mood()).toBe('waiting');
+        state.turns.t.state = 'agent_accepted';
+        state.reasoning.t = 'Thinking';
+        await nextTick();
+        expect(mood()).toBe('thinking');
+        delete state.reasoning.t;
+        await nextTick();
+        expect(mood()).toBe('working');
+        state.turns.t.state = 'uncertain';
+        await nextTick();
+        expect(mood()).toBe('error');
+        state.turns.t.state = 'completed';
+        state.threads.find(row => row.id === thread.id)!.unreadCount = 1;
+        await nextTick();
+        expect(mood()).toBe('finished');
+    });
+
     it('shows one empty search result when neither cloud nor local agents match', async () => {
         const cloud = fakeCloud().open();
         setCloudAgents(cloud);

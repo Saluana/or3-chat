@@ -361,7 +361,7 @@ describe('several agents of one product on this Mac', () => {
         await see(() => expect(claws(wrapper)).toEqual(['OpenClaw']));
         await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
         await see(() => expect(wrapper.findAll('[data-pick]')).toHaveLength(2));
-        expect(wrapper.get('[data-add-agents]').text()).toBe('Add 2 agents');
+        expect(wrapper.get('[data-add-agents]').text()).toBe('Add all (2)');
         expect(connects).toEqual([]);
     });
 
