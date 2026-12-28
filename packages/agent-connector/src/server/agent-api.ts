@@ -184,6 +184,8 @@ export class AgentApi {
     #folderDialog?: AbortController;
     #signingIn = false;
     #reconnecting = new Set<string>();
+    /** Turns that ended while nothing could be saved, with their conversation. */
+    #unsettled = new Map<string, string>();
     #lost = new Map<string, { tries: number; at: number; timer?: NodeJS.Timeout }>();
     #timer?: NodeJS.Timeout;
     #unsubscribe?: () => void;
@@ -253,6 +255,8 @@ export class AgentApi {
         this.#unlink?.();
         clearInterval(this.#timer);
         for (const { timer } of this.#lost.values()) clearTimeout(timer);
+        // The next start settles whatever is left.
+        this.#unsettled.clear();
         this.prompts.close();
         this.#streams.close();
     }
@@ -270,6 +274,21 @@ export class AgentApi {
             this.refreshRemote();
         } catch {
             this.#streams.close();
+        }
+        this.settleTurns();
+    }
+    /** Nobody knows how these ended, so they are never called completed here. Checking the result still can. */
+    private settleTurns() {
+        const { store, ownerId } = this;
+        for (const [id, threadId] of this.#unsettled) {
+            try {
+                if (['dispatched', 'agent_accepted'].includes(store.getTurn(ownerId, id).state)) store.markUncertain(ownerId, id);
+            } catch (error) {
+                // Still can't be saved, so the next poll tries again. A deleted turn needs nothing more.
+                if (!(error instanceof Error && error.message === 'turn_unavailable')) continue;
+            }
+            this.#unsettled.delete(id);
+            this.advanceQueue(threadId, id);
         }
     }
     private refreshRemote() {
@@ -822,9 +841,8 @@ export class AgentApi {
             }
         } catch {
             if (this.#closing) return;
-            const turn = this.store.getTurn(this.ownerId, ctx.turn.requestId);
-            if (['dispatched', 'agent_accepted'].includes(turn.state))
-                this.store.markUncertain(this.ownerId, turn.requestId);
+            this.#unsettled.set(ctx.turn.requestId, threadId);
+            this.settleTurns();
         } finally {
             this.#dispatching.delete(threadId);
             this.advanceQueue(threadId, ctx.turn.requestId);
