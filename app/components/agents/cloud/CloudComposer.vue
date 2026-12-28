@@ -17,14 +17,14 @@ const props = defineProps<{
     /** Whether the server would take a message now. Writing always works. */
     ready: boolean;
     sending: boolean;
+    deliveryLabel?: string;
     boxClass?: unknown;
 }>();
 const text = defineModel<string>({ required: true });
-/** `send` also when it isn't ready, so the pane can say why. */
-const emit = defineEmits<{ send: [] }>();
-
+const emit = defineEmits<{ send: []; about: [] }>();
+const settingsIcon = useIcon('chat.model.settings');
 const icons = { close: useIcon('ui.close'), attach: useIcon('chat.attach'), file: useIcon('external-agent.file.text'), send: useIcon('chat.send'), busy: useIcon('ui.loading') };
-const { attachButtonProps, attachmentRemoveBtnProps, sendButtonProps, mainContainerProps, editorProps } = useChatInputTheme(icons.close);
+const { settingsButtonProps, attachButtonProps, attachmentRemoveBtnProps, sendButtonProps, mainContainerProps, editorProps } = useChatInputTheme(icons.close);
 const field = ref<HTMLTextAreaElement>();
 const files = defineModel<CloudAttachment[]>('files', { default: () => [] });
 const picker = ref<HTMLInputElement>();
@@ -128,6 +128,13 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
                         <UIcon :name="icons.attach.value" class="size-4" />
                     </UButton>
                 </div>
+                <div class="chat-input-settings-btn relative shrink-0">
+                    <UButton v-bind="settingsButtonProps" type="button" :aria-label="`About ${name}`" :title="`About ${name}`"
+                        aria-haspopup="dialog" @click.stop="emit('about')">
+                        <UIcon :name="settingsIcon" class="size-4" aria-hidden="true" />
+                    </UButton>
+                </div>
+                <span v-if="deliveryLabel" class="shrink-0 text-xs text-muted">{{ deliveryLabel }}</span>
                 <div v-if="files.length" class="cloud-compact-files">
                     <button v-for="(file, index) in files" :key="index" type="button" :disabled="preparing"
                         :aria-label="'Remove ' + file.name" :title="file.name" @click.stop="remove(index)">

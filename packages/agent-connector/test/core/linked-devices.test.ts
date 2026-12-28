@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
+import { text } from 'node:stream/consumers';
 import test from 'node:test';
 import { connectorApi } from '../../../../shared/agents/connector-api.ts';
 import { createLinkedAccess } from '../../../agent-link/src/secure/linked-access.ts';
@@ -86,18 +87,20 @@ test('a passkey unlocks, and only the real one on the right address with the per
 test('without the Mac app, a person allows it in the terminal by typing the code', async (t) => {
     let told = 0;
     const f = await linkedSetup(t, { macApp: false, onTerminalQuestion: () => void told++ });
-    const terminal = (typed: string, isTTY = true) => {
+    const terminal = async (typed: string, isTTY = true) => {
         const input = Object.assign(new PassThrough(), { isTTY });
         const output = new PassThrough();
         input.write(typed + '\n');
-        return allowInTerminal(f.store, { input, output }).then((allowed) => ({ allowed, text: String(output.read() ?? '') }));
+        const allowed = await allowInTerminal(f.store, { input, output });
+        output.end();
+        return { allowed, text: await text(output) };
     };
     assert.match((await terminal('1')).text, /Nothing is waiting/);
     const first = f.newDevice().access.link(await f.offer(), 'Safari on iPad');
-    await first.code;
+    const firstCode = await first.code;
     await until(() => f.store.terminalQuestion());
     assert.equal((await terminal('000000', false)).allowed, false);
-    const wrong = await terminal('000000');
+    const wrong = await terminal(firstCode === '000 000' ? '111111' : '000000');
     assert.match(wrong.text, /don’t match/);
     assert.deepEqual(await first.outcome, { allowed: false, reason: 'link_refused' });
     assert.deepEqual(f.store.linkedDevices(), []);
@@ -261,4 +264,111 @@ test('every way into a chat of an agent that isn’t shared is closed', async (t
     await until(() => f.sent.length === 2 && tab.seen.events.length);
     await tab.ask('GET', '/api/state');
     assert.ok(!JSON.stringify(tab.seen.events).includes(id));
+});
+
+test('approval while Safari sleeps is held for the same device and code', { timeout: 4000 }, async t => {
+    const f = await linkedSetup(t);
+    let approve!: (answer: boolean) => void;
+    f.app.allow = () => new Promise<boolean>(resolve => { approve = resolve; });
+    const offer = await f.offer();
+    const phone = f.newDevice();
+    const attempt = phone.access.link(offer, 'Safari');
+    const code = await attempt.code;
+    f.network.offline();
+    f.pass(150_000);
+    await new Promise(resolve => setTimeout(resolve, 350));
+    approve(true);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(f.store.linkedDevices(), []);
+    f.network.offline(false);
+    assert.equal((await attempt.outcome).allowed, true);
+    assert.equal(f.prompts.length, 1);
+    assert.ok(f.prompts[0]!.message.startsWith(code));
+    assert.equal(f.store.linkedDevices().length, 1);
+});
+
+test('cancelling on the Mac while the phone is away cannot grant access on return', { timeout: 4000 }, async t => {
+    const f = await linkedSetup(t);
+    f.app.allow = () => new Promise<boolean>(() => {});
+    const attempt = f.newDevice().access.link(await f.offer(), 'Safari');
+    await attempt.code;
+    f.network.cut();
+    await f.owner('DELETE', '/api/link');
+    assert.equal((await attempt.outcome).allowed, false);
+    assert.deepEqual(f.store.linkedDevices(), []);
+});
+
+test('unlock period follows this device across tabs and restarts, but never extends an existing unlock', async (t) => {
+    const f = await linkedSetup(t);
+    const { access, link } = await f.linkNew();
+    const tab = await connect(access);
+    const path = connectorApi.device(link.deviceId);
+    const set = (unlockMinutes: unknown) => f.owner('PATCH', path, { unlockMinutes });
+    assert.equal((await f.owner('GET', '/api/devices')).devices[0].unlockMinutes, 15);
+    for (const minutes of [0, -1, 15.5, 25, '60', 1441, null]) assert.equal((await set(minutes)).status, 400);
+    await tab.pin('802417', 'setup');
+    assert.notEqual((await tab.send('PATCH', path, { unlockMinutes: 60 })).status, 200);
+    for (const minutes of [15, 30, 60, 360, 720, 1440]) assert.equal((await set(minutes)).device.unlockMinutes, minutes);
+    f.pass(14 * 60_000);
+    assert.equal((await tab.send('POST', f.messages, f.message('A send'))).status, 200);
+    f.pass(15 * 60_000);
+    assert.equal((await tab.send('POST', f.messages, f.message('Expired'))).code, 'locked');
+    assert.equal((await tab.pin('802417')).ok, true);
+    f.pass(45 * 60_000);
+    const other = await connect(access);
+    const lock = other.welcome.lock;
+    assert.ok(lock.state === 'unlocked' && lock.remainingMs === (1440 - 45) * 60_000);
+    await set(60);
+    await until(() => other.seen.locks.some(item => item.state === 'unlocked' && item.remainingMs === 15 * 60_000));
+    await set(30);
+    await until(() => tab.seen.locks.at(-1)?.state === 'locked' && other.seen.locks.at(-1)?.state === 'locked');
+    await f.restart();
+    assert.equal((await f.owner('GET', '/api/devices')).devices[0].unlockMinutes, 30);
+    const back = await connect(access);
+    assert.equal(back.welcome.lock.state, 'locked');
+    assert.equal((await back.pin('802417')).ok, true);
+    f.pass(29 * 60_000);
+    assert.equal((await back.send('POST', f.messages, f.message('Still open'))).status, 200);
+});
+
+test('replacing a PIN takes the PIN, permission on the computer and one verified passkey on the same connection', async (t) => {
+    const f = await linkedSetup(t);
+    const { access, link } = await f.linkNew();
+    const tab = await connect(access);
+    const other = await connect(access);
+    const path = connectorApi.device(link.deviceId);
+    const ask = async (pin = '802417') => {
+        const { challengeId } = await tab.session.ask({ purpose: 'unlock' });
+        return tab.session.answer(challengeId, { kind: 'pin', pin, replacePin: true });
+    };
+    await tab.pin('802417', 'setup');
+    await tab.pin('802417');
+    await assert.rejects(tab.session.ask({ purpose: 'setup' }), { code: 'setup_required' });
+    const count = f.prompts.length;
+    assert.equal((await ask('999999')).ok, false);
+    assert.equal(f.prompts.length, count);
+    f.app.allow = false;
+    assert.equal((await ask()).ok, false);
+    assert.equal(f.prompts.at(-1)?.kind, 'replace_pin');
+    await assert.rejects(tab.session.ask({ purpose: 'setup' }), { code: 'setup_required' });
+    f.app.allow = true;
+    assert.equal((await ask()).ok, true);
+    await assert.rejects(other.session.ask({ purpose: 'setup' }), { code: 'setup_required' });
+    assert.equal((await tab.pin('951703', 'setup')).ok, false);
+    await assert.rejects(tab.session.ask({ purpose: 'setup' }), { code: 'setup_required' });
+    assert.equal((await ask()).ok, true);
+    f.pass(61_000);
+    await assert.rejects(tab.session.ask({ purpose: 'setup' }), { code: 'challenge_expired' });
+    const key = new TestPasskey();
+    assert.equal((await ask()).ok, true);
+    assert.equal((await tab.passkey(key, 'setup')).ok, true);
+    assert.equal((await tab.pin('802417')).ok, false);
+    assert.equal((await tab.passkey(key)).ok, true);
+    f.app.allow = false;
+    const denied = await f.owner('PATCH', path, { approvals: true });
+    assert.equal(denied.device.unlockMethod, 'passkey');
+    assert.equal(denied.device.approvals, false);
+    assert.equal(f.prompts.at(-1)?.kind, 'device_approvals');
+    f.app.allow = true;
+    assert.equal((await f.owner('PATCH', path, { approvals: true })).device.approvals, true);
 });

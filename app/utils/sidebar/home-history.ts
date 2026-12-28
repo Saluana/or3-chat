@@ -17,6 +17,7 @@ export interface HomeAgentItem {
     online: boolean;
     updatedAt: number;
     unread: boolean;
+    request?: string;
 }
 
 export type HomeHistoryItem = UnifiedSidebarItem | HomeAgentItem;
@@ -33,7 +34,7 @@ export function homeHistory(
     hasMore: boolean,
     hostPaused = false,
     /** Chats where an agent waits for the owner. */
-    asking: ReadonlySet<string> = new Set(),
+    asking: ReadonlyMap<string, string> = new Map(),
     session?: Pick<AgentSession, 'showInHistory' | 'draft' | 'state'>,
 ): HomeHistoryItem[] {
     const names = agentNames(bindings);
@@ -55,6 +56,7 @@ export function homeHistory(
         if (!matchesSidebarTitle(title, query, agentName) && !matchesSidebarTitle(agentName, query, '')) continue;
         recent.push({
             type: 'agent', id: thread.id, chatTitle: thread.title, title: title || agentName, updatedAt,
+            request: asking.get(thread.id),
             online: !hostPaused && agent.status === 'connected',
             agentKey: agent.agentKey, avatar: agent.avatar, bird: agent.bird, agentName, unread: thread.unreadCount > 0 || asking.has(thread.id),
         });

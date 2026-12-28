@@ -1,3 +1,21 @@
+<script lang="ts">
+export type AgentMood = 'working' | 'attention';
+
+// One observer for an entire conversation list. CSS preserves each bird's
+// current pose while its row is scrolled out of view.
+let visibility: IntersectionObserver | undefined;
+const vBirdVisibility = {
+    mounted(el: HTMLElement) {
+        if (typeof IntersectionObserver === 'undefined') return;
+        visibility ??= new IntersectionObserver(entries => {
+            for (const entry of entries) entry.target.classList.toggle('offscreen', !entry.isIntersecting);
+        });
+        visibility.observe(el);
+    },
+    unmounted(el: HTMLElement) { visibility?.unobserve(el); },
+};
+</script>
+
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
 import { harnessName } from '~~/shared/agents/names';
@@ -12,6 +30,7 @@ const props = withDefaults(defineProps<{
     bird?: BirdPreference;
     size?: 'sm' | 'md' | 'tab';
     sleeping?: boolean;
+    mood?: AgentMood;
     hideHarness?: boolean;
 }>(), { size: 'md' });
 
@@ -41,7 +60,7 @@ const timing = {
 </script>
 
 <template>
-    <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2, pictured: picture, still: bird?.animated === false }]"
+    <span v-bird-visibility class="agent-avatar" :data-mood="sleeping ? undefined : mood" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2, pictured: picture, still: bird?.animated === false }]"
         :style="timing" aria-hidden="true">
         <img v-if="picture" class="picture" :src="picture" alt="" draggable="false" decoding="async" @error="broken = picture" />
         <AgentBirdPortrait v-else-if="custom" :key="custom.id" class="bird" :bird="custom" :fallback="base" :animated="bird?.animated" />
@@ -131,10 +150,27 @@ const timing = {
 
 @media (prefers-reduced-motion: no-preference) {
     .bird { animation: idle var(--idle) step-end var(--offset) infinite; }
+    [data-mood="working"] .bird:not(.portrait) { animation: focus 3.4s step-end var(--offset) infinite; }
+    [data-mood="attention"] .bird:not(.portrait) { animation: tilt 6s step-end infinite; }
     .sleeping .bird { animation: sleep var(--breath) step-end var(--offset) infinite; }
     .dream { animation: drift var(--breath) ease-in-out var(--offset) infinite; }
 }
-.still .bird, .still .dream { animation: none; }
+.agent-avatar.still .bird, .agent-avatar.still .dream { animation: none; }
+.agent-avatar.offscreen .bird, .agent-avatar.offscreen .dream { animation-play-state: paused; }
+@keyframes focus {
+    0%, 100% { background-position-x: 77.5%; animation-timing-function: steps(3); }
+    45% { background-position-x: 85%; animation-timing-function: steps(3); }
+    92% { background-position-x: 77.5%; }
+    93% { background-position-x: 0%; animation-timing-function: steps(4); }
+    96% { background-position-x: 10%; animation-timing-function: steps(4); }
+    99% { background-position-x: 0%; }
+}
+@keyframes tilt {
+    0% { background-position-x: 12.5%; animation-timing-function: steps(8); }
+    5% { background-position-x: 32.5%; }
+    34% { background-position-x: 32.5%; animation-timing-function: steps(8); }
+    39%, 100% { background-position-x: 12.5%; }
+}
 .bird.waiting { background-color: color-mix(in srgb, currentColor 6%, transparent); }
 .bird.portrait { background-size: 200% 100%; animation: none; }
 .sleeping .bird.portrait { background-position-x: 100%; animation: none; }

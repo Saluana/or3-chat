@@ -24,7 +24,8 @@ vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ useActiveSidebarP
 const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined }));
 vi.mock('~/composables/agents/linked/useLinkedDevice', () => ({ useLinkedDevice: () => linked.device }));
 vi.mock('~/composables/agents/useAgentAccess', () => ({ useAgentAccess: () => ({ trustedClient: true }) }));
-vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: () => ({}) }));
+const openAgent = vi.hoisted(() => vi.fn());
+vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: () => ({ openAgent }) }));
 vi.mock('~/composables/auth/useViewOnlyAccess', () => ({ useViewOnlyAccess: () => ref(false) }));
 vi.mock('~/components/agents/AgentConnectDialog.vue', () => ({ default: {} }));
 vi.mock('~/components/agents/AgentThreadMenu.vue', () => ({ default: {} }));
@@ -171,7 +172,7 @@ describe('Agents sidebar', () => {
         const { wrapper, session } = await setup();
         session.state.status = 'reconnecting';
         const controller = { session, thread: ref(agentThread()), binding: ref(agentBinding()), banner: ref(null),
-            hasDraft: ref(false), readingFiles: ref(false), sendWhenBack: vi.fn() };
+            hasDraft: ref(false), readingFiles: ref(false), unsupported: ref(null), sendWhenBack: vi.fn() };
         const dock = mount(LinkedComposerStatus, {
             props: { controller: controller as unknown as ReturnType<typeof useAgentComposer> },
         });
@@ -261,6 +262,17 @@ describe('Agents sidebar', () => {
         expect(wrapper.text()).not.toMatch(/old|unrelated|Plans/);
         await search('Hermes');
         expect(wrapper.findAll('.history-row')).toHaveLength(2);
+    });
+
+    it('opens and marks the exact chat behind a pending decision, even when a different chat is newer', async () => {
+        const { wrapper, session } = await setup();
+        session.state.approvals.push(approvalRequest({ threadId: 'other' }));
+        await wrapper.get('.agent-row-icon[aria-expanded]').trigger('click');
+        const marked = wrapper.findAll('.history-open').filter(row => row.find('[aria-label="Needs permission"]').exists());
+        expect(marked).toHaveLength(1);
+        expect(marked[0]!.text()).toContain('Notes');
+        await wrapper.get('.agent-open').trigger('click');
+        expect(openAgent).toHaveBeenLastCalledWith(session.state.bindings[0]!.id, 'other');
     });
 
     it('refreshes only changed previews, including decisions without timestamp changes', async () => {

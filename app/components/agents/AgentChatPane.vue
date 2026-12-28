@@ -11,8 +11,8 @@ import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity'
 import { getComposerShell } from '~/theme/_shared/composer-shell';
 import { isMobile } from '~/state/global';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
+import { approvalVisible } from './approval-visibility';
 import AgentApprovalCard from './AgentApprovalCard.vue';
-import AgentAvatar from './AgentAvatar.vue';
 import AgentChatSkeleton from './AgentChatSkeleton.vue';
 import AgentFolderControl from './AgentFolderControl.vue';
 import { agentPresence } from './agent-presence';
@@ -210,18 +210,12 @@ const announcement = computed(() => {
 /** A typed "yes" only counts for a request the owner can see. Keep tall requests on explicit buttons. */
 function showRequest(approvalId: string) {
     const cardElement = container.value?.querySelector(`[data-msg-id="${CSS.escape(`approval:${approvalId}`)}"] .approval`);
-    const card = cardElement?.getBoundingClientRect();
-    const list = container.value?.querySelector('.or3-scroll')?.getBoundingClientRect();
-    if (cardElement && card && list) {
-        const end = list.bottom - inputHeight.value;
-        if (card.height > end - list.top) {
+    const list = container.value?.querySelector('.or3-scroll');
+    if (cardElement && list) {
+        if (approvalVisible(cardElement, list, inputHeight.value)) return true;
+        if (cardElement.getBoundingClientRect().height > list.getBoundingClientRect().height - inputHeight.value) {
             cardElement.scrollIntoView?.({ block: 'start' });
             return false;
-        }
-        if (card.top >= list.top && card.bottom <= end) {
-            return !Array.from(cardElement.querySelectorAll('.approval__target')).some(
-                target => target.scrollHeight > target.clientHeight || target.scrollWidth > target.clientWidth
-            );
         }
     }
     scroller.value?.scrollToBottom?.({ smooth: false });
@@ -341,6 +335,26 @@ watch(() => viewActive.value ? thread.value?.id : undefined, id => {
     resetArrival();
     void openConversation(id);
 }, { immediate: true });
+// Scope the shortcut to this pane, including in split view. Never approve
+// from a shortcut or move focus directly to an Allow button.
+async function reviewRequest(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.repeat || !viewActive.value ||
+        !event.shiftKey || !(event.metaKey || event.ctrlKey) || event.altKey || event.code !== 'Period') return;
+    const pending = approvals.value.at(-1);
+    if (!pending) return;
+    event.preventDefault();
+    const find = () => container.value?.querySelector<HTMLElement>(
+        `[data-msg-id="${CSS.escape(pending.kind + ':' + pending.approvalId)}"] .approval`
+    );
+    if (!find()) {
+        scroller.value?.scrollToBottom?.({ smooth: false });
+        await nextTick();
+    }
+    const card = find();
+    if (!card || !viewActive.value) return;
+    card.scrollIntoView?.({ block: 'nearest' });
+    card.focus({ preventScroll: true });
+}
 function onVisibility() {
     if (!document.hidden && viewActive.value && thread.value) void session.openThread(thread.value.id, pane);
 }
@@ -360,20 +374,9 @@ watch(() => last.value?.id, (id, previous) => {
 </script>
 
 <template>
-    <main ref="container" v-bind="containerProps" class="agent-chat chat-container-root relative flex h-full min-h-0 w-full flex-col overflow-hidden [container:chat-pane/size] text-[color:var(--md-on-surface)]">
+    <main ref="container" :aria-label="name" @keydown="reviewRequest" :aria-keyshortcuts="approvals.length ? 'Meta+Shift+. Control+Shift+.' : undefined" :data-or3-agent-thread="viewActive ? thread?.id : undefined" v-bind="containerProps" class="agent-chat chat-container-root relative flex h-full min-h-0 w-full flex-col overflow-hidden [container:chat-pane/size] text-[color:var(--md-on-surface)]">
         <template v-if="thread && binding">
-            <header class="flex justify-center px-4 py-2.5">
-                <div class="agent-name">
-                    <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :bird="binding.bird" size="sm" :sleeping="!presence.online" />
-                    <span class="truncate" :title="name">{{ name }}</span>
-                    <span v-if="waiting && progress && progress !== 'Thinking'"
-                        class="max-w-[40cqw] truncate text-xs font-normal text-(--md-on-surface-variant)"
-                        :title="progress">{{ progress }}</span>
-                    <span class="sr-only" role="status" aria-atomic="true">
-                        {{ announcement }}
-                    </span>
-                </div>
-            </header>
+            <span class="sr-only" role="status" aria-atomic="true">{{ announcement }}</span>
             <!-- Connector echoes and replay can replace keys inside the list. -->
             <ChatTranscript
                 v-if="rows.length"
@@ -399,6 +402,7 @@ watch(() => last.value?.id, (id, previous) => {
                         :draft="request.kind === 'question' ? session.answerDraft(request.approvalId) : undefined"
                         :busy="Boolean(session.state.deciding[request.approvalId])"
                         :error="session.state.decisionErrors[request.approvalId]"
+                        :occluded-bottom="inputHeight"
                         :replyable="replyable?.approvalId === request.approvalId && !linked?.locked"
                         :elsewhere="linked?.answerElsewhere(request)"
                         @decide="(option, answers) => decide(request.approvalId, option, answers)" />
@@ -429,6 +433,8 @@ watch(() => last.value?.id, (id, previous) => {
                             :calls="session.state.activityByRequest[message.requestId] ?? []" :started-at="message.createdAt"
                             :active="working && turn?.requestId === message.requestId"
                             :awaiting-decision="approvals.some(a => a.requestId === message.requestId && !a.detached)" />
+                        <p v-else-if="waiting && message.id === last?.id && progress && progress !== 'Thinking'"
+                            class="truncate px-4 pt-3 text-sm text-(--md-on-surface-variant) sm:px-7" :title="progress">{{ progress }}</p>
                         <ReasoningAccordion v-if="strayReasoning(message)" class="px-4" :content="strayReasoning(message)" />
                         <p v-if="failure && !thread.errorCode && message.id === last?.id" role="alert" class="wrap-anywhere px-4 py-3 text-sm text-error">{{ failure }}</p>
                     </template>
@@ -503,16 +509,4 @@ watch(() => last.value?.id, (id, previous) => {
 .agent-dock:not(:empty) { padding-bottom: 0.5rem; }
 .agent-answered { display: flex; gap: 0.5rem; padding-inline: var(--agent-chat-inset); font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .agent-answered > :last-child { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.agent-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    max-width: 100%;
-    min-height: 34px;
-    padding: 0.25rem 0.75rem 0.25rem 0.5rem;
-    border-radius: var(--app-radius-pill, 9999px);
-    background: color-mix(in srgb, var(--md-surface) 92%, transparent);
-    font-size: 0.875rem;
-    font-weight: 500;
-}
 </style>

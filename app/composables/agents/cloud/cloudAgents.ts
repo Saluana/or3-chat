@@ -127,6 +127,7 @@ const SECOND = 1000;
 export const CLOUD_REQUEST_TIMEOUT = 20 * SECOND;
 /** Nothing is said about waiting before this. */
 export const PATIENCE_MS = 60 * SECOND;
+const OFFLINE_DRAFT = 'You’re offline. Your message is still here.';
 /** In the order a turn goes through them. */
 const STEPS: CloudTurn['state'][] = ['queued', 'fetched', 'stopped', 'replied'];
 /** The answered test of the connection: it opens every chat, and says nothing to a person. */
@@ -401,6 +402,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
             current.revision = observed;
             current.loaded = true;
             current.error = '';
+            if (current.sendError === OFFLINE_DRAFT && navigator.onLine !== false) current.sendError = '';
             return true;
         } catch (error) {
             if (started === epoch) {
@@ -519,7 +521,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
             return false;
         }
         if (navigator.onLine === false) {
-            current.sendError = 'You’re offline. Your message is still here.';
+            current.sendError = OFFLINE_DRAFT;
             return false;
         }
         const saved = savedChat(id);
@@ -629,14 +631,14 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         let ended = false;
         const plan = () => {
             clearTimeout(timer);
-            if (ended || document.hidden || !pending()) { polls = 0; return; }
+            if (ended || document.hidden || navigator.onLine === false || !pending()) { polls = 0; return; }
             const custom = typeof interval === 'function' ? interval(polls) : interval;
             const wait = custom ?? (Date.now() - since() < PATIENCE_MS ? 2.5 * SECOND : 10 * SECOND);
             timer = setTimeout(run, Math.min(wait * 2 ** failures, 60 * SECOND));
         };
         async function run() {
             clearTimeout(timer);
-            if (ended || document.hidden) return;
+            if (ended || document.hidden || navigator.onLine === false) return;
             polls++;
             failures = await look() ? 0 : failures + 1;
             plan();
@@ -644,6 +646,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         const back = () => { if (!document.hidden) void run(); else clearTimeout(timer); };
         document.addEventListener('visibilitychange', back);
         window.addEventListener('online', back);
+        window.addEventListener('pageshow', back);
         window.addEventListener('focus', back);
         return {
             /** Something may be expected now that wasn't before. */
@@ -653,6 +656,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
                 clearTimeout(timer);
                 document.removeEventListener('visibilitychange', back);
                 window.removeEventListener('online', back);
+                window.removeEventListener('pageshow', back);
                 window.removeEventListener('focus', back);
             },
         };
@@ -660,8 +664,9 @@ export function createCloudAgents(options: CloudAgentsOptions) {
     const followChat = (id: string) => follow(
         () => !!waitingTurn(id) || !!state.chats[id]?.outgoing?.unsure,
         async () => {
+            const started = epoch;
             if (state.chats[id]?.outgoing?.unsure) await settle(id, true);
-            return refresh(id);
+            return started === epoch && refresh(id);
         },
         () => waitingTurn(id)?.createdAt ?? 0,
         (polls) => agent(id)?.provider === 'muse' ? (polls < 60 ? 2 * SECOND : 10 * SECOND) : undefined,

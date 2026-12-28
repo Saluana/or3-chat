@@ -1,4 +1,5 @@
 #import "shell.h"
+#import "finder.h"
 #import <CommonCrypto/CommonDigest.h>
 
 // A sealed message and one byte, as base64. The same limit as MAX_LOCAL_FRAME_BYTES.
@@ -787,6 +788,8 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
     [_saving removeObjectForKey:download];
     if (places && !putInPlace(places, true))
         [self notSaved:places[1]];
+    else if (places)
+        agentSaved(places[1]);
 }
 - (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resume {
     // Without a place it was cancelled in the panel.

@@ -35,7 +35,7 @@ watch([visible, () => props.bird, motion, () => props.animated, () => props.bird
         }
         return;
     }
-    if (preference === 'reduce') return;
+    if (preference === 'reduce' || props.animated === false) return;
     try {
         const poses = bird.poses || await session.loadBird(bird.id, 'poses');
         if (!poses || !active) return;

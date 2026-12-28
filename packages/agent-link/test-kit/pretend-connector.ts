@@ -9,7 +9,7 @@ import {
     CHALLENGE_MS, encodeFrame, encodeLinkMessage, hashRequest, isLinkedDeviceChange, LINK_OFFER_MS, linkErrorText, parseLinkFromDevice, parseLinkFromHost,
     PIN_TRIES, toBase64Url, UNLOCK_MS,
     type ApiEvent, type ByeReason, type Caller, type ChallengeAnswer, type ChallengePurpose, type ChallengeRefusal, type DeviceProvider,
-    type HostPrompt, type InstallPlan, type InstallState, type LinkAttempt, type LinkedAccess, type LinkedDevice, type LinkOffer,
+    type HostPrompt, type InstallPlan, type InstallState, type LinkAttempt, type LinkedAccess, type LinkedDevice, type LinkedDeviceChange, type LinkOffer,
     type LinkOutcome, type LinkStatus, type LockState, type MatchedAction, type MessagePipe, type ProofRequest, type RunningHost,
     type SavedLink, type SendingKey, type SendProof, type AgentInstaller,
 } from '../src/contract/index.ts';
@@ -141,11 +141,12 @@ export class PretendConnector {
         return true;
     }
     devices(): LinkedDevice[] {
-        return [...this.#devices.values()].map(({ deviceId, name, agentIds, approvals, lockReading, blocked, linkedAt, lastUsedAt }) => ({
+        return [...this.#devices.values()].map(({ deviceId, name, agentIds, approvals, lockReading, blocked, linkedAt, lastUsedAt, method, unlockMinutes }) => ({
+            unlockMethod: method, unlockMinutes,
             deviceId, name, agentIds, approvals, lockReading, blocked, linkedAt, lastUsedAt, connected: [...this.#sessions.values()].includes(deviceId),
         }));
     }
-    change(deviceId: string, change: Partial<Pick<LinkedDevice, 'agentIds' | 'approvals' | 'lockReading'>>) {
+    change(deviceId: string, change: LinkedDeviceChange) {
         Object.assign(this.#device(deviceId), change);
         this.agents.reset();
         this.agents.changed('devices');

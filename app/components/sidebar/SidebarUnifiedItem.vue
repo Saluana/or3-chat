@@ -14,7 +14,7 @@
             :aria-label="item.type === 'agent' ? `Open ${item.title} with ${item.agentName}${item.online ? '' : ' (unavailable)'}` : `Open ${item.title || 'Untitled'}`"
             :title="item.type === 'agent' ? `${item.agentName} · ${item.title}` : undefined"
             @auxclick.middle="openModified" :aria-current="active ? 'true' : undefined"
-            :aria-description="item.type === 'agent' && item.unread ? 'New activity' : description || undefined"
+            :aria-description="item.type === 'agent' && item.unread ? item.request || 'New activity' : description || undefined"
             @click="openModified($event) || emit('select', item.id)">
         <!-- Icon -->
         <span v-if="item.type === 'agent'" class="size-[18px] shrink-0">
@@ -43,10 +43,11 @@
         >
             {{ item.title || 'Untitled' }}
         </span>
-        <slot name="subtitle" />
+        <span v-if="item.type === 'agent' && item.request" class="block truncate text-xs text-(--md-on-surface-variant)">{{ item.request }}</span>
+        <slot v-else name="subtitle" />
         </span>
 
-        <SidebarActivityMark v-if="item.type === 'agent' && item.unread" status="unread" description="New activity" class="transition-opacity sm:group-hover:opacity-0 sm:group-focus-within:opacity-0" />
+        <SidebarActivityMark v-if="item.type === 'agent' && item.unread" status="unread" :description="item.request || 'New activity'" class="transition-opacity sm:group-hover:opacity-0 sm:group-focus-within:opacity-0" />
         <SidebarActivityMark v-else-if="status !== 'idle'"
             :active="active" :status="status" :description="description" class="transition-opacity sm:group-hover:opacity-0 sm:group-focus-within:opacity-0" />
         <!-- Time Label (desktop only - hide on hover, show action button instead) -->

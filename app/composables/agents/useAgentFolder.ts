@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch, type Ref } from 'vue';
 import { agentPresence } from '~/components/agents/agent-presence';
 import type { AgentBinding, AgentThread } from '~~/shared/agents/types';
+import { findDesktopBridge } from '~~/packages/agent-link/src/contract';
 import { agentClientKind } from './agentTransport';
 import { useAgentSession } from './useAgentSession';
 
@@ -25,9 +26,11 @@ export function useAgentFolder(
     /** A linked device can't: the picker is on the computer running the agents. */
     const canChoose = computed(() => changeable.value && agentClientKind() !== 'linked' &&
         agentPresence(session.state, binding()).online);
+    const canRemember = computed(() => canChoose.value && !!thread()?.workingDirectory?.hostConfirmed && !folder.value?.isDefaultSafeDir);
+    const remembered = computed(() => !!folder.value && binding()?.lastFolder?.path === folder.value.path);
     const choosing = computed(() => !!threadId.value && picking.has(threadId.value));
     const about = computed(() => `${folder.value?.path ?? ''} — ${changeable.value
-        ? `Change opens a picker on ${binding()?.hostName}. New chats with this agent start in the same folder. Permissions stay as they are.`
+        ? `Choose a folder on ${binding()?.hostName} before sending your first message. Permissions stay as they are.`
         : 'A chat keeps the folder it started in. Start a new chat to use another.'}`);
 
     watch(threadId, () => {
@@ -35,7 +38,7 @@ export function useAgentFolder(
         error.value = '';
     });
 
-    async function setFolder(choice: 'choose' | 'default') {
+    async function setFolder(choice: 'choose' | 'default' | 'remember' | 'forget') {
         const id = threadId.value;
         if (!id || !canChoose.value || picking.has(id)) return;
         picking.add(id);
@@ -48,5 +51,17 @@ export function useAgentFolder(
         if (result.code === 'folder_dialog_unavailable' && agentClientKind() !== 'desktop') command.value = 'or3-agent-connector folder PATH';
     }
 
-    return { folder, name, about, changeable, canChoose, choosing, command, error, setFolder };
+    const finder = agentClientKind() === 'desktop' ? findDesktopBridge(window)?.finder : undefined;
+    const showInFinder = finder && (async () => {
+        const id = threadId.value;
+        if (!id || choosing.value) return;
+        error.value = '';
+        try {
+            await finder({ threadId: id });
+        } catch {
+            if (threadId.value === id) error.value = 'Couldn’t show this folder in Finder.';
+        }
+    });
+
+    return { showInFinder, folder, name, about, changeable, canChoose, canRemember, remembered, choosing, command, error, setFolder };
 }

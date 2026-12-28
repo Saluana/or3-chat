@@ -47,7 +47,7 @@ describe('choosing a folder', () => {
         connector.on(`POST /api/threads/${THREAD}/folder`, () => ({ thread: agentThread({ infoSeq: 5, workingDirectory: folder('/Users/x/site') }) }));
         expect(await session.chooseFolder(THREAD, 'choose')).toEqual({ ok: true });
         expect(connector.calls.find(call => call.path.endsWith('/folder'))!.body)
-            .toEqual({ choice: 'choose', hostGeneration: 1, bindingGeneration: 1 });
+            .toEqual({ choice: 'once', hostGeneration: 1, bindingGeneration: 1 });
         expect(session.state.threads[0]!.workingDirectory!.path).toBe('/Users/x/site');
         expect(connector.calls.some(call => call.path.endsWith('/models'))).toBe(true);
     });

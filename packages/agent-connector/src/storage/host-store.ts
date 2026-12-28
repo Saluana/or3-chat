@@ -17,7 +17,7 @@ import { hostname } from 'node:os';
 import { Envelope, LocalKeyStore, prepareDirectory, type KeyStore } from './encryption.ts';
 import { schema, connectorSchema } from './schema.ts';
 import { linkingCopy } from './upgrade-copies.ts';
-import type { SendingKey } from '../../../agent-link/src/contract/index.ts';
+import type { SendingKey, UnlockMinutes } from '../../../agent-link/src/contract/index.ts';
 import {
     isIdentifier,
     type AgentEvent,
@@ -68,6 +68,7 @@ export interface LinkedDeviceRecord {
     allAgents?: true;
     approvals: boolean;
     lockReading: boolean;
+    unlockMinutes?: UnlockMinutes;
     linkedAt: number;
     lastUsedAt?: number;
     /** Goes up when access changes, so a signature made before no longer counts. */

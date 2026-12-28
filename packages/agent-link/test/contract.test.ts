@@ -61,6 +61,11 @@ test('offers, routes, linking messages, events and settings accept their own sha
     for (const name of ['', 'a\nb', 'x'.repeat(500), 'abc‮def']) assert.throws(() => parseLinkFromDevice(hello(name)), ProtocolError);
     assert.ok(isApiEvent({ type: 'reset' }) && !isApiEvent({ type: 'reset', what: 'link' }) && !isApiEvent({ type: 'changed', what: 'keys' }));
     assert.ok(isDesktopSettingsChange({ keepAwake: false }));
+    assert.ok(isDesktopSettingsChange({ quickChat: true, replyNotifications: 'never', notificationDetails: false }));
+    assert.ok(isDesktopSettingsChange({ agentNotifications: true }));
+    assert.equal(isDesktopSettingsChange({ agentNotifications: 'yes' }), false);
+    assert.equal(isDesktopSettingsChange({ replyNotifications: true }), false);
+    assert.equal(isDesktopSettingsChange({ quickChat: 'yes' }), false);
     for (const wrong of [{ siteOrigin: 'https://or3.example' }, { appVersion: '9' }, { shell: 'x' }])
         assert.equal(isDesktopSettingsChange(wrong), false);
     assert.ok(isSocketFromShell({ type: 'relay' }) && isSocketFromShell({ type: 'relay', url: 'https://relay.example.com', server: 'https://or3.example' }));

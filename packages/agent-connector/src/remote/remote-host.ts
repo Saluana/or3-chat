@@ -3,7 +3,7 @@
  * link, or when access is on and at least one device is linked.
  */
 import {
-    encodeFrame, hashRequest, LinkError, linkErrorText, matchAction, MAX_CONNECTIONS_PER_DEVICE, toBase64Url,
+    encodeFrame, hashRequest, LinkError, linkErrorText, matchAction, MAX_CONNECTIONS_PER_DEVICE, toBase64Url, UNLOCK_MINUTES,
     type ActionName, type ApprovalQuestion, type ByeReason, type Caller, type HostProvider, type LinkedDevice, type LinkedDeviceChange, type LinkErrorCode, type LinkStatus, type LockState, type MessagePipe,
     type RequestMethod, type Route, type RunningHost,
 } from '../../../agent-link/src/contract/index.ts';
@@ -29,7 +29,7 @@ import { isSigned, isSignedBy } from './signed-send.ts';
 /** Strangers who know the address can knock. This many at once, and no more. */
 const MAX_HANDSHAKES = 16;
 const RETRY_MS = [2_000, 5_000, 15_000, 60_000];
-/** Only words that reach an agent start the 15 minutes again. A page can't stay unlocked by reading or renaming. */
+/** Only words that reach an agent restart the unlock period. A page can't stay unlocked by reading or renaming. */
 const SENDS: ReadonlySet<ActionName | undefined> = new Set<ActionName>(['sendMessage', 'queueMessage', 'sendQueued', 'freshSession', 'resolveApproval']);
 /** How long an open connection gets to show that its page is still there, when another one needs the room. */
 const STILL_THERE_MS = 2_000;
@@ -83,6 +83,7 @@ export function createRemoteHost(options: RemoteHostOptions = {}): RemoteHost {
     };
 }
 
+const supportsApprovals = (device: LinkedDeviceRecord) => device.method?.kind === 'passkey' || device.method?.kind === 'mac';
 const isRefused = ({ status, body }: { status: number; body: unknown }, code: LinkErrorCode) =>
     status === 403 && (body as { code?: string } | null)?.code === code;
 /** The time left moves by itself. Only a new state, or a new end, is news. */
@@ -328,14 +329,19 @@ class Remote implements LinkControl {
             access: () => {
                 const now = store.linkedDevice(deviceId);
                 if (!now || now.generation !== generation || remoteClosed(store, now)) return;
-                const { approvals, lockReading } = now;
+                const { lockReading } = now;
+                const approvals = now.approvals && supportsApprovals(now);
                 return { agentIds: this.agentsFor(now), approvals, lockReading, unlocked: this.#lock.isUnlocked(now), needsSetup: !now.method };
             },
         };
         const client = this.#api.connect(caller);
-        const challenges = this.#lock.challenges(deviceId);
+        const challenges = this.#lock.challenges(deviceId, (name, signal) => askOnHost(
+            { prompts: this.#prompts, store, waiting: this.#options.onTerminalQuestion }, {
+                kind: 'replace_pin', title: `Switch “${name}” to a passkey?`,
+                message: 'The passkey will replace the PIN. Approvals will stay off.', confirm: 'Allow', cancel: 'Cancel',
+            }, signal));
         const lock = this.#lock.state(device);
-        const session: HostSession = new HostSession(pipe, { hostName, deviceId, deviceGeneration: generation, lock, approvals: device.approvals, paused, ...(device.lockReading && { lockReading: true as const }) }, {
+        const session: HostSession = new HostSession(pipe, { hostName, deviceId, deviceGeneration: generation, lock, approvals: device.approvals && supportsApprovals(device), paused, ...(device.lockReading && { lockReading: true as const }) }, {
             request: async ({ method, path, body, proof, approval, signal }) => {
                 if (body !== undefined && Buffer.byteLength(JSON.stringify(body)) > bodyLimit(method, path.split('?')[0]!))
                     return { status: 413, body: { code: 'too_large', message: linkErrorText('too_large') } };
@@ -485,7 +491,9 @@ class Remote implements LinkControl {
         const agentIds = this.agentsFor(device);
         const isWindow = device.method?.kind === 'mac';
         return {
-            deviceId, name, agentIds, approvals, lockReading, linkedAt, ...(lastUsedAt !== undefined && { lastUsedAt }), ...(isWindow && { thisMac: true as const }),
+            deviceId, name, agentIds, approvals: approvals && supportsApprovals(device), lockReading,
+            unlockMinutes: device.unlockMinutes ?? UNLOCK_MINUTES[0], unlockMethod: device.method?.kind,
+            linkedAt, ...(lastUsedAt !== undefined && { lastUsedAt }), ...(isWindow && { thisMac: true as const }),
             blocked: this.#lock.state(device).state === 'blocked',
             connected: [...this.#live].some((live) => live.deviceId === deviceId),
         };
@@ -497,21 +505,24 @@ class Remote implements LinkControl {
     }
     async change(deviceId: string, change: LinkedDeviceChange) {
         const before = this.device(deviceId);
+        if (change.approvals && !supportsApprovals(before)) return this.describe(before);
         if (change.approvals && !before.approvals && !await askOnHost(
             { prompts: this.#prompts, store: this.#store, waiting: this.#options.onTerminalQuestion }, {
                 kind: 'device_approvals', title: `Let “${before.name}” approve?`,
                 message: `It can then agree to what your agents ask, ${before.method?.kind === 'mac' ? 'and this Mac asks you' : 'with a fresh passkey'} each time.`, confirm: 'Allow', cancel: 'Cancel',
             }, AbortSignal.timeout(5 * 60_000))) return this.describe(this.device(deviceId));
-        const { agentIds, approvals, lockReading } = change;
+        const { agentIds, approvals, lockReading, unlockMinutes } = change;
         this.#store.changeLinkedDevice(deviceId, (device) => {
             if (agentIds) {
                 device.agentIds = [...new Set(agentIds)];
                 delete device.allAgents;
             }
-            if (approvals !== undefined) device.approvals = approvals;
+            if (approvals !== undefined) device.approvals = approvals && supportsApprovals(device);
             if (lockReading !== undefined) device.lockReading = lockReading;
-            device.generation++;
+            if (unlockMinutes !== undefined) device.unlockMinutes = unlockMinutes;
+            if (agentIds || approvals !== undefined || lockReading !== undefined) device.generation++;
         });
+        if (unlockMinutes !== undefined) this.#lock.shorten(deviceId, unlockMinutes);
         this.#authority.refreshSessions();
         this.changed('devices');
         return this.describe(this.device(deviceId));

@@ -15,7 +15,7 @@ import {
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { JournalStore } from '../../packages/agent-connector/src/storage/index.ts';
-import { account, pin, setupPin } from './journey.mjs';
+import { account, openPairPage, pin, setupPin } from './journey.mjs';
 import { env, forgetMac, launch, siteStack, stopAll, until } from './stack.mjs';
 
 process.umask(0o077);
@@ -161,11 +161,10 @@ try {
     await step('practice');
     timed('launch', boot);
     await shot('01-start');
-    await linkMenu();
-    await step('link');
-    await shot('02-link');
     const linking = performance.now();
-    await step('offer');
+    await linkMenu();
+    await step('waiting');
+    await shot('02-link');
     const handoff = URL.parse(await take('handoff'));
     assert.ok(handoff, 'Invalid link page');
     assert.equal(handoff.origin, site.origin);
@@ -181,9 +180,9 @@ try {
     await press.click();
     await a.getByText(/This computer is ready to link/).waitFor({ timeout: 60000 });
     await a.screenshot({ path: join(out, '03-offer-owner.png') });
-    await b.getByText('A computer is ready to link', { exact: true }).first().waitFor({ timeout: 32000 });
-    timed('offerToNotice', linking);
-    await shot('03-notice');
+    await openPairPage(b);
+    timed('offerToPairPage', linking);
+    await shot('03-pairing-page');
     const tap = performance.now();
     await b.getByRole('button', { name: 'Link your device', exact: true }).first().click();
     const code = (await b.locator('.linked-linking__code').innerText({ timeout: 30000 })).replace(/\D/g, '');
@@ -267,7 +266,7 @@ try {
     await openChat();
     await step('delivered');
     await shot('14-once');
-    await linkMenu();
+    await step('devices');
     await step('linked');
     await shot('15-devices');
     await step('remove');

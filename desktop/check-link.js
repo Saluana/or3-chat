@@ -15,7 +15,7 @@ window.checkMac = async (step) => {
         if (result.status !== 200) throw Error('Request failed');
         return result.body;
     }
-    const chat = visible('.chat-container-root:has(.agent-name)');
+    const chat = visible('[data-or3-agent-thread]');
     switch (step) {
         case 'site':
             // Nobody signs in here.
@@ -35,11 +35,13 @@ window.checkMac = async (step) => {
             const { bindings, threads } = await api('GET', '/api/state');
             return (threads[0] ?? (await api('POST', '/api/threads', { bindingId: bindings[0].id })).thread).id;
         }
-        case 'link':
-            if (visible('[data-link-device]:enabled')) return 'ok';
+        case 'waiting':
+            if (visible('[data-cancel-link]')) return 'ok';
             break;
-        case 'offer':
-            return click(visible('[data-link-device]'));
+        case 'devices':
+            if (visible('.desktop-agents-page__devices')) return 'ok';
+            if (!visible('.desktop-agents')) location.hash = 'or3-mac=agents';
+            break;
         case 'code':
             return visible('.devices__code')?.innerText.replace(/\D/g, '');
         case 'linked':

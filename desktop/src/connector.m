@@ -89,6 +89,9 @@ static int connectPeer(NSString *name, pid_t pid) {
 - (void)start {
     if (_stopping || _task || _terminal)
         return;
+    // The fourth start is always an explicit retry from the panel or the menu.
+    if (_crashes >= 3)
+        _crashes = 0;
     NSUInteger generation = ++_generation;
     NSString *root = NSBundle.mainBundle.resourcePath;
     NSTask *task = [NSTask new];
@@ -704,9 +707,10 @@ static int connectPeer(NSString *name, pid_t pid) {
     }
     if (_terminal)
         return;
-    // A terminal-owner report can arrive just after the child exits.
+    // A terminal-owner report or an explicit retry can arrive just after the child exits.
+    NSUInteger generation = _generation;
     later(0.15, ^{
-        if (self->_terminal || self->_stopping || self->_task)
+        if (self->_generation != generation || self->_terminal || self->_stopping || self->_task)
             return;
         if (++self->_crashes >= 3) {
             [self flush];
@@ -714,22 +718,14 @@ static int connectPeer(NSString *name, pid_t pid) {
                 self->_takeover(nil, offline);
                 self->_takeover = nil;
             }
-            [self.ui ask:@{
-                @"title" : @"OR3 couldn’t keep the agents connected",
-                @"message" : @"Your chats are still here.",
-                @"confirm" : @"Try again",
-                @"cancel" : @"Cancel"
-            }
-                    then:^(BOOL again) {
-                        if (!again)
-                            return;
-                        self->_crashes = 0;
-                        [self start];
-                    }];
+#ifdef OR3_CHECK
+            NSLog(@"CHECK connector stopped after crashes");
+#endif
             return;
         }
         later(self->_crashes, ^{
-            [self start];
+            if (self->_generation == generation)
+                [self start];
         });
     });
 }

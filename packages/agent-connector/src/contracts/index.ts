@@ -134,10 +134,12 @@ export interface AgentBinding {
     dataDestinationSummary: string;
     hostGeneration: number;
     bindingGeneration: number;
+    /** Previous generation only when this same binding was interrupted by a connector restart. */
+    restartedFrom?: number;
     createdAt: number;
     lastContactAt?: number;
     pausedAt?: number;
-    /** The folder the owner last picked for this agent. New conversations start with it. */
+    /** The folder the owner chose to remember for this agent. New conversations start with it. */
     lastFolder?: WorkingDirectoryPolicy;
 }
 export interface AgentUsage {
@@ -164,6 +166,7 @@ export interface AgentSessionInfo {
     commands?: AgentCommand[];
     permissionId?: string;
     workingDirectory?: WorkingDirectoryPolicy;
+    folderPreference?: 'unchanged' | 'remember' | 'forget';
 }
 export interface AgentModelCatalog {
     commands?: AgentCommand[];
@@ -431,6 +434,7 @@ export const isAgentBinding = shape<AgentBinding>({
     dataDestinationSummary: string,
     hostGeneration: number,
     bindingGeneration: number,
+    restartedFrom: optional(number),
     createdAt: number,
     lastContactAt: optional(number),
     pausedAt: optional(number),
@@ -652,6 +656,7 @@ export function isAgentEvent(v: unknown): v is AgentEvent {
             return optional(string)(v.title) && optional(isAgentUsage)(v.usage) &&
                 optional(array(isCommand))(v.commands) && optional(id)(v.permissionId) &&
                 optional(isWorkingDirectoryPolicy)(v.workingDirectory) &&
+                optional(oneOf('unchanged', 'remember', 'forget'))(v.folderPreference) &&
                 !!(v.title || v.usage || v.commands || v.permissionId || v.workingDirectory);
         case 'plan.update':
             return id(v.requestId) && isPlan(v.entries);

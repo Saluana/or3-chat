@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { APPROVAL_CHAT_NOTE, decisionOptions } from '~~/shared/agents/copy';
 import type { AgentAnswer, AgentAnswers, ApprovalRequest } from '~~/shared/agents/types';
+import { approvalVisible } from './approval-visibility';
 import AgentQuestionForm from './AgentQuestionForm.vue';
 
 const props = defineProps<{
@@ -17,12 +18,34 @@ const props = defineProps<{
     error?: string;
     /** A typed yes or no in the composer answers this request. */
     replyable?: boolean;
+    occludedBottom?: number;
     /** This device can't answer it. The sentence says where or how, and takes the controls' place. */
     elsewhere?: string;
     /** Where a half-written answer is kept. */
     draft?: Record<string, AgentAnswer | undefined>;
 }>();
 const emit = defineEmits<{ decide: [optionId: string, answers?: AgentAnswers] }>();
+
+const card = ref<HTMLElement>();
+const showHint = ref(false);
+// Reserve the line so hiding the hint can't move the buttons or cause a resize loop.
+// Sending still checks the actual bounds again in AgentChatPane.
+watch([card, () => props.approval, () => props.replyable, () => props.occludedBottom], ([element, , replyable, inset], _, cleanup) => {
+    showHint.value = false;
+    if (!element || !replyable) return;
+    const list = element.closest('.or3-scroll');
+    if (!list) return;
+    const update = () => { showHint.value = approvalVisible(element, list, inset ?? 0); };
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : undefined;
+    observer?.observe(element);
+    observer?.observe(list);
+    list.addEventListener('scroll', update, { passive: true });
+    update();
+    cleanup(() => {
+        observer?.disconnect();
+        list.removeEventListener('scroll', update);
+    });
+}, { flush: 'post' });
 
 const shieldIcon = useIcon('ui.shield');
 const hintIcon = useIcon('ui.hint');
@@ -50,7 +73,8 @@ const isQuestion = computed(() => props.approval.kind === 'question');
 const agent = computed(() => props.agentName || 'Your agent');
 const secondsLeft = computed(() => Math.max(0, Math.ceil((props.approval.expiresAt - now.value) / 1000)));
 /** A card that has just appeared may be under a finger meant for something else. */
-const shownAt = Date.now();
+let shownAt = Date.now();
+watch(() => props.approval.approvalId, () => { shownAt = Date.now(); });
 function ignoreEarlyTap(event: MouseEvent) {
     if (!event.detail || Date.now() - shownAt > 500) return;
     event.preventDefault();
@@ -98,6 +122,21 @@ const outcome = computed(() => {
     }
 });
 
+// Arrows move focus only. A choice always needs a separate activation.
+function moveFocus(event: KeyboardEvent) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    const group = event.currentTarget as HTMLElement;
+    const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+        .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    if (index < 0 || buttons.length < 2) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = event.key === 'ArrowLeft' ? -1 : 1;
+    buttons[(index + buttons.length + step) % buttons.length]?.focus();
+}
+
 function choose(optionId: string, values?: AgentAnswers) {
     if (locked.value) return;
     chosen.value = optionId;
@@ -107,7 +146,7 @@ function choose(optionId: string, values?: AgentAnswers) {
 </script>
 
 <template>
-    <article class="approval" @click.capture="ignoreEarlyTap" :class="isQuestion ? 'approval--question' : 'approval--permission'"
+    <article ref="card" class="approval" tabindex="-1" @click.capture="ignoreEarlyTap" :class="isQuestion ? 'approval--question' : 'approval--permission'"
         :data-status="status" :aria-label="isQuestion ? `Question from ${agent}` : `Permission request from ${agent}`">
         <template v-if="isQuestion">
             <h3 class="sr-only">{{ agent }} has a question</h3>
@@ -162,10 +201,10 @@ function choose(optionId: string, values?: AgentAnswers) {
                     : 'This request doesn’t support one-time approval.' }}
             </p>
             <span v-if="(!denyOnly && replyable) || hurry" class="approval__meta">
-                <span v-if="replyable && !denyOnly">{{ APPROVAL_CHAT_NOTE }}</span>
+                <span v-if="replyable && !denyOnly" :class="{ invisible: !showHint || locked }" :aria-hidden="!showHint || locked">{{ APPROVAL_CHAT_NOTE }}</span>
                 <span v-if="hurry">Expires in {{ countdown }}</span>
             </span>
-            <div class="approval__buttons" :class="{ 'approval__buttons--described': hasDescriptions }" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
+            <div class="approval__buttons" :class="{ 'approval__buttons--described': hasDescriptions }" role="group" @keydown="moveFocus" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
                 <template v-if="isQuestion">
                     <UButton v-for="option in answers" :key="option.id" type="button" color="neutral" variant="outline" size="sm"
                         class="approval__answer" :disabled="locked" :loading="chosen === option.id" @click="choose(option.id)">{{ option.label }}</UButton>
@@ -204,6 +243,7 @@ function choose(optionId: string, values?: AgentAnswers) {
     color: var(--md-on-surface);
     font-size: 0.875rem;
 }
+.approval:focus-visible { outline: 2px solid var(--md-focus-ring, var(--md-primary)); outline-offset: 2px; }
 .approval__header { display: flex; align-items: center; gap: 0.5rem; }
 .approval__icon { width: 1rem; height: 1rem; flex: none; color: var(--md-warning); }
 .approval__title { margin: 0; font-size: 0.9375rem; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -212,7 +252,8 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval__host, .approval__meta, .approval__scope { color: var(--md-on-surface-variant); }
 .approval__target + .approval__target { margin-top: 0.5rem; }
 .approval__target {
-    max-height: 10rem;
+    max-height: clamp(4rem, 23dvh, 14rem);
+    overflow-wrap: anywhere;
     margin: 0;
     overflow: auto;
     overscroll-behavior: contain;

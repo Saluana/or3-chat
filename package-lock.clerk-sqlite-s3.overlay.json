@@ -1,5 +1,5 @@
 {
-  "sha256": "136d50546d14475d4639b1b23c5f7ce97a34be1adb3bd4093c1a79e48cdb7cd6",
+  "sha256": "a7863307fef9b175b3de3d03475480f9730fe7b7a2cb53cf47687e8b493d51b7",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -64,6 +64,7 @@
         "streamsaver": "^2.0.6",
         "tailwind-merge": "^3.7.3",
         "tiptap-markdown": "^0.9.0",
+        "uqr": "0.1.3",
         "vue": "3.5.48",
         "vue-router": "^5.7.6",
         "zod": "^4.6.7"

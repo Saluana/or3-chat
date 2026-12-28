@@ -63,8 +63,8 @@ function compile() {
     const cc = (...args) => execFileSync('xcrun', ['clang', '-fobjc-arc', '-Wall', '-Werror', '-mmacosx-version-min=14.0', '-DOR3_CHECK', ...args], { stdio: 'inherit' });
     // The saved settings are the test's own, so nothing lands in this Mac's preferences.
     cc('-Dpreferences=savedPreferences', '-c', join(src, 'server.m'), '-o', join(work, 'server.o'));
-    cc(join(here, 'panel.m'), join(src, 'workspace.m'), join(work, 'server.o'), '-o', join(work, 'panel'),
-        ...['AppKit', 'WebKit', 'AuthenticationServices', 'LocalAuthentication', 'ServiceManagement', 'UserNotifications'].flatMap((name) => ['-framework', name]));
+    cc(join(here, 'panel.m'), join(src, 'finder.m'), join(src, 'workspace.m'), join(work, 'server.o'), '-o', join(work, 'panel'),
+        ...['Quartz', 'Carbon', 'AppKit', 'WebKit', 'AuthenticationServices', 'LocalAuthentication', 'ServiceManagement', 'UserNotifications'].flatMap((name) => ['-framework', name]));
 }
 
 /** Starts the app's window for one test in panel.page.js. Without a name it lists them. */

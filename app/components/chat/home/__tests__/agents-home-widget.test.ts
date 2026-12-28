@@ -5,9 +5,9 @@ import { computed, reactive, ref } from 'vue';
 import AgentsHomeWidget from '../AgentsHomeWidget.vue';
 import { savedRoom } from '~/composables/agents/agentsHomeWidget';
 import { createAgentSession, setAgentSession, type AgentSession } from '~/composables/agents/useAgentSession';
-import { agentBinding, agentThread, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
+import { agentBinding, agentThread, approvalRequest, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
 
-const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined, state: undefined as { asleep?: boolean } | undefined }));
+const linked = vi.hoisted(() => ({ device: undefined as Record<string, unknown> | undefined, state: undefined as { asleep?: boolean; lockReading?: boolean } | undefined }));
 const viewOnly = ref(false);
 const active = ref(true);
 const size = { width: ref(0), height: ref(0) };
@@ -138,22 +138,22 @@ describe('opening', () => {
 });
 
 describe('availability', () => {
-    it('keeps every agent in place and closes only the ones that are away', async () => {
+    it('allows reading an existing conversation when agents are away', async () => {
         linked.state = reactive({ asleep: false });
         const { lines, view } = await start({ bindings: [hermes, { ...codex, status: 'offline' }] });
         expect(lines()).toEqual([['Hermes', 'Saved flight.txt', false], ['Codex', 'Offline', true]]);
         linked.state.asleep = true;
         await flushPromises();
-        expect(lines()).toEqual([['Hermes', 'Asleep', true], ['Codex', 'Asleep', true]]);
+        expect(lines()).toEqual([['Hermes', 'Asleep', false], ['Codex', 'Asleep', true]]);
         linked.state.asleep = false;
         session.state.status = 'reconnecting';
         await flushPromises();
         expect(view()).toBe('agents');
-        expect(lines()).toEqual([['Hermes', 'Reconnecting…', true], ['Codex', 'Reconnecting…', true]]);
+        expect(lines()).toEqual([['Hermes', 'Reconnecting…', false], ['Codex', 'Reconnecting…', true]]);
         session.state.status = 'ready';
         session.state.host!.paused = true;
         await flushPromises();
-        expect(lines()).toEqual([['Hermes', 'Paused', true], ['Codex', 'Paused', true]]);
+        expect(lines()).toEqual([['Hermes', 'Paused', false], ['Codex', 'Paused', true]]);
     });
 
     it('stays in the order they were added', async () => {
@@ -208,6 +208,22 @@ describe('on a linked device', () => {
         await wrapper.get('[data-action]').trigger('click');
         expect(showAgents).toHaveBeenCalledOnce();
         expect(page).not.toHaveBeenCalled();
+    });
+
+    it('opens the waiting chat while only sending is locked and leaves new chats disabled', async () => {
+        linked.state = reactive({ lockReading: false });
+        device({ lock: { state: 'locked', method: 'pin' }, locked: true });
+        const { rows, lines } = await start();
+        session.state.threads.push(agentThread({ id: 'old', title: 'Older chat', updatedAt: 1 }));
+        session.state.approvals.push(approvalRequest({ threadId: 'old' }));
+        await flushPromises();
+        expect(lines()).toEqual([['Hermes', 'Needs permission', false], ['Codex', 'No chats yet', true]]);
+        await rows()[0]!.trigger('click');
+        await flushPromises();
+        expect(pane).toHaveBeenLastCalledWith('or3-agents', 'old', 'active');
+        linked.state.lockReading = true;
+        await flushPromises();
+        expect(rows()).toHaveLength(0);
     });
 
     it('hides names and last words, and reads none, while locked', async () => {

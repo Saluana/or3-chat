@@ -18,10 +18,14 @@ export const MAX_OPEN_REQUESTS = 32;
 export const MAX_CONNECTIONS_PER_DEVICE = 8;
 
 /** Counted from the last send, on the connector's clock. */
-export const UNLOCK_MS = 15 * 60_000;
+export const UNLOCK_MINUTES = [15, 30, 60, 360, 720, 1440] as const;
+export type UnlockMinutes = (typeof UNLOCK_MINUTES)[number];
+export const isUnlockMinutes = (value: unknown): value is UnlockMinutes => UNLOCK_MINUTES.some(minutes => minutes === value);
+export const UNLOCK_MS = UNLOCK_MINUTES[0] * 60_000;
 /** Wrong PINs in a row before the device is blocked. The connector counts them on disk. */
 export const PIN_TRIES = 5;
 export const PIN_LENGTH = 6;
+export const LINK_CONFIRM_MS = 5 * 60_000;
 export const LINK_OFFER_MS = 2 * 60_000;
 export const CHALLENGE_MS = 60_000;
 /** Nothing arrived for this long: treat the connection as lost. Either end pings at a third of it. */

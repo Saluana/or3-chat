@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
+import * as transport from '~/composables/agents/agentTransport';
+import * as contract from '~~/packages/agent-link/src/contract';
+import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
 import AgentMessageMedia from '../AgentMessageMedia.vue';
 
 let reveal: () => void;
@@ -35,4 +38,30 @@ it('keeps the compact image frame while loading, retrying and displaying a previ
     expect(wrapper.get('a').attributes('download')).toBe('photo.png');
     wrapper.unmount();
     expect(revoke).toHaveBeenCalledWith('blob:preview');
+});
+
+it('sends only connector IDs and a type to Quick Look, leaving the download available on failure', async () => {
+    const file = { id: 'a001', mimeType: 'application/pdf', name: 'paper.pdf', sizeBytes: 25 };
+    const session = createAgentSession({ transport: null });
+    vi.spyOn(session, 'loadMedia').mockResolvedValue(new Blob());
+    const finder = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.spyOn(transport, 'agentClientKind').mockReturnValue('desktop');
+    vi.spyOn(contract, 'findDesktopBridge').mockReturnValue({ finder } as unknown as contract.DesktopBridge);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview');
+    setAgentSession(session);
+    try {
+        const wrapper = mount(AgentMessageMedia, {
+            props: { threadId: 'chat', compact: false, file },
+            global: { stubs: { UIcon: true, UButton: { template: '<button><slot /></button>' } } },
+        });
+        reveal();
+        await flushPromises();
+        await wrapper.get('[aria-label="Quick Look paper.pdf"]').trigger('click');
+        await flushPromises();
+        expect(finder).toHaveBeenCalledWith({ threadId: 'chat', mediaId: 'a001', mimeType: 'application/pdf' });
+        expect(wrapper.get('[role=alert]').text()).toBe('Preview unavailable');
+        expect(wrapper.get('a').attributes('download')).toBe('paper.pdf');
+    } finally {
+        setAgentSession(null);
+    }
 });

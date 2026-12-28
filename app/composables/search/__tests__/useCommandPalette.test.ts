@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerDeferredBootTask } from '~/utils/deferred-boot';
-import { nextTick } from 'vue';
+import { nextTick, ref } from 'vue';
+import { provideAgentShortcuts } from '../agentShortcuts';
 import { setActiveWorkspaceDb, getActiveWorkspaceId, getWorkspaceGeneration, evictWorkspaceDb } from '~/db/client';
 import type {
     PaletteCoordinator,
@@ -125,6 +126,39 @@ describe('useCommandPalette', () => {
         loadSearchModule.mockResolvedValue({ createPaletteCoordinator: () => coordinator });
         disposeCommandPalette();
         setPaletteHostContext(host);
+    });
+
+    it('opens live agent titles without indexing or hydrating them and removes them on lock', async () => {
+        const locked = ref(false);
+        const cleanup = provideAgentShortcuts('or3-agents', () => locked.value ? [] : [
+            { id: 't', title: 'Seed totals', agent: 'Hermes', updatedAt: 3 },
+        ]);
+        const palette = useCommandPalette();
+        try {
+            await palette.warm();
+            palette.open();
+            palette.query.value = 'hermes seed';
+            await nextTick();
+            emitSnapshot({ query: 'hermes seed', results: [] });
+            expect(palette.activeResult.value?.title).toBe('Seed totals');
+            expect(palette.preview.value?.description).toBe('Hermes');
+            expect(hydratePreview).not.toHaveBeenCalled();
+            locked.value = true;
+            await nextTick();
+            expect(palette.flatResults.value).toHaveLength(0);
+            expect(palette.preview.value).toBeNull();
+            locked.value = false;
+            await nextTick();
+            await palette.runPrimary();
+            expect(executePaletteAction).toHaveBeenCalledWith(expect.objectContaining({
+                action: expect.objectContaining({
+                    target: { kind: 'pane-app', appId: 'or3-agents', recordId: 't', destination: 'active' },
+                }),
+            }));
+        } finally {
+            palette.close();
+            cleanup();
+        }
     });
 
     it('retries search initialization after a transient module load failure', async () => {

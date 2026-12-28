@@ -11,16 +11,18 @@ import { agentClientKind, isHostClient } from '~/composables/agents/agentTranspo
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { agentPresence } from './agent-presence';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
-import { supportsNewSession } from '~~/shared/agents/readiness';
+import { supportsAgentSettings, supportsNewSession } from '~~/shared/agents/readiness';
 import { agentName } from '~~/shared/agents/names';
 import { safeLocalDashboardUrl } from '~~/shared/agents/safety';
 import type { AgentBinding, AgentThread } from '~~/shared/agents/types';
+import AgentModelSelector from './AgentModelSelector.vue';
 import AgentPermissionSelector from './AgentPermissionSelector.vue';
 import AgentAvatar from './AgentAvatar.vue';
 import AgentBirdSettings from './AgentBirdSettings.vue';
 import AgentCommand from './AgentCommand.vue';
 import AgentTrustedDevicesPanel from './AgentTrustedDevicesPanel.vue';
 import LinkedUnlink from './link/LinkedUnlink.vue';
+import LinkedPasskeyUpgrade from './link/LinkedPasskeyUpgrade.vue';
 
 const props = withDefaults(defineProps<{
     threadId?: string;
@@ -180,7 +182,7 @@ async function startSession() {
 }
 
 const {
-    folder, name: folderName, about: folderAbout, canChoose: canChooseFolder, choosing, command: folderCommand, setFolder,
+    folder, name: folderName, about: folderAbout, canChoose: canChooseFolder, canRemember, remembered, choosing, command: folderCommand, setFolder, showInFinder,
 } = useAgentFolder(() => thread.value, () => binding.value, error);
 const folderAboutOpen = ref(false);
 
@@ -278,18 +280,18 @@ async function disconnect() {
                     <UIcon name="i-lucide-git-fork" class="agent-settings__icon" aria-hidden="true" />
                     <span class="agent-settings__row-title">Fork conversation</span>
                 </button>
+                <div v-if="thread && supportsAgentSettings(binding) && binding.agentKey !== 'simulated' &&
+                    (catalog?.models.length || catalog?.effort?.options.length)" class="agent-settings__row">
+                    <UIcon name="i-lucide-cpu" class="agent-settings__icon" aria-hidden="true" />
+                    <span class="agent-settings__row-title">Model</span>
+                    <div class="flex min-w-0 max-w-[68%]">
+                        <AgentModelSelector :thread-id="thread.id" :sending="busy" settings />
+                    </div>
+                </div>
                 <div v-if="thread && folder && binding.protocol === 'acp'" class="agent-settings__row" data-folder>
                     <UIcon :name="iconFolder" class="agent-settings__icon" aria-hidden="true" />
-                    <div class="agent-settings__folder">
-                        <span class="agent-settings__row-title">Folder</span>
-                        <span class="agent-settings__value" :title="folder.path">{{ folderName }}</span>
-                    </div>
-                    <template v-if="canChooseFolder">
-                        <UButton v-if="!folder.isDefaultSafeDir && !choosing" type="button" color="neutral" variant="ghost" size="xs"
-                            data-folder-default @click="setFolder('default')">Reset</UButton>
-                        <UButton type="button" color="neutral" variant="soft" size="xs" data-folder-choose
-                            aria-label="Choose folder" :loading="choosing" :disabled="choosing" @click="setFolder('choose')">Change</UButton>
-                    </template>
+                    <span class="agent-settings__row-title">Folder</span>
+                    <span class="agent-settings__value" :title="folder.path">{{ folderName }}</span>
                     <UTooltip v-model:open="folderAboutOpen" :text="folderAbout" :delay-duration="150" disable-closing-trigger
                         :content="{ side: 'top', collisionPadding: 12 }"
                         :ui="{ content: 'h-auto max-w-64 px-3 py-2', text: 'whitespace-normal wrap-anywhere text-pretty leading-relaxed' }">
@@ -298,7 +300,19 @@ async function disconnect() {
                             <UIcon :name="iconAbout" class="size-3.5" />
                         </UButton>
                     </UTooltip>
+                    <div v-if="showInFinder || canChooseFolder" class="agent-settings__folder-actions">
+                        <UButton v-if="showInFinder" type="button" color="neutral" variant="ghost" size="xs"
+                            :disabled="choosing" @click="showInFinder()">Show in Finder</UButton>
+                        <template v-if="canChooseFolder">
+                            <UButton v-if="!folder.isDefaultSafeDir && !choosing" type="button" color="neutral" variant="ghost" size="xs"
+                                data-folder-default @click="setFolder('default')">Reset</UButton>
+                            <UButton type="button" color="neutral" variant="soft" size="xs" data-folder-choose
+                                aria-label="Choose folder" :loading="choosing" :disabled="choosing" @click="setFolder('choose')">Change</UButton>
+                        </template>
+                    </div>
                 </div>
+                <UCheckbox v-if="canRemember" class="mx-2" label="Use for new chats with this agent" :model-value="remembered"
+                    :disabled="choosing" @update:model-value="setFolder($event ? 'remember' : 'forget')" />
                 <p v-if="choosing" role="status" class="sr-only">Choose a folder in the window on {{ binding.hostName }}.</p>
                 <AgentCommand v-if="folderCommand" :command="folderCommand" class="mx-2" />
                 <div v-if="thread && catalog?.permission && !showAgents" class="agent-settings__row">
@@ -342,7 +356,8 @@ async function disconnect() {
             </div>
 
             <div v-else-if="view === 'connection'" class="agent-settings__group">
-                <div v-if="!linked" class="agent-settings__row agent-settings__toggle">
+                <p v-if="mac?.lockTime" class="agent-settings__muted px-2 py-2">Locks at {{ mac.lockTime }} unless you send again.</p>
+                <div v-if="!linked" class="agent-settings__row">
                     <label :for="`${ids}-pause`" class="agent-settings__row-title">Pause new messages</label>
                     <USwitch data-pause :id="`${ids}-pause`" size="sm" :model-value="paused" :disabled="busy || session.state.host?.paused"
                         @update:model-value="run(() => session.setPaused(binding!.id, $event))" />
@@ -357,6 +372,7 @@ async function disconnect() {
                 </button>
                 <template v-else-if="linked">
                     <p class="agent-settings__muted px-2 py-2">To pause or disconnect this agent, {{ onComputer.replace('Do', 'do') }}.</p>
+                    <LinkedPasskeyUpgrade v-if="mac?.unlink && mac.lock && 'method' in mac.lock" />
                     <LinkedUnlink class="px-2 pb-2" />
                 </template>
                 <div v-else-if="confirmingDisconnect" class="agent-settings__confirm" @keydown.esc.stop.prevent="confirmDisconnect(false)">
@@ -412,11 +428,15 @@ async function disconnect() {
 .agent-settings__body > * { flex-shrink: 0; }
 .agent-settings__group { display: flex; flex-direction: column; gap: 0.125rem; }
 .agent-settings__row { display: flex; width: 100%; min-height: 2.75rem; align-items: center; gap: 0.75rem; padding: 0.375rem 0.5rem; border-radius: var(--md-border-radius-small); text-align: start; color: inherit; text-decoration: none; }
-.agent-settings__toggle { position: relative; }
-.agent-settings__toggle label::after { position: absolute; inset: 0; content: ''; }
-.agent-settings__toggle:not(:has(:disabled)) label { cursor: pointer; }
-.agent-settings__toggle > :last-child { position: relative; }
-.agent-settings__toggle:not(:has(:disabled)):hover,
+.agent-settings__row[data-folder] { flex-wrap: wrap; row-gap: 0.25rem; }
+.agent-settings__folder-actions { display: flex; flex: 0 0 100%; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem; }
+.agent-settings__row:has(> label) { position: relative; }
+.agent-settings__row > label::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.agent-settings__row :deep([role='switch'][data-state='unchecked']) {
+    background: color-mix(in srgb, var(--md-on-surface) 16%, var(--md-surface));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--md-on-surface) 48%, var(--md-surface));
+}
+.agent-settings__row:has(> label):hover:not(:has(:disabled)),
 button.agent-settings__row:hover:not(:disabled), a.agent-settings__row:hover { background: var(--md-surface-hover); }
 button.agent-settings__row:disabled { opacity: 0.55; }
 .agent-settings__row--danger { color: var(--md-error); }
@@ -426,8 +446,6 @@ button.agent-settings__row:disabled { opacity: 0.55; }
 .agent-settings__row--danger .agent-settings__icon { color: inherit; }
 [data-folder] { gap: 0.375rem; }
 [data-folder] .agent-settings__icon { margin-inline-end: 0.375rem; }
-.agent-settings__folder { display: flex; flex: 1; min-width: 0; gap: 0.375rem; align-items: center; }
-[data-folder]:has([data-folder-default]) .agent-settings__folder { flex-direction: column; align-items: stretch; gap: 0; }
 .agent-settings__value { min-width: 0; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .agent-settings__muted { margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
 .agent-settings__confirm { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem; }

@@ -1,6 +1,10 @@
 <template>
     <PlainCard :icon="state === 'ready' ? checkIcon : state === 'sending' ? loadingIcon : notWrong ? computerIcon : warningIcon" :busy="state === 'sending'">
         <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
+        <template v-if="pairPage">
+            <img class="size-44" :src="pairPage.image" :alt="`QR code for ${pairPage.address}`" />
+            <p class="text-sm text-balance">Scan with your phone and sign in with the same account. Or open the address below.</p>
+        </template>
         <p v-if="state === 'ready'" data-address class="text-lg font-medium leading-7 break-all select-all">{{ address }}</p>
         <p v-if="state === 'ask'" class="text-sm leading-5 text-balance text-[var(--md-on-surface-variant)]">
             Go on only if you just chose Link your device on your own computer.
@@ -18,6 +22,7 @@
  * the button, so a link from someone else can't quietly put their computer in front of this person's devices.
  */
 import PlainCard from '~/components/desktop/PlainCard.vue';
+import { agentPairPage } from '~/utils/agents-pair-page';
 import { markLinkOfferSent, readLinkOffer } from '~/utils/agents-link-offer';
 
 definePageMeta({
@@ -50,7 +55,8 @@ const state = ref<State>('sending');
 const notWrong = computed(() => state.value === 'ask' || state.value === 'missing' || state.value === 'signedOut');
 const sentence = computed(() => SENTENCES[state.value]);
 /** This site, as someone would type it on their other device. Only shown in the browser, after mounting. */
-const address = computed(() => state.value === 'ready' ? window.location.origin.replace(/^https:\/\//, '') : '');
+const pairPage = computed(() => state.value === 'ready' ? agentPairPage(window.location.origin) : undefined);
+const address = computed(() => pairPage.value?.address ?? (state.value === 'ready' ? window.location.origin : ''));
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 const action = computed(() => {

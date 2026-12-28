@@ -7,6 +7,17 @@ enableAutoUnmount(afterEach);
 const labels = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('button').map((b) => b.text());
 
 describe('AgentApprovalCard', () => {
+    it('moves focus between decisions without approving and guards each replacement card', async () => {
+        const wrapper = mount(AgentApprovalCard, { attachTo: document.body, props: { approval: approvalRequest() } });
+        const deny = wrapper.get<HTMLButtonElement>('[data-decision="deny"]');
+        deny.element.focus();
+        await deny.trigger('keydown', { key: 'ArrowRight' });
+        expect(document.activeElement).toBe(wrapper.get('[data-decision="allow"]').element);
+        await wrapper.setProps({ approval: approvalRequest({ approvalId: 'next' }) });
+        await wrapper.get('[data-decision="allow"]').trigger('click', { detail: 1 });
+        expect(wrapper.emitted('decide')).toBeUndefined();
+    });
+
     it('explains a blocked action without suggesting typed approval', () => {
         const approval = approvalRequest({
             target: '[terminal content that OR3 cannot show]',

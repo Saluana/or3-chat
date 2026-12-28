@@ -386,6 +386,8 @@ import SidebarEmptyState from './SidebarEmptyState.vue';
 import SidebarGroupHeader from './SidebarGroupHeader.vue';
 import SidebarFamilyItem from './SidebarFamilyItem.vue';
 import SidebarUnifiedItem from './SidebarUnifiedItem.vue';
+import { useAgentRequests } from '~/composables/agents/useAgentPreviews';
+import { useLinkedConnection } from '~/composables/agents/linkedTransport';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { homeActivityTime, homeHistory, type HomeHistoryItem, type HomeAgentItem } from '~/utils/sidebar/home-history';
@@ -565,18 +567,21 @@ const allActiveIds = computed(() => [
 
 const agentSession = useAgentSession();
 const agentState = agentSession.state;
-const askingThreads = computed(() => new Set(agentState.approvals.filter(a => a.status === 'pending').map(a => a.threadId)));
+const { requests: askingThreads } = useAgentRequests(agentState);
+const agentConnection = useLinkedConnection()?.state;
 const { openAgentThread } = useAgentNavigation();
 const showAgents = computed(() => listSidebarPages.value.some(page => page.id === 'sidebar-agents') &&
     !resolvedWorkspaceProfile.value.navigation.hidden.includes('sidebar-agents'));
-const includeAgents = computed(() => showAgents.value && agentState.status === 'ready' && agentState.host?.userEnabled);
+const includeAgents = computed(() => showAgents.value && agentState.host?.userEnabled && !agentState.readingLocked &&
+    !(agentConnection?.lockReading && agentConnection.lock && agentConnection.lock.state !== 'unlocked') &&
+    (agentState.status === 'ready' || agentState.status === 'reconnecting'));
 
 // Group items by time
 const groupedItems = computed(() => {
     const groups = new Map<TimeGroup, HomeHistoryItem[]>();
     const history = includeAgents.value
         ? homeHistory(items.value, agentState.threads, agentState.bindings, sidebarQuery.value, hasMore.value,
-            agentState.host?.paused, askingThreads.value, agentSession)
+            agentState.host?.paused || agentState.status !== 'ready' || agentConnection?.asleep, askingThreads.value, agentSession)
         : items.value;
     for (const item of history) {
         if (item.type !== 'agent' && item.family?.kind !== 'load-more-members' && pinnedIds.value[item.type].has(item.id)) continue;

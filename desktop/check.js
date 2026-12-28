@@ -86,9 +86,7 @@
                 const allowed = await bridge.openLink(url).then(() => true, () => false);
                 assert(!allowed, 'unrelated local page');
             }
-            const button = document.querySelector('[data-link-device]');
-            assert(button && !button.disabled, 'link button');
-            button.click();
+            // The menu action itself starts the offer.
             for (let i = 0; i < 100; i++) {
                 await wait(100);
                 if (document.querySelector('.devices__error')) return 'screen error';

@@ -5,7 +5,7 @@ import { computed, ref } from 'vue';
 import AgentCreateItem from '../AgentCreateItem.vue';
 import AgentPicker from '../AgentPicker.vue';
 import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
-import { agentBinding, agentThread, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
+import { agentBinding, agentThread, approvalRequest, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
 
 const connected = ref([agentBinding()]);
 const viewOnly = ref(false);
@@ -65,7 +65,7 @@ describe('AgentPicker', () => {
         setAgentSession(session);
         await session.connect();
         session.state.bindings = [hermes, codex];
-        return { connector, reads: () => connector.calls.filter(c => c.path.includes('preview=1')).length };
+        return { session, connector, reads: () => connector.calls.filter(c => c.path.includes('preview=1')).length };
     }
     afterEach(() => setAgentSession(null));
 
@@ -81,7 +81,9 @@ describe('AgentPicker', () => {
     });
 
     it('shows each agent as the sidebar does, reading previews only once opened', async () => {
-        const { reads } = await connect();
+        const { reads, session } = await connect();
+        // This row starts a new chat, so it must not invite the user to review an existing chat.
+        session.state.approvals.push(approvalRequest());
         const wrapper = mount(AgentPicker, { props: { open: false, mobile: true }, global });
         await flushPromises();
         expect(reads()).toBe(0);

@@ -1,8 +1,10 @@
 /** The Mac app's screens against the pretend computer, over the pretend bridge. */
+import { renderSVG } from 'uqr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import type { Component } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { DeviceSession } from '../../../../packages/agent-link/src/session';
 import { DESKTOP_BRIDGE_KEY, type LinkOffer } from '../../../../packages/agent-link/src/contract';
 import { pretendDesktop, pretendInstaller, PretendConnector, type PretendDesktop } from '../../../../packages/agent-link/test-kit';
 import { createDesktopTransport } from '~/composables/agents/desktopTransport';
@@ -16,7 +18,7 @@ import DesktopScreen from '../DesktopScreen.vue';
 import DesktopSettings from '../DesktopSettings.vue';
 import { registerDesktopApp } from '../register';
 import { listDashboardPluginPages } from '~/composables/dashboard/useDashboardPlugins';
-import { linkAsked, SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash, unopenedThread } from '../shell';
+import { linkAsked, quickChatAsked, SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash, unopenedThread } from '../shell';
 import { finishSignIn, needsSignIn } from '../start';
 
 vi.mock('~/composables/useIcon', async () => {
@@ -48,6 +50,7 @@ afterEach(async () => {
     vi.unstubAllGlobals();
     localStorage.clear();
     linkAsked.value = false;
+    quickChatAsked.value = false;
     unopenedThread.value = '';
     terminal.host = false;
     Reflect.deleteProperty(window, DESKTOP_BRIDGE_KEY);
@@ -55,6 +58,12 @@ afterEach(async () => {
 });
 
 const stubs = {
+    USelect: {
+        props: ['modelValue', 'items'], emits: ['update:modelValue'],
+        template: `<select :value="modelValue" @change="$emit('update:modelValue', Number($event.target.value))">
+            <option v-for="item in items" :key="item.value" :value="item.value">{{ item.label }}</option>
+        </select>`,
+    },
     USwitch: {
         props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
         template: '<button type="button" role="switch" :aria-checked="String(modelValue)" :disabled="disabled" @click="$emit(\'update:modelValue\', !modelValue)" />',
@@ -190,6 +199,24 @@ describe('agents on this Mac', () => {
         expect(wrapper.find('[data-retry-connector]').exists()).toBe(true);
     });
 
+    it('allows removing an existing device without offering a new link while agents are off', async () => {
+        const { session, host } = await mac();
+        await host.device().link(await host.startLink(), 'Work laptop').outcome;
+        session.state.host!.userEnabled = false;
+        session.state.detected = [];
+        session.state.detection = 'unavailable';
+        const rescan = vi.spyOn(session, 'rescan');
+        const wrapper = mountIn(DesktopAgentsPage);
+        await see(() => expect(wrapper.text()).toContain('Work laptop'));
+        expect(wrapper.find('[data-link-device]').exists()).toBe(false);
+        expect(rescan).not.toHaveBeenCalled();
+        await wrapper.get('[data-access]').trigger('click');
+        await wrapper.get('[data-remove]').trigger('click');
+        await wrapper.get('[data-confirm-remove]').trigger('click');
+        await see(() => expect(host.devices()).toHaveLength(0));
+        expect(wrapper.find('[data-link-device]').exists()).toBe(false);
+    });
+
     it('gives each agent one button, installs and connects in place, then opens a chat', async () => {
         const { host } = await mac({ installers: [openclaw()] });
         const wrapper = mount(DesktopAgentList, { global: { stubs } });
@@ -233,6 +260,56 @@ describe('agents on this Mac', () => {
         await see(() => expect(row(wrapper, 'OpenClaw').find('[data-cancel-install]').exists()).toBe(true));
         await row(wrapper, 'OpenClaw').get('[data-cancel-install]').trigger('click');
         await see(() => expect(row(wrapper, 'OpenClaw').find('[data-install]').exists()).toBe(true));
+    });
+
+    it('does not open a chat when a quick install finishes after dismissal', async () => {
+        await mac({ installers: [openclaw('ready', 30)] });
+        const wrapper = mount(DesktopAgentList, { props: { quick: true }, global: { stubs } });
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        window.dispatchEvent(new Event('or3-panel-dismissed'));
+        await see(() => expect(row(wrapper, 'OpenClaw').text()).toContain('New chat'));
+        expect(wrapper.emitted('open-thread')).toBeUndefined();
+    });
+
+    it('keeps agents off until explicitly enabled and respects disabling again', async () => {
+        const { session } = await mac();
+        const host = session.state.host!;
+        host.userEnabled = false;
+        const enable = vi.spyOn(session, 'setUserEnabled').mockImplementation(async on => {
+            host.userEnabled = on;
+            return { ok: true };
+        });
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await flushPromises();
+        expect(enable).not.toHaveBeenCalled();
+        await wrapper.get('[data-enable-agents]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes')).toBeTruthy());
+        session.state.host!.userEnabled = false;
+        await see(() => expect(wrapper.find('[data-enable-agents]').exists()).toBe(true));
+        expect(enable).toHaveBeenCalledTimes(1);
+    });
+
+    it('restarts a stopped connector from Try again without requesting Terminal takeover', async () => {
+        let stopped = true;
+        const restart = vi.fn(async () => { stopped = false; });
+        const { bridge, session } = await mac({}, bridge => {
+            bridge.retryConnector = restart;
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (stopped) throw new Error('offline');
+                return request(message, signal);
+            };
+        });
+        session.state.status = 'unavailable';
+        const calls = vi.spyOn(bridge, 'request');
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(wrapper.find('[data-retry-connector]').exists()).toBe(true));
+        expect(restart).not.toHaveBeenCalled();
+        await wrapper.get('[data-retry-connector]').trigger('click');
+        await see(() => expect(row(wrapper, 'Codex')).toBeTruthy());
+        expect(restart).toHaveBeenCalledOnce();
+        expect(calls.mock.calls.some(([message]) => message.path === '/api/desktop/take-over')).toBe(false);
     });
 
     it('offers to take over from a connector started in Terminal', async () => {
@@ -360,6 +437,19 @@ describe('a row in the Mac app', () => {
     });
 });
 
+async function linkedScreenDevice(host: PretendConnector, name: string, method: 'pin' | 'passkey') {
+    const access = host.device();
+    const outcome = await access.link(await host.startLink(), name).outcome;
+    if (!outcome.allowed) throw Error('Could not link test device');
+    const session = new DeviceSession(await access.open(outcome.link, new AbortController().signal), {});
+    await session.welcome;
+    const { challengeId } = await session.ask({ purpose: 'setup' });
+    const answer = await session.answer(challengeId, method === 'pin'
+        ? { kind: 'pin', pin: '493817' } : { kind: 'passkey', response: {} });
+    expect(answer.ok).toBe(true);
+    session.close();
+}
+
 describe('linking and devices', () => {
     const open = (computerName = 'Office Mac') =>
         mount(AgentTrustedDevicesPanel, { props: { computerName }, attachTo: document.body, global: { stubs } });
@@ -395,14 +485,20 @@ describe('linking and devices', () => {
         expect(bridge.opened[0]).toContain('https://or3.example/agents/link#offer=');
         expect(wrapper.findAll('.devices__steps li').map(item => item.text())).toEqual([
             'In the browser page that opened on this Mac, sign in and choose Link your device.',
-            'On your other device, open or3.example and sign in with the same account.',
-            'Choose Agents, then Link your device.',
-            'Come back here to compare the code.',
+            'On your phone, sign in with the same account and choose Link your device.',
+            'Compare the six digits on both screens before allowing access on this Mac.',
         ]);
+        expect(wrapper.text()).toContain('Request expires at');
+        const qr = wrapper.get('.devices__qr');
+        expect(qr.attributes('alt')).toContain('or3.example/agents/pair');
+        // Exact public URL, independent of the offer and the device.
+        expect(decodeURIComponent(qr.attributes('src')!)).toBe(
+            'data:image/svg+xml,' + renderSVG('https://or3.example/agents/pair', { border: 4, ecc: 'M' }));
 
         const attempt = host.device().link(offerIn(bridge.opened[0]!), 'Safari on iPad');
         const code = await attempt.code;
         await see(() => expect(wrapper.text()).toContain(code));
+        expect(wrapper.find('.devices__qr').exists()).toBe(false);
         expect(wrapper.text()).toContain('Safari on iPad');
         expect(wrapper.text()).toContain('choose Allow');
         // The page has no Allow of its own: only the dialog can say yes.
@@ -474,6 +570,7 @@ describe('linking and devices', () => {
         await see(() => expect(wrapper.find('[data-link-device]').exists()).toBe(true));
         await wrapper.get('[data-link-device]').trigger('click');
         await see(() => expect(wrapper.find('[data-open-page]').exists()).toBe(true));
+        expect(wrapper.find('.devices__qr').exists()).toBe(false);
         expect(opened).not.toHaveBeenCalled();
         await wrapper.get('[data-open-page]').trigger('click');
         await see(() => expect(opened).toHaveBeenCalledTimes(1));
@@ -483,9 +580,25 @@ describe('linking and devices', () => {
         expect(host.devices()).toHaveLength(0);
     });
 
+    it('sets the time for this browser and hides approvals until it has a passkey', async () => {
+        const { host } = await mac();
+        await linkedScreenDevice(host, 'Safari on iPhone', 'pin');
+        const wrapper = open();
+        await see(() => expect(wrapper.find('[data-access]').exists()).toBe(true));
+        await wrapper.get('[data-access]').trigger('click');
+        expect(wrapper.text()).toContain('Use a passkey');
+        expect(wrapper.text()).not.toContain('Approvals from this device');
+        expect(wrapper.findAll('option').map(item => item.text())).toEqual([
+            '15 minutes', '30 minutes', '1 hour', '6 hours', '12 hours', '24 hours',
+        ]);
+        expect(wrapper.get<HTMLSelectElement>('select').element.value).toBe('15');
+        await wrapper.get('select').setValue('360');
+        await see(() => expect(host.devices()[0]!.unlockMinutes).toBe(360));
+    });
+
     it('keeps at least one agent for a device and sends each switch to the connector', async () => {
         const { host } = await mac();
-        await host.device().link(await host.startLink(), 'Work laptop').outcome;
+        await linkedScreenDevice(host, 'Work laptop', 'passkey');
         const wrapper = open();
         await see(() => expect(wrapper.find('[data-access]').exists()).toBe(true));
         await wrapper.get('[data-access]').trigger('click');
@@ -510,7 +623,7 @@ describe('a change waiting for macOS', () => {
         let answer!: (value: boolean) => void;
         let asks = 0;
         const { host } = await mac({ dialog: () => ++asks < 3 ? Promise.resolve(true) : new Promise<boolean>(resolve => { answer = resolve; }) });
-        for (const name of ['Work laptop', 'Kitchen tablet']) await host.device().link(await host.startLink(), name).outcome;
+        for (const name of ['Work laptop', 'Kitchen tablet']) await linkedScreenDevice(host, name, 'passkey');
         const wrapper = mount(AgentTrustedDevicesPanel, { attachTo: document.body, global: { stubs } });
         await see(() => expect(wrapper.findAll('[data-access]')).toHaveLength(2));
         await wrapper.findAll('[data-access]')[0]!.trigger('click');
@@ -536,12 +649,47 @@ describe('Mac app settings', () => {
         await see(async () => expect((await bridge.settings()).startAtLogin).toBe(true));
     });
 
+    it('opts in to the shortcut and private notification details independently of reply timing', async () => {
+        const { bridge } = await mac();
+        const wrapper = mountIn(DesktopSettings);
+        const toggle = wrapper.get('[data-setting=agentNotifications]');
+        await see(() => expect(toggle.attributes('disabled')).toBeUndefined());
+        expect(await bridge.settings()).toMatchObject({ agentNotifications: false, quickChat: false, notificationDetails: false, replyNotifications: 'long' });
+        expect(wrapper.find('[data-setting=replyNotifications]').exists()).toBe(false);
+        expect(wrapper.find('[data-setting=notificationDetails]').exists()).toBe(false);
+        await toggle.trigger('click');
+        await see(() => expect(toggle.attributes('aria-checked')).toBe('true'));
+        const choice = wrapper.get('[data-setting=replyNotifications]');
+        await see(() => expect(choice.attributes('disabled')).toBeUndefined());
+        await choice.setValue('never');
+        await wrapper.get('[data-setting=quickChat]').trigger('click');
+        await wrapper.get('[data-setting=notificationDetails]').trigger('click');
+        await see(async () => expect(await bridge.settings()).toMatchObject({ quickChat: true, notificationDetails: true, replyNotifications: 'never' }));
+    });
+
+    it('only asks for notification permission on request and restores the switch if refused', async () => {
+        const { bridge } = await mac();
+        const read = bridge.settings.bind(bridge);
+        const changes = vi.spyOn(bridge, 'settings').mockImplementation(async change => {
+            if (change?.agentNotifications) throw new Error('denied');
+            return read(change);
+        });
+        const wrapper = mountIn(DesktopSettings);
+        const toggle = wrapper.get('[data-setting=agentNotifications]');
+        await see(() => expect(toggle.attributes('disabled')).toBeUndefined());
+        expect(changes.mock.calls.some(([change]) => change?.agentNotifications)).toBe(false);
+        await toggle.trigger('click');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toContain('System Settings'));
+        expect(toggle.attributes('aria-checked')).toBe('false');
+        expect(wrapper.find('[data-setting=replyNotifications]').exists()).toBe(false);
+    });
+
     it('signs in, names the server, and removes it again', async () => {
         const { bridge } = await mac();
         const wrapper = mountIn(DesktopSettings);
         await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
         expect(wrapper.text()).toContain('No account');
-        expect(wrapper.find('.desktop-settings__hint').exists()).toBe(false);
+        expect(wrapper.find('.desktop-settings__server .desktop-settings__hint').exists()).toBe(false);
         await wrapper.get('[data-sign-in]').trigger('click');
         await see(() => expect(wrapper.find('[data-forget-server]').exists()).toBe(true));
         expect(wrapper.text()).toContain('or3.example');
@@ -613,15 +761,39 @@ describe('the first screen and the server', () => {
         await see(() => expect(bridge.asked.map(asked => asked.action)).toContain('open'));
     });
 
-    it('opens an agent’s chat ready to type, and shows the devices when linking was asked for', async () => {
-        await mac();
+    it('starts a fresh conversation from the Mac shortcut without losing the previous chat', async () => {
+        const { session } = await mac();
+        quickChatAsked.value = true;
+        const wrapper = mountIn(DesktopAgentsPage, '#or3-mac=agents&quick');
+        await wrapper.vm.$router.isReady();
+        const codex = session.state.bindings.find(binding => binding.agentKey === 'codex')!;
+        const previous = await session.newSession(codex.id);
+        if (!previous.ok) throw new Error(previous.error);
+        session.setDraft(previous.threadId, { text: 'Keep me', attachments: [], largeTexts: [] });
+        const button = () => row(wrapper, 'Codex')?.findAll('button').find(item => item.text() === 'New chat');
+        await see(() => expect(button()).toBeDefined());
+        openAgentThread.mockClear();
+        await button()!.trigger('click');
+        await see(() => expect(openAgentThread).toHaveBeenCalledWith(expect.any(String), true));
+        expect(openAgentThread).not.toHaveBeenCalledWith(previous.threadId, true);
+        expect(session.state.threads.some(thread => thread.id === previous.threadId)).toBe(true);
+        expect(session.draft(previous.threadId)?.text).toBe('Keep me');
+    });
+
+    it('starts an offer directly from the menu, reuses it, and opens an agent’s chat ready to type', async () => {
+        const { bridge } = await mac();
         const wrapper = mountIn(DesktopAgentsPage);
         await wrapper.vm.$router.isReady();
         await see(() => expect(wrapper.findAll('[data-link-device]')).toHaveLength(1));
         expect(document.activeElement).toBe(document.body);
         linkAsked.value = true;
-        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-link-device]').element));
+        await see(() => expect(wrapper.find('[data-cancel-link]').exists()).toBe(true));
+        await see(() => expect(bridge.opened).toHaveLength(1));
         expect(linkAsked.value).toBe(false);
+        linkAsked.value = true;
+        await flushPromises();
+        expect(linkAsked.value).toBe(false);
+        expect(bridge.opened).toHaveLength(1);
         openAgentThread.mockClear();
         await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
         await see(() => expect(openAgentThread).toHaveBeenCalledWith(expect.any(String), true));
@@ -973,7 +1145,10 @@ describe('where the Mac app opens', () => {
         await router.push('/chat#or3-mac=agents');
         expect(router.currentRoute.value.fullPath).toBe('/chat?dashboard=core:agents&page=agents');
         expect(linkAsked.value).toBe(false);
+        await router.push('/chat#or3-mac=agents&quick');
+        expect(quickChatAsked.value).toBe(true);
         await router.push('/chat#or3-mac=link');
+        expect(quickChatAsked.value).toBe(false);
         expect(router.currentRoute.value.fullPath).toBe('/chat?dashboard=core:agents&page=agents');
         expect(linkAsked.value).toBe(true);
         await router.push('/chat#or3-mac=link&server');
@@ -1168,6 +1343,17 @@ describe('signing in to Hermes from the app', () => {
         finish('done');
         await see(() => expect(row(wrapper, 'Hermes').find('[data-connect]').exists()).toBe(true));
         expect(asked).toContain('POST /api/sign-in');
+    });
+
+    it('finishes a pending sign-in quietly after the panel closes', async () => {
+        let finish!: (result: 'done') => void;
+        const { wrapper } = await waitingForSignIn(() => new Promise(resolve => { finish = resolve; }));
+        await row(wrapper, 'Hermes').get('[data-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-cancel-sign-in]').exists()).toBe(true));
+        window.dispatchEvent(new Event('or3-panel-dismissed'));
+        finish('done');
+        await see(() => expect(row(wrapper, 'Hermes').text()).toContain('Open chat'));
+        expect(wrapper.emitted('open-thread')).toBeUndefined();
     });
 
     it('goes back to Sign in when cancelled', async () => {

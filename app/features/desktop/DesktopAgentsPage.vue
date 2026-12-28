@@ -7,10 +7,11 @@ import { agentName } from '~~/shared/agents/names';
 import { useIcon } from '~/composables/useIcon';
 import AgentTrustedDevicesPanel from '~/components/agents/AgentTrustedDevicesPanel.vue';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
+import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { askedRename } from '~/components/agents/asked-rename';
 import DesktopAgentList from './DesktopAgentList.vue';
-import { linkAsked, SCREEN_PATH, unopenedThread } from './shell';
+import { linkAsked, onPanelDismissed, quickChatAsked, SCREEN_PATH, unopenedThread } from './shell';
 import { useLinkedDevices } from './useLinkedDevices';
 import { noServerInUse, stillOffline, useServer } from './useServer';
 
@@ -100,19 +101,26 @@ async function openThread(threadId: string) {
 const { available, devices, loaded } = useLinkedDevices();
 const ids = useId();
 const section = ref<HTMLElement>();
+const { userEnabled } = useAgentAccess();
+const enabled = computed(() => userEnabled.value && session.state.host?.userEnabled === true);
+const canLink = computed(() => available.value && enabled.value);
+const devicesPanel = ref<InstanceType<typeof AgentTrustedDevicesPanel>>();
 /** Once the rows above have their height, so the button stays where it is shown. */
 const settled = computed(() => loaded.value && session.state.status === 'ready' &&
-    (session.state.detection === 'ready' || session.state.detected.length > 0));
-watch(() => linkAsked.value && settled.value, async show => {
+    (!enabled.value || session.state.detection === 'ready' || session.state.detected.length > 0));
+watch(() => linkAsked.value && settled.value && canLink.value, async show => {
     if (!show) return;
-    linkAsked.value = false;
     await nextTick();
-    section.value?.scrollIntoView?.({ block: 'nearest' });
-    section.value?.querySelector<HTMLElement>('[data-link-device], [data-open-page], [data-cancel-link]')?.focus({ preventScroll: true });
-}, { immediate: true, flush: 'post' });
-onBeforeUnmount(() => {
+    if (!linkAsked.value || !canLink.value) return;
     linkAsked.value = false;
+    section.value?.focus({ preventScroll: true });
+    section.value?.scrollIntoView?.({ block: 'nearest' });
+    await devicesPanel.value?.beginLink();
+}, { immediate: true, flush: 'post' });
+onPanelDismissed(() => { linkAsked.value = false; });
+onBeforeUnmount(() => {
     unopenedThread.value = '';
+    quickChatAsked.value = false;
 });
 </script>
 
@@ -140,11 +148,11 @@ onBeforeUnmount(() => {
             <UButton color="neutral" variant="outline" size="sm" data-retry-chat :loading="opening" :disabled="opening"
                 @click="openThread(unopenedThread)">Try again</UButton>
         </div>
-        <DesktopAgentList @open-thread="openThread" />
+        <DesktopAgentList :quick="quickChatAsked" @open-thread="openThread" />
         <!-- Not before the agents, so it never jumps down as they load. -->
-        <section v-if="settled && (available || devices.length)" ref="section" class="desktop-agents-page__devices" :aria-labelledby="`${ids}-devices`">
+        <section v-if="!quickChatAsked && settled && (canLink || devices.length)" ref="section" tabindex="-1" class="desktop-agents-page__devices" :aria-labelledby="`${ids}-devices`">
             <h3 :id="`${ids}-devices`">Your devices</h3>
-            <AgentTrustedDevicesPanel />
+            <AgentTrustedDevicesPanel ref="devicesPanel" :linking-disabled="!enabled" />
         </section>
     </div>
 </template>

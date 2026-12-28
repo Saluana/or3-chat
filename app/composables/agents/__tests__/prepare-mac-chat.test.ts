@@ -37,6 +37,8 @@ function fixture({ linked = false, allow = true, instanceOff = false, accounts =
         cancelLinking: vi.fn(() => answer(false)),
     };
     const say = vi.fn();
+    const open = ref(true);
+    const revealUnlock = vi.fn(async () => () => open.value);
     const readSaved = vi.fn(async () => (saved ? {} : undefined));
     const prepare = createMacChatPreparer({
         auth: accounts ? { data: computed(() => payload.value), pending, refresh } : undefined,
@@ -49,7 +51,7 @@ function fixture({ linked = false, allow = true, instanceOff = false, accounts =
         refreshPolicy: async () => {},
         connection: () => ({ saved: readSaved }) as never,
         device: () => device as never,
-        say,
+        say, revealUnlock,
     });
     const run = async (result: Promise<boolean>) => {
         await vi.advanceTimersByTimeAsync(1000);
@@ -57,12 +59,36 @@ function fixture({ linked = false, allow = true, instanceOff = false, accounts =
         await vi.advanceTimersByTimeAsync(20_000);
         return result;
     };
-    return { payload, pending, refresh, readSaved, prepare, run, device, session, say, userEnabled, visible, forget: () => { saved = false; } };
+    return { revealUnlock, open, payload, pending, refresh, readSaved, prepare, run, device, session, say, userEnabled, visible, forget: () => { saved = false; } };
 }
 
 describe('getting ready for the Mac app’s Open chat', () => {
     beforeEach(() => { scope = 'owner|first'; vi.useFakeTimers(); });
     afterEach(() => { vi.useRealTimers(); });
+
+    it('continues the original request after unlocking in the sidebar', async () => {
+        const f = fixture({ linked: true });
+        f.session.state.readingLocked = true;
+        const result = f.prepare();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(f.revealUnlock).toHaveBeenCalledOnce();
+        expect(f.session.refresh).not.toHaveBeenCalled();
+        f.session.state.readingLocked = false;
+        expect(await f.run(result)).toBe(true);
+        expect(f.say).not.toHaveBeenCalled();
+    });
+
+    it.each(['dismiss', 'switch', 'timeout'])('drops a pending locked request on %s', async action => {
+        const f = fixture({ linked: true });
+        f.session.state.readingLocked = true;
+        const result = f.prepare();
+        await vi.advanceTimersByTimeAsync(500);
+        if (action === 'dismiss') f.open.value = false;
+        if (action === 'switch') scope = 'owner|second';
+        await vi.advanceTimersByTimeAsync(91_000);
+        expect(await result).toBe(false);
+        expect(f.session.refresh).not.toHaveBeenCalled();
+    });
 
     it.each([null, { authenticated: false }, { authenticated: true, user: { id: 'owner' } },
         { authenticated: true, workspace: { id: 'first', name: 'First' } }])('requires a complete account on an auth server (%j)', async session => {

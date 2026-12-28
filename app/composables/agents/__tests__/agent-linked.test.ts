@@ -1,4 +1,7 @@
 /** What a linked device shows and does, against the pretend computer. */
+import 'fake-indexeddb/auto';
+import { browserStore, type StoredLink } from '../../../../packages/agent-link/src/secure/device-store';
+import { linkedOutbox, type LinkedOutbox } from '../linked/outbox';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, reactive, ref } from 'vue';
 import { PretendConnector } from '../../../../packages/agent-link/test-kit';
@@ -20,12 +23,12 @@ afterEach(async () => {
 });
 
 const PIN = '493817';
-async function setUp({ link = true } = {}) {
+async function setUp({ link = true, outbox = undefined }: { link?: boolean; outbox?: () => LinkedOutbox | undefined } = {}) {
     const host = await new PretendConnector({ pace: 1, dialog: async () => true }).start();
     cleanups.push(() => host.stop());
     setLinkedSupport({ access: host.device(), offers: async () => host.offers(), passkey: async () => ({}) });
     const connection = useLinkedConnection()!;
-    const session = createAgentSession({ transport: connection.transport, retryDelays: [5, 10] });
+    const session = createAgentSession({ transport: connection.transport, retryDelays: [5, 10], outbox });
     setAgentSession(session);
     cleanups.push(() => session.disconnect());
     const view = useLinkedDevice()!;
@@ -112,12 +115,17 @@ describe('linking', () => {
 describe('the lock', () => {
     it('counts the unlocked time down itself, and unlocks again', async () => {
         const { connection, view } = await setUp();
+        // Display this browser's deadline, even if the host clock is a day behind.
+        connection.state.lock = { state: 'unlocked', method: 'pin', until: Date.now() - 86_400_000, remainingMs: 86_400_000 };
+        expect(view.lockTime).toContain(' on ');
         // The real computer says nothing when the time runs out.
         connection.state.lock = { state: 'unlocked', method: 'pin', until: Date.now() + 20, remainingMs: 20 };
         await vi.waitFor(() => expect(view.lock).toEqual({ state: 'locked', method: 'pin' }));
         expect(view.covered).toBe(true);
+        expect(view.lockTime).toBe('');
         expect(await view.unlock(PIN)).toEqual({ ok: true });
         await vi.waitFor(() => expect(view.locked).toBe(false));
+        expect(view.lockTime).toBeTruthy();
     });
 
     it('takes what was read off the screen when reading locks too, and keeps the draft', async () => {
@@ -163,7 +171,7 @@ describe('the lock', () => {
         await vi.waitFor(() => expect(session.state.approvals.some(item => item.status === 'pending')).toBe(true));
         await session.openThread(thread);
         // A PIN device is told right away that approving needs a passkey, even before enabling approvals on the Mac.
-        const pinMessage = 'Approving needs a passkey. Answer this on Office Mac. To use one, unlink this browser and link it again.';
+        const pinMessage = 'Approving needs a passkey. Answer this on Office Mac. In agent settings, choose Connection → Use a passkey.';
         expect(view.answerElsewhere({ kind: 'approval' })).toBe(pinMessage);
         const { draft, controller, notify } = composer(thread, 'yes');
         await controller.send();
@@ -174,7 +182,7 @@ describe('the lock', () => {
         // A passkey device with approvals off is pointed to the exact Mac setting.
         connection.state.lock = { state: 'unlocked', method: 'passkey', until: Date.now() + 60_000, remainingMs: 60_000 };
         expect(view.answerElsewhere({ kind: 'approval' }))
-            .toBe('Answer this on Office Mac. To approve here, turn on “Approvals from this device” on that computer.');
+            .toBe('Answer this on Office Mac. To approve from here, open Agents → Your devices on the Mac and turn on approvals for this device.');
         // Allowed to approve on the Mac: still blocked for a PIN after reconnecting.
         host.change(deviceId, { approvals: true });
         session.disconnect();
@@ -207,6 +215,48 @@ describe('Send when it’s back', () => {
         } finally {
             read.mockRestore();
         }
+    });
+
+    it('recovers one explicit message after reconnect and unlock, even with the original tab gone', async () => {
+        const store = browserStore('outbox-reload');
+        let box: LinkedOutbox | undefined;
+        const { host, session, thread, view, deviceId } = await setUp({ outbox: () => box });
+        await store.put('link', { link: { deviceId } } as StoredLink);
+        box = linkedOutbox(deviceId, 'current', store);
+        await host.sleep();
+        await vi.waitFor(() => expect(session.state.status).toBe('reconnecting'));
+        composer(thread, 'Still here').controller.sendWhenBack();
+        await vi.waitFor(() => expect(session.state.held?.saved).toBe(true));
+        expect((await box.read())?.message.text).toBe('Still here');
+        session.disconnect();
+        expect(session.state.held).toBeNull();
+        host.lockAll();
+        host.wake();
+        await session.connect();
+        await vi.waitFor(() => expect(view.locked).toBe(true), 3000);
+        expect(host.agents.received).toEqual([]);
+        await view.unlock(PIN);
+        await vi.waitFor(() => expect(host.agents.received).toHaveLength(1), 3000);
+        await vi.waitFor(async () => expect(await box!.read()).toBeUndefined());
+    });
+
+    it.each(['host', 'agent', 'two restarts'])('keeps a draft for review after a change of %s', async change => {
+        const { host, session, view, thread } = await setUp();
+        await host.sleep();
+        await vi.waitFor(() => expect(view.problem).toBe('Office Mac is asleep.'));
+        const { draft, controller } = composer(thread, 'Check first');
+        controller.sendWhenBack();
+        const target = session.bindingFor(thread)!;
+        if (change === 'host') target.hostGeneration++;
+        else if (change === 'agent') target.bindingGeneration++;
+        else {
+            target.restartedFrom = target.bindingGeneration + 1;
+            target.bindingGeneration += 2;
+        }
+        await session.sendHeld(() => true);
+        expect(session.state.held).toBeNull();
+        expect(draft.value.text).toBe('Check first');
+        expect(host.agents.received).toEqual([]);
     });
 
     it('waits, then sends once', async () => {

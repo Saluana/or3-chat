@@ -69,7 +69,7 @@ window.checkMac = async (step) => {
     if (name === 'sign') { mac.signIn(); return 'ok'; }
     if (name === 'refuse') {
         const send = (message) => webkit.messageHandlers.or3mac.postMessage(message).then(() => 'taken', () => 'refused');
-        return (await Promise.all([{ cmd: 'request', id: 1, method: 'GET', path: '/api/state' }, { cmd: 'settings', change: {} }, { cmd: 'server', action: 'forget' },
+        return (await Promise.all([{ cmd: 'request', id: 1, method: 'GET', path: '/api/state' }, { cmd: 'settings', change: {} }, { cmd: 'server', action: 'forget' }, { cmd: 'retryConnector' },
             { cmd: 'data', id: 99, data: 'AA==' }, { cmd: 'execute' }, 'open', null, { cmd: 'look', mode: 'dark url(x)' },
             { cmd: 'look', mode: 'dark', theme: 'blank;}' }, { cmd: 'showRename', bindingId: 'agent&server' }].map(send))).join();
     }
@@ -294,7 +294,7 @@ try {
     await test('the server’s page has the pipe and nothing else', async () => {
         assert.deepEqual(JSON.parse(await page('bridge')),
             { desktop: 'undefined', owner: 'undefined', tauri: 'undefined', mac: 'openPipe,showAgents,showBird,showRename,signIn,takeSignIn,version', agent: true });
-        assert.equal(await page('refuse'), Array(10).fill('refused').join());
+        assert.equal(await page('refuse'), Array(11).fill('refused').join());
         assert.match(await page('pipe'), /^ended /);
         const frames = JSON.parse(await page('frames ' + otherOrigin));
         for (const from of ['own', 'other']) {
@@ -406,10 +406,10 @@ try {
         await where('workspace');
         await page('agents');
         await where('panel');
-        // The devices are below the agents, on the same page.
-        await act('menu');
+        // This fixture has no working relay. Opening management doesn't start linking.
         await see('screen', 'Agents');
-        await until(async () => (await step('link')) === 'ok', 'the button');
+        assert.equal(JSON.parse(await step('get /api/state')).host.userEnabled, false);
+        assert.equal(main.posted.length, 0);
         // No relay answers at that address, so the offer itself is made up.
         const offer = { offerId: 'made-up', route: { provider: 'iroh', version: 1, data: 'made-up' }, endsAt: 1 };
         await step('open-offer ' + JSON.stringify({ origin, offer }));

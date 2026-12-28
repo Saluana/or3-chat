@@ -35,6 +35,7 @@ const props = defineProps<{
     error?: string;
     /** In the Mac app, which can install. Elsewhere the person is told what to run. */
     app?: boolean;
+    quick?: boolean;
     install?: InstallState;
 }>();
 const emit = defineEmits<{
@@ -229,7 +230,8 @@ function connect() {
             <UButton v-else-if="failed" size="sm" color="primary" variant="soft" class="connect-row__action" data-retry
                 :aria-label="`Try again with ${fullName}`" :disabled="busy" @click="emit('install', false)">Try again</UButton>
             <UButton v-else-if="card.connectedBindingId" size="sm" color="neutral" variant="soft" class="connect-row__action"
-                :aria-label="`Open chat with ${fullName}`" @click="emit('open-chat', card.connectedBindingId)">Open chat</UButton>
+                :aria-label="`${quick ? 'New' : 'Open'} chat with ${fullName}`" :disabled="busy || blocked" :loading="busy"
+                @click="emit('open-chat', card.connectedBindingId)">{{ quick ? 'New chat' : 'Open chat' }}</UButton>
             <template v-else-if="needsSetup">
                 <UButton v-if="signingIn" size="sm" color="neutral" variant="soft" class="connect-row__action"
                     data-cancel-sign-in aria-label="Cancel sign-in" @click="emit('cancel-sign-in')">Cancel</UButton>

@@ -1,6 +1,6 @@
 /** The device's side of linking and of every connection after it. */
 import {
-    encodeLinkMessage, LINK_OFFER_MS, LinkError, linkErrorText, parseLinkFromHost, toBase64Url,
+    encodeLinkMessage, LINK_CONFIRM_MS, LINK_OFFER_MS, LinkError, linkErrorText, parseLinkFromHost, toBase64Url,
     type DeviceProvider, type LinkAttempt, type LinkedAccess, type LinkFromDevice, type LinkOffer, type LinkOutcome,
     type MessagePipe, type ProofRequest, type SavedLink, type SendProof,
 } from '../contract/index.ts';
@@ -46,7 +46,7 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
             }
             pipe = line.pipe;
             const send = (message: LinkFromDevice) => pipe!.send(encodeLinkMessage(message));
-            const reader = pipe.messages[Symbol.asyncIterator]();
+            let reader = pipe.messages[Symbol.asyncIterator]();
             const stopped = new Promise<never>((_resolve, reject) => {
                 const stop = () => {
                     void send({ type: 'link.cancel' }).catch(() => {}).then(() => pipe!.close());
@@ -74,7 +74,44 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
             if (reveal.type !== 'link.reveal' || await commitTo(line.hash, reveal.nonce) !== commit.commitment)
                 return { allowed: false, reason: 'code_mismatch' };
             showCode(await sixDigits(line.hash, hello, reveal.nonce, nonce));
-            const result = await next();
+            // Only a dropped transport is retryable. Keep the original keys and code in this tab.
+            // A new channel must prove it reaches the same Mac before we send the resume request.
+            let delay = 300;
+            const waitForDecision = async () => {
+                for (;;) {
+                    const message = await Promise.race([reader.next(), stopped]);
+                    if (!message.done) return parseLinkFromHost(message.value);
+                    if (provider.id === 'this-mac' || await pipe!.closed !== 'lost') throw new LinkError('offer_unavailable');
+                    while (!signal.aborted && account() === asker) {
+                        await Promise.race([new Promise(resolve => setTimeout(resolve, delay)), stopped]);
+                        delay = Math.min(3000, delay * 2);
+                        const reading = await openReadingKey(keys);
+                        let replacement;
+                        try {
+                            pipe = await provider.connect(offer.route, signal);
+                            replacement = await dialLink(pipe, { provider: provider.id, key: reading, signal, origin });
+                        } catch {
+                            pipe?.close();
+                            continue;
+                        } finally {
+                            reading.privateKey.fill(0);
+                        }
+                        pipe = replacement.pipe;
+                        signal.throwIfAborted();
+                        if (toBase64Url(replacement.hostKey) !== toBase64Url(line.hostKey) ||
+                            account() !== asker) throw new LinkError('removed');
+                        reader = pipe.messages[Symbol.asyncIterator]();
+                        try {
+                            await send({ type: 'link.resume', offerId: offer.offerId, handshake: toBase64Url(line.hash) });
+                            break;
+                        } catch {
+                            pipe.close();
+                        }
+                    }
+                    if (signal.aborted || account() !== asker) throw new LinkError('removed');
+                }
+            };
+            const result = await waitForDecision();
             if (result.type !== 'link.result') return { allowed: false, reason: 'code_mismatch' };
             if (!result.allowed) return { allowed: false, reason: result.reason };
             const link: SavedLink = { deviceId: result.deviceId, hostName: reveal.hostName, route: offer.route, linkedAt: now() };
@@ -104,11 +141,16 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
             code.catch(() => {});
             // The host ends an offer by its own clock. This only covers a host that went quiet.
             let late = false;
-            const limit = setTimeout(() => {
+            const expire = () => {
                 late = true;
                 stop.abort();
-            }, LINK_OFFER_MS + 15_000);
-            const outcome = attempt(offer, name, stop.signal, showCode).then((result): LinkOutcome => {
+            };
+            let limit = setTimeout(expire, LINK_OFFER_MS + 15_000);
+            const outcome = attempt(offer, name, stop.signal, code => {
+                clearTimeout(limit);
+                limit = setTimeout(expire, LINK_CONFIRM_MS + 15_000);
+                showCode(code);
+            }).then((result): LinkOutcome => {
                 clearTimeout(limit);
                 noCode(new Error(linkErrorText('offer_unavailable')));
                 return late && !result.allowed ? { allowed: false, reason: 'offer_expired' } : result;

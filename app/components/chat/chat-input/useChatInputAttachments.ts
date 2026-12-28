@@ -373,13 +373,12 @@ export function useChatInputAttachments(
             const intake = options.privateIntake?.() ?? processFiles;
             void intake(files);
         },
-        dataTypes: (types) =>
-            types.some(
-                (type) =>
-                    type.startsWith('image/') ||
-                    type === 'application/pdf' || type.startsWith('audio/') || type.startsWith('video/') ||
-                    type === 'Files'
-            ),
+        checkValidity(items) {
+            // Finder may withhold the MIME type during a drag. Agent intake checks the actual files on drop.
+            if (options.privateIntake?.()) return Array.from(items).some(item => item.kind === 'file');
+            return Array.from(items).some(({ type }) => type.startsWith('image/') ||
+                type === 'application/pdf' || type.startsWith('audio/') || type.startsWith('video/') || type === 'Files');
+        },
     });
 
     watch(

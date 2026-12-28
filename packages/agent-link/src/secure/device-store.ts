@@ -11,6 +11,15 @@ export interface StoredLink {
     keys: DeviceKeys;
     /** Who was signed in to OR3 when it was made. */
     account?: string;
+    /** One encrypted, explicitly queued message per workspace. Removed with the link. */
+    outbox?: Record<string, HeldEnvelope>;
+}
+export interface HeldEnvelope {
+    id: string;
+    key: CryptoKey;
+    iv: Uint8Array<ArrayBuffer>;
+    bytes: ArrayBuffer;
+    attemptedAt?: number;
 }
 /** What the computer allowed was for one account. While nobody can say who is signed in, it stays usable. */
 export const belongsTo = (stored: StoredLink, account: string | undefined) => account === undefined || stored.account === account;
@@ -31,7 +40,12 @@ export interface DeviceStore {
     changeLink(change: (link: SavedLink) => SavedLink): Promise<void>;
 }
 
-export function browserStore(name = 'or3-linked-device'): DeviceStore {
+export interface BrowserDeviceStore extends DeviceStore {
+    /** Compare and change under the same IndexedDB writer transaction across every tab. */
+    updateHeld(deviceId: string, slot: string, change: (current?: HeldEnvelope) => HeldEnvelope | null | false): Promise<boolean>;
+}
+
+export function browserStore(name = 'or3-linked-device'): BrowserDeviceStore {
     async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
             const open = indexedDB.open(name, 1);
@@ -54,6 +68,25 @@ export function browserStore(name = 'or3-linked-device'): DeviceStore {
         get: (key: string) => run('readonly', (store) => store.get(key)),
         put: async (key: string, value: unknown) => void await run('readwrite', (store) => store.put(value, key)),
         delete: async (key) => void await run('readwrite', (store) => store.delete(key)),
+        async updateHeld(deviceId, slot, change) {
+            let changed = false;
+            await run('readwrite', store => {
+                const found = store.get('link') as IDBRequest<StoredLink | undefined>;
+                found.onsuccess = () => {
+                    const link = found.result;
+                    if (!link || link.link.deviceId !== deviceId) return;
+                    const outbox = link.outbox ?? {};
+                    const next = change(outbox[slot]);
+                    if (next === false) return;
+                    if (next) outbox[slot] = next;
+                    else delete outbox[slot];
+                    store.put({ ...link, outbox }, 'link');
+                    changed = true;
+                };
+                return found;
+            });
+            return changed;
+        },
         changeLink: async (change) => void await run('readwrite', (store) => {
             const found = store.get('link') as IDBRequest<StoredLink | undefined>;
             found.onsuccess = () => {
@@ -61,5 +94,5 @@ export function browserStore(name = 'or3-linked-device'): DeviceStore {
             };
             return found;
         }),
-    } as DeviceStore;
+    } as BrowserDeviceStore;
 }

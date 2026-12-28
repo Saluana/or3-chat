@@ -36,6 +36,8 @@ export async function listenDesktop(
         const pending = new Map<number, AbortController>();
         const streams = new Map<number, () => void>();
         const pipes = new Set<number>();
+        // One history per native connection. Never announce old replies on launch.
+        let observed = new Map<string, string>();
         const clients = {
             shell: api.connect({ kind: 'owner', from: 'shell' }),
             window: api.connect({ kind: 'owner', from: 'window' }),
@@ -141,19 +143,43 @@ export async function listenDesktop(
                 )
                     store.setPaused(frame.body.paused);
                 else if (frame.method !== 'GET') return send({ type: 'response', id, status: 400, body: {} });
-                const running = store.listThreads(ownerId).flatMap(({ id }) => {
+                const threads = new Map(store.listThreads(ownerId).map(t => [t.id, t]));
+                const agents = new Map(store.listBindings(ownerId).map(b => [b.id, b.displayName]));
+                // Only the Mac menu gets these labels. No request summaries, paths, commands or answers.
+                const label = (s?: string) => s?.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, ' ').trim().slice(0, 96);
+                const describe = (threadId?: string) => {
+                    const thread = threadId && threads.get(threadId);
+                    return thread ? { agent: label(agents.get(thread.bindingId)), title: label(thread.title) } : {};
+                };
+                const running = [...threads.keys()].flatMap(id => {
                     const turn = store.runningTurn(ownerId, id);
-                    return turn ? [{ id: turn.requestId, threadId: id, since: turn.createdAt }] : [];
+                    return turn ? [{ id: turn.requestId, threadId: id, since: turn.createdAt, ...describe(id) }] : [];
                 });
+                const next = new Map(running.map(item => [item.id, item.threadId]));
+                const finished = [];
+                for (const [id, threadId] of observed) {
+                    const thread = threads.get(threadId);
+                    if (next.has(id) || !thread || thread.muted || thread.archived) continue;
+                    // A stopped, lost or failed turn didn't necessarily produce a reply.
+                    try {
+                        const turn = store.getTurn(ownerId, id);
+                        if (turn.state === 'completed') finished.push({ id, threadId, since: turn.createdAt, ...describe(threadId) });
+                    } catch { /* The chat or turn was removed. */ }
+                }
+                observed = next;
                 const questions = store
                     .getNeedsYouItems(ownerId)
                     .filter(({ kind }) => kind === 'approval' || kind === 'question')
-                    .map(({ id, threadId }) => ({ id, threadId }));
+                    .map(({ id, threadId, kind }) => ({
+                        id, threadId, kind, ...describe(threadId),
+                        // Keep muted questions in Needs you without sending a Mac alert.
+                        ...(threadId && threads.get(threadId)?.muted ? { muted: true } : {}),
+                    }));
                 return send({
                     type: 'response',
                     id,
                     status: 200,
-                    body: { paused: store.getHostState().paused, running, questions, linking: api.link?.available ?? false },
+                    body: { paused: store.getHostState().paused, running, questions, finished, linking: api.link?.available ?? false },
                 });
             }
             const controller = new AbortController();

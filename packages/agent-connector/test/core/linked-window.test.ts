@@ -95,6 +95,8 @@ test('allow once, unlock with macOS, send, approve, and lock when the window goe
     const [device] = (await f.owner('GET', '/api/devices')).devices;
     assert.deepEqual([device.name, device.thisMac, device.approvals], ['OR3 on this Mac · chat.example.com', true, true]);
 
+    const period = await f.owner('PATCH', connectorApi.device(device.deviceId), { unlockMinutes: 720 });
+    assert.equal(period.device.unlockMinutes, 720);
     let tab = await connect(access);
     assert.deepEqual(tab.welcome.lock, { state: 'locked', method: 'mac' });
     assert.equal((await tab.ask('GET', f.messages)).status, 200);
@@ -103,6 +105,7 @@ test('allow once, unlock with macOS, send, approve, and lock when the window goe
     assert.equal((await f.unlock(tab)).reason, 'not_confirmed');
     f.app.allow = true;
     assert.equal((await f.unlock(tab)).ok, true);
+    await until(() => tab.seen.locks.some(lock => lock.state === 'unlocked' && lock.remainingMs === 720 * 60_000));
     assert.equal((await tab.send('POST', f.messages, f.message('Hello'))).status, 200);
 
     const card = f.approval();

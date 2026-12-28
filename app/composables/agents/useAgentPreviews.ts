@@ -3,22 +3,10 @@ import { agentPresence } from '~/components/agents/agent-presence';
 import { draftLabel, previewText, untouchedMetadata } from '~/utils/sidebar/agent-history';
 import { decisionPreview } from '~~/packages/agent-connector/src/contracts/decision-preview';
 import type { AgentMessage, AgentThread, ApprovalRequest } from '~~/shared/agents/types';
-import { useAgentSession } from './useAgentSession';
+import { type AgentSessionState, useAgentSession } from './useAgentSession';
 
-/** Agents in the order they were added, each with its chats, newest first, and a line about the latest one. Reads messages only while `active`. */
-export function useAgentPreviews(active: () => boolean = () => true) {
-    const session = useAgentSession();
-    const state = session.state;
-    const ready = computed(() => state.status === 'ready');
-
-    const groups = computed(() => state.bindings.map(agent => {
-        const threads = state.threads.filter(t => t.bindingId === agent.id && !t.archived && session.showInHistory(t))
-            .sort((a, b) => b.updatedAt - a.updatedAt);
-        const recent = threads.find(t => !untouchedMetadata(t) || state.messages[t.id]?.length || session.draft(t.id)) ?? threads[0];
-        return { agent, threads, recent };
-    // Never by activity: rows must not move when a chat is opened or answered.
-    }).sort((a, b) => a.agent.createdAt - b.agent.createdAt || a.agent.id.localeCompare(b.agent.id)));
-
+/** Home and Agents use the same pending decisions, including after a turn has ended. */
+export function useAgentRequests(state: AgentSessionState) {
     function finished(requestId: string) {
         const turn = state.turns[requestId];
         return !!turn && ['completed', 'failed', 'cancelled', 'acknowledged'].includes(turn.state);
@@ -28,10 +16,36 @@ export function useAgentPreviews(active: () => boolean = () => true) {
         return a.status === 'pending' && (a.detached || !finished(a.requestId));
     }
 
-    function asks(threads: AgentThread[]) {
-        const open = state.approvals.filter(a => pending(a) && threads.some(t => t.id === a.threadId));
-        return open.some(a => a.kind === 'approval') ? 'Needs permission' : open.length ? 'Has a question' : undefined;
-    }
+    // Keep the label and its destination together. Permissions take priority, then the newest question.
+    const requests = computed(() => {
+        const labels = new Map<string, string>();
+        for (const a of state.approvals) {
+            if (!pending(a)) continue;
+            if (a.kind === 'approval') labels.set(a.threadId, 'Needs permission');
+            else if (!labels.has(a.threadId)) labels.set(a.threadId, 'Has a question');
+        }
+        return labels;
+    });
+
+    return { requests, finished, pending };
+}
+
+/** Agents in the order they were added, each with its chats, newest first, and a line about the latest one. Reads messages only while `active`. */
+export function useAgentPreviews(active: () => boolean = () => true) {
+    const session = useAgentSession();
+    const state = session.state;
+    const ready = computed(() => state.status === 'ready');
+
+    const { requests, finished, pending } = useAgentRequests(state);
+    const groups = computed(() => state.bindings.map(agent => {
+        const threads = state.threads.filter(t => t.bindingId === agent.id && !t.archived && session.showInHistory(t))
+            .sort((a, b) => b.updatedAt - a.updatedAt);
+        const recent = threads.find(t => !untouchedMetadata(t) || state.messages[t.id]?.length || session.draft(t.id)) ?? threads[0];
+        const waiting = threads.find(t => requests.value.get(t.id) === 'Needs permission')
+            ?? threads.find(t => requests.value.has(t.id));
+        return { agent, threads, recent, target: waiting ?? recent, request: waiting && requests.value.get(waiting.id) };
+    // Never by activity: rows must not move when a chat is opened or answered.
+    }).sort((a, b) => a.agent.createdAt - b.agent.createdAt || a.agent.id.localeCompare(b.agent.id)));
 
     // Reuse in-flight reads too. Replacing the entry fences slower, older responses.
     const previews = ref(new Map<string, { revision: string; text: string; loading?: boolean }>());
@@ -75,13 +89,13 @@ export function useAgentPreviews(active: () => boolean = () => true) {
         return previewText(messageText(last));
     }
 
-    /** The line under an agent's name. Empty while its latest message is still loading. */
-    function previewLine({ agent, threads, recent }: (typeof groups.value)[number]) {
+    /** Message previews also appear in the new-chat picker. Only show requests on rows that open them. */
+    function previewLine({ agent, recent, request }: (typeof groups.value)[number]) {
         const { online, label } = agentPresence(state, agent);
-        if (!online) return asks(threads) || label.split(' · ')[0]!;
-        const text = asks(threads) || (recent && summary(recent));
+        if (!online) return request || label.split(' · ')[0]!;
+        const text = request || (recent && summary(recent));
         return text || (recent && previews.value.get(recent.id)?.loading ? '' : 'Start a chat');
     }
 
-    return { groups, previews, asks, messageText, draftTitle, summary, previewLine };
+    return { groups, previews, requests, messageText, draftTitle, summary, previewLine };
 }

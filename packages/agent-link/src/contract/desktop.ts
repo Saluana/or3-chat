@@ -1,6 +1,6 @@
 /**
- * The bridge between the Mac app's window and its shell. Eight commands and nothing else: no shell
- * commands and no file access. The shell puts one object under `DESKTOP_BRIDGE_KEY` on `window` before
+ * The bridge between the bundled Mac window and its shell. No arbitrary commands or file paths.
+ * Finder actions use connector IDs. The shell puts one object under `DESKTOP_BRIDGE_KEY` on `window` before
  * the page's own code runs, so nothing in the app depends on Tauri.
  */
 import { hasShape, isBoolean, isCount, isId, isObject, isOneOf, isText } from './check.ts';
@@ -30,6 +30,11 @@ export interface DesktopSettings {
     startAtLogin: boolean;
     keepAwake: boolean;
     automaticUpdates: boolean;
+    /** Optional for older Mac shells. */
+    quickChat?: boolean;
+    agentNotifications?: boolean;
+    notificationDetails?: boolean;
+    replyNotifications?: 'never' | 'long' | 'always';
     /** Read only. The OR3 server in use. The person changes it by signing in to another. */
     siteOrigin: string;
     provider: 'iroh';
@@ -39,7 +44,7 @@ export interface DesktopSettings {
     updateReady?: string;
 }
 export type DesktopSettingsChange =
-    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'provider'>>;
+    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'provider' | 'quickChat' | 'agentNotifications' | 'notificationDetails' | 'replyNotifications'>>;
 
 /** Why a server can't be used, or why signing in stopped. */
 export const SERVER_PROBLEMS = ['address', 'unreachable', 'insecure', 'not_or3', 'moved', 'cancelled', 'sign_in'] as const;
@@ -97,10 +102,14 @@ export interface DesktopBridge {
      * function, and the page subscribes again.
      */
     events(after: number | undefined, listener: (item: ApiEvent) => void, ended: () => void): () => void;
+    /** Show a connector-owned chat folder or Quick Look a saved attachment. Never accepts a path. */
+    finder?(item: { threadId: string; mediaId?: string; mimeType?: string }): Promise<void>;
     /** 3. Open an https link in the normal browser. `sent`: a link offer the signed-in workspace posted itself. */
     openLink(url: string): Promise<'sent' | null | undefined | void>;
     /** 4. Show a notification. */
     notify(notification: DesktopNotification): Promise<void>;
+    /** Start a stopped connector without taking over from Terminal. */
+    retryConnector?(): Promise<void>;
     /** 5. Read the settings, or change some and read them back. */
     settings(change?: DesktopSettingsChange): Promise<DesktopSettings>;
     /** 6. The OR3 server behind the workspace window. The shell asks it, signs in and shows it. */
@@ -143,7 +152,7 @@ export const isApiEvent = (value: unknown): value is ApiEvent =>
  */
 export interface HostPrompt {
     id: string;
-    kind: 'install' | 'allow_device' | 'device_approvals' | 'take_over'
+    kind: 'install' | 'allow_device' | 'device_approvals' | 'replace_pin' | 'take_over'
         /** Let the workspace window use agents. No other device is involved. */
         | 'allow_site'
         /** macOS asks for Touch ID, a watch or the Mac's password. */
@@ -164,7 +173,7 @@ export interface ApprovalQuestion { agent: string; action: string; target: strin
 export const isHostPrompt = (value: unknown): value is HostPrompt =>
     hasShape(value, {
         id: isId,
-        kind: isOneOf('install', 'allow_device', 'device_approvals', 'take_over', 'allow_site', 'unlock', 'approve'),
+        kind: isOneOf('install', 'allow_device', 'device_approvals', 'replace_pin', 'take_over', 'allow_site', 'unlock', 'approve'),
         title: isText(200),
         message: isText(4000, 0),
         confirm: isText(40),
@@ -232,6 +241,8 @@ export const isOrigin = (value: unknown): value is string => {
 export const isDesktopSettingsChange = (value: unknown): value is DesktopSettingsChange =>
     hasShape(value, {}, {
         startAtLogin: isBoolean, keepAwake: isBoolean, automaticUpdates: isBoolean,
+        quickChat: isBoolean, agentNotifications: isBoolean, notificationDetails: isBoolean,
+        replyNotifications: isOneOf('never', 'long', 'always'),
         provider: isOneOf('iroh'),
     });
 

@@ -5,7 +5,6 @@ import { useNuxtApp } from '#imports';
 import AgentMessageMedia from '~/components/agents/AgentMessageMedia.vue';
 import { attachmentBlob } from '~/composables/agents/cloud/attachments';
 import { fileSize, type AttachmentInfo } from '~~/shared/mcp/attachments';
-import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentChatSkeleton from '~/components/agents/AgentChatSkeleton.vue';
 import AgentMessageTime from '../AgentMessageTime.vue';
 import ChatMessage from '~/components/chat/ChatMessage.vue';
@@ -44,7 +43,7 @@ const ended = computed(() => agent.value?.status === 'revoked');
 const waiting = computed(() => agent.value ? cloud.waitingTurn(id.value) : undefined);
 
 // ---- The transcript
-interface Line { id: string; readAt?: number; receivedAt?: number; role: 'user' | 'assistant'; text: string; attachments?: AttachmentInfo[] }
+interface Line { id: string; sentAt?: number; readAt?: number; receivedAt?: number; role: 'user' | 'assistant'; text: string; attachments?: AttachmentInfo[] }
 interface Row { id: string; line?: Line; note?: string; waiting?: boolean; older?: boolean }
 const LATE = 'This answer came after you stopped waiting.';
 function progress(turn: CloudTurn) {
@@ -54,7 +53,7 @@ function progress(turn: CloudTurn) {
 function turnRows(turn: CloudTurn): Row[] {
     const { requestId, clientId, text, state, reply } = turn;
     // Keyed by the ID it was sent under, so confirming a message doesn't draw it again.
-    const rows: Row[] = [{ id: clientId, line: { id: clientId, role: 'user', text, readAt: turn.readAt, attachments: turn.attachments } }];
+    const rows: Row[] = [{ id: clientId, line: { id: clientId, role: 'user', text, sentAt: turn.createdAt, readAt: turn.readAt, attachments: turn.attachments } }];
     const answer = `answer:${requestId}`;
     if (reply) rows.push({ id: answer, line: { id: answer, role: 'assistant', text: reply.text, receivedAt: reply.at } });
     else if (isWaiting(turn) && !turn.tools?.some(t => t.state === 'pending' && t.mode === 'ask')) rows.push({ id: answer, note: progress(turn), waiting: true });
@@ -150,7 +149,6 @@ const paused = computed(() => agent.value?.delivery.kind === 'events' && !agent.
 const ready = computed(() => active.value && !paused.value && !waiting.value && !chat.value?.outgoing && !tooLong.value);
 /** Tried to send while the last message is on its way or unanswered. */
 const impatient = ref(false);
-watch(() => waiting.value?.requestId, (_, before) => { if (before) impatient.value = false; });
 async function send() {
     if (!ready.value) {
         impatient.value = !!waiting.value || sending.value;
@@ -177,7 +175,8 @@ const about = ref<boolean | 'reconnect'>(false);
 const actionError = ref('');
 const showPrompt = ref(false);
 watch(id, () => { about.value = false; });
-watch([id, () => waiting.value?.requestId], () => {
+watch([id, () => waiting.value?.requestId], ([next], [previous, request]) => {
+    if (next !== previous || request) impatient.value = false;
     actionError.value = '';
     showPrompt.value = false;
 });
@@ -187,7 +186,10 @@ const notice = computed<Notice | undefined>(() => {
     if (!current || !agent.value) return undefined;
     const check = { id: 'check', label: 'Check again', busy: current.checking };
     const stop = { id: 'stop', label: 'Stop waiting', busy: current.stopping };
-    if (ended.value) return { text: `${name.value} is disconnected. You can still read this chat.`, actions: [{ id: 'reconnect', label: 'Connect again' }] };
+    if (ended.value) return {
+        text: `${name.value} is disconnected. You can still read this chat.`,
+        actions: [{ id: 'about', label: 'About' }, { id: 'reconnect', label: 'Connect in a new chat' }],
+    };
     if (!active.value) return { text: `Finish setting up ${name.value} to write here.`, actions: [{ id: 'about', label: 'Continue' }] };
     if (paused.value) return {
         text: 'Your Dot isn’t monitoring this chat. Resume in ChatGPT, then check again.',
@@ -224,29 +226,25 @@ async function act(what: string) {
 }
 const waitingAction = computed(() => {
     const current = agent.value;
-    if (!active.value || current?.provider !== 'muse' || notice.value?.actions?.some(action => action.id === 'stop')) return;
-    if (waiting.value?.state === 'queued') {
+    if (!active.value || notice.value?.actions?.some(action => action.id === 'stop')) return;
+    if (current?.provider === 'muse' && waiting.value?.state === 'queued') {
         if (current.delivery.kind === 'manual') return 'manual';
         if (current.delivery.kind === 'hook' && !current.delivery.ready && !backupOnly(current)) return 'setup';
     }
     return 'stop';
 });
-
-const announcement = computed(() => waiting.value ? progress(waiting.value) : '');
+const deliveryLabel = computed(() => {
+    if (!agent.value || !active.value) return '';
+    if (backupOnly(agent.value)) return 'Backup only';
+    return deliveryOffline(agent.value) ? 'Offline' : '';
+});
+const announcement = computed(() => [deliveryLabel.value, waiting.value && progress(waiting.value)].filter(Boolean).join('. '));
 </script>
 
 <template>
-    <main ref="container" v-bind="containerProps" class="chat-container-root relative flex h-full min-h-0 w-full flex-col overflow-hidden [container:chat-pane/size] text-[color:var(--md-on-surface)]">
+    <main ref="container" :aria-label="name" v-bind="containerProps" class="chat-container-root relative flex h-full min-h-0 w-full flex-col overflow-hidden [container:chat-pane/size] text-[color:var(--md-on-surface)]">
         <template v-if="agent && chat">
-            <header class="flex justify-center px-4 py-2.5">
-                <button type="button" class="cloud-name" :aria-label="`About ${name}`" @click="about = true">
-                    <AgentAvatar :agent-key="agent.provider" size="sm" :sleeping="!active || deliveryOffline(agent)" />
-                    <span class="truncate">{{ name }}</span>
-                    <span v-if="backupOnly(agent)" class="text-xs text-muted">Backup only</span>
-                    <span v-else-if="deliveryOffline(agent)" class="text-xs text-muted">Offline</span>
-                </button>
-                <span class="sr-only" role="status" aria-atomic="true">{{ announcement }}</span>
-            </header>
+            <span class="sr-only" role="status" aria-atomic="true">{{ announcement }}</span>
             <ChatTranscript v-if="rows.length" :viewport="viewport" :items="rows" :item-key="row => row.id" :content-key="id"
                 mutation-mode="arbitrary" :padding-bottom="bottomPad" :input-height="inputHeight" :tail-count="0"
                 :entering="enteringMessageKeys" class="min-h-0 flex-1" @prefetch-range="prefetchRange" @arrival-end="onMessageArrivalEnd">
@@ -268,9 +266,10 @@ const announcement = computed(() => waiting.value ? progress(waiting.value) : ''
                         </template>
                     </div>
                     <ChatMessage v-else-if="line" agent :message="toUi(line)" @reuse-text="draft = draft.trim() ? `${draft}\n\n${$event}` : $event">
-                        <template v-if="line.receivedAt || line.readAt" #agent-receipt>
+                        <template v-if="line.receivedAt || line.readAt || line.sentAt" #agent-receipt>
                             <AgentMessageTime v-if="line.receivedAt" :at="line.receivedAt" />
                             <AgentMessageTime v-else-if="line.readAt" :at="line.readAt" :read-by="name" />
+                            <AgentMessageTime v-else-if="line.sentAt" :at="line.sentAt" sent />
                         </template>
                         <template #agent-media>
                             <div v-if="line.attachments?.length" class="not-prose flex flex-wrap items-start gap-2" :class="{ 'mt-3': line.text }">
@@ -299,7 +298,8 @@ const announcement = computed(() => waiting.value ? progress(waiting.value) : ''
                         <div v-if="!ended || draft || chat.files.length" :class="composerShell?.shellClass ?? 'contents'">
                             <CloudComposer ref="composer" :key="id" v-model="draft" v-model:files="chat.files" :name="name" :ready="ready" :sending="sending"
                                 :box-class="['chat-input agent-composer pointer-events-auto w-full mx-auto mb-1 sm:mb-2', composerShell?.dropperClass]"
-                                @send="send" />
+                                :delivery-label="deliveryLabel"
+                                @send="send" @about="about = true" />
                         </div>
                     </div>
                 </div>
@@ -320,20 +320,4 @@ const announcement = computed(() => waiting.value ? progress(waiting.value) : ''
 .cloud-action { min-height: 2.75rem; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .cloud-action:disabled { cursor: wait; }
 .cloud-action:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); }
-.cloud-name {
-    display: inline-flex;
-    max-width: 100%;
-    min-height: 34px;
-    align-items: center;
-    gap: 7px;
-    padding: 4px 13px 4px 8px;
-    border: var(--md-border-width) solid var(--md-border-color);
-    border-radius: var(--app-radius-pill, 9999px);
-    background: color-mix(in srgb, var(--md-surface) 80%, transparent);
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-}
-.cloud-name:hover { background: var(--md-surface-hover); }
-.cloud-name:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
 </style>

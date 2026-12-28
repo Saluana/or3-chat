@@ -26,7 +26,7 @@ function binding(b: AgentBinding): AgentBinding {
         workingDirectory: folder(b.workingDirectory), lastFolder: b.lastFolder && folder(b.lastFolder),
         effectiveAccessSummary: '', billingAccountSummary: '', dataDestinationSummary: '',
         hostGeneration: b.hostGeneration, bindingGeneration: b.bindingGeneration, createdAt: b.createdAt,
-        lastContactAt: b.lastContactAt, pausedAt: b.pausedAt,
+        lastContactAt: b.lastContactAt, pausedAt: b.pausedAt, restartedFrom: b.restartedFrom,
     };
 }
 function thread(t: AgentThread): AgentThread {

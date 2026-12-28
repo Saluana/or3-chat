@@ -56,6 +56,14 @@ describe('an agent question', () => {
         options: [{ id: 'submit', label: 'Send', kind: 'answer' }, { id: 'or3-deny', label: 'Skip', kind: 'deny' }],
     });
 
+    it('takes focus to the latest request without sending an answer', async () => {
+        const { wrapper, session } = await openPane(2, [approvalRequest(), question]);
+        expect(wrapper.get('main').attributes('data-or3-agent-thread')).toBe(THREAD);
+        await wrapper.get('main').trigger('keydown', { code: 'Period', metaKey: true, shiftKey: true });
+        expect(document.activeElement).toBe(wrapper.get('[data-msg-id="question:ask"] .approval').element);
+        expect(session.state.approvals.every(item => item.status === 'pending')).toBe(true);
+    });
+
     it('hides only the matching question and options in the same assistant reply', async () => {
         const { wrapper, session } = await openPane(2, [{ ...question, requestId: 'old-0',
             form: [{ id: 'next', label: 'What next?', type: 'select', required: true,
@@ -84,7 +92,9 @@ describe('an agent question', () => {
         expect(wrapper.get('[data-msg-id="question:ask"] textarea').element).toBe(input.element);
         expect(input.element.value).toBe('Half an ans');
         expect(wrapper.find('[aria-label="Hermes has a question"]').exists()).toBe(true);
-        expect(wrapper.get('header [role=status]').text()).toBe('Hermes has a question');
+        expect(wrapper.get('main').attributes('aria-label')).toBe('Hermes');
+        expect(wrapper.find('main > header').exists()).toBe(false);
+        expect(wrapper.get('main > [role=status]').text()).toBe('Hermes has a question');
     });
 
     it('shows in a chat without messages, and keeps a half-written answer when the owner leaves', async () => {
@@ -120,7 +130,7 @@ describe('an agent question', () => {
         const composer = wrapper.getComponent({ name: 'ChatInputDropper' });
         expect(composer.find('article').exists()).toBe(false);
         expect(composer.element.contains(composer.props('noticesTarget'))).toBe(false);
-        expect(wrapper.get('header [role=status]').text()).toBe('Hermes needs your permission');
+        expect(wrapper.get('main > [role=status]').text()).toBe('Hermes needs your permission');
     });
 
     it('lets a typed reply count only while the request can be seen', async () => {
@@ -132,6 +142,9 @@ describe('an agent question', () => {
             return this.classList.contains('approval') ? new DOMRect(0, top, 600, cardHeight) : new DOMRect(0, 0, 800, 800);
         });
         const showRequest = composer.props('showRequest') as (id: string) => boolean;
+        const hint = wrapper.get('.approval__meta > span');
+        await wrapper.get('.or3-scroll').trigger('scroll');
+        expect(hint.classes()).not.toContain('invisible');
         expect(showRequest('approval-1')).toBe(true);
         top = 700;
         expect(showRequest('approval-1')).toBe(false);
@@ -144,6 +157,8 @@ describe('an agent question', () => {
         const target = wrapper.get('.approval__target').element;
         Object.defineProperty(target, 'scrollHeight', { value: 500 });
         expect(showRequest('approval-1')).toBe(false);
+        await wrapper.get('.or3-scroll').trigger('scroll');
+        expect(hint.classes()).toContain('invisible');
         expect(showRequest('other')).toBe(false);
     });
 });

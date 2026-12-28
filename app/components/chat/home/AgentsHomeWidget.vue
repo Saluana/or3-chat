@@ -40,14 +40,14 @@ const active = useCachedViewActivity();
 const { creating, error, openAgent } = useAgentNavigation();
 const lockIcon = useIcon('ui.lock');
 
-const locked = computed(() => state.readingLocked || !!linked?.locked);
-const { groups, asks, previewLine } = useAgentPreviews(() => !preview && !editing && active.value && !locked.value);
+const readingLocked = computed(() => state.readingLocked || (linked?.locked && connection?.lockReading !== false));
+const { groups, previewLine } = useAgentPreviews(() => !preview && !editing && active.value && !readingLocked.value);
 
 type View = 'agents' | 'loading' | 'unlinked' | 'locked' | 'none' | 'lost';
 const view = computed<View>(() => {
     if (linked && linked.saved === undefined) return 'loading';
     if (linked?.saved === null) return 'unlinked';
-    if (locked.value) return 'locked';
+    if (readingLocked.value || (linked?.locked && !groups.value.some(group => group.target))) return 'locked';
     if (groups.value.length) return 'agents';
     if (state.status === 'ready') return 'none';
     return state.status === 'idle' || state.status === 'connecting' ? 'loading' : 'lost';
@@ -56,19 +56,18 @@ const view = computed<View>(() => {
 const names = computed(() => agentNames(groups.value.map(group => group.agent)));
 const opening = ref<string>();
 const rows = computed(() => groups.value.map((group, index) => {
-    const { agent, threads, recent } = group;
+    const { agent, threads, target } = group;
     const presence = agentPresence(state, agent);
     const awake = presence.online && !connection?.asleep;
-    const readOnly = !recent && viewOnly.value;
-    const line = !awake ? (connection?.asleep ? 'Asleep' : presence.label.split(' · ')[0]!)
+    const readOnly = !target && (viewOnly.value || !!linked?.locked);
+    const line = group.request ?? (!awake ? (connection?.asleep ? 'Asleep' : presence.label.split(' · ')[0]!)
         : opening.value === agent.id ? 'Opening…'
-        : readOnly ? 'No chats yet' : previewLine(group);
+        : readOnly ? 'No chats yet' : previewLine(group));
     return {
-        agent, recent, awake, line, name: names.value[index]!,
-        // The sidebar's rule, except that one that isn't available can't be opened from here.
-        open: awake && !readOnly && (!!recent || !creating.value),
+        agent, target, awake, line, name: names.value[index]!,
+        open: !!target || (awake && !readOnly && !creating.value),
         resting: !awake || readOnly,
-        unread: awake && (threads.some(thread => thread.unreadCount > 0) || !!asks(threads)),
+        unread: awake && (threads.some(thread => thread.unreadCount > 0) || !!group.request),
     };
 }));
 
@@ -114,11 +113,11 @@ async function act() {
     }
     await showAgentsPage();
 }
-async function open({ agent, recent }: (typeof rows.value)[number]) {
+async function open({ agent, target }: (typeof rows.value)[number]) {
     if (opening.value) return;
     opening.value = agent.id;
     try {
-        await openAgent(agent.id, recent?.id);
+        await openAgent(agent.id, target?.id);
     } finally {
         opening.value = undefined;
     }
@@ -158,7 +157,7 @@ const columns = computed(() => {
         <ul v-else-if="view === 'agents'" class="home-agents__list">
             <li v-for="row in rows" :key="row.agent.id">
                 <button type="button" class="home-agents__row" :class="{ resting: row.resting }" :data-agent="row.agent.id"
-                    :disabled="!row.open" @pointerenter="row.open && row.recent && session.preload(row.recent.id)" @click="open(row)">
+                    :disabled="!row.open" @pointerenter="row.open && row.target && session.preload(row.target.id)" @click="open(row)">
                     <AgentIdentity hide-harness :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :bird="row.agent.bird" :sleeping="!row.awake" :preview="row.line">{{ row.name }}</AgentIdentity>
                     <span v-if="row.unread" class="home-agents__new" role="img" aria-label="New activity" />
                 </button>

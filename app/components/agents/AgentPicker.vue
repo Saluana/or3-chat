@@ -22,7 +22,7 @@ const { groups, previewLine } = useAgentPreviews(() => open.value);
 const agents = computed(() => {
     const online = groups.value.filter(({ agent }) => connected.value.some(({ id }) => id === agent.id));
     const names = agentNames(online.map(group => group.agent));
-    return online.map((group, index) => ({ ...group.agent, name: names[index]!, preview: previewLine(group) }));
+    return online.map((group, index) => ({ ...group.agent, name: names[index]!, preview: previewLine({ ...group, request: undefined }) }));
 });
 // One group, so the heading also names the choices for a screen reader.
 const items = computed(() => [[{ type: 'label' as const, label: agents.value.length ? 'New chat with' : 'No agents online' }, ...agents.value.map(agent => ({

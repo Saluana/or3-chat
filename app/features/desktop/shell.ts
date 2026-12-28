@@ -2,7 +2,7 @@
  * What the screens ask of the Mac app around them. The bridge itself is in
  * `packages/agent-link/src/contract/desktop.ts`.
  */
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { findDesktopBridge, type DesktopBridge, type LinkOffer } from '../../../packages/agent-link/src/contract';
 import { agentClientKind } from '~/composables/agents/agentTransport';
 
@@ -58,8 +58,19 @@ const DASHBOARD_PAGES: Partial<Record<Screen, { dashboard: string; page: string 
     link: { dashboard: 'core:agents', page: 'agents' },
     settings: { dashboard: 'core:mac-app', page: 'settings' },
 };
-/** Set when linking was asked for from outside the page, which then shows its button and forgets this. */
+/** macOS hides the local panel over a workspace without unmounting it. */
+export function onPanelDismissed(dismiss: () => void) {
+    onMounted(() => window.addEventListener('or3-panel-dismissed', dismiss));
+    onBeforeUnmount(() => {
+        window.removeEventListener('or3-panel-dismissed', dismiss);
+        dismiss();
+    });
+}
+
+/** An explicit request from the menu to start or show a link offer. */
 export const linkAsked = ref(false);
+/** The global shortcut opens the same picker with fresh-chat actions. */
+export const quickChatAsked = ref(false);
 /** A chat the workspace couldn't open. The agents page says so and offers another try. */
 export const unopenedThread = ref('');
 export const dashboardOf = (screen: Screen) => DASHBOARD_PAGES[screen];

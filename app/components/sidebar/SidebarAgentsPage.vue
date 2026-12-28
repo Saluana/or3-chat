@@ -46,7 +46,7 @@ const cloudOnly = computed(() => cloudOffered.value && ((!access.trustedClient &
 /** Until it is linked, and while reading is locked, there is nothing of the computer's to list. */
 const nothingToList = computed(() => cloud.state.agents.length > 0 || cloudOnly.value || (!!linked &&
     (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked || !!linked.problem)));
-const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
+const { groups, previews, requests, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
 /** Inside the Mac app and not linked: the one button for that is in the list itself. */
 const showMacAgents = linked?.showAgents ?? (typeof window !== 'undefined' ? findThisMac(window)?.showAgents : undefined);
 const macUnlinked = computed(() => !!linked?.showAgents && linked.saved === null);
@@ -123,9 +123,8 @@ const localHits = computed(() => {
 });
 
 const names = computed(() => agentNames(groups.value.map(group => group.agent)));
-const pending = computed(() => new Set(state.approvals.filter(a => a.status === 'pending').map(a => a.threadId)));
 const rows = computed(() => groups.value.flatMap((group, index) => {
-    const { agent, threads, recent } = group;
+    const { agent, threads } = group;
     const name = names.value[index]!;
     const term = query.value;
     const matches = name.toLowerCase().includes(term);
@@ -136,11 +135,11 @@ const rows = computed(() => groups.value.flatMap((group, index) => {
         const snippet = term ? localHits.value.get(thread.id) || hits.value.get(thread.id) ||
             previewText(named && draft || previews.value.get(thread.id)?.text || '', term) : named ? draft : '';
         if (!matches && !snippet && !title.toLowerCase().includes(term)) return [];
-        const activity = (pending.value.has(thread.id) && asks([thread])) || (thread.unreadCount > 0 ? 'New activity' : undefined);
+        const activity = (requests.value.get(thread.id)) || (thread.unreadCount > 0 ? 'New activity' : undefined);
         return [{ thread, title, snippet, activity }];
     });
     if (!matches && !history.length) return [];
-    const target = matches ? recent : history[0]?.thread;
+    const target = matches ? group.target : history[0]?.thread;
     const { online, label: status } = agentPresence(state, agent);
     // Search the entire history. Keep an older open chat or pending request in sight.
     const limit = historyLimits.value.get(agent.id) ?? HISTORY_PAGE;
@@ -152,6 +151,7 @@ const rows = computed(() => groups.value.flatMap((group, index) => {
         signIn: card && { card, id: detectedCardId(card) },
         agent, name, history: visibleHistory, hasMore: visibleHistory.length < history.length, target, online, status,
         canManage: !linked && ready.value && !viewOnly.value && state.host?.userEnabled && !state.host.paused,
+        mood: group.request ? 'attention' as const : threads.some(t => session.activeTurn(t.id)) ? 'working' as const : undefined,
         preview: term ? undefined : previewLine(group),
         showHistory,
         selected: !showHistory && threads.some(t => t.id === state.activeThreadId),
@@ -221,7 +221,7 @@ async function showMore(id: string, event: MouseEvent) {
                         :title="!row.target && linked?.locked ? 'Unlock to start a conversation' : row.name" :aria-current="row.selected ? 'true' : undefined"
                         @pointerenter="row.target && session.preload(row.target.id)"
                         @click="openAgent(row.agent.id, row.target?.id)">
-                        <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :bird="row.agent.bird" :sleeping="!row.online" :preview="row.preview"
+                        <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :bird="row.agent.bird" :sleeping="!row.online" :mood="row.mood" :preview="row.preview"
                             :preview-title="row.online ? undefined : row.status">
                             <AgentMatch :text="row.name" :query="query" />
                         </AgentIdentity>
@@ -346,7 +346,7 @@ async function showMore(id: string, event: MouseEvent) {
 button:enabled { cursor: pointer; }
 button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); border-radius: var(--md-border-radius-small); }
 /* Under the agent's name, which is enough to say whose chats these are. */
-.agent-history { margin-block-end: 6px; margin-inline-start: min(16%, 50px); }
+.agent-history { margin-block-end: 6px; margin-inline-start: 50px; }
 .history-row { position: relative; gap: 0; padding-inline: 0 2px; }
 .history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding: 7px 4px 7px 8px; font-size: 13px; text-align: start; }
 .history-actions { flex: none; }

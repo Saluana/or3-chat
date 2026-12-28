@@ -7,7 +7,7 @@ registerHooks({
         if (!url.endsWith('/agent-link/src/contract/limits.ts')) return result;
         return {
             ...result,
-            source: result.source.toString().replace('UNLOCK_MS = 15 * 60_000', 'UNLOCK_MS = 12_000'),
+            source: result.source.toString().replace('UNLOCK_MS = UNLOCK_MINUTES[0] * 60_000', 'UNLOCK_MS = 12_000'),
         };
     },
 });

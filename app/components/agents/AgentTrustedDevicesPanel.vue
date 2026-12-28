@@ -4,6 +4,7 @@
  * computer running a connector. Everything here is the connector's answer: it draws the Allow dialog,
  * and nothing on this screen can grant access by itself.
  */
+import { agentPairPage } from '~/utils/agents-pair-page';
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { isHostClient } from '~/composables/agents/agentTransport';
@@ -15,10 +16,10 @@ import './agent-rows.css';
 import { refocus } from './link/refocus';
 import { relativeTime } from '~~/shared/agents/copy';
 import { agentNames } from '~~/shared/agents/names';
-import { linkErrorText, type LinkedDevice, type LinkedDeviceChange, type LinkOffer } from '../../../packages/agent-link/src/contract';
+import { linkErrorText, UNLOCK_MINUTES, type LinkedDevice, type LinkedDeviceChange, type LinkOffer } from '../../../packages/agent-link/src/contract';
 
 defineOptions({ inheritAttrs: false });
-const props = defineProps<{ computerName?: string }>();
+const props = defineProps<{ computerName?: string; linkingDisabled?: boolean }>();
 
 const session = useAgentSession();
 const onHost = isHostClient();
@@ -27,6 +28,11 @@ const ids = useId();
 const iconLock = useIcon('ui.lock');
 const iconNext = useIcon('ui.chevron.down');
 const iconShield = useIcon('ui.shield');
+const unlockPeriods = UNLOCK_MINUTES.map(value => ({
+    value,
+    label: value < 60 ? `${value} minutes` : value === 60 ? '1 hour' : `${value / 60} hours`,
+}));
+const canApprove = (device: LinkedDevice) => device.thisMac || device.unlockMethod === 'passkey';
 
 const host = computed(() => (props.computerName ?? session.state.host?.hostName ?? 'your computer').replace(/\.local$/, ''));
 /** The person is sitting at it when this is the Mac app. */
@@ -34,6 +40,22 @@ const here = computed(() => bridge ? 'this Mac' : host.value);
 const { host: site, inUse: signedIn } = useServer();
 const { link, devices, loaded, available, start, cancel, change, allowAgain, remove, stopAll } = useLinkedDevices();
 
+// Read the configured origin directly. A fallback server address could take the phone to another site.
+const pairOrigin = ref('');
+watch(() => link.value.phase, async (phase, _, onCleanup) => {
+    pairOrigin.value = '';
+    if (phase !== 'waiting') return;
+    let current = true;
+    onCleanup(() => { current = false; });
+    const origin = bridge ? (await bridge.settings().catch(() => undefined))?.siteOrigin : window.location.origin;
+    if (current && origin) pairOrigin.value = origin;
+}, { immediate: true });
+const pairPage = computed(() => pairOrigin.value ? agentPairPage(pairOrigin.value) : undefined);
+const expires = computed(() => {
+    const state = link.value;
+    const at = state.phase === 'waiting' ? state.offer.endsAt : state.phase === 'code' ? state.endsAt : undefined;
+    return at ? new Date(at).toLocaleTimeString() : '';
+});
 const root = ref<HTMLElement>();
 /** The button that was pressed is gone, so the keyboard goes to what took its place. */
 async function focusOn(selector: string) {
@@ -89,11 +111,20 @@ async function openLinkPage(offer: LinkOffer) {
 }
 
 async function startLinking() {
-    if (!await run('start', start)) return;
+    if (props.linkingDisabled || !await run('start', start)) return;
     void focusOn('[data-open-page], [data-cancel-link]');
     // Only the Mac app may open a tab by itself. A browser would block it.
-    if (bridge && link.value.phase === 'waiting') await openLinkPage(link.value.offer);
+    if (!props.linkingDisabled && bridge && link.value.phase === 'waiting') await openLinkPage(link.value.offer);
 }
+
+// The explicit menu bar action opens this panel and reuses an offer already in progress.
+async function beginLink() {
+    if (!bridge || !onHost || !loaded.value || !available.value || busy.value ||
+        session.state.status !== 'ready' || session.state.host?.userEnabled === false ||
+        link.value.phase === 'waiting' || link.value.phase === 'code') return;
+    await startLinking();
+}
+defineExpose({ beginLink });
 
 async function cancelLinking() {
     if (await run('cancel', cancel)) void focusOn('[data-link-device]');
@@ -191,7 +222,7 @@ async function stopEverything() {
 /** Not once that device is gone again. */
 const linked = computed(() => {
     const state = link.value;
-    return state.phase === 'done' && devices.value.some(device => device.name === state.deviceName) ? state.deviceName : '';
+    return state.phase === 'done' && devices.value.some(device => device.deviceId === state.deviceId) ? state.deviceName : '';
 });
 </script>
 
@@ -236,20 +267,33 @@ const linked = computed(() => {
                                 :class="{ 'rotate-180': openDevice === device.deviceId }" />
                         </div>
                         <div v-if="openDevice === device.deviceId" :id="`${ids}-${device.deviceId}`" class="devices__access">
-                            <div class="devices__switch agent-wide-row">
+                            <p class="devices__muted">Linked {{ new Date(device.linkedAt).toLocaleString() }}</p>
+                            <div class="devices__period">
+                                <label :for="`${ids}-period`" class="devices__label">Lock after</label>
+                                <USelect :id="`${ids}-period`" :items="unlockPeriods" size="sm" class="min-w-32"
+                                    :model-value="device.unlockMinutes ?? UNLOCK_MINUTES[0]"
+                                    :aria-describedby="`${ids}-period-note`"
+                                    @update:model-value="update(device, { unlockMinutes: $event })" />
+                            </div>
+                            <p :id="`${ids}-period-note`" class="devices__muted">
+                                Each send restarts the timer. Longer times apply after the next unlock.
+                            </p>
+                            <div v-if="canApprove(device)" class="devices__switch agent-wide-row">
                                 <label :for="`${ids}-approve-switch`">
                                     <span :id="`${ids}-approve`" class="devices__label">Approvals from this device</span>
-                                    <span v-if="!device.blocked" :id="`${ids}-approve-hint`" class="devices__muted" :role="asking === device.deviceId ? 'status' : undefined">
-                                        {{ asking === device.deviceId ? `Answer the question on ${here}.`
-                                            : device.thisMac ? 'Asks for your Mac’s password or Touch ID every time.' : 'Asks for its passkey every time.' }}
-                                    </span>
+                                    <span v-if="!device.thisMac && asking !== device.deviceId" class="devices__muted">Requires a passkey on {{ device.name }}.</span>
+                                    <span v-if="asking === device.deviceId" role="status" class="devices__muted">Answer the question on this Mac.</span>
                                 </label>
                                 <USwitch :id="`${ids}-approve-switch`" :aria-labelledby="`${ids}-approve`" :aria-describedby="device.blocked ? undefined : `${ids}-approve-hint`" :model-value="device.approvals"
                                     :disabled="asking !== ''" @update:model-value="update(device, { approvals: $event })" />
                             </div>
+                            <p v-else-if="device.unlockMethod === 'pin' && !device.blocked" class="devices__muted pt-2">
+                                To enable approvals, choose Use a passkey in agent settings → Connection on {{ device.name }}.
+                            </p>
                             <div class="devices__switch agent-wide-row">
                                 <label :for="`${ids}-read-switch`">
                                     <span :id="`${ids}-read`" class="devices__label">Also lock reading</span>
+                                    <span class="devices__muted">Hide chats until this device unlocks.</span>
                                 </label>
                                 <USwitch :id="`${ids}-read-switch`" :aria-labelledby="`${ids}-read`" :model-value="device.lockReading"
                                     @update:model-value="update(device, { lockReading: $event })" />
@@ -272,16 +316,24 @@ const linked = computed(() => {
                 </li>
             </ul>
 
-            <section v-if="available" class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
+            <section v-if="available && !linkingDisabled && (!bridge || session.state.host?.userEnabled !== false)" class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
                 <template v-if="link.phase === 'waiting'">
+                    <div v-if="pairPage" class="devices__scan">
+                        <img class="devices__qr" :src="pairPage.image" :alt="`QR code for ${pairPage.address}`" />
+                        <div>
+                            <p class="devices__label">Scan with your phone</p>
+                            <p class="devices__muted">Or open <strong class="select-all">{{ pairPage.address }}</strong></p>
+                        </div>
+                    </div>
                     <ol class="devices__steps">
                         <li v-if="inBrowser">
                             {{ bridge ? 'In the browser page that opened on this Mac' : 'Open the linking page here' }}, sign in and choose Link your device.
                         </li>
-                        <li>On your other device, open <strong>{{ bridge ? site : 'OR3' }}</strong> and sign in with the same account.</li>
-                        <li>Choose Agents, then Link your device.</li>
-                        <li>Come back here to compare the code.</li>
+                        <li v-if="pairPage">On your phone, sign in with the same account and choose <strong>Link your device</strong>.</li>
+                        <li v-else>On your other device, sign in to OR3 with the same account and choose <strong>Agents → Link your device</strong>.</li>
+                        <li>Compare the six digits on both screens before allowing access on {{ here }}.</li>
                     </ol>
+                    <p class="devices__muted">Request expires at {{ expires }}.</p>
                     <div class="devices__actions">
                         <UButton v-if="inBrowser" size="sm" color="neutral" variant="soft" data-open-page
                             @click="openLinkPage(link.offer)">{{ bridge ? 'Open it again' : 'Open linking page' }}</UButton>
@@ -323,7 +375,7 @@ const linked = computed(() => {
                 </p>
             </section>
 
-            <p v-else-if="!devices.length" class="devices__muted">{{ linkErrorText('no_relay') }}</p>
+            <p v-else-if="!available && !devices.length" class="devices__muted">{{ linkErrorText('no_relay') }}</p>
 
             <p v-if="notice" class="devices__muted" role="status">{{ notice }}</p>
 
@@ -352,6 +404,9 @@ const linked = computed(() => {
 .devices__link { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 .devices__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .devices__success { font-size: 0.9375rem; color: color-mix(in srgb, var(--md-success) 65%, var(--md-on-surface)); }
+.devices__scan { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.devices__scan > div { flex: 1 1 9rem; min-width: 0; }
+.devices__qr { width: 9rem; max-width: 100%; aspect-ratio: 1; border-radius: var(--md-border-radius-small); }
 .devices__steps { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding-inline-start: 1.375rem; list-style: decimal; font-size: 0.9375rem; line-height: 1.45; }
 .devices__steps li { padding-inline-start: 0.25rem; }
 .devices__steps li::marker { color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; }
@@ -384,7 +439,7 @@ const linked = computed(() => {
 .devices__facts { display: flex; flex-wrap: wrap; column-gap: 0.75rem; }
 .devices__blocked { display: flex; align-items: center; gap: 0.375rem; color: var(--md-on-surface); font-size: 0.8125rem; line-height: 1.45; }
 .devices__access { display: flex; flex-direction: column; padding-block: 0.25rem 0.5rem; }
-.devices__switch { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; gap: 1rem; }
+.devices__period, .devices__switch { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; gap: 1rem; }
 .devices__switch :deep([data-slot='base'][data-state='unchecked']) {
     padding: 1px;
     background: color-mix(in srgb, var(--md-on-surface) 16%, var(--md-surface));

@@ -19,7 +19,7 @@ interface AgentList {
 /** Each one starts a program or asks a gateway, so a long list goes a few at a time. */
 const AT_ONCE = 4;
 
-export function useAgentCardActions(openThread: (threadId: string) => void) {
+export function useAgentCardActions(openThread: (threadId: string) => void, visit = () => 0) {
     const session = useAgentSession();
     const busyCard = ref<string | null>(null);
     /** By card, or `optin` for a problem that isn't one agent's. */
@@ -33,13 +33,14 @@ export function useAgentCardActions(openThread: (threadId: string) => void) {
         if (busyCard.value) return;
         busyCard.value = id;
         delete errors.value[id];
+        const mine = visit();
         const result = await session.connectAgent(card);
         busyCard.value = null;
         if (!result.ok) {
             errors.value[id] = result.error;
             return;
         }
-        openThread(result.threadId);
+        if (mine === visit()) openThread(result.threadId);
     }
 
     /** Connects without going anywhere: the person pressed something else, and may be busy by now. */
@@ -63,14 +64,21 @@ export function useAgentCardActions(openThread: (threadId: string) => void) {
         if (!result.ok && result.error) errors.value[id] = result.error;
     }
 
-    async function openChat(bindingId: string) {
+    async function openChat(bindingId: string, fresh = false) {
         const latest = session.state.threads
             .filter(thread => thread.bindingId === bindingId && !thread.archived)
             .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-        if (latest) return openThread(latest.id);
-        const result = await session.newSession(bindingId);
-        if (result.ok) openThread(result.threadId);
-        else errors.value.optin = result.error;
+        if (!fresh && latest) return openThread(latest.id);
+        if (busyCard.value) return;
+        const binding = session.state.bindings.find(b => b.id === bindingId);
+        if (!binding) return;
+        const card = session.cardFor(binding);
+        busyCard.value = card ? detectedCardId(card) : bindingId;
+        delete errors.value.optin;
+        const mine = visit();
+        const result = await session.newSession(bindingId).finally(() => { busyCard.value = null; });
+        if (!result.ok) errors.value.optin = result.error;
+        else if (mine === visit()) openThread(result.threadId);
     }
 
     function openList(agentKey: string) {
@@ -95,6 +103,7 @@ export function useAgentCardActions(openThread: (threadId: string) => void) {
     async function add(cards: DetectedAgentCard[]) {
         const open = list.value;
         if (!open || open.adding.length || !cards.length) return;
+        const mine = visit();
         const epoch = session.scopeEpoch;
         for (const card of cards) delete errors.value[detectedCardId(card)];
         open.adding = cards.map(detectedCardId);
@@ -119,7 +128,7 @@ export function useAgentCardActions(openThread: (threadId: string) => void) {
         if (epoch === session.scopeEpoch) {
             await session.refresh();
             // One agent opens its chat, like the button on a row of its own.
-            if (bindingId && cards.length === 1 && !open.failed) await openChat(bindingId);
+            if (mine === visit() && bindingId && cards.length === 1 && !open.failed) await openChat(bindingId);
         }
         const left = epoch === session.scopeEpoch ? failed : [];
         news.value = agentListCopy.added(cards.length - left.length, left.length);

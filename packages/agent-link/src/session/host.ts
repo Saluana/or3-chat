@@ -102,7 +102,8 @@ export class HostSession {
             case 'challenge.answer': {
                 const answered = this.#answer(frame);
                 // A person may take a minute over a macOS prompt. Everything else carries on meanwhile.
-                if (frame.answer.kind === 'mac') return void answered.catch(() => this.#finish());
+                if (frame.answer.kind === 'mac' || (frame.answer.kind === 'pin' && frame.answer.replacePin))
+                    return void answered.catch(() => this.#finish());
                 return answered;
             }
             case 'ping':

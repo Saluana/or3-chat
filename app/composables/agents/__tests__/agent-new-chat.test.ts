@@ -21,14 +21,24 @@ describe('New chat', () => {
         expect(connector.calls.some(c => c.method === 'POST')).toBe(false);
     });
 
-    it('uses the folder just chosen without waiting for a snapshot', async () => {
+    it('does not reuse an empty chat with a one-off folder', async () => {
+        const { session, connector, start } = await setup();
+        const folder = { ...agentBinding().workingDirectory, path: '/work', isDefaultSafeDir: false };
+        connector.on('POST /api/threads/' + THREAD + '/folder', () => ({
+            thread: agentThread({ infoSeq: 5, workingDirectory: folder }), binding: agentBinding(),
+        }));
+        await session.chooseFolder(THREAD, 'choose');
+        expect(await start()).toEqual(created);
+    });
+
+    it('uses the folder just remembered without waiting for a snapshot', async () => {
         const { session, connector, start } = await setup();
         const folder = { ...agentBinding().workingDirectory, path: '/work', isDefaultSafeDir: false };
         connector.detail.thread = agentThread({ infoSeq: 5, workingDirectory: folder });
         connector.on('POST /api/threads/' + THREAD + '/folder', () => ({
             thread: connector.detail.thread, binding: agentBinding({ lastFolder: folder }),
         }));
-        await session.chooseFolder(THREAD, 'choose');
+        await session.chooseFolder(THREAD, 'remember');
         expect(await start()).toEqual({ ok: true, threadId: THREAD });
     });
 

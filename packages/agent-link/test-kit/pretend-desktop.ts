@@ -18,6 +18,7 @@ export interface PretendDesktop extends DesktopBridge {
 }
 export function pretendDesktop(connector: PretendConnector): PretendDesktop {
     let settings: DesktopSettings = {
+        quickChat: false, agentNotifications: false, notificationDetails: false, replyNotifications: 'long',
         startAtLogin: false, keepAwake: true, automaticUpdates: true, siteOrigin: 'https://or3.example', provider: 'iroh', appVersion: '0.0.0-pretend',
     };
     const asked: ServerRequest[] = [];

@@ -12,7 +12,7 @@ import { useIcon } from '~/composables/useIcon';
 import DesktopAgentsPage from './DesktopAgentsPage.vue';
 import DesktopServer from './DesktopServer.vue';
 import DesktopSettings from './DesktopSettings.vue';
-import { linkAsked, screenFromHash, screenRoute, type Screen } from './shell';
+import { linkAsked, quickChatAsked, screenFromHash, screenRoute, type Screen } from './shell';
 import { finishSignIn } from './start';
 import { useLocalChats } from './useLocalChats';
 import { useServer } from './useServer';
@@ -53,7 +53,7 @@ const title = computed(() => {
             return status.value?.problem === 'sign_in' ? 'Signing in didn’t finish'
                 : `Can’t ${status.value?.problem === 'unreachable' ? 'reach' : 'open'} ${host.value}`;
         case 'settings': return 'Settings';
-        default: return panel.value ? 'Agents' : 'Agents on this Mac';
+        default: return quickChatAsked.value ? 'New agent chat' : panel.value ? 'Agents' : 'Agents on this Mac';
     }
 });
 const show = (next: Screen) => router.replace(screenRoute(next));

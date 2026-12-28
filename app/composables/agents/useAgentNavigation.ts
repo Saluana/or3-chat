@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import { setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
-import { agentChatOpening } from './agentOpening';
+import { agentChatOpening, agentSetup } from './agentOpening';
 import { useAgentSession } from './useAgentSession';
 
 export const AGENT_PANE = 'or3-agents';
@@ -24,6 +24,7 @@ export function useAgentNavigation() {
         const ticket = ++navigation;
         error.value = '';
         agentChatOpening.value = true;
+        agentSetup.value = null;
         try {
             const { ensurePaletteHostContext } = await import('~/composables/search/useCommandPalette');
             const host = await ensurePaletteHostContext();

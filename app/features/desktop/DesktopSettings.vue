@@ -28,9 +28,11 @@ watch(doing, now => {
 });
 const switchServer = () => router.push(screenRoute('server'));
 
+const requestingNotifications = ref(false);
 let asked = 0;
 async function apply(change?: DesktopSettingsChange) {
-    if (!bridge) return false;
+    if (!bridge || requestingNotifications.value) return false;
+    requestingNotifications.value = change?.agentNotifications === true;
     error.value = '';
     const mine = ++asked;
     const before = settings.value;
@@ -40,20 +42,41 @@ async function apply(change?: DesktopSettingsChange) {
         if (mine === asked) settings.value = saved;
         return true;
     } catch {
-        settings.value = change && await bridge.settings().catch(() => before);
-        error.value = change ? 'Couldn’t change that. Try again.' : 'Couldn’t read the settings.';
+        if (asked !== mine) return false;
+        const restored = change && await bridge.settings().catch(() => before);
+        if (asked === mine) {
+            settings.value = restored;
+            error.value = change?.quickChat ? 'Couldn’t register ⌘⌥⇧A. Check whether another app uses it.'
+                : change?.agentNotifications ? 'Allow OR3 in System Settings → Notifications, then try again.'
+                : change ? 'Couldn’t change that. Try again.' : 'Couldn’t read the settings.';
+        }
         return false;
+    } finally {
+        if (asked === mine) requestingNotifications.value = false;
     }
 }
 onMounted(() => void apply());
 
+function chooseNotifications(event: Event) {
+    const value = (event.target as HTMLSelectElement).value;
+    if (value === 'never' || value === 'long' || value === 'always') void apply({ replyNotifications: value });
+}
 const switches = computed(() => [
     { key: 'startAtLogin' as const, label: 'Start OR3 when you log in' },
+    ...(settings.value && settings.value.quickChat === undefined ? [] : [
+        { key: 'quickChat' as const, label: 'New agent chat from anywhere (⌘⌥⇧A)' },
+    ]),
     { key: 'keepAwake' as const, label: 'Stay awake while an agent works' },
     {
         key: 'automaticUpdates' as const, label: 'Update automatically',
         hint: settings.value?.updateReady && `Version ${settings.value.updateReady} installs when you restart OR3.`,
     },
+    ...(settings.value && settings.value.agentNotifications === undefined ? [] : [
+        { key: 'agentNotifications' as const, label: 'Agent notifications', hint: 'Get alerts for questions and approval requests.' },
+    ]),
+    ...(settings.value?.agentNotifications === false || settings.value?.notificationDetails === undefined ? [] : [
+        { key: 'notificationDetails' as const, label: 'Include agent and chat names in notifications' },
+    ]),
 ]);
 </script>
 
@@ -89,9 +112,19 @@ const switches = computed(() => [
                         <span v-if="item.hint" :id="`${ids}-${item.key}-hint`" class="desktop-settings__hint">{{ item.hint }}</span>
                     </label>
                     <!-- Its place is kept while the settings are read, so nothing moves. -->
-                    <USwitch :id="`${ids}-${item.key}-switch`" :class="{ invisible: !settings }" :disabled="!settings" :data-setting="item.key" :aria-labelledby="`${ids}-${item.key}`"
+                    <USwitch :id="`${ids}-${item.key}-switch`" :class="{ invisible: !settings }" :disabled="!settings || requestingNotifications" :data-setting="item.key" :aria-labelledby="`${ids}-${item.key}`"
                         :aria-describedby="item.hint ? `${ids}-${item.key}-hint` : undefined" :model-value="settings?.[item.key] === true"
                         @update:model-value="apply({ [item.key]: $event })" />
+                </li>
+                <li v-if="settings?.agentNotifications !== false && settings?.replyNotifications !== undefined">
+                    <label class="desktop-settings__label" :for="`${ids}-notifications`">Notify me about replies</label>
+                    <select :id="`${ids}-notifications`" class="desktop-settings__select" :class="{ invisible: !settings }"
+                        data-setting="replyNotifications" :disabled="!settings || requestingNotifications" :value="settings?.replyNotifications ?? 'long'"
+                        @change="chooseNotifications">
+                        <option value="always">Every reply</option>
+                        <option value="long">Replies taking 2+ minutes</option>
+                        <option value="never">Never</option>
+                    </select>
                 </li>
             </ul>
 
@@ -105,6 +138,7 @@ const switches = computed(() => [
 .desktop-settings p { margin: 0; }
 .desktop-settings__server { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
 .desktop-settings__server .desktop-settings__label { overflow-wrap: anywhere; }
+.desktop-settings__select { min-height: 2.25rem; max-width: 55%; appearance: auto; color: inherit; background: var(--md-surface); font-size: 0.875rem; }
 .desktop-settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .desktop-settings__list { margin: 0; padding: 0; list-style: none; }
 .desktop-settings__list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.25rem; padding-block: 0.625rem; }
