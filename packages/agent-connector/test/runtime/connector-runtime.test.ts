@@ -1116,6 +1116,16 @@ test('a question the agent did not wait for stays until it is answered, and the 
     assert.equal(said(), 1, 'a question that can’t be shown leaves a note');
 });
 
+test('a maximum-length ACP session ID can resume and save the streamed answer', async (t) => {
+    const s = await setupCodex(t);
+    const sessionId = 's'.repeat(512);
+    writeFileSync(join(s.home, 'sessions.json'), JSON.stringify([sessionId]));
+    s.store.setDestination(owner, s.thread.id, sessionId);
+    await s.wait(await s.send('continue'), 'completed');
+    assert.equal(s.received('session/prompt')[0].sessionId, sessionId);
+    assert.equal(s.store.listMessages(owner, s.thread.id).at(-1)?.content, 'Hello from the mock.');
+});
+
 test('an owner title wins over the agent and reaches it once there is a session', async (t) => {
     const s = await setupCodex(t);
     const rename = (title: unknown) => s.api<{ thread: AgentThread }>('threads/' + s.thread.id, { title }, 'PATCH');

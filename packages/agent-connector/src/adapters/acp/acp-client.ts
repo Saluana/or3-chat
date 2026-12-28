@@ -120,6 +120,7 @@ type EventBody = AdapterEvent extends infer E
 interface Turn {
     remoteSessionId: string;
     requestId: string;
+    messageId: string;
     status: 'running' | 'completed' | 'cancelled' | 'failed' | 'uncertain';
     accepted: boolean;
     toolActivity: boolean;
@@ -711,11 +712,16 @@ export class AcpAdapter implements AgentAdapter {
             return notDispatched('not_sent', 'This agent session does not offer that model.');
         }
 
+        // A session ID can already fill the journal's entire identifier budget.
+        // Leave room for both event sequence numbers and the :question suffix.
+        const combined = `${params.remoteSessionId}:${params.requestId}`;
+        const messageId = isIdentifier(`${combined}:${Number.MAX_SAFE_INTEGER}`) ? combined : randomUUID();
         const messageSeq = { value: 0 };
         let markDone: () => void = () => {};
         const turn: Turn = {
             remoteSessionId: params.remoteSessionId,
             requestId: params.requestId,
+            messageId,
             status: 'running',
             accepted: false,
             toolActivity: false,
@@ -732,7 +738,7 @@ export class AcpAdapter implements AgentAdapter {
                 messageSeq.value += 1;
                 const event = {
                     ...body,
-                    eventId: `${params.remoteSessionId}:${params.requestId}:${messageSeq.value}`,
+                    eventId: `${messageId}:${messageSeq.value}`,
                     threadId: params.threadId,
                     requestId: params.requestId,
                     occurredAt: Date.now(),
@@ -877,7 +883,7 @@ export class AcpAdapter implements AgentAdapter {
             saved = turn.emit({
                 type: 'message.complete',
                 ...(turn.media.length ? { media: turn.media } : {}),
-                messageId: `${turn.remoteSessionId}:${turn.requestId}`,
+                messageId: turn.messageId,
                 text: turn.text,
                 finalOnly: false,
                 stopReason,
@@ -886,7 +892,7 @@ export class AcpAdapter implements AgentAdapter {
         if (turn.missedQuestion) {
             turn.emit({
                 type: 'message.complete',
-                messageId: `${turn.remoteSessionId}:${turn.requestId}:question`,
+                messageId: `${turn.messageId}:question`,
                 role: 'system',
                 text: 'The agent asked a question that OR3 can’t show. Ask it to write the question in the chat.',
                 finalOnly: true,
@@ -1270,7 +1276,7 @@ export class AcpAdapter implements AgentAdapter {
                 if (turn.text.length > AUTH_NOTICE_LIMIT) this.accept(turn);
                 turn.emit({
                     type: 'message.delta',
-                    messageId: `${sessionId}:${turn.requestId}`,
+                    messageId: turn.messageId,
                     delta,
                 });
                 return;
@@ -1389,7 +1395,7 @@ export class AcpAdapter implements AgentAdapter {
         if (!turn.text) return;
         turn.emit({
             type: 'message.incomplete',
-            messageId: `${turn.remoteSessionId}:${turn.requestId}`,
+            messageId: turn.messageId,
             text: turn.text,
             incomplete: true,
         });
