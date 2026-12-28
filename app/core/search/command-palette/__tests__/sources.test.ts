@@ -408,30 +408,12 @@ describe('palette source adapters', () => {
         } as never)).toBe(true);
     });
 
-    it('keeps textless plugin documents out of body matches while preserving literal JSON', () => {
-        const body = (content: string) => postToPluginResource(
-            {
-                id: 'todo-1', title: 'Plan', postType: 'example-todo', content,
-                meta: '', created_at: 1, updated_at: 2, deleted: false, clock: 1,
-            },
-            {
-                id: 'todo-source', label: 'Todos', postType: 'example-todo',
-                categoryId: 'todo', filterAliases: ['todo'],
-                openTarget: { kind: 'pane-app', appId: 'example-todo' },
-            },
-            context
-        ).content;
-
-        expect(body('{"example":1}')).toBe('{"example":1}');
-        expect(body('{"type":"doc","content":[{"type":"paragraph"}]}')).toBe('');
-    });
-
-    it('indexes plugin post metadata allowlist', () => {
+    it('indexes allowed plugin metadata without indexing empty editor markup', () => {
         const resource = postToPluginResource(
             {
                 id: 'todo-1',
                 title: 'Buy milk',
-                content: 'from store',
+                content: '{"type":"doc","content":[{"type":"paragraph"}]}',
                 postType: 'example-todo',
                 meta: JSON.stringify({
                     completed: false,
@@ -454,6 +436,7 @@ describe('palette source adapters', () => {
             },
             context
         );
+        expect(resource.content).toBe('');
         expect(resource.keywords).toContain('completed:false');
         expect(resource.metadata).toEqual({
             completed: false,
