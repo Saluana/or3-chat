@@ -531,7 +531,7 @@ const formats: Record<NonNullable<AgentQuestionField['format']>, (value: string)
     date: (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) &&
         new Date(v + 'T00:00:00Z').toISOString().startsWith(v),
     'date-time': (v) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.test(v) &&
-        !Number.isNaN(Date.parse(v)),
+        formats.date(v.slice(0, 10)) && !Number.isNaN(Date.parse(v)),
 };
 
 const isEmptyAnswer = (value: unknown) =>
