@@ -521,8 +521,18 @@ export async function continueMessageImpl(
                 },
             });
         if (!claimed) throw new ContinuationOwnershipLost();
-        if (isStopped())
+        if (isStopped()) {
+            // Stop can arrive while the committed claim is awaiting after-hooks,
+            // before the request owns a snapshot for normal terminal writeback.
+            await updateMessageRecord(originDb, messageId, {
+                pending: false, error: 'stopped', data: { generation_state: 'aborted' },
+            }, target, latest => {
+                const data = latest?.data as Record<string, unknown> | undefined;
+                return Boolean(latest?.pending && !latest.deleted && data?.generation_id === newStreamId
+                    && data?.generation_state === 'streaming' && typeof data?.superseded_by !== 'string');
+            });
             throw new DOMException('Continuation cancelled.', 'AbortError');
+        }
         if (!ownsThread()) { request.attached.value = false; return; }
 
         // A rejected claim owns neither persistence nor presentation. In

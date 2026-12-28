@@ -47,6 +47,16 @@ function continuationFixture() {
     return { db, request, ctx, accumulator };
 }
 
+it('settles a continuation stopped as its pending claim commits', async () => {
+    const { db, request, ctx } = continuationFixture();
+    useHooks()._engine.addAction('db.messages.upsert:action:after', () => cancelRequest(request));
+    await continueMessageImpl(ctx, 'assistant');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await db.messages.get('assistant')).toMatchObject({
+        pending: false, error: 'stopped', data: { content: 'Hello', generation_state: 'aborted' },
+    });
+});
+
 it('keeps repeated digits in the visible and saved continuation', async () => {
     const { db, ctx, accumulator } = continuationFixture();
     await db.messages.update('assistant', { error: 'stream_interrupted', data: { content: 'Total: 100' } });
