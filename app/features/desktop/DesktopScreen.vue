@@ -63,6 +63,7 @@ async function backToSignIn() {
 
 const heading = ref<HTMLElement>();
 watch(screen, async next => {
+    server.leave();
     void server.refresh();
     await nextTick();
     // The devices and the address field take the keyboard themselves.
