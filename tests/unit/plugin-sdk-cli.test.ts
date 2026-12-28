@@ -284,6 +284,9 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         writeFileSync(pathA, archiveA);
         const inspectedA = await inspectV2Package(pathA);
         expect(inspectedA.digest).toBe(sourceDigest);
+        expect(inspectedA.moduleGraph).toContainEqual({ file: 'client.test.mjs', imports: [] });
+        const source = await inspectV2Package(directory);
+        expect(source.moduleGraph.map((entry) => entry.file)).not.toContain('client.test.mjs');
         expect((await readPackageZip(archiveA)).digest).toBe(inspectedA.digest);
 
         // A second archive differing only in a non-shipped test file must not
