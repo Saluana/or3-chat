@@ -573,7 +573,9 @@ export async function continueMessageImpl(
         }
 
         const persistAssistant = makeAssistantPersister(originDb, target, assistantFileHashes, newStreamId);
-        request.persistAssistant = persistAssistant;
+        // Continue extends the answer without executing tools. Its view may be
+        // absent or stale, so leave the original tool history owned by the row.
+        request.persistAssistant = patch => persistAssistant({ ...patch, toolCalls: undefined });
 
         if (useBackground && backgroundAdmissionId) {
             request.backgroundAdmissionId = backgroundAdmissionId;
@@ -743,7 +745,6 @@ export async function continueMessageImpl(
                     content: current.text,
                     usage: requestUsage,
                     reasoning: current.reasoning_text ?? null,
-                    toolCalls: current.toolCalls ?? undefined,
                     requireCurrent: true,
                 });
             },
