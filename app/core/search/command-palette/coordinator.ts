@@ -441,7 +441,9 @@ export function createPaletteCoordinator(options?: {
         emitSnapshot();
 
         if (!immediate && !bound.size) {
-            await ensureWarm();
+            // Warming runs the latest query. Resuming this request afterwards
+            // could overwrite that result with an obsolete category listing.
+            return ensureWarm();
         }
 
         const started = performance.now();
