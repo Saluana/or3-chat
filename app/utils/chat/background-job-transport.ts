@@ -310,8 +310,10 @@ export function isBackgroundStreamingEnabled(
  * Mark background streaming as available
  */
 function setBackgroundStreamingAvailable(available: boolean): void {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(BACKGROUND_STREAMING_CACHE_KEY, String(available));
+    try {
+        if (typeof localStorage !== 'undefined')
+            localStorage.setItem(BACKGROUND_STREAMING_CACHE_KEY, String(available));
+    } catch { /* The optional cache must not change the server's admission decision. */ }
 }
 
 /**
