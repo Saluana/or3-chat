@@ -15,6 +15,17 @@ import {
     type RegisteredPaletteCommand,
 } from '../types';
 
+/** Keep empty-query suggestions and indexed commands on the same profile. */
+export function listProfileCommands() {
+    const projected = projectProfileItems('commands', listPaletteCommands());
+    const pinned = new Set(resolvedWorkspaceProfile.value.commands.pinned);
+    const ordered = [
+        ...projected.filter((command) => pinned.has(command.id)),
+        ...projected.filter((command) => !pinned.has(command.id)),
+    ];
+    return { ordered, pinned };
+}
+
 /**
  * Command source indexes registered palette commands (core + plugins).
  */
@@ -26,17 +37,7 @@ export function createCommandPaletteSource(): PaletteSearchSource {
         order: 10,
         async load(context) {
             context.signal?.throwIfAborted();
-            const projected = projectProfileItems(
-                'commands',
-                listPaletteCommands()
-            );
-            const pinned = new Set(
-                resolvedWorkspaceProfile.value.commands.pinned
-            );
-            const ordered = [
-                ...projected.filter((command) => pinned.has(command.id)),
-                ...projected.filter((command) => !pinned.has(command.id)),
-            ];
+            const { ordered, pinned } = listProfileCommands();
             return ordered.map((command) => {
                 const resource = commandToResource(command);
                 return {
