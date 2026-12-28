@@ -77,6 +77,15 @@ class SpyProvider implements SyncProvider {
     }
 }
 
+function deviceStamp(opId: string, hlc = '0000000000001:0000:node', clock = 1): PendingOp['stamp'] {
+    return { deviceId: 'device-1', opId, hlc, clock };
+}
+
+function pendingOutbox(pendingOps: ReturnType<typeof createPendingOpsTable>, provider = new SpyProvider()) {
+    const db = createMockDb({ pending_ops: pendingOps });
+    return new OutboxManager(db as unknown as Or3DB, provider, { workspaceId: 'workspace-1' });
+}
+
 let opCounter = 0;
 
 function createPendingOp(overrides: Partial<PendingOp> = {}): PendingOp {
@@ -89,12 +98,7 @@ function createPendingOp(overrides: Partial<PendingOp> = {}): PendingOp {
         operation: overrides.operation ?? 'put',
         pk: overrides.pk ?? 'm1',
         payload: overrides.payload ?? { id: 'm1', text: 'hi' },
-        stamp: overrides.stamp ?? {
-            deviceId: 'device-1',
-            opId: overrides.id ?? fallbackOpId,
-            hlc: '0000000000001:0000:node',
-            clock: 1,
-        },
+        stamp: overrides.stamp ?? deviceStamp(overrides.id ?? fallbackOpId),
         createdAt: overrides.createdAt ?? 1,
         attempts: overrides.attempts ?? 0,
         status: overrides.status ?? 'pending',
@@ -120,34 +124,19 @@ describe('OutboxManager', () => {
             id: 'pending-1',
             pk: 'm1',
             createdAt: 1,
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-1',
-                hlc: '0000000000001:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-1'),
         });
         const op2 = createPendingOp({
             id: 'pending-2',
             pk: 'm1',
             createdAt: 2,
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-2',
-                hlc: '0000000000002:0000:node',
-                clock: 2,
-            },
+            stamp: deviceStamp('op-2', '0000000000002:0000:node', 2),
         });
         const op3 = createPendingOp({
             id: 'pending-3',
             pk: 'm2',
             createdAt: 3,
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-3',
-                hlc: '0000000000003:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-3', '0000000000003:0000:node'),
         });
 
         const pendingOps = createPendingOpsTable([op1, op2, op3]);
@@ -183,23 +172,13 @@ describe('OutboxManager', () => {
                 id: 'same-tick-older',
                 operation: olderOperation,
                 createdAt: 1000,
-                stamp: {
-                    deviceId: 'device-1',
-                    opId: 'op-a',
-                    hlc: '0000000001000:0000:node',
-                    clock: 1,
-                },
+                stamp: deviceStamp('op-a', '0000000001000:0000:node'),
             });
             const newer = createPendingOp({
                 id: 'same-tick-newer',
                 operation: newerOperation,
                 createdAt: 1000,
-                stamp: {
-                    deviceId: 'device-1',
-                    opId: 'op-b',
-                    hlc: '0000000001000:0001:node',
-                    clock: 2,
-                },
+                stamp: deviceStamp('op-b', '0000000001000:0001:node', 2),
             });
             const pendingOps = createPendingOpsTable([older, newer]);
             const provider = new SpyProvider();
@@ -236,11 +215,7 @@ describe('OutboxManager', () => {
             results: batch.ops.map((op) => ({ opId: op.stamp.opId, success: true })),
             serverVersion: 1,
         }));
-        const outbox = new OutboxManager(
-            createMockDb({ pending_ops: pendingOps }) as any,
-            provider,
-            { workspaceId: 'workspace-1' }
-        );
+        const outbox = pendingOutbox(pendingOps, provider);
         const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(disconnect === 'during push');
         if (disconnect === 'during push') {
             provider.push.mockImplementationOnce(async () => {
@@ -276,12 +251,7 @@ describe('OutboxManager', () => {
     it('schedules retry with exponential backoff on failure', async () => {
         const pendingOp = createPendingOp({
             id: 'pending-retry',
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-retry',
-                hlc: '0000000000001:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-retry'),
         });
         const pendingOps = createPendingOpsTable([pendingOp]);
         const db = createMockDb({ pending_ops: pendingOps });
@@ -316,12 +286,7 @@ describe('OutboxManager', () => {
     it('keeps transient operations retryable after the short retry schedule', async () => {
         const pendingOp = createPendingOp({
             id: 'pending-fail',
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-fail',
-                hlc: '0000000000001:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-fail'),
         });
         const pendingOps = createPendingOpsTable([pendingOp]);
         const db = createMockDb({ pending_ops: pendingOps });
@@ -364,11 +329,7 @@ describe('OutboxManager', () => {
             failedAt: 1234,
         });
         const pendingOps = createPendingOpsTable([failed]);
-        const outbox = new OutboxManager(
-            createMockDb({ pending_ops: pendingOps }) as any,
-            new SpyProvider(),
-            { workspaceId: 'workspace-1' }
-        );
+        const outbox = pendingOutbox(pendingOps);
 
         outbox.start();
         await vi.advanceTimersByTimeAsync(0);
@@ -390,11 +351,7 @@ describe('OutboxManager', () => {
             failureKind: 'retry_exhausted',
         });
         const pendingOps = createPendingOpsTable([failed]);
-        const outbox = new OutboxManager(
-            createMockDb({ pending_ops: pendingOps }) as any,
-            new SpyProvider(),
-            { workspaceId: 'workspace-1' }
-        );
+        const outbox = pendingOutbox(pendingOps);
 
         await outbox.retryFailed(failed.id);
 
@@ -415,11 +372,7 @@ describe('OutboxManager', () => {
             failureKind: 'permanent',
         });
         const pendingOps = createPendingOpsTable([failed]);
-        const outbox = new OutboxManager(
-            createMockDb({ pending_ops: pendingOps }) as any,
-            new SpyProvider(),
-            { workspaceId: 'workspace-1' }
-        );
+        const outbox = pendingOutbox(pendingOps);
 
         await expect(outbox.discardFailed(failed.stamp.opId, 'confirmed')).resolves.toBe(true);
         expect(pendingOps.__rows.get(failed.id)).toMatchObject({
@@ -434,12 +387,7 @@ describe('OutboxManager', () => {
     it('defers retries on transport 429 without incrementing attempts', async () => {
         const pendingOp = createPendingOp({
             id: 'pending-rate-limit',
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-rate-limit',
-                hlc: '0000000000001:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-rate-limit'),
         });
         const pendingOps = createPendingOpsTable([pendingOp]);
         const db = createMockDb({ pending_ops: pendingOps });
@@ -513,12 +461,7 @@ describe('OutboxManager', () => {
     it('defers retries on transient upstream 503 without incrementing attempts', async () => {
         const pendingOp = createPendingOp({
             id: 'pending-upstream-unavailable',
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-upstream-unavailable',
-                hlc: '0000000000001:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-upstream-unavailable'),
         });
         const pendingOps = createPendingOpsTable([pendingOp]);
         const db = createMockDb({ pending_ops: pendingOps });
@@ -561,7 +504,7 @@ describe('OutboxManager', () => {
         const pendingOps = createPendingOpsTable([pendingOp]);
         const provider = new SpyProvider();
         provider.push = vi.fn(async () => ({ results: [{ opId: pendingOp.stamp.opId, success: false, error: 'Value is too large' }], serverVersion: 0 }));
-        const outbox = new OutboxManager(createMockDb({ pending_ops: pendingOps }) as any, provider, { workspaceId: 'workspace-1' });
+        const outbox = pendingOutbox(pendingOps, provider);
         await outbox.flush();
         expect(pendingOps.__rows.get('unstructured')?.status).toBe('retry_wait');
     });
@@ -569,12 +512,7 @@ describe('OutboxManager', () => {
     it('treats payload-too-large errors as permanent failures', async () => {
         const pendingOp = createPendingOp({
             id: 'pending-oversized',
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-oversized',
-                hlc: '0000000000001:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-oversized'),
         });
         const pendingOps = createPendingOpsTable([pendingOp]);
         const db = createMockDb({ pending_ops: pendingOps });
@@ -640,11 +578,7 @@ describe('OutboxManager', () => {
         provider.push = vi.fn(async () => new Promise<PushResult>((resolve) => {
             releasePush = resolve;
         }));
-        const outbox = new OutboxManager(
-            createMockDb({ pending_ops: pendingOps }) as any,
-            provider,
-            { workspaceId: 'workspace-1' }
-        );
+        const outbox = pendingOutbox(pendingOps, provider);
 
         const flushing = outbox.flush();
         for (let i = 0; i < 20 && !provider.push.mock.calls.length; i++) await Promise.resolve();
@@ -671,12 +605,7 @@ describe('OutboxManager', () => {
             id: 'pending-loser',
             pk: 'm1',
             payload: { id: 'm1', text: 'local' },
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-local',
-                hlc: '0000000000001:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-local'),
         });
         const pendingOps = createPendingOpsTable([pendingOp]);
         const messages = createMemoryTable('id', [{ id: 'm1', text: 'local' }]);
@@ -713,12 +642,7 @@ describe('OutboxManager', () => {
     it('keeps the outbox row when applied: false has no winner payload', async () => {
         const pendingOp = createPendingOp({
             id: 'pending-missing-winner',
-            stamp: {
-                deviceId: 'device-1',
-                opId: 'op-missing',
-                hlc: '0000000000001:0000:node',
-                clock: 1,
-            },
+            stamp: deviceStamp('op-missing'),
         });
         const pendingOps = createPendingOpsTable([pendingOp]);
         const db = createMockDb({ pending_ops: pendingOps });
@@ -744,7 +668,7 @@ describe('OutboxManager', () => {
             id: 'missing-delete-winner',
             pk: 'm-delete',
             operation: 'delete',
-            stamp: { deviceId: 'device-1', opId: 'op-delete', hlc: '1000-a', clock: 1 },
+            stamp: deviceStamp('op-delete', '1000-a'),
         });
         const pendingOps = createPendingOpsTable([pending]);
         const messages = createMemoryTable('id', [{
@@ -918,7 +842,7 @@ describe('OutboxManager', () => {
         const pendingOps = createPendingOpsTable([op]);
         const provider = new SpyProvider();
         provider.push = vi.fn(async () => { throw Object.assign(new Error('rejected'), { statusCode: 413 }); });
-        const outbox = new OutboxManager(createMockDb({ pending_ops: pendingOps }) as any, provider, { workspaceId: 'workspace-1' });
+        const outbox = pendingOutbox(pendingOps, provider);
         await outbox.flush();
         expect(pendingOps.__rows.get(op.id)?.status).toBe('failed_permanent');
     });

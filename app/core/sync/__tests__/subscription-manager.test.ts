@@ -41,14 +41,15 @@ vi.mock('~/core/sync/hook-bridge', () => ({
     getLocalOnlyKvNames: () => new Set(['openrouter_api_key', 'MODELS_CATALOG', 'workspace.manager.cache']),
 }));
 
+const cursorState = vi.hoisted(() => ({ cursor: 100 }));
+
 vi.mock('~/core/sync/cursor-manager', async original => {
     const actual = await original<typeof import('~/core/sync/cursor-manager')>();
-    const state = { cursor: 100 };
     const api = {
         bindHistory: vi.fn(),
-        getCursor: vi.fn(async () => state.cursor),
+        getCursor: vi.fn(async () => cursorState.cursor),
         setCursor: vi.fn(async (next: number) => {
-            state.cursor = next;
+            cursorState.cursor = next;
         }),
         markSyncComplete: vi.fn(async () => undefined),
         isBootstrapNeeded: vi.fn(async () => false),
@@ -59,7 +60,6 @@ vi.mock('~/core/sync/cursor-manager', async original => {
     return {
         ...actual,
         getCursorManager: () => api,
-        __cursorState: state,
     };
 });
 
@@ -172,6 +172,17 @@ function buildChange(version: number, options: {
     };
 }
 
+function subscriptionFixture(provider: SyncProvider) {
+    const messages = createMemoryTable('id');
+    const db = createMockDb({
+        messages,
+        tombstones: createMemoryTable('id'),
+        pending_ops: createMemoryTable('id'),
+    });
+    const manager = new SubscriptionManager(db as unknown as Or3DB, provider, { workspaceId: 'ws-1' });
+    return { db, messages, manager };
+}
+
 describe('SubscriptionManager', () => {
     afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
     beforeEach(() => {
@@ -181,7 +192,7 @@ describe('SubscriptionManager', () => {
     });
 
     it.each([false, true])('applies complete gateway pages without confirming pulls or subscription churn (pagination: %s)', async hasMore => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 100;
+        cursorState.cursor = 100;
         vi.spyOn(Math, 'random').mockReturnValue(0);
         const calls: { path: string; cursor?: number; version?: number }[] = [];
         let remoteChangesAvailable = false;
@@ -221,16 +232,14 @@ describe('SubscriptionManager', () => {
     });
 
     it('rejects a cursor-complete page with a missing preceding range before applying or acknowledging it', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 100;
+        cursorState.cursor = 100;
         vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const provider = Object.assign(new SubscriptionProvider(), { capabilities: { subscriptionPages: 'v1' as const } });
         vi.spyOn(provider, 'pull').mockResolvedValue({
             ...FULL_HISTORY_PULL_RETENTION, changes: [], nextCursor: 100, hasMore: false,
         });
         const update = vi.spyOn(provider, 'updateCursor');
-        const messages = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones: createMemoryTable('id'), pending_ops: createMemoryTable('id') });
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { db, messages, manager } = subscriptionFixture(provider);
         await manager.start();
         try {
             const item = buildChange(102);
@@ -245,19 +254,14 @@ describe('SubscriptionManager', () => {
     });
 
     it('re-subscribes when cursor advances', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 100;
+        cursorState.cursor = 100;
         const provider = new SubscriptionProvider();
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { manager } = subscriptionFixture(provider);
         await manager.start();
 
         expect(provider.subscribe).toHaveBeenCalledTimes(1);
 
-        const onChanges = provider.subscribe.mock.calls[0]![2] as (changes: SyncChange[]) => void;
+        const onChanges = provider.subscribe.mock.calls[0]![2];
         await onChanges([buildChange(110)]);
 
         await vi.runAllTimersAsync();
@@ -267,17 +271,12 @@ describe('SubscriptionManager', () => {
     });
 
     it('drains backlog after subscription changes', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 100;
+        cursorState.cursor = 100;
         const provider = new SubscriptionProvider();
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { messages, manager } = subscriptionFixture(provider);
         await manager.start();
 
-        const onChanges = provider.subscribe.mock.calls[0]![2] as (changes: SyncChange[]) => void;
+        const onChanges = provider.subscribe.mock.calls[0]![2];
         await onChanges([buildChange(110)]);
         await vi.runAllTimersAsync();
 
@@ -287,18 +286,13 @@ describe('SubscriptionManager', () => {
     });
 
     it('drains backlog from max version when subscription versions are contiguous', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 100;
+        cursorState.cursor = 100;
         const provider = new SubscriptionProvider();
         const pullSpy = vi.spyOn(provider, 'pull');
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { manager } = subscriptionFixture(provider);
         await manager.start();
 
-        const onChanges = provider.subscribe.mock.calls[0]![2] as (changes: SyncChange[]) => void;
+        const onChanges = provider.subscribe.mock.calls[0]![2];
         await onChanges([buildChange(101), buildChange(102)]);
         await vi.runAllTimersAsync();
 
@@ -307,17 +301,12 @@ describe('SubscriptionManager', () => {
     });
 
     it('drains backlog from cursor when subscription skips versions', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 100;
+        cursorState.cursor = 100;
         const provider = new SubscriptionProvider();
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { messages, manager } = subscriptionFixture(provider);
         await manager.start();
 
-        const onChanges = provider.subscribe.mock.calls[0]![2] as (changes: SyncChange[]) => void;
+        const onChanges = provider.subscribe.mock.calls[0]![2];
         await onChanges([buildChange(110)]);
         await vi.runAllTimersAsync();
 
@@ -329,11 +318,6 @@ describe('SubscriptionManager', () => {
     });
 
     it('keeps the durable cursor behind a live gap when backlog pull fails', async () => {
-        const cursorState = (
-            cursorManagerModule as unknown as {
-                __cursorState: { cursor: number };
-            }
-        ).__cursorState;
         cursorState.cursor = 100;
 
         const provider: SyncProvider = makeSubscriptionProvider({
@@ -342,13 +326,7 @@ describe('SubscriptionManager', () => {
                 throw new Error('backlog unavailable');
             }),
         });
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-        const manager = new SubscriptionManager(db as any, provider, {
-            workspaceId: 'ws-1',
-        });
+        const { manager } = subscriptionFixture(provider);
         (manager as unknown as { status: string }).status = 'connected';
 
         await (
@@ -365,7 +343,7 @@ describe('SubscriptionManager', () => {
     });
 
     it('restores an acknowledged echo when a snapshot removed the local revision', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 1;
+        cursorState.cursor = 1;
 
         const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-echo',
@@ -377,15 +355,10 @@ describe('SubscriptionManager', () => {
             })),
         });
 
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { db, messages, manager } = subscriptionFixture(provider);
         await manager.start();
 
-        const onChanges = (provider.subscribe as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![2] as (changes: SyncChange[]) => void;
+        const onChanges = vi.mocked(provider.subscribe).mock.calls[0]![2];
 
         markRecentOpId(testUuid('op-echo'), { dbName: db.name });
 
@@ -403,7 +376,7 @@ describe('SubscriptionManager', () => {
     });
 
     it('advances cursor even when all changes are filtered', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 1;
+        cursorState.cursor = 1;
 
         const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-filtered',
@@ -415,15 +388,10 @@ describe('SubscriptionManager', () => {
             })),
         });
 
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { db, manager } = subscriptionFixture(provider);
         await manager.start();
 
-        const onChanges = (provider.subscribe as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![2] as (changes: SyncChange[]) => void;
+        const onChanges = vi.mocked(provider.subscribe).mock.calls[0]![2];
 
         markRecentOpId(testUuid('op-only'), { dbName: db.name });
 
@@ -433,12 +401,11 @@ describe('SubscriptionManager', () => {
 
         await vi.runAllTimersAsync();
 
-        const cursorState = (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState;
         expect(cursorState.cursor).toBe(5);
     });
 
     it('serializes apply cycles from rapid subscription emissions', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 1;
+        cursorState.cursor = 1;
 
         let release: (() => void) | undefined;
         const barrier = new Promise<void>((resolve) => {
@@ -463,14 +430,9 @@ describe('SubscriptionManager', () => {
             }),
         });
 
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { manager } = subscriptionFixture(provider);
         await manager.start();
-        expect((cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor).toBe(1);
+        expect(cursorState.cursor).toBe(1);
 
         const onChanges = (provider.subscribe as unknown as { mock: { calls: unknown[][] } }).mock
             .calls[0]![2] as (changes: SyncChange[]) => Promise<void> | void;
@@ -486,7 +448,7 @@ describe('SubscriptionManager', () => {
             await Promise.resolve();
         }
 
-        expect((cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor).toBeGreaterThanOrEqual(2);
+        expect(cursorState.cursor).toBeGreaterThanOrEqual(2);
         expect(provider.updateCursor).toHaveBeenCalledTimes(1);
 
         release?.();
@@ -510,12 +472,7 @@ describe('SubscriptionManager', () => {
             })),
         });
 
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { manager } = subscriptionFixture(provider);
         (manager as unknown as { status: string }).status = 'connecting';
         await (manager as unknown as { bootstrap: (generation: number) => Promise<void> }).bootstrap(0);
 
@@ -594,12 +551,7 @@ describe('SubscriptionManager', () => {
 
         const provider: SyncProvider = makeSubscriptionProvider({ id: 'sub-provider-backlog-loop-guard', pull });
 
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { manager } = subscriptionFixture(provider);
         (manager as unknown as { status: string }).status = 'connected';
 
         await expect(
@@ -622,7 +574,7 @@ describe('SubscriptionManager', () => {
     });
 
     it('prefetches next page during bootstrap while applying current page', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 0;
+        cursorState.cursor = 0;
         const cursorApi = (cursorManagerModule as unknown as { getCursorManager: () => { isBootstrapNeeded: ReturnType<typeof vi.fn> } }).getCursorManager();
         cursorApi.isBootstrapNeeded = vi.fn(async () => true) as any;
 
@@ -661,12 +613,7 @@ describe('SubscriptionManager', () => {
 
         const provider: SyncProvider = makeSubscriptionProvider({ id: 'sub-provider-prefetch', pull });
 
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { messages, manager } = subscriptionFixture(provider);
         await manager.start();
 
         // Both pages should have been pulled
@@ -684,7 +631,7 @@ describe('SubscriptionManager', () => {
     });
 
     it('does not await updateCursor during bootstrap (fire-and-forget)', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 0;
+        cursorState.cursor = 0;
         const cursorApi = (cursorManagerModule as unknown as { getCursorManager: () => { isBootstrapNeeded: ReturnType<typeof vi.fn> } }).getCursorManager();
         cursorApi.isBootstrapNeeded = vi.fn(async () => true) as any;
 
@@ -708,12 +655,7 @@ describe('SubscriptionManager', () => {
             }),
         });
 
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { manager } = subscriptionFixture(provider);
 
         // start() should complete without waiting for updateCursor
         await manager.start();
@@ -735,7 +677,7 @@ describe('SubscriptionManager', () => {
     });
 
     it('emits elapsedMs in bootstrap complete hook', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 0;
+        cursorState.cursor = 0;
         const cursorApi = (cursorManagerModule as unknown as { getCursorManager: () => { isBootstrapNeeded: ReturnType<typeof vi.fn> } }).getCursorManager();
         cursorApi.isBootstrapNeeded = vi.fn(async () => true) as any;
 
@@ -749,12 +691,7 @@ describe('SubscriptionManager', () => {
             })),
         });
 
-        const messages = createMemoryTable('id');
-        const tombstones = createMemoryTable('id');
-        const pending_ops = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones, pending_ops });
-
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
+        const { manager } = subscriptionFixture(provider);
         await manager.start();
 
         const completeCall = hookState.doAction.mock.calls.find(
@@ -858,10 +795,8 @@ describe('SubscriptionManager', () => {
 
     it('finishes an in-flight local apply before stop releases the shared subscription', async () => {
         const provider = new SubscriptionProvider();
-        const messages = createMemoryTable('id');
-        const db = createMockDb({ messages, tombstones: createMemoryTable('id'), pending_ops: createMemoryTable('id') });
-        const manager = new SubscriptionManager(db as any, provider, { workspaceId: 'ws-1' });
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 100;
+        const { messages, manager } = subscriptionFixture(provider);
+        cursorState.cursor = 100;
         let release!: () => void;
         const barrier = new Promise<void>(resolve => { release = resolve; });
         const put = messages.put.bind(messages);
@@ -990,7 +925,7 @@ describe('SubscriptionManager', () => {
     });
 
     it.each([{ phase: 'staging', rescan: false }, { phase: 'install', rescan: false }, { phase: 'install', rescan: true }])('pauses on $phase quota (rescan=$rescan) and resumes the retained snapshot without downloading again', async ({ phase, rescan }) => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = rescan ? 10 : 0;
+        cursorState.cursor = rescan ? 10 : 0;
         const db = new Or3DB(`quota-${crypto.randomUUID()}`); await db.open();
         const cursor = cursorManagerModule.getCursorManager(db, { workspaceId: 'ws-1' });
         vi.mocked(cursor.isBootstrapNeeded).mockResolvedValue(!rescan);
@@ -1031,7 +966,7 @@ describe('SubscriptionManager', () => {
     });
 
     it('rescans from a snapshot when pull reports requiresSnapshot', async () => {
-        (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 10;
+        cursorState.cursor = 10;
         const snapshot = vi.fn(async () => ({
             workspaceId: 'ws-1',
             snapshotId: 'snap-1',
