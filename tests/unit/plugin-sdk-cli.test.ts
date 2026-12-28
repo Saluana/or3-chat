@@ -311,6 +311,15 @@ describe('@or3/plugin-sdk standalone CLI', () => {
 
 
 describe('test runner exit status', () => {
+    it('uses a Vitest JavaScript config when the package has no test script', () => {
+        const directory = createPortable('or3-sdk-vitest-');
+        writeFileSync(resolve(directory, 'package.json'), '{}');
+        writeFileSync(resolve(directory, 'vitest.config.js'), 'export default {};');
+        const runner = vi.fn(() => ({ status: 0 })) as never;
+        expect(testV2Package(directory, { runner, args: ['client'] }).command)
+            .toEqual(['bun', 'x', 'vitest', 'run', 'client']);
+    });
+
     it.each([
         { status: null, signal: 'SIGTERM', message: 'terminated by SIGTERM' },
         { status: null, signal: null, error: new Error('spawn failed'), message: 'failed to start: spawn failed' },
