@@ -447,6 +447,7 @@ export async function* openRouterStreamWithRetry(
                 await iterator.return();
             }
         } catch (e) {
+            if (e instanceof Error && e.name === 'AbortError') throw e;
             // Local admission is a final decision for this exact full payload;
             // preserve its structured reason and never treat it as transport.
             if (e instanceof ChatContextAdmissionError) throw e;
