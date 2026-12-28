@@ -193,7 +193,8 @@ export async function bundleClientEntry(
     // single-file plugin keeps working without a bundler.
     assertBundledInput(sourceRoot, resolve(sourceRoot, entry), options.inputs);
     const source = readFileSync(resolve(sourceRoot, entry), 'utf8');
-    if (!trustedHost && unresolvedBareImports(source).length === 0) return;
+    // Portable workers import the entry from a blob URL, without sibling files.
+    if (!trustedHost && moduleSpecifiers(source).length === 0) return;
 
     // The shipped executable runs under Bun. Direct API callers must also use
     // Bun or supply a bundler explicitly.
@@ -202,8 +203,7 @@ export async function bundleClientEntry(
         (globalThis as { Bun?: ClientEntryBundler }).Bun;
     if (!bundler) {
         throw new Error(
-            `${entry} imports a bare specifier, so it must be bundled before it can be packed, ` +
-                'and bundling needs Bun. Run the installed `or3-plugin` executable with Bun on PATH.'
+            `Bundling ${entry} needs Bun. Run the installed \`or3-plugin\` executable with Bun on PATH.`
         );
     }
 
