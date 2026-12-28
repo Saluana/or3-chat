@@ -278,6 +278,37 @@ Bounded retained-metadata queries advertise `retainedStorageMetadata: 'v1'` and
 read deleted materialized file rows for accounting; unknown sizes stay unknown.
 This contract does not authorize physical cleanup for external storage.
 
+## Sync and agent compatibility in the next provider
+
+These changes require the updated provider source and the matching deployed
+Convex backend. Installing the pinned 0.0.33 package alone leaves the previous
+behavior in place. Verify the backend digest and history initialization before
+enabling the updated clients. A provider upgrade does not require a history reset.
+
+- Cleanup removes only a consecutive, expired prefix. Checked pulls verify the
+  physical version sequence before filtering private changes. A missing version
+  leaves the cursor unchanged and requests a new snapshot. Preserve pending
+  edits and let sync finish the download. A stale or repeated delete cannot
+  renew a tombstone.
+- Direct subscriptions report transport and checked-pull errors to the host.
+  A transient failure can reconnect. A protocol mismatch pauses sync until
+  the client and backend agree. The bundled write validator also normalizes
+  legacy message defaults and reserves the last safe integer for clock handling.
+- Direct and gateway clients negotiate Explorer support for the selected
+  workspace. Folder and placement writes and restores require `v1`. If a
+  client reports an update requirement, upgrade before retrying the restore.
+  Keep the source backup intact.
+- While a linked document downloads, the gateway can show its title and up to
+  900 characters of plain text from paragraphs and headings. Only current
+  members can preview visible documents. The excerpt omits embedded files and
+  disappears when the editable copy is ready.
+
+For [durable delegation](/documentation/cloud/background-execution), select
+Convex for both jobs and sync. The host checks both adapters before starting
+a durable turn. An unavailable or restored parent thread can change how a
+stopped job settles. Preserve pending jobs and their history receipts during
+an upgrade. Dot and Muse have additional requirements below.
+
 ## Cloud agent inboxes
 
 [Dot and Muse](/documentation/guides/experimental-agent-chat) require a host with
