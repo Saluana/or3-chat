@@ -5,9 +5,11 @@ import { createAgentSession, setAgentSession } from '~/composables/agents/useAge
 import { agentBinding, agentThread, approvalRequest, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
 import { previewText } from '~/utils/sidebar/agent-history';
 import SidebarAgentsPage from '../SidebarAgentsPage.vue';
+import SideNavHeader from '../SideNavHeader.vue';
 
 vi.mock('#imports', () => ({ useRoute: () => ({}) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
+vi.mock('~/composables/search/useCommandPalette', () => ({ useCommandPalette: () => ({ open: vi.fn() }) }));
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ useActiveSidebarPage: () => ({}) }));
 vi.mock('~/composables/agents/useAgentAccess', () => ({ useAgentAccess: () => ({}) }));
 vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: () => ({}) }));
@@ -26,7 +28,7 @@ async function setup() {
     setAgentSession(session);
     await session.connect();
     const wrapper = mount(SidebarAgentsPage, {
-        global: { stubs: { UButton: true, UIcon: true, AgentAvatar: true, AgentThreadMenu: true, NuxtLink: true, UTooltip: { template: '<div><slot /></div>' } } },
+        global: { stubs: { UIcon: true, AgentAvatar: true, AgentThreadMenu: true, NuxtLink: true, UTooltip: { template: '<div><slot /></div>' } } },
     });
     async function search(sidebarQuery: string) {
         await wrapper.setProps({ sidebarQuery });
@@ -37,6 +39,47 @@ async function setup() {
 }
 
 describe('Agents sidebar', () => {
+    it('labels the agent search separately from the usual title filter', async () => {
+        const wrapper = mount(SideNavHeader, {
+            props: { sidebarQuery: '', agentSearch: true },
+            global: { stubs: { SidebarSearchField: { template: '<input />' } } },
+        });
+        expect(wrapper.get('input').attributes('aria-label')).toBe('Search agents and chats');
+        await wrapper.setProps({ agentSearch: false });
+        expect(wrapper.get('input').attributes('aria-label')).toBe('Filter sidebar by title');
+    });
+
+    it('offers one way to add the first agent', async () => {
+        const { wrapper, session } = await setup();
+        session.state.bindings = [];
+        await nextTick();
+        expect(wrapper.find('[data-add-first]').exists()).toBe(true);
+        expect(wrapper.find('[data-add-agent]').exists()).toBe(false);
+    });
+
+    it('summarizes long histories without hiding activity, the active chat or older search hits', async () => {
+        const { wrapper, session, search } = await setup();
+        session.state.threads = Array.from({ length: 18 }, (_, index) => agentThread({
+            id: String(index), title: 'Topic ' + index, updatedAt: 100 - index, unreadCount: index === 16 ? 1 : 0,
+        }));
+        session.state.activeThreadId = '17';
+        session.state.approvals.push(approvalRequest({ threadId: '15' }));
+        await nextTick();
+        await wrapper.get('[aria-expanded]').trigger('click');
+        expect(wrapper.findAll('.history-row')).toHaveLength(11);
+        expect(wrapper.get('.history-open[aria-current]').text()).toContain('Topic 17');
+        expect(wrapper.find('.history-row [aria-label="Needs permission"]').exists()).toBe(true);
+        expect(wrapper.find('.history-row [aria-label="New activity"]').exists()).toBe(true);
+        await search('Topic 14');
+        expect(wrapper.findAll('.history-row')).toHaveLength(1);
+        expect(wrapper.get('mark').text()).toBe('Topic 14');
+        expect(wrapper.find('[data-more-chats]').exists()).toBe(false);
+        await search('');
+        await wrapper.get('[data-more-chats]').trigger('click');
+        expect(wrapper.findAll('.history-row')).toHaveLength(18);
+        expect(wrapper.find('[data-more-chats]').exists()).toBe(false);
+    });
+
     it('adds an agent in place, and in the Mac app also opens the agents page', async () => {
         const here = await setup();
         expect(here.wrapper.find('[data-add-agent]').exists()).toBe(true);
@@ -78,7 +121,7 @@ describe('Agents sidebar', () => {
         expect(wrapper.get('mark').text()).toBe('Flight.txt');
         expect(wrapper.text()).toContain('<img>');
         expect(wrapper.find('img').exists()).toBe(false);
-        expect(wrapper.text()).not.toContain('Start a conversation');
+        expect(wrapper.text()).not.toContain('Start a chat');
         await search('');
         expect(wrapper.find('.history-row').exists()).toBe(false);
         await wrapper.get('[aria-expanded]').trigger('click');

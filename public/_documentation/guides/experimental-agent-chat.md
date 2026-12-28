@@ -32,7 +32,7 @@ Only link a local OR3 app and plugins you trust. Code running in that browser or
 
 ## Connect an agent
 
-Select **Agents** below **Projects**, then **+ Agent** at the top. Turn on Agents if prompted and choose **Connect**. For a single agent, this opens the first chat. The connector detects installed agents and uses their existing account settings.
+Open **Agents** in the sidebar. Choose **Add agent** for the first one or **+ Agent** to add another. Turn on Agents if prompted and choose **Connect**. For a single agent, this opens the first chat. The connector detects installed agents and uses their existing account settings.
 
 One program can hold several agents: Hermes and Codex have profiles, and OpenClaw can have more than one agent. They share a row that says how many there are. Choose **Connect**, untick any you don’t want, then choose **Add**. Each one you add gets its own row in the sidebar and its own chats, with its own name and picture if it has them. If one can’t be added, the others stay. Read what it says, then choose **Try again**.
 
@@ -40,7 +40,7 @@ Agents you make later are never added for you. When you choose **+ Agent** again
 
 Home mixes your five most recent agent conversations with chats and documents by last activity. Select a bird or title to reopen the chat. Search Home by title or agent name to find older conversations. Empty chats aren’t listed unless one is open.
 
-Agents stay in the order you added them. Select an agent’s bird or name to open its latest conversation in an OR3 tab. The bird, or the agent’s own picture, appears on Home, in the workspace tab and above the chat. Birds blink and glance around independently. Closed eyes and floating Zs mean the agent is unavailable. Check its status in **Agents** to see why. The bird wakes when it reconnects. With reduced motion enabled, the awake and sleeping poses stay still. The row shows a preview of the latest message when connected. If the agent has several conversations, select the arrow beside its name to see them all. Search in **Agents** opens the matching conversations and highlights what matched. It covers titles and recent messages.
+Agents stay in the order you added them. Select an agent’s bird or name to open its latest conversation in an OR3 tab. The bird, or the agent’s own picture, appears on Home, in the workspace tab and above the chat. Birds blink and glance around independently. Closed eyes and floating Zs mean the agent is unavailable. Check its status in **Agents** to see why. The bird wakes when it reconnects. With reduced motion enabled, the awake and sleeping poses stay still. The row shows a preview of the latest message when connected. Select the arrow beside an agent to see its eight most recent chats. The current chat, unread chats and requests waiting for you stay visible even when they’re older. Choose **Show more** for earlier chats. Search in **Agents** checks titles and recent messages, including chats outside the visible list, and highlights matches.
 
 To start a chat, select the **+** beside an agent. You can also open the main **+** menu and pick one under **Agents**. With one connected agent, the menu shows it directly. If you already have an empty chat with that agent, OR3 opens it instead of adding another. A chat with unsent text is marked **Draft**. Drafts last until you close or reload the tab. Use the workspace tabs to switch between chats, documents and agents.
 
@@ -56,7 +56,7 @@ Type **/** at the start of a message to browse the connected agent’s commands.
 
 Codex and Hermes conversations start in a separate OR3 folder. To work somewhere else, select the folder shown in the empty chat before your first message. You can also change it in the chat’s settings. A folder picker opens on the computer running the connector. New conversations with that agent then start in the same folder, and **Reset** returns to the OR3 folder. Your home folder, the top of the disk and OR3’s private data can’t be chosen. Once a conversation starts it keeps its folder, and so do its forks. Choosing a folder doesn’t change the agent’s permissions. If no picker can open, run the command shown there instead. It sets the folder for new conversations.
 
-Select the **shield** beside the composer settings to see the session’s permission mode. Codex offers file, network and approval controls. Hermes controls approval for edits. Review the selected mode and working folder, then choose **Change permissions** to apply it. A less restrictive mode may let the agent take actions without asking you first.
+Select the **shield** beside the composer settings to see the session’s permission mode. Codex offers file, network and approval controls. Hermes controls approval for edits. Review the selected mode and this chat’s working folder, then choose **Change permissions** to apply it. A less restrictive mode may let the agent take actions without asking you first.
 
 When an agent offers `/retry`, select **Retry** under its latest reply to review the command. Choose **Run command** to repeat the request or **Cancel** to go back. Finish or clear any draft first. A retry can repeat actions and incur charges.
 

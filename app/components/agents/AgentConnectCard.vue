@@ -21,6 +21,7 @@ const props = defineProps<{
     /** The personal opt-in, offered once above the rows. */
     userEnabled: boolean;
     busy?: boolean;
+    blocked?: boolean;
     /** Its own sign-in page is open. */
     signingIn?: boolean;
     /** OR3 can't start its sign-in here, so only the command helps. */
@@ -47,9 +48,12 @@ const confirmed = ref(false);
 const iconMore = useIcon('ui.chevron.down');
 const iconWarning = useIcon('ui.warning');
 const detailsOpen = ref(false);
-const setupOpen = ref(false);
+const setupOpen = ref<boolean>();
 const disconnecting = ref(false);
 watch(() => [detailsOpen.value, props.card.connectedBindingId], () => { disconnecting.value = false; });
+watch([() => props.manualSignIn, () => props.card.status, () => props.card.recoveryAction?.kind], () => {
+    setupOpen.value = undefined;
+});
 const connected = computed(() => !!props.card.connectedBindingId);
 
 const practice = computed(() => props.card.agentKey === 'simulated');
@@ -76,7 +80,7 @@ const installLabel = computed(() => {
     }
 });
 const showSetup = computed(() => needsSetup.value && !installLabel.value && !canSignIn.value &&
-    !installing.value && !failed.value && (setupOpen.value || props.manualSignIn));
+    !installing.value && !failed.value && (setupOpen.value ?? !!props.manualSignIn));
 const folder = computed(() => props.card.workingDirectory.path);
 const existingProject = computed(() => !props.card.workingDirectory.isDefaultSafeDir);
 watch(folder, () => { confirmed.value = false; });
@@ -105,16 +109,29 @@ const facts = computed(() => {
     ].filter(([, value]) => value);
 });
 
-const ready = computed(() => props.userEnabled && (!existingProject.value || confirmed.value));
+const ready = computed(() => props.userEnabled && !props.blocked && (!existingProject.value || confirmed.value));
 
 /** The button is replaced as the row moves on. A keyboard that was on it stays on it. */
 const row = ref<HTMLElement>();
-watch(() => [installing.value, failed.value, needsSetup.value, connected.value, props.signingIn].join(), async () => {
+watch(() => [installing.value, failed.value, needsSetup.value, connected.value, props.signingIn, canSignIn.value].join(), async () => {
     const held = row.value?.querySelector('.connect-row__action') === document.activeElement;
     if (!held) return;
     await nextTick();
     row.value?.querySelector<HTMLElement>('button.connect-row__action')?.focus();
 });
+
+async function confirmDisconnect(confirm: boolean) {
+    disconnecting.value = confirm;
+    await nextTick();
+    row.value?.querySelector<HTMLElement>(confirm ? '[data-keep-connected]' : '[data-disconnect]')?.focus();
+}
+
+function cancelDisconnect(event: KeyboardEvent) {
+    if (!disconnecting.value || props.busy) return;
+    event.stopPropagation();
+    event.preventDefault();
+    void confirmDisconnect(false);
+}
 
 function connect() {
     if (ready.value && !props.busy) emit('connect');
@@ -123,7 +140,7 @@ function connect() {
 
 <template>
     <article ref="row" class="connect-row" :class="{ 'connect-row--compact': compact }" :aria-labelledby="`${ids}-title`">
-        <header class="connect-row__header agent-wide-row">
+        <header class="connect-row__header" :class="{ 'agent-wide-row': !compact }">
             <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar"
                 :sleeping="presence ? !presence.online : needsSetup && !installing" />
             <h3 :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
@@ -146,17 +163,18 @@ function connect() {
             <template v-else-if="needsSetup">
                 <UButton v-if="signingIn" color="neutral" variant="soft" class="connect-row__action"
                     data-cancel-sign-in aria-label="Cancel sign-in" @click="emit('cancel-sign-in')">Cancel</UButton>
-                <UButton v-else-if="installLabel" color="primary" :variant="installLabel === 'Connect' ? 'solid' : 'soft'"
+                <UButton v-else-if="installLabel" color="primary" variant="soft"
                     class="connect-row__action" data-install :aria-label="`${installLabel} ${fullName}`" :disabled="busy"
                     :loading="busy" @click="emit('install', installLabel === 'Connect')">{{ installLabel }}</UButton>
-                <UButton v-else-if="canSignIn" color="primary" :variant="app ? 'soft' : 'solid'" class="connect-row__action"
-                    data-sign-in :aria-label="app ? `Sign in to ${fullName}` : card.recoveryAction!.label" :disabled="busy"
+                <UButton v-else-if="canSignIn" color="primary" variant="soft" class="connect-row__action"
+                    data-sign-in :aria-label="app ? `Sign in to ${fullName}` : card.recoveryAction!.label" :disabled="busy || blocked"
                     @click="emit('sign-in')">Sign in</UButton>
-                <UButton v-else-if="!showSetup" color="neutral" variant="soft" class="connect-row__action" data-setup
-                    :aria-label="`Set up ${fullName}`" @click="setupOpen = true">Set up</UButton>
-                <span v-else class="connect-row__action" aria-hidden="true" />
+                <UButton v-else color="neutral" variant="soft" class="connect-row__action" data-setup
+                    :aria-label="showSetup ? `Hide setup for ${fullName}` : `Set up ${fullName}`"
+                    :aria-expanded="showSetup" :aria-controls="showSetup ? `${ids}-setup` : undefined"
+                    @click="setupOpen = !showSetup">{{ showSetup ? 'Hide setup' : 'Set up' }}</UButton>
             </template>
-            <UButton v-else :color="practice ? 'neutral' : 'primary'" :variant="practice ? 'soft' : 'solid'"
+            <UButton v-else :color="practice ? 'neutral' : 'primary'" variant="soft"
                 class="connect-row__action" data-connect :aria-label="`Connect ${fullName}`"
                 :disabled="!ready || busy" :loading="busy" @click="connect">Connect</UButton>
         </header>
@@ -169,10 +187,10 @@ function connect() {
 
         <p v-if="error" role="alert" class="connect-row__error">{{ error }}</p>
 
-        <div v-if="showSetup" class="connect-row__setup">
+        <div v-if="showSetup" :id="`${ids}-setup`" class="connect-row__setup">
             <p>{{ card.prerequisiteHint }} {{ card.recoveryAction?.instructions }}</p>
             <AgentCommand v-if="card.recoveryAction?.displayCommand" :command="card.recoveryAction.displayCommand" />
-            <UButton color="primary" class="self-start" :loading="busy" :disabled="busy"
+            <UButton color="primary" variant="soft" class="self-start" :loading="busy" :disabled="busy || blocked"
                 @click="emit('check-again')">Check again</UButton>
         </div>
 
@@ -196,15 +214,18 @@ function connect() {
                 </dd>
             </template>
         </dl>
-        <div v-if="app && detailsOpen && card.connectedBindingId" class="connect-row__disconnect">
+        <div v-if="app && detailsOpen && card.connectedBindingId" class="connect-row__disconnect"
+            @keydown.esc="cancelDisconnect">
             <template v-if="disconnecting">
-                <p>{{ product }}, its sign-in and your files stay as they are. Your chats come back when you connect it again.</p>
+                <p :id="`${ids}-disconnect`">{{ product }}, its sign-in and your files stay as they are. Your chats come back when you connect it again.</p>
                 <UButton size="sm" color="error" data-confirm-disconnect :loading="busy" :disabled="busy"
+                    :aria-describedby="`${ids}-disconnect`"
                     @click="emit('disconnect', card.connectedBindingId)">Disconnect</UButton>
-                <UButton size="sm" color="neutral" variant="ghost" :disabled="busy" @click="disconnecting = false">Keep connected</UButton>
+                <UButton size="sm" color="neutral" variant="ghost" data-keep-connected :disabled="busy"
+                    :aria-describedby="`${ids}-disconnect`" @click="confirmDisconnect(false)">Keep connected</UButton>
             </template>
             <UButton v-else size="sm" color="error" variant="ghost" data-disconnect :aria-label="`Disconnect ${fullName}`"
-                @click="disconnecting = true">Disconnect</UButton>
+                @click="confirmDisconnect(true)">Disconnect</UButton>
         </div>
     </article>
 </template>
@@ -234,7 +255,7 @@ function connect() {
 }
 .connect-row__setup { display: flex; flex-direction: column; gap: 0.625rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .connect-row__setup p { margin: 0; }
-.connect-row__consent { display: flex; align-items: flex-start; gap: 0.5rem; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.connect-row__consent { display: flex; align-items: flex-start; gap: 0.5rem; padding-block: 0.375rem; font-size: 0.8125rem; overflow-wrap: anywhere; cursor: pointer; }
 .connect-row__consent input { width: 1.125rem; height: 1.125rem; flex: none; margin-top: 0.0625rem; accent-color: var(--md-primary); }
 .connect-row__facts { display: grid; grid-template-columns: 5rem 1fr; gap: 0.375rem 0.75rem; margin: 0; font-size: 0.8125rem; }
 .connect-row__facts dt { color: var(--md-on-surface-variant); }

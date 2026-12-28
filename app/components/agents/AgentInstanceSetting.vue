@@ -56,13 +56,12 @@ async function save(next: boolean) {
 </script>
 
 <template>
-    <div class="flex flex-col gap-3 rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
+    <div class="flex items-center justify-between gap-4 px-4 py-4 sm:px-5 sm:gap-6"
         data-agent-instance-setting>
         <div class="min-w-0 flex-1">
-            <p :id="`${ids}-label`" class="text-sm font-medium">Agents (Experimental)</p>
+            <p :id="`${ids}-label`" class="text-sm font-medium">Agents</p>
             <p :id="`${ids}-help`" class="mt-1 text-sm text-(--md-on-surface-variant)">
-                Lets people chat with agents on their own computers. Turning this off hides Agents for everyone on this
-                OR3. It doesn’t stop a connector already running on someone’s computer.
+                Turning this off hides Agents for everyone on this server. It doesn’t stop a connector already running on someone’s computer.
             </p>
             <p v-if="forbidden" role="status" class="mt-1 text-sm text-(--md-on-surface-variant)">Only a super admin can see or change this.</p>
             <p v-if="error" role="alert" class="mt-1 text-sm text-(--md-error)">{{ error }}</p>

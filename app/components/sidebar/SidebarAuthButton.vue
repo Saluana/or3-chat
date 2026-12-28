@@ -273,9 +273,9 @@ const needsConnection = computed(() => !openRouterActive.value && !openAi.value.
     !agents?.bindings.length);
 const openRouterStatus = computed(() => {
     if (isConnected.value) return 'Your key';
-    if (browserStep.value === 'waiting') return isLoggingIn.value ? 'Almost done' : 'Continue in your browser';
+    if (browserStep.value === 'waiting') return isLoggingIn.value ? 'Saving your connection…' : 'Continue in your browser';
     if (browserStep.value === 'offline') return 'You’re offline';
-    if (browserStep.value === 'failed') return 'Wasn’t connected, try again';
+    if (browserStep.value === 'failed') return 'Couldn’t connect. Try again.';
     if (isManaged.value) return 'Managed by your administrator';
     if (usingInstanceKey.value) return 'Workspace key';
     return 'Not connected';

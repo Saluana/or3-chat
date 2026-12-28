@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** The agent row of the "+" create menu. One agent starts directly. Several open AgentPicker. */
 import { computed } from 'vue';
+import { useIcon } from '~/composables/useIcon';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { agentName } from '~~/shared/agents/names';
@@ -16,6 +17,7 @@ const emit = defineEmits<{ select: [bindingId: string]; choose: [] }>();
 
 const { connected } = useAgentNavigation();
 const viewOnly = useViewOnlyAccess();
+const chevron = useIcon('ui.chevron.right');
 const only = computed(() => connected.value.length === 1 ? connected.value[0] : undefined);
 </script>
 
@@ -29,8 +31,9 @@ const only = computed(() => connected.value.length === 1 ? connected.value[0] : 
             <AgentAvatar v-if="only" :agent-key="only.agentKey" :avatar="only.avatar" size="tab" />
             <UIcon v-else name="i-lucide-bot" class="w-[18px] h-[18px]" />
         </span>
-        <AgentAvatar v-else-if="only" :agent-key="only.agentKey" :avatar="only.avatar" size="sm" class="-mx-[1.5px]" />
-        <UIcon v-else name="i-lucide-bot" class="mobile-nav-menu-icon" />
+        <AgentAvatar v-else-if="only" :agent-key="only.agentKey" :avatar="only.avatar" size="sm" class="-mx-[0.5px]" />
+        <UIcon v-else name="i-lucide-bot" class="size-5 shrink-0" />
         <span class="min-w-0 truncate">{{ only ? agentName(only) : 'Agents' }}</span>
+        <UIcon v-if="!only" :name="chevron" aria-hidden="true" class="ms-auto size-4 shrink-0 text-(--md-on-surface-variant)" />
     </button>
 </template>

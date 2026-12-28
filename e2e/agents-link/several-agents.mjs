@@ -141,6 +141,14 @@ try {
     await expect(claw.locator('[data-pick="openclaw:default/research"] img, [data-pick$="research"] img')).toHaveCount(1);
     await claw.locator('[data-pick]').filter({ hasText: 'Writer' }).locator('input').uncheck();
     await shot('2-choosing');
+    await tab.setViewportSize({ width: 320, height: 510 });
+    await shot('2-choosing-320');
+    const collapse = await claw.locator('[data-open-list]').boundingBox();
+    const title = await claw.locator('h3').first().boundingBox();
+    assert.ok(collapse && title && collapse.y <= title.y + title.height, 'Collapse stays beside the product name');
+    assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await tab.setViewportSize({ width: 1280, height: 800 });
+    await tab.waitForTimeout(500);
     const adding = performance.now();
     await claw.locator('[data-add-agents]').click();
     await expect(dialog.locator('[data-cancel-list]')).toHaveCount(0);

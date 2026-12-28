@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /** The Mac app's own settings. The shell keeps them. A switch moves with the press, and back if the shell says no. */
-import { computed, onMounted, ref, useId } from 'vue';
+import { computed, onMounted, ref, useId, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import type { DesktopSettings, DesktopSettingsChange } from '../../../packages/agent-link/src/contract';
+import { refocus } from '~/components/agents/link/refocus';
 import { desktopBridge, screenRoute } from './shell';
 import { useServer } from './useServer';
 import '~/components/agents/agent-rows.css';
@@ -19,6 +20,12 @@ async function forget() {
     await server.forget();
     if (!inUse.value) emit('forgotten');
 }
+const section = ref<HTMLElement>();
+/** Sign in turns into Cancel, and then into what can be done with the server. */
+watch(doing, now => {
+    if (now === 'signing-in') void refocus(section.value, '[data-cancel-sign-in]');
+    else if (!now) void refocus(section.value, '[data-sign-in], [data-forget-server] + [data-switch-server]');
+});
 const switchServer = () => router.push(screenRoute('server'));
 
 let asked = 0;
@@ -57,10 +64,10 @@ const switches = computed(() => [
             <UButton v-if="!settings" color="neutral" variant="link" class="px-1" @click="apply()">Try again</UButton>
         </p>
         <template v-if="settings || !error">
-            <section class="desktop-settings__server" :aria-labelledby="`${ids}-server`" :aria-busy="doing !== ''">
+            <section ref="section" class="desktop-settings__server" :aria-labelledby="`${ids}-server`" :aria-busy="doing !== ''">
                 <div class="desktop-settings__text">
                     <span :id="`${ids}-server`" class="desktop-settings__label">{{ inUse ? host : 'No account' }}</span>
-                    <span class="desktop-settings__hint" role="status">{{ doing === 'signing-in' ? 'Finish signing in in your browser.' : '' }}</span>
+                    <span class="desktop-settings__hint" role="status">{{ doing === 'signing-in' ? 'Continue in your browser to sign in.' : '' }}</span>
                     <span v-if="problem" role="alert" class="desktop-settings__error">{{ problem }}</span>
                 </div>
                 <div class="desktop-settings__actions">

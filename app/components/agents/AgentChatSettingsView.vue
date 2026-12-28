@@ -44,6 +44,7 @@ const iconMute = useIcon('notification.bell');
 const iconSettings = useIcon('ui.settings');
 const iconConnection = useIcon('connectors.connector');
 const iconFolder = useIcon('sidebar.folder');
+const iconShield = useIcon('ui.shield');
 const iconDelete = useIcon('ui.trash');
 
 const thread = computed(() => props.thread ?? session.state.threads.find(t => t.id === props.threadId));
@@ -70,7 +71,29 @@ const error = ref('');
 const confirmingDisconnect = ref(false);
 const editingName = ref(false);
 const nextName = ref('');
+const renameError = ref('');
+const panel = ref<HTMLElement>();
 const nameInput = ref<HTMLInputElement>();
+
+async function focusControl(selector: string) {
+    await nextTick();
+    panel.value?.querySelector<HTMLElement>(selector)?.focus();
+}
+
+function finishRename() {
+    if (busy.value) return;
+    editingName.value = false;
+    renameError.value = '';
+    void focusControl('[data-rename]');
+}
+
+function confirmDisconnect(confirm: boolean) {
+    if (busy.value) return;
+    confirmingDisconnect.value = confirm;
+    error.value = '';
+    void focusControl(confirm ? '[data-keep-connected]' : '[data-disconnect]');
+}
+
 /** Tooltips only follow hover and keyboard focus, so a tap opens this one. */
 const aboutOpen = ref(false);
 const about = computed(() => binding.value
@@ -80,8 +103,9 @@ const about = computed(() => binding.value
 async function startRename() {
     nextName.value = name.value;
     editingName.value = true;
-    error.value = '';
+    renameError.value = '';
     await nextTick();
+    nameInput.value?.focus();
     nameInput.value?.select();
 }
 
@@ -89,11 +113,10 @@ async function saveName() {
     const current = binding.value;
     const next = nextName.value.trim();
     if (!current || !next || busy.value) return;
-    if (next === name.value || (await run(() => session.renameAgent(current.id, next)))?.ok) {
-        editingName.value = false;
+    if (next === name.value || (await run(() => session.renameAgent(current.id, next), renameError))?.ok) {
+        finishRename();
     }
 }
-const backButton = ref<HTMLButtonElement | null>(null);
 const title = computed(() => view.value === 'devices' ? 'Devices'
     : view.value === 'connection' ? 'Connection' : 'Agent settings');
 
@@ -105,28 +128,28 @@ watch(() => props.threadId, () => {
     confirmingDisconnect.value = false;
 });
 
-async function go(next: View) {
+function go(next: View, focus = '[data-back]') {
     view.value = next;
     editingName.value = false;
     error.value = '';
     confirmingDisconnect.value = false;
-    await nextTick();
-    backButton.value?.focus();
+    void focusControl(focus);
 }
 
 function back() {
-    void go(view.value === 'devices' ? 'connection' : 'main');
+    if (view.value === 'devices') go('connection', '[data-devices]');
+    else go('main', '[data-connection]');
 }
 
 /** Results for a thread the user has since left are ignored. */
-async function run<T>(action: () => Promise<AgentActionResult<T>>): Promise<AgentActionResult<T> | null> {
+async function run<T>(action: () => Promise<AgentActionResult<T>>, problem = error): Promise<AgentActionResult<T> | null> {
     const threadId = props.threadId;
     busy.value = true;
-    error.value = '';
+    problem.value = '';
     const result = await action();
     if (props.threadId !== threadId) return null;
     busy.value = false;
-    if (!result.ok) error.value = result.error;
+    if (!result.ok) problem.value = result.error;
     return result;
 }
 
@@ -170,34 +193,37 @@ async function disconnect() {
 </script>
 
 <template>
-    <div class="agent-settings" :data-view="view">
+    <div ref="panel" class="agent-settings" :data-view="view">
         <header class="agent-settings__header">
             <template v-if="view === 'main' && binding">
                 <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :sleeping="!online" />
                 <form v-if="editingName" class="agent-settings__rename" @submit.prevent="saveName"
-                    @keydown.esc.stop.prevent="editingName = false">
+                    @keydown.esc.stop.prevent="finishRename">
                     <input ref="nameInput" v-model="nextName" aria-label="Agent name" maxlength="60"
-                        class="agent-settings__input" :disabled="busy" />
-                    <UButton type="submit" size="sm" :disabled="busy || !nextName.trim()">Save</UButton>
+                        class="agent-settings__input" :disabled="busy" :aria-invalid="renameError ? true : undefined"
+                        :aria-describedby="renameError ? `${ids}-rename-error` : undefined" />
+                    <UButton type="submit" size="sm" :loading="busy" :disabled="busy || !nextName.trim()">Save</UButton>
                     <UButton type="button" color="neutral" variant="ghost" size="sm" :disabled="busy"
-                        @click="editingName = false">Cancel</UButton>
+                        @click="finishRename">Cancel</UButton>
+                    <p v-if="renameError" :id="`${ids}-rename-error`" class="agent-settings__error" role="alert">{{ renameError }}</p>
                 </form>
                 <div v-else class="agent-settings__identity">
                     <div class="agent-settings__line">
-                        <h2 class="agent-settings__name">{{ name }}</h2>
+                        <h2 class="agent-settings__name" :title="name">{{ name }}</h2>
                         <UButton v-if="!linked" color="neutral" variant="ghost" size="xs" square aria-label="Rename agent" data-rename
                             :disabled="busy" @click="startRename">
                             <UIcon :name="iconRename" class="size-3.5" />
                         </UButton>
                     </div>
                     <div class="agent-settings__line">
-                        <p class="agent-settings__status" :data-online="online">
+                        <p class="agent-settings__status" :data-online="online" :title="binding.hostName">
                             <span class="agent-settings__dot" aria-hidden="true" />
-                            <span class="truncate"><span role="status">{{ presence.label }}</span> · {{ binding.hostName.replace(/\.local$/, '') }}</span>
+                            <span role="status" class="truncate shrink-0 max-w-full">{{ presence.label }}</span>
+                            <span class="truncate ms-1">{{ binding.hostName.replace(/\.local$/, '') }}</span>
                         </p>
                         <UTooltip v-model:open="aboutOpen" :text="about" :delay-duration="150" disable-closing-trigger
                             :content="{ side: 'top', collisionPadding: 12 }"
-                            :ui="{ content: 'h-auto max-w-64 px-3 py-2', text: 'whitespace-normal text-pretty leading-relaxed' }">
+                            :ui="{ content: 'h-auto max-w-64 px-3 py-2', text: 'whitespace-normal wrap-anywhere text-pretty leading-relaxed' }">
                             <UButton color="neutral" variant="ghost" size="xs" square data-about
                                 :aria-label="`About ${name}`" @click="aboutOpen = true">
                                 <UIcon :name="iconAbout" class="size-3.5" />
@@ -207,7 +233,7 @@ async function disconnect() {
                 </div>
             </template>
             <template v-else>
-                <button v-if="view !== 'main'" ref="backButton" type="button" class="agent-settings__back"
+                <button v-if="view !== 'main'" data-back type="button" class="agent-settings__back"
                     :aria-label="view === 'devices' ? 'Back to connection' : 'Back to agent settings'" @click="back">
                     <UIcon :name="iconBack" class="size-4" />
                 </button>
@@ -238,8 +264,10 @@ async function disconnect() {
                 </button>
                 <div v-if="thread && folder && binding.protocol === 'acp'" class="agent-settings__row" data-folder>
                     <UIcon :name="iconFolder" class="agent-settings__icon" aria-hidden="true" />
-                    <span class="agent-settings__row-title">Folder</span>
-                    <span class="agent-settings__value" :title="folder.path">{{ folderName }}</span>
+                    <div class="agent-settings__folder">
+                        <span class="agent-settings__row-title">Folder</span>
+                        <span class="agent-settings__value" :title="folder.path">{{ folderName }}</span>
+                    </div>
                     <template v-if="canChooseFolder">
                         <UButton v-if="!folder.isDefaultSafeDir && !choosing" type="button" color="neutral" variant="ghost" size="xs"
                             data-folder-default @click="setFolder('default')">Reset</UButton>
@@ -258,14 +286,15 @@ async function disconnect() {
                 <p v-if="choosing" role="status" class="sr-only">Choose a folder in the window on {{ binding.hostName }}.</p>
                 <AgentCommand v-if="folderCommand" :command="folderCommand" class="mx-2" />
                 <div v-if="thread && catalog?.permission && !showAgents" class="agent-settings__row">
+                    <UIcon :name="iconShield" class="agent-settings__icon" aria-hidden="true" />
                     <span class="agent-settings__row-title">{{ binding.agentKey === 'hermes' ? 'Edit permissions' : 'Permissions' }}</span>
                     <span v-if="linked" class="agent-settings__muted">{{ onComputer }}</span>
                     <AgentPermissionSelector v-else :thread-id="thread.id" settings :disabled="busy" />
                 </div>
-                <div v-if="thread" class="agent-settings__row">
+                <div v-if="thread" class="agent-settings__row agent-settings__toggle">
                     <UIcon :name="iconMute" class="agent-settings__icon" aria-hidden="true" />
-                    <span :id="`${ids}-mute`" class="agent-settings__row-title">Mute notifications</span>
-                    <USwitch :aria-labelledby="`${ids}-mute`" size="sm" :model-value="thread.muted" :disabled="busy"
+                    <label :for="`${ids}-mute`" class="agent-settings__row-title">Mute notifications</label>
+                    <USwitch :id="`${ids}-mute`" size="sm" :model-value="thread.muted" :disabled="busy"
                         @update:model-value="run(() => session.setMuted(thread!.id, $event))" />
                 </div>
                 <a v-if="dashboardUrl" class="agent-settings__row" data-open-dashboard :href="dashboardUrl"
@@ -291,9 +320,9 @@ async function disconnect() {
             </div>
 
             <div v-else-if="view === 'connection'" class="agent-settings__group">
-                <div v-if="!linked" class="agent-settings__row">
-                    <span :id="`${ids}-pause`" class="agent-settings__row-title">Pause new messages</span>
-                    <USwitch data-pause :aria-labelledby="`${ids}-pause`" size="sm" :model-value="paused" :disabled="busy || session.state.host?.paused"
+                <div v-if="!linked" class="agent-settings__row agent-settings__toggle">
+                    <label :for="`${ids}-pause`" class="agent-settings__row-title">Pause new messages</label>
+                    <USwitch data-pause :id="`${ids}-pause`" size="sm" :model-value="paused" :disabled="busy || session.state.host?.paused"
                         @update:model-value="run(() => session.setPaused(binding!.id, $event))" />
                 </div>
                 <button v-if="!linked" type="button" class="agent-settings__row" data-devices @click="go('devices')">
@@ -308,15 +337,16 @@ async function disconnect() {
                     <p class="agent-settings__muted px-2 py-2">To pause or disconnect this agent, {{ onComputer.replace('Do', 'do') }}.</p>
                     <LinkedUnlink class="px-2 pb-2" />
                 </template>
-                <div v-else-if="confirmingDisconnect" class="agent-settings__confirm">
+                <div v-else-if="confirmingDisconnect" class="agent-settings__confirm" @keydown.esc.stop.prevent="confirmDisconnect(false)">
                     <p class="agent-settings__muted">{{ name }}, its sign-in and your files stay as they are. Your chats come back when you add it again.</p>
                     <div class="agent-settings__actions">
+                        <UButton size="sm" color="neutral" variant="ghost" data-keep-connected :disabled="busy"
+                            @click="confirmDisconnect(false)">Keep connected</UButton>
                         <UButton size="sm" color="error" data-confirm-disconnect :loading="busy" :disabled="busy" @click="disconnect">Disconnect</UButton>
-                        <UButton size="sm" color="neutral" variant="ghost" @click="confirmingDisconnect = false">Keep connected</UButton>
                     </div>
                 </div>
                 <button v-else type="button" class="agent-settings__row agent-settings__row--danger" data-disconnect
-                    @click="confirmingDisconnect = true">
+                    :disabled="busy" @click="confirmDisconnect(true)">
                     <span class="agent-settings__row-title">Disconnect…</span>
                 </button>
             </div>
@@ -351,22 +381,32 @@ async function disconnect() {
 .agent-settings__status { display: flex; min-width: 0; align-items: center; gap: 0.375rem; margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); }
 .agent-settings__dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--md-outline); }
 .agent-settings__status[data-online='true'] .agent-settings__dot { background: var(--md-success); }
-.agent-settings__rename { display: flex; flex: 1; min-width: 0; min-height: 3rem; align-items: center; gap: 0.25rem; }
-.agent-settings__input { flex: 1; min-width: 0; min-height: 2.25rem; padding: 0.25rem 0.5rem; border: var(--md-border-width) solid var(--md-outline-variant); border-radius: var(--md-border-radius-small); background: var(--md-surface); color: var(--md-on-surface); font-size: 1rem; }
-.agent-settings__body { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 0.75rem; overflow-y: auto; overscroll-behavior-y: contain; padding: 0.625rem 0.625rem var(--chat-settings-scroll-end, 0.625rem); }
+.agent-settings__rename { display: flex; flex-wrap: wrap; flex: 1; min-width: 0; min-height: 3rem; align-items: center; gap: 0.25rem; }
+.agent-settings__rename .agent-settings__error { flex-basis: 100%; }
+.agent-settings__input { flex: 1 1 6rem; min-width: 0; min-height: 2.25rem; padding: 0.25rem 0.5rem; border: var(--md-border-width) solid var(--md-outline-variant); border-radius: var(--md-border-radius-small); background: var(--md-surface); color: var(--md-on-surface); font-size: 1rem; }
+.agent-settings__body { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 0.75rem; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 0.625rem var(--chat-settings-scroll-end, 0.625rem); padding: 0.625rem 0.625rem var(--chat-settings-scroll-end, 0.625rem); }
 .agent-settings__body > * { flex-shrink: 0; }
 .agent-settings__group { display: flex; flex-direction: column; gap: 0.125rem; }
 .agent-settings__row { display: flex; width: 100%; min-height: 2.75rem; align-items: center; gap: 0.75rem; padding: 0.375rem 0.5rem; border-radius: var(--md-border-radius-small); text-align: start; color: inherit; text-decoration: none; }
+.agent-settings__toggle { position: relative; }
+.agent-settings__toggle label::after { position: absolute; inset: 0; content: ''; }
+.agent-settings__toggle:not(:has(:disabled)) label { cursor: pointer; }
+.agent-settings__toggle > :last-child { position: relative; }
+.agent-settings__toggle:not(:has(:disabled)):hover,
 button.agent-settings__row:hover:not(:disabled), a.agent-settings__row:hover { background: var(--md-surface-hover); }
 button.agent-settings__row:disabled { opacity: 0.55; }
 .agent-settings__row--danger { color: var(--md-error); }
 .agent-settings__row:focus-visible, .agent-settings__back:focus-visible, .agent-settings__input:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); }
 .agent-settings__icon { flex: none; width: 1rem; height: 1rem; color: var(--md-on-surface-variant); }
-.agent-settings__row-title { flex: 1; min-width: 0; font-size: 0.875rem; font-weight: 500; }
+.agent-settings__row-title { flex: 1; min-width: min-content; font-size: 0.875rem; font-weight: 500; }
 .agent-settings__row--danger .agent-settings__icon { color: inherit; }
+[data-folder] { gap: 0.375rem; }
+[data-folder] .agent-settings__icon { margin-inline-end: 0.375rem; }
+.agent-settings__folder { display: flex; flex: 1; min-width: 0; gap: 0.375rem; align-items: center; }
+[data-folder]:has([data-folder-default]) .agent-settings__folder { flex-direction: column; align-items: stretch; gap: 0; }
 .agent-settings__value { min-width: 0; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .agent-settings__muted { margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
 .agent-settings__confirm { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem; }
-.agent-settings__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.agent-settings__error { margin: 0; padding: 0 0.5rem; font-size: 0.8125rem; color: var(--md-error); }
+.agent-settings__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+.agent-settings__error { overflow-wrap: anywhere; margin: 0; padding: 0 0.5rem; font-size: 0.8125rem; color: var(--md-error); }
 </style>

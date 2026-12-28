@@ -5,6 +5,7 @@ import AppModal from '~/components/ui/AppModal.vue';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import AgentConnectList from './AgentConnectList.vue';
+import AgentCommand from './AgentCommand.vue';
 import AgentListSkeleton from './AgentListSkeleton.vue';
 import DesktopAgentList from '~/features/desktop/DesktopAgentList.vue';
 import { desktopBridge } from '~/features/desktop/shell';
@@ -21,6 +22,7 @@ const unreachable = computed(() => ['reconnecting', 'idle', 'disabled'].includes
 const userEnabled = computed(() => session.state.host?.userEnabled === true);
 const found = computed(() => session.state.detected.length > 0);
 const enabling = ref(false);
+const scan = ref<'opening' | 'checking'>();
 const actions = useAgentCardActions(openThread);
 const { errors } = actions;
 
@@ -33,8 +35,14 @@ watch(() => props.open, (open) => {
 }, { immediate: true });
 
 /** Looks again each time, so an agent made since is offered. What is already known stays on screen meanwhile. */
-async function look() {
-    if (await session.connect() && !inApp) await session.rescan();
+async function look(mode: 'opening' | 'checking' = 'opening') {
+    if (scan.value) return;
+    scan.value = mode;
+    try {
+        if (await session.connect() && !inApp) await session.rescan();
+    } finally {
+        scan.value = undefined;
+    }
 }
 
 function openThread(threadId: string) {
@@ -73,10 +81,10 @@ async function enable() {
                 <p class="agent-connect__muted">Experimental. Nothing is connected yet.</p>
                 <UButton color="primary" class="self-start" :loading="enabling" @click="enable">Turn on Agents</UButton>
             </template>
-            <AgentListSkeleton v-else-if="session.state.status === 'connecting'" label="Looking for agents on this computer…" />
+            <AgentListSkeleton v-else-if="session.state.status === 'connecting' || (scan === 'opening' && !found)" label="Looking for agents on this computer…" />
             <template v-else-if="session.state.status === 'unavailable'">
-                <p class="agent-connect__lead">Link this browser to the connector.</p>
-                <p class="agent-connect__muted">On this computer, run <code>or3-agent-connector open</code>.</p>
+                <p class="agent-connect__muted">To link this browser, run this command on this computer.</p>
+                <AgentCommand command="or3-agent-connector open" />
             </template>
             <template v-else-if="unreachable">
                 <p class="agent-connect__lead">The connector isn’t answering.</p>
@@ -96,14 +104,12 @@ async function enable() {
                         <span class="block font-medium">Turn on Agents</span>
                         <span class="agent-connect__muted">Experimental. Nothing is connected yet.</span>
                     </span>
-                    <USwitch aria-label="Turn on Agents (Experimental)" :model-value="false" :disabled="enabling"
+                    <USwitch aria-label="Turn on Agents (Experimental)" :model-value="false" :disabled="enabling" :loading="enabling"
                         @update:model-value="enable" />
                 </label>
                 <AgentConnectList v-if="found" :actions="actions" :user-enabled="userEnabled" :busy="enabling" @sign-in="actions.signIn" />
-                <p class="agent-connect__muted flex flex-wrap items-center gap-x-1">
-                    Don’t see your agent?
-                    <UButton color="neutral" variant="link" size="sm" class="px-1" @click="session.rescan()">Check again</UButton>
-                </p>
+                <UButton color="neutral" variant="ghost" size="sm" class="self-start -ms-2.5"
+                    data-rescan :disabled="!!scan" :loading="scan === 'checking'" @click="look('checking')">Check again</UButton>
             </template>
         </div>
     </AppModal>

@@ -163,7 +163,7 @@ describe('agent thread composer', () => {
         expect(wrapper.find('[aria-label="Stop generation"]').exists()).toBe(true);
         await type(wrapper, 'second thought');
         expect(wrapper.findAll('[aria-label="Stop generation"]').length).toBeGreaterThan(0);
-        await sendButton(wrapper).trigger('click');
+        await wrapper.get('[aria-label="Send after this reply"]').trigger('click');
         await flushPromises();
         expect(connector.sends()).toHaveLength(1);
         expect(wrapper.get('.agent-queue__text').text()).toBe('second thought');

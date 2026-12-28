@@ -9,6 +9,7 @@
                 id="nav-header"
                 v-if="activePageDef?.usesDefaultHeader && pageActivated"
                 ref="sideNavHeaderRef"
+                :agent-search="activePageId === 'sidebar-agents'"
                 :sidebar-query="sidebarQuery"
                 @update:sidebar-query="emit('update:sidebar-query', $event)"
             />

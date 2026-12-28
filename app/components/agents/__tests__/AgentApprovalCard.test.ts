@@ -11,6 +11,7 @@ describe('AgentApprovalCard', () => {
         const wrapper = mount(AgentApprovalCard, { props: { approval: approvalRequest(), replyable: true } });
         // Agent-supplied option labels never rename an authorization button.
         expect(labels(wrapper)).toEqual(['Allow once', 'Deny']);
+        expect(wrapper.get('[data-decision="allow"]').attributes('variant')).toBe('solid');
         expect(wrapper.text()).toContain('Or reply yes or no.');
         expect(wrapper.text()).toContain('/tmp/scratch');
         await wrapper.get('[data-decision="allow"]').trigger('click');
@@ -34,6 +35,8 @@ describe('AgentApprovalCard', () => {
             },
         });
         expect(labels(wrapper)).toEqual(['Allow once', 'Allow once', 'Deny']);
+        expect(wrapper.findAll('[data-decision="allow"]').map(button => button.attributes('variant')))
+            .toEqual(['outline', 'outline']);
         const described = wrapper.findAll('button').map((button) => {
             const id = button.attributes('aria-describedby');
             return id ? wrapper.get(`[id="${id}"]`).text() : '';

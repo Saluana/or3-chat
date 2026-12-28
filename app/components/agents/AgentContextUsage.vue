@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import ChatContextMeter from '~/components/chat/ChatContextMeter.vue';
+import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { computed } from 'vue';
 import type { AgentUsage } from '~~/packages/agent-connector/src/contracts';
 const props = defineProps<{ usage: AgentUsage }>();
+const theme = useThemeOverrides({
+    component: 'popover', context: 'chat', identifier: 'chat.agent-context', isNuxtUI: true,
+});
 const percent = computed(() => Math.min(100, 100 * props.usage.used / props.usage.size));
 const label = computed(() => percent.value > 0 && percent.value < 1 ? '<1%' : Math.round(percent.value) + '%');
 const summary = computed(() => props.usage.used.toLocaleString() + ' of ' + props.usage.size.toLocaleString() + ' tokens');
 </script>
 
 <template>
-    <UPopover :content="{ side: 'top', align: 'end', sideOffset: 10 }">
+    <UPopover v-bind="theme" :content="{ side: 'top', align: 'end', sideOffset: 10, collisionPadding: 12 }">
         <button type="button" class="context-usage grid size-8 place-items-center"
             :aria-label="'Context used, ' + label" :title="label + ' context used · ' + summary">
             <svg viewBox="0 0 20 20" class="size-[18px] -rotate-90" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
@@ -30,6 +34,6 @@ const summary = computed(() => props.usage.used.toLocaleString() + ' of ' + prop
 
 <style scoped>
 .context-usage { border-radius: var(--app-radius-pill, 9999px); }
-.context-usage:hover { background: var(--md-surface-hover); }
+.context-usage:hover, .context-usage[aria-expanded=true] { background: var(--md-surface-hover); }
 .context-usage:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
 </style>

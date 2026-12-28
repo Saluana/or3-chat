@@ -56,7 +56,7 @@ const header = computed(() => {
 </script>
 
 <template>
-    <ToolCallIndicator :tool-calls="[]" :activity="header" class="mb-0! mt-4! px-3 sm:px-7">
+    <ToolCallIndicator :tool-calls="[]" :activity="header" class="mb-0! mt-4! px-[var(--agent-chat-inset)]">
         <AgentActivityItem v-for="call in tree.roots" :key="call.toolCallId" :call="call"
             :children-by-id="tree.children" :active="active" :awaiting-decision="awaitingDecision" />
     </ToolCallIndicator>

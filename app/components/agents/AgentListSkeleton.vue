@@ -22,7 +22,7 @@ withDefaults(defineProps<{
 .agent-skeleton { container-type: inline-size; }
 .agent-skeleton__row {
     display: grid;
-    grid-template-columns: 40px minmax(0, 1fr) 6.25rem;
+    grid-template-columns: 40px minmax(0, 1fr) 7.5rem;
     grid-template-rows: 1.5rem 1.5rem;
     align-items: center;
     column-gap: 0.75rem;
@@ -36,9 +36,12 @@ withDefaults(defineProps<{
 .agent-skeleton__row i + i { width: min(11rem, 100%); }
 .agent-skeleton__row b { grid-area: 1 / 3 / 3; height: 2.25rem; border-radius: var(--md-border-radius); }
 @container (max-width: 24rem) {
-    .agent-skeleton__row { grid-template-rows: 40px 1lh; row-gap: 0.125rem; font-size: 0.8125rem; line-height: 1.4; }
+    .agent-skeleton__row { grid-template: 40px 1lh / 40px minmax(0, 1fr) 6.5rem; row-gap: 0.125rem; font-size: 0.8125rem; line-height: 1.4; }
     .agent-skeleton__row span, .agent-skeleton__row b { grid-row: 1; height: 40px; }
     .agent-skeleton__row i + i { grid-column: 2 / -1; }
+}
+@container (max-width: 18.5rem) {
+    .agent-skeleton__row b { grid-area: 3 / 2 / 4 / -1; margin-block-start: 0.375rem; }
 }
 /* Mirrors a sidebar row: the bird, its name and one line below. */
 .agent-skeleton--compact .agent-skeleton__row { grid-template: 20px 20px / 40px minmax(0, 1fr); gap: 0 10px; margin-bottom: 4px; padding: 9px 8px; border: 0; }

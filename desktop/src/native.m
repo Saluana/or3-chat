@@ -107,10 +107,10 @@ bool or3_claim(void) {
 #ifndef OR3_CHECK
             [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyRegular];
             NSAlert *alert = [NSAlert new];
-            alert.messageText = @"OR3 can't use its folder";
+            alert.messageText = @"OR3 can’t use its folder";
             alert.informativeText = [NSString
                 stringWithFormat:@"Your agent chats are kept in %@. Other people on this Mac can change that folder, "
-                                  "or it isn't yours. Make it yours alone, then open OR3 again.",
+                                  "or it isn’t yours. Make it yours alone, then open OR3 again.",
                                  directory.stringByAbbreviatingWithTildeInPath];
             [NSApp activate];
             [alert runModal];
@@ -182,7 +182,7 @@ static NSMutableDictionary<NSString *, NSArray<NSURL *> *> *saving;
 static void notSaved(NSURL *file) {
     [NSRunLoop.mainRunLoop performBlock:^{
         NSAlert *alert = [NSAlert new];
-        alert.messageText = [NSString stringWithFormat:@"Couldn't save %@", file.lastPathComponent];
+        alert.messageText = [NSString stringWithFormat:@"Couldn’t save %@", file.lastPathComponent];
         alert.informativeText = @"Try downloading it again.";
         [alert runModal];
     }];
@@ -818,7 +818,7 @@ static const CGFloat dimmed = .4;
         [self ask:@{
             @"kind" : @"switch",
             @"title" : [NSString stringWithFormat:@"Switch to %@?", hostOf(next)],
-            @"message" : [NSString stringWithFormat:@"Devices you linked through %@ can't reach this Mac until you "
+            @"message" : [NSString stringWithFormat:@"Devices you linked through %@ can’t reach this Mac until you "
                                                      "switch back or link them again.",
                                                     hostOf(self.origin)],
             @"confirm" : @"Switch",
@@ -876,7 +876,7 @@ static const CGFloat dimmed = .4;
     [self ask:@{
         @"kind" : @"forget",
         @"title" : [NSString stringWithFormat:@"Remove %@ from this app?", host],
-        @"message" : @"You'll be signed out here. Changes that haven't synced yet are lost. Nothing is deleted from "
+        @"message" : @"You’ll be signed out here. Changes that haven’t synced yet are lost. Nothing is deleted from "
                       "the server.",
         @"confirm" : @"Remove",
         @"cancel" : @"Cancel"
@@ -956,7 +956,7 @@ static const CGFloat dimmed = .4;
         if (matches(m[@"threadId"], @"^[A-Za-z0-9_-]{1,128}$")) {
             [self thread:m[@"threadId"]
                     then:^(BOOL opened) {
-                        reply(opened ? [self about:self.info] : nil, opened ? nil : @"OR3 couldn't do that.");
+                        reply(opened ? [self about:self.info] : nil, opened ? nil : @"OR3 couldn’t do that.");
                     }];
             return;
         }
@@ -965,7 +965,7 @@ static const CGFloat dimmed = .4;
     } else if ([action isEqual:@"forget"] && self.inUse)
         [self forget:reply];
     else
-        reply(nil, @"OR3 couldn't do that.");
+        reply(nil, @"OR3 couldn’t do that.");
 }
 /// The offer in a link page's address, when that page is on the server in use.
 - (NSString *)offerIn:(NSURL *)url {
@@ -1044,7 +1044,7 @@ static const CGFloat dimmed = .4;
                  replyHandler:(Answer)reply {
     WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
     NSDictionary *m = message.body;
-    NSString *error = @"OR3 couldn't do that.";
+    NSString *error = @"OR3 couldn’t do that.";
     if (message.webView != _view || !message.frameInfo.mainFrame || ![origin.protocol isEqual:@"tauri"] ||
         ![origin.host isEqual:@"localhost"] || origin.port || ![m isKindOfClass:NSDictionary.class] ||
         ![NSJSONSerialization isValidJSONObject:m]) {

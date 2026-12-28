@@ -6,10 +6,11 @@ import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { linkErrorText, type ChallengeRefusal } from '../../../../packages/agent-link/src/contract';
 import LinkedPinInput from './LinkedPinInput.vue';
 import LinkedSetup from './LinkedSetup.vue';
+import { refocus } from './refocus';
 
 const { now } = defineProps<{
     title: string;
-    /** The person just pressed Unlock, so a passkey or macOS asks straight away. */
+    /** The person just pressed Unlock, so a passkey or macOS asks straight away, and a PIN can be typed. */
     now?: boolean;
 }>();
 const emit = defineEmits<{ unlocked: [] }>();
@@ -32,6 +33,7 @@ const error = computed(() => !failed.value ? ''
     : failed.value === 'wrong_pin' ? [linkErrorText('wrong_pin'), tries.value].filter(Boolean).join(' ')
     : linkErrorText(failed.value, device.hostName));
 const pin = ref<InstanceType<typeof LinkedPinInput>>();
+const root = ref<HTMLElement>();
 
 async function unlock(value?: string) {
     if (device.busy) return;
@@ -39,15 +41,20 @@ async function unlock(value?: string) {
     const result = await device.unlock(value, () => emit('unlocked'));
     if (result.ok) return;
     failed.value = result.reason;
+    void refocus(root.value, '.linked-unlock__button');
     await nextTick();
     pin.value?.clear();
     pin.value?.focus();
 }
-onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'mac')) void unlock(); });
+onMounted(() => {
+    if (!now) return;
+    if (method.value === 'pin') pin.value?.focus();
+    else if (method.value) void unlock();
+});
 </script>
 
 <template>
-    <div class="linked-unlock" :data-state="setup ? 'setup' : device.lock?.state">
+    <div ref="root" class="linked-unlock" :data-state="setup ? 'setup' : device.lock?.state">
         <p v-if="device.lock?.state === 'blocked'" class="linked-unlock__blocked" role="status">
             {{ linkErrorText('blocked', device.hostName) }}
         </p>
@@ -90,8 +97,9 @@ onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'ma
     color: var(--md-on-surface);
     cursor: pointer;
 }
+.linked-unlock__button:disabled { cursor: default; }
 .linked-unlock__button:hover:enabled { background: var(--md-surface-hover); }
-.linked-unlock__button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
+.linked-unlock__button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: calc(-1 * var(--app-focus-ring-width)); }
 .linked-unlock__note, .linked-unlock__blocked { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
 .linked-unlock__note:empty { display: none; }
 .linked-unlock__note--error { color: var(--md-error); }

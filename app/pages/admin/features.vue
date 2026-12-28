@@ -8,8 +8,10 @@
         />
         <section aria-labelledby="experimental-features" class="space-y-3">
             <h2 id="experimental-features" class="text-lg font-semibold">Experimental</h2>
-            <AgentInstanceSetting @change="agents = $event" />
-            <AgentRelaySetting v-if="agents" />
+            <div class="divide-y-[length:var(--md-border-width)] divide-(--md-outline-variant) rounded-(--md-border-radius) border-[length:var(--md-border-width)] border-(--md-outline-variant) bg-(--md-surface-container-low)">
+                <AgentInstanceSetting @change="agents = $event" />
+                <AgentRelaySetting v-if="agents" />
+            </div>
         </section>
     </div>
 </template>

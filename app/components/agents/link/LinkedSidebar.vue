@@ -8,11 +8,21 @@ import LinkedLinking from './LinkedLinking.vue';
 import LinkedNotice from './LinkedNotice.vue';
 import LinkedUnlink from './LinkedUnlink.vue';
 import LinkedUnlock from './LinkedUnlock.vue';
+import { refocus } from './refocus';
 
 const device = useLinkedDevice()!;
 const session = useAgentSession();
 const iconLock = useIcon('ui.lock');
 const unlocking = ref(false);
+const root = ref<HTMLElement>();
+/** Only an unlock the person asked for can be put away again. */
+function later(event: KeyboardEvent) {
+    if (!unlocking.value || device.busy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    unlocking.value = false;
+    void refocus(root.value, '[data-unlock]');
+}
 watch(() => device.covered, covered => { if (!covered) unlocking.value = false; });
 /** Setting up and a locked-away list ask straight away. An ordinary lock waits to be asked. */
 const asking = computed(() => session.state.readingLocked || device.lock?.state === 'setup' ||
@@ -30,7 +40,7 @@ const unlinked = computed(() => device.saved === null && device.linking.step !==
             <LinkedUnlink v-if="!device.mustReload" class="mb-2" />
         </template>
         <!-- With nothing to read or send yet, there is nothing to unlock. -->
-        <div v-else-if="session.state.readingLocked || device.lock?.state === 'setup' || (device.covered && session.state.bindings.length)" class="linked-sidebar__lock">
+        <div v-else-if="session.state.readingLocked || device.lock?.state === 'setup' || (device.covered && session.state.bindings.length)" ref="root" class="linked-sidebar__lock" @keydown.esc="later">
             <LinkedUnlock v-if="asking" :now="unlocking" :title="session.state.readingLocked ? 'Unlock to read and send' : 'Unlock to send'" />
             <template v-else>
                 <UIcon :name="iconLock" class="size-4 shrink-0" aria-hidden="true" />

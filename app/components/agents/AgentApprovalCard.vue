@@ -70,6 +70,8 @@ const repeated = computed(() => {
 });
 const ids = useId();
 const decisions = computed(() => decisionOptions(props.approval));
+// Never give one scope more visual weight when the agent offers several.
+const singleAllow = computed(() => decisions.value.filter(({ option }) => option.kind === 'allow_once').length === 1);
 const details = computed(() => {
     const { summary, action, target } = props.approval;
     return summary && summary !== action && summary !== target ? summary : '';
@@ -163,7 +165,7 @@ function choose(optionId: string, values?: AgentAnswers) {
                     <div v-for="(choice, index) in decisions" :key="choice.option.id" class="approval__choice">
                         <UButton :data-decision="choice.option.kind === 'allow_once' ? 'allow' : 'deny'"
                             :color="choice.option.kind === 'allow_once' ? 'primary' : 'neutral'"
-                            :variant="choice.option.kind === 'allow_once' ? 'solid' : 'ghost'" size="sm"
+                            :variant="choice.option.kind === 'deny' ? 'ghost' : singleAllow ? 'solid' : 'outline'" size="sm"
                             class="approval__button" :disabled="locked" :loading="chosen === choice.option.id"
                             :aria-describedby="choice.description ? `${ids}-${index}` : undefined"
                             @click="choose(choice.option.id)">{{ choice.verb }}</UButton>
@@ -181,6 +183,7 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval {
     display: flex;
     flex-direction: column;
+    overflow-wrap: anywhere;
     gap: 0.75rem;
     padding: 1rem;
     border: var(--md-border-width) solid var(--md-border-color);
@@ -199,6 +202,7 @@ function choose(optionId: string, values?: AgentAnswers) {
     max-height: 10rem;
     margin: 0;
     overflow: auto;
+    overscroll-behavior: contain;
     padding: 0.625rem 0.75rem;
     border-radius: var(--md-border-radius-small);
     background: color-mix(in srgb, var(--md-on-surface) 3%, var(--md-surface));
@@ -206,6 +210,7 @@ function choose(optionId: string, values?: AgentAnswers) {
     line-height: 1.5;
     white-space: pre-wrap;
 }
+.approval__target:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); }
 .approval__footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .approval__meta { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .approval__about { margin-inline-start: -0.25rem; color: var(--md-on-surface-variant); }
@@ -221,17 +226,23 @@ function choose(optionId: string, values?: AgentAnswers) {
     overflow-wrap: anywhere;
 }
 .approval__buttons [data-skip] { align-self: flex-end; }
-.approval__choice { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 0.25rem; }
+.approval__choice { display: flex; min-width: 0; max-width: 100%; flex-direction: column; align-items: center; gap: 0.25rem; }
 /* Allow stays first for a screen reader and ends up on the outside edge. */
 .approval__choice:has([data-decision='deny']) { order: -1; }
 .approval__button { min-width: 5rem; justify-content: center; }
-.approval__hint { font-size: 0.75rem; overflow-wrap: anywhere; }
+.approval__hint { text-align: center; font-size: 0.75rem; overflow-wrap: anywhere; }
 .approval__outcome { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .approval__error { margin: 0; font-size: 0.8125rem; color: var(--md-error); }
 .approval__elsewhere { margin: 0; font-size: 0.8125rem; font-weight: 500; }
+@container chat-pane (width < 420px) {
+    .approval { padding: 0.75rem; }
+    .approval--permission .approval__buttons { width: 100%; }
+    .approval__choice { flex: 1 1 7rem; }
+    .approval__button { width: 100%; }
+}
 @media (width < 640px), (pointer: coarse) {
     .approval--permission .approval__buttons { width: 100%; }
-    .approval__choice { flex: 1 1 8rem; }
+    .approval__choice { flex: 1 1 7rem; }
     .approval__button { width: 100%; min-height: 2.75rem; }
 }
 /* In the base layer so it beats the app's smaller height for every button on a phone. */

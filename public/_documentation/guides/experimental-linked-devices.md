@@ -8,7 +8,7 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 
 ## Before you start
 
-- An OR3 site with accounts that runs this version of OR3. Its administrator turns on **Agents (Experimental)** in the admin area, under Features, and [sets up a relay](#set-up-a-relay). Without a relay, **Link your device** doesn't appear.
+- An OR3 site with accounts that runs this version of OR3. Its administrator opens **Features** in the admin area, turns on **Agents** under **Experimental** and [sets up a relay](#set-up-a-relay). Without a relay, **Link your device** doesn't appear.
 - The same OR3 account on both devices.
 - [OR3 for Mac](/documentation/guides/experimental-mac-app) with an agent connected, or the terminal connector ([see below](#without-the-mac-app)).
 - On the Mac, the app uses that same site. To change it, press **⌘,** and choose **Sign in** or **Switch server**.
@@ -16,7 +16,7 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 ## Link
 
 1. On the Mac, click the OR3 icon in the menu bar and choose **Link your device**. That opens **Your devices** on the app's agents page. Choose the **Link your device** button there. If you are signed in to the app, that is all. Otherwise your browser opens a page on your OR3 site. Sign in if asked, then choose **Link your device** there too. Only do that if you just started this on your own computer. It says **This computer is ready to link.**
-2. On the other device, open OR3 and sign in. It says **A computer is ready to link.** Choose **Link your device**. You can also find it under **Agents**.
+2. On the other device, open OR3 and sign in. If you’re typing, click or tap outside the text box to see **A computer is ready to link.** Otherwise the notice appears automatically. Choose **Link your device**. You can also find it under **Agents**.
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
 
@@ -113,9 +113,9 @@ A linked device and the computer meet through a relay, which only passes sealed 
 1. In the admin area, open **Features**. Under **Agents from other devices**, choose **Set up**.
 2. Enter the relay's name, without a port, and your email. OR3 downloads a folder with everything filled in. It holds a secret, so keep it private.
 3. Copy the folder to the relay's server and run `docker compose up -d` in it.
-4. Choose **Check**. When the relay works, linking is on. Nothing has to be restarted.
+4. Choose **Check and activate**. When the relay works, linking is on. Nothing has to be restarted.
 
-If the check fails, it says what to fix. Later, the same page shows **Working** only when the relay really lets devices in. **Change** moves to another relay without breaking any link, and the old one keeps working until the new one has passed. Pages that were open have to be reloaded. **Turn off** hides linking again. Devices stay linked and connect again once it is back on.
+If the check fails, OR3 explains what to fix. To correct the address or replace a lost folder, choose **Edit or download again**, then **Download new folder**. This replaces the setup secret. Copy the new folder to the relay server and repeat steps 3 and 4. Later, the same page shows **Working** only when the relay really lets devices in. **Change** moves to another relay without breaking any link, and the old one keeps working until the new one has passed. Pages that were open have to be reloaded. **Turn off** hides linking again. Devices stay linked and connect again once it is back on.
 
 Without a relay, OR3 shows nothing about linking, and the agents on a Mac work as before.
 

@@ -85,6 +85,18 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
             });
         }
     }
+    async function mobileComposerGap() {
+        await b.setViewportSize(narrow);
+        const button = b.locator('.chat-mobile-nav:visible button').first();
+        await button.waitFor();
+        await b.waitForTimeout(350);
+        const nav = await button.boundingBox();
+        const box = await b.locator('[data-chat-input]:visible').first().boundingBox();
+        assert.ok(nav && box, 'Phone navigation and composer are visible');
+        const gap = nav.y - box.y - box.height;
+        await b.setViewportSize(wide);
+        return gap;
+    }
     try {
         a = await signedIn(true);
         b = await signedIn(false);
@@ -98,6 +110,7 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
             .catch(() => {});
 
         assert.equal(await b.getByRole('button', { name: 'Agents', exact: true }).count(), 0);
+        const ordinaryGap = await mobileComposerGap();
         const start = performance.now();
         const {
             link: { offer },
@@ -163,6 +176,9 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
         await editor.waitFor();
         timed('openChat', opening);
         await shot('07-chat');
+        const agentGap = await mobileComposerGap();
+        assert.ok(Math.abs(ordinaryGap - agentGap) <= 2, `Phone composer gaps: chat ${ordinaryGap}px, agent ${agentGap}px`);
+        pass('matching mobile composer spacing');
         await editor.fill(names.message);
         const sent = performance.now();
         await editor.press('Enter');

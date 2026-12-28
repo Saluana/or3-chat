@@ -53,7 +53,9 @@ const cardProps = (card: ConnectCard) => ({
     app: props.app,
     presence: card.presence,
     userEnabled: props.userEnabled,
-    busy: props.busy || busyCard.value === card.id,
+    // Only the row doing the work shows a spinner. A second Connect would be ignored.
+    busy: busyCard.value === card.id,
+    blocked: props.busy || (!!busyCard.value && busyCard.value !== card.id),
     install: props.installs?.[card.id],
     error: props.installs?.[card.id]?.phase === 'failed' ? undefined : errors.value[card.id] || props.installErrors?.[card.id],
     signingIn: session.state.signingIn === card.id,

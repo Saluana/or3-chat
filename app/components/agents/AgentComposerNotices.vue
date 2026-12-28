@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './agent-notice.css';
 import { computed, defineAsyncComponent } from 'vue';
 import { useToast } from '#imports';
 import AgentQueuedMessages from '~/components/agents/AgentQueuedMessages.vue';
@@ -42,7 +43,7 @@ async function resumeAgent() {
         <div v-if="pendingCommand" role="alert" class="agent-notice text-sm" @click.stop>
             <p class="font-medium">Run /{{ pendingCommand.name }} with {{ name }}?</p>
             <p class="mt-1 text-xs text-(--md-on-surface-variant)">{{ pendingCommand.description }}</p>
-            <div class="mt-3 flex justify-end gap-2">
+            <div class="mt-3 flex flex-wrap justify-end gap-2">
                 <UButton size="sm" color="neutral" variant="ghost" @click="agentComposer.cancelCommand()">Cancel</UButton>
                 <UButton size="sm" color="primary" :disabled="agentBlocked" @click="emit('confirm')">Run command</UButton>
             </div>
@@ -62,11 +63,4 @@ async function resumeAgent() {
 <style>
 /* Shared by everything shown above the composer, wherever it is rendered from. */
 .agent-notices { display: flex; flex-direction: column; gap: 0.5rem; }
-.agent-notice {
-    padding: 0.625rem 0.75rem;
-    border: var(--md-border-width) solid var(--md-border-color);
-    border-radius: var(--md-border-radius);
-    background: var(--md-surface);
-    color: var(--md-on-surface);
-}
 </style>

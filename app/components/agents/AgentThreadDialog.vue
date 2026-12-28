@@ -1,7 +1,6 @@
 <script setup lang="ts">
 /** Rename and delete for one agent chat, in the same dialogs ordinary chats use. */
 import { computed, ref, watch } from 'vue';
-import { useToast } from '#imports';
 import AppModal from '~/components/ui/AppModal.vue';
 import SidebarRenameEntityModal from '~/components/sidebar/SidebarRenameEntityModal.vue';
 import { createSidebarModalProps } from '~/components/sidebar/modalProps';
@@ -11,7 +10,6 @@ import { useIcon } from '~/composables/useIcon';
 import { agentName } from '~~/shared/agents/names';
 
 const session = useAgentSession();
-const toast = useToast();
 const iconEdit = useIcon('ui.edit');
 const base = { ui: { footer: 'justify-end' }, class: 'border-[var(--md-border-width)]' };
 const renameProps = createSidebarModalProps('sidebar.rename', base);
@@ -51,11 +49,12 @@ async function rename() {
     if (!target || !title || busy.value) return;
     if (title === thread.value?.title && thread.value.titleLocked) return close();
     busy.value = true;
+    error.value = '';
     const result = await session.renameThread(target.threadId, title);
     if (agentThreadDialog.value !== target) return;
     busy.value = false;
     if (result.ok) close();
-    else if (result.error) toast.add({ title: result.error, color: 'warning' });
+    else error.value = result.error;
 }
 
 async function remove() {
@@ -73,7 +72,8 @@ async function remove() {
 
 <template>
     <SidebarRenameEntityModal :modal-props="renameProps" :open="open('rename')" title="Rename chat" placeholder="Chat title"
-        :icon="iconEdit" :value="name" @update:open="!$event && close()" @update:value="name = $event" @submit="rename" />
+        :icon="iconEdit" :value="name" :busy="busy" :error="error" :max-length="120"
+        @update:open="!$event && close()" @update:value="name = $event; error = ''" @submit="rename" />
     <AppModal v-bind="deleteProps" :open="open('delete')" title="Delete chat" @update:open="!$event && close()">
         <div v-if="copy" class="space-y-3 text-sm">
             <p class="text-(--md-on-surface-variant)">“{{ copy.title }}” and its messages will be permanently deleted from OR3.{{

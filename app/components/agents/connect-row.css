@@ -1,5 +1,5 @@
 /* A row of the Add agent dialog: a picture, a name over one sentence, and one button. */
-.connect-row { position: relative; display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 0; color: var(--md-on-surface); container-type: inline-size; }
+.connect-row { position: relative; display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 0; color: var(--md-on-surface); container-type: inline-size; overflow-wrap: anywhere; }
 .connect-row:first-child { padding-top: 0; }
 .connect-row + .connect-row { border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
 /* Name over one sentence, beside the picture. The row keeps its height whatever the sentence or button becomes. */
@@ -27,6 +27,23 @@
     .connect-row__title { align-self: center; }
     .connect-row__avatar { align-self: start; }
     .connect-row .connect-row__action { min-width: 6.5rem; padding-inline: 0.625rem; }
+}
+/* Leave enough room to identify the profile, even beside “Finish installing”. */
+@container (max-width: 18.5rem) {
+    .connect-row:not(.connect-group--more) > .connect-row__header {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas: 'avatar title details' 'avatar summary summary' '. action action';
+    }
+    .connect-row__action { margin-block-start: 0.375rem; }
+}
+/* A collapse icon fits beside the product name even on a small phone. */
+.connect-group:not(.connect-group--more) > .connect-row__header:has(.connect-group__open[aria-expanded=true]) {
+    grid-template: 'avatar title action' auto 'avatar summary action' auto / auto minmax(0, 1fr) auto;
+}
+.connect-row .connect-group__open[aria-expanded=true] {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    margin-block-start: 0;
 }
 /* Inside an open list, where the names line up with the product's above them. */
 .connect-row.connect-row--compact { padding: 0.375rem 0; }

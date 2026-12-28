@@ -69,7 +69,7 @@ defineExpose({
     justify-content: center;
     height: var(--linked-pin-size);
     /* No fill of its own, so it sits on whatever the theme draws behind it. */
-    border: max(1px, var(--md-border-width)) solid color-mix(in srgb, var(--md-on-surface) 28%, transparent);
+    border: max(1px, var(--md-border-width)) solid color-mix(in srgb, var(--md-on-surface) 50%, transparent);
     border-radius: var(--md-border-radius-small);
 }
 .linked-pin__box[data-filled]::after {

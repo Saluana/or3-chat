@@ -9,7 +9,7 @@ const header = computed(() => {
     const total = props.steps.length;
     return {
         label: done === total ? 'Completed ' + total + (total === 1 ? ' step' : ' steps')
-            : 'Plan · ' + done + ' of ' + total + ' complete',
+            : done + ' of ' + total + (total === 1 ? ' step' : ' steps') + ' complete',
         icon: done === total ? 'i-lucide-circle-check' : 'i-lucide-list-checks',
         expanded: props.active,
         running: false,
@@ -18,7 +18,7 @@ const header = computed(() => {
 </script>
 
 <template>
-    <ToolCallIndicator :tool-calls="[]" :activity="header" class="mb-0! mt-4! px-3 sm:px-7">
+    <ToolCallIndicator :tool-calls="[]" :activity="header" class="mb-0! mt-4! px-[var(--agent-chat-inset)]">
         <ol aria-label="Task plan" class="space-y-2">
             <li v-for="(step, i) in steps" :key="i" class="flex min-w-0 items-start gap-2 text-sm leading-5">
                 <UIcon v-if="step.status === 'completed'" name="i-lucide-circle-check"

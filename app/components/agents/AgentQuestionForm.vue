@@ -106,7 +106,7 @@ async function submit() {
             :aria-describedby="hasChoices(field) ? describedBy(field, index) : undefined">
             <component :is="hasChoices(field) ? 'legend' : 'label'" class="question__label"
                 :for="hasChoices(field) ? undefined : `${ids}-${index}`">
-                {{ field.label }}<span v-if="!field.required && questions.some((other) => other.required)" class="question__optional"> · optional</span>
+                {{ field.label }}<span v-if="!field.required && questions.some((other) => other.required)" class="question__optional"> (optional)</span>
             </component>
             <p v-if="field.description" :id="`${ids}-${index}-hint`" class="question__hint">{{ field.description }}</p>
 
@@ -159,6 +159,7 @@ async function submit() {
     gap: 0.375rem;
     max-height: min(21rem, 45dvh);
     overflow-y: auto;
+    overscroll-behavior: contain;
     margin-block-start: 0.375rem;
 }
 .question__choice {
@@ -169,13 +170,13 @@ async function submit() {
     width: 100%;
     min-height: 2.5rem;
     padding: 0.5rem 0.75rem;
-    border: var(--md-border-width) solid var(--md-border-color);
     border-radius: var(--md-border-radius-small);
     text-align: start;
+    background: color-mix(in srgb, var(--md-on-surface) 4%, var(--md-surface));
     overflow-wrap: anywhere;
 }
 .question__choice:hover:not(:disabled) { background: var(--md-surface-hover); }
-.question__choice[aria-pressed='true'] { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
+.question__choice[aria-pressed='true'] { background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
 .question__choice:focus-visible { outline-offset: -2px; }
 .question__choice::before {
     content: '';
@@ -215,8 +216,9 @@ async function submit() {
 .question__choice:focus-visible, .question__input:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); }
 .question__choice:disabled, .question__input:disabled { opacity: 0.6; }
 .question__error { margin: 0; font-size: 0.75rem; color: var(--md-error); }
-.question__actions { display: flex; min-height: 2rem; align-items: center; gap: 0.5rem; }
+.question__actions { display: flex; flex-wrap: wrap; min-height: 2rem; align-items: center; gap: 0.5rem; }
 .question__gap { flex: 1; }
-@media (min-width: 640px) { .question__input { font-size: 0.875rem; } }
+.question__actions [data-answer] { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@media (min-width: 640px) and (pointer: fine) { .question__input { font-size: 0.875rem; } }
 @media (pointer: coarse) { .question__custom .question__input { min-height: 2.75rem; } }
 </style>

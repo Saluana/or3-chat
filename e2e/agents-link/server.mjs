@@ -131,10 +131,10 @@ try {
     await check('doesn’t lead anywhere yet');
     await boss.screenshot({ path: join(out, '02-steps.png') });
     pass('a name that leads nowhere');
-    // Change the address the way a person would: later, then set up again.
-    await boss.evaluate(() => fetch('/api/admin/agents-relay', { method: 'POST', headers: { 'content-type': 'application/json', 'x-or3-admin-intent': 'admin' }, body: '{"action":"cancel"}' }));
-    await boss.reload();
-    await press('set-up');
+    // Correct the address in the same setup without losing the certificate contact.
+    await press('edit-address');
+    await expect(card.locator('input').first()).toHaveValue('relay.or3-test.invalid');
+    await expect(card.locator('input[type=email]')).toHaveValue('owner@example.test');
     const token = await prepare(relayUrl);
     assert.notEqual(token, lost);
     await check('doesn’t answer securely yet');

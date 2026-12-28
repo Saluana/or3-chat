@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /** Linking this device: ready, the same code on both screens, and how it ended. */
-import { onBeforeUnmount, onMounted } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { linkErrorText } from '../../../../packages/agent-link/src/contract';
+import { refocus } from './refocus';
 
 const device = useLinkedDevice()!;
 const site = window.location.host;
@@ -11,6 +12,9 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const look = () => {
     if ((!document.hidden || device.showAgents) && (device.linking.step === 'ready' || device.linking.step === 'failed')) void device.lookForOffer();
 };
+const root = ref<HTMLElement>();
+// Link becomes Cancel under the finger, and the other way round.
+watch(() => device.linking.step, () => void refocus(root.value, 'button'));
 onMounted(() => {
     look();
     timer = setInterval(look, 2500);
@@ -24,7 +28,7 @@ onBeforeUnmount(() => {
 
 <template>
     <!-- Inside the Mac app there is no other device and no code. macOS asks. -->
-    <section v-if="device.showAgents" class="linked-linking" :data-step="device.linking.step">
+    <section v-if="device.showAgents" ref="root" class="linked-linking" :data-step="device.linking.step">
         <h3 class="linked-linking__title">Agents on this Mac</h3>
         <p role="status" aria-live="polite" class="linked-linking__text">{{
             device.linking.step === 'connecting' || device.linking.step === 'code' ? 'Answer the question from OR3 on your screen.'
@@ -40,11 +44,13 @@ onBeforeUnmount(() => {
             <p class="linked-linking__trust">{{ site }} could then read your agent chats.</p>
         </template>
     </section>
-    <section v-else class="linked-linking" :data-step="device.linking.step">
+    <section v-else ref="root" class="linked-linking" :data-step="device.linking.step">
         <h3 class="linked-linking__title">Link your device</h3>
         <div role="status" aria-live="polite" class="linked-linking__body">
             <template v-if="device.linking.step === 'code'">
-                <p class="linked-linking__code">{{ device.linking.code }}</p>
+                <p class="linked-linking__code" aria-hidden="true">{{ device.linking.code }}</p>
+                <!-- One digit at a time, to compare by ear. -->
+                <p class="sr-only">Matching code {{ device.linking.code.replace(/\D/g, '').split('').join(' ') }}</p>
                 <p class="linked-linking__text">Check your computer shows the same code, then choose Allow there.</p>
             </template>
             <p v-else-if="device.linking.step === 'connecting'" class="linked-linking__text">Connecting to your computer…</p>

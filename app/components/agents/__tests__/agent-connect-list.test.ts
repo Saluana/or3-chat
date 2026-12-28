@@ -72,6 +72,19 @@ async function open(catalog: DetectedAgentCard[], bindings = [] as ReturnType<ty
 }
 
 describe('several agents of one product', () => {
+    it('shows progress on the agent being connected and blocks duplicate connection attempts', async () => {
+        const view = await open([card(), card({ agentKey: 'codex', displayName: 'Codex' })]);
+        view.slow.on = true;
+        const buttons = view.wrapper.findAll('[data-connect]');
+        await buttons[0]!.trigger('click');
+        expect(buttons[0]!.attributes('loading')).toBe('true');
+        expect(buttons[1]!.attributes('loading')).not.toBe('true');
+        expect(buttons[1]!.attributes('disabled')).toBeDefined();
+        view.gates.shift()!();
+        await flushPromises();
+        expect(buttons[1]!.attributes('disabled')).toBeUndefined();
+    });
+
     it('is one row whose list opens in place with every agent ticked', async () => {
         const view = await open(three);
         expect(view.titles()).toEqual(['OpenClaw']);
@@ -80,6 +93,8 @@ describe('several agents of one product', () => {
         button.element.focus();
         await button.trigger('click');
         await flushPromises();
+        expect(button.attributes('aria-expanded')).toBe('true');
+        expect(button.attributes('aria-controls')).toBe(view.wrapper.get('form').attributes('id'));
         expect(view.picks()).toEqual(['OpenClaw', 'Research', 'Writer']);
         expect(view.boxes().every(box => box.element.checked)).toBe(true);
         expect(document.activeElement).toBe(view.boxes()[0]!.element);
@@ -98,6 +113,7 @@ describe('several agents of one product', () => {
         await view.wrapper.get('form').trigger('keydown', { key: 'Escape' });
         await flushPromises();
         expect(view.wrapper.find('form').exists()).toBe(false);
+        expect(button.attributes('aria-expanded')).toBe('false');
         expect(document.activeElement).toBe(view.wrapper.get('[data-open-list]').element);
     });
 

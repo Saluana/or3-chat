@@ -16,9 +16,9 @@ let answer: AgentRelayView;
 const post = vi.fn(async ({ action }: { action: string }) => action === 'prepare'
     ? { secret: 's'.repeat(64), relay: { ...answer, draft: saved } } : { relay: { source: 'admin', draft: saved } });
 const settle = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); await nextTick(); } };
-async function open(view: AgentRelayView) {
+async function open(view: AgentRelayView, attachTo?: HTMLElement) {
     answer = view;
-    const wrapper = mount(AgentRelaySetting, { global: { stubs: {
+    const wrapper = mount(AgentRelaySetting, { attachTo, global: { stubs: {
         UButton: { template: '<button><slot /></button>' }, UIcon: true,
         UInput: { props: ['modelValue'], emits: ['update:modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">' },
     } } });
@@ -60,6 +60,21 @@ describe('the relay setting', () => {
         expect(page.attributes('data-step')).toBe('closed');
     });
 
+    it('lets an admin correct a draft without losing the email or replacing the folder on Cancel', async () => {
+        const page = await open({ source: 'admin', draft: saved });
+        await page.get('[data-continue]').trigger('click');
+        await page.get('[data-edit-address]').trigger('click');
+        expect(page.get('input').element.value).toBe('relay.example.com');
+        expect(page.get<HTMLInputElement>('input[type=email]').element.value).toBe(saved.contact);
+        expect(page.text()).toContain('replaces the previous setup secret');
+        await page.get('input').setValue('not-yet-saved.example.com');
+        await page.get('form').trigger('keydown', { key: 'Escape' });
+        expect(page.attributes('data-step')).toBe('steps');
+        expect(page.text()).toContain('relay.example.com');
+        expect(post).not.toHaveBeenCalled();
+        expect(folder.downloadRelayFolder).not.toHaveBeenCalled();
+    });
+
     it('goes on checking by itself after the reload that a new address needs, once', async () => {
         const reload = vi.fn();
         vi.stubGlobal('location', { ...window.location, reload });
@@ -73,6 +88,28 @@ describe('the relay setting', () => {
         expect(reload).toHaveBeenCalledOnce();
         expect(again.get('[role=alert]').text()).toContain('https://relay.example.com wss://relay.example.com');
         check.checkRelay.mockReset();
+    });
+
+    it('leaves focus on another setting when a slow check finishes', async () => {
+        const other = document.createElement('button');
+        document.body.append(other);
+        const page = await open({ source: 'admin', draft: saved }, document.body);
+        try {
+            await page.get('[data-continue]').trigger('click');
+            await settle();
+            expect(document.activeElement).toBe(page.get('ol').element);
+            const result = Promise.withResolvers<unknown>();
+            check.checkRelay.mockReturnValueOnce(result.promise);
+            await page.get('[data-check]').trigger('click');
+            other.focus();
+            result.resolve({ ok: true, relay: { source: 'admin', url: saved.url, active: saved } });
+            await settle();
+            expect(page.attributes('data-step')).toBe('closed');
+            expect(document.activeElement).toBe(other);
+        } finally {
+            page.unmount();
+            other.remove();
+        }
     });
 
     it('asks before turning it off', async () => {
