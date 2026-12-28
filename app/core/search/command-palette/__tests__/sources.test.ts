@@ -176,6 +176,38 @@ describe('palette source adapters', () => {
         } finally { await db.delete(); }
     });
 
+    it('pins a reference branch to the answer linked by its tool anchor on full load', async () => {
+        const { Or3DB } = await import('~/db/client');
+        const db = new Or3DB(`palette-tool-anchor-${crypto.randomUUID()}`);
+        const base = { created_at: 1, updated_at: 1, clock: 1, deleted: false };
+        const thread = { ...base, status: 'ready' as const, pinned: false, forked: false };
+        const row = { ...base, thread_id: 'root' };
+        const revision = { answer_revision_group: 'group', answer_revision_id: 'old' };
+        try {
+            await db.threads.bulkPut([
+                { ...thread, id: 'root', title: 'Root' },
+                { ...thread, id: 'branch', title: 'Branch', forked: true, branch_mode: 'reference',
+                    parent_thread_id: 'root', anchor_message_id: 'tool' },
+            ]);
+            await db.messages.bulkPut([
+                { ...row, id: 'old', index: 0, role: 'user',
+                    data: { ...revision, content: 'Original', superseded_by: 'new' } },
+                { ...row, id: 'answer', index: 1, role: 'assistant',
+                    data: { ...revision, content: 'First answer', superseded_by: 'new' } },
+                { ...row, id: 'tool', index: 2, role: 'tool',
+                    data: { parent_assistant_id: 'answer', content: 'Tool output' } },
+                { ...row, id: 'new', index: 3, role: 'user',
+                    data: { ...revision, answer_revision_id: 'new', content: 'Replacement' } },
+            ]);
+            const source = createChatPaletteSource();
+            const local = { ...context, getDb: async () => db };
+            const delta = await source.loadRecords!(local, ['branch']);
+            expect(delta.resources[0]?.content).toBe('Original\nFirst answer');
+            const full = await source.load(local);
+            expect(full.find(item => item.recordId === 'branch')).toEqual(delta.resources[0]);
+        } finally { await db.delete(); }
+    });
+
     it('retains visible history across more than 128 reference generations', () => {
         const threads = Array.from({ length: 130 }, (_, index) => ({
             id: `thread-${index}`, title: `Branch ${index}`, deleted: false, updated_at: 1,
