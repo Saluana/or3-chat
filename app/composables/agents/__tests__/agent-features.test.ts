@@ -257,6 +257,42 @@ describe('sending while the agent works', () => {
         expect(connector.calls.filter(call => call.path.endsWith('/queue'))).toHaveLength(1);
     });
 
+    it.each(['queued', 'sent'])('recovers a %s follow-up by its key even when reloading history fails', async outcome => {
+        const { session, connector, send } = await working();
+        const id = 'local-2';
+        const text = 'Follow up';
+        connector.on(queuePath, () => { throw new AgentRequestError(null); });
+        connector.on(`GET /api/threads/${THREAD}/messages`, () => { throw new AgentRequestError(503); });
+        connector.on(`GET /api/threads/${THREAD}/sends/${id}`, () => outcome === 'queued'
+            ? { outcome, queue: [{ id, text, state: 'waiting', fileNames: [] }], queueRevision: 5 }
+            : { outcome, message: { messageId: id, role: 'user', content: text, timestamp: 5 } });
+        expect((await send(text)).outcome).toBe(outcome === 'queued' ? 'queued' : 'accepted');
+        expect(queue(session)).toEqual(outcome === 'queued' ? ['Follow up:waiting'] : []);
+        expect(session.state.messages[THREAD]?.filter(m => m.content === text)).toHaveLength(outcome === 'queued' ? 0 : 1);
+        expect(connector.calls.filter(call => call.path.endsWith('/queue'))).toHaveLength(1);
+    });
+
+    it('keeps a follow-up visible when it already started a turn and history is unavailable', async () => {
+        const { session, connector, turn, emit, send } = await working();
+        const text = 'Already running';
+        connector.on(queuePath, () => {
+            turn('server-1', 'completed');
+            throw new AgentRequestError(null);
+        });
+        connector.on(`GET /api/threads/${THREAD}/messages`, () => { throw new AgentRequestError(503); });
+        connector.on(`GET /api/threads/${THREAD}/sends/local-2`, () => ({
+            outcome: 'sent',
+            turn: { requestId: 'server-2', idempotencyKey: 'local-2', state: 'agent_accepted', lastConfirmedSeq: 120 },
+        }));
+        expect(await send(text)).toMatchObject({ outcome: 'accepted', requestId: 'server-2' });
+        await flushPromises();
+        const copies = () => session.state.messages[THREAD]?.filter(m => m.content === text);
+        expect(copies()).toHaveLength(1);
+        emit({ type: 'message.complete', seq: 121, requestId: 'server-2', messageId: 'local-2', role: 'user', content: text });
+        expect(copies()).toHaveLength(1);
+        expect(connector.calls.filter(call => call.path.endsWith('/queue'))).toHaveLength(1);
+    });
+
     it('hands the text back when the agent refuses it', async () => {
         const { session, connector, send } = await working();
         connector.on(queuePath, () => { throw new AgentRequestError(409, 'stale_authority'); });

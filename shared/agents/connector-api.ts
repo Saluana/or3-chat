@@ -61,6 +61,7 @@ export const connectorApi = {
         `/api/threads/${id(threadId)}/turns/${id(requestId)}/check`,
     acknowledgeTurn: (threadId: string, requestId: string) =>
         `/api/threads/${id(threadId)}/turns/${id(requestId)}/acknowledge`,
+    /** POST a request ID or the original send key in this thread. Returns {turn} or the held {outcome: 'queued', queue, queueRevision}. */
     cancelTurn: (threadId: string, requestId: string) =>
         `/api/threads/${id(threadId)}/turns/${id(requestId)}/cancel`,
     /**

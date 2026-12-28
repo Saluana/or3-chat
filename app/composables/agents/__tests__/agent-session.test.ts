@@ -68,6 +68,66 @@ describe('agent session', () => {
     const answer = { ...base, type: 'message.complete', eventId: 'done', messageId: 'm1',
         role: 'assistant', content: 'Complete', seq: 5 } as const;
 
+    it.each(['event', 'preview'])('keeps an unread reply from a %s when an older snapshot arrives after it', async source => {
+        const { connector, session } = await connected();
+        let finish!: (value: unknown) => void;
+        connector.on('GET ' + connectorApi.state(), () => new Promise(resolve => { finish = resolve; }));
+        const refreshing = session.refresh();
+        if (source === 'preview') {
+            connector.on('GET ' + connectorApi.messages(THREAD), () => ({
+                ...connector.detail, lastEventId: answer.seq, messages: [answer],
+                thread: agentThread({ updatedAt: answer.timestamp, unreadCount: 1 }),
+            }));
+            session.preload(THREAD);
+            await vi.waitFor(() => expect(session.state.messages[THREAD]).toHaveLength(1));
+        }
+        connector.emit(answer);
+        expect(session.unreadCount.value).toBe(1);
+        finish({ ...connector.snapshot, lastEventId: 4 });
+        await refreshing;
+        expect(session.state.threads[0]).toMatchObject({ updatedAt: answer.timestamp, unreadCount: 1 });
+        connector.on('GET ' + connectorApi.state(), () => ({
+            ...connector.snapshot, lastEventId: 5, threads: [agentThread({ updatedAt: answer.timestamp, unreadCount: 0 })],
+        }));
+        await session.refresh();
+        expect(session.unreadCount.value).toBe(0);
+    });
+
+    it('retries a failed first open while the pane is still visible', async () => {
+        vi.useFakeTimers();
+        try {
+            const { connector, session } = await connected();
+            let reads = 0;
+            connector.on('GET ' + connectorApi.messages(THREAD), () => {
+                if (++reads === 1) throw new AgentRequestError(503);
+                return { ...connector.detail, lastEventId: 5, messages: [answer], thread: agentThread({ unreadCount: 1 }) };
+            });
+            await session.openThread(THREAD);
+            expect(connector.calls.some(c => c.body?.markRead)).toBe(false);
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(session.state.messages[THREAD]?.at(-1)?.content).toBe('Complete');
+            expect(reads).toBe(2);
+            expect(connector.calls.filter(c => c.body?.markRead)).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('abandons a failed first open when its pane closes', async () => {
+        vi.useFakeTimers();
+        try {
+            const { connector, session } = await connected();
+            const path = connectorApi.messages(THREAD);
+            connector.on('GET ' + path, () => { throw new AgentRequestError(null); });
+            await session.openThread(THREAD);
+            await session.openThread(null);
+            await vi.advanceTimersByTimeAsync(30_000);
+            expect(connector.calls.filter(c => c.path === path)).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('merges a partial snapshot with newer live text and skips replayed deltas', async () => {
         const { connector, session } = await connected();
         const delta = (seq: number, text: string) => connector.emit({ ...base, type: 'message.delta',
@@ -394,6 +454,78 @@ describe('agent session', () => {
         expect(session.draft('or3-agent-next')).toMatchObject({ text: 'Do you remember?', attachments: [{ name: 'fence.txt' }] });
         expect(session.draft(THREAD)).toBeUndefined();
         expect(connector.calls.filter(c => c.path.endsWith('/messages') && c.method === 'POST')).toHaveLength(sent);
+    });
+
+    it('targets the real request once when Stop beats the send receipt', async () => {
+        const { session, connector } = await connected();
+        let finishSend!: (reply: unknown) => void;
+        connector.on('POST ' + connectorApi.messages(THREAD), () => new Promise(resolve => { finishSend = resolve; }));
+        connector.on('GET ' + connectorApi.sendOutcome(THREAD, 'local-1'), () => ({ outcome: 'none' }));
+        const sending = session.sendMessage(THREAD, { text: 'Long job' });
+        const stopping = session.cancelTurn(THREAD);
+        await session.cancelTurn(THREAD);
+        finishSend({ turn: { requestId: 'server-99', state: 'dispatched' } });
+        await sending;
+        await expect(stopping).resolves.toMatchObject({ ok: true });
+        expect(connector.calls.filter(c => c.path.endsWith('/cancel')).map(c => c.path))
+            .toEqual([connectorApi.cancelTurn(THREAD, 'server-99')]);
+    });
+
+    it('can stop via the journal while Send is stalled and reports an ignored Stop', async () => {
+        const { session, connector } = await connected();
+        const turn = { requestId: 'server-99', state: 'dispatched' };
+        let finishSend!: (reply: unknown) => void;
+        connector.on('POST ' + connectorApi.messages(THREAD), () => new Promise(resolve => { finishSend = resolve; }));
+        connector.on('GET ' + connectorApi.sendOutcome(THREAD, 'local-1'), () => ({ outcome: 'sent', turn }));
+        connector.on('POST ' + connectorApi.cancelTurn(THREAD, turn.requestId), () => { throw new AgentRequestError(409, 'agent_still_running'); });
+        const sending = session.sendMessage(THREAD, { text: 'Long job' });
+        await expect(session.cancelTurn(THREAD)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('has not stopped yet') });
+        finishSend({ turn });
+        await sending;
+        expect(connector.calls.filter(c => c.path.endsWith('/cancel'))).toHaveLength(1);
+    });
+
+    it('keeps a queued send held when its original receipt arrives after Stop', async () => {
+        const { session, connector } = await connected();
+        const item = { id: 'local-1', text: 'Follow up', fileNames: [] };
+        let finishSend!: (reply: unknown) => void;
+        connector.on('POST ' + connectorApi.messages(THREAD), () => new Promise(resolve => { finishSend = resolve; }));
+        connector.on('GET ' + connectorApi.sendOutcome(THREAD, item.id), () => ({ outcome: 'queued' }));
+        connector.on('POST ' + connectorApi.cancelTurn(THREAD, item.id), () => ({
+            outcome: 'queued', queueRevision: 2, queue: [{ ...item, state: 'held' }],
+        }));
+        const sending = session.sendMessage(THREAD, { text: item.text });
+        await expect(session.cancelTurn(THREAD)).resolves.toMatchObject({ ok: true });
+        finishSend({ outcome: 'queued', queueRevision: 1, queue: [{ ...item, state: 'waiting' }] });
+        await sending;
+        expect(session.state.queue[THREAD]).toEqual([{ ...item, state: 'held' }]);
+    });
+
+    it('drops pending Stop when the user signs out before the receipt arrives', async () => {
+        const { session, connector } = await connected();
+        let finishSend!: (reply: unknown) => void;
+        connector.on('POST ' + connectorApi.messages(THREAD), () => new Promise(resolve => { finishSend = resolve; }));
+        const sending = session.sendMessage(THREAD, { text: 'Long job' });
+        const stopping = session.cancelTurn(THREAD);
+        session.disconnect('logout');
+        await expect(stopping).resolves.toMatchObject({ ok: false });
+        finishSend({ turn: { requestId: 'server-99', state: 'dispatched' } });
+        await sending;
+        expect(connector.calls.some(c => c.path.endsWith('/cancel'))).toBe(false);
+    });
+
+    it('ignores late Send and Stop receipts for a deleted chat', async () => {
+        const { session, connector } = await connected();
+        let finishSend!: (reply: unknown) => void;
+        connector.on('POST ' + connectorApi.messages(THREAD), () => new Promise(resolve => { finishSend = resolve; }));
+        const sending = session.sendMessage(THREAD, { text: 'Long job' });
+        const stopping = session.cancelTurn(THREAD);
+        connector.deleted(THREAD);
+        finishSend({ turn: { requestId: 'server-99', state: 'dispatched' } });
+        await Promise.all([sending, stopping]);
+        expect(session.activeTurn(THREAD)).toBeUndefined();
+        expect(session.state.messages[THREAD]).toBeUndefined();
+        expect(connector.calls.some(c => c.path.endsWith('/cancel'))).toBe(false);
     });
 
     it('says that the agent is still working when it ignored Stop', async () => {

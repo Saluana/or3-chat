@@ -359,6 +359,18 @@ describe('saved prompt editing baseline', () => {
         return { view, editor, hooks, promptId, read, flush, db };
     }
 
+    it('persists a fallback title without inserting it into the draft during a rename', async () => {
+        const { view, read, flush } = await openDraft();
+        const input = view.get<HTMLInputElement>('[aria-label="Prompt title"]');
+        await input.setValue('');
+        expect(await flush()).toBe(true);
+        expect((await read())?.title).toBe('Untitled Prompt');
+        expect(input.element.value).toBe('');
+        await input.setValue('New name');
+        expect(await flush()).toBe(true);
+        expect((await read())?.title).toBe('New name');
+    });
+
     it('protects a same-second edit from stale autosave, Retry and further typing', async () => {
         const { editor, view, promptId, read, flush } = await openDraft();
         vi.spyOn(Date, 'now').mockReturnValue(Date.now());

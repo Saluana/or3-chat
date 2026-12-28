@@ -10,7 +10,7 @@ import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import { programmaticSend } from '~/composables/chat/useChatInputBridge';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { createAgentSession, isAgentThreadId, setAgentSession, type AgentSession } from '../useAgentSession';
-import { useAgentComposer } from '../useAgentComposer';
+import { useAgentComposer, type AgentComposerDraft } from '../useAgentComposer';
 import { agentClientKind } from '../agentTransport';
 import { getDb } from '~/db/client';
 import { THREAD, approvalRequest, fakeConnector } from './fake-connector';
@@ -340,6 +340,30 @@ describe('hosted isolation after a reload', () => {
 });
 
 describe('agent draft cleanup', () => {
+    it.each(['unsupported type', 'combined size'])('keeps valid files when removing a file for %s', async reason => {
+        const rules = session.state.bindings[0]!.capabilities.attachments;
+        Object.assign(rules, { supported: true, maxBytes: 5, allowedMimeTypes: ['image/png'] });
+        const draft = ref<AgentComposerDraft>({ text: 'Keep this', attachments: [], largeTexts: [] });
+        let composer!: ReturnType<typeof useAgentComposer>;
+        mount({ setup() {
+            composer = useAgentComposer({
+                threadId: () => THREAD, read: () => draft.value, write: value => { draft.value = value; },
+                maxFiles: 5, largePasteWords: 600, notify: vi.fn(),
+            });
+            return () => null;
+        } });
+        const good = new File(['ok'], 'screenshot', { type: 'image/png' });
+        const extra = reason === 'unsupported type'
+            ? new File(['bad'], 'screenshot', { type: 'image/webp' })
+            : new File(['four'], 'second.png', { type: 'image/png' });
+        await composer.addFiles([good, extra]);
+        expect(composer.unsupported.value).toMatchObject({ ok: false });
+        composer.removeUnsupported();
+        expect(draft.value.attachments.map(a => a.file)).toEqual([good]);
+        expect(draft.value.text).toBe('Keep this');
+        expect(composer.unsupported.value).toBeNull();
+    });
+
     const Composer = {
         setup() {
             useAgentComposer({

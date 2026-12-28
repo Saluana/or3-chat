@@ -7,7 +7,7 @@ Prompt library built on the shared `posts` table (`postType: 'prompt'`) with Tip
 ## What does it do?
 
 -   Adds CRUD helpers for saved prompt templates.
--   Normalizes titles (allowing empty strings when updating) and serializes content.
+-   Trims titles, uses **Untitled Prompt** for blank names, and serializes content.
 -   Reuses hook payload conventions (`DbCreatePayload`, `DbUpdatePayload`, `DbDeletePayload`).
 -   Supports soft/hard delete flows and stores tags/favorites in post meta.
 
@@ -101,5 +101,4 @@ even a change to tags or favorites can block the save. Typing more or choosing
 
 ## Usage tips
 
--   Leverage `normalizeTitle`’s `allowEmpty` option to let users save blank-titled prompts while still providing fallbacks.
 -   Store structured prompt metadata inside hook filters instead of extending Dexie schema—`PromptEntity` supports custom fields.

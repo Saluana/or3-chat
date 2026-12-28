@@ -35,7 +35,7 @@ Passkeys need a site with a name, such as `https://chat.example.com` or `localho
 
 ## Locked and unlocked
 
-You can read your chats without unlocking. **Stop** always works.
+You can read your chats without unlocking. **Stop** always works. Search is limited to agents shared with this device.
 
 Sending needs an unlock. So do new chats, answering questions, changing the model, editing the queue and renaming or deleting a chat. When the device is locked, the message box becomes the unlock button. Your draft stays.
 
@@ -70,7 +70,7 @@ Connecting, renaming, pausing or disconnecting agents, installing them, signing 
 
 Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
 
-Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. Nothing is held unless you choose it. Commands that need a yes from you, such as `/undo`, can't wait.
+Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. If the agent is no longer shared when the computer reconnects, OR3 returns the held message to its draft. Commands that need a yes from you, such as `/undo`, can't wait.
 
 OR3 never sends a message twice on its own. If a connection drops while sending, check the result before you send again.
 

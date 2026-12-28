@@ -1756,6 +1756,7 @@ function captureDraft(tabId = props.tabId, leavingOrdinary = false): void {
             (saved?.text === promptText.value ? saved.editorJson : undefined)) as Record<string, unknown> | undefined,
         attachments: attachments.value,
         missingAttachments: saved?.missingAttachments,
+        missingAttachmentPositions: saved?.missingAttachmentPositions,
         attachmentRefs: saved?.attachmentRefs,
         largeTextBlocks: largeTextBlocks.value,
         quotes: quotes.value,

@@ -234,6 +234,18 @@ describe('rename and delete dialogs', () => {
 });
 
 describe('queued messages', () => {
+    it('locks only the row being edited unless the whole queue is unavailable', async () => {
+        const items = ['first', 'second'].map(id => ({ id, text: id, fileNames: [], state: 'held' as const }));
+        const wrapper = mount(AgentQueuedMessages, { props: { items, isChanging: id => id === 'first' } });
+        const disabled = () => wrapper.findAll('button:disabled').length;
+        expect(disabled()).toBe(3);
+        expect(wrapper.findAll('li')[1]!.find('button:disabled').exists()).toBe(false);
+        await wrapper.setProps({ busy: true });
+        expect(disabled()).toBe(6);
+        await wrapper.setProps({ busy: false, isChanging: () => false });
+        expect(disabled()).toBe(0);
+    });
+
     it('offers Send only for a message that waits on the owner', async () => {
         const item = { text: 'Two\nlines', fileNames: [] };
         const wrapper = mount(AgentQueuedMessages, { props: { items: [

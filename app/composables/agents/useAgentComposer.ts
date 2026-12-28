@@ -268,9 +268,13 @@ export function useAgentComposer(options: AgentComposerOptions) {
         const check = unsupported.value;
         if (!check) return;
         const draft = options.read();
-        const removed = draft.attachments.filter((a) => check.blockedNames.includes(a.file.name));
-        removed.forEach(releaseAttachment);
-        options.write({ ...draft, attachments: draft.attachments.filter((a) => !removed.includes(a)) });
+        const removed = new Set(check.blockedIndexes);
+        const attachments = draft.attachments.filter((file, index) => {
+            if (!removed.has(index)) return true;
+            releaseAttachment(file);
+            return false;
+        });
+        options.write({ ...draft, attachments });
     }
 
     function reviewRetry() {
@@ -412,14 +416,15 @@ export function useAgentComposer(options: AgentComposerOptions) {
         session.setDraft(threadId, null);
     }
 
-    async function takeQueued(id: string) {
+    async function takeQueued(id: string, purpose: 'edit' | 'remove') {
         const threadId = options.threadId();
-        const result = threadId && (await session.takeQueued(threadId, id));
+        const result = threadId && (await session.takeQueued(threadId, id, purpose));
         if (!result) return;
         if (!result.ok) {
             if (result.error) options.notify(result.error);
             return;
         }
+        if (result.unconfirmed) options.notify('Draft recovered', 'The original may still be queued. Check before sending again.');
         const draft = (result.draft as AgentComposerDraft | undefined) ?? {
             ...EMPTY(), text: result.text, attachments: result.files.flatMap(file => attach(file) ?? []),
         };
@@ -428,13 +433,13 @@ export function useAgentComposer(options: AgentComposerOptions) {
 
     /** Puts a queued message back in the composer, after anything already written there. */
     async function editQueued(id: string) {
-        const taken = await takeQueued(id);
+        const taken = await takeQueued(id, 'edit');
         if (taken && giveBack(taken.threadId, taken.draft, false)) options.focus?.();
     }
 
     /** Returns a way to get the message back. */
     async function removeQueued(id: string) {
-        const taken = await takeQueued(id);
+        const taken = await takeQueued(id, 'remove');
         if (!taken) return;
         const { threadId, draft } = taken;
         draft.attachments.forEach(releaseAttachment);
@@ -458,7 +463,8 @@ export function useAgentComposer(options: AgentComposerOptions) {
         const result = await run(threadId);
         if (options.threadId() !== threadId) return;
         checking.value = false;
-        if (!result.ok && result.error) options.notify(title, result.error);
+        if (result.ok && result.restored) options.notify('Message wasn’t sent', 'Your draft is back.');
+        else if (!result.ok && result.error) options.notify(title, result.error);
     }
 
     async function reconnect() {

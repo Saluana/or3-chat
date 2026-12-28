@@ -171,8 +171,12 @@ export class AgentApi {
     #controls = new Map<string, Promise<void>>();
     #connecting = new Set<string>();
     #modelRequests = new Set<string>();
+    /** Conversations currently being deleted; reject new writes so nothing accepted is lost. */
+    #deleting = new Set<string>();
     /** Conversations whose adapter hasn't let go of its last turn yet. */
     #dispatching = new Set<string>();
+    /** Only an automatic queue handoff may transfer a pending Stop to the next turn. */
+    #queueHandoffs = new Map<string, { from: string; to: string }>();
     /** Messages on their way to the agent, so a repeated request waits instead of sending twice. */
     #followUps = new Map<string, Delivery>();
     /** Lets a browser ignore a slow read that is older than what it already shows. */
@@ -285,7 +289,7 @@ export class AgentApi {
             this.authorize(caller, action, request.proven, body);
             const answer = (value: unknown): ApiResult =>
                 ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.viewer(caller)) : value });
-            if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url));
+            if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url, caller));
             const result = await this.mutate(method, url.pathname, body, client, signal);
             if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result && !('unchanged' in result)))
                 this.#streams.refreshHost();
@@ -362,7 +366,8 @@ export class AgentApi {
                 this.#cursor = event.seq;
                 if (this.store.getThread(this.ownerId, event.threadId).workspaceId !== this.workspaceId) continue;
                 this.#streams.publish(event);
-                if (event.type === 'turn.state') queueMicrotask(() => this.advanceQueue(event.threadId));
+                if (event.type === 'turn.state')
+                    queueMicrotask(() => this.advanceQueue(event.threadId, event.state === 'completed' ? event.requestId : undefined));
                 if (
                     event.type === 'approval.resolved' &&
                     (event.status === 'expired' || event.status === 'cancelled')
@@ -425,7 +430,7 @@ export class AgentApi {
         requireApi(t.workspaceId === this.workspaceId, 404, 'not_found');
         return t;
     }
-    private async read(url: URL) {
+    private async read(url: URL, caller: Caller) {
         const { store, ownerId, workspaceId } = this;
         if (url.pathname === '/api/state') {
             const catalog = (await this.runtime?.detectCatalog('state')) ?? [];
@@ -449,8 +454,10 @@ export class AgentApi {
                 catalog,
             };
         }
-        if (url.pathname === '/api/search')
-            return store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId);
+        if (url.pathname === '/api/search') {
+            const allowed = caller.kind === 'device' ? new Set(caller.access()?.agentIds ?? []) : undefined;
+            return store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId, allowed);
+        }
         const send = /^\/api\/threads\/([^/]+)\/sends\/([^/]+)$/.exec(url.pathname);
         if (send) return this.sendOutcome(this.thread(send[1]).id, send[2]);
         const queued = /^\/api\/threads\/([^/]+)\/queue\/([^/]+)$/.exec(url.pathname);
@@ -537,7 +544,7 @@ export class AgentApi {
         requireApi(body.choice === 'choose' || body.choice === 'default');
         const requireOpen = () => {
             this.requireGeneration(this.binding(thread.bindingId), body);
-            requireApi(!this.#closing && !this.#modelRequests.has(thread.id) &&
+            requireApi(!this.#closing && !this.#modelRequests.has(thread.id) && !this.#deleting.has(thread.id) &&
                 store.canChooseFolder(ownerId, thread.id), 409, 'not_sent');
         };
         requireOpen();
@@ -566,11 +573,11 @@ export class AgentApi {
         this.requireGeneration(binding, body);
         requireApi(body.deleteAgentCopy === undefined || typeof body.deleteAgentCopy === 'boolean');
         requireApi(!body.deleteAgentCopy || binding.capabilities.sessionDelete, 409, 'unsupported');
-        requireApi(!this.#modelRequests.has(id), 409, 'agent_still_running');
+        requireApi(!this.#modelRequests.has(id) && !this.#deleting.has(id), 409, 'agent_still_running');
         // Nothing new may start in a conversation that is going away.
-        this.#modelRequests.add(id);
-        this.holdQueue(id);
+        this.#deleting.add(id);
         try {
+            this.holdQueue(id);
             for (const { requestId, state } of store.listTurns(ownerId, id)) {
                 if (state === 'stored') store.markCancelled(ownerId, requestId);
                 if (state !== 'dispatched' && state !== 'agent_accepted') continue;
@@ -581,10 +588,11 @@ export class AgentApi {
             requireApi(!store.hasRunningTurn(id), 409, 'agent_still_running');
             await runtime?.removeThread?.(binding, this.thread(id), body.deleteAgentCopy === true);
             store.deleteThread(ownerId, id);
+            this.#queueHandoffs.delete(id);
             // Deleted for good includes the copies from before an upgrade.
             removeUpgradeCopies(dirname(store.databasePath));
         } finally {
-            this.#modelRequests.delete(id);
+            this.#deleting.delete(id);
         }
         this.#streams.threadDeleted(id, thread.bindingId);
         return { ok: true };
@@ -650,15 +658,17 @@ export class AgentApi {
         if (this.store.holdQueued(this.ownerId, threadId)) this.queueChanged();
     }
     /** Sends the next waiting message. It runs here, so no browser tab has to stay open for it. */
-    private advanceQueue(threadId: string) {
-        if (this.#closing) return;
+    private advanceQueue(threadId: string, after?: string) {
+        if (this.#closing || this.#deleting.has(threadId)) return;
         const { store, ownerId } = this;
         try {
             if (this.isBusy(threadId)) return;
+            this.#queueHandoffs.delete(threadId);
             const next = store.nextQueued(ownerId, threadId);
             if (!next) return;
             try {
-                this.startTurn(threadId, next, this.binding(this.thread(threadId).bindingId), true);
+                const result = this.startTurn(threadId, next, this.binding(this.thread(threadId).bindingId), true);
+                if (after && result.created) this.#queueHandoffs.set(threadId, { from: after, to: result.turn.requestId });
             } catch {
                 store.holdQueued(ownerId, threadId);
             }
@@ -817,7 +827,7 @@ export class AgentApi {
                 this.store.markUncertain(this.ownerId, turn.requestId);
         } finally {
             this.#dispatching.delete(threadId);
-            this.advanceQueue(threadId);
+            this.advanceQueue(threadId, ctx.turn.requestId);
         }
     }
     private async restoreBindings(interrupted: AgentBinding[]) {
@@ -1006,6 +1016,7 @@ export class AgentApi {
         if (resource === 'threads' && id) {
             const thread = this.thread(id);
             if (method === 'DELETE' && !action) return this.deleteThread(thread, body);
+            requireApi(!this.#deleting.has(id), 409, 'not_sent');
             if (post && action === 'folder' && !requestId) return this.chooseFolder(thread, body, signal);
             if (method === 'PATCH' && !action && body.title !== undefined) {
                 requireApi(typeof body.title === 'string' && Object.keys(body).length === 1);
@@ -1116,7 +1127,20 @@ export class AgentApi {
                 return this.queueState(id);
             }
             if (post && action === 'turns' && requestId) {
-                const ctx = this.context(id, requestId);
+                const turnId = verb === 'cancel' ? store.requestForStop(ownerId, id, requestId) : requestId;
+                if (!turnId) {
+                    // Send may have been queued before this device got the response. Leave other work alone.
+                    const item = store.getQueued(ownerId, id, requestId);
+                    requireApi(item, 409, 'turn_unavailable');
+                    const delivery = this.#followUps.get(requestId);
+                    if (delivery?.threadId === id) delivery.held = true;
+                    if (item.state === 'waiting') {
+                        store.setQueued(ownerId, requestId, 'held');
+                        this.queueChanged();
+                    }
+                    return { outcome: 'queued', ...this.queueState(id) };
+                }
+                const ctx = this.context(id, turnId);
                 if (verb === 'check') {
                     if (
                         ctx.turn.state === 'uncertain' &&
@@ -1131,10 +1155,16 @@ export class AgentApi {
                     requireApi(!thread.archived && ctx.binding.status !== 'disconnected', 409, 'agent_offline');
                     store.acknowledge(ownerId, requestId);
                 } else if (verb === 'cancel') {
+                    let target = ctx;
+                    if (ctx.turn.state === 'completed') {
+                        const next = store.runningTurn(ownerId, id);
+                        if (next) {
+                            const handoff = this.#queueHandoffs.get(id);
+                            if (handoff?.from !== turnId || handoff.to !== next.requestId) return { turn: ctx.turn };
+                            target = this.context(id, next.requestId);
+                        }
+                    } else if (settled.has(ctx.turn.state)) return { turn: ctx.turn };
                     this.holdQueue(id);
-                    // The reply may have ended a moment ago, with the next message already in its place.
-                    const next = ctx.turn.state === 'completed' && store.runningTurn(ownerId, id);
-                    const target = next ? this.context(id, next.requestId) : ctx;
                     const stopping = target.turn.requestId;
                     if (target.turn.state === 'stored') store.markCancelled(ownerId, stopping);
                     else if (target.turn.state !== 'completed') {
@@ -1148,7 +1178,7 @@ export class AgentApi {
                         }
                     }
                 } else throw new ApiError(404, 'not_found');
-                return { turn: store.getTurn(ownerId, requestId) };
+                return { turn: store.getTurn(ownerId, turnId) };
             }
         }
         if (resource === 'approvals' && id && post && action === 'resolve' && !requestId) {
@@ -1156,6 +1186,7 @@ export class AgentApi {
             store.expireApprovals();
             const a = store.getApproval(ownerId, id);
             requireApi(a.status !== 'expired', 409, 'approval_expired');
+            requireApi(!this.#deleting.has(a.threadId), 409, 'not_sent');
             if (a.detached) return this.answerDetached(a, body);
             const ctx = this.context(a.threadId, a.requestId);
             ctx.requireCurrent();

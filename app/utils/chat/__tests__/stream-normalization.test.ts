@@ -76,6 +76,32 @@ describe('stream message normalization', () => {
         expect(stream.finish()).toBe('');
     });
 
+    it.each([
+        ['Total: 100', '00 items.'],
+        ['Number 123', '123'],
+        ['bana', 'na bread'],
+        ['ha', 'ha!'],
+        ['The first word is echo', ' echo.'],
+        ['Go go', ' go again'],
+        ['The bar', 'barian'],
+        ['const grid = [[', '[[1]]]];'],
+    ])('keeps literal repetitions after %j at every chunk boundary', (base, delta) => {
+        const marked = '>>' + delta;
+        for (let cut = 0; cut <= marked.length; cut++) {
+            const stream = createContinuationDeltaNormalizer(base);
+            const output = stream.push(marked.slice(0, cut))
+                + stream.push(marked.slice(cut)) + stream.finish();
+            expect(output).toBe(delta);
+        }
+    });
+
+    it('keeps a partial-word suffix on disconnect while checking for a longer replay', () => {
+        const stream = createContinuationDeltaNormalizer('banana');
+        expect(stream.push('>>na')).toBe('');
+        expect(stream.finish('interrupted')).toBe('na');
+        expect(stream.finish()).toBe('');
+    });
+
     it('emits a single final character immediately when replay cannot grow', () => {
         const stream = createContinuationDeltaNormalizer('abc');
 

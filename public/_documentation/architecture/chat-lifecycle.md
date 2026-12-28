@@ -167,11 +167,15 @@ A reply with text offers **Continue** to append to the same message, including
 after reload. Another cutoff keeps the action available. A normal completion
 clears the notice. Filtered replies and empty output offer no Continue action.
 
-When a provider starts a continuation with `>>`, the next character joins the
-reply exactly as written. For example, `revolu` followed by `>>tion` becomes
-`revolution`. Without the marker, Continue can supply a missing space. It removes
-a replayed suffix in either case. If the provider disconnects while the request
-still owns the reply, Continue keeps received text within the output budget,
+When a provider starts a continuation with `>>`, Continue preserves repeated
+digits, syllables and leading spaces. For example, `bana` followed by `>>na`
+becomes `banana`, and `go` followed by `>> go` becomes `go go`. Continue still
+filters likely replays of a whole word or phrase, so `The dog` followed by
+`>>dog walked` becomes `The dog walked`. Without the marker, Continue can
+supply a missing space.
+
+If the provider disconnects while the request still owns the reply,
+Continue keeps received text within the output budget,
 including text still being checked for replay. If the stream breaks between the
 two marker characters, the first `>` is discarded. The reply stays interrupted
 and can be continued again.
@@ -522,8 +526,9 @@ duplicate recovery version. Recapturing unchanged durable content, including an
 empty composer, does not enqueue another write. Explicitly removed versions
 retain only a sequence floor, without text or attachment references.
 
-Drafts retain text, editor JSON, settings, pasted blocks and attachment hashes;
-missing-file hashes and names survive recapture. File deletion checks both
+Drafts retain text, editor JSON, settings, pasted blocks and attachment hashes.
+Missing files keep their names, hashes and positions in the saved list, so opening
+a draft with an unavailable attachment does not count as an edit. File deletion checks both
 canonical drafts and saved versions inside its transaction. Writes are debounced
 and retried with backoff; page hide captures the current editor immediately.
 Synchronous journals up to about 100k characters use immutable per-writer
@@ -540,9 +545,10 @@ workspace/account/tab, and request unload confirmation
 when neither a native receipt nor a journal protects the bytes. Drafts over
 about 500k serialized characters stay in memory with a visible failure and
 preserve the previous durable copy. Captured scope prevents late writes entering
-another workspace/account. Send clears only its submitted composer revision;
-close-tab Undo retains its existing grace period and preview URLs are released
-on discard. Save and restore notices are removed when their composer navigates
+another workspace/account. Send clears only its submitted composer revision.
+Reopening a closed tab cancels its pending discard. A draft read started before
+the tab closed cannot extend the Undo period. Discarding the draft releases its
+preview URLs. Save and restore notices are removed when their composer navigates
 away or unmounts; returning to a draft with an unresolved save failure shows its
 warning again.
 

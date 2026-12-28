@@ -55,6 +55,7 @@ async function resumeAgent() {
             @remove-attachment="agentComposer.removeUnsupported()" />
         <AgentQueuedMessages v-if="queue.length" class="agent-notice" :items="queue"
             :busy="!agentComposer.reachable.value || agentComposer.sending.value || linked?.locked"
+            :is-changing="agentSession.isQueueChanging"
             @send="agentComposer.sendQueued" @edit="agentComposer.editQueued" @remove="remove" />
     </div>
 </template>

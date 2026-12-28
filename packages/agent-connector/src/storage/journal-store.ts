@@ -795,6 +795,13 @@ export class JournalStore extends ChannelRecords {
             AND state IN ('stored','dispatched','agent_accepted') ORDER BY rowid DESC LIMIT 1`, ownerId, threadId);
         return row && this.getTurn(ownerId, String(row.id));
     }
+    /** Stop can arrive before the sender learns the request ID. The request ID wins any ambiguity. */
+    requestForStop(ownerId: string, threadId: string, key: string) {
+        const row = this.get(`SELECT id FROM delivery_journal WHERE owner_id=? AND thread_id=?
+            AND (id=? OR idempotency_key=?) ORDER BY (id=?) DESC LIMIT 1`,
+            ownerId, threadId, key, this.envelope.index('idempotency', ownerId, key), key);
+        return row && String(row.id);
+    }
     hasTurn(ownerId: string, idempotencyKey: string) {
         return !!this.get('SELECT 1 FROM delivery_journal WHERE owner_id=? AND idempotency_key=?',
             ownerId, this.envelope.index('idempotency', ownerId, idempotencyKey));
@@ -1511,7 +1518,7 @@ export class JournalStore extends ChannelRecords {
         });
     }
     /** `partial` when older messages were left out. */
-    search(ownerId: string, query: string, limit = 50, workspaceId?: string) {
+    search(ownerId: string, query: string, limit = 50, workspaceId?: string, bindingIds?: ReadonlySet<string>) {
         const q = query.trim().toLowerCase();
         const results: Array<{ thread: AgentThread; message?: Message }> = [];
         check(Number.isSafeInteger(limit) && limit > 0 && limit <= 100, 'invalid_limit');
@@ -1521,6 +1528,7 @@ export class JournalStore extends ChannelRecords {
         // synchronous decryption and leave room for more than one chat.
         let remaining = 2000;
         for (const thread of this.listThreads(ownerId)) {
+            if (bindingIds && !bindingIds.has(thread.bindingId)) continue;
             if (workspaceId !== undefined && (thread.workspaceId !== workspaceId || thread.archived)) continue;
             if (thread.title.toLowerCase().includes(q)) results.push({ thread });
             if (results.length >= limit) return { results, partial: true };

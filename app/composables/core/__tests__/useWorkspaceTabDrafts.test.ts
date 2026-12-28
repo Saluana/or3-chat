@@ -660,6 +660,54 @@ describe('durable workspace tab drafts', () => {
         });
     });
 
+    it('does not flag an unchanged draft when the first attachment is missing and the next loads', async () => {
+        const first = await reload();
+        const db = first.client.getDb();
+        const refs = ['missing-first', 'available'].map(hash => ({
+            hash, name: hash + '.png', mime: 'image/png', kind: 'image' as const,
+        }));
+        await db.file_meta.put({ hash: 'available', name: 'available.png', mime_type: 'image/png',
+            kind: 'image', size_bytes: 3, deleted: false, ref_count: 1 } as never);
+        await db.file_blobs.put({ hash: 'available', blob: new Blob(['png'], { type: 'image/png' }) });
+        first.drafts.write('mixed', draft('Saved text', { attachmentRefs: refs }));
+        await first.flush();
+        const { drafts, flush } = await reload();
+        const loaded = await drafts.load('mixed');
+        expect(loaded?.missingAttachments).toEqual([refs[0]]);
+        expect(loaded?.attachments.map(file => file.hash)).toEqual(['available']);
+        expect(drafts.needsUnloadConfirmation()).toBe(false);
+        const before = await drafts.listVersions();
+        drafts.write('mixed', { ...loaded!, updatedAt: Date.now() + 1 });
+        await flush();
+        expect(await drafts.listVersions()).toEqual(before);
+        drafts.write('mixed', { ...loaded!, text: 'Changed text' });
+        await flush();
+        const restored = await (await reload()).drafts.load('mixed');
+        expect(restored?.text).toBe('Changed text');
+        expect(restored?.missingAttachments).toEqual([refs[0]]);
+    });
+
+    it('keeps a close timer started during an older draft load, while a real reopen cancels it', async () => {
+        const { drafts, flush } = await reload();
+        await drafts.load('closing');
+        drafts.write('closing', draft('old editor'));
+        await flush();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            drafts.discardAfter('closing', 6000);
+            await drafts.load('closing');
+            vi.advanceTimersByTime(6001);
+            expect(drafts.peek('closing')?.text).toBe('old editor');
+            const loading = drafts.load('closing');
+            drafts.discardAfter('closing', 6000);
+            await loading;
+            vi.advanceTimersByTime(6001);
+            expect(drafts.peek('closing')).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('keeps attachments as file references and rebuilds them from the stored bytes', async () => {
         const first = await reload();
         const db = first.client.getDb();

@@ -459,8 +459,10 @@ adapter does not provide the durable claim contract.
 
 Continue uses this same path for eligible text models. The job starts with the
 existing answer and reasoning as its durable base, and the shared continuation
-normalizer removes the `>>` marker and replay overlap on the server. Switching
-threads during admission or generation detaches the UI while the job continues.
+normalizer removes the `>>` marker and likely word or phrase replays on the
+server. As in the foreground, marked continuations preserve repeated digits,
+syllables and leading spaces across stream chunks. Switching threads during
+admission or generation detaches the UI while the job continues.
 
 ## Background Tool Execution
 
