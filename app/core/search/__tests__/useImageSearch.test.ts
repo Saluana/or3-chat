@@ -172,6 +172,24 @@ describe('useImageSearch', () => {
         expect([...(search.matches.value ?? [])]).toEqual(['h1']);
     });
 
+    it('completes an explicit search in the same tick as a query change', async () => {
+        vi.useFakeTimers();
+        try {
+            searchState.corpus = [{ id: 'a1', name: 'alpha.png', mime: 'image/png' }];
+            summaries = ref([summary('a1', 'alpha.png')]);
+            const search = scope.run(() => useImageSearch(summaries))!;
+            search.query.value = 'alpha';
+            await search.search();
+
+            expect(search.status.value).toBe('ready');
+            expect([...(search.matches.value ?? [])]).toEqual(['a1']);
+            await vi.advanceTimersByTimeAsync(120);
+            expect(searchState.calls).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('drops stale search completions when the query changes', async () => {
         const docs = [
             { id: 'a1', name: 'alpha.png', mime: 'image/png' },
