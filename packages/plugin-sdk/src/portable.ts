@@ -14,6 +14,7 @@
  * - UI is data, never code: there are no event-handler closures and no HTML.
  */
 
+import { notifyPluginListener } from './context-utils';
 import type { PortableUiView } from './ui';
 
 /** Event names the host understands from a plugin. */
@@ -306,7 +307,7 @@ export function createPortableClient(
         }
         if (envelope.kind === 'event' && typeof envelope.name === 'string') {
             for (const listener of eventListeners) {
-                listener({
+                notifyPluginListener(listener, {
                     name: envelope.name,
                     payload: (envelope.payload ?? {}) as Readonly<Record<string, unknown>>,
                 });
