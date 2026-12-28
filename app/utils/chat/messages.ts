@@ -74,6 +74,12 @@ export function deriveMessageContent(msg: {
     if (data && typeof data === 'object') {
         const contentField = (data as { content?: unknown }).content;
         if (typeof contentField === 'string') return contentField;
+        if (Array.isArray(contentField)) {
+            const parts = contentField.map(asRecord)
+                .filter((part): part is { type: 'text'; text: string } =>
+                    part?.type === 'text' && typeof part.text === 'string');
+            if (parts.length) return parts.map(part => part.text).join('\n');
+        }
         const textField = (data as { text?: unknown }).text;
         if (typeof textField === 'string') return textField;
     }
