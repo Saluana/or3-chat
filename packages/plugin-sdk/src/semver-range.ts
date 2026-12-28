@@ -59,6 +59,8 @@ function parsePartial(token: string, truncateAtWildcard = false): PartialVersion
         }
         return Number(value);
     };
+    // A prerelease needs a patch component, even if it is a wildcard.
+    if (match[4] && match[3] === undefined) return null;
     const major = part(match[1]);
     const minor = match[2] === undefined ? null : part(match[2]);
     const patch = match[3] === undefined ? null : part(match[3]);
