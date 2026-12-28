@@ -21,6 +21,15 @@ it('bounds simultaneous reads and embeds every reference, including duplicates',
     expect(result.match(/data:image\/png;base64/g)).toHaveLength(10);
     storage.read.mockReset();
 });
+it('keeps literal HTML entities in prose when a Markdown download is reopened', async () => {
+    const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc');
+    const text = 'Use &lt; for <, &#62; for > and &amp; for &.';
+    const markdown = await documentToMarkdown({ type: 'doc', content: [
+        { type: 'paragraph', content: [{ type: 'text', text }] },
+    ] });
+    expect(markdownToTipTapDoc(markdown).content?.[0]?.content?.[0]?.text).toBe(text);
+});
+
 it.each([
     ['left', 'margin-left:0;margin-right:auto'],
     ['center', 'margin-left:auto;margin-right:auto'],

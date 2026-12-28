@@ -1,5 +1,16 @@
+import type { Node as TipTapNode } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
+import type { MarkdownNodeSpec } from 'tiptap-markdown';
 import { isAllowedDocumentHref } from './document-href';
+
+const textMarkdown: MarkdownNodeSpec = {
+    serialize(state, node) {
+        // Markdown parses character references in prose. Escape their leading
+        // ampersand before encoding literal angle brackets.
+        const text = (node.text ?? '').replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/giu, '&amp;');
+        state.text(text.replaceAll('<', '&lt;').replaceAll('>', '&gt;'));
+    },
+};
 
 type LinkOptions = {
     isAllowedUri(url: string, context: { defaultValidate(url: string): boolean }): boolean;
@@ -16,6 +27,11 @@ type LinkOptions = {
 export const DocumentStarterKit = StarterKit.extend({
     addExtensions() {
         return (this.parent?.() ?? []).map((extension) => {
+            if (extension.name === 'text') {
+                return (extension as TipTapNode).extend({
+                    addStorage() { return { ...this.parent?.(), markdown: textMarkdown }; },
+                });
+            }
             if (extension.name !== 'link') return extension;
             const { shouldAutoLink } = extension.options as LinkOptions;
             return extension.configure({
