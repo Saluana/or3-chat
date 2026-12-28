@@ -2,8 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** The agent inbox is ahead of the host's published SQLite pin. Check the
- * actual artifact, since the local provider version alone cannot identify it. */
+/** Check the built artifact because a local checkout may have stale output. */
 export async function loadInboxSqlite(root: string) {
     const runtime = resolve(root, 'dist/runtime/server');
     const migrations = ['041_inbox_read_time.js', '042_agent_tools.js'];

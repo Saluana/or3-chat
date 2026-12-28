@@ -406,9 +406,9 @@ Startup is journaled before accepting writes. Safety recovery also rotates;
 incapable safety targets stay stopped with `history-reset-required`, and semantic
 bypasses remain degraded in `status`/`doctor`. Retention pins recovery evidence.
 
-Pinned SQLite 0.0.39 binds the generated Basic image profile to its exact installed
-001–039 migration list. Historical complete ledgers including 032/033/036/037/038 remain
-inspectable; partial 034/035 upgrades are refused. Candidate native-image, browser
+Pinned SQLite 0.0.41 binds the generated Basic image profile to its exact installed
+001–042 migration list. Historical complete ledgers including 032/033/036/037/038/039 remain
+inspectable; partial 034/035 and 040/041 upgrades are refused. Candidate native-image, browser
 and managed lifecycle qualification must pass before promotion. Earlier 0.0.30
 images remain incarnation-unqualified. Native helper/provider-double tests are not image E2E proof.
 
@@ -427,10 +427,10 @@ CLI with schema 2, preserve source and abandoned-history pins, and export
 important old-tab work. Vault custody/external services are not rewound.
 
 Publication remains blocked pending exact provider/image/browser qualification.
-The pinned published SQLite 0.0.39 Basic profile advertises testable 039 and legacy rollback capabilities. Its
+The pinned published SQLite 0.0.41 Basic profile advertises testable 042 and legacy rollback capabilities. Its
 startup snapshot cleanup is fenced by the checked-in provider patch during
 validation. Capability metadata is not a release receipt. A later qualified re-upgrade takes a fresh source
-snapshot and initializes/verifies a fresh history with the complete 039 ledger under closed admission.
+snapshot and initializes/verifies a fresh history with the complete 042 ledger under closed admission.
 
 ## Contributor validation
 

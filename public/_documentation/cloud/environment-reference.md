@@ -466,15 +466,9 @@ Use a stable HTTPS origin. Verify both discovery GETs and server-to-server POSTs
 
 They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
 
-**Dot, Muse and local inbox tests** require a matching SQLite checkout with migrations 041 and 042, setup cancellation and the `claimMuse`, `museRecovery` and `retryMuse` methods. The pinned `0.0.39` package lacks the inbox. From the host checkout with dependencies installed in both repositories, adjust the path to your matching provider and run
+**Dot, Muse and local inbox tests** use the installed SQLite provider. Version `0.0.41` includes the inbox, read receipts, tool permissions and Muse recovery. Run `bun run test server/mcp` after installing dependencies.
 
-```sh
-export OR3_PROJECT_SQLITE_SOURCE=../worktrees/or3-agent-tools-sqlite
-(cd "$OR3_PROJECT_SQLITE_SOURCE" && bun run build)
-bun run test server/mcp
-```
-
-Use an authenticated SQLite sync profile with `OR3_SQLITE_DRIVER=better-sqlite3` and a disposable database. With the same variable, `bun run dev` rebuilds the local provider and `bun run build --inbox-sqlite` selects it for an SSR qualification build. Ordinary builds keep the installed package. Never open the migrated database with the older provider.
+For provider development only, set `OR3_PROJECT_SQLITE_SOURCE` to the path of a matching provider checkout and run `bun run build` there before running the tests. Use an authenticated SQLite sync profile with `OR3_SQLITE_DRIVER=better-sqlite3` and a disposable database. With the same variable, `bun run dev` rebuilds the local provider and `bun run build --inbox-sqlite` selects it for an SSR qualification build. Ordinary builds keep the installed package. Never open the migrated database with the older provider.
 
 The built-in client requests `x-or3-inbox-version: 2` for chat revisions and separate backup timestamps. Cancel an unfinished setup with `DELETE /api/agents/cloud/:id/setup`. Once active, disconnect it first. Version 2 is required to disconnect or delete history because older clients also used disconnect to cancel setup. Refresh older tabs before managing connections.
 

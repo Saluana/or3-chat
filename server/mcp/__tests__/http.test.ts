@@ -4,7 +4,7 @@ import { createApp, createRouter, toNodeListener } from 'h3';
 import { createServer } from 'node:http';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { openInboxSqlite, sqliteTest } from './sqlite';
+import { openInboxSqlite } from './sqlite';
 import { cloudInvitation, cloudTurn, cloudTurnsPage } from '../../../shared/mcp/cloud-agents';
 import { registerInboxStore } from '../store';
 import { testRuntimeConfig } from '../../../tests/setup';
@@ -36,7 +36,7 @@ vi.mock('../../secrets/registry', () => ({ accountVaultInventory: () => undefine
 }) }));
 vi.mock('../../utils/rate-limit/store', () => ({ getRateLimitProvider: () => ({ checkAndRecord: async () => ({ allowed: !fixture.limited }) }) }));
 
-sqliteTest('pairs and answers through HTTP with SQLite, enforces ownership, redacts and revokes', async () => {
+it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and revokes', async () => {
     const sqlite = await openInboxSqlite();
     const config = testRuntimeConfig.value as Record<string, unknown>;
     testRuntimeConfig.value = { ...config, auth: { enabled: true },
