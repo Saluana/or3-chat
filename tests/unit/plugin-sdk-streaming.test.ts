@@ -2,6 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { PluginSseDecoder } from '../../packages/plugin-sdk/src/streaming';
 
 describe('Plugin SDK SSE decoder', () => {
+    it('strips only the stream-leading BOM for text and split byte input', () => {
+        const encoder = new TextEncoder();
+        for (const prefix of [['', '\uFEFF'], [Uint8Array.of(0xef), Uint8Array.of(0xbb, 0xbf)]]) {
+            const decoder = new PluginSseDecoder();
+            for (const part of prefix) expect(decoder.push(part)).toEqual({ ok: true, chunks: [] });
+            expect(decoder.push('data: ')).toEqual({ ok: true, chunks: [] });
+            expect(decoder.push(encoder.encode('\uFEFFfirst\n\n'))).toEqual({
+                ok: true,
+                chunks: [{ kind: 'data', data: '\uFEFFfirst' }],
+            });
+        }
+    });
+
     it('handles split UTF-8, CRLF, multiline data and comments', () => {
         const decoder = new PluginSseDecoder();
         const encoded = new TextEncoder().encode(': heartbeat\r\nid: 42\r\nevent: message\r\ndata: caf\u00e9\r\ndata: next\r\n\r\n');
