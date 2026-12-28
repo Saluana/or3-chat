@@ -149,6 +149,34 @@ describe('openrouterStream', () => {
         });
     });
 
+    it.each(['server', 'direct'])('keeps Online search separate from connector revalidation on the %s route', async route => {
+        if (route === 'direct') localStorage.setItem('or3:server-route-available', JSON.stringify({ available: false, timestamp: Date.now() }));
+        else runtimeConfigMock.public.ssrAuthEnabled = true;
+        const fetchMock = vi.fn().mockResolvedValue(createStreamResponse());
+        vi.stubGlobal('fetch', fetchMock);
+        parseMock.mockImplementationOnce(async function* () {
+            yield { type: 'usage', usage: { prompt_tokens: 100, completion_tokens: 10 } };
+        });
+        const name = 'or3_connector_01234567-0123-4567-89ab-0123456789ab';
+        const connector = { type: 'function' as const, function: { name, description: 'Lookup', parameters: { type: 'object' as const, properties: {} } } };
+        const messages = [{ role: 'user', content: 'Question' }];
+        const events: ORStreamEvent[] = [];
+        for await (const event of openRouterStream({ apiKey: 'synthetic', model: 'vendor/model:online',
+            orMessages: messages, tools: [connector],
+            filterProviderTools: async tools => tools.filter(tool => tool.function.name !== name),
+        })) events.push(event);
+
+        const wire = JSON.parse(fetchMock.mock.calls[0]![1].body);
+        const tools = [{ type: 'openrouter:web_search' }];
+        expect(wire.tools).toEqual(route === 'direct' ? tools : undefined);
+        expect(wire.model).toBe(route === 'direct' ? 'vendor/model' : 'vendor/model:online');
+        expect(wire.tool_choice).toBeUndefined();
+        const configuration = { model: 'vendor/model', stream: true, tools };
+        const expected = await captureUsagePrefix({ model: configuration.model, messages, tools, configuration, countText: countTokensApprox });
+        const usage = events.find(event => event.type === 'usage');
+        expect(usage?.type === 'usage' && usage.requestUsage?.configuration_hash).toBe(expected.configuration_hash);
+    });
+
     it('binds Online usage provenance to the request actually sent upstream', async () => {
         localStorage.setItem('or3:server-route-available', JSON.stringify({ available: false, timestamp: Date.now() }));
         const fetchMock = vi.fn().mockResolvedValue(createStreamResponse());
