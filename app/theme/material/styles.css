@@ -4147,3 +4147,9 @@ html[data-theme='material'][data-motion-resolved='reduced'] :where(#rail-create-
         }
     }
 }
+
+html[data-theme='material'] :is(.agent-request, .agent-notice) {
+    background: var(--md-sys-color-surface-container);
+    border-color: transparent;
+    border-radius: var(--md-sys-shape-corner-large);
+}

@@ -182,7 +182,7 @@ async function choose(choice: BirdChoice) {
     align-items: center;
     flex-direction: column;
     gap: 0.375rem;
-    border-radius: var(--md-border-radius-medium, 0.875rem);
+    border-radius: var(--md-border-radius);
     padding: 0.5rem 0.125rem;
     font-size: 0.8125rem;
     font-weight: 500;

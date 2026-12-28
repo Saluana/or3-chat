@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from '#app';
 import { UAlert, UButton, UIcon, UProgress } from '#components';
+import DeviceSyncArt from '~/components/ui/DeviceSyncArt.vue';
 import { useBilling } from '../composables/useBilling';
 defineProps<{ embedded?: boolean }>();
 const route = useRoute();
@@ -44,13 +45,7 @@ watch(userId, id => { if (id && route.query.checkout === 'success') void refresh
                 </component>
                 <p>{{ subscribed ? 'Manage your storage and subscription.' : 'Work locally for free. Add Cloud to pick up on any device.' }}</p>
             </div>
-            <div class="billing-hero-art" aria-hidden="true">
-                <img src="../assets/bird-devices-web.webp" alt="" width="1536" height="864" decoding="async">
-                <svg viewBox="0 0 1536 864" fill="none" stroke="currentColor" stroke-linecap="round">
-                    <path d="M385 415C405 360 460 330 515 335M1110 440Q1180 425 1240 452" stroke-width="6" stroke-dasharray="16 14" />
-                    <path d="M598 62L614 96M560 118L596 128M568 172L598 160" stroke-width="9" />
-                </svg>
-            </div>
+            <DeviceSyncArt class="billing-hero-art" />
             <p class="billing-hero-note" aria-hidden="true">
                 <svg viewBox="0 0 44 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M41 8C29 6 15 11 6 25M6 25L7.5 14M6 25L16.5 22" />
@@ -168,8 +163,7 @@ watch(userId, id => { if (id && route.query.checkout === 'success') void refresh
 .billing-hero-text { position: relative; z-index: 1; }
 .billing-hero-text :is(h1, h3) { font-size: clamp(2rem, 4.8cqi, 3.25rem); font-weight: 650; line-height: 1.04; letter-spacing: -.04em; }
 .billing-hero-text p { margin-top: .85rem; font-size: 1.05rem; line-height: 1.45; }
-.billing-hero-art { position: relative; height: clamp(10rem, 21cqi, 14rem); aspect-ratio: 16 / 9; margin: -2.25rem 2.5rem -2.25rem 0; color: var(--md-primary); }
-.billing-hero-art img, .billing-hero-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.billing-hero-art { height: clamp(10rem, 21cqi, 14rem); margin: -2.25rem 2.5rem -2.25rem 0; }
 .billing-hero-note { position: absolute; top: .85rem; right: 1.5rem; display: flex; align-items: flex-start; gap: .35rem; color: var(--md-on-surface-variant); font-family: 'OR3 Lock Hand', cursive; font-size: 1.7rem; font-weight: 600; line-height: 1; transform: rotate(-6deg); }
 .billing-hero-note svg { width: 2.6rem; flex: none; margin-top: .9rem; }
 .billing-hero-note-indent { padding-left: 1.25rem; }

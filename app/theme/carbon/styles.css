@@ -4176,6 +4176,11 @@ html[data-theme='carbon'] {
         transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
     }
 
+    /* A tool row also has a select chevron after the permission. */
+    .dashboard-list-row.cloud-tools__row {
+        padding-inline-end: 2.75rem !important;
+    }
+
     .dashboard-list-row::before,
     .dashboard-list-row::after {
         display: none !important;
@@ -5562,4 +5567,9 @@ html[data-theme='carbon'] {
             height: 3rem;
         }
     }
+}
+
+html[data-theme='carbon'] :is(.agent-request, .agent-notice) {
+    background: var(--cds-layer-01);
+    border-color: var(--cds-border-subtle-01);
 }

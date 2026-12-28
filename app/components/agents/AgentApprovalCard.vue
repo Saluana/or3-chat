@@ -166,7 +166,7 @@ function choose(optionId: string, values?: AgentAnswers) {
                         <component :is="denyOnly ? 'details' : 'div'">
                             <summary v-if="denyOnly" class="cursor-pointer py-2">Request details</summary>
                             <pre v-if="approval.target" class="approval__target" tabindex="0">{{ approval.target }}</pre>
-                            <pre v-if="details" class="approval__target" tabindex="0">{{ details }}</pre>
+                            <p v-if="details" class="approval__target approval__summary" tabindex="0">{{ details }}</p>
                         </component>
                     </dd>
                 </template>
@@ -264,6 +264,7 @@ function choose(optionId: string, values?: AgentAnswers) {
     line-height: 1.5;
     white-space: pre-wrap;
 }
+.approval__summary { background: transparent; padding: 0; font: inherit; }
 .approval__target:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); }
 .approval__footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .approval__meta { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; font-variant-numeric: tabular-nums; }

@@ -120,7 +120,7 @@ function navigate(event: KeyboardEvent) {
         <button type="button" data-agent-model :aria-label="(binding ? agentName(binding) + ' model, ' : 'Model, ') + label"
             :title="label" :disabled="!available" class="trigger flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 text-sm">
             <span class="truncate font-medium">{{ title }}</span>
-            <span v-if="level" class="effort max-w-[45%] truncate text-(--md-on-surface-variant)">{{ level }}</span>
+            <span v-if="level" class="effort max-w-32 truncate text-(--md-on-surface-variant)">{{ level }}</span>
             <UIcon :name="busy ? loadingIcon : chevron"
                 class="size-3.5 shrink-0 text-(--md-on-surface-variant)" :class="{ 'animate-spin motion-reduce:animate-none': busy }" />
         </button>
@@ -183,7 +183,7 @@ function navigate(event: KeyboardEvent) {
     .picker { flex-direction: column; width: 22rem; }
     .choices, .levels { width: 100%; flex: none; }
     .levels div { display: flex; flex-wrap: wrap; gap: .25rem; }
-    .levels button { width: auto; max-width: 100%; }
+    .levels button { flex: 1 1 auto; width: auto; max-width: 100%; }
     .choices > div:last-child { max-height: 32dvh; }
 }
 </style>

@@ -146,7 +146,10 @@ watch(() => props.threadId, () => {
     confirmingDisconnect.value = false;
 });
 
+// Keep the sheet handle and popover in place while navigating shorter views.
+const mainHeight = ref<number>();
 function go(next: View, focus = '[data-back]') {
+    if (view.value === 'main') mainHeight.value = panel.value?.offsetHeight;
     view.value = next;
     editingName.value = false;
     error.value = '';
@@ -211,7 +214,8 @@ async function disconnect() {
 </script>
 
 <template>
-    <div ref="panel" class="agent-settings" :data-view="view">
+    <div ref="panel" class="agent-settings" :data-view="view"
+        :style="view !== 'main' && mainHeight ? { height: mainHeight + 'px' } : undefined">
         <header class="agent-settings__header">
             <template v-if="view === 'main' && binding">
                 <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :bird="binding.bird" :sleeping="!online" />
@@ -391,7 +395,7 @@ async function disconnect() {
 
             <AgentBirdSettings v-else-if="view === 'bird' && !linked" ref="birdPicker" :key="binding.id" :binding="binding" @done="back" />
 
-            <AgentTrustedDevicesPanel v-else :computer-name="binding.hostName" />
+            <AgentTrustedDevicesPanel v-else standalone :computer-name="binding.hostName" />
 
             <p v-if="error && view !== 'devices'" role="alert" class="agent-settings__error">{{ error }}</p>
         </div>
@@ -414,9 +418,7 @@ async function disconnect() {
 .agent-settings__back { display: inline-flex; width: 2rem; height: 2rem; flex: none; align-items: center; justify-content: center; margin-inline-start: -0.25rem; border-radius: var(--md-border-radius-small); }
 .agent-settings__back:hover { background: var(--md-surface-hover); }
 .agent-settings__identity { flex: 1; min-width: 0; }
-.agent-settings__line { display: flex; min-width: 0; align-items: center; gap: 0.125rem; }
-/* Themes enlarge buttons for touch. Keep the targets without stretching the header. */
-@media (pointer: coarse) { .agent-settings__line { height: 1.5rem; } }
+.agent-settings__line { display: flex; min-width: 0; align-items: center; gap: 0.125rem; height: 1.5rem; }
 .agent-settings__name { min-width: 0; margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-settings__status { display: flex; min-width: 0; align-items: center; gap: 0.375rem; margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); }
 .agent-settings__dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--md-outline); }

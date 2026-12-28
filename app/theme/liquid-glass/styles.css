@@ -3384,3 +3384,11 @@ html[data-theme='liquid-glass'] .workspace-chrome--mobile .workspace-chrome-mobi
         }
     }
 }
+
+html[data-theme='liquid-glass'] :is(.agent-request, .agent-notice) {
+    background: var(--lg-card);
+    border-color: transparent;
+    box-shadow: var(--lg-rim), var(--lg-hairline);
+    -webkit-backdrop-filter: var(--lg-frost-card);
+    backdrop-filter: var(--lg-frost-card);
+}

@@ -263,3 +263,33 @@ test('the command palette opens a visible agent chat by name and title', async (
     const chat = page.getByRole('tabpanel', { name: 'Plan the garden', exact: true });
     await expect(chat.getByText('What can I plant in April?', { exact: true })).toBeVisible({ timeout: 30_000 });
 });
+
+for (const theme of ['carbon', 'liquid-glass', 'material']) {
+    test(`${theme} keeps agent settings steady on a phone`, async ({ page }, info) => {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.context().addCookies([{ name: 'or3_active_theme', value: theme, url: info.project.use.baseURL! }]);
+        await page.addInitScript(name => localStorage.setItem('activeTheme', name), theme);
+        await open(page, info);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.getByRole('button', { name: 'Agents', exact: true }).first().click();
+        await page.getByRole('button', { name: 'Conversations with Codex' }).click();
+        await page.locator('.history-open').filter({ hasText: 'Plan the garden' }).click();
+        await expect(page.getByRole('button', { name: /^Codex model/ })).toBeVisible({ timeout: 15_000 });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.getByRole('button', { name: 'Agent settings', exact: true }).click();
+        const settings = page.locator('.agent-settings');
+        const effort = settings.locator('[data-agent-model] .effort');
+        await expect(effort).toBeVisible();
+        expect(await effort.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        const height = () => settings.evaluate(el => el.clientHeight);
+        const initial = await height();
+        for (const view of ['connection', 'devices']) {
+            await settings.locator(`[data-${view}]`).click();
+            await expect(settings).toHaveAttribute('data-view', view);
+            await expect.poll(async () => Math.abs(await height() - initial)).toBeLessThan(2);
+        }
+        await page.setViewportSize({ width: 320, height: 510 });
+        await expect(settings.locator('[data-link-device]')).toBeInViewport({ ratio: 1 });
+        await expect(settings.locator('.devices__trust')).toBeInViewport({ ratio: 1 });
+    });
+}

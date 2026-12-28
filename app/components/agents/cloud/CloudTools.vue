@@ -142,7 +142,7 @@ onMounted(load);
                                 value: 'flex min-w-0 flex-1 items-center justify-between gap-3',
                                 trailingIcon: 'size-4 text-muted opacity-75 group-hover:opacity-100 group-focus-visible:opacity-100 group-aria-expanded:opacity-100 group-aria-expanded:rotate-180 motion-safe:transition-transform',
                                 item: 'min-h-11 px-3',
-                                content: 'min-w-0 w-[calc(var(--reka-select-trigger-width)/var(--app-ui-zoom,1))]',
+                                content: 'min-w-0 max-h-[min(28rem,var(--reka-select-content-available-height,75dvh))] w-[calc(var(--reka-select-trigger-width)/var(--app-ui-zoom,1))]',
                             }"
                             :content="{ align: 'end', side: 'top' }" @update:model-value="change($event, row)">
                             <template #default="{ item }">

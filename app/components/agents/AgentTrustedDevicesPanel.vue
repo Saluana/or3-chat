@@ -13,13 +13,14 @@ import { useLinkedDevices } from '~/features/desktop/useLinkedDevices';
 import { desktopBridge, linkPageUrl } from '~/features/desktop/shell';
 import { useServer } from '~/features/desktop/useServer';
 import './agent-rows.css';
+import DeviceSyncArt from '~/components/ui/DeviceSyncArt.vue';
 import { refocus } from './link/refocus';
 import { relativeTime } from '~~/shared/agents/copy';
 import { agentNames } from '~~/shared/agents/names';
 import { linkErrorText, UNLOCK_MINUTES, type LinkedDevice, type LinkedDeviceChange, type LinkOffer } from '../../../packages/agent-link/src/contract';
 
 defineOptions({ inheritAttrs: false });
-const props = defineProps<{ computerName?: string; linkingDisabled?: boolean }>();
+const props = defineProps<{ computerName?: string; linkingDisabled?: boolean; standalone?: boolean }>();
 
 const session = useAgentSession();
 const onHost = isHostClient();
@@ -146,6 +147,8 @@ const ended = computed(() => {
     const { reason } = link.value;
     return reason in ENDED ? ENDED[reason as keyof typeof ENDED] : linkErrorText(reason as 'code_mismatch', host.value);
 });
+const firstLink = computed(() => props.standalone && !devices.value.length &&
+    link.value.phase !== 'waiting' && link.value.phase !== 'code');
 const retryLabel = computed(() => link.value.phase === 'ended' && link.value.reason !== 'cancelled' ? 'Try again' : 'Link your device');
 
 function askRemove(deviceId: string) {
@@ -316,7 +319,7 @@ const linked = computed(() => {
                 </li>
             </ul>
 
-            <section v-if="available && !linkingDisabled && (!bridge || session.state.host?.userEnabled !== false)" class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
+            <section v-if="available && !linkingDisabled && (!bridge || session.state.host?.userEnabled !== false)" class="devices__link" :class="{ 'devices__link--intro': firstLink }" aria-live="polite" :aria-busy="busy === 'start'">
                 <template v-if="link.phase === 'waiting'">
                     <div v-if="pairPage" class="devices__scan">
                         <img class="devices__qr" :src="pairPage.image" :alt="`QR code for ${pairPage.address}`" />
@@ -357,16 +360,20 @@ const linked = computed(() => {
                 </div>
 
                 <template v-else-if="loaded || session.state.status !== 'ready'">
+                    <template v-if="firstLink">
+                        <DeviceSyncArt class="devices__illustration" />
+                        <h3>Use your agents on another device</h3>
+                    </template>
                     <p v-if="linked" class="devices__success">{{ linked }} is linked.</p>
                     <p v-else-if="ended" class="devices__muted">{{ ended }}</p>
+                    <p v-if="bridge && !signedIn" class="devices__muted">
+                        This opens <strong>{{ site }}</strong> in your browser.
+                    </p>
                     <div class="devices__actions">
-                        <UButton size="sm" color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
+                        <UButton :size="firstLink ? 'lg' : 'sm'" color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
                             :loading="busy === 'start'" :disabled="busy !== '' || session.state.status !== 'ready'"
                             @click="startLinking">{{ retryLabel }}</UButton>
                     </div>
-                    <p v-if="bridge && !signedIn" class="devices__muted">
-                        This opens {{ site }} in your browser.
-                    </p>
                 </template>
 
                 <p v-if="trustNotice && !devices.length" class="devices__trust">
@@ -402,6 +409,26 @@ const linked = computed(() => {
 .devices__error { font-size: 0.875rem; color: color-mix(in srgb, var(--md-error) 76%, var(--md-on-surface)); }
 .devices__danger { color: color-mix(in srgb, var(--md-error) 76%, var(--md-on-surface)); }
 .devices__link { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
+.devices:has(.devices__link--intro) { flex: 1 0 auto; }
+.devices__link--intro {
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 1.25rem 0.75rem;
+    text-align: center;
+    text-wrap: balance;
+}
+.devices__illustration { width: min(100%, 13rem); margin-bottom: 0.75rem; }
+.devices__link--intro h3 { margin: 0; font-size: 1.125rem; line-height: 1.3; font-weight: 600; }
+.devices__link--intro .devices__actions { margin-block: 0.875rem 0.5rem; }
+.devices__link--intro [data-link-device] { min-height: 2.75rem; padding-inline: 1.5rem; }
+.devices__link--intro .devices__trust { font-size: 0.75rem; gap: 0.375rem; }
+@media (max-height: 600px) {
+    .devices__link--intro { padding-block: 0.25rem; }
+    .devices__illustration { width: 6.5rem; margin-bottom: 0.25rem; }
+    .devices__link--intro .devices__actions { margin-block: 0.375rem 0; }
+}
 .devices__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .devices__success { font-size: 0.9375rem; color: color-mix(in srgb, var(--md-success) 65%, var(--md-on-surface)); }
 .devices__scan { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
