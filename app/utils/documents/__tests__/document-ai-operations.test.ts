@@ -39,6 +39,14 @@ describe('document AI operations', () => {
         expect(summarizeDocumentAiDiff(snapshot.content, candidate).changed).toBe(1);
     });
 
+    it('rejects replacement text that would disappear when the editor accepts it', () => {
+        const current = makeEditor();
+        expect(() => buildDocumentAiCandidate(current, freezeDocumentForAi(current), [{
+            kind: 'replace_block', ref: 'b2',
+            content: [{ type: 'paragraph', text: 'Replacement copy' }],
+        }])).toThrow(/text node/i);
+    });
+
     it('rejects unknown references and unsafe links', () => {
         const current = makeEditor();
         const snapshot = freezeDocumentForAi(current);
