@@ -86,6 +86,8 @@ function retryPoll(error: unknown) {
         throw Error('stale_authority');
     return undefined;
 }
+/** The database could not be written, usually because the disk is full. Refusals by the store are not this. */
+const notSaved = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ERR_SQLITE_ERROR';
 function notSent(code: SafeErrorCode): NotDispatchedResult {
     return { dispatched: false, code, message: safeErrors[code] };
 }
@@ -889,7 +891,15 @@ export class ConnectorRuntime implements AdapterRuntime {
                 continue;
             }
             if (!batch.known) return;
-            if (batch.seq > after) this.store.appendChannelEvents(this.ownerId, requestId, batch);
+            try {
+                if (batch.seq > after) this.store.appendChannelEvents(this.ownerId, requestId, batch);
+            } catch (error) {
+                if (!notSaved(error)) throw error;
+                // Asked for again from the same place, so nothing is skipped or saved twice.
+                await delay(backoff, undefined, { signal, ref: false });
+                backoff = Math.min(backoff * 2, 5000);
+                continue;
+            }
             if (batch.done) return;
             if (batch.seq === after) await delay(100, undefined, { signal, ref: false });
             after = batch.seq;
@@ -902,26 +912,25 @@ export class ConnectorRuntime implements AdapterRuntime {
         const { requestId, threadId, bindingId } = turn;
         const shown = new Map<string, string>();
         // Cards from an interrupted process have no live route. Only a fresh peer response can reopen one.
-        for (const card of store.listApprovals(ownerId, threadId)) {
-            if (card.requestId === requestId && card.status === 'pending' && !this.#channelPrompts.has(card.approvalId))
-                store.withdrawApproval(ownerId, card.approvalId);
-        }
-        while (current()) {
-            await delay(500, undefined, { signal, ref: false });
-            if (!current()) return;
-            const waiting = await channel.pendingPrompts(bindingId, requestId, signal).catch(retryPoll);
-            if (!current()) return;
+        const clearOld = () => {
+            for (const card of store.listApprovals(ownerId, threadId)) {
+                if (card.requestId === requestId && card.status === 'pending' && !this.#channelPrompts.has(card.approvalId))
+                    store.withdrawApproval(ownerId, card.approvalId);
+            }
+        };
+        const show = (waiting: Awaited<ReturnType<typeof channel.pendingPrompts>> | undefined) => {
             store.expireApprovals();
-            if (!waiting) continue;
+            if (!waiting) return;
             const prompts = [
                 ...waiting.approvals.map(item => ({ ...item, kind: 'approval' as const })),
                 ...waiting.questions.map(item => ({ ...item, kind: 'question' as const })),
             ];
             for (const [key, id] of shown) {
                 if (prompts.some(item => item.kind + ':' + item.id === key)) continue;
-                shown.delete(key);
+                // The route goes first: a card with a route is refused at the peer when it closes.
                 this.#channelPrompts.delete(id);
                 store.withdrawApproval(ownerId, id);
+                shown.delete(key);
             }
             for (const item of prompts) {
                 const key = item.kind + ':' + item.id;
@@ -938,6 +947,24 @@ export class ConnectorRuntime implements AdapterRuntime {
                 shown.set(key, approvalId);
                 this.#channelPrompts.set(approvalId, { bindingId, requestId, remoteId: item.id, kind: item.kind });
             }
+        };
+        /** False when it has to be done again, because the database could not be written. */
+        const saved = (work: () => void) => {
+            try {
+                work();
+                return true;
+            } catch (error) {
+                if (!notSaved(error)) throw error;
+                return false;
+            }
+        };
+        let cleared = saved(clearOld);
+        while (current()) {
+            await delay(500, undefined, { signal, ref: false });
+            if (!current()) return;
+            const waiting = await channel.pendingPrompts(bindingId, requestId, signal).catch(retryPoll);
+            if (!current()) return;
+            if (cleared ||= saved(clearOld)) saved(() => show(waiting));
         }
     }
     async resolve(ctx: TurnContext, a: ApprovalRequest, answers?: AgentAnswers) {
