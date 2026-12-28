@@ -64,7 +64,7 @@ To try a different direction after a reply, use the fork button under the latest
 
 When the agent reports context usage, select the ring beside **Send** to see the percentage and token count from its last report. This measures the space used in the conversation’s context window. It does not measure account credits.
 
-When the agent shares a task plan, the checklist opens as it works. Expand the step count to review the plan later. OR3 enables the native checklist tool for Codex without changing your global settings or read-only permissions. Both Codex and Hermes decide when to send a plan. For longer tasks, ask them to track progress with their planning tool. Checkboxes in ordinary replies stay in the message.
+When the agent shares a task plan, expand the step count to see the checklist and tool activity together. OR3 enables the native checklist tool for Codex without changing your global settings or read-only permissions. Both Codex and Hermes decide when to send a plan. For longer tasks, ask them to track progress with their planning tool. Checkboxes in ordinary replies stay in the message.
 
 If the agent offers no choices, the composer shows its current model or **Agent default**. Availability and cost depend on your agent’s provider and account.
 
@@ -78,7 +78,7 @@ When an agent shares its thinking, it appears in a collapsed section above the r
 
 While you wait, the same indicator you see in regular chat appears where the agent’s reply will start. It disappears when the first text arrives or the agent asks you for a decision.
 
-When an agent reports tool calls, **Tool activity** shows each action below your message as it runs. Once the reply finishes, expand the tool count to review the actions. Failed, denied and unconfirmed calls are marked separately. Approval requests still appear on their own.
+When an agent reports tool calls, expand the summary below your message to review its actions while it works or after it finishes. If shown, the elapsed time runs from your message to the last reported tool action. Failed, denied and unconfirmed calls are marked separately. Approval requests still appear on their own.
 
 When Codex reports subagents, expand the subagent count to see their names and progress. Expand a name to inspect its reported tool calls. Hermes reports delegation requests. **Delegated** confirms the handoff. Check the reply for the result.
 

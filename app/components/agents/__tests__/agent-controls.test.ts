@@ -151,15 +151,26 @@ describe('Native agent controls', () => {
         const child = { seq: 1, toolName: 'read', summary: 'Read notes', status: 'completed' as const,
             toolCallId: 'a:read', parentToolCallId: 'subagent:a', subagent };
         const wrapper = mount(AgentToolActivity, {
-            props: { calls: [child], active: true, awaitingDecision: false },
-            global: { stubs: { UIcon: true, ToolCallIndicator: { template: '<div><slot/></div>' } } },
+            props: { calls: [child], active: true, awaitingDecision: false, steps: [{ content: 'Verify files', status: 'in_progress' }] },
+            global: { stubs: { UIcon: true } },
         });
         expect(wrapper.text()).toContain('Read notes');
         await wrapper.setProps({ calls: [child, {
             seq: 2, toolName: 'subagent', summary: 'Check count', status: 'running', toolCallId: 'subagent:a', subagent,
         }] });
-        expect(wrapper.get('details summary').text()).toContain('Verifier');
+        expect(wrapper.get('details summary').text()).toContain('0 of 1 step complete · Subagents');
+        expect(wrapper.get('details details summary').text()).toContain('Verifier');
+        expect(wrapper.findAll('details[open]')).toHaveLength(0);
+        expect(wrapper.get('ol').text()).toContain('Verify files');
         expect(wrapper.get('details').text()).toContain('Read notes');
+        const disclosure = wrapper.get('details').element as HTMLDetailsElement;
+        disclosure.open = true;
+        await wrapper.setProps({
+            active: false, startedAt: 1_000, steps: [{ content: 'Verify files', status: 'completed' }],
+            calls: [{ ...child, timestamp: 64_000 }, { ...child, toolCallId: 'b', toolName: 'search', status: 'denied', timestamp: 31_000 }],
+        });
+        expect(disclosure.open).toBe(true);
+        expect(wrapper.get('details summary').text()).toContain('Completed 1 step · 1 incomplete · 1 read · 1 search · 1m 3s');
     });
 });
 

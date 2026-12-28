@@ -16,7 +16,6 @@ import AgentAvatar from './AgentAvatar.vue';
 import AgentChatSkeleton from './AgentChatSkeleton.vue';
 import AgentFolderControl from './AgentFolderControl.vue';
 import { agentPresence } from './agent-presence';
-import AgentPlan from './AgentPlan.vue';
 import AgentToolActivity from './AgentToolActivity.vue';
 import AgentMessageMedia from './AgentMessageMedia.vue';
 import LinkedComposerLock from './link/LinkedComposerLock.vue';
@@ -375,13 +374,11 @@ watch(() => last.value?.id, (id, previous) => {
                                 </div>
                             </template>
                         </ChatMessage>
-                        <AgentPlan
-                            v-if="message.role === 'user' && message.requestId && session.state.plans[message.requestId]?.entries.length"
-                            :steps="session.state.plans[message.requestId]!.entries"
-                            :active="working && turn?.requestId === message.requestId" />
                         <AgentToolActivity
-                            v-if="message.role === 'user' && message.requestId && session.state.activityByRequest[message.requestId]?.length"
-                            :calls="session.state.activityByRequest[message.requestId]!"
+                            v-if="message.role === 'user' && message.requestId &&
+                                (session.state.plans[message.requestId]?.entries.length || session.state.activityByRequest[message.requestId]?.length)"
+                            :steps="session.state.plans[message.requestId]?.entries"
+                            :calls="session.state.activityByRequest[message.requestId] ?? []" :started-at="message.createdAt"
                             :active="working && turn?.requestId === message.requestId"
                             :awaiting-decision="approvals.some(a => a.requestId === message.requestId && !a.detached)" />
                         <ReasoningAccordion v-if="strayReasoning(message)" class="px-4" :content="strayReasoning(message)" />
