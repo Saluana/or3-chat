@@ -4,7 +4,9 @@
  * OpenClaw import and can be tested without a gateway.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   createFileChannelStore,
@@ -250,12 +252,32 @@ function findAnswer(messages, requestId, message) {
 }
 
 function persistentId(file, initial) {
+  const read = () => {
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+  };
+  // An empty file is left over from a start on a full disk. It never named anything.
+  const existing = read();
+  if (existing) return existing;
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(file, initial, { mode: 0o600, flag: "wx" });
-  } catch (error) {
-    if (error?.code !== "EEXIST") throw error;
+    writeFileSync(temporary, initial, { mode: 0o600, flag: "wx", flush: true });
+    try {
+      // Unlike a rename, a link never replaces the ID of another start that got here first.
+      linkSync(temporary, file);
+    } catch {
+      // The name is taken, or this file system has no hard links.
+      const winner = read();
+      if (winner) return winner;
+      renameSync(temporary, file);
+    }
+    return read();
+  } finally {
+    try { rmSync(temporary, { force: true }); } catch { /* A failed write is what matters. */ }
   }
-  return readFileSync(file, "utf8").trim();
 }
 
 function privateDirectory(directory) {
