@@ -30,6 +30,17 @@ it('keeps literal HTML entities in prose when a Markdown download is reopened', 
     expect(markdownToTipTapDoc(markdown).content?.[0]?.content?.[0]?.text).toBe(text);
 });
 
+it('preserves a URL used as its own link label without Markdown backslashes', async () => {
+    const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc');
+    const href = 'https://example.org/~alice/_draft';
+    const markdown = await documentToMarkdown({ type: 'doc', content: [
+        { type: 'paragraph', content: [{ type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }] },
+    ] });
+    expect(markdownToTipTapDoc(markdown).content?.[0]?.content?.[0]).toMatchObject({
+        text: href, marks: [{ type: 'link', attrs: { href } }],
+    });
+});
+
 it.each([
     ['left', 'margin-left:0;margin-right:auto'],
     ['center', 'margin-left:auto;margin-right:auto'],

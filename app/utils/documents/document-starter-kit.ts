@@ -5,6 +5,12 @@ import { isAllowedDocumentHref } from './document-href';
 
 const textMarkdown: MarkdownNodeSpec = {
     serialize(state, node) {
+        // ProseMirror writes the URL directly between < and > for an autolink.
+        // Markdown escapes here become literal backslashes in the destination.
+        if ('inAutolink' in state && state.inAutolink) {
+            state.text((node.text ?? '').replace(/[<>\s]/gu, encodeURIComponent), false);
+            return;
+        }
         // Markdown parses character references in prose. Escape their leading
         // ampersand before encoding literal angle brackets.
         const text = (node.text ?? '').replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/giu, '&amp;');
