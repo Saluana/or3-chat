@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { prepareDirectory } from '../storage/encryption.ts';
 import { schema, connectorSchema } from '../storage/schema.ts';
-import { removeUpgradeCopies, unfinishedCopy, upgradeCopy } from '../storage/upgrade-copies.ts';
+import { isUpgradeCopy, removeUpgradeCopies, unfinishedCopy, upgradeCopy } from '../storage/upgrade-copies.ts';
 
 // Check before JournalStore opens the database. Its constructor applies additive migrations.
 const format = createHash('sha256')
@@ -52,7 +52,7 @@ export function prepareData(dir: string) {
             return;
         // The upgrade failed and is tried again. The first copy is the one worth keeping.
         const start = basename(upgradeCopy(dir)) + format.slice(0, 12);
-        if (readdirSync(dirname(dir)).some((name) => name.startsWith(start) &&
+        if (readdirSync(dirname(dir)).some((name) => name.startsWith(start) && isUpgradeCopy(dir, name) &&
             Date.now() - lstatSync(join(dirname(dir), name)).mtimeMs < day)) return;
         // Hold the journal writer lock as well. Offline CLI commands don't take the foreground lock.
         const writer = new DatabaseSync(db);
