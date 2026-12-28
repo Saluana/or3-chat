@@ -1,4 +1,4 @@
-import type { Extensions, JSONContent } from '@tiptap/core';
+import type { Extensions, JSONContent, Node as TipTapNode } from '@tiptap/core';
 import type { MarkdownStorage, MarkdownNodeSpec } from 'tiptap-markdown';
 import { Or3DocumentImage } from '~/extensions/or3-document-image';
 import { getDb } from '~/db/client';
@@ -6,6 +6,32 @@ import { getFileBlob } from '~/db/files';
 import { readBounded } from '~~/shared/files/read-bounded';
 import { MarkdownTableKit } from '~/utils/editor/markdown-table';
 import { loadDocumentEditorExtensions } from './document-editor-schema';
+import { DocumentStarterKit } from './document-starter-kit';
+
+const codeMarkdown: MarkdownNodeSpec = {
+    serialize(state, node) {
+        // A Markdown example may itself contain closing fences.
+        const text = node.textContent;
+        let length = 3;
+        for (const [run] of text.matchAll(/`{3,}/gu)) length = Math.max(length, run.length + 1);
+        const fence = '`'.repeat(length);
+        state.write(fence + String(node.attrs.language ?? '') + '\n');
+        state.text(text, false);
+        state.ensureNewLine();
+        state.write(fence);
+        state.closeBlock(node);
+    },
+};
+
+const ExportStarterKit = DocumentStarterKit.extend({
+    addExtensions() {
+        return (this.parent?.() ?? []).map((extension) => extension.name === 'codeBlock'
+            ? (extension as TipTapNode).extend({
+                addStorage() { return { ...this.parent?.(), markdown: codeMarkdown }; },
+            })
+            : extension);
+    },
+});
 
 function hasMarkdownSerializer(storage: unknown): storage is Pick<MarkdownStorage, 'getMarkdown'> {
     return typeof storage === 'object' && storage !== null
@@ -60,6 +86,7 @@ export async function documentToMarkdown(content: JSONContent, db = getDb()): Pr
         },
     };
     const extensions: Extensions = (await loadDocumentEditorExtensions()).map((extension) => {
+        if (extension === DocumentStarterKit) return ExportStarterKit;
         if (extension.name === 'tableKit') return MarkdownTableKit;
         return extension.name === 'or3Image'
             ? Or3DocumentImage.extend({ addStorage() { return { ...this.parent?.(), markdown: imageMarkdown }; } })

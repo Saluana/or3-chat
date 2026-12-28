@@ -48,3 +48,17 @@ it('exports table cells with pipes, line breaks and alignment as one valid table
     ] }] });
     expect(markdown.trimEnd()).toBe('| Shell | Use |\n| :---: | --- |\n| `a \\| b` | x \\| y<br>z |');
 });
+
+it('round-trips a fenced Markdown example and the text following it', async () => {
+    const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc');
+    const example = 'Sample:\n````js\nalert(1)\n````\nEnd of example';
+    const markdown = await documentToMarkdown({ type: 'doc', content: [
+        { type: 'codeBlock', attrs: { language: 'markdown' }, content: [{ type: 'text', text: example }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'After' }] },
+    ] });
+
+    expect(markdownToTipTapDoc(markdown).content).toMatchObject([
+        { type: 'codeBlock', attrs: { language: 'markdown' }, content: [{ text: example }] },
+        { type: 'paragraph', content: [{ text: 'After' }] },
+    ]);
+});
