@@ -7,7 +7,7 @@ import { catalog, configure, decide, invoke, result, reviews } from '../agent-to
 import { discover, permissions } from '../tool-discovery';
 import { registerInbox } from '../tools';
 import { registerServerTool } from '../../utils/chat/tool-registry';
-import { openInboxSqlite, sqliteTest } from './sqlite';
+import { openInboxSqlite } from './sqlite';
 import { toolAction, type ToolSpec } from '../../../shared/mcp/agent-tools';
 import type { InboxStore } from '../store';
 
@@ -39,7 +39,7 @@ it('pages compact summaries and sends just one requested schema', () => {
     expect(discover(grants, { query: 'another' }).tools).toEqual([]);
 });
 
-sqliteTest('requires an active fetched message, validates input and grants a single device claim', async () => {
+it('requires an active fetched message, validates input and grants a single device claim', async () => {
     const db = await openInboxSqlite();
     try {
         const { store } = db;
@@ -82,7 +82,7 @@ sqliteTest('requires an active fetched message, validates input and grants a sin
     } finally { await db.destroySqliteDb(); }
 });
 
-sqliteTest('discovers and invokes an approved server registration through MCP only once', async () => {
+it('discovers and invokes an approved server registration through MCP only once', async () => {
     const db = await openInboxSqlite();
     const { store } = db;
     const grant = activate(store, 'active');
@@ -115,7 +115,7 @@ sqliteTest('discovers and invokes an approved server registration through MCP on
     } finally { remove(); await client.close(); await db.destroySqliteDb(); }
 });
 
-sqliteTest('remembers only an explicit, completed approval for the same tool and connection', async () => {
+it('remembers only an explicit, completed approval for the same tool and connection', async () => {
     const db = await openInboxSqlite();
     try {
         const { store } = db;

@@ -1,9 +1,9 @@
 # Deployment and Operations Guide
 
 Operational runbook for OR3 Cloud SSR deployments. For the managed profile,
-the current backup inspection profile uses SQLite `0.0.39` and filesystem `0.0.20`.
-It accepts the current complete history through `039_background_job_controls`
-and earlier complete histories ending at 024, 026, 028, 029, 031, 032, 033, 036, 037, or 038. An incomplete or
+the current backup inspection profile uses SQLite `0.0.41` and filesystem `0.0.20`.
+It accepts the current complete history through `042_agent_tools`
+and earlier complete histories ending at 024, 026, 028, 029, 031, 032, 033, 036, 037, 038, or 039. An incomplete or
 unknown history is refused; see [SQLite operations](/documentation/cloud/provider-sqlite).
 
 The experimental `clerk-sqlite-s3` image build profile is not yet supported for
@@ -459,11 +459,11 @@ subject to the current history-incarnation checks; a missing or malformed token
 never enables legacy verification.
 
 Activation is still blocked pending the exact hardened provider/image/browser
-qualification. The pinned SQLite 0.0.39 profile binds generated capabilities to
-its exact installed 039 migration set; registry availability alone is insufficient. A later qualified re-upgrade takes a fresh source
-snapshot and initializes/verifies a fresh history with the complete 039 ledger under closed admission.
+qualification. The pinned SQLite 0.0.41 profile binds generated capabilities to
+its exact installed 042 migration set; registry availability alone is insufficient. A later qualified re-upgrade takes a fresh source
+snapshot and initializes/verifies a fresh history with the complete 042 ledger under closed admission.
 
-Candidate qualification uses the exact published SQLite 0.0.39 Basic profile
+Candidate qualification uses the exact published SQLite 0.0.41 Basic profile
 for incarnation and legacy rollback capabilities. Runtime capability metadata
 is not a release receipt; native image and browser lifecycle checks remain
 mandatory before promotion. SQLite 0.0.30 remains unqualified.

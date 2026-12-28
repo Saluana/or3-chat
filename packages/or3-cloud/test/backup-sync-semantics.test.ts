@@ -297,8 +297,8 @@ test('RB-11 incarnation certification refuses a 033 ledger with a singleton', as
   expect(() => inspector.inspectSyncSemantics(OfflineDatabase, f.path, { requireHistoryIncarnation:true })).toThrow(/ledger/);
 });
 
-test('incarnation certification requires migration 039 but still inspects published 036–038 ledgers', async () => {
-  for (const through of [36, 37, 38]) {
+test('incarnation certification requires migration 042 but still inspects published 036–039 ledgers', async () => {
+  for (const through of [36, 37, 38, 39]) {
     const before = await fixture('', through);
     expect(before.audit()).toMatchObject({ complete: true });
     expect(() => inspector.inspectSyncSemantics(OfflineDatabase, before.path, { requireHistoryIncarnation: true })).toThrow(/ledger/);
