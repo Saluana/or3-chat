@@ -18,6 +18,7 @@ export class EventStreams {
     #clients = new Map<EventSink, Client>();
     /** Deleted conversations leave no journal event, so a client that was away hears about them here. */
     #deleted: { seq: number; threadId: string; bindingId: string }[] = [];
+    #lastEvictedDeletion = -1;
     #store: JournalStore;
     #owner: string;
     #workspace: string;
@@ -31,7 +32,8 @@ export class EventStreams {
         this.#clients.set(sink, client);
         this.write(sink, { type: 'ready' });
         const replay = this.#store.eventsSince(this.#owner, cursor, 513);
-        if (replay.length > 512 || cursor > this.#store.latestSeq()) {
+        // Deleting a thread does not advance the journal, so even an equal cursor can have missed it.
+        if (replay.length > 512 || cursor <= this.#lastEvictedDeletion || cursor > this.#store.latestSeq()) {
             client.cursor = this.#store.latestSeq();
             this.write(sink, { type: 'reset', seq: client.cursor });
         } else for (const event of replay) this.send(sink, event);
@@ -88,7 +90,8 @@ export class EventStreams {
         for (const sink of this.#clients.keys()) this.write(sink, item);
     }
     threadDeleted(threadId: string, bindingId: string) {
-        this.#deleted = [...this.#deleted.slice(-63), { seq: this.#store.latestSeq(), threadId, bindingId }];
+        if (this.#deleted.length === 64) this.#lastEvictedDeletion = this.#deleted.shift()!.seq;
+        this.#deleted.push({ seq: this.#store.latestSeq(), threadId, bindingId });
         for (const sink of this.#clients.keys()) this.write(sink, { type: 'deleted', threadId }, bindingId);
     }
     // Host pause and resume can happen outside this process without a thread event.
