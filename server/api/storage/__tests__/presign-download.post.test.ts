@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
-import { STORAGE_CONTROL_BODY_LIMIT_BYTES } from '../../../utils/security/limited-json-body';
+import {
+    resetStorageSession,
+    resolveSessionContextMock,
+    requireCanMock,
+    isSsrAuthEnabledMock,
+    isStorageEnabledMock,
+    getActiveStorageGatewayAdapterMock,
+} from './control-fixture';
+import { checkPresignBodyBounds } from './presign-bounds';
 
 const { readBodyMock, setResponseHeaderMock, setHeaderMock } = vi.hoisted(() => ({
     readBodyMock: vi.fn(),
@@ -26,27 +34,7 @@ vi.mock('h3', () => ({
     },
 }));
 
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock as any,
-}));
-
-const requireCanMock = vi.fn();
 vi.mock('../../../utils/storage/workspace-access', () => ({ requireStorageWorkspaceAccess: vi.fn() }));
-
-vi.mock('../../../auth/can', () => ({
-    requireCan: requireCanMock as any,
-}));
-
-const isSsrAuthEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock as any,
-}));
-
-const isStorageEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/storage/is-storage-enabled', () => ({
-    isStorageEnabled: isStorageEnabledMock as any,
-}));
 
 const checkSyncRateLimitMock = vi.fn();
 const recordSyncRequestMock = vi.fn();
@@ -61,12 +49,7 @@ vi.mock('../../../utils/storage/metrics', () => ({
 }));
 
 const presignDownloadMock = vi.fn();
-const getActiveStorageGatewayAdapterMock = vi.fn();
 const queryCanonicalStorageMock = vi.fn();
-vi.mock('../../../storage/gateway/registry', () => ({
-    getActiveStorageGatewayAdapter: getActiveStorageGatewayAdapterMock as any,
-}));
-
 vi.mock('../../../sync/gateway/registry', () => ({
     getActiveSyncGatewayAdapter: () => ({
         queryCanonicalStorage: queryCanonicalStorageMock,
@@ -91,14 +74,7 @@ describe('POST /api/storage/presign-download', () => {
         readBodyMock.mockReset();
         setResponseHeaderMock.mockReset();
         setHeaderMock.mockReset();
-        resolveSessionContextMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
-        });
-        requireCanMock.mockReset();
-        isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
-        isStorageEnabledMock.mockReset().mockReturnValue(true);
+        resetStorageSession();
         checkSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true, remaining: 10 });
         recordSyncRequestMock.mockReset();
         recordDownloadStartMock.mockReset();
@@ -397,65 +373,11 @@ describe('POST /api/storage/presign-download', () => {
             storageId: 'ws-1:sha256:abc',
         });
     });
-    // Regression: the body was parsed by the unbounded framework reader before
-    // authentication, so a body of any size was buffered. Failure cases: a large
-    // body is read instead of refused; the refusal is not a 413; the request
-    // still reaches the session or the storage adapter; a hostile shape (JSON
-    // null, a primitive) is not a plain 400.
-    describe('request body bounds', () => {
-        const tooLarge = STORAGE_CONTROL_BODY_LIMIT_BYTES + 1;
-        const load = async () => (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
-        const streamed = (chunks: Buffer[]) => ({
-            headers: {},
-            async *[Symbol.asyncIterator]() {
-                for (const chunk of chunks) yield chunk;
-            },
-        });
 
-        it('rejects a declared oversized body with 413 before reading it', async () => {
-            const handler = await load();
-            readBodyMock.mockResolvedValue(makeValidBody());
-            const event = { context: {}, node: { req: { headers: { 'content-length': String(tooLarge) } } } } as unknown as H3Event;
-
-            await expect(handler(event)).rejects.toMatchObject({ statusCode: 413 });
-
-            expect(readBodyMock).not.toHaveBeenCalled();
-            expect(resolveSessionContextMock).not.toHaveBeenCalled();
-            expect(presignDownloadMock).not.toHaveBeenCalled();
-        });
-
-        it('rejects an oversized chunked body with 413 as soon as the limit is crossed', async () => {
-            const handler = await load();
-            const body = { ...makeValidBody(), padding: 'x'.repeat(tooLarge) };
-            readBodyMock.mockResolvedValue(body);
-            const bytes = Buffer.from(JSON.stringify(body));
-            const request = {
-                headers: {},
-                async *[Symbol.asyncIterator]() {
-                    yield bytes.subarray(0, tooLarge - 100);
-                    yield bytes.subarray(tooLarge - 100);
-                    throw new Error('the reader continued past the limit');
-                },
-            };
-
-            await expect(handler({ context: {}, node: { req: request } } as unknown as H3Event)).rejects.toMatchObject({ statusCode: 413 });
-
-            expect(resolveSessionContextMock).not.toHaveBeenCalled();
-            expect(presignDownloadMock).not.toHaveBeenCalled();
-        });
-
-        it.each([
-            ['JSON null', 'null'],
-            ['a JSON string', '"foo"'],
-            ['a JSON number', '123'],
-            ['malformed JSON', '{"workspace_id": '],
-        ])('answers 400 for %s', async (_label, raw) => {
-            const handler = await load();
-
-            await expect(handler({ context: {}, node: { req: streamed([Buffer.from(raw)]) } } as unknown as H3Event))
-                .rejects.toMatchObject({ statusCode: 400 });
-
-            expect(presignDownloadMock).not.toHaveBeenCalled();
-        });
+    checkPresignBodyBounds({
+        load: async () => (await import('../presign-download.post')).default,
+        readBodyMock,
+        makeValidBody,
+        presignMock: presignDownloadMock,
     });
 });
