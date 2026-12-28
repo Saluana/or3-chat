@@ -11,7 +11,9 @@ export type PluginSseParseResult =
 
 /** Incremental WHATWG SSE decoder for host-provided network streams. */
 export class PluginSseDecoder {
-    readonly #decoder = new TextDecoder('utf-8', { fatal: true });
+    // Handle the single leading BOM across both text and byte chunks.
+    readonly #decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    #atStart = true;
     readonly #maxEventBytes: number;
     #lineBuffer = '';
     #skipLf = false;
@@ -37,6 +39,10 @@ export class PluginSseDecoder {
             text = typeof input === 'string' ? input : this.#decoder.decode(input, { stream: true });
         } catch {
             return this.#fail('SSE input is not valid UTF-8');
+        }
+        if (this.#atStart && text.length > 0) {
+            this.#atStart = false;
+            if (text.startsWith('\uFEFF')) text = text.slice(1);
         }
         this.#lineBuffer += text;
         const drained = this.#drainLines();
