@@ -526,6 +526,12 @@ export class JournalStore extends ChannelRecords {
             threadId,
         );
     }
+    hasOtherCompletedTurn(ownerId: string, threadId: string, requestId: string) {
+        return !!this.get(
+            "SELECT 1 FROM delivery_journal WHERE owner_id=? AND thread_id=? AND state='completed' AND id<>?",
+            ownerId, threadId, requestId,
+        );
+    }
     /** Unlike an open turn, an uncertain one has nothing left to stop. */
     hasRunningTurn(threadId: string) {
         return !!this.get(

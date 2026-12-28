@@ -1150,8 +1150,11 @@ test('an owner title wins over the agent and reaches it once there is a session'
     const rename = (title: unknown) => s.api<{ thread: AgentThread }>('threads/' + s.thread.id, { title }, 'PATCH');
     for (const bad of ['', '   ', 'x'.repeat(121), 'a\nb', 'a\u202eb', 7]) await assert.rejects(rename(bad));
     assert.equal((await rename(' Shop work ')).thread.title, 'Shop work');
-    await s.wait(await s.send('first message'), 'completed');
+    await s.wait(await s.send('[fail]{}'), 'failed');
+    await s.wait(await s.send('retry'), 'completed');
     await t.waitFor(() => assert.deepEqual(s.received('session/set_title').map((p) => p.title), ['Shop work']));
+    await s.wait(await s.send('next message'), 'completed');
+    assert.equal(s.received('session/set_title').length, 1);
     const thread = s.store.getThread(owner, s.thread.id);
     s.store.updateSessionInfo(owner, s.binding.id, thread.id, thread.remoteSessionId!, { title: 'Agent idea', usage: { used: 1, size: 9 } });
     assert.deepEqual([s.store.getThread(owner, thread.id).title, s.store.getThread(owner, thread.id).usage?.used], ['Shop work', 1]);

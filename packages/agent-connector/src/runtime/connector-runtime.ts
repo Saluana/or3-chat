@@ -757,8 +757,9 @@ export class ConnectorRuntime implements AdapterRuntime {
                     store.releaseRejectedSession(this.ownerId, turn.requestId, session.remoteSessionId);
                 return notSent(isSafeErrorCode(result.code) ? result.code : 'agent_error');
             }
-            // Agents only store a title for a session that has a message in it.
-            if (result.completed && !thread.remoteSessionId) {
+            // A failed first prompt can leave a session ID before the agent can store a title.
+            if (result.completed && (!thread.remoteSessionId ||
+                (thread.titleLocked && !store.hasOtherCompletedTurn(this.ownerId, thread.id, turn.requestId)))) {
                 const named = store.getThread(this.ownerId, thread.id);
                 if (named.titleLocked) void this.renameSession(binding, named).catch(() => {});
             }
