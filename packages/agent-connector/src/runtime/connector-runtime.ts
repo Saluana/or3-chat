@@ -161,6 +161,8 @@ export class ConnectorRuntime implements AdapterRuntime {
     #notifying = false;
     #lastAsked = 0;
     #retry?: NodeJS.Timeout;
+    /** Lost connections that could not be saved yet, such as while the disk is full. */
+    #unsaved = new Map<string, NodeJS.Timeout>();
     #peerFactory?: ConnectorRuntimeOptions['channelPeer'];
     #agentLists = new Map<string, { expires: number; result: Promise<OpenClawAgent[]>; last: OpenClawAgent[] }>();
     constructor(options: ConnectorRuntimeOptions) {
@@ -334,11 +336,31 @@ export class ConnectorRuntime implements AdapterRuntime {
     }
     private status(id: string, status: ConnectionStatus) {
         if (this.#closed || status === 'connected' || !this.#connected.has(id)) return;
-        const b = this.store.getBinding(this.ownerId, id);
-        if (b.status !== 'connected') return;
+        try {
+            if (this.store.getBinding(this.ownerId, id).status !== 'connected') return;
+        } catch {
+            // It could not be read. saveLost reads it again.
+        }
         this.#connected.delete(id);
-        this.store.setBindingStatus(this.ownerId, id, status === 'disconnected' ? 'offline' : status);
+        this.saveLost(id, status === 'disconnected' ? 'offline' : status);
+    }
+    /** Runs while an agent process ends, where an error would end the connector too. */
+    private saveLost(id: string, status: AgentBinding['status']) {
+        this.forgetLost(id);
+        // The agent is back, or the owner paused or removed it in the meantime.
+        if (this.#closed || this.#connected.has(id) || !this.#adapters.has(id)) return;
+        try {
+            if (this.store.getBinding(this.ownerId, id).status !== 'connected') return;
+            this.store.setBindingStatus(this.ownerId, id, status);
+        } catch {
+            this.#unsaved.set(id, setTimeout(() => this.saveLost(id, status), 1000).unref());
+            return;
+        }
         this.onLost?.(id);
+    }
+    private forgetLost(id: string) {
+        clearTimeout(this.#unsaved.get(id));
+        this.#unsaved.delete(id);
     }
     onLost?: (bindingId: string) => void;
     async connect(input: ConnectionRequest): Promise<AgentBinding> {
@@ -1065,6 +1087,7 @@ export class ConnectorRuntime implements AdapterRuntime {
     }
     async close() {
         this.#closed = true;
+        for (const id of this.#unsaved.keys()) this.forgetLost(id);
         this.#unsubscribe();
         for (const watch of this.#watches.values()) watch.controller.abort();
         this.#watches.clear();
