@@ -160,6 +160,8 @@ export interface AgentRelayView {
 
 /** Written while the agent was busy. The connector keeps and sends it, so it outlives this tab. */
 export interface AgentQueuedMessage {
+    /** While present the message keeps its place but will not be sent. */
+    editId?: string;
     /** Also its idempotency key and later its message id, so it can't be delivered twice. */
     id: string;
     text: string;

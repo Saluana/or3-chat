@@ -58,6 +58,7 @@ export const actions = {
     acknowledgeTurn: { method: 'POST', path: '/api/threads/:thread/turns/:turn/acknowledge', class: 'send' },
     queueMessage: { method: 'POST', path: '/api/threads/:thread/queue', class: 'send' },
     takeQueued: { method: 'DELETE', path: '/api/threads/:thread/queue/:message', class: 'send' },
+    editQueued: { method: 'POST', path: '/api/threads/:thread/queue/:message/edit', class: 'send' },
     restoreQueued: { method: 'POST', path: '/api/threads/:thread/queue/:message/restore', class: 'send' },
     sendQueued: { method: 'POST', path: '/api/threads/:thread/queue/:message/send', class: 'send' },
     /** A question the agent asked. The connector treats it as an approval unless the request really is a question. */

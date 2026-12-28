@@ -31,8 +31,8 @@ const emit = defineEmits<{
 /** An agent that isn't ready yet, shown with its own way there. */
 defineSlots<{ unready(props: { card: ConnectCard }): unknown }>();
 
-/** From here on, one press to untick them all is worth its place. */
-const MANY = 6;
+const selecting = ref(false);
+const multiple = computed(() => selecting.value || !!props.failed);
 
 const ids = useId();
 const iconBusy = useIcon('ui.loading');
@@ -42,23 +42,33 @@ const busy = computed(() => props.adding.length > 0);
 const shown = computed(() => props.failed ? props.cards.filter(card => props.failed!.includes(card.id)) : props.cards);
 const ready = computed(() => shown.value.filter(card => card.status === 'ready'));
 const ticked = computed(() => ready.value.filter(card => !props.unticked.includes(card.id)));
-const addLabel = computed(() => props.failed ? 'Try again' : agentListCopy.add(ticked.value.length, ticked.value[0]?.name));
+const addLabel = computed(() => props.failed ? 'Try again'
+    : multiple.value ? agentListCopy.add(ticked.value.length, ticked.value[0]?.name)
+        : `Add all (${ready.value.length})`);
 const title = computed(() => props.more ? agentListCopy.more(props.cards.length, props.product) : props.product);
 
 const root = ref<HTMLElement>();
 /** The keyboard follows into the list and back to the button, unless it has gone somewhere else since. */
 watch(() => props.open, async open => {
+    selecting.value = false;
     const held = document.activeElement;
     if (!root.value?.contains(held) && !(open && held?.contains(root.value!))) return;
     await nextTick();
     const inside = root.value?.querySelector<HTMLElement>(open
         ? 'input:enabled, .connect-group__list button' : '[data-open-list]');
     inside?.focus({ preventScroll: true });
-    if (open) root.value?.querySelector('.connect-group__foot')?.scrollIntoView?.({ block: 'nearest' });
+    if (open) inside?.scrollIntoView?.({ block: 'nearest' });
 });
 
+async function selectMultiple() {
+    emit('tick', ready.value.map(card => card.id), false);
+    selecting.value = true;
+    await nextTick();
+    root.value?.querySelector<HTMLInputElement>('input:enabled')?.focus();
+}
 function submit() {
-    if (ticked.value.length && !busy.value && !props.disabled) emit('add', ticked.value);
+    const cards = multiple.value ? ticked.value : ready.value;
+    if (cards.length && !busy.value && !props.disabled) emit('add', cards);
 }
 /** Closes the list, not the dialog around it. */
 function escape(event: KeyboardEvent) {
@@ -90,28 +100,35 @@ function escape(event: KeyboardEvent) {
             <ul class="connect-group__list scrollbars overscroll-contain">
                 <li v-for="card in shown" :key="card.id">
                     <slot v-if="card.status !== 'ready'" name="unready" :card="card" />
-                    <label v-else class="connect-group__pick" :data-pick="card.id">
+                    <component :is="multiple ? 'label' : 'button'" v-else class="connect-group__pick" :data-pick="card.id"
+                        :type="multiple ? undefined : 'button'" :disabled="!multiple && (disabled || busy)"
+                        :aria-label="multiple ? undefined : `Connect ${card.name}`"
+                        @click="!multiple && !busy && !disabled && emit('add', [card])">
                         <span class="connect-group__picture"><AgentAvatar :agent-key="card.agentKey" :avatar="card.avatar" :bird="card.bird" size="tab" /></span>
                         <span class="connect-group__who">
                             <span :title="card.name" class="connect-group__name">{{ card.name }}</span>
                             <span v-if="errors[card.id]" :id="`${ids}-${card.id}`" class="connect-group__error">{{ errors[card.id] }}</span>
                         </span>
-                        <span class="connect-group__box">
+                        <span v-if="!multiple && !adding.includes(card.id)" class="text-sm">Connect</span>
+                        <span v-else class="connect-group__box">
                             <UIcon v-if="added.includes(card.id)" :name="iconAdded" class="connect-group__added" />
                             <UIcon v-else-if="adding.includes(card.id)" :name="iconBusy" class="connect-group__busy" />
-                            <input type="checkbox" :checked="ticked.includes(card)" :disabled="busy" :class="{ invisible: adding.includes(card.id) }"
+                            <input v-if="multiple" type="checkbox" :checked="ticked.includes(card)" :disabled="busy || disabled" :class="{ invisible: adding.includes(card.id) }"
                                 :aria-describedby="errors[card.id] ? `${ids}-${card.id}` : undefined"
                                 @change="emit('tick', [card.id], ($event.target as HTMLInputElement).checked)" />
                         </span>
-                    </label>
+                    </component>
                 </li>
             </ul>
             <div class="connect-group__foot">
-                <UButton v-if="ready.length >= MANY" type="button" color="neutral" variant="link" size="sm" class="-ms-3" data-tick-all :disabled="busy"
-                    @click="emit('tick', ready.map(card => card.id), !ticked.length)">{{ ticked.length ? 'Untick all' : 'Tick all' }}</UButton>
-                <UButton size="sm" type="button" color="neutral" variant="ghost" class="ms-auto" data-cancel-list :disabled="busy" @click="emit('cancel')">Cancel</UButton>
-                <UButton size="sm" type="submit" color="primary" class="connect-group__add" data-add-agents :title="ticked.length === 1 ? addLabel : undefined"
-                    :loading="busy" :disabled="busy || disabled || !ticked.length"><span class="truncate">{{ addLabel }}</span></UButton>
+                <UButton v-if="!multiple && ready.length > 1" type="button" color="neutral" variant="link" size="sm" class="-ms-3"
+                    data-select-multiple :disabled="busy || disabled" @click="selectMultiple">Select multiple</UButton>
+                <UButton v-else-if="multiple && ready.length > 1" type="button" color="neutral" variant="link" size="sm" class="-ms-3" data-tick-all :disabled="busy || disabled"
+                    @click="emit('tick', ready.map(card => card.id), !ticked.length)">{{ ticked.length ? 'Clear' : 'Select all' }}</UButton>
+                <span class="flex-1" />
+                <UButton type="button" color="neutral" variant="ghost" size="sm" data-cancel-list :disabled="busy" @click="emit('cancel')">Cancel</UButton>
+                <UButton v-if="multiple || ready.length > 1" type="submit" color="primary" size="sm" class="connect-group__add" data-add-agents :title="ticked.length === 1 ? addLabel : undefined"
+                    :loading="busy" :disabled="busy || disabled || (multiple && !ticked.length)"><span class="truncate">{{ addLabel }}</span></UButton>
             </div>
         </form>
     </section>
@@ -132,9 +149,10 @@ function escape(event: KeyboardEvent) {
 .connect-group__list { display: flex; flex-direction: column; max-height: min(22.5rem, 48dvh); margin: 0 -0.5rem; padding: 0; overflow-y: auto; list-style: none; }
 .connect-group__list > li { flex: none; padding-inline: 0.5rem; border-radius: var(--md-border-radius-small); }
 .connect-group__pick { display: flex; align-items: center; gap: 1rem; min-height: 3rem; margin-inline: -0.5rem; padding: 0.375rem 0.5rem 0.375rem calc(0.5rem + 4px); border-radius: inherit; cursor: pointer; }
-.connect-group__pick:has(input:disabled) { cursor: default; }
-@media (hover: hover) { .connect-group__pick:has(input:enabled):hover { background: var(--md-surface-hover); } }
-.connect-group__pick:has(input:focus-visible) { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: calc(-1 * var(--app-focus-ring-width)); }
+button.connect-group__pick { width: calc(100% + 1rem); text-align: start; }
+.connect-group__pick:disabled, .connect-group__pick:has(input:disabled) { cursor: default; }
+@media (hover: hover) { .connect-group__pick:enabled:hover, .connect-group__pick:has(input:enabled):hover { background: var(--md-surface-hover); } }
+.connect-group__pick:focus-visible, .connect-group__pick:has(input:focus-visible) { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: calc(-1 * var(--app-focus-ring-width)); }
 .connect-group__picture { flex: none; width: 32px; height: 32px; }
 .connect-group__who { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .connect-group__name { overflow: hidden; font-size: 0.9375rem; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }

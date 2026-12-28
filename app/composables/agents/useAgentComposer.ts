@@ -423,10 +423,17 @@ export function useAgentComposer(options: AgentComposerOptions) {
         return { threadId, draft, restore: result.restore };
     }
 
-    /** Puts a queued message back in the composer, after anything already written there. */
-    async function editQueued(id: string) {
-        const taken = await takeQueued(id, 'edit');
-        if (taken && giveBack(taken.threadId, taken.draft, false)) options.focus?.();
+    async function editQueued(id: string, editId?: string, text?: string) {
+        const threadId = options.threadId();
+        if (!threadId) return;
+        const item = queue.value.find(entry => entry.id === id);
+        if (!item || item.editId !== editId) return;
+        if (text !== undefined && (text.length > 64_000 || (text !== item.text && /^\s*\//.test(text)))) {
+            options.notify(text.length > 64_000 ? 'Use up to 64,000 characters.' : 'Run commands from the message box.');
+            return;
+        }
+        const result = await session.editQueued(threadId, item, text);
+        if (!result.ok && result.error && threadId === options.threadId()) options.notify(result.error);
     }
 
     /** Returns a way to get the message back. */

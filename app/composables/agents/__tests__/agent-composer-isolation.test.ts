@@ -156,7 +156,7 @@ describe('agent thread composer', () => {
         expect(JSON.stringify({ ...localStorage })).not.toContain('private plan');
     });
 
-    it('keeps Stop beside Send while the agent works, queues the message, and puts it back on Edit', async () => {
+    it('keeps Stop beside Send while the agent works, edits a queued message without touching the draft', async () => {
         const { wrapper } = mountComposer();
         await session.sendMessage(THREAD, { text: 'First' });
         await flushPromises();
@@ -167,10 +167,21 @@ describe('agent thread composer', () => {
         await flushPromises();
         expect(connector.sends()).toHaveLength(1);
         expect(wrapper.get('.agent-queue__text').text()).toBe('second thought');
-        await wrapper.get('[aria-label="Edit queued message"]').trigger('click');
-        await flushPromises();
-        expect(wrapper.find('.agent-queue').exists()).toBe(false);
-        expect(wrapper.text()).toContain('second thought');
+        await type(wrapper, 'my new draft');
+        const originalId = session.state.queue[THREAD]![0]!.id;
+        for (const action of ['Cancel', 'Save']) {
+            await wrapper.get('[aria-label="Edit queued message"]').trigger('click');
+            await flushPromises();
+            const editor = wrapper.get<HTMLTextAreaElement>('[aria-label="Queued message"]');
+            expect(editor.element.value).toBe('second thought');
+            await editor.setValue('updated');
+            await wrapper.findAll('.agent-queue button').find(b => b.text() === action)!.trigger('click');
+            await flushPromises();
+            expect(wrapper.get('.agent-queue__text').text()).toBe(action === 'Cancel' ? 'second thought' : 'updated');
+            expect(session.state.queue[THREAD]![0]!.id).toBe(originalId);
+            expect(wrapper.get('.ProseMirror').text()).toBe('my new draft');
+        }
+        expect(connector.calls.some(call => call.method === 'DELETE')).toBe(false);
         expect(plugin.hooks).toEqual([]);
     });
 
@@ -456,7 +467,7 @@ describe('agent draft cleanup', () => {
         undo!();
         expect([text, focus.mock.calls.length]).toEqual(['Queued', 1]);
         await composer.editQueued('q');
-        expect([text, focus.mock.calls.length]).toEqual(['Queued\n\nQueued', 2]);
+        expect([text, focus.mock.calls.length]).toEqual(['Queued', 1]);
         wrapper.unmount();
     });
 

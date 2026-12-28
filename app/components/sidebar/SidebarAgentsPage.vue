@@ -8,6 +8,7 @@ import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { agentClientKind } from '~/composables/agents/agentTransport';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
+import type { AgentMood } from '~/components/agents/AgentAvatar.vue';
 import { agentPresence } from '~/components/agents/agent-presence';
 import { agentNames } from '~~/shared/agents/names';
 import { detectedCardId } from '~~/shared/agents/types';
@@ -123,6 +124,20 @@ const localHits = computed(() => {
 });
 
 const names = computed(() => agentNames(groups.value.map(group => group.agent)));
+function mood(group: (typeof groups.value)[number]): AgentMood | undefined {
+    if (group.request) return 'attention';
+    for (const thread of group.threads) {
+        const turn = session.activeTurn(thread.id);
+        if (!turn) continue;
+        if (turn.state === 'uncertain') return 'error';
+        if (turn.state === 'stored' || turn.state === 'dispatched') return 'waiting';
+        if (state.reasoning[turn.requestId] && !state.activityByRequest[turn.requestId]?.length &&
+            !state.messages[thread.id]?.some(m => m.requestId === turn.requestId && m.role === 'assistant')) return 'thinking';
+        return 'working';
+    }
+    if (group.recent?.errorCode) return 'error';
+    if (group.recent?.unreadCount) return 'finished';
+}
 const rows = computed(() => groups.value.flatMap((group, index) => {
     const { agent, threads } = group;
     const name = names.value[index]!;
@@ -151,7 +166,7 @@ const rows = computed(() => groups.value.flatMap((group, index) => {
         signIn: card && { card, id: detectedCardId(card) },
         agent, name, history: visibleHistory, hasMore: visibleHistory.length < history.length, target, online, status,
         canManage: !linked && ready.value && !viewOnly.value && state.host?.userEnabled && !state.host.paused,
-        mood: group.request ? 'attention' as const : threads.some(t => session.activeTurn(t.id)) ? 'working' as const : undefined,
+        mood: mood(group),
         preview: term ? undefined : previewLine(group),
         showHistory,
         selected: !showHistory && threads.some(t => t.id === state.activeThreadId),

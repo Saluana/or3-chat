@@ -36,7 +36,7 @@ const sendLabel = (item: AgentQueuedMessage) => item.state === 'waiting' ? 'Send
 <template>
     <ul class="agent-queue" aria-label="Queued messages" @click.stop>
         <li v-for="item in items" :key="item.id" class="agent-queue__row" :data-status="item.state">
-            <slot v-if="editing === item.id" name="editor" />
+            <slot v-if="editing === item.id || item.editId" name="editor" :item="item" :busy="disabled(item.id)" />
             <template v-else>
                 <UIcon :name="item.state === 'unsure' ? unsureIcon : item.state === 'held' ? heldIcon : waitIcon"
                     class="agent-queue__icon" :title="status(item)" aria-hidden="true" />

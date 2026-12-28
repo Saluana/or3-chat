@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 
-const props = defineProps<{ item: { text: string; fileNames: string[]; quotes?: unknown[] }; busy?: boolean }>();
+const props = withDefaults(defineProps<{ item: { text: string; fileNames: string[]; quotes?: unknown[] }; busy?: boolean; focus?: boolean }>(), { focus: true });
 const emit = defineEmits<{ finish: [text?: string] }>();
 const text = ref(props.item.text);
 const editor = ref<HTMLTextAreaElement>();
 onMounted(() => {
-    editor.value?.focus();
+    if (props.focus) editor.value?.focus();
 });
 </script>
 

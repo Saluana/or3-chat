@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import './agent-notice.css';
-import { computed, defineAsyncComponent } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import { useToast } from '#imports';
+import ChatQueuedEditor from '~/components/chat/ChatQueuedEditor.vue';
 import ChatQueuedMessages from '~/components/chat/ChatQueuedMessages.vue';
 import LinkedComposerStatus from '~/components/agents/link/LinkedComposerStatus.vue';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
@@ -24,6 +25,11 @@ const AgentConnectionBanner = defineAsyncComponent(
     () => import('~/components/agents/AgentConnectionBanner.vue')
 );
 
+const requested = ref<string>();
+function begin(id: string) {
+    requested.value = id;
+    void agentComposer.editQueued(id);
+}
 async function remove(id: string) {
     const undo = await agentComposer.removeQueued(id);
     if (undo) toast.add({ title: 'Message removed', actions: [{ label: 'Undo', onClick: undo }] });
@@ -56,7 +62,12 @@ async function resumeAgent() {
         <ChatQueuedMessages v-if="queue.length" class="agent-notice" :items="queue"
             :busy="!agentComposer.reachable.value || agentComposer.sending.value || linked?.locked"
             :is-changing="agentSession.isQueueChanging"
-            @send="agentComposer.sendQueued" @edit="agentComposer.editQueued" @remove="remove" />
+            @send="agentComposer.sendQueued" @edit="begin" @remove="remove">
+            <template #editor="{ item, busy }">
+                <ChatQueuedEditor :key="item.editId" :item="item" :busy="busy" :focus="requested === item.id"
+                    @finish="agentComposer.editQueued(item.id, item.editId, $event)" />
+            </template>
+        </ChatQueuedMessages>
     </div>
 </template>
 

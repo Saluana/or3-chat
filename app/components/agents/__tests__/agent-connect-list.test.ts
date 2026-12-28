@@ -85,7 +85,7 @@ describe('several agents of one product', () => {
         expect(buttons[1]!.attributes('disabled')).toBeUndefined();
     });
 
-    it('is one row whose list opens in place with every agent ticked', async () => {
+    it('offers individual agents first and lets the user select a subset', async () => {
         const view = await open(three);
         expect(view.titles()).toEqual(['OpenClaw']);
         expect(view.wrapper.text()).toContain('3 agents');
@@ -96,13 +96,15 @@ describe('several agents of one product', () => {
         expect(button.attributes('aria-expanded')).toBe('true');
         expect(button.attributes('aria-controls')).toBe(view.wrapper.get('form').attributes('id'));
         expect(view.picks()).toEqual(['OpenClaw', 'Research', 'Writer']);
-        expect(view.boxes().every(box => box.element.checked)).toBe(true);
+        expect(view.boxes()).toHaveLength(0);
+        expect(document.activeElement).toBe(view.wrapper.get('[data-pick]').element);
+        expect(view.add().text()).toBe('Add all (3)');
+        await view.wrapper.get('[data-select-multiple]').trigger('click');
+        await flushPromises();
+        expect(view.boxes().every(box => !box.element.checked)).toBe(true);
         expect(document.activeElement).toBe(view.boxes()[0]!.element);
         expect(view.wrapper.findAll('[data-pick] img')).toHaveLength(1);
-        expect(view.wrapper.find('[data-tick-all]').exists()).toBe(false);
-        expect(view.add().text()).toBe('Add 3 agents');
-        await view.boxes()[0]!.setValue(false);
-        await view.boxes()[2]!.setValue(false);
+        await view.boxes()[1]!.setValue(true);
         expect(view.add().text()).toBe('Add Research');
         await view.boxes()[1]!.setValue(false);
         expect(view.add().attributes('disabled')).toBeDefined();
@@ -129,7 +131,7 @@ describe('several agents of one product', () => {
         // One is connected already, but the list keeps every row until all have answered.
         expect(view.picks()).toHaveLength(3);
         expect(view.titles()).toEqual(['OpenClaw']);
-        expect(view.boxes().every(box => box.element.disabled)).toBe(true);
+        expect(view.wrapper.findAll('[data-pick]:disabled')).toHaveLength(3);
         expect(view.wrapper.get('[role=status]').text()).toBe('Adding 3 agents…');
         view.gates.splice(0).forEach(go => go());
         await flushPromises();
@@ -146,9 +148,8 @@ describe('several agents of one product', () => {
     it('opens the chat when only one is added', async () => {
         const view = await open(three);
         await view.wrapper.get('[data-open-list]').trigger('click');
-        await view.boxes()[0]!.setValue(false);
-        await view.boxes()[2]!.setValue(false);
-        await view.submit();
+        await view.wrapper.get('button[aria-label="Connect Research"]').trigger('click');
+        await flushPromises();
         expect(view.connects()).toEqual(['default/research']);
         expect(view.wrapper.emitted('open-thread')).toEqual([['thread-new']]);
         expect(view.connector.snapshot.threads[0]!.bindingId).toBe('b-default/research');
@@ -174,9 +175,12 @@ describe('several agents of one product', () => {
         const many = Array.from({ length: 64 }, (_, index) => card({ profileId: `default/a${index}`, agentName: `Agent ${index}` }));
         const view = await open(many);
         await view.wrapper.get('[data-open-list]').trigger('click');
+        await view.wrapper.get('[data-select-multiple]').trigger('click');
+        await view.wrapper.get('[data-tick-all]').trigger('click');
+        expect(view.boxes().every(box => box.element.checked)).toBe(true);
         await view.wrapper.get('[data-tick-all]').trigger('click');
         expect(view.boxes().some(box => box.element.checked)).toBe(false);
-        expect(view.wrapper.get('[data-tick-all]').text()).toBe('Tick all');
+        expect(view.wrapper.get('[data-tick-all]').text()).toBe('Select all');
         await view.wrapper.get('[data-tick-all]').trigger('click');
         expect(view.add().text()).toBe('Add 64 agents');
         await view.submit();
@@ -198,7 +202,7 @@ describe('several agents of one product', () => {
         expect(view.connects()).toEqual([]);
         await view.wrapper.get('[data-open-list]').trigger('click');
         expect(view.picks()).toEqual(['Research', 'Writer']);
-        expect(view.add().text()).toBe('Add 2 agents');
+        expect(view.add().text()).toBe('Add all (2)');
     });
 
     it('shows one that isn’t ready with its own button and no tick box', async () => {
@@ -209,7 +213,7 @@ describe('several agents of one product', () => {
         const view = await open(catalog);
         await view.wrapper.get('[data-open-list]').trigger('click');
         expect(view.picks()).toEqual(['Hermes', 'Hermes · home']);
-        expect(view.add().text()).toBe('Add 2 agents');
+        expect(view.add().text()).toBe('Add all (2)');
         const waiting = view.wrapper.get('form article');
         expect(waiting.get('h3').text()).toBe('Hermes · work');
         expect(waiting.find('input').exists()).toBe(false);
@@ -218,7 +222,7 @@ describe('several agents of one product', () => {
         await flushPromises();
         expect(view.connector.calls.find(call => call.path === '/api/sign-in')!.body).toEqual({ agentKey: 'hermes', profileId: 'work' });
         expect(view.picks()).toEqual(['Hermes', 'Hermes · home', 'Hermes · work']);
-        expect(view.add().text()).toBe('Add 3 agents');
+        expect(view.add().text()).toBe('Add all (3)');
     });
 
     it('keeps the order of the products while agents are added', async () => {

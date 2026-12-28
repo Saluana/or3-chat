@@ -69,7 +69,7 @@ export class PretendAgents {
     readonly installed = new Set<string>();
     #messages = new Map<string, MessageEvent[]>();
     #turns = new Map<string, TurnRecord[]>();
-    #queue = new Map<string, { id: string; text: string; files: { name: string }[]; state: 'waiting' | 'held' }[]>();
+    #queue = new Map<string, { id: string; editId?: string; text: string; files: { name: string }[]; state: 'waiting' | 'held' }[]>();
     #approvals: ApprovalRequest[] = [];
     #models = new Map<string, AgentModelCatalog>();
     #events: AgentEvent[] = [];
@@ -202,8 +202,8 @@ export class PretendAgents {
     }
     #queueState(threadId: string) {
         return {
-            queue: (this.#queue.get(threadId) ?? []).map(({ id: messageId, text, files, state }) =>
-                ({ id: messageId, text, state, fileNames: files.map((file) => file.name) })),
+            queue: (this.#queue.get(threadId) ?? []).map(({ id: messageId, text, files, state, editId }) =>
+                ({ id: messageId, text, state, editId, fileNames: files.map((file) => file.name) })),
             queueRevision: Date.now(),
         };
     }
@@ -280,11 +280,23 @@ export class PretendAgents {
                 if (!item) throw new Refused(404, 'not_found');
                 return { message: { text: item.text, attachments: item.files } };
             }
+            case 'editQueued': {
+                const item = this.#queue.get(threadId)?.find((entry) => entry.id === messageId);
+                if (!item) throw new Refused(404, 'not_found');
+                if (body.phase === 'begin' && !item.editId && item.text === body.original) item.editId = id();
+                else if (item.editId && body.editId === item.editId) {
+                    if (body.phase === 'save') item.text = String(body.text);
+                    delete item.editId;
+                    this.#next(threadId);
+                } else throw new Refused(409, 'stale_authority');
+                return this.#queueState(threadId);
+            }
             case 'takeQueued':
             case 'sendQueued': {
                 const queue = this.#queue.get(threadId) ?? [];
                 const item = queue.find((entry) => entry.id === messageId);
                 if (!item) throw new Refused(404, 'not_found');
+                if (item.editId) throw new Refused(409, 'stale_authority');
                 if (action.name === 'takeQueued') {
                     this.#queue.set(threadId, queue.filter((entry) => entry !== item));
                     return { message: { text: item.text, attachments: item.files }, ...this.#queueState(threadId) };
@@ -365,7 +377,7 @@ export class PretendAgents {
         if (known) return { turn: known, duplicate: true };
         const waiting = this.#queue.get(threadId) ?? [];
         if (waiting.some((item) => item.id === key)) return { outcome: 'queued', ...this.#queueState(threadId) };
-        if (turns.some((item) => item.state === 'agent_accepted')) {
+        if (turns.some((item) => item.state === 'agent_accepted') || waiting.some(item => item.state === 'waiting')) {
             this.#queue.set(threadId, [...waiting, { id: key, text: String(body.text), files: body.attachments ?? [], state: 'waiting' }]);
             return { outcome: 'queued', ...this.#queueState(threadId) };
         }
@@ -374,7 +386,7 @@ export class PretendAgents {
     #next(threadId: string) {
         const queue = this.#queue.get(threadId) ?? [];
         const item = queue.find((entry) => entry.state === 'waiting');
-        if (!item || !this.threads.some((thread) => thread.id === threadId) || this.#turns.get(threadId)?.some((turn) => turn.state === 'agent_accepted')) return;
+        if (!item || item.editId || !this.threads.some((thread) => thread.id === threadId) || this.#turns.get(threadId)?.some((turn) => turn.state === 'agent_accepted')) return;
         this.#queue.set(threadId, queue.filter((entry) => entry !== item));
         this.#start(threadId, item.id, item.text, item.files);
         this.reset();

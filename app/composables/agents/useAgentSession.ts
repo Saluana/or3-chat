@@ -285,7 +285,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** The last message given back to a chat after its composer closed. */
     const returnedDraft = shallowRef<{ threadId: string; draft: AgentDraft; first: boolean }>();
     /** What this tab wrote, so Edit brings back previews too. Other tabs rebuild it from the connector. */
-    const queuedDrafts = new Map<string, { threadId: string; draft: AgentDraft }>();
+    const queuedDrafts = new Map<string, { threadId: string; text?: string; draft: AgentDraft }>();
     /** What this tab sent, by request, until the agent takes it. */
     const sentDrafts = new Map<string, { threadId: string; draft: AgentDraft; unconfirmed?: boolean }>();
     const queueSeen = new Map<string, number>();
@@ -1193,7 +1193,32 @@ export function createAgentSession(options: AgentSessionOptions) {
     const sendQueued = (threadId: string, id: string): Promise<AgentActionResult> =>
         changeQueued(threadId, id, binding => changeQueuedOnce(binding, 'POST', threadId, id, 'Couldn’t send that message. Try again.'));
 
-    /** Takes a message back out, to edit it or to remove it. */
+    async function editQueued(threadId: string, item: AgentQueuedMessage, text?: string): Promise<AgentActionResult> {
+        const { id, editId } = item;
+        return changeQueued(threadId, id, async binding => {
+            if (state.status !== 'ready') return { ok: false, error: '' };
+            const epoch = scopeEpoch;
+            const edit = !editId ? { phase: 'begin', original: item.text }
+                : text === undefined ? { phase: 'cancel', editId } : { phase: 'save', editId, text: text.trim() };
+            const result = await mutate<QueueReply>('POST', connectorApi.editQueued(threadId, id),
+                { ...authority(binding), ...edit }, 'Couldn’t edit that message. Try again.', { explain: sendProblems });
+            if (!current(epoch) || removed.has(threadId)) return { ok: false, error: '' };
+            if (result.ok) {
+                applyQueue(threadId, result.value);
+                return { ok: true };
+            }
+            const refreshed = await loadMessages(threadId);
+            if (!current(epoch) || removed.has(threadId)) return { ok: false, error: '' };
+            const row = state.queue[threadId]?.find(entry => entry.id === id);
+            if (result.status === 404 && refreshed) {
+                return { ok: false, error: row ? 'Update OR3 on your computer to edit queued messages.' : 'That message has already left the queue.' };
+            }
+            if (result.status === 409) return { ok: false, error: 'That message changed. Check the queue.' };
+            return result;
+        });
+    }
+
+    /** Take a queued message back, retaining the files for Undo. */
     const takeQueued = (threadId: string, id: string, purpose: 'edit' | 'remove' = 'edit') =>
         changeQueued(threadId, id, binding => takeQueuedOnce(binding, threadId, id, purpose));
 
@@ -1211,11 +1236,15 @@ export function createAgentSession(options: AgentSessionOptions) {
         const rows = state.queue[threadId] ?? [];
         const index = rows.findIndex(entry => entry.id === id);
         const item = rows[index];
+        if (!item || item.editId) return { ok: false, error: '' };
         const before = rows[index + 1]?.id;
+        // Edits made here or on another device supersede the originally expanded text.
+        const draftFor = (text: string) => kept && kept.text !== text
+            ? { ...kept.draft, text, largeTexts: [] } : kept?.draft;
         queuedDrafts.delete(id);
         // Taking it out removes the only copy of its files, and that answer could get lost. So they are read first.
         let files: File[] = [];
-        if (!kept && item?.fileNames.length) {
+        if (!kept && item.fileNames.length) {
             try {
                 const { message } = await transport!.request<{ message: QueuedContent }>('GET', connectorApi.queued(threadId, id));
                 files = message.attachments.map(toFile);
@@ -1241,20 +1270,20 @@ export function createAgentSession(options: AgentSessionOptions) {
             const sent = state.messages[threadId]?.some(m => m.id === id);
             const queued = state.queue[threadId]?.some(entry => entry.id === id);
             const reconciled = 'reconciled' in result && result.reconciled;
-            if (purpose === 'edit' && lost && item && !sent && (!reconciled || !queued))
-                return { ok: true, draft: kept?.draft, text: item.text, files, unconfirmed: !reconciled };
+            if (purpose === 'edit' && lost && !sent && (!reconciled || !queued))
+                return { ok: true, draft: draftFor(item.text), text: item.text, files, unconfirmed: !reconciled };
             if (kept && queued) queuedDrafts.set(id, kept);
             else releaseDraft(kept?.draft);
             return result.ok ? { ok: false, error: '' } : result;
         }
         const { text, attachments } = result.value.message;
         return {
-            ok: true, draft: kept?.draft, text,
+            ok: true, draft: draftFor(text), text,
             async restore() {
                 const binding = bindingFor(threadId);
                 if (!current(epoch) || !binding || removed.has(threadId)) return true;
                 const restored = await mutate<QueueReply>('POST', connectorApi.restoreQueued(threadId, id), {
-                    ...authority(binding), idempotencyKey: id, text, attachments, before, unsure: item?.state === 'unsure',
+                    ...authority(binding), idempotencyKey: id, text, attachments, before, unsure: item.state === 'unsure',
                 }, 'Couldn’t restore the queue.');
                 if (!current(epoch)) return true;
                 if (restored.ok) applyQueue(threadId, restored.value);
@@ -1294,7 +1323,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const found = (): AgentSendResult | undefined => {
             if (state.messages[threadId]?.some(m => m.id === id)) return { outcome: 'accepted', requestId: id };
             if (!state.queue[threadId]?.some(item => item.id === id)) return undefined;
-            queuedDrafts.set(id, { threadId, draft: input.draft });
+            queuedDrafts.set(id, { threadId, text, draft: input.draft });
             return { outcome: 'queued', requestId: id };
         };
         /** From here on the connector, or the caller, knows where it is. */
@@ -1436,7 +1465,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 if (response.message) upsertMessage(toMessage(response.message, threadId));
                 applyQueue(threadId, response);
                 if (!state.queue[threadId]?.some(item => item.id === localId)) return { outcome: 'accepted', requestId: localId };
-                if (input.draft) queuedDrafts.set(localId, { threadId, draft: input.draft });
+                if (input.draft) queuedDrafts.set(localId, { threadId, text, draft: input.draft });
                 return { outcome: 'queued', requestId: localId };
             }
             const requestId = response?.turn?.requestId ?? localId;
@@ -2344,6 +2373,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             return () => lockedListeners.delete(listener);
         },
         sendQueued,
+        editQueued,
         takeQueued,
         isQueueChanging: (id: string) => changing.has(id),
         answerDraft(approvalId: string) {

@@ -53,6 +53,8 @@ export interface NewTurn {
  * `held` waits for the owner, and `unsure` may already have reached the agent.
  */
 export interface QueuedMessage {
+    /** While present the message keeps its place but will not be sent. */
+    editId?: string;
     /** Chosen by the sender. The same key marks the message once it is sent, so it can't be sent twice. */
     id: string;
     text: string;
@@ -867,23 +869,34 @@ export class JournalStore extends ChannelRecords {
     listQueued(ownerId: string, threadId: string) {
         return this.all('SELECT id,state,payload FROM queued_messages WHERE owner_id=? AND thread_id=? ORDER BY rowid',
             ownerId, threadId).map((row) => ({
-            ...this.envelope.decrypt<{ id: string; text: string; fileNames: string[] }>(row.payload, 'queued', ownerId, String(row.id)),
+            ...this.envelope.decrypt<{ id: string; text: string; fileNames: string[]; editId?: string }>(row.payload, 'queued', ownerId, String(row.id)),
             state: row.state as QueuedMessage['state'],
         }));
     }
     getQueued(ownerId: string, threadId: string, id: string): QueuedMessage | undefined {
         const row = this.get('SELECT state,payload,files FROM queued_messages WHERE owner_id=? AND thread_id=? AND id=?', ownerId, threadId, id);
-        return row && {
-            id,
-            text: this.envelope.decrypt<{ text: string }>(row.payload, 'queued', ownerId, id).text,
+        if (!row) return;
+        const { text, editId } = this.envelope.decrypt<{ text: string; editId?: string }>(row.payload, 'queued', ownerId, id);
+        return {
+            id, text, ...(editId ? { editId } : {}),
             files: row.files ? this.envelope.decrypt<MediaFile[]>(row.files, 'queued-files', ownerId, id) : [],
             state: row.state as QueuedMessage['state'],
         };
     }
-    nextQueued(ownerId: string, threadId: string) {
+    /** Keep the position, any concurrent Stop, and the separately stored files intact. */
+    editQueued(ownerId: string, threadId: string, { id, text, editId, files }: QueuedMessage) {
+        const payload = this.envelope.encrypt({ id, text, editId, fileNames: files.map(file => file.name) }, 'queued', ownerId, id);
+        this.run('UPDATE queued_messages SET payload=? WHERE owner_id=? AND thread_id=? AND id=?', payload, ownerId, threadId, id);
+    }
+    /** Checking queue order never needs to load attachment bytes. */
+    nextQueuedId(ownerId: string, threadId: string) {
         const row = this.get("SELECT id FROM queued_messages WHERE owner_id=? AND thread_id=? AND state='waiting' ORDER BY rowid LIMIT 1",
             ownerId, threadId);
-        return row && this.getQueued(ownerId, threadId, String(row.id));
+        return row && String(row.id);
+    }
+    nextQueued(ownerId: string, threadId: string) {
+        const id = this.nextQueuedId(ownerId, threadId);
+        return id ? this.getQueued(ownerId, threadId, id) : undefined;
     }
     /** `returned` puts a message that was not sent after all back in front. */
     enqueue(ownerId: string, threadId: string, message: QueuedMessage, returned = false) {

@@ -87,7 +87,7 @@ export function approvalRequest(patch: Partial<ApprovalRequest> = {}): ApprovalR
     };
 }
 
-interface QueuePost { idempotencyKey: string; text: string; attachments?: { name: string }[] }
+interface QueuePost { phase?: string; idempotencyKey: string; text: string; attachments?: { name: string }[] }
 type Reply = (body: unknown, signal?: AbortSignal) => unknown;
 
 export function fakeConnector(options: { binding?: AgentBinding; threads?: AgentThread[] } = {}) {
@@ -119,6 +119,10 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
         if (method === 'DELETE') {
             detail.queue = items.filter(entry => entry !== item);
             reply = { message: { text: item!.text, attachments: files.get(id!) } };
+        } else if (item && body.phase === 'begin') item.editId = 'edit-' + item.id;
+        else if (item && item.editId) {
+            if (body.phase === 'save') item.text = body.text;
+            delete item.editId;
         } else if (item) item.state = 'waiting';
         else {
             files.set(body.idempotencyKey, body.attachments ?? []);
@@ -149,7 +153,7 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
             if (method === 'POST' && path.endsWith('/messages')) {
                 return { turn: { requestId: 'server-1', state: 'agent_accepted' } } as T;
             }
-            const queued = /^\/api\/threads\/[^/]+\/queue(?:\/([^/]+))?(\/send)?$/.exec(path);
+            const queued = /^\/api\/threads\/[^/]+\/queue(?:\/([^/]+))?(\/(?:send|edit))?$/.exec(path);
             if (queued) return queue(method, queued[1], body as QueuePost) as T;
             if (method === 'POST' && path === '/api/threads') {
                 const { bindingId } = body as { bindingId: string };
