@@ -1,39 +1,15 @@
+import { dashboardButtons } from '../../_shared/dashboard-recipes';
 import { selectorStyles } from '../../_shared/selector-styles';
 
-// Carbon icon buttons over imagery: $background-inverse squares.
-const galleryButtons =
-    'bg-[var(--cds-background-inverse)]! text-[var(--cds-text-inverse)]! hover:bg-[var(--cds-background-inverse-hover)]! flex items-center justify-center border-0 rounded-none!';
-const destructiveOutlineButton = {
-    color: 'neutral' as const,
-    ui: {
-        // Carbon danger tertiary.
-        base: 'text-[var(--cds-button-danger-secondary)] border border-[color:var(--cds-button-danger-secondary)] hover:bg-[var(--cds-button-danger-hover)] hover:text-[var(--cds-text-on-color)] active:bg-[var(--cds-button-danger-active)] rounded-none!',
-    },
-};
-
 export const dashboardOverrides = {
-    'button.image-viewer': {
-        class: 'border-0',
-    },
-    'selectmenu#dashboard.workspace.logout-policy': {
-        class: 'w-full',
-        ui: {
-            content:
-                'z-[30] ring-0! border-0! rounded-none! bg-[var(--cds-layer-01)] shadow-[0_2px_6px_var(--cds-shadow)] text-[14px]!',
-        },
-    },
-    // The page pins this label to the body colour; keep it a tertiary button.
+    ...dashboardButtons({
+        gallery: 'bg-[var(--cds-background-inverse)]! text-[var(--cds-text-inverse)]! hover:bg-[var(--cds-background-inverse-hover)]! flex items-center justify-center border-0 rounded-none!',
+        danger: 'text-[var(--cds-button-danger-secondary)] border border-[color:var(--cds-button-danger-secondary)] hover:bg-[var(--cds-button-danger-hover)] hover:text-[var(--cds-text-on-color)] active:bg-[var(--cds-button-danger-active)] rounded-none!',
+        logout: 'z-[30] ring-0! border-0! rounded-none! bg-[var(--cds-layer-01)] shadow-[0_2px_6px_var(--cds-shadow)] text-[14px]!',
+    }),
     'button#dashboard.workspace.export': {
         class: 'text-[color:var(--cds-button-tertiary)]!',
     },
-    'button#images.gallery.download': {
-        class: galleryButtons,
-    },
-    'button#images.gallery.copy': {
-        class: galleryButtons,
-    },
-    'button#images.delete': destructiveOutlineButton,
-    'button#images.delete-selection': destructiveOutlineButton,
 };
 export const dashboardStyles = selectorStyles({
     // Carbon side-nav panel on $layer-01 (see the dashboard block in styles.css).

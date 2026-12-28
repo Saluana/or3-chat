@@ -8,6 +8,9 @@ const styles = read('styles.css');
 const sources = [
     ['styles.css', styles],
     ['theme.ts', read('theme.ts')],
+    ...readdirSync(resolve(root, '../_shared'))
+        .filter((file) => file.endsWith('-recipes.ts') || file === 'rounded-controls.ts')
+        .map((file) => [file, read(`../_shared/${file}`)] as const),
     ...readdirSync(resolve(root, 'styles'))
         .filter((file) => file.endsWith('.ts'))
         .map((file) => [`styles/${file}`, read(`styles/${file}`)] as const),

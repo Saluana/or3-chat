@@ -1,3 +1,4 @@
+import { chatRules } from '../../_shared/chat-recipes';
 import { selectorStyles } from '../../_shared/selector-styles';
 
 // Carbon ghost icon buttons (lg, 48px) along the prompt field's edge.
@@ -76,6 +77,7 @@ export const chatOverrides = {
 };
 
 export const chatCssSelectors = selectorStyles({
+    ...chatRules(),
     // Carbon accordion-style disclosure on $layer-01.
     '#btn-reasoning-toggle': {
         backgroundColor: 'var(--cds-layer-01)',
@@ -91,57 +93,19 @@ export const chatCssSelectors = selectorStyles({
         borderInlineStart: '2px solid var(--cds-border-subtle-01)',
         borderRadius: '0',
     },
-    '.cm-text-user': {
-        color: 'var(--md-on-surface)',
-    },
-    '.cm-action-group': {
-        backgroundColor: 'transparent',
-        border: '0',
-        boxShadow: 'none',
-    },
     '.chat-container-root:not(:last-child)': {
         borderRight: '1px solid var(--cds-border-subtle-01)',
     },
     '.chat-container-root:not(:first-child)': {
         borderTop: '1px solid var(--cds-border-subtle-01) !important',
     },
-    '.cm-assistant': {
-        backgroundColor: 'transparent',
-    },
-    '.chat-settings-switch': {
-        height: '32px',
-    },
     '#btn-collapse-attachments': {
         backgroundColor: 'transparent !important',
         color: 'var(--cds-icon-secondary) !important',
         cursor: 'pointer',
     },
-    '.tool-call-indicator': {
-        backgroundColor: 'transparent',
-        border: 'none',
-        overflow: 'visible',
-        boxShadow: 'none',
-        marginTop: '8px',
-        marginBottom: '8px',
-    },
-    '.tool-call-indicator-details': {
-        background: 'transparent !important',
-        border: 'none !important',
-    },
-    '.tool-call-indicator-summary': {
-        background: 'transparent !important',
-        padding: '4px 0',
-        cursor: 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-    },
     '.tool-call-indicator-summary:hover': {
         color: 'var(--cds-text-primary) !important',
-    },
-    '.tool-call-expanded-content': {
-        borderTop: 'none',
-        backgroundColor: 'transparent',
     },
     '.retro-tool-call-content': {
         // Carbon code snippet (multi-line): $layer-01, code-01.
@@ -183,9 +147,5 @@ export const chatCssSelectors = selectorStyles({
     },
     '.tool-call-indicator-summary-icon .iconify': {
         color: 'var(--cds-icon-secondary) !important',
-    },
-    // Expanded tool output sits on the caption step like the other detail text.
-    '.tool-call-detail-value': {
-        fontSize: '12px',
     },
 });

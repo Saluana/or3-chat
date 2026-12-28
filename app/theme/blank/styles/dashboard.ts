@@ -1,34 +1,7 @@
+import { dashboardButtons } from '../../_shared/dashboard-recipes';
 import { selectorStyles } from '../../_shared/selector-styles';
 
-const galleryButtons =
-    'bg-black/10! backdrop-blur-md! hover:bg-black/20! active:bg-black/30! flex items-center justify-center border-0 rounded-full';
-const destructiveOutlineButton = {
-    color: 'neutral' as const,
-    ui: {
-        base: 'text-[var(--md-error)] hover:bg-[var(--md-error)]/10 active:bg-[var(--md-error)]/15 border-0',
-    },
-};
-
-export const dashboardOverrides = {
-    'button.image-viewer': {
-        class: 'border-0',
-    },
-    'selectmenu#dashboard.workspace.logout-policy': {
-        class: 'w-full',
-        ui: {
-            content:
-                'z-[30] ring-0! border-0! rounded-[var(--md-border-radius-large,var(--md-border-radius))] bg-[var(--md-surface)] shadow-lg text-[14px]!',
-        },
-    },
-    'button#images.gallery.download': {
-        class: galleryButtons,
-    },
-    'button#images.gallery.copy': {
-        class: galleryButtons,
-    },
-    'button#images.delete': destructiveOutlineButton,
-    'button#images.delete-selection': destructiveOutlineButton,
-};
+export const dashboardOverrides = dashboardButtons();
 export const dashboardStyles = selectorStyles({
     // Same surface as the app's icon rail (see styles/sidebar.ts).
     '#dashboard-sidebar': {

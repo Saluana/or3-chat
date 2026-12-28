@@ -1,36 +1,16 @@
+import { dashboardButtons } from '../../_shared/dashboard-recipes';
 import { selectorStyles } from '../../_shared/selector-styles';
 
-const galleryButtons =
-    'bg-white/10! backdrop-blur-md! hover:bg-white/20! active:bg-white/30! flex items-center justify-center retro-shadow';
-const destructiveOutlineButton = {
-    color: 'neutral' as const,
-    ui: {
-        base: 'text-[var(--md-error)] border-[color:var(--md-error)]/40 hover:bg-[var(--md-error)]/10 active:bg-[var(--md-error)]/15',
-    },
-};
-
 export const dashboardOverrides = {
-    'button.image-viewer': {
-        class: 'retro-press',
-    },
-    'selectmenu#dashboard.workspace.logout-policy': {
-        class: 'w-full',
-        ui: {
-            content:
-                'z-[30] ring-0! border-[length:var(--md-border-width)]! border-[color:var(--md-border-color)]! rounded-[var(--md-border-radius-large,var(--md-border-radius))] bg-[var(--md-surface)] text-[14px]!',
-        },
-    },
+    ...dashboardButtons({
+        gallery: 'bg-white/10! backdrop-blur-md! hover:bg-white/20! active:bg-white/30! flex items-center justify-center retro-shadow',
+        danger: 'text-[var(--md-error)] border-[color:var(--md-error)]/40 hover:bg-[var(--md-error)]/10 active:bg-[var(--md-error)]/15',
+        logout: 'z-[30] ring-0! border-[length:var(--md-border-width)]! border-[color:var(--md-border-color)]! rounded-[var(--md-border-radius-large,var(--md-border-radius))] bg-[var(--md-surface)] text-[14px]!',
+        viewer: 'retro-press',
+    }),
     'button#dashboard.theme.copy-color': {
         class: 'flex items-center justify-center theme-btn',
     },
-    'button#images.gallery.download': {
-        class: galleryButtons,
-    },
-    'button#images.gallery.copy': {
-        class: galleryButtons,
-    },
-    'button#images.delete': destructiveOutlineButton,
-    'button#images.delete-selection': destructiveOutlineButton,
 };
 export const dashboardStyles = selectorStyles({
     // Same surface as the app's icon rail (see styles/sidebar.ts).
