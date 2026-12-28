@@ -100,7 +100,6 @@ import {
 import {
     beginNormalizedIteration,
     createNormalizedStreamState,
-    failNormalizedStream,
     finishNormalizedIteration,
     reduceNormalizedStreamEvent,
     settleNormalizedTool,
@@ -416,11 +415,19 @@ function createStreamTerminal(
             });
             await notify();
         },
-        async fail(error: unknown, iteration: number) {
+        async fail(error: unknown, iteration: number, drainStoppedText: () => void) {
             if (error instanceof Error && error.name === 'AbortError') {
                 const latest = await provider.getJob(jobId, context.userId).catch(() => null);
                 // A superseded worker cannot publish a user cancellation.
                 if (latest?.status !== 'aborted' && !getChatJobExecution(latest ?? {})?.cancellationRequestedAt) throw error;
+                // Only the lease holder adds held text. The terminal write below is fenced too.
+                if (latest?.status === 'streaming' && latest.leaseOwner === context.leaseOwner) {
+                    try {
+                        drainStoppedText();
+                    } catch {
+                        // Over the output limit: keep the text already accepted.
+                    }
+                }
                 await publish('aborted', Date.now());
                 return;
             }
@@ -909,19 +916,19 @@ export async function consumeBackgroundStream(params: {
     let firstText = true;
     let firstReasoning = true;
     initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
+    const drainContinuation = (reason?: 'interrupted' | 'stopped') => {
+        const continuationTail = continuationNormalizer?.finish(reason) ?? '';
+        if (continuationTail) {
+            normalizedState = reduceNormalizedStreamEvent(normalizedState, {
+                type: 'text',
+                text: continuationTail,
+            });
+            fullContent = contentBase + normalizedState.cumulativeText;
+            chunks = normalizedState.chunks;
+        }
+    };
 
     try {
-        const drainContinuation = (reason?: 'interrupted') => {
-            const continuationTail = continuationNormalizer?.finish(reason) ?? '';
-            if (continuationTail) {
-                normalizedState = reduceNormalizedStreamEvent(normalizedState, {
-                    type: 'text',
-                    text: continuationTail,
-                });
-                fullContent = contentBase + normalizedState.cumulativeText;
-                chunks = normalizedState.chunks;
-            }
-        };
         const events = readBackgroundModelEvents(params.stream, params.context.body.model, params.streamedFieldMode, params.abortSignal);
         const stream = continuationNormalizer
             ? readContinuationEvents(events, error => progress.drainOnReadFailure(error, drainContinuation))
@@ -966,9 +973,8 @@ export async function consumeBackgroundStream(params: {
         await terminal.complete(normalizedState.completionNotice);
     } catch (err) {
         if (isBackgroundJobLeaseLost(err)) throw err;
-        normalizedState = failNormalizedStream(normalizedState, err);
         await progress.recover();
-        await terminal.fail(err, normalizedState.iteration);
+        await terminal.fail(err, normalizedState.iteration, () => drainContinuation('stopped'));
     } finally {
         progress.dispose();
         pauseJobLiveState(params.jobId, attempt);
@@ -1531,6 +1537,7 @@ export async function consumeBackgroundStreamWithTools(params: {
     });
 
     initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
+    let drainContinuation: (reason?: 'interrupted' | 'stopped') => void = () => {};
     try {
         const resumedQueue = params.context.execution?.pendingToolCalls as ToolCall[] | undefined;
         if (resumed?.terminal === 'failed' || resumed?.terminal === 'aborted')
@@ -1605,7 +1612,7 @@ export async function consumeBackgroundStreamWithTools(params: {
             const pendingToolCalls: ToolCall[] = [];
             let loopContent = '';
             let providerState: Record<string, unknown>[] = [];
-            const drainContinuation = (reason?: 'interrupted') => {
+            drainContinuation = (reason) => {
                 const tail = normalizer?.finish(reason);
                 if (tail) {
                     normalizedState = reduceNormalizedStreamEvent(normalizedState, { type: 'text', text: tail });
@@ -1726,9 +1733,8 @@ export async function consumeBackgroundStreamWithTools(params: {
         await terminal.complete(normalizedState.completionNotice);
     } catch (err) {
         if (isBackgroundJobLeaseLost(err)) throw err;
-        normalizedState = failNormalizedStream(normalizedState, err);
         await progress.recover();
-        await terminal.fail(err, normalizedState.iteration);
+        await terminal.fail(err, normalizedState.iteration, () => drainContinuation('stopped'));
     } finally {
         progress.dispose();
         pauseJobLiveState(params.jobId, attempt);

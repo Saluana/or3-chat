@@ -757,6 +757,17 @@ export async function continueMessageImpl(
             writeCoalescer.markDirty(utf8Bytes(delta));
         };
 
+        // Stop aborts synchronously, before the reply is finalized or its view changes owner.
+        const drainStoppedText = () => {
+            if (!request.ownsView()) return;
+            try {
+                appendTextDelta(continuationNormalizer.finish('stopped'));
+            } catch {
+                // Over the output limit: keep the text already accepted.
+            }
+        };
+        continuationAbortController.signal.addEventListener('abort', drainStoppedText, { once: true });
+
         innerStreamLifecycleStarted = true;
         let skippedImages = 0;
         let finalProgressStarted = false;
@@ -849,6 +860,7 @@ export async function continueMessageImpl(
                     }
                 );
         } catch (streamError) {
+            continuationAbortController.signal.removeEventListener('abort', drainStoppedText);
             if (!finalProgressStarted && requestUsage) {
                 try { await writeCoalescer.flush(); } catch (error) {
                     reportError(error, { code: 'ERR_DB_WRITE_FAILED', tags: { domain: 'chat', stage: 'continue_usage' } });
@@ -885,6 +897,7 @@ export async function continueMessageImpl(
                     toast: true,
                 });
         } finally {
+            continuationAbortController.signal.removeEventListener('abort', drainStoppedText);
             await writeCoalescer.dispose({ clearRecovery: true });
             if (ctx.abortController.value === continuationAbortController) {
                 ctx.abortController.value = null;

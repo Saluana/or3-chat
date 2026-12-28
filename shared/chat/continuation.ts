@@ -1,9 +1,11 @@
 export const CONTINUE_TAIL_CHARS = 1200;
 export const CONTINUATION_PREFIX = '>>';
+/** Stop keeps short held text. Longer held text is almost always a replay cut short. */
+const STOPPED_TAIL_CHARS = 24;
 
 export interface ContinuationDeltaNormalizer {
     push(value: unknown): string;
-    finish(reason?: 'interrupted'): string;
+    finish(reason?: 'interrupted' | 'stopped'): string;
 }
 
 function needsContinuationBoundarySpace(
@@ -118,12 +120,13 @@ export function createContinuationDeltaNormalizer(
             return resolveOverlap(false);
         },
         finish(reason): string {
-            // A disconnect between the two marker characters must not append
+            // A disconnect or Stop between the two marker characters must not append
             // a stray ">" to the saved reply. Keep other one-character text.
-            if (reason === 'interrupted' && prefixPending && prefix.startsWith(prefixBuffer)) prefixBuffer = '';
+            if (reason && prefixPending && prefix.startsWith(prefixBuffer)) prefixBuffer = '';
             const unprefixed = consumePrefix('', true);
             if (unprefixed) overlapBuffer += unprefixed;
-            return resolveOverlap(true);
+            const tail = resolveOverlap(true);
+            return reason === 'stopped' && tail.length > STOPPED_TAIL_CHARS ? '' : tail;
         },
     };
 }
