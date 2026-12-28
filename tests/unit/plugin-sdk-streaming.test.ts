@@ -18,7 +18,10 @@ describe('Plugin SDK SSE decoder', () => {
 
     it('bounds lines/events and rejects use after finish', () => {
         const decoder = new PluginSseDecoder({ maxEventBytes: 4 });
-        expect(decoder.push('data: abcde\n')).toMatchObject({ ok: false });
+        expect(decoder.push('data: é\ndata: a\n\n')).toEqual({
+            ok: true, chunks: [{ kind: 'data', data: 'é\na' }],
+        });
+        expect(decoder.push('data: é\ndata: ab\n')).toMatchObject({ ok: false });
         expect(decoder.finish()).toMatchObject({ ok: false, message: 'SSE event is too large' });
         expect(decoder.push('data: late\n')).toMatchObject({ ok: false });
     });
