@@ -153,6 +153,20 @@ describe('Plugin V2 package conformance', () => {
         expect(await issueCodes(root)).not.toContain('unresolved-bare-import');
     });
 
+    it('rejects malformed or blank manifest engine ranges before installation', async () => {
+        const root = copyValidFixture();
+        const path = resolve(root, 'or3.manifest.json');
+        const manifest = JSON.parse(readFileSync(path, 'utf8'));
+        manifest.engines = { or3: 'latest', pluginApi: '  ' };
+        writeFileSync(path, JSON.stringify(manifest));
+
+        const result = await checkSdkConformance(root);
+        expect(result.issues).toEqual(expect.arrayContaining([
+            expect.objectContaining({ code: 'manifest-invalid', subject: 'engines.or3' }),
+            expect.objectContaining({ code: 'plugin-api-range-invalid' }),
+        ]));
+    });
+
     it('rejects incompatible SDK dependency and manifest API ranges', async () => {
         const root = copyValidFixture();
         const packageJsonPath = resolve(root, 'package.json');
