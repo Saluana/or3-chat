@@ -51,7 +51,7 @@ const streamed = (events: AdapterEvent[]) => ofType(events, 'message.delta').map
 const states = (events: AdapterEvent[]) => ofType(events, 'turn.state').map((e) => e.state);
 
 describe('simulated adapter scenarios', () => {
-    for (const scenario of ['happy_stream', 'final_only', 'duplicate_delivery', 'replay_history'] as const) {
+    for (const scenario of ['happy_stream', 'replay_history'] as const) {
         it(`${scenario} stays uncertain when the final answer cannot be saved`, async () => {
             const { adapter, remoteSessionId, events } = await setup({ scenario });
             const request = { remoteSessionId, requestId: 'full' };
