@@ -114,7 +114,7 @@ Evaluate each separately. Record a reason for any deferral.
 
 ## 8. Production provider worktrees
 
-Chat now pins the published Clerk 0.0.16, S3 0.0.21, SQLite 0.0.41 and Convex 0.0.33 packages. Both Docker profiles passed lock verification. The following checks describe the source trees before publication.
+Chat now pins the published Clerk 0.0.17, S3 0.0.21, SQLite 0.0.41 and Convex 0.0.33 packages. Both Docker profiles passed lock verification. The following checks describe the source trees before publication.
 
 - [x] Clerk 0.0.15 source — update `@clerk/nuxt` 3.1.44 → 3.2.1, Vue and the build tools. 43 tests passed.
 - [x] S3 0.0.20 source — update both AWS client and presigner to 3.1194.0. Update the SQLite test dependency to 0.0.38. 257 tests passed and 10 skipped.

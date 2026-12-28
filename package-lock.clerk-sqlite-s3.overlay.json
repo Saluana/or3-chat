@@ -1,5 +1,5 @@
 {
-  "sha256": "a6d0319ba406b79972ac53f2ea5cea9bf7d26a79f68c1b7a56d8f1af0cbd6fa5",
+  "sha256": "16f8938870a86728c42da1f495515c9f5e1a52da799486dd0e16d0da6cf08e46",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -50,7 +50,7 @@
         "mammoth": "^1.13.1",
         "nuxt": "4.7.1",
         "oidc-provider": "9.16.3",
-        "or3-provider-clerk": "0.0.16",
+        "or3-provider-clerk": "0.0.17",
         "or3-provider-s3": "0.0.21",
         "or3-provider-sqlite": "0.0.41",
         "or3-scroll": "0.1.9",
@@ -680,9 +680,9 @@
     },
     "node_modules/optionator": {
       "node_modules/or3-provider-clerk": {
-        "version": "0.0.16",
-        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.16.tgz",
-        "integrity": "sha512-uCu7jSezNwha3xjB3DHpWvlnubElGCcCH88wEsM+zuqTHIDwFDSszevjCGcfN2JxCgq/HSckR3af45LSUUsKfg==",
+        "version": "0.0.17",
+        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.17.tgz",
+        "integrity": "sha512-cSCYhjdfvgpv7U64NT7yQwV9Zg6/tXf3jTz6rRpZe/ZgMVH8dganJEbaymsEz0X8AcUmFJf9W6l5dylgeIY/OA==",
         "license": "MIT",
         "dependencies": {
           "@clerk/nuxt": "3.2.1"
