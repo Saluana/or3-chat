@@ -136,6 +136,15 @@ describe('questions', () => {
     const schema = (properties: Record<string, unknown>, required: string[] = [], message = 'Pick') =>
         ({ message, requestedSchema: { type: 'object', properties, required } });
 
+    it('distinguishes an explicit empty-string choice from a missing answer', () => {
+        const form = describeForm(schema({
+            prefix: { type: 'string', oneOf: [{ const: '', title: 'No prefix' }, { const: 'dev-' }] },
+        }, ['prefix']), redact);
+        assert.ok(form && form !== 'secret');
+        assert.equal(checkAnswers(form.fields, {}), undefined);
+        assert.deepEqual(checkAnswers(form.fields, { prefix: '' }), { prefix: '' });
+    });
+
     it('describes every field type the spec has and checks answers against its rules', () => {
         const form = describeForm(schema({
             name: { type: 'string', title: 'Name', minLength: 2, maxLength: 5, pattern: '^[a-z]+$' },

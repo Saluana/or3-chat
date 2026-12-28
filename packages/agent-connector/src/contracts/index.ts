@@ -534,12 +534,14 @@ const formats: Record<NonNullable<AgentQuestionField['format']>, (value: string)
         !Number.isNaN(Date.parse(v)),
 };
 
-const isEmptyAnswer = (value: unknown) =>
-    value === undefined || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length);
+const isEmptyAnswer = (field: AgentQuestionField, value: unknown) =>
+    value === undefined || (Array.isArray(value) && !value.length) ||
+    (typeof value === 'string' && !value.trim() &&
+        !(field.type === 'select' && field.options?.some(option => option.value === value)));
 
 /** Plain words for what is wrong with one answer, or undefined. Both ends of the wire use this. */
 export function answerProblem(field: AgentQuestionField, value: unknown): string | undefined {
-    if (isEmptyAnswer(value)) return field.required ? 'Answer this question.' : undefined;
+    if (isEmptyAnswer(field, value)) return field.required ? 'Answer this question.' : undefined;
     const { min, max, options } = field;
     switch (field.type) {
         case 'boolean':
@@ -576,7 +578,7 @@ const own = (input: Record<string, unknown>, key: string) => (Object.hasOwn(inpu
 /** What is wrong with one answer in its form. Words of the owner's own can stand in for a choice. */
 export function formProblem(form: AgentQuestionField[], input: Record<string, unknown>, field: AgentQuestionField) {
     const value = own(input, field.id);
-    if (isEmptyAnswer(value) && form.some((f) => f.noteFor === field.id && !isEmptyAnswer(own(input, f.id))))
+    if (isEmptyAnswer(field, value) && form.some((f) => f.noteFor === field.id && !isEmptyAnswer(f, own(input, f.id))))
         return undefined;
     return answerProblem(field, value);
 }
@@ -588,7 +590,7 @@ export function readAnswers(form: AgentQuestionField[], input: unknown): AgentAn
     for (const field of form) {
         const value = own(input, field.id);
         if (formProblem(form, input, field)) return undefined;
-        if (!isEmptyAnswer(value))
+        if (!isEmptyAnswer(field, value))
             answers.push([field.id, value as AgentAnswer]);
     }
     return Object.fromEntries(answers);
