@@ -127,18 +127,29 @@ class Remote implements LinkControl {
         });
     }
 
+    /** The first one has to be saved. A failure is not kept, so the next try can still succeed. */
+    private ownKey() {
+        return this.#key ??= channelKey(this.#store).catch((error) => {
+            this.#key = undefined;
+            throw error;
+        });
+    }
+
     // Being reachable
     open() {
         this.#ready = true;
-        this.#windowRunning ??= (async () => {
-            this.#key ??= channelKey(this.#store);
-            await this.#key;
+        this.openWindow();
+        this.refresh();
+    }
+    private openWindow() {
+        if (this.#windowRunning) return;
+        const mine = this.#windowRunning = (async () => {
+            await this.ownKey();
             const running = await this.#window.start();
             void this.listen(running, this.#window.id);
             return running;
         })();
-        this.#windowRunning.catch(() => {});
-        this.refresh();
+        mine.catch(() => { if (this.#windowRunning === mine) this.#windowRunning = undefined; });
     }
     /** Devices find the new one through their OR3 server, so their links stay. */
     relay(url: string | undefined, server?: string) {
@@ -192,6 +203,7 @@ class Remote implements LinkControl {
             this.#store.linkedDevices().some((device) => device.method?.kind !== 'mac' && this.belongs(device))));
     }
     refresh() {
+        if (this.#ready) this.openWindow();
         for (const live of this.#live) this.tell(live);
         if (this.wanted) {
             this.#idleSince = undefined;
@@ -211,8 +223,7 @@ class Remote implements LinkControl {
             const secretKey = networkKey(this.#store);
             const { provider = (keys) => createIrohHostProvider({ ...keys, relayUrl: relayUrl! }) } = this.#options;
             try {
-                this.#key ??= channelKey(this.#store);
-                await this.#key;
+                await this.ownKey();
                 const chosen = provider({ secretKey, onRouteChange: (route) => { for (const { session } of this.#live) session.route(route); } });
                 const running = await chosen.start();
                 if (relayUrl !== this.#relayUrl) {

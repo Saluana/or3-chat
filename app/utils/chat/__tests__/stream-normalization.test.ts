@@ -102,6 +102,30 @@ describe('stream message normalization', () => {
         expect(stream.finish()).toBe('');
     });
 
+    it.each([
+        ['She opened the door and he', ['>', '> opened', ' the door'], ' opened the door'],
+        ['Hello', ['!'], '!'],
+        ['She opened the door and he', ['>>and he'], ''],
+        ['She opened the door and he', ['>'], ''],
+        ['Start abcdefghijklmnopqrstuvwxyz end', ['>>abcdefghijklmnopqrstuvwx'], 'abcdefghijklmnopqrstuvwx'],
+        ['Start abcdefghijklmnopqrstuvwxyz end', ['>>abcdefghijklmnopqrstuvwxy'], ''],
+    ])('settles held text on Stop after %j with %j', (base, parts, expected) => {
+        const stream = createContinuationDeltaNormalizer(base);
+        expect(parts.map((part) => stream.push(part)).join('')).toBe('');
+        expect(stream.finish('stopped')).toBe(expected);
+        expect(stream.finish('stopped')).toBe('');
+        expect(stream.finish()).toBe('');
+    });
+
+    it('limits only stopped text, not a completed or interrupted continuation', () => {
+        const held = 'abcdefghijklmnopqrstuvwxy';
+        for (const reason of [undefined, 'interrupted'] as const) {
+            const stream = createContinuationDeltaNormalizer('Start abcdefghijklmnopqrstuvwxyz end');
+            expect(stream.push('>>' + held)).toBe('');
+            expect(stream.finish(reason)).toBe(held);
+        }
+    });
+
     it('emits a single final character immediately when replay cannot grow', () => {
         const stream = createContinuationDeltaNormalizer('abc');
 

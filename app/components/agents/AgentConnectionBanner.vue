@@ -20,7 +20,6 @@ const emit = defineEmits<{
     'sign-in': [];
     'cancel-sign-in': [];
     resume: [];
-    'remove-attachment': [];
 }>();
 
 const warningIcon = useIcon('ui.warning');
@@ -36,7 +35,6 @@ function act(action = copy.value.action) {
         case 'sign_in': return emit('sign-in');
         case 'cancel_sign_in': return emit('cancel-sign-in');
         case 'resume': return emit('resume');
-        case 'remove_attachment': return emit('remove-attachment');
     }
 }
 </script>

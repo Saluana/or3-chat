@@ -264,19 +264,6 @@ export function useAgentComposer(options: AgentComposerOptions) {
         }
     }
 
-    function removeUnsupported() {
-        const check = unsupported.value;
-        if (!check) return;
-        const draft = options.read();
-        const removed = new Set(check.blockedIndexes);
-        const attachments = draft.attachments.filter((file, index) => {
-            if (!removed.has(index)) return true;
-            releaseAttachment(file);
-            return false;
-        });
-        options.write({ ...draft, attachments });
-    }
-
     function reviewRetry() {
         if (isolation.binding.value?.protocol !== 'acp' || !commands.value?.some(c => c.name === 'retry')) return;
         const draft = options.read();
@@ -494,7 +481,6 @@ export function useAgentComposer(options: AgentComposerOptions) {
         send,
         addFiles,
         handlePaste,
-        removeUnsupported,
         checkResult: () => settle(session.checkResult, 'Still not confirmed'),
         acknowledge: () => settle(session.acknowledgeTurn, 'Couldn’t continue yet'),
         signIn: async () => {

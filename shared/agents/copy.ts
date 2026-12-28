@@ -60,7 +60,7 @@ export const agentListCopy = {
     ].filter(Boolean).join(' '),
 };
 
-type BannerActionId = 'retry' | 'reconnect' | 'check' | 'acknowledge' | 'sign_in' | 'cancel_sign_in' | 'remove_attachment' | 'resume';
+type BannerActionId = 'retry' | 'reconnect' | 'check' | 'acknowledge' | 'sign_in' | 'cancel_sign_in' | 'resume';
 
 export interface BannerCopy {
     tone: 'info' | 'warning' | 'error';
@@ -142,7 +142,6 @@ export function bannerCopy(
                 tone: 'warning',
                 title: 'Attachment can’t be sent',
                 detail: state.message,
-                action: { id: 'remove_attachment', label: 'Remove attachment' },
             };
         case 'disconnected':
             return {

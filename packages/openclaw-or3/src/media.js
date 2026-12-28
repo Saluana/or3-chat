@@ -1,11 +1,14 @@
 /** Files the agent sends to an OR3 chat: from its answer, or waiting on disk for a scheduled message. */
-import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 export const MAX_MEDIA_FILES = 16;
 const SAVED = /^[0-9a-f]{64}$/u;
+const UNFINISHED = /^[0-9a-f]{64}\..+\.tmp$/u;
+
+const digest = (buffer) => createHash("sha256").update(buffer).digest("hex");
 
 /** The files in one assistant message. Their bytes stay in OpenClaw until they are sent. */
 export function messageMedia(message) {
@@ -44,16 +47,48 @@ export function fitMedia(text, media = [], accepted = true) {
 
 export function createOr3Media({ request, origin, directory, fetch: get = globalThis.fetch, now = Date.now }) {
   const folder = join(directory, "files");
+
+  /** Keeps an identical file for another minute at least. Needs no room, so it works on a full disk. */
+  function keepSaved(path, saved, size) {
+    try {
+      const found = lstatSync(path);
+      // An older version could leave part of a file under this name.
+      if (!found.isFile() || found.size !== size || digest(readFileSync(path)) !== saved) return false;
+      const time = new Date(now());
+      utimesSync(path, time, time);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** All or nothing: an earlier message may still be waiting to send the file at this path. */
+  function replaceFile(path, buffer) {
+    const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, buffer, { mode: 0o600, flag: "wx", flush: true });
+      renameSync(temporary, path);
+    } catch (error) {
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // The failed write is what matters. A sweep removes what is left.
+      }
+      throw error;
+    }
+  }
+
   return {
     save(buffer, name, mimeType) {
       if (buffer.length > MAX_MEDIA_BYTES) throw new Error("File is too large");
-      const saved = createHash("sha256").update(buffer).digest("hex");
+      const saved = digest(buffer);
       mkdirSync(folder, { recursive: true, mode: 0o700 });
-      writeFileSync(join(folder, saved), buffer, { mode: 0o600 });
+      const path = join(folder, saved);
+      if (!keepSaved(path, saved, buffer.length)) replaceFile(path, buffer);
       return { saved, name: fileName(name, mimeType), mimeType: mimeType || "application/octet-stream", sizeBytes: buffer.length };
     },
 
-    /** Deletes saved files that no waiting message needs. New ones may not be queued yet. */
+    /** Deletes saved files that no waiting message needs, and unfinished ones. New ones may still be in use. */
     sweep(needed) {
       let files = [];
       try {
@@ -62,8 +97,10 @@ export function createOr3Media({ request, origin, directory, fetch: get = global
         return;
       }
       for (const file of files) {
+        if (!(SAVED.test(file) && !needed.has(file)) && !UNFINISHED.test(file)) continue;
         const path = join(folder, file);
-        if (SAVED.test(file) && !needed.has(file) && now() - statSync(path).mtimeMs > 60_000) rmSync(path, { force: true });
+        const found = statSync(path, { throwIfNoEntry: false });
+        if (found && now() - found.mtimeMs > 60_000) rmSync(path, { force: true });
       }
     },
 
@@ -74,7 +111,10 @@ export function createOr3Media({ request, origin, directory, fetch: get = global
       };
       if (saved) {
         if (!SAVED.test(saved)) throw new Error("Unknown file");
-        return file(readFileSync(join(folder, saved)));
+        const buffer = readFileSync(join(folder, saved));
+        // Damaged bytes are never sent: the message names the file instead.
+        if (digest(buffer) !== saved) throw new Error("Saved file is damaged");
+        return file(buffer);
       }
       const result = await request("artifacts.download", { sessionKey, artifactId }, ["operator.read"]);
       if (result?.encoding === "base64") return file(Buffer.from(result.data, "base64"));

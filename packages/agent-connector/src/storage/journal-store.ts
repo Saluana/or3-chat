@@ -1156,7 +1156,12 @@ export class JournalStore extends ChannelRecords {
             );
             if (historical) return event;
             if (event.role === 'assistant' && event.requestId) {
-                for (const seq of this.#pieces.get(event.requestId) ?? []) this.run('DELETE FROM journal_events WHERE seq=?', seq);
+                for (const seq of this.#pieces.get(event.requestId) ?? []) {
+                    // A write that was undone gives its number to the next event, which may be anything.
+                    const row = this.get('SELECT payload FROM journal_events WHERE seq=? AND owner_id=? AND request_id=?', seq, ownerId, event.requestId);
+                    if (row && this.envelope.decrypt<AgentEvent>(row.payload, 'event', ownerId, String(seq)).type === 'message.delta')
+                        this.run('DELETE FROM journal_events WHERE seq=?', seq);
+                }
                 this.#pieces.delete(event.requestId);
             }
             if (event.role === 'assistant' && !event.incomplete && !thread.muted) thread.unreadCount++;

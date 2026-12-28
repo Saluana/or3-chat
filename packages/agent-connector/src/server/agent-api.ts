@@ -704,8 +704,21 @@ export class AgentApi {
         }
         const sent = this.store.getMessage(this.ownerId, threadId, id);
         if (!sent) return false;
+        // Being in the conversation does not mean it reached the agent.
+        const turn = sent.requestId ? this.store.getTurn(this.ownerId, sent.requestId) : undefined;
+        requireApi(turn?.state !== 'failed' || turn.errorCode !== 'not_sent', 409, 'not_sent');
+        requireApi(!turn || !['stored', 'uncertain', 'acknowledged', 'cancelled'].includes(turn.state), 409, 'result_unconfirmed');
         requireApi(sent.role === 'user' && sent.content === text && this.store.matchesMedia(this.ownerId, sent, files), 409);
         return true;
+    }
+    /** An answer known not to have left gets the next key. Any other keeps its own, so it can't go out twice. */
+    private detachedAnswerKey(threadId: string, approvalId: string) {
+        for (let attempt = 0; ; attempt++) {
+            const id = attempt ? `${approvalId}:${attempt}` : approvalId;
+            if (this.#followUps.has(id) || this.store.getQueued(this.ownerId, threadId, id)) return id;
+            const turn = this.store.turnFor(this.ownerId, id);
+            if (turn?.state !== 'failed' || turn.errorCode !== 'not_sent') return id;
+        }
     }
     /** Queue by default. Steering must be explicitly requested. */
     private followUp(thread: AgentThread, message: Outgoing, steer = false): Promise<FollowUp> {
@@ -777,7 +790,7 @@ export class AgentApi {
             const answers = checkAnswers(a.form!, body.answers);
             const text = answers && answerMessage(a.form!, answers);
             requireApi(text && text.length <= 64_000, 422, 'invalid_answer');
-            await this.followUp(thread, { id: a.approvalId, text, files: [] });
+            await this.followUp(thread, { id: this.detachedAnswerKey(thread.id, a.approvalId), text, files: [] });
         }
         const latest = store.getApproval(ownerId, a.approvalId);
         return {

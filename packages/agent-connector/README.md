@@ -131,7 +131,7 @@ The permission picker uses `{current, options: [{id, label, description?}]}` fro
 
 The connector redacts tool titles and kinds before publishing activity. A `tool.activity` with `toolName: "subagent"` represents delegated work. Codex child tools include `parentToolCallId` and a `subagent` descriptor with its local ID, name and optional parent ID. The connector forwards activity only during an active parent turn. Child replies stay separate and child permission requests are declined. Hermes reports the overall `delegate_task` operation as `toolName: "delegation"`. Completing the dispatch does not establish whether each child finished.
 
-The connector advertises ACP form elicitation (`elicitation: {form: {}}`) and declines URL mode. Forms expire after 24 hours, or sooner if the agent says so, and close when the agent withdraws them or the turn ends. Answers never grant permission.
+The connector advertises ACP form elicitation (`elicitation: {form: {}}`) and declines URL mode. Forms expire after 24 hours, or sooner if the agent says so, and close when the agent withdraws them or the turn ends. Answers never grant permission. A text field with `noteFor` lets the user write an answer below that question’s choices. The practice agent’s `[sim:ordinary_question]` exercises both paths. Choice-only requests accept just the options the agent supplied.
 
 Codex also asks questions without waiting (`_meta.codex.delivery: "async"`). The connector stores these as `detached` questions for up to seven days and closes the ACP request with an error, because Codex reports any other reply, even a cancel, as the user's words. They outlive the turn and a restart. Stopping the turn withdraws them.
 

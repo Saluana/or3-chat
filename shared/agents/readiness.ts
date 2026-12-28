@@ -74,7 +74,7 @@ export interface AttachmentLike {
 
 export type AgentAttachmentCheck =
     | { ok: true }
-    | { ok: false; message: string; blockedNames: string[]; blockedIndexes: number[] };
+    | { ok: false; message: string; blockedNames: string[] };
 
 export const AGENT_ATTACHMENT_TOTAL_LIMIT = 10 * 1024 * 1024;
 
@@ -95,37 +95,32 @@ export function checkAgentAttachments(
     agentName = 'This agent'
 ): AgentAttachmentCheck {
     if (!attachments.length) return { ok: true };
-    // A filename isn't unique. Keep positions so the composer removes exactly the files reported.
-    const blocked = (indexes: number[]) => ({
-        blockedIndexes: indexes, blockedNames: indexes.map(index => attachments[index]!.name),
-    });
     const rules = capabilities?.attachments;
     if (!rules?.supported) {
         return {
             ok: false,
-            message: `${agentName} can’t receive attachments. Remove ${attachments.length > 1 ? 'them' : 'it'} to send. Your text stays.`,
-            ...blocked(attachments.map((_, i) => i)),
+            message: `${agentName} can’t receive attachments.`,
+            blockedNames: attachments.map(file => file.name),
         };
     }
-    if (rules.allowedMimeTypes?.length) {
-        const unsupported = attachments.flatMap((a, i) => matchesType(rules.allowedMimeTypes!, a.type) ? [] : [i]);
-        if (unsupported.length) {
-            const files = blocked(unsupported);
+    const allowed = rules.allowedMimeTypes;
+    if (allowed?.length) {
+        const blockedNames = attachments.filter(file => !matchesType(allowed, file.type)).map(file => file.name);
+        if (blockedNames.length) {
             return {
                 ok: false,
-                message: `${agentName} can’t read ${files.blockedNames.join(', ')}. Your text stays.`,
-                ...files,
+                message: `${agentName} can’t read ${blockedNames.join(', ')}.`,
+                blockedNames,
             };
         }
     }
     const limit = Math.min(rules.maxBytes ?? AGENT_ATTACHMENT_TOTAL_LIMIT, AGENT_ATTACHMENT_TOTAL_LIMIT);
     if (attachments.reduce((total, a) => total + a.size, 0) > limit) {
-        // Offer to remove one file at a time. Prefer the latest file when sizes tie.
-        const largest = attachments.reduce((index, file, i) => file.size >= attachments[index]!.size ? i : index, 0);
+        // The selection is over the limit. No individual file is at fault.
         return {
             ok: false,
-            message: `Attachments for ${agentName} must total ${size(limit)} or less. Remove ${attachments[largest]!.name} or choose another file.`,
-            ...blocked([largest]),
+            message: `Attachments for ${agentName} must total ${size(limit)} or less.`,
+            blockedNames: [],
         };
     }
     return { ok: true };
