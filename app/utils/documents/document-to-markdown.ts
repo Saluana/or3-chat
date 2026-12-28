@@ -46,23 +46,31 @@ export async function documentToMarkdown(content: JSONContent, db = getDb()): Pr
     const [{ Editor, getSchema }, { Markdown }] = await Promise.all([
         import('@tiptap/core'), import('tiptap-markdown'),
     ]);
+    function imageAttributes(attrs: Record<string, unknown>) {
+        const src = images.get(String(attrs.hash));
+        if (!src) throw new Error('A document image is unavailable. Export was not completed.');
+        const width = Number(attrs.width);
+        const left = attrs.align === 'left' ? '0' : 'auto';
+        const right = attrs.align === 'right' ? '0' : 'auto';
+        const size = Number.isFinite(width) ? `width:${Math.max(1, Math.min(100, width))}%;` : '';
+        const style = `display:block;${size}margin-left:${left};margin-right:${right}`;
+        return { src, alt: String(attrs.alt ?? ''), title: String(attrs.title ?? ''), style };
+    }
     const imageMarkdown: MarkdownNodeSpec = {
         serialize(state, node) {
-            const src = images.get(String(node.attrs.hash));
-            if (!src) throw new Error('A document image is unavailable. Export was not completed.');
-            const width = Number(node.attrs.width);
-            const left = node.attrs.align === 'left' ? '0' : 'auto';
-            const right = node.attrs.align === 'right' ? '0' : 'auto';
-            const size = Number.isFinite(width) ? `width:${Math.max(1, Math.min(100, width))}%;` : '';
-            const style = ` style="display:block;${size}margin-left:${left};margin-right:${right}"`;
-            state.write(`<img src="${escapeAttribute(src)}" alt="${escapeAttribute(node.attrs.alt)}" title="${escapeAttribute(node.attrs.title)}"${style}>`);
+            const { src, alt, title, style } = imageAttributes(node.attrs);
+            state.write(`<img src="${escapeAttribute(src)}" alt="${escapeAttribute(alt)}" title="${escapeAttribute(title)}" style="${style}">`);
             state.closeBlock(node);
         },
     };
     const extensions: Extensions = (await loadDocumentEditorExtensions()).map((extension) => {
         if (extension.name === 'tableKit') return MarkdownTableKit;
         return extension.name === 'or3Image'
-            ? Or3DocumentImage.extend({ addStorage() { return { ...this.parent?.(), markdown: imageMarkdown }; } })
+            ? Or3DocumentImage.extend({
+                addStorage() { return { ...this.parent?.(), markdown: imageMarkdown }; },
+                // Tables with block content serialize through the schema's HTML renderer.
+                renderHTML({ node }) { return ['img', imageAttributes(node.attrs)]; },
+            })
             : extension;
     });
     const exportExtensions = [...extensions, Markdown];
