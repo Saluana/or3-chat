@@ -4,7 +4,7 @@ import type { MarkdownNodeSpec } from 'tiptap-markdown';
 import { isAllowedDocumentHref } from './document-href';
 
 const textMarkdown: MarkdownNodeSpec = {
-    serialize(state, node) {
+    serialize(state, node, parent, index) {
         // ProseMirror writes the URL directly between < and > for an autolink.
         // Markdown escapes here become literal backslashes in the destination.
         if ('inAutolink' in state && state.inAutolink) {
@@ -14,7 +14,13 @@ const textMarkdown: MarkdownNodeSpec = {
         // Markdown parses character references in prose. Escape their leading
         // ampersand before encoding literal angle brackets.
         const text = (node.text ?? '').replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/giu, '&amp;');
-        state.text(text.replaceAll('<', '&lt;').replaceAll('>', '&gt;'));
+        const escaped = text.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+        // A hard break begins another Markdown line inside the same paragraph.
+        if (index > 0 && parent.child(index - 1).type.name === 'hardBreak') {
+            state.text(state.esc(escaped, true), false);
+        } else {
+            state.text(escaped);
+        }
     },
 };
 

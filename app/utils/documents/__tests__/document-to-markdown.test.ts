@@ -41,6 +41,15 @@ it('preserves a URL used as its own link label without Markdown backslashes', as
     });
 });
 
+it('keeps a literal heading marker after a hard break inside one paragraph', async () => {
+    const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc');
+    const paragraph = { type: 'paragraph', content: [
+        { type: 'text', text: 'Ticket' }, { type: 'hardBreak' }, { type: 'text', text: '# 1234' },
+    ] };
+    const markdown = await documentToMarkdown({ type: 'doc', content: [paragraph] });
+    expect(markdownToTipTapDoc(markdown).content).toEqual([paragraph]);
+});
+
 it.each([
     ['left', 'margin-left:0;margin-right:auto'],
     ['center', 'margin-left:auto;margin-right:auto'],
