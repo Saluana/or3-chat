@@ -7,8 +7,8 @@ import { createThisMacProvider, fromBase64, THIS_MAC_ROUTE, toBase64 } from '../
 import { createLinkedAccess } from '../../../agent-link/src/secure/linked-access.ts';
 import { MemoryNetwork } from '../../../agent-link/test-kit/memory.ts';
 import { AgentApi, createRemoteHost, type AgentApiOptions } from '../../src/index.ts';
-import { fixture } from '../core/fixture.ts';
-import { memoryStore, until } from '../core/linked-fixture.ts';
+import { fixture } from './fixture.ts';
+import { memoryStore, until } from './linked-fixture.ts';
 
 type Link = ReturnType<NonNullable<AgentApiOptions['link']>>;
 const site = 'https://chat.example.com';
