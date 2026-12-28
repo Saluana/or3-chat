@@ -11,7 +11,7 @@ test('media-only replies survive reload without putting file bytes in the event 
     f.store.markDispatched(owner, requestId);
     const files: MediaFile[] = [];
     const data = Buffer.from('private attachment contents').toString('base64');
-    const block = { type: 'image', data, mimeType: 'image/png' };
+    const block = { type: 'image', data, mimeType: 'image/png ; name="diagram.png"' };
     collectMedia(files, block);
     collectMedia(files, block);
     collectMedia(files, { type: 'resource_link', uri: 'file:///private/file.png' });
@@ -24,6 +24,7 @@ test('media-only replies survive reload without putting file bytes in the event 
     const store = f.reopen();
     const file = store.listMessages(owner, threadId).at(-1)?.media?.[0];
     assert.ok(file);
+    assert.equal(file.mimeType, 'image/png');
     assert.equal(store.readMedia(owner, threadId, file.id), data);
     assert.equal(store.readMedia(owner, 'different-thread', file.id), undefined);
     assert.equal(store.readMedia('different-owner', threadId, file.id), undefined);
