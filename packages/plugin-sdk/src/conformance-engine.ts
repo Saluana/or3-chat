@@ -386,6 +386,7 @@ function declaredNames(masked: string): Set<string> {
         /\bfunction\b[^(]*\(([^()]*)\)/g,
         /\bcatch\s*\(([^()]*)\)/g,
         /\b([A-Za-z_$][\w$]*)\s*=>/g,
+        /\(\s*[A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*\s*,?\s*\)\s*=>/g,
     ];
     for (const pattern of patterns) {
         for (const match of masked.matchAll(pattern)) addAll(match[0]);

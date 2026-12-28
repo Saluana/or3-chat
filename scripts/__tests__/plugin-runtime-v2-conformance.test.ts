@@ -65,13 +65,15 @@ describe('Plugin V2 package conformance', () => {
         expect(await issueCodes(root)).toContain('nuxt-auto-import');
     });
 
-    it('allows a locally declared identifier that shares an auto-import name', async () => {
+    it.each([
+        "const ref = (value) => ({ value }); export default ref('local');",
+        'export default links => links.map((ref, index) => [index, ref]);',
+    ])('allows local bindings that share auto-import names in %s', async (source) => {
         const root = copyValidFixture();
-        writeFileSync(
-            resolve(root, 'client.mjs'),
-            "const ref = (value) => ({ value }); export default ref('local');\n"
-        );
+        writeFileSync(resolve(root, 'client.mjs'), source);
         expect(await issueCodes(root)).not.toContain('nuxt-auto-import');
+        const sdk = await checkSdkConformance(root);
+        expect(sdk.issues.map((item) => item.code)).not.toContain('nuxt-auto-import');
     });
 
     it('accepts minified host imports in the packed artifact without hiding real bare imports', async () => {
