@@ -119,6 +119,11 @@ snapshot transactionally, then begins incremental replay strictly after the
 watermark.
 
 SQLite and Convex implement provider-side materialized snapshot page generators.
+The [updated Convex provider](/documentation/cloud/provider-convex#sync-and-agent-compatibility-in-the-next-provider)
+also checks for gaps before filtering private changes. A checked pull that
+finds a missing version requests a snapshot without advancing its cursor.
+A complete page can still have no visible changes. Always use the returned
+cursor and continuation flag, including when a byte limit ends the page.
 The updated SQLite provider also targets 1 MiB of serialized JSON per pull or
 snapshot page, in addition to its row limit. It keeps records whole, advances
 past filtered changes, and requires durable unavailable handling for records beyond the hard
@@ -803,8 +808,8 @@ after commit remains idempotent. Both fields are write preconditions rather than
 part of the result identity: receipt fingerprints exclude them while continuing
 to bind the admission and terminal content. A retry may therefore replay the
 same result after a later workspace edit, but cannot substitute different content.
-This capability is part of the in-development delegation contract; currently
-released adapters do not advertise it.
+Check both the job coordinator and the sync gateway at runtime. Native SQLite
+and the updated Convex source implement this contract. Convex 0.0.33 lacks it.
 
 ## Durable recovery and account ownership
 

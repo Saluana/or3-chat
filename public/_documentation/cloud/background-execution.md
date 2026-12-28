@@ -140,7 +140,17 @@ is private routing metadata and is not sent to the model provider. The client
 selects this protocol only when discovery and request preparation establish
 eligibility. Browser-run delegated chats need the originating browser to stay
 open until they finish. Native SQLite provider 0.0.25 supplies this capability
-with a compatible host; D1 does not.
+with a compatible host. D1 lacks this capability.
+
+The [updated Convex source](/documentation/cloud/provider-convex#sync-and-agent-compatibility-in-the-next-provider)
+supports durable delegation with a matching backend and host. Use the same
+Convex deployment for jobs and workspace history. A worker claims a saved wait
+under a lease and checks its revision before admitting children or resuming
+the parent. Concurrent stops and admission completion settle against the stored
+job. A stopped parent waits for the child outcomes before finalization.
+If the workspace changes during that decision, the worker checks again.
+Failed history deliveries wait at least 15 seconds before another attempt,
+or 30 seconds for delegated recovery. Other due jobs can proceed in the meantime.
 
 For eligible durable calls, child activity can show waiting, working, or saving.
 Saving means the child has finished model execution and its canonical history
