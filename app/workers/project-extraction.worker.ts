@@ -46,10 +46,12 @@ self.onmessage = async (
                 ) {
                     const page = await document.getPage(pageNumber);
                     const content = await page.getTextContent();
+                    // PDF.js supplies spaces, including separate space runs.
+                    // A font change can split a single word or amount.
                     const value = content.items
                         .map((item) =>
                             'str' in item
-                                ? item.str + (item.hasEOL ? '\n' : ' ')
+                                ? item.str + (item.hasEOL ? '\n' : '')
                                 : '',
                         )
                         .join('')
