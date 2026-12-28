@@ -59,7 +59,7 @@ async function setUp(step: 'offered' | 'linked' | 'unlocked', dialog: () => Prom
 
 describe('linking this device', () => {
     it('keeps the keyboard on Cancel, and reads the code one digit at a time', async () => {
-        let allow!: (value: boolean) => void;
+        let allow: ((value: boolean) => void) | undefined;
         await setUp('offered', () => new Promise(resolve => { allow = resolve; }));
         const wrapper = mount(LinkedLinking, { attachTo: document.body });
         const link = wrapper.get<HTMLButtonElement>('[data-link]');
@@ -70,7 +70,9 @@ describe('linking this device', () => {
         const code = wrapper.get('.linked-linking__code');
         expect(code.attributes('aria-hidden')).toBe('true');
         expect(wrapper.get('.sr-only').text()).toBe('Matching code ' + code.text().replace(/\D/g, '').split('').join(' '));
-        allow(false);
+        // The computer asks on its own time, which can be after the code shows here.
+        await see(() => expect(allow).toBeTypeOf('function'));
+        allow!(false);
     });
 });
 
