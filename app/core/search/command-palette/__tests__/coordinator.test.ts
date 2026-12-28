@@ -279,6 +279,32 @@ describe('createPaletteCoordinator', () => {
         coordinator.dispose();
     });
 
+    it('cancels a one-off search without waiting for or canceling the shared build', async () => {
+        let release!: (rows: PaletteResource[]) => void;
+        const load = vi.fn(() => new Promise<PaletteResource[]>(resolve => { release = resolve; }));
+        registerPaletteSource({
+            id: 'chat', label: 'Chats', order: 20, load,
+            category: CORE_PALETTE_CATEGORIES.find(category => category.id === 'chat')!,
+        });
+        const { createPaletteCoordinator } = await import('../coordinator');
+        const coordinator = createPaletteCoordinator();
+        const controller = new AbortController();
+        try {
+            const options = { term: '', sourceIds: ['chat'], limit: 1 };
+            const canceled = coordinator.searchOnce({ ...options, signal: controller.signal })
+                .catch((error: Error) => error.name);
+            const other = coordinator.searchOnce(options);
+            controller.abort();
+            await vi.advanceTimersByTimeAsync(0);
+            const outcome = await Promise.race([canceled, Promise.resolve('pending')]);
+
+            release([makeResource({ key: 'chat:1', recordId: '1' })]);
+            expect((await other).results[0]?.key).toBe('chat:1');
+            expect(load).toHaveBeenCalledTimes(1);
+            expect(outcome).toBe('AbortError');
+        } finally { coordinator.dispose(); }
+    });
+
     it('retries only the requested source', async () => {
         vi.useRealTimers();
         const chatCategory = CORE_PALETTE_CATEGORIES.find(
