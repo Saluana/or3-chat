@@ -545,6 +545,16 @@ export function getPaletteAliasMap(): Map<string, string> {
         if (inaccessibleOwner) continue;
         map.set(alias, entry.categoryId);
     }
+    if (useV2Surface()) {
+        // V2 sources bypass legacy alias registration. Preserve explicit
+        // ownership and derive any remaining aliases from the live sources.
+        for (const { category } of listPaletteSources()) {
+            for (const raw of category.aliases) {
+                const alias = normalizeAlias(raw);
+                if (!state.aliases.has(alias) && !map.has(alias)) map.set(alias, category.id);
+            }
+        }
+    }
     return map;
 }
 
