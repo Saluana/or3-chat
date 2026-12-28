@@ -30,7 +30,9 @@ describe('canonical transcript projections', () => {
             tool_call_id: 'replayed', tool_name: 'write', content: 'Original result' } }),
         row({ id: 'replay-result', role: 'tool', index: 3, data: { parent_assistant_id: 'a',
             tool_call_id: 'replayed', tool_name: 'write', content: 'Replay refused', tool_error: 'Conflicting arguments' } }),
-        row({ id: 'u', role: 'user', index: 4, data: { content: 'Recovery message' } })];
+        row({ id: 'stale', role: 'tool', index: 4, data: { parent_assistant_id: 'a',
+            tool_call_id: 'removed', tool_name: 'write', content: 'Stale result' } }),
+        row({ id: 'u', role: 'user', index: 5, data: { content: 'Recovery message' } })];
         const before = JSON.stringify(rows);
         const records = storedMessagesToCanonicalTranscript(rows);
         const { buildOpenRouterMessages } = await import('~/core/auth/openrouter-build');
