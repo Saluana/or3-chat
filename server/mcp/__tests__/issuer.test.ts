@@ -1,15 +1,15 @@
 // @vitest-environment node
-import { expect, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { openInboxSqlite, sqliteTest } from './sqlite';
+import { openInboxSqlite } from './sqlite';
 import { issuerAdapter } from '../adapter';
 import { createIssuer, isMuse, museCallback, museClient, scope, type IssuerOptions } from '../issuer';
 
 // The second address is what people type. The proxy in front of OR3 speaks plain HTTP to it, and a visitor
 // may send forwarding headers of their own.
-sqliteTest.each([undefined, 'https://or3.example'])('isolates two grants for one owner and enforces PKCE, resource and expiry at %s', async site => {
+it.each([undefined, 'https://or3.example'])('isolates two grants for one owner and enforces PKCE, resource and expiry at %s', async site => {
     const server = createServer().listen(0, '127.0.0.1');
     await once(server, 'listening');
     const address = server.address();

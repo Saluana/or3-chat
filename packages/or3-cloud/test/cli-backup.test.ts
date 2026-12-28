@@ -244,21 +244,25 @@ test('offline inspection accepts the installed provider migration history and re
     const publishedHistories: Record<string, number> = {
       '0.0.24': 28, '0.0.25': 29, '0.0.26': 31, '0.0.27': 31,
       '0.0.29': 32, '0.0.30': 33, '0.0.31': 36, '0.0.32': 37,
-      '0.0.33': 37, '0.0.34': 38, '0.0.35': 39, '0.0.36': 39, '0.0.37': 39, '0.0.38': 39, '0.0.39': 39,
+      '0.0.33': 37, '0.0.34': 38, '0.0.35': 39, '0.0.36': 39, '0.0.37': 39, '0.0.38': 39, '0.0.39': 39, '0.0.40': 39, '0.0.41': 42,
     };
     const migrationCount = publishedHistories[installed.version] ?? 0;
     expect(migrationCount).toBeGreaterThan(0);
     expect(db.query('SELECT name FROM kysely_migration ORDER BY name').all())
       .toEqual(HISTORY_MIGRATIONS.slice(0, migrationCount).map(name => ({ name })));
     if (migrationCount >= 36) {
-      if (migrationCount === 39) {
+      if (migrationCount >= 39) {
         expect(db.query("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'background_job_control_%' ORDER BY name").all())
           .toEqual([{ name: 'background_job_control_insert' }, { name: 'background_job_control_update' }]);
       }
-      // The complete 036, 037 and 038 ledgers remain readable for older backups.
+      // The inbox shipped as one upgrade. Only complete published histories are readable.
       for (const name of HISTORY_MIGRATIONS.slice(36, migrationCount).reverse()) {
         db.query('DELETE FROM kysely_migration WHERE name=?').run(name);
-        expect(inspectCanonicalReferences(OfflineDatabase, path, inventory, '/data/storage')).toMatchObject({ complete: true });
+        if (name.startsWith('042_') || name.startsWith('041_')) {
+          expect(() => inspectCanonicalReferences(OfflineDatabase, path, inventory, '/data/storage')).toThrow('migration history');
+        } else {
+          expect(inspectCanonicalReferences(OfflineDatabase, path, inventory, '/data/storage')).toMatchObject({ complete: true });
+        }
       }
       for (const name of HISTORY_MIGRATIONS.slice(33, 36).reverse()) {
         db.query('DELETE FROM kysely_migration WHERE name=?').run(name);
@@ -352,8 +356,8 @@ test('offline inspection validates immutable generation bindings and their archi
 });
 
 test('offline inspection refuses unsupported versions, ambiguous archives and scratch exhaustion', () => {
-  expect(() => assertInspectionProfile({ contract: 1, sqlite: '0.0.39', filesystem: '0.0.20' })).not.toThrow();
-  for (const profile of [{ contract: 2, sqlite: '0.0.39', filesystem: '0.0.20' }, { contract: 1, sqlite: '0.0.27', filesystem: '0.0.20' }, { contract: 1, sqlite: '0.0.39', filesystem: '0.0.16' }]) expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
+  expect(() => assertInspectionProfile({ contract: 1, sqlite: '0.0.41', filesystem: '0.0.20' })).not.toThrow();
+  for (const profile of [{ contract: 2, sqlite: '0.0.41', filesystem: '0.0.20' }, { contract: 1, sqlite: '0.0.27', filesystem: '0.0.20' }, { contract: 1, sqlite: '0.0.41', filesystem: '0.0.16' }]) expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
   const entry = '-rw------- nonroot/nonroot 4096 2026-10-11 10:16:23 ./sync.sqlite\n';
   expect(() => readBackupInventory(entry + entry)).toThrow('Duplicate');
   expect(() => readBackupInventory(entry.replace('./sync.sqlite', '../sync.sqlite'))).toThrow('Unsafe');
