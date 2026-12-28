@@ -332,6 +332,19 @@ it('preserves canonical continuation state when admission recovery is uncertain'
         generation_state: 'streaming', background_admission_id: expect.any(String), plugin_owned: 'preserve' });
 });
 
+it('does not overwrite a replacement job when an earlier continuation admission returns late', async () => {
+    const { db, ctx } = continuationFixture();
+    const replacement = { content: 'New attempt', generation_id: 'new-generation',
+        background_admission_id: 'new-admission', background_job_id: 'new-job', background_job_status: 'streaming' };
+    backgroundProvider.mockImplementationOnce(async () => {
+        await db.messages.update('assistant', { pending: true, data: replacement });
+        return { status: 'streaming', jobId: 'old-job', historyVersion: 1 };
+    });
+    await continueMessageImpl({ ...ctx, backgroundStreamingAllowed: true, workspaceId: workspace,
+        userId: 'user', attachBackgroundJob: () => { throw new BackgroundTrackerConflict(); } }, 'assistant');
+    expect((await db.messages.get('assistant'))?.data).toEqual(replacement);
+});
+
 it('leaves an accepted continuation pending when its tracker belongs to another scope', async () => {
     backgroundProvider.mockResolvedValueOnce({ jobId: 'accepted-job' });
     const db = getDb();
