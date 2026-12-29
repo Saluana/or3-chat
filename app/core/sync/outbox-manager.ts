@@ -411,8 +411,11 @@ export class OutboxManager {
         // A single key covers every status, including abandoned leases from
         // another tab. Never skip startup recovery or probe on an edit wake.
         if (idle && !this.needsSyncingRecovery) {
-            const keys = await this.db.pending_ops.limit(1).primaryKeys();
-            if (!keys.length || !this.canFlush(generation)) return false;
+            // A WebKit key read failure must still allow normal lease recovery.
+            const empty = await this.db.pending_ops.limit(1).primaryKeys()
+                .then(keys => keys.length === 0)
+                .catch(() => false);
+            if (empty || !this.canFlush(generation)) return false;
         }
 
         const owner = Symbol('outbox-flush');

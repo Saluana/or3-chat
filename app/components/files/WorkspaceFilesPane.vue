@@ -1722,6 +1722,7 @@ async function catalogExistingImages(origin: WorkspaceOperationScope, active: ()
         try {
             const ids = batch.filter(isImage).map(meta => workspaceFileId(meta.hash)).sort();
             if (ids.length > 1) {
+                // indexeddb-resilience: if this fails, known stays unset and every image gets a fresh posts.get below.
                 known = new Set(await origin.db.posts.where('id').between(ids[0]!, ids[ids.length - 1]!, true, true)
                     .limit(batch.length).primaryKeys());
             }
