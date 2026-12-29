@@ -319,7 +319,11 @@ async function handleLogout() {
         clearWorkspace();
         
         // Call server logout (this will clear httpOnly cookie server-side)
-        await $fetch<void, '/api/admin/auth/logout'>('/api/admin/auth/logout', { method: 'POST', credentials: 'include' });
+        await $fetch<void, '/api/admin/auth/logout'>('/api/admin/auth/logout', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'x-or3-admin-intent': 'admin' },
+        });
         
         toast.add({
             title: 'Logged out',

@@ -7,6 +7,7 @@ import { testRuntimeConfig } from '../../../../../tests/setup';
 import { writeAdminCredentials } from '../../../../admin/auth/credentials';
 import adminGate from '../../../../middleware/admin-gate';
 import login from '../login.post';
+import logout from '../logout.post';
 import changePassword from '../change-password.post';
 import restartStatus from '../../system/restart-status.get';
 import * as workspaceSession from '../../../../auth/session';
@@ -32,7 +33,7 @@ describe('admin authentication HTTP security', () => {
         const ip = `198.51.100.${++sequence}`;
         const app = createApp().use(defineEventHandler(event => {
             Object.defineProperty(event.node.req, 'socket', { value: { remoteAddress: ip }, configurable: true });
-        })).use(adminGate).use('/api/admin/auth/login', login).use('/api/admin/auth/change-password', changePassword)
+        })).use(adminGate).use('/api/admin/auth/login', login).use('/api/admin/auth/logout', logout).use('/api/admin/auth/change-password', changePassword)
             .use('/api/admin/system/restart-status', restartStatus);
         request = toWebHandler(app);
     });
@@ -60,6 +61,26 @@ describe('admin authentication HTTP security', () => {
     it('rejects oversized and malformed login bodies', async () => {
         expect((await post('login', { username: 'admin', password, padding: 'x'.repeat(9000) })).status).toBe(413);
         for (const body of [null, { username: 'admin', password: {} }]) expect((await post('login', body)).status).toBe(400);
+    });
+    it('requires same-origin admin intent before clearing logout cookies', async () => {
+        const logoutRequest = (headers: Record<string, string>) => request(new Request('http://admin.example.test/api/admin/auth/logout', {
+            method: 'POST', headers: { host: 'admin.example.test', ...headers },
+        }));
+        for (const response of [
+            await logoutRequest({ origin: 'http://admin.example.test' }),
+            await logoutRequest({ origin: 'https://attacker.example', 'x-or3-admin-intent': 'admin' }),
+        ]) {
+            expect(response.status).toBe(403);
+            expect(response.headers.getSetCookie()).toHaveLength(0);
+        }
+        const response = await logoutRequest({ origin: 'http://admin.example.test', 'x-or3-admin-intent': 'admin' });
+        expect(response.status).toBe(200);
+        const deletedCookies = response.headers.getSetCookie();
+        expect(deletedCookies).toHaveLength(2);
+        expect(deletedCookies).toEqual(expect.arrayContaining([
+            expect.stringContaining('or3_admin=; Max-Age=0; Path=/'),
+            expect.stringContaining('or3_admin=; Max-Age=0; Path=/admin'),
+        ]));
     });
     it('admits only five concurrent password guesses', async () => {
         const responses = await Promise.all(Array.from({ length: 8 }, () => post('login', { username: 'admin', password: 'wrong' })));
