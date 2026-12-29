@@ -21,7 +21,9 @@ self.onmessage = async (
             { stream: encoded.length > remaining },
         );
         text += bounded;
-        textBytes += new TextEncoder().encode(bounded).length;
+        // Count source bytes even when the decoder withholds a split character.
+        // Later pages or paragraphs must not fill that gap in the prefix.
+        textBytes += Math.min(encoded.length, remaining);
         if (encoded.length > remaining) partial = true;
         if (locations.length < 1000)
             locations.push({ label, start, end: text.length });
