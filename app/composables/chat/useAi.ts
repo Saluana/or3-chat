@@ -14,6 +14,7 @@ import { discardStaleRecovery } from '~/utils/chat/native-recovery';
 import { cloudMode } from '~/utils/connectors/cloud-mode';
 import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
+import { loadNavigationCode } from '~/utils/navigation-load';
 import { reportError, err } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
@@ -418,7 +419,10 @@ export function useChat(
      * Constraints:
      * - This is a client-side guard only, not an authorization layer
      */
-    async function enforceClientLimits(isNewThread: boolean): Promise<boolean> {
+    async function enforceClientLimits(
+        isNewThread: boolean,
+        countThreads: (limit: number) => Promise<number>,
+    ): Promise<boolean> {
         const limits = limitsConfig.value;
         if (limits.enabled === false) return true;
 
@@ -427,9 +431,7 @@ export function useChat(
                 ? limits.maxConversations
                 : 0;
         if (isNewThread && maxConversations > 0) {
-            const threadCount = await getDb()
-                .threads.orderBy('id').filter((thread) => thread.deleted !== true).limit(maxConversations)
-                .count();
+            const threadCount = await countThreads(maxConversations);
             if (threadCount >= maxConversations) {
                 toast.add({
                     title: 'Conversation limit reached',
@@ -643,7 +645,7 @@ export function useChat(
     function ensureBackgroundAttachment(): Promise<BackgroundAttachmentApi> {
         if (backgroundAttachment) return Promise.resolve(backgroundAttachment);
         if (!backgroundAttachmentPromise) {
-            backgroundAttachmentPromise = import('~/utils/chat/useAi-internal/backgroundAttachment').then(
+            backgroundAttachmentPromise = loadNavigationCode(() => import('~/utils/chat/useAi-internal/backgroundAttachment'), () => !disposed).then(
                 ({ createBackgroundAttachmentCoordinator }) => {
                     backgroundAttachment = createBackgroundAttachmentCoordinator({
                         view: { messages, rawMessages, tailAssistant }, threadIdRef, loading,
@@ -794,7 +796,7 @@ export function useChat(
                 severity: 'error',
                 tags: { domain: 'chat', stage: 'send' },
                 operation: requestScope.userMessageId ? 'chat_reply' : 'chat_send',
-                diagnostic: { checkpoint: requestScope.diagnosticCheckpoint, localRequestId: requestId },
+                diagnostic: { checkpoint: requestScope.diagnosticCheckpoint, step: requestScope.diagnosticStep, localRequestId: requestId },
                 toast: true,
             });
         } finally {
@@ -853,6 +855,8 @@ export function useChat(
             if (typeof id === 'string') composerMessageId = id;
             contentOrParams = params;
         }
+        requestScope.diagnosticCheckpoint = 'prepare_conversation';
+        requestScope.diagnosticStep = 'load_sender';
         const pipeline = await ensureTurnPipeline();
         const preparation = await pipeline.prepareTurn(requestScope, contentOrParams, maybeParams);
         if (preparation.done) return preparation.result;
@@ -921,11 +925,11 @@ export function useChat(
             turnPipelinePromise = Promise.all([
                 ensureDeferredBootGroup('tools'),
                 ensureBackgroundAttachment(),
-                import('~/utils/chat/useAi-internal/turnPreparation'),
-                import('~/utils/chat/useAi-internal/turnDispatch'),
-                import('~/utils/chat/useAi-internal/nativeExecution'),
-                import('~/utils/chat/useAi-internal/nativeRecovery'),
-                import('~/utils/chat/useAi-internal/turnAcceptance'),
+                loadNavigationCode(() => import('~/utils/chat/useAi-internal/turnPreparation'), () => !disposed),
+                loadNavigationCode(() => import('~/utils/chat/useAi-internal/turnDispatch'), () => !disposed),
+                loadNavigationCode(() => import('~/utils/chat/useAi-internal/nativeExecution'), () => !disposed),
+                loadNavigationCode(() => import('~/utils/chat/useAi-internal/nativeRecovery'), () => !disposed),
+                loadNavigationCode(() => import('~/utils/chat/useAi-internal/turnAcceptance'), () => !disposed),
             ]).then(([
                 ,
                 bg,

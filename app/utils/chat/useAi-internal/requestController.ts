@@ -21,7 +21,7 @@ import { isOlderAttempt, isReplacedReply, isStaleForegroundGeneration } from '~/
 import { tryGetHooks } from '~/core/hooks/useHooks';
 import { serializeError } from '~~/shared/errors';
 import { parseHashes } from '~/utils/files/attachments';
-import type { DiagnosticCheckpoint } from '~/utils/errors';
+import type { DiagnosticCheckpoint, SendStep } from '~/utils/errors';
 
 /**
  * The classified public error of a failed foreground turn, kept beside the
@@ -109,6 +109,7 @@ export type RequestFinalization = {
 export type ChatRequest = {
     expectedProjectId?: string | null;
     diagnosticCheckpoint?: DiagnosticCheckpoint;
+    diagnosticStep?: SendStep;
     readonly requestId: string;
     readonly originDb: Or3DB;
     readonly workspaceId: string;

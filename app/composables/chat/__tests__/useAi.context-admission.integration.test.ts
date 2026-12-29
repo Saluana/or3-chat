@@ -105,6 +105,36 @@ afterEach(async () => {
 });
 function chat(threadId?: string) { scope = effectScope(); return scope.run(() => useChat([], threadId))!; }
 
+it('recovers an interrupted send read without duplicating a message or provider call', async () => {
+    const db = getDb();
+    const thread = await createThreadInDb(db, { title: 'Interrupted read' });
+    const owner = chat(thread.id);
+    const read = vi.spyOn(db.chat_request_recoveries, 'get')
+        .mockRejectedValueOnce(new DOMException('Interrupted', 'TransactionInactiveError'));
+    try {
+        expect(await owner.sendMessage('Single turn', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+        expect(read.mock.calls.length).toBeGreaterThanOrEqual(2);
+        expect(external.bodies).toHaveLength(1);
+        const rows = await db.messages.where('thread_id').equals(thread.id).toArray();
+        expect(rows.filter(row => row.role === 'user')).toHaveLength(1);
+        expect(rows.filter(row => row.role === 'assistant')).toHaveLength(1);
+    } finally { read.mockRestore(); }
+});
+
+it('fails closed when a required recovery read stays interrupted', async () => {
+    const db = getDb();
+    const thread = await createThreadInDb(db, { title: 'Required inputs' });
+    const owner = chat(thread.id);
+    const read = vi.spyOn(db.chat_request_recoveries, 'get')
+        .mockRejectedValue(new DOMException('Interrupted', 'TransactionInactiveError'));
+    try {
+        expect(await owner.sendMessage('Keep this draft', { model: 'fixture/model' })).toMatchObject({ status: 'failed' });
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(external.bodies).toHaveLength(0);
+        expect(await db.messages.where('thread_id').equals(thread.id).count()).toBe(0);
+    } finally { read.mockRestore(); }
+});
+
 it.each(['paint_picture', 'render_clip'])('keeps %s out of the short-lived background client claim', async name => {
     const { registerFixtures } = await import('~~/shared/or-media/__tests__/fixtures');
     // The real media registrar loads the catalog module before offering either tool.

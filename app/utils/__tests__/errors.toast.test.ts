@@ -52,7 +52,7 @@ describe('error toast bridge', () => {
     });
 
     it.each([
-        ['chat_send', 'Could not send message', 'OR3 couldn’t confirm this message was saved. Check your draft and chat before trying again. If this started after a model change, switch back to the previous model. In AI settings, you can check your OpenRouter or OpenAI connection.'],
+        ['chat_send', 'Send unconfirmed', 'Check your chat and draft before sending again.'],
         ['chat_reply', 'Could not get a reply', 'Your message was saved to the chat. Retry from the conversation instead of sending it again.'],
     ] as const)('makes an unclassified %s failure actionable without leaking exception text', (operation, title, description) => {
         setErrorToastApi({ add: mocks.addToast });
@@ -77,20 +77,51 @@ describe('error toast bridge', () => {
     });
 
     it('treats a wrapped chat abort as an unconfirmed send, not a generic outage', () => {
-        const openSettings = vi.fn();
         setErrorToastApi({ add: mocks.addToast });
-        setErrorRecoveryApi({ ai_settings: openSettings });
         reportError(new TypeError('Fetch wrapper', { cause: new DOMException('Private text', 'AbortError') }), { operation: 'chat_send' });
         expect(mocks.addToast.mock.lastCall?.[0]).toMatchObject({
             title: 'Message did not finish sending',
             description: expect.stringContaining('couldn’t confirm'),
         });
+    });
+
+    it('offers only neutral details for an unknown send and keeps settings for provider errors', () => {
+        const ai_settings = vi.fn();
+        const details = vi.fn();
+        setErrorToastApi({ add: mocks.addToast });
+        setErrorRecoveryApi({ ai_settings, details });
         reportError(new Error('Generic preparation error'), { operation: 'chat_send' });
         const notice = mocks.addToast.mock.lastCall?.[0];
-        expect(notice?.description).toContain('OpenRouter or OpenAI');
-        const action = notice?.actions?.find((item: { label: string }) => item.label === 'AI settings');
-        action?.onClick();
-        expect(openSettings).toHaveBeenCalledOnce();
+        expect(notice.duration).toBe(8000);
+        expect(notice.actions).toEqual([
+            expect.objectContaining({ label: 'Details', color: 'neutral', variant: 'outline' }),
+        ]);
+        notice.actions[0].onClick();
+        expect(details).toHaveBeenCalledWith(expect.objectContaining({ chatStage: 'before_save_confirmation' }));
+
+        reportError({ status: 401, source: 'provider', router: 'openai' }, { operation: 'chat_send' });
+        const action = mocks.addToast.mock.lastCall?.[0].actions.find((a: { label: string }) => a.label === 'AI settings');
+        action.onClick();
+        expect(ai_settings).toHaveBeenCalledOnce();
+    });
+
+    it('logs only a known send checkpoint without detailed report fields', () => {
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            reportError(Object.assign(new Error('private text'), { inner: new DOMException('private data', 'TransactionInactiveError') }), {
+                operation: 'chat_send', message: 'Test send step',
+                diagnostic: { checkpoint: 'save_message', step: 'commit_turn', localRequestId: '99e00e04-18cf-4492-bb0c-4b8169f2cfd3' },
+            });
+            expect(spy).toHaveBeenCalledWith('[err]', expect.objectContaining({ checkpoint: 'save_message', step: 'commit_turn', exceptionType: 'TransactionInactiveError' }));
+            reportError(new Error('private text'), {
+                operation: 'chat_send', message: 'Test unknown step',
+                diagnostic: { checkpoint: 'private step' as never, step: 'private name' as never },
+            });
+            expect(spy.mock.lastCall?.[1]).not.toHaveProperty('checkpoint');
+            expect(JSON.stringify(spy.mock.calls)).not.toMatch(/private|99e00e04|localRequestId/);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it('keeps one visible chat failure and exposes the latest safe delivery stage', async () => {
@@ -133,7 +164,7 @@ describe('error toast bridge', () => {
         });
         reportError(failure, {
             operation: 'chat_send',
-            diagnostic: { checkpoint: 'save_message', localRequestId },
+            diagnostic: { checkpoint: 'save_message', step: 'commit_turn', localRequestId },
             tags: { url: 'https://private.example/?token=secret' },
         });
         mocks.addToast.mock.lastCall?.[0].actions.find((a: { label: string }) => a.label === 'Details').onClick();
@@ -142,7 +173,7 @@ describe('error toast bridge', () => {
         if (enabled) {
             expect(receipt.diagnostics).toMatchObject({
                 capturedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-                operation: 'chat_send', checkpoint: 'save_message', localRequestId,
+                operation: 'chat_send', checkpoint: 'save_message', step: 'commit_turn', localRequestId,
                 exceptionType: 'TransactionInactiveError',
             });
         } else {

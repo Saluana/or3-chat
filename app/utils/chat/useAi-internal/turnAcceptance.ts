@@ -74,6 +74,7 @@ export async function acceptUserTurn(input: {
         preparationSignal.throwIfAborted();
         if (!isValid()) throw new Error('The draft conversation changed before save.');
     };
+    requestScope.diagnosticStep = 'save_preferences';
     const selectOnExistingThread = requestScope.threadId ? firstTurnPromptId : undefined;
     const connectorDraft = !requestScope.threadId && hasConnectorGrant(chatToolPreferences);
     let connectorDraftTransferred: boolean | undefined;
@@ -113,6 +114,7 @@ export async function acceptUserTurn(input: {
         }
     }
     let threadToSave = requestScope.threadId;
+    requestScope.diagnosticStep = 'prepare_thread';
     let pendingThread: Awaited<ReturnType<typeof prepareThreadCreate>> | undefined;
     async function clearDraftToolPreferences() {
         const draftKey = chatToolPreferenceKey(undefined, toolDraftId);
@@ -149,6 +151,7 @@ export async function acceptUserTurn(input: {
     const nextAssistantId = newId();
     const streamId = newId();
     let stopAcceptanceHeartbeat = () => {};
+    requestScope.diagnosticStep = 'commit_turn';
     const committed = await appendTurnMessagesToDb(requestScope.originDb, {
         id: nextUserMessageId,
         thread_id: requestThreadId,

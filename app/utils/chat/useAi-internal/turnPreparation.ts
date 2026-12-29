@@ -31,7 +31,8 @@ import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { inferMimeFromUrl } from '~/utils/chat/files';
 import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput, unsupportedImageInputMessage } from '~/utils/modelCatalog';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
-import { captureTurnReads } from './turnReads';
+import { loadNavigationCode } from '~/utils/navigation-load';
+import { captureTurnReads, readTurnInput } from './turnReads';
 import { startToolDecision } from '~/utils/chat/tool-routing';
 import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 import { missingConnectorKeys, withDefaultDraftConnectorGrants } from '~/composables/connectors/useConnectors';
@@ -76,7 +77,7 @@ export function createTurnPreparation(ports: {
     cloudStorage?: import('../attachment-identity').AttachmentStorage;
     startLogin: () => void;
     taskPrompt: () => unknown;
-    enforceClientLimits: (isNewThread: boolean) => Promise<boolean>;
+    enforceClientLimits: (isNewThread: boolean, countThreads: (limit: number) => Promise<number>) => Promise<boolean>;
     recoverNativeTurn: ReturnType<typeof createNativeRecovery>;
     flushForSend: () => void;
 }) {
@@ -91,6 +92,7 @@ export function createTurnPreparation(ports: {
         const aborted = () => early({ status: 'aborted', requestId, reason: 'aborted' });
         const unavailable = (error: string) => early({ status: 'rejected', requestId, reason: 'unavailable', error });
         requestScope.diagnosticCheckpoint = 'prepare_conversation';
+        requestScope.diagnosticStep = 'capture_draft';
         let content: string;
         let sendMessagesParams: NativeSendMessageParams;
 
@@ -135,17 +137,21 @@ export function createTurnPreparation(ports: {
         const ownsPreparation = () => !isRequestCancelled(requestScope) && !preparationSignal.aborted
             && requestScope.ownsView() && getDb() === requestScope.originDb
             && getWorkspaceGeneration() === workspaceGeneration;
+        requestScope.diagnosticStep = 'read_workspace';
         const aiSettings = useAiSettings();
-        const { resolveChatProject, readProjectWorkspace, moveChatToProject } = await import('~/db/project-workspace');
+        const { resolveChatProject, readProjectWorkspace, moveChatToProject } = await loadNavigationCode(() => import('~/db/project-workspace'), ownsPreparation);
         if (!ownsPreparation()) return aborted();
+        const read = <T>(query: () => Promise<T>) =>
+            readTurnInput(requestScope.originDb, ownsPreparation, query);
         const reads = captureTurnReads();
         const waits = { externalWait: false };
         const markExternalWait = () => { waits.externalWait = true; };
+        const initialThreadId = requestScope.threadId;
         const [initialProjectId, capturedPreference, recovery] = await Promise.all([
-            requestScope.threadId ? resolveChatProject(requestScope.originDb, requestScope.threadId) : null,
+            initialThreadId ? read(() => resolveChatProject(requestScope.originDb, initialThreadId)) : null,
             aiSettings.captureContextPreference(),
-            requestScope.threadId && !sendMessagesParams.historyOverride
-                ? requestScope.originDb.chat_request_recoveries.get(requestScope.threadId) : undefined,
+            initialThreadId && !sendMessagesParams.historyOverride
+                ? read(() => requestScope.originDb.chat_request_recoveries.get(initialThreadId)) : undefined,
         ]);
         if (!ownsPreparation()) return aborted();
         requestScope.expectedProjectId = initialProjectId;
@@ -269,6 +275,7 @@ export function createTurnPreparation(ports: {
             : [];
 
         recordPreparationFilter('ui.chat.message:filter:outgoing');
+        requestScope.diagnosticStep = 'filter_input';
         const outgoing = await hooks.applyFilters(
             'ui.chat.message:filter:outgoing',
             content
@@ -303,16 +310,20 @@ export function createTurnPreparation(ports: {
         const localReads = !initialProjectId && !hadPreparationFilter
             && !hooks.hasFilter('db.kv.getByName:filter:output') && !hooks.hasFilter('db.threads.getSystemPrompt:filter:output');
         const readPreferences = () => readChatToolPreferenceSnapshot(requestScope.originDb, preparationThreadId, toolDraftId);
+        requestScope.diagnosticStep = 'read_context';
         const [canSend, historyRead, promptRead, preferenceRead] = await Promise.all([
-            enforceClientLimits(!preparationThreadId),
+            enforceClientLimits(!preparationThreadId, limit => read(() =>
+                requestScope.originDb.threads.orderBy('id').filter(thread => thread.deleted !== true).limit(limit).count(),
+            )),
             preparationThreadId && localReads
-                ? resolveThreadProjection(preparationThreadId, requestScope.originDb)
+                ? read(() => resolveThreadProjection(preparationThreadId, requestScope.originDb))
                     .then(projection => ({ projection }), (error: unknown) => ({ error })) : undefined,
             localReads && !capturedPreference.experimentalPromptSelection
                 ? buildSystemPromptMessage({ threadId: preparationThreadId, promptSelection: newPromptSelection,
                     activePromptContent: taskPrompt, masterPrompt }) : undefined,
             localReads ? readPreferences() : undefined,
         ]);
+        if (!ownsPreparation()) return aborted();
         if (!canSend)
             return early({ status: 'rejected', requestId, reason: 'client_limit' });
 
@@ -381,6 +392,7 @@ export function createTurnPreparation(ports: {
         file_hashes = mergeAssistantFileHashes(assistantHashes, file_hashes);
 
         // Verify files exist (no Base64 conversion - that happens in buildOpenRouterMessages)
+        requestScope.diagnosticStep = 'prepare_files';
         const hydratedFiles = await Promise.all(
             Array.isArray(files) ? files.map(normalizeFileUrl) : []
         );
@@ -401,6 +413,7 @@ export function createTurnPreparation(ports: {
                 (t): t is string => typeof t === 'string' && t.trim() !== ''
             )
             .join('\n\n');
+        requestScope.diagnosticStep = 'read_history';
         let uploadHistory: import('~/db').Message[] = [];
         let canonicalHistory = sendMessagesParams.historyOverride ?? rawMessages.value.slice();
         let measuredUsage: unknown;
@@ -410,13 +423,13 @@ export function createTurnPreparation(ports: {
         if (preparationThreadId) {
             try {
                 if (historyRead && 'error' in historyRead) throw historyRead.error;
-                let projection = historyRead?.projection ?? await resolveThreadProjection(preparationThreadId, requestScope.originDb);
+                let projection = historyRead?.projection ?? await read(() => resolveThreadProjection(preparationThreadId, requestScope.originDb));
                 const history = projectProviderHistory(projection.messages);
                 const reread = await waitForTranscriptToolResultSync(history, requestScope.originDb, preparationSignal);
                 if (reread) {
                     markExternalWait();
                     if (!ownsPreparation()) return aborted();
-                    projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
+                    projection = await read(() => resolveThreadProjection(preparationThreadId, requestScope.originDb));
                 }
                 sourceFingerprint = requestHistoryFingerprint(projection);
                 uploadHistory = projection.messages;
@@ -450,10 +463,12 @@ export function createTurnPreparation(ports: {
         const startedAt = Date.now();
         requestScope.diagnosticCheckpoint = 'check_model';
         recordPreparationFilter('ai.chat.model:filter:select');
+        requestScope.diagnosticStep = 'select_model';
         const modelId = await hooks.applyFilters('ai.chat.model:filter:select', model);
         const readiness = await modelStore.resolveContextModel(modelId, { signal: preparationSignal, onCatalogWait: markExternalWait });
         if (!readiness.ok) throw new ChatContextAdmissionError(readiness);
         requestScope.diagnosticCheckpoint = 'prepare_model_request';
+        requestScope.diagnosticStep = 'build_context';
         const budgetModelMeta = readiness.model;
         // Model filters can select a different model; its metadata must own
         // the reasoning options sent with the resulting request.
@@ -516,6 +531,7 @@ export function createTurnPreparation(ports: {
             }, preferences).filter(tool => keepTool(tool) && (!readOnlyRetry || isReadOnlyTool(tool)) &&
                 !options.excludedTools?.includes(tool.function.name)),
             readiness.modelId, { project: projectSettings, cloud: ports.ssrAuthEnabled() }) : [];
+        requestScope.diagnosticStep = 'select_tools';
         const snapshot = preferenceRead ?? await readPreferences();
         const { preferences: savedToolPreferences, revision: reviewedToolRevision } = snapshot;
         const draftDefaults = !preparationThreadId && !initialProjectId;
@@ -546,6 +562,7 @@ export function createTurnPreparation(ports: {
         const includeHints = executionTools.length > 0;
         const excludedRows = sendMessagesParams.retryExcludedMessageIds;
         if (includeHints && excludedRows?.length) uploadHistory = uploadHistory.filter(row => !excludedRows.includes(row.id));
+        requestScope.diagnosticStep = 'build_payload';
         const uploads = await prepareUploadHints(admissionThreadId, requestScope.originDb, uploadHistory, file_hashes, includeHints);
         if (!ownsPreparation()) return aborted();
         let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
@@ -574,6 +591,7 @@ export function createTurnPreparation(ports: {
         const claimedBefore = isChatSendHandled();
         const clearRetryClaim = () => { if (sendMessagesParams.retryReadOnly === true && !claimedBefore) consumeChatSendHandled(); };
         recordPreparationFilter('ai.chat.send:filter:prepare');
+        requestScope.diagnosticStep = 'filter_request';
         const prepared = await hooks.applyFilters('ai.chat.send:filter:prepare', preparation).finally(clearRetryClaim);
         if (!ownsPreparation()) return aborted();
         if (!ownsFilterChain() || preparationHookNames.some((name, index) => (hooks._diagnostics.errors[name] ?? 0) > preparationErrors[index]!))
@@ -585,6 +603,7 @@ export function createTurnPreparation(ports: {
             || prepared.workspaceGeneration !== workspaceGeneration || prepared.model !== modelId
             || prepared.signal !== preparationSignal || !Array.isArray(prepared.messages))
             return unavailable('Request preparation changed ownership. Retry the request.');
+        requestScope.diagnosticStep = 'validate_request';
         orMessages = JSON.parse(JSON.stringify(prepared.messages)) as OpenRouterMessage[];
         if (!prepared.delegation && !orMessages.length)
             return early({ status: 'rejected', requestId, reason: 'empty_context', error: 'No model input remained after preparation.' });
@@ -595,7 +614,8 @@ export function createTurnPreparation(ports: {
         let referenceFiles = hydratedFiles;
         if (sendMessagesParams.retryReplacement && !referenceFiles.length && file_hashes.length) {
             // Retry only carries hashes. Check the originals even when tools were disabled.
-            const metadata = await requestScope.originDb.file_meta.bulkGet(file_hashes);
+            const retryHashes = file_hashes;
+            const metadata = await read(() => requestScope.originDb.file_meta.bulkGet(retryHashes));
             if (!ownsPreparation()) return aborted();
             const originals = retryMediaFiles(file_hashes, metadata);
             if (!originals) return unavailable('An original attachment is unavailable. Restore it before retrying this message.');
@@ -653,6 +673,7 @@ export function createTurnPreparation(ports: {
             } else if (!prepared.delegation) await prepareOpenRouterRequest(providerPreparation);
             // Re-read after admission: history, project membership and tool grants
             // can each change while model metadata and filters are pending.
+            requestScope.diagnosticStep = 'recheck_context';
             const canReuse = localAdmission && !pendingDecision && reads.unchanged() && ownsPreparation();
             const routingReads = canReuse ? reads : captureTurnReads();
             const [currentProject, currentProjection, current] = canReuse ? [initialProjectId, undefined, snapshot] as const : await Promise.all([

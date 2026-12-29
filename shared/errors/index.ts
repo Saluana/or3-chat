@@ -490,15 +490,9 @@ export function presentError(
     const e = normalizeError(input, context);
     let [title, message] = copy[e.code];
     let action: RecoveryAction | undefined;
-    if (e.code === 'ERR_INTERNAL' || e.code === 'ERR_UNKNOWN') {
-        if (context.operation === 'chat_send') {
-            title = 'Could not send message';
-            message = 'OR3 couldn’t confirm this message was saved. Check your draft and chat before trying again. If this started after a model change, switch back to the previous model.';
-        }
-    }
     if (context.operation === 'chat_send' && (e.code === 'ERR_INTERNAL' || e.code === 'ERR_UNKNOWN')) {
-        message += ' In AI settings, you can check your OpenRouter or OpenAI connection.';
-        action = 'ai_settings';
+        title = 'Send unconfirmed';
+        message = 'Check your chat and draft before sending again.';
     }
     if (context.operation === 'chat_send' && e.code === 'ERR_ABORTED') {
         title = 'Message did not finish sending';

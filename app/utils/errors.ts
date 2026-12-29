@@ -163,6 +163,8 @@ function shouldLog(code: string, message: string): boolean {
 
 type ToastAction = {
     label: string;
+    color?: 'neutral';
+    variant?: 'outline';
     onClick: () => void;
 };
 
@@ -201,12 +203,22 @@ const diagnosticExceptionNames = new Set([
     'SecurityError', 'TimeoutError', 'TransactionInactiveError', 'TypeError',
     'UnknownError', 'VersionError',
 ]);
+// Local diagnostics only. The optional report uses the coarser checkpoint.
+const sendSteps = [
+    'load_sender', 'capture_draft', 'read_workspace', 'filter_input', 'read_context',
+    'prepare_files', 'read_history', 'select_model', 'build_context', 'select_tools',
+    'build_payload', 'filter_request', 'validate_request', 'recheck_context',
+    'save_preferences', 'prepare_thread', 'commit_turn',
+] as const;
+export type SendStep = (typeof sendSteps)[number];
 type DiagnosticHints = {
+    step?: SendStep;
     checkpoint?: DiagnosticCheckpoint;
     localRequestId?: string;
 };
 type DiagnosticContext = {
     capturedAt: string;
+    step?: SendStep;
     operation?: ErrorContext['operation'];
     checkpoint?: DiagnosticCheckpoint;
     localRequestId?: string;
@@ -225,27 +237,32 @@ type ErrorRecoveryApi = Partial<Record<RecoveryAction, () => void>> & {
     detailedDiagnostics?: boolean;
 };
 
+function safeExceptionType(input: unknown): string | undefined {
+    let cause = input;
+    try {
+        // DOMException and Dexie can come from a different JavaScript realm.
+        for (let i = 0; i < 4 && cause && typeof cause === 'object'; i++) {
+            const { name, cause: next, inner } = cause as { name?: unknown; cause?: unknown; inner?: unknown };
+            if (typeof name === 'string' && diagnosticExceptionNames.has(name)) {
+                return name;
+            }
+            cause = next ?? inner;
+        }
+    } catch { /* Exotic exceptions must not prevent the user-facing notice. */ }
+}
+
 function captureDiagnostics(input: unknown, hints: DiagnosticHints | undefined, operation: ErrorContext['operation']): DiagnosticContext {
     // Never use error messages, stacks, tags, URLs, provider bodies, or IDs
     // supplied by exceptions as diagnostic fields. Capture only these facts.
     const result: DiagnosticContext = { capturedAt: new Date().toISOString() };
     if (operation === 'chat_send' || operation === 'chat_reply' || operation === 'login') result.operation = operation;
     if (hints?.checkpoint && diagnosticCheckpoints.includes(hints.checkpoint)) result.checkpoint = hints.checkpoint;
+    if (operation === 'chat_send' && hints?.step && sendSteps.includes(hints.step)) result.step = hints.step;
     const requestId = hints?.localRequestId;
     if (typeof requestId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId))
         result.localRequestId = requestId;
-    let cause = input;
-    try {
-        // DOMException and Dexie can come from a different JavaScript realm.
-        for (let i = 0; i < 4 && cause && typeof cause === 'object'; i++) {
-            const { name, cause: next } = cause as { name?: unknown; cause?: unknown };
-            if (typeof name === 'string' && diagnosticExceptionNames.has(name)) {
-                result.exceptionType = name;
-                break;
-            }
-            cause = next;
-        }
-    } catch { /* Exotic exceptions must not prevent the user-facing notice. */ }
+    const exceptionType = safeExceptionType(input);
+    if (exceptionType) result.exceptionType = exceptionType;
     if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') result.online = navigator.onLine;
     const visibility = (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState;
     if (visibility === 'visible' || visibility === 'hidden') result.pageVisibility = visibility;
@@ -310,6 +327,8 @@ function pushToast(error: AppError, retry?: () => void, diagnostics?: Diagnostic
         if (errorRecoveryApi.details)
             actions.push({
                 label: 'Details',
+                color: 'neutral',
+                variant: 'outline',
                 onClick: () => {
                     errorRecoveryApi.details?.({
                         ...errorDiagnostics(error),
@@ -385,7 +404,15 @@ export function reportError(
                     : e.severity === 'info'
                       ? 'info'
                       : 'error';
+            // Use only app-defined labels and known exception names. Never log
+            // a raw exception, stack, request ID or the full diagnostic object.
+            const { checkpoint, step } = opts.diagnostic ?? {};
+            const chat = opts.operation === 'chat_send' || opts.operation === 'chat_reply';
+            const exceptionType = chat ? safeExceptionType(input) : undefined;
             console[level]('[err]', {
+                ...(chat && checkpoint && diagnosticCheckpoints.includes(checkpoint) ? { checkpoint } : {}),
+                ...(opts.operation === 'chat_send' && step && sendSteps.includes(step) ? { step } : {}),
+                ...(exceptionType ? { exceptionType } : {}),
                 msg: e.message,
                 severity: e.severity,
                 tags: safeLogTags(e.tags),

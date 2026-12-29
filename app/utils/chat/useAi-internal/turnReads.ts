@@ -1,4 +1,31 @@
 import Dexie, { type IntervalTree, type ObservabilitySet } from 'dexie';
+import type { Or3DB } from '~/db/client';
+import { nativeConnection, readInterruption, resetDroppedConnection, SHORT_RETRY_DELAYS_MS } from '~/utils/db/connection';
+import { err } from '~/utils/errors';
+
+// Required inputs cannot use dbRead's best-effort fallback: a missing recovery
+// record or empty history changes what we send. Replay only standalone reads,
+// never filters, saves, admission checks or provider calls.
+export async function readTurnInput<T>(db: Or3DB, current: () => boolean, query: () => Promise<T>): Promise<T> {
+    if (Dexie.currentTransaction) return query();
+    const connection = nativeConnection(db);
+    try {
+        return await query();
+    } catch (cause) {
+        if (!readInterruption(cause) || !current() || db.isRetired) throw cause;
+        if (connection) resetDroppedConnection(db, cause, connection);
+        await new Promise(resolve => setTimeout(resolve, SHORT_RETRY_DELAYS_MS[0]));
+        if (!current() || db.isRetired) throw cause;
+        try {
+            return await query();
+        } catch (second) {
+            if (!readInterruption(second) || !current()) throw second;
+            throw err('ERR_DB_READ_FAILED', 'Could not read conversation data.', {
+                source: 'storage', cause: second,
+            });
+        }
+    }
+}
 
 // Dexie reports committed writes, including writes from other tabs. Unrelated
 // workspaces can cause a conservative cache miss. Never retain message data.
