@@ -115,6 +115,7 @@ export async function analyzeAutomaticMemory(
         await beforeDispatch?.();
         const response = await fetch(url, {
             method: 'POST',
+            redirect: 'error',
             headers: {
                 ...(openAi ? {} : DEFAULT_HEADERS),
                 Authorization: `Bearer ${key}`,
