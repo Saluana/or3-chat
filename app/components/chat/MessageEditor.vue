@@ -23,6 +23,7 @@ import { Editor, EditorContent } from '@tiptap/vue-3';
 import { Markdown, type MarkdownStorage } from 'tiptap-markdown';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { MessageImage } from '~/utils/chat/message-image-node';
+import { registerLatexSpans, type MathMarkdownParser } from '~/utils/editor/markdown-latex';
 import { MarkdownTableKit } from '~/utils/editor/markdown-table';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 
@@ -88,13 +89,6 @@ const MessageText = Node.create({
     },
 });
 
-type MathToken = { content: string; markup: string };
-type MathInlineState = { src: string; pos: number; posMax: number; push(type: string, tag: string, nesting: 0): MathToken };
-type MathMarkdownParser = {
-    inline: { ruler: { before(before: string, name: string, rule: (state: MathInlineState, silent: boolean) => boolean): void } };
-    renderer: { rules: Record<string, (tokens: MathToken[], index: number) => string> };
-    utils: { escapeHtml(text: string): string };
-};
 // Keep genuine LaTeX spans distinct from literal brackets, including in mixed
 // messages. Code spans/fences are consumed by markdown-it before this rule.
 const MessageMath = Node.create({
@@ -116,24 +110,7 @@ const MessageMath = Node.create({
                 state.text(open + node.textContent + close, false);
             },
             parse: { setup(parser: MathMarkdownParser) {
-                parser.inline.ruler.before('escape', 'or3_message_math', (state, silent) => {
-                    for (const [open, close, delimiter] of [['\\[', '\\]', 'display'], ['\\(', '\\)', 'inline']] as const) {
-                        if (!state.src.startsWith(open, state.pos)) continue;
-                        const start = state.pos + open.length;
-                        const end = state.src.indexOf(close, start);
-                        if (end < 0 || end + close.length > state.posMax) continue;
-                        const content = state.src.slice(start, end);
-                        if (!content.trim() || content.includes('`')) continue;
-                        if (!silent) {
-                            const token = state.push('or3_message_math', '', 0);
-                            token.content = content;
-                            token.markup = delimiter;
-                        }
-                        state.pos = end + close.length;
-                        return true;
-                    }
-                    return false;
-                });
+                registerLatexSpans(parser, 'or3_message_math', { display: 'display', inline: 'inline' });
                 parser.renderer.rules.or3_message_math = (tokens, index) => {
                     const token = tokens[index]!;
                     return `<span data-message-math="${token.markup}">${parser.utils.escapeHtml(token.content)}</span>`;

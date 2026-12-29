@@ -888,61 +888,35 @@ export async function importWorkspaceStream({
                     }
                     await checkBackupDestination(table, keys, portable);
 
+                    let payload: Record<string, unknown>[];
                     if (currentTable === 'file_blobs') {
                         if (!inbound) throw new Error('Invalid file blob key format.');
                         const typedRows = entry.rows as Array<{
                             hash: string;
                             blob: { data: string; type: string };
                         }>;
-                        const payload: Array<{ hash: string; blob: Blob }> = [];
+                        const decoded: Array<{ hash: string; blob: Blob }> = [];
                         for (const row of typedRows) {
                             const blob = base64ToBlob(row.blob);
                             await Dexie.waitFor(validateBackupBlob(row.hash, blob));
-                            payload.push({ hash: row.hash, blob });
+                            decoded.push({ hash: row.hash, blob });
                         }
-                        if (overwriteValues) {
-                            await table.bulkPut(payload);
-                        } else {
-                            await handleConflict(currentTable, () =>
-                                table.bulkAdd(payload)
-                            );
-                        }
-                        progress.completedRows += payload.length;
-                        emitProgress(progress, onProgress);
-                        continue;
+                        payload = decoded;
+                    } else if (inbound) {
+                        payload = entry.rows as Record<string, unknown>[];
+                    } else {
+                        // Tuple backups still write by the validated inline key, not the tuple key.
+                        const tuples = entry.rows as Array<{ value: Record<string, unknown> }>;
+                        payload = tuples.map((tuple) => tuple.value);
                     }
 
-                    if (inbound) {
-                        const payload = entry.rows as Array<
-                            Record<string, unknown>
-                        >;
-                        if (overwriteValues) {
-                            await table.bulkPut(payload);
-                        } else {
-                            await handleConflict(currentTable, () =>
-                                table.bulkAdd(payload)
-                            );
-                        }
-                        progress.completedRows += payload.length;
-                        emitProgress(progress, onProgress);
+                    if (overwriteValues) {
+                        await table.bulkPut(payload);
                     } else {
-                        // For outbound tables (no inbound key), tuples have explicit keys.
-                        // However, we just extract values since they should contain the key property.
-                        const tuples = entry.rows as Array<{
-                            key: IndexableType;
-                            value: Record<string, unknown>;
-                        }>;
-                        const values = tuples.map((tuple) => tuple.value);
-                        if (overwriteValues) {
-                            await table.bulkPut(values);
-                        } else {
-                            await handleConflict(currentTable, () =>
-                                table.bulkAdd(values)
-                            );
-                        }
-                        progress.completedRows += tuples.length;
-                        emitProgress(progress, onProgress);
+                        await handleConflict(currentTable, () => table.bulkAdd(payload));
                     }
+                    progress.completedRows += inbound ? payload.length : entry.rows.length;
+                    emitProgress(progress, onProgress);
                     continue;
                 }
 

@@ -25,6 +25,7 @@ import { primeSentAttachmentThumbnails } from '~/composables/chat/useMessageThum
 import { clipboardDraft, makePreviewUrl, releaseAttachment } from './attachment-preview';
 export { releaseAttachment } from './attachment-preview';
 
+const MEDIA_ACCEPT = 'image/*,video/mp4,video/webm,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3';
 const LARGE_TEXT_WORD_THRESHOLD = policyNumber('workspaceDefaults.composer.largePasteThresholdWords', 600);
 
 // Revoke a removed preview only after its thumbnail has faded out; a fallback
@@ -127,6 +128,18 @@ export function useChatInputAttachments(
         };
     }
 
+    function warnIfAttachmentLimitReached() {
+        const full = attachments.value.length >= options.maxFiles;
+        if (full) {
+            toast.add({
+                title: 'Attachment limit reached',
+                description: `Maximum ${options.maxFiles} files per message.`,
+                color: 'warning',
+            });
+        }
+        return full;
+    }
+
     async function processAttachment(
         file: File,
         name?: string,
@@ -177,14 +190,7 @@ export function useChatInputAttachments(
             return;
         }
 
-        if (attachments.value.length >= options.maxFiles) {
-            toast.add({
-                title: 'Attachment limit reached',
-                description: `Maximum ${options.maxFiles} files per message.`,
-                color: 'warning',
-            });
-            return;
-        }
+        if (warnIfAttachmentLimitReached()) return;
 
         // Persistence completes after the initial draft capture; its ready/error
         // updates must reach the same reactive object watched by the composer.
@@ -260,14 +266,7 @@ export function useChatInputAttachments(
             } catch {
                 break;
             }
-            if (attachments.value.length >= options.maxFiles) {
-                toast.add({
-                    title: 'Attachment limit reached',
-                    description: `Maximum ${options.maxFiles} files per message.`,
-                    color: 'warning',
-                });
-                break;
-            }
+            if (warnIfAttachmentLimitReached()) break;
             pending.push(processAttachment(file, undefined, owner, undefined, (run, ordered) => {
                 // Text references modify the same editor. Keep their selection order.
                 const lane = ordered ? 0 : index++ % lanes.length;
@@ -339,9 +338,7 @@ export function useChatInputAttachments(
         open: openFileDialog,
         reset: resetFileDialog,
     } = useFileDialog({
-        accept: options.onTextFile
-            ? 'image/*,video/mp4,video/webm,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3,.txt,.md,.csv'
-            : 'image/*,video/mp4,video/webm,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3',
+        accept: options.onTextFile ? MEDIA_ACCEPT + ',.txt,.md,.csv' : MEDIA_ACCEPT,
         multiple: true,
     });
 

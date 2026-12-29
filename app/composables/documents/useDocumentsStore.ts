@@ -114,8 +114,13 @@ function draftData<T>(value: T): T {
     return value;
 }
 
+// Empty titles and null content are edits. Only undefined means unstaged.
+function hasStagedEdits(st: DocState): boolean {
+    return st.pendingTitle !== undefined || st.pendingContent !== undefined;
+}
+
 function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
-    const staged = st.pendingTitle !== undefined || st.pendingContent !== undefined;
+    const staged = hasStagedEdits(st);
     const recovered = recoveredDrafts.get(st) ?? [];
     const peerOwners = new Set<string>();
     // A restored tab can reuse its owner id. Only the original conflict object
@@ -417,13 +422,13 @@ async function flushInDb(db: Or3DB, id: string) {
     // Wait for the active generation, then persist anything staged while it ran.
     if (st.flushPromise) {
         await st.flushPromise;
-        if (st.pendingTitle !== undefined || st.pendingContent !== undefined) {
+        if (hasStagedEdits(st)) {
             return flushInDb(db, id);
         }
         return;
     }
 
-    if (st.pendingTitle === undefined && st.pendingContent === undefined) {
+    if (!hasStagedEdits(st)) {
         return; // nothing to persist
     }
 
@@ -495,10 +500,7 @@ async function flushInDb(db: Or3DB, id: string) {
     })();
 
     await st.flushPromise;
-    if (
-        didSaveSucceed() &&
-        (st.pendingTitle !== undefined || st.pendingContent !== undefined)
-    ) {
+    if (didSaveSucceed() && hasStagedEdits(st)) {
         return flushInDb(db, id);
     }
 }
@@ -536,8 +538,7 @@ async function readDocument(id: string, db: Or3DB, background: boolean) {
     const readGeneration = st.readGeneration = (st.readGeneration ?? 0) + 1;
     const recordAtStart = st.record;
     const generationAtStart = st.nextGeneration;
-    const hasPendingSave = () => st.pendingTitle !== undefined ||
-        st.pendingContent !== undefined || !!st.flushPromise;
+    const hasPendingSave = () => hasStagedEdits(st) || !!st.flushPromise;
     const canAcceptRead = () => st.readGeneration === readGeneration && st.record === recordAtStart &&
         st.nextGeneration === generationAtStart && !hasPendingSave();
     if (!background && !hasPendingSave()) st.status = 'loading';
@@ -708,7 +709,7 @@ export async function saveDocumentRecoveryCopy(
     if (owner) {
         setDocumentEditorConflict(id, owner, undefined, db);
         // Keep the other panes' pending edits and their original baseline.
-        if (st.pendingTitle !== undefined || st.pendingContent !== undefined) return copy;
+        if (hasStagedEdits(st)) return copy;
     } else {
         st.pendingTitle = undefined;
         st.pendingContent = undefined;
@@ -727,7 +728,7 @@ export async function saveDocumentRecoveryCopy(
 /** Accept a committed host write only after its existing buffers have been settled. */
 export function acceptCommittedDocument(record: Document, db: Or3DB): void {
     const st = ensure(record.id, db);
-    if (st.flushPromise || st.pendingTitle !== undefined || st.pendingContent !== undefined) {
+    if (st.flushPromise || hasStagedEdits(st)) {
         throw new Error('An unsaved document buffer must be reconciled before accepting this change.');
     }
     if (st.debouncedSave?.cancel) st.debouncedSave.cancel();
@@ -946,11 +947,7 @@ export function useAllDocumentsState() {
  */
 export function __hasPendingDocumentChanges(id: string): boolean {
     const st = getDocumentsMap().get(id);
-    return !!(
-        st &&
-        st.record &&
-        (st.pendingTitle !== undefined || st.pendingContent !== undefined)
-    );
+    return !!(st && st.record && hasStagedEdits(st));
 }
 
 // Read current status (used to confirm a flush produced a saved state).
@@ -1026,7 +1023,7 @@ export async function releaseDocument(
     }
     // Release is cache eviction, not a user-authorized discard. A failed save
     // or an edit staged while release awaited storage must remain retryable.
-    if (documentsMap.get(id) !== st || st.editorOwners || st.flushPromise || st.pendingTitle !== undefined || st.pendingContent !== undefined || st.editorConflicts?.size) {
+    if (documentsMap.get(id) !== st || st.editorOwners || st.flushPromise || hasStagedEdits(st) || st.editorConflicts?.size) {
         return;
     }
     // Null record to drop heavy content reference; then optionally drop entry entirely.

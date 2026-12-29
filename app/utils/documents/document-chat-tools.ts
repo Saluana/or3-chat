@@ -2,7 +2,7 @@ import { assertChatWorkspace, workspaceToolsAvailable } from '~/utils/chat/works
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import type { ToolDefinition, ToolExecutionContext } from '~/utils/chat/types';
-import { DOCUMENT_AI_AGENT_TOOLS } from './document-ai-tool-definitions';
+import { DOCUMENT_AI_AGENT_TOOLS, requiresDocumentChatSnapshot } from './document-ai-tool-definitions';
 
 const duplicateDocumentDefinition: ToolDefinition = {
     type: 'function',
@@ -85,19 +85,19 @@ const documentChatDefinitions: ToolDefinition[] = DOCUMENT_AI_AGENT_TOOLS.map((t
     ...tool,
     function: {
         ...tool.function,
-        description: `${tool.function.description} Requires documentId from search_documents or get_open_pane_context and a visible document editor. Use workspace_read for full saved text, including when the document is closed. If the same document is visible in two panes, supply tabId.${['read_blocks', 'propose_edits'].includes(tool.function.name) ? ' Use the snapshotId returned by the latest document outline, search, or open-pane context.' : ''} Changes appear in the editor for review; they are never applied automatically.`,
+        description: `${tool.function.description} Requires documentId from search_documents or get_open_pane_context and a visible document editor. Use workspace_read for full saved text, including when the document is closed. If the same document is visible in two panes, supply tabId.${requiresDocumentChatSnapshot(tool.function.name) ? ' Use the snapshotId returned by the latest document outline, search, or open-pane context.' : ''} Changes appear in the editor for review; they are never applied automatically.`,
         parameters: {
             ...tool.function.parameters,
             required: [
                 ...(tool.function.parameters.required ?? []),
                 'documentId',
-                ...(['read_blocks', 'propose_edits'].includes(tool.function.name) ? ['snapshotId'] : []),
+                ...(requiresDocumentChatSnapshot(tool.function.name) ? ['snapshotId'] : []),
             ],
             properties: {
                 ...tool.function.parameters.properties,
                 documentId: { type: 'string', minLength: 1, maxLength: 200 },
                 tabId: { type: 'string', minLength: 1, maxLength: 200 },
-                ...(['read_blocks', 'propose_edits'].includes(tool.function.name)
+                ...(requiresDocumentChatSnapshot(tool.function.name)
                     ? { snapshotId: { type: 'string', description: 'Use the snapshotId returned when you read this document.' } }
                     : {}),
             },

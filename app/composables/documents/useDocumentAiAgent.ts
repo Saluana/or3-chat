@@ -33,10 +33,11 @@ import {
     buildDocumentOutline,
     chunkDocumentBlocks,
     clampDocumentAiChunkWords,
-    countWords,
     serializeBlocksForModel,
+    serializeChunksForModel,
     summarizeOutlineForPrompt,
 } from '~/utils/documents/document-ai-index';
+import { requiresDocumentChatSnapshot } from '~/utils/documents/document-ai-tool-definitions';
 import { resolveDocumentAiToolsForRun } from '~/utils/documents/document-ai-registry-tools';
 import {
     executeDocumentAiTool,
@@ -178,20 +179,11 @@ export function seedEditableContext(
     const readableRefs = new Set(snapshot.blocks.map((block) => block.ref));
     const outline = buildDocumentOutline(snapshot, readableRefs);
     const limit = clampDocumentAiChunkWords(chunkWordLimit);
-    const chunks = chunkDocumentBlocks(snapshot.blocks, limit).map((chunk) => ({
-        index: chunk.index,
-        fromRef: chunk.fromRef,
-        toRef: chunk.toRef,
-        wordCount: chunk.wordCount,
-        blockCount: chunk.blocks.length,
-    }));
+    const chunks = serializeChunksForModel(snapshot.blocks, limit);
 
     // Small docs fit in the seed. Large docs send one bounded cursor-local
     // window plus the outline/chunk map; tools can pull any other range.
-    const totalWords = snapshot.blocks.reduce(
-        (total, block) => total + countWords(block.text),
-        0,
-    );
+    const totalWords = chunks.reduce((total, chunk) => total + chunk.wordCount, 0);
     // An image or empty table has no words, but b1 is not a placeholder
     // the model should be instructed to replace.
     const isEmptyDocument = totalWords === 0 && snapshot.blocks.every(block => block.type === 'paragraph');
@@ -310,10 +302,6 @@ export function useDocumentAiAgent(options: {
     // Only a completed review resolves the composer instruction. Navigation
     // also drops the live proposal, but its editor snapshot cannot be replayed.
     const resolvedReview = ref(0);
-    function finishReview() {
-        if (proposal.value && !chatPreviewRequestId) resolvedReview.value++;
-        proposal.value = null;
-    }
     function ownsProposal(documentId: string): boolean { return proposal.value?.documentId === documentId; }
     const chatToolRuns = new Map<string, {
         snapshotId: string;
@@ -473,8 +461,7 @@ export function useDocumentAiAgent(options: {
             || name === 'list_document_chunks' || name === 'search_document'
             || name === 'get_proposal_status';
         const { editor, run } = chatToolRun(requestId, refreshIfChanged);
-        if ((name === 'read_blocks' || name === 'propose_edits')
-            && parsed.snapshotId !== run.snapshotId) {
+        if (requiresDocumentChatSnapshot(name) && parsed.snapshotId !== run.snapshotId) {
             throw new Error('The document snapshot changed. Read its outline again and use the new snapshotId.');
         }
         if (name === 'propose_edits' && proposal.value && chatPreviewRequestId !== requestId) {
@@ -1082,15 +1069,7 @@ export function useDocumentAiAgent(options: {
             await options.persistCurrent();
             if (!proposalStillOwned(applied)) return;
             savedReview = { snapshot: current.snapshot, count: operations.length };
-            reportReview(current, operations.length);
-            finishReview();
-            retireChatRuns();
-            chatPreviewRequestId = null;
-            focusedHunkId.value = null;
-            syncHunkDecorations(editor, null);
-            status.value = 'idle';
-            agentStatus.value = '';
-            checkpointCreated.value = false;
+            finishAcceptedReview(editor, current, operations.length);
         });
     }
 
@@ -1141,15 +1120,7 @@ export function useDocumentAiAgent(options: {
             savedReview = { snapshot: current.snapshot, count: accepted.length };
 
             if (!pending.length) {
-                reportReview(current, accepted.length);
-                finishReview();
-                retireChatRuns();
-                chatPreviewRequestId = null;
-                focusedHunkId.value = null;
-                syncHunkDecorations(editor, null);
-                status.value = 'idle';
-                agentStatus.value = '';
-                checkpointCreated.value = false;
+                finishAcceptedReview(editor, current, accepted.length);
                 return;
             }
 
@@ -1191,16 +1162,7 @@ export function useDocumentAiAgent(options: {
             return;
         }
         if (!pendingOps.length) {
-            reportReview(next, acceptedOps.length);
-            // All remaining were discarded; live doc already reflects accepted hunks.
-            finishReview();
-            retireChatRuns();
-            chatPreviewRequestId = null;
-            focusedHunkId.value = null;
-            syncHunkDecorations(editor, null);
-            status.value = 'idle';
-            agentStatus.value = '';
-            checkpointCreated.value = false;
+            finishAcceptedReview(editor, next, acceptedOps.length);
             syncEditorLock();
             return;
         }
@@ -1216,14 +1178,26 @@ export function useDocumentAiAgent(options: {
         if (nextActiveId) focusHunk(nextActiveId);
     }
 
-    function reject(resolved = true) {
-        const editor = options.editor.value;
-        if (resolved) finishReview();
-        else proposal.value = null;
+    function clearReview(editor: Editor | null, resolved = true) {
+        if (resolved && proposal.value && !chatPreviewRequestId) resolvedReview.value++;
+        proposal.value = null;
         retireChatRuns();
         chatPreviewRequestId = null;
         focusedHunkId.value = null;
         syncHunkDecorations(editor, null);
+    }
+
+    // Also used when the last pending hunk is discarded after earlier accepts.
+    function finishAcceptedReview(editor: Editor, current: DocumentAiProposal, accepted: number) {
+        reportReview(current, accepted);
+        clearReview(editor);
+        status.value = 'idle';
+        agentStatus.value = '';
+        checkpointCreated.value = false;
+    }
+
+    function reject(resolved = true) {
+        clearReview(options.editor.value, resolved);
         error.value = '';
         status.value = 'idle';
         agentStatus.value = '';

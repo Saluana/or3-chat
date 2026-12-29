@@ -147,6 +147,24 @@ function toDocumentRow(post: Post): DocumentRow {
     return { id, title, content, postType, created_at, updated_at, deleted, clock, file_hashes };
 }
 
+/** Only new posts get empty metadata. Updates keep the stored post's other fields. */
+function toDocumentPost(row: DocumentRow, titleSource: Post['title_source'], existing?: Post): Post {
+    return {
+        ...existing,
+        id: row.id,
+        title_source: titleSource,
+        title: row.title,
+        content: row.content,
+        postType: row.postType,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        deleted: row.deleted,
+        ...(!existing && { meta: '' }),
+        clock: row.clock ?? 0,
+        file_hashes: row.file_hashes,
+    };
+}
+
 function toDocumentEntity(row: DocumentRow): DocumentEntity {
     return {
         id: row.id,
@@ -381,20 +399,7 @@ export async function prepareDocumentCreate(input: CreateDocumentInput, id = new
     await hooks.doAction('db.documents.create:action:before', actionPayload);
     const persistedRow = documentEntityToRow(actionPayload.entity, filteredRow);
     persistedRow.file_hashes = serializeDocumentFileHashes(parseContent(persistedRow.content));
-    // Convert DocumentRow to Post type for getDb().posts.put
-    const postRow: Post = {
-        id: persistedRow.id,
-        title_source: input.title_source,
-        title: persistedRow.title,
-        content: persistedRow.content,
-        postType: persistedRow.postType,
-        created_at: persistedRow.created_at,
-        updated_at: persistedRow.updated_at,
-        deleted: persistedRow.deleted,
-        meta: '',
-        clock: persistedRow.clock ?? 0,
-        file_hashes: persistedRow.file_hashes,
-    };
+    const postRow = toDocumentPost(persistedRow, input.title_source);
     return { row: postRow, afterCommit: async () => {
         await hooks.doAction('db.documents.create:action:after', {
             ...actionPayload, entity: toDocumentEntity(persistedRow),
@@ -704,20 +709,11 @@ export async function prepareDocumentUpdate(existing: Post, patch: UpdateDocumen
 
     const persistedRow = documentEntityToRow(actionPayload.updated, mergedRow);
     persistedRow.file_hashes = serializeDocumentFileHashes(parseContent(persistedRow.content));
-    // Convert DocumentRow to Post type for getDb().posts.put
-    const postRow: Post = {
-        ...existing,
-        title_source: patch.title !== undefined ? 'manual' : existing.title_source,
-        id: persistedRow.id,
-        title: persistedRow.title,
-        content: persistedRow.content,
-        postType: persistedRow.postType,
-        created_at: persistedRow.created_at,
-        updated_at: persistedRow.updated_at,
-        deleted: persistedRow.deleted,
-        clock: persistedRow.clock ?? 0,
-        file_hashes: persistedRow.file_hashes,
-    };
+    const postRow = toDocumentPost(
+        persistedRow,
+        patch.title !== undefined ? 'manual' : existing.title_source,
+        existing,
+    );
     actionPayload = {
         ...actionPayload,
         updated: toDocumentEntity(persistedRow),

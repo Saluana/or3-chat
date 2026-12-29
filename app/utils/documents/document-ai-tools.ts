@@ -10,11 +10,12 @@ import {
 } from './document-ai-operations';
 import {
     buildDocumentOutline,
-    chunkDocumentBlocks,
     clampDocumentAiChunkWords,
+    countWords,
     MAX_DOCUMENT_AI_CHUNK_WORDS,
     searchFrozenDocument,
     serializeBlocksForModel,
+    serializeChunksForModel,
     sliceBlocksByRefRange,
     summarizeOutlineForPrompt,
 } from './document-ai-index';
@@ -125,13 +126,7 @@ export function executeDocumentAiTool(
         }
         case 'list_document_chunks': {
             const limit = clampDocumentAiChunkWords(ctx.chunkWordLimit);
-            const chunks = chunkDocumentBlocks(readableBlocks(ctx), limit).map((chunk) => ({
-                index: chunk.index,
-                fromRef: chunk.fromRef,
-                toRef: chunk.toRef,
-                wordCount: chunk.wordCount,
-                blockCount: chunk.blocks.length,
-            }));
+            const chunks = serializeChunksForModel(readableBlocks(ctx), limit);
             return JSON.stringify({
                 chunkWordLimit: limit,
                 chunkCount: chunks.length,
@@ -147,10 +142,7 @@ export function executeDocumentAiTool(
                 toRef,
                 ctx.readableRefs ?? ctx.allowedRefs,
             );
-            const wordCount = blocks.reduce((total, block) => {
-                const words = block.text.trim() ? block.text.trim().split(/\s+/u).length : 0;
-                return total + words;
-            }, 0);
+            const wordCount = blocks.reduce((total, block) => total + countWords(block.text), 0);
             const limit = clampDocumentAiChunkWords(ctx.chunkWordLimit);
             // A single table, list or paragraph is an indivisible chunk. It can
             // exceed the target, but still has to fit the maximum read budget.

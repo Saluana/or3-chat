@@ -2,6 +2,12 @@ import type { ToolDefinition } from '~/utils/chat/types';
 
 export const MAX_DOCUMENT_AI_OPERATIONS = 64;
 
+// Chat must bind reads of specific blocks and proposed edits to the snapshot
+// that supplied their references. Registration and execution share this rule.
+export function requiresDocumentChatSnapshot(name: string): boolean {
+    return name === 'read_blocks' || name === 'propose_edits';
+}
+
 const contentSchema = {
     type: 'array',
     minItems: 1,

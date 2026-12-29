@@ -2,58 +2,16 @@ import { Editor, Extension, type JSONContent } from '@tiptap/core';
 import { TableKit } from '@tiptap/extension-table';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Markdown } from 'tiptap-markdown';
+import { registerLatexSpans, type MathMarkdownParser } from '~/utils/editor/markdown-latex';
 import { DocumentStarterKit } from '~/utils/documents/document-starter-kit';
 import { isAllowedDocumentHref } from '~/utils/documents/document-href';
 
-/** The markdown-it surface used by the LaTeX rule, typed structurally. */
-type LatexToken = { type: string; tag: string; content: string; markup: string };
-type ImageToken = LatexToken & { children: LatexToken[]; attrGet(name: string): string | null };
-type InlineState = {
-    src: string;
-    pos: number;
-    posMax: number;
-    push(type: string, tag: string, nesting: 0): LatexToken;
-};
+type CaptionToken = { type: string; tag: string; content: string; markup: string };
+type ImageToken = CaptionToken & { children: CaptionToken[]; attrGet(name: string): string | null };
 type MarkdownItLike = {
-    inline: {
-        ruler: {
-            before(beforeRule: string, name: string, rule: (state: InlineState, silent: boolean) => boolean): void;
-        };
-    };
     renderer: { rules: Record<string, (tokens: ImageToken[], index: number) => string> };
     utils: { escapeHtml(text: string): string };
 };
-
-const LATEX_SPANS = [
-    { open: '\\[', close: '\\]', delimiter: '$$' },
-    { open: '\\(', close: '\\)', delimiter: '$' },
-] as const;
-
-/**
- * Inline `\[…\]` and `\(…\)` math. It runs inside markdown-it's inline scanner
- * before the escape rule: code spans are consumed as whole tokens before this
- * rule can see their contents, and fenced or indented code never reaches inline
- * parsing, so literal code keeps its backslashes. A candidate containing a
- * backtick is left alone, since a code span may begin inside it.
- */
-function latexSpanRule(state: InlineState, silent: boolean): boolean {
-    for (const span of LATEX_SPANS) {
-        if (!state.src.startsWith(span.open, state.pos)) continue;
-        const start = state.pos + span.open.length;
-        const close = state.src.indexOf(span.close, start);
-        if (close < 0 || close + span.close.length > state.posMax) continue;
-        const content = state.src.slice(start, close);
-        if (!content.trim() || content.includes('`')) continue;
-        if (!silent) {
-            const token = state.push('or3_latex_math', '', 0);
-            token.content = content;
-            token.markup = span.delimiter;
-        }
-        state.pos = close + span.close.length;
-        return true;
-    }
-    return false;
-}
 
 /**
  * Documents have no math node, so math is stored as its `$`-delimited source
@@ -66,8 +24,8 @@ const LatexDelimiters = Extension.create({
         return {
             markdown: {
                 parse: {
-                    setup(markdownit: MarkdownItLike) {
-                        markdownit.inline.ruler.before('escape', 'or3_latex_math', latexSpanRule);
+                    setup(markdownit: MathMarkdownParser) {
+                        registerLatexSpans(markdownit, 'or3_latex_math', { display: '$$', inline: '$' });
                         markdownit.renderer.rules.or3_latex_math = (tokens, index) => {
                             const token = tokens[index]!;
                             return markdownit.utils.escapeHtml(`${token.markup}${token.content}${token.markup}`);

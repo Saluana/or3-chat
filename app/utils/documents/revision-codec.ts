@@ -1,5 +1,6 @@
 import type { TipTapDocument } from '~/types/database';
 import { sha256Hex as sha256 } from '~~/shared/runtime-crypto';
+import { bytesToBase64 } from '../bytes-to-base64';
 
 export const REVISION_CHUNK_MAX_CHARS = 48 * 1024;
 export const REVISION_SYNC_PAYLOAD_MAX_BYTES = 56 * 1024;
@@ -34,12 +35,7 @@ export function isCorruptRevision(error: unknown): boolean {
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
-    let binary = '';
-    const stride = 0x8000;
-    for (let offset = 0; offset < bytes.length; offset += stride) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + stride));
-    }
-    return btoa(binary)
+    return bytesToBase64(bytes)
         .replaceAll('+', '-')
         .replaceAll('/', '_')
         .replace(/=+$/u, '');
