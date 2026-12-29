@@ -74,6 +74,17 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         }
     });
 
+    it('preserves quoted display names in generated modules and settings', () => {
+        const directory = tempDir('or3-sdk-cli-name-');
+        const name = `Sam's "Tools" $& More`;
+        createV2Package({ pluginId: 'or3.tools', directory, name });
+        for (const file of ['client.mjs', '.authoring/profile.config.mjs']) {
+            expect(readFileSync(resolve(directory, file), 'utf8')).toContain(`name: ${JSON.stringify(name)}`);
+        }
+        const schema = JSON.parse(readFileSync(resolve(directory, 'settings.schema.json'), 'utf8'));
+        expect(schema.title).toBe(`${name} Settings`);
+    });
+
     it('links an existing host locally and rejects missing or incompatible hosts', () => {
         const directory = createPortable('or3-sdk-cli-dev-');
         expect(() => resolveDevHost(directory)).toThrow('No OR3 host is linked');

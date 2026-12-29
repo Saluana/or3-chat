@@ -182,11 +182,13 @@ export function createV2Package(options: CreateCommandOptions): {
         if (!existsSync(resolve(templateRoot, file))) continue;
         const path = resolve(root, file);
         if (!existsSync(path)) continue;
-        writeFileSync(
-            path,
-            readFileSync(path, 'utf8')
-                .replaceAll('or3.example-plugin', pluginId)
-                .replaceAll('Example Plugin', displayName)
+        const source = readFileSync(path, 'utf8').replaceAll('or3.example-plugin', pluginId);
+        // The schema embeds the name inside a title. Modules use a complete
+        // string literal. Replacement callbacks also keep "$&" and "$'" literal.
+        const encoded = JSON.stringify(displayName);
+        writeFileSync(path, file.endsWith('.json')
+            ? source.replaceAll('Example Plugin', () => encoded.slice(1, -1))
+            : source.replaceAll("'Example Plugin'", () => encoded)
         );
     }
 
