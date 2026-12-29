@@ -1131,10 +1131,9 @@ export class AcpAdapter implements AgentAdapter {
     /** A question the agent isn't waiting on. It outlives this turn, so nothing here keeps track of it. */
     private showForm(turn: Turn, params: unknown): void {
         const form = this.readForm(turn, params);
-        if (!form) turn.missedQuestion = true;
-        else turn.emit({
+        if (!form || !turn.emit({
             ...this.formEvent(form), approvalId: `ask-${randomUUID()}`, expiresAt: Date.now() + DETACHED_QUESTION_MS, detached: true,
-        });
+        })) turn.missedQuestion = true;
     }
 
     /** Answers are information for the agent. They never grant a permission. */

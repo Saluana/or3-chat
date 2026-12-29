@@ -1056,6 +1056,24 @@ test('a queued message that never left goes back in front, with its files', asyn
     assert.equal(count, 2);
 });
 
+test('an unsaved detached question leaves a notice with the completed reply', async t => {
+    const s = await setupCodex(t);
+    const append = s.store.appendEvent.bind(s.store);
+    s.store.appendEvent = (ownerId, event, files) => {
+        if (event.type === 'question.prompt') throw Error('disk full');
+        return append(ownerId, event, files);
+    };
+    const turn = await s.send('[elicit]' + JSON.stringify({
+        _meta: { codex: { delivery: 'async' } },
+        requestedSchema: { type: 'object', properties: { color: { type: 'string' } } },
+    }));
+    await s.wait(turn, 'completed');
+    assert.equal(s.store.listApprovals(owner).length, 0);
+    const messages = s.store.listMessages(owner, s.thread.id);
+    assert.deepEqual(messages.map(message => message.role), ['user', 'assistant', 'system']);
+    assert.match(messages.at(-1)!.content, /asked a question/);
+});
+
 test('a question the agent did not wait for stays until it is answered, and the answer starts the next reply', async (t) => {
     const s = await setupCodex(t);
     const form = { message: 'Which color?', _meta: { codex: { delivery: 'async' } }, requestedSchema: { type: 'object', properties: {
