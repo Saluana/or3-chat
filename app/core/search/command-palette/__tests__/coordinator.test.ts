@@ -99,6 +99,33 @@ describe('createPaletteCoordinator', () => {
         vi.useRealTimers();
     });
 
+    it('applies the Minimal Chat command list to empty searches', async () => {
+        const { MINIMAL_CHAT_PROFILE } = await import('~/core/workspace-profiles/builtins');
+        const { resolveWorkspaceProfile } = await import('~/core/workspace-profiles/resolver');
+        const { resolvedWorkspaceProfile, DEFAULT_WORKSPACE_PROFILE_INVENTORY } =
+            await import('~/core/workspace-profiles/projection');
+        const { createCommandPaletteSource } = await import('../sources/command-source');
+        const { createPaletteCoordinator } = await import('../coordinator');
+        const previous = resolvedWorkspaceProfile.value;
+        for (const [order, id] of ['new-document', 'open-dashboard', 'new-chat'].entries()) {
+            registerPaletteCommand({ id, label: id, order }, () => ({ ok: true }));
+        }
+        registerPaletteSource(createCommandPaletteSource());
+        const coordinator = createPaletteCoordinator();
+        try {
+            resolvedWorkspaceProfile.value = resolveWorkspaceProfile(
+                MINIMAL_CHAT_PROFILE, DEFAULT_WORKSPACE_PROFILE_INVENTORY,
+                { maxDesktopPanes: 3, mobilePolicy: 'single-pane' }
+            );
+            await coordinator.ensureWarm();
+            expect(coordinator.getSnapshot().results.map(row => row.recordId))
+                .toEqual(['new-chat', 'open-dashboard']);
+        } finally {
+            coordinator.dispose();
+            resolvedWorkspaceProfile.value = previous;
+        }
+    });
+
     it('keeps Settings and Dashboard discovery separate within their shared source', async () => {
         const settings = registerDashboardPlugin({ id: 'palette-filter-settings', label: 'Test settings',
             icon: 'i-lucide-settings', capabilities: ['canAccessSettings'] });

@@ -9,11 +9,11 @@ import { subscribeDashboardRegistry } from '~/composables/dashboard/useDashboard
 import { parsePaletteQuery } from './parse-query';
 import {
     getPaletteAliasMap,
-    listPaletteCommands,
     listPaletteSources,
     subscribePaletteRegistry,
 } from './registry';
 import { resourceToResult } from './group-hits';
+import { listProfileCommands } from './sources/command-source';
 import {
     buildFallbackPalettePreview,
     buildUnavailablePalettePreview,
@@ -594,14 +594,7 @@ export function createPaletteCoordinator(options?: {
     ): PaletteResult[] {
         const out: PaletteResult[] = [];
         if (kind === 'all' || categoryId === 'command') {
-            const commands = listPaletteCommands()
-                .slice()
-                .sort(
-                    (a, b) =>
-                        (a.order ?? 200) - (b.order ?? 200) ||
-                        a.id.localeCompare(b.id)
-                )
-                .slice(0, PALETTE_EMPTY_COMMANDS);
+            const commands = listProfileCommands().ordered.slice(0, PALETTE_EMPTY_COMMANDS);
             out.push(...commands.map(commandToResult));
         }
 
