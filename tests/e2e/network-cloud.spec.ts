@@ -18,7 +18,7 @@ test('managed network optimizations preserve authenticated storage, sync and mod
     expect(login.ok(), await login.text()).toBe(true);
     // The production build sets Secure cookies; pass the disposable cookie
     // explicitly for this loopback HTTP-only test harness.
-    const cookie = (await request.storageState()).cookies.filter(item => item.name === 'or3_access')
+    const cookie = (await request.storageState()).cookies.filter(item => /^(?:__Host-)?or3_access$/.test(item.name))
         .map(item => `${item.name}=${item.value}`).join('; ');
     expect(cookie).toBeTruthy();
     const headers = { ...intent, cookie };
@@ -201,7 +201,7 @@ test('managed network optimizations preserve authenticated storage, sync and mod
                         !['cookie', 'set-cookie', 'authorization', 'proxy-authorization'].includes(header.name.toLowerCase()));
                 }
             }
-            expect(JSON.stringify(har)).not.toContain(cookie.slice('or3_access='.length));
+            expect(JSON.stringify(har)).not.toContain(cookie.slice(cookie.indexOf('=') + 1));
             const path = info.outputPath('network-sanitized.har');
             await writeFile(path, JSON.stringify(har));
             await info.attach('network-sanitized.har', { path, contentType: 'application/json' });

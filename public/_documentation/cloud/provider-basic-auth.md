@@ -138,7 +138,9 @@ OR3_AUTH_INVITE_TOKEN_TTL_SECONDS=604800
 - Use long random secrets for `OR3_BASIC_AUTH_JWT_SECRET` and `OR3_BASIC_AUTH_REFRESH_SECRET`.
 - The provider validates both secrets in strict mode. The wizard copies the JWT secret into the refresh-secret setting when a separate value is not entered.
 - Keep bootstrap credentials only for initial provisioning. Rotate/remove afterward.
-- `OR3_BASIC_AUTH_ROTATION_GRACE_MS` defaults to `30000`. During this window, concurrent tabs recover the same session using the previous refresh cookie and its matching HttpOnly `or3_refresh_proof` cookie. Existing active sessions receive both cookies on their next refresh.
+- `OR3_BASIC_AUTH_ROTATION_GRACE_MS` defaults to `30000`. During this window, concurrent tabs recover the same session using the previous refresh cookie and its matching HttpOnly refresh-proof cookie. Existing active sessions receive both cookies on their next refresh.
+- Production sign-in cookies use `__Host-` names, which browsers accept only over HTTPS and never share between subdomains. A production server on plain HTTP cannot keep users signed in. Upgrading from a version with the older names signs everyone out once; no data is removed. Local development on HTTP is unchanged.
+- Automatic and explicit session refresh share limits of 120 requests per minute per client and per account. Behind a reverse proxy, configure trusted proxy headers; otherwise all visitors count as one client.
 - `OR3_BASIC_AUTH_RATE_LIMIT_BACKEND=memory` is intended only for single-process development; keep the default SQLite backend for clustered deployments.
 - Set `OR3_AUTH_AUTO_PROVISION=false` for closed deployments.
 - Whenever a token is present, registration verifies its signature, expiry, persisted status/token hash, and normalized email before creating the Basic Auth account or session, including in open mode.

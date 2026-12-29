@@ -263,7 +263,7 @@ export interface WizardAnswers {
     storageProvider: WizardStorageProvider;
     /** Maps to `OR3_STORAGE_FS_ROOT`. Must be absolute path. */
     fsRoot?: string;
-    /** Maps to `OR3_STORAGE_FS_TOKEN_SECRET`. 32+ chars recommended. */
+    /** Maps to `OR3_STORAGE_FS_TOKEN_SECRET`. At least 32 characters. */
     fsTokenSecret?: string;
     /** Maps to `OR3_STORAGE_FS_URL_TTL_SECONDS`. Default: 900. */
     fsUrlTtlSeconds: number;

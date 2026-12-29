@@ -56,7 +56,7 @@ export async function prepareS3TestBucket(origin: string) {
             const rules = await readCors();
             await client.send(new PutBucketCorsCommand({ Bucket: bucket, CORSConfiguration: { CORSRules: [...rules,
                 { ID: id, AllowedOrigins: [origin], AllowedMethods: ['GET', 'PUT', 'HEAD'],
-                    AllowedHeaders: ['Content-Type', 'Content-MD5', 'x-amz-*'], ExposeHeaders: ['ETag', 'Content-Length'], MaxAgeSeconds: 300 },
+                    AllowedHeaders: ['Content-Type', 'Content-MD5', 'If-None-Match', 'x-amz-*'], ExposeHeaders: ['ETag', 'Content-Length'], MaxAgeSeconds: 300 },
             ] } }));
             corsInstalled = true;
         }
