@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "d146987c4592174aec495d477f9ab2f80c12d35c1f3c09ebe979135d13a86379",
+      "apiSha256": "18bb3bd82daa208c626939d6377f1af650a2d435b0448e39a83034935ab0c3a4",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -6943,7 +6943,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAi.ts",
-                "line": 79,
+                "line": 80,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useChat(\n    msgs: ChatMessage[] = [],\n    initialThreadId?: string,\n    pendingPromptId?: string,\n    options: { historyAlreadyLoaded?: boolean; openingPending?: Promise<boolean | undefined>; forceForeground?: boolean; excludedTools?: readonly string[]; toolDraftId?: () => string | undefined; paneBindingOwnedByView?: boolean } = {}\n);"
               }
@@ -6952,7 +6952,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAi.ts",
-              "line": 79,
+              "line": 80,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useChat(\n    msgs: ChatMessage[] = [],\n    initialThreadId?: string,\n    pendingPromptId?: string,\n    options: { historyAlreadyLoaded?: boolean; openingPending?: Promise<boolean | undefined>; forceForeground?: boolean; excludedTools?: readonly string[]; toolDraftId?: () => string | undefined; paneBindingOwnedByView?: boolean } = {}\n);"
             }

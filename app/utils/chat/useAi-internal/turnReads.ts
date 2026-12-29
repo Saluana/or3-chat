@@ -7,19 +7,22 @@ import { err } from '~/utils/errors';
 // record or empty history changes what we send. Replay only standalone reads,
 // never filters, saves, admission checks or provider calls.
 export async function readTurnInput<T>(db: Or3DB, current: () => boolean, query: () => Promise<T>): Promise<T> {
-    if (Dexie.currentTransaction) return query();
+    // Dexie returns null outside a transaction despite its non-null declaration.
+    const transaction = Dexie.currentTransaction as typeof Dexie.currentTransaction | null;
+    if (transaction) return query();
+    const canRetry = () => current() && !db.isRetired;
     const connection = nativeConnection(db);
     try {
         return await query();
     } catch (cause) {
-        if (!readInterruption(cause) || !current() || db.isRetired) throw cause;
+        if (!readInterruption(cause) || !canRetry()) throw cause;
         if (connection) resetDroppedConnection(db, cause, connection);
         await new Promise(resolve => setTimeout(resolve, SHORT_RETRY_DELAYS_MS[0]));
-        if (!current() || db.isRetired) throw cause;
+        if (!canRetry()) throw cause;
         try {
             return await query();
         } catch (second) {
-            if (!readInterruption(second) || !current()) throw second;
+            if (!readInterruption(second) || !canRetry()) throw second;
             throw err('ERR_DB_READ_FAILED', 'Could not read conversation data.', {
                 source: 'storage', cause: second,
             });
