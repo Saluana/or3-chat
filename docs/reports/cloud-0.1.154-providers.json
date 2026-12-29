@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-29",
+  "node": "24.24.0",
+  "packages": [
+    {
+      "name": "or3-provider-convex",
+      "version": "0.0.34",
+      "sourceCommit": "957270b77a1d8f759cd686c9e6acf524e14aa471",
+      "tag": "v0.0.34",
+      "integrity": "sha512-v+HvfZ/CQEqFVjTjmUTEbmTTNKZJxjAYcnUTct8RDWXOK1TYIzb6qQF/VJrfR0QH9/PK7RiEeLTIOceoh7VNMw==",
+      "shasum": "de336c75c329c9aad569b5fbfb568e842695fa3b",
+      "tarball": "https://registry.npmjs.org/or3-provider-convex/-/or3-provider-convex-0.0.34.tgz",
+      "registryVerifiedAt": "2026-12-29T22:45:14.659Z",
+      "previousVersion": "0.0.33",
+      "workflow": "https://github.com/Saluana/or3-provider-convex/actions/runs/52575992842",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-fs",
+      "version": "0.0.22",
+      "sourceCommit": "51ea9ca3d5145bf7d048ab30cf82f5de7ff4c519",
+      "tag": "v0.0.22",
+      "integrity": "sha512-NwsqOIaNdrmToa3zonezBOganG7kNhyQkp1jIoeN2mImXO9BNv3LIZGZvFKuEfQ/qYSG3NAo5CCgziTVcrDuBg==",
+      "shasum": "c225e232eb569c2f1e3895169d56dc31df024aba",
+      "tarball": "https://registry.npmjs.org/or3-provider-fs/-/or3-provider-fs-0.0.22.tgz",
+      "registryVerifiedAt": "2026-12-29T22:45:14.649Z",
+      "previousVersion": "0.0.21",
+      "workflow": "https://github.com/Saluana/or3-provider-fs/actions/runs/52609528201",
+      "workflowConclusion": "success",
+      "registryMatchesWorkflowArchive": true
+    },
+    {
+      "name": "or3-provider-s3",
+      "version": "0.0.24",
+      "sourceCommit": "b697a7eafe21a237ee869089dc3cfd1f754502d9",
+      "tag": "v0.0.24",
+      "integrity": "sha512-PdDNF09nvfv4mK7uZhB+RZUXpNqpV0LQM1e0fiD3Nl13bM8ya97KplnU338oD9g1vJ5vKzaJabcmBbjtEcIWBw==",
+      "shasum": "506c1b092172b3342068be7c78eb60665548efd8",
+      "tarball": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.24.tgz",
+      "registryVerifiedAt": "2026-12-29T22:45:14.653Z",
+      "previousVersion": "0.0.23",
+      "workflow": "https://github.com/Saluana/or3-provider-s3/actions/runs/52609844131",
+      "workflowConclusion": "success",
+      "registryMatchesWorkflowArchive": true
+    },
+    {
+      "name": "or3-provider-sqlite",
+      "version": "0.0.43",
+      "sourceCommit": "33fc152fa2bd59d92c4c736931974acaaa808593",
+      "tag": "v0.0.43",
+      "integrity": "sha512-YUZlBOniH02CQnwAmfD0hBgZeaorlxLVCkOtRhWBY24ShFmsH3thRhy4KsSKdIhv6+j33IPOR0NGW/vo4shkJA==",
+      "shasum": "13af71b3cb9774cc84d283a34fa9c2b8074573aa",
+      "tarball": "https://registry.npmjs.org/or3-provider-sqlite/-/or3-provider-sqlite-0.0.43.tgz",
+      "registryVerifiedAt": "2026-12-29T22:45:14.670Z",
+      "previousVersion": "0.0.42",
+      "workflow": "https://github.com/Saluana/or3-provider-sqlite/actions/runs/52609611582",
+      "workflowConclusion": "failure",
+      "registryMatchesWorkflowArchive": true,
+      "note": "The propagation check timed out after a successful publication. The npm tarball matches the workflow archive byte for byte."
+    },
+    {
+      "name": "or3-provider-basic-auth",
+      "version": "0.0.25",
+      "sourceCommit": "67749283907b729cf6eec94d015551be6c290c8e",
+      "tag": "v0.0.25",
+      "integrity": "sha512-66OHQ/nCy4y7cNJTjpVc1EfCGEQzQHSlo64GFc76fSmlHKsWNMvgTqNMmAQDzdWJCw80VgM3VmdlddwEFpqzdA==",
+      "shasum": "80b7f8e6e5e9f1217ec7ec9ffbab19fcd00a19b2",
+      "tarball": "https://registry.npmjs.org/or3-provider-basic-auth/-/or3-provider-basic-auth-0.0.25.tgz",
+      "registryVerifiedAt": "2026-12-29T22:45:14.671Z",
+      "previousVersion": "0.0.24",
+      "workflow": "https://github.com/Saluana/or3-provider-basic-auth/actions/runs/52609533961",
+      "workflowConclusion": "success",
+      "registryMatchesWorkflowArchive": true
+    },
+    {
+      "name": "or3-provider-clerk",
+      "version": "0.0.18",
+      "sourceCommit": "d3ef874cf6206ab4f187d46288b332b428455d6d",
+      "tag": "v0.0.18",
+      "integrity": "sha512-CEAfwEEUhdSEqSje7dEWZwXoHiK8bA9H2SqjvzCkkaoscuo+INp7eIa3qfduPFilbEpDm15edTHYtTLNnOigrA==",
+      "shasum": "f635146d58b905ed54eefc576010c18bc03eba06",
+      "tarball": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.18.tgz",
+      "registryVerifiedAt": "2026-12-29T22:45:14.655Z",
+      "previousVersion": "0.0.17",
+      "workflow": "https://github.com/Saluana/or3-provider-clerk/actions/runs/52609539329",
+      "workflowConclusion": "failure",
+      "registryMatchesWorkflowArchive": true,
+      "note": "The propagation check timed out after a successful publication. The npm tarball matches the workflow archive byte for byte."
+    }
+  ]
+}
