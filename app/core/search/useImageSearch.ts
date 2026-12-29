@@ -137,6 +137,7 @@ export function useImageSearch(
     }
 
     async function runSearch(): Promise<void> {
+        clearTimeout(timeout);
         const raw = query.value.trim();
         const token = ++queryToken;
         if (!raw) {
@@ -211,7 +212,7 @@ export function useImageSearch(
         status.value = 'pending';
         revision.value += 1;
         timeout = setTimeout(() => void runSearch(), 120);
-    });
+    }, { flush: 'sync' });
 
     onScopeDispose(() => {
         clearTimeout(timeout);
