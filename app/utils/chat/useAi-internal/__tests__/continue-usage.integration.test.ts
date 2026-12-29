@@ -47,6 +47,16 @@ function continuationFixture() {
     return { db, request, ctx, accumulator };
 }
 
+it('settles a continuation stopped as its pending claim commits', async () => {
+    const { db, request, ctx } = continuationFixture();
+    useHooks()._engine.addAction('db.messages.upsert:action:after', () => cancelRequest(request));
+    await continueMessageImpl(ctx, 'assistant');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await db.messages.get('assistant')).toMatchObject({
+        pending: false, error: 'stopped', data: { content: 'Hello', generation_state: 'aborted' },
+    });
+});
+
 it('keeps repeated digits in the visible and saved continuation', async () => {
     const { db, ctx, accumulator } = continuationFixture();
     await db.messages.update('assistant', { error: 'stream_interrupted', data: { content: 'Total: 100' } });
@@ -236,6 +246,9 @@ it.each([false, true])('persists measured continuation usage through canonical r
         yield { type: 'done' };
     });
     const { db, request, ctx } = continuationFixture();
+    const priorPrefix = await captureUsagePrefix({ model: 'model', messages: [{ role: 'user', content: 'Continue this' }], countText: countTokensApprox });
+    const prior = attachRequestUsage(priorPrefix, { prompt_tokens: 100, completion_tokens: 10 }, { requestId: 'first', iteration: 1, measuredAt: 1 });
+    await db.messages.update('assistant', { data: { content: 'Hello', plugin_owned: 'preserve', usage: prior } });
     await continueMessageImpl(ctx, 'assistant');
     const wire = provider.mock.calls[0]?.[0].orMessages;
     expect(wire).toEqual([
@@ -248,6 +261,7 @@ it.each([false, true])('persists measured continuation usage through canonical r
     const stored = (await db.messages.get('assistant'))!; const canonical = storedMessagesToCanonicalTranscript([stored])[0]!;
     expect(canonical.content).toBe('Hello world');
     expect(canonical.usage).toMatchObject({ prompt_tokens: 456, completion_tokens: 12, request_id: 'continued-request', iteration: 1, prefix_message_count: 2 });
+    expect(canonical.usage?.totals).toMatchObject({ requests: 2, prompt_tokens: 556, completion_tokens: 22 });
     expect(stored.data).toMatchObject({ plugin_owned: 'preserve' }); expect(stored.pending).toBe(false);
     expect(provider).toHaveBeenCalledOnce(); expect((await db.messages.toArray()).map((row) => row.id).sort()).toEqual(['assistant', 'user']);
     expect(request.phase.value).toBe('terminal');

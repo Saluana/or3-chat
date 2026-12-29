@@ -354,15 +354,17 @@ export function projectTranscriptForOpenRouter(
     input = resolveLegacyToolParents(input);
     const durableResultByCall = new Map(input.filter((record) => record.kind === 'tool_result' && record.callId)
         .map((record) => [toolResultKey(record.threadId, record.parentAssistantId, record.callId!), record]));
-    // A result whose recorded assistant is absent (superseded by a retry or
-    // removed) answers no call in this history; providers reject the request.
-    const assistantIds = new Set(input.filter((record) => record.kind === 'assistant')
-        .map((record) => JSON.stringify([record.threadId, record.id])));
+    // A saved assistant can survive a partial write without its original
+    // calls. Validate linked results against the call, not just the assistant.
+    const calls = new Set(input.flatMap((record) => record.kind === 'assistant'
+        ? record.toolCalls.map((call) => toolResultKey(record.threadId, record.id, call.callId))
+        : []));
     return reconcileTranscriptToolState(input).flatMap((record) => {
-        if (record.kind === 'tool_result' && record.callId
-            && durableResultByCall.get(toolResultKey(record.threadId, record.parentAssistantId, record.callId)) !== record) return [];
-        if (record.kind === 'tool_result' && record.parentAssistantId
-            && !assistantIds.has(JSON.stringify([record.threadId, record.parentAssistantId]))) return [];
+        if (record.kind === 'tool_result') {
+            if (!record.callId) return [];
+            const key = toolResultKey(record.threadId, record.parentAssistantId, record.callId);
+            if (durableResultByCall.get(key) !== record || (record.parentAssistantId && !calls.has(key))) return [];
+        }
         const toolCalls: ToolCall[] | undefined = record.toolCalls.length
             ? record.toolCalls.map((call) => ({
                   id: call.callId,
