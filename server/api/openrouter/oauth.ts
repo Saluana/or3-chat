@@ -41,7 +41,6 @@ export default defineEventHandler(async event => {
     }
     if (event.method !== 'GET') throw createError({ statusCode: 405 });
     const cookie = getCookie(event, name);
-    deleteCookie(event, name, options);
     let connected = false;
     let stage = 'callback-validation';
     try {
@@ -56,6 +55,7 @@ export default defineEventHandler(async event => {
             || typeof query.state !== 'string' || typeof transaction.state !== 'string'
             || Buffer.byteLength(query.state) !== Buffer.byteLength(transaction.state)
             || !timingSafeEqual(Buffer.from(query.state), Buffer.from(transaction.state))) throw new Error('Invalid transaction');
+        deleteCookie(event, name, options);
         requireCan(session, 'workspace.write', { kind: 'workspace', id: session.workspace.id });
         stage = 'code-exchange';
         const response = await fetchWithResponseDeadline('https://openrouter.ai/api/v1/auth/keys', {
