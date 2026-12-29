@@ -86,7 +86,10 @@ export function freezeDocumentForAi(editor: Editor): DocumentAiFrozenSnapshot {
     const selectionContent = (Array.isArray(sliceJson) ? sliceJson : sliceJson ? [sliceJson] : []) as JSONContent[];
     return {
         content, blocks,
-        selection: { from, to, text: editor.state.doc.textBetween(from, to, '\n'),
+        selection: {
+            from, to,
+            text: editor.state.doc.textBetween(from, to, '\n', (node) =>
+                node.type.name === 'hardBreak' ? '\n' : node.type.spec.leafText?.(node) ?? ''),
             content: selectionContent, openStart: slice.openStart, openEnd: slice.openEnd },
     };
 }

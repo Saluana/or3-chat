@@ -68,6 +68,13 @@ describe('document AI operations', () => {
         expect(() => parseDocumentAiOperations({})).toThrow(/operations array/iu);
     });
 
+    it('keeps hard line breaks in the text sent to Document AI for a selection', () => {
+        const current = makeEditor();
+        current.commands.setContent('<p>Unit 4<br>123 Main St</p>');
+        current.commands.setTextSelection({ from: 1, to: 19 });
+        expect(freezeDocumentForAi(current).selection?.text).toBe('Unit 4\n123 Main St');
+    });
+
     it('freezes selection TipTap JSON with marks and applies replace_selection without flattening', () => {
         const current = makeEditor();
         current.commands.setContent({
