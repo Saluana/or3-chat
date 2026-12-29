@@ -977,6 +977,18 @@ describe('background streaming helpers', () => {
         localStorage.clear();
     });
 
+    it('returns an accepted job even when the browser cannot cache availability', async () => {
+        const fetch = vi.fn().mockResolvedValue(createJsonResponse({ jobId: 'accepted', status: 'streaming', historyVersion: 1 }));
+        vi.stubGlobal('fetch', fetch);
+        const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new DOMException('Storage full', 'QuotaExceededError');
+        });
+        try {
+            await expect(startTurn()).resolves.toMatchObject({ jobId: 'accepted', status: 'streaming' });
+            expect(fetch).toHaveBeenCalledOnce();
+        } finally { write.mockRestore(); }
+    });
+
     it('startBackgroundStream sets availability cache', async () => {
         const fetchMock = vi.fn().mockResolvedValue(
             createJsonResponse({
