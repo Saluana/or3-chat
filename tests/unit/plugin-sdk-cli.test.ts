@@ -87,6 +87,17 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         expect(resolveDevHost(directory)).toBe(repoRoot);
     });
 
+    it('leaves existing project files intact when scaffolding would overwrite them', () => {
+        const directory = tempDir('or3-sdk-cli-existing-');
+        const packagePath = resolve(directory, 'package.json');
+        const original = '{"name":"my-project"}';
+        writeFileSync(packagePath, original);
+        expect(() => createV2Package({ pluginId: 'or3.example', directory }))
+            .toThrow(/overwrite.*package\.json/);
+        expect(readFileSync(packagePath, 'utf8')).toBe(original);
+        expect(() => readFileSync(resolve(directory, 'or3.manifest.json'))).toThrow(/ENOENT/);
+    });
+
     it('ships a portable-v1 authoring generator that matches the committed descriptors', () => {
         const templateRoot = resolve(repoRoot, 'packages/plugin-sdk/templates/portable-v1');
         const { files } = buildPortableTemplateArtifacts() as {
