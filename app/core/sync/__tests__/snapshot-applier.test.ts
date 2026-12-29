@@ -1224,7 +1224,8 @@ it('P0-5.3 explicit recovery checks parents, creates a new put and retains linke
     const provider = { pull: async () => ({ historyIncarnation: 'J', changes: [], nextCursor: 0, hasMore: false, requiresSnapshot: false }) } as unknown as SyncProvider;
     await db.sync_quarantine.put({ id: 'held-parent', variant: 'history_reset', sourceIncarnation: 'I', accountId: 'user',
         tableName: 'messages', pk: 'orphan', status: 'quarantined', source: 'snapshot_apply', diagnostics: [], quarantinedAt: 1,
-        op: { operation: 'put', payload: { id: 'orphan', thread_id: 'missing-parent' } } });
+        op: { operation: 'put', payload: { id: 'orphan', thread_id: 'missing-parent', role: 'user',
+            data: { content: 'saved text' }, index: 0, deleted: false, created_at: 1, updated_at: 1, clock: 1 } } });
     await expect(recoverHistoryPut(db, provider, { workspaceId: 'workspace-1', principalId: 'user' }, 'held-parent', 'J')).rejects.toThrow(/parent/);
     expect(await db.pending_ops.count()).toBe(0);
     const originalId = testUuid('original-held');
@@ -1236,6 +1237,18 @@ it('P0-5.3 explicit recovery checks parents, creates a new put and retains linke
     expect(action?.stamp.opId).not.toBe(originalId);
     expect(await db.kv.get('saved')).toMatchObject({ value: 'original' });
     expect(await db.sync_quarantine.get('held-put')).toMatchObject({ status: 'repaired', repairedOpId: action?.id, op: { stamp: { opId: originalId } } });
+
+    const scope = { workspaceId: 'workspace-1', principalId: 'user' };
+    await db.tombstones.put({ id: 'threads:missing-parent', tableName: 'threads', pk: 'missing-parent', clock: 7, deletedAt: 1 });
+    await db.sync_quarantine.put({ id: 'thread', variant: 'history_reset', sourceIncarnation: 'I', accountId: 'user',
+        tableName: 'threads', pk: 'missing-parent', status: 'quarantined', source: 'snapshot_apply', diagnostics: [], quarantinedAt: 1,
+        op: { operation: 'put', payload: { id: 'missing-parent', title: 'saved', status: 'ready',
+            pinned: false, deleted: false, created_at: 1, updated_at: 1, clock: 1 } } });
+    expect(await recoverHistoryPut(db, provider, scope, 'thread', 'J')).toBe(true);
+    expect(await db.threads.get('missing-parent')).toMatchObject({ clock: 8, deleted: false });
+    expect(await db.tombstones.get('threads:missing-parent')).toBeUndefined();
+    expect(await recoverHistoryPut(db, provider, scope, 'held-parent', 'J')).toBe(true);
+    expect((await db.messages.get('orphan'))?.data).toMatchObject({ content: 'saved text' });
     } finally {
         session.mockRestore();
         client.evictWorkspaceDb('workspace-1', { force: true });
