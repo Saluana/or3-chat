@@ -270,6 +270,21 @@ describe('setting up a cloud agent', () => {
 });
 
 describe('a cloud chat', () => {
+    it('keeps an answer in the other split unread until that pane gains focus', async () => {
+        const { server, cloud } = await start();
+        const turn = server.add('Question', { state: 'fetched' });
+        const wrapper = await pane();
+        await wrapper.setProps({ focused: false });
+        server.answer(turn.requestId, 'Split reply');
+        await cloud.refresh('grok-1');
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushPromises();
+        expect(wrapper.text()).toContain('Split reply');
+        expect(cloud.unread('grok-1')).toBe(true);
+        await wrapper.setProps({ focused: true });
+        expect(cloud.unread('grok-1')).toBe(false);
+    });
+
     it('places the recorded arrival time on the reply separately from the read receipt', async () => {
         const { server } = await start();
         const readAt = Date.now() - 60_000;

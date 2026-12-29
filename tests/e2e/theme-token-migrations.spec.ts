@@ -2253,6 +2253,60 @@ for (const theme of ['retro', 'cyberpunk'] as const) test('empty chat: ' + theme
     expect(assets).toEqual([]);
 });
 
+test('blank split dash follows streaming, unread and pane focus', async ({ page }, info) => {
+    let finish!: () => void;
+    const reply = new Promise<void>(resolve => { finish = resolve; });
+    await page.route('**/api/__or3-e2e/chat/completions', async route => {
+        await reply;
+        await route.fulfill({
+            contentType: 'text/event-stream',
+            body: 'data: {"choices":[{"delta":{"content":"Split reply"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
+        });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openResponsiveChat(page, 'blank', 'light');
+    await page.goto('/__or3-chat-journey-test?workspace=1');
+    await expect(page.getByTestId('production-chat-journey')).toBeVisible();
+    await expect(page.locator('.chat-empty-state')).toBeVisible();
+    await page.goto('/chat');
+    const first = page.locator('.workspace-tab').first();
+    const status = first.locator('.workspace-tab-status');
+    // Blank uses 90% UI zoom, so computed CSS widths can be fractional.
+    const size = () => status.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]);
+    const idleDash = (tab: Locator) => tab.evaluate(el => getComputedStyle(el, '::before').content);
+    const captureStrip = async (name: string) => {
+        const path = info.outputPath(name + '.png');
+        await page.locator('.workspace-tab-bar').screenshot({ path });
+        await info.attach(name, { path, contentType: 'image/png' });
+    };
+    try {
+        await page.getByRole('textbox', { name: 'Message input' }).fill('Check the split view');
+        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        await expect(status).toHaveClass(/is-streaming/);
+        await expect.poll(size).toEqual([7, 7]);
+        await page.getByRole('button', { name: 'New split', exact: true }).click();
+        await expect(first).toHaveAttribute('aria-selected', 'false');
+        await expect.poll(size).toEqual([21, 2]);
+        expect(await first.evaluate(el => parseFloat(getComputedStyle(el).paddingRight))).toBeCloseTo(30, 1);
+        await expect.poll(() => status.evaluate(el => getComputedStyle(el, '::after').animationName))
+            .toBe('blank-split-stream');
+        await captureStrip('split-streaming');
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await expect.poll(() => status.evaluate(el => getComputedStyle(el, '::after').animationName))
+            .toBe('none');
+    } finally {
+        finish();
+    }
+    await expect(status).toHaveClass(/is-unread/);
+    await expect.poll(size).toEqual([21, 3]);
+    await captureStrip('split-unread');
+    await first.click();
+    await expect(status).toHaveCount(0);
+    await expect.poll(() => idleDash(first)).toBe('none');
+    await expect.poll(() => idleDash(page.locator('.workspace-tab').nth(1))).toBe('""');
+    await captureStrip('split-idle');
+});
+
 test('empty chat: split pane actions target the clicked pane and cancel preserves drafts', async ({ page }, info) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openResponsiveChat(page, 'blank', 'light');

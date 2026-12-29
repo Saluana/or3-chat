@@ -322,10 +322,11 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Live text that a slower history read may not contain yet. */
     const replyTail = new Map<string, { seq: number; delta: string }[]>();
     const reasoningTail = new Map<string, { seq: number; delta: string }[]>();
-    const panes = new Map<symbol, string>();
+    // All mounted panes need history updates. Only a focused one can acknowledge replies.
+    const panes = new Map<symbol, { threadId: string; focused: () => boolean }>();
     const defaultPane = Symbol();
-    const visible = (id: string) => (typeof document === 'undefined' || !document.hidden) &&
-        [...panes.values()].includes(id);
+    const reading = (id: string) => (typeof document === 'undefined' || !document.hidden) &&
+        [...panes.values()].some(pane => pane.threadId === id && pane.focused());
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let refreshing = false;
     let refreshAgain = false;
@@ -678,7 +679,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                     if (event.seq > 0) lastMessageSeq.set(threadId, event.seq);
                 }
                 if (thread && event.role === 'assistant' && !event.incomplete && !thread.muted) {
-                    if (visible(threadId)) void markRead(threadId);
+                    if (reading(threadId)) void markRead(threadId);
                     else if (event.seq > (snapshotSeq ?? 0)) thread.unreadCount += 1;
                 }
                 break;
@@ -836,7 +837,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (state.status !== 'ready') await nextTick();
             if (revision !== refreshRevision) return superseded();
             // Ordinary unread briefings already have their title and count in the snapshot.
-            const wanted = new Set(panes.values());
+            const wanted = new Set([...panes.values()].map(pane => pane.threadId));
             for (const item of snapshot.needsYou) {
                 if (item.threadId && item.kind !== 'unread_briefing') wanted.add(item.threadId);
             }
@@ -945,8 +946,8 @@ export function createAgentSession(options: AgentSessionOptions) {
             answerDrafts.delete(approvalId);
         }
         state.approvals = state.approvals.filter(a => a.threadId !== threadId);
-        for (const [pane, id] of panes) if (id === threadId) panes.delete(pane);
-        state.activeThreadId = [...panes.values()].at(-1) ?? null;
+        for (const [pane, view] of panes) if (view.threadId === threadId) panes.delete(pane);
+        state.activeThreadId = [...panes.values()].at(-1)?.threadId ?? null;
         for (const listener of removalListeners) listener(threadId);
     }
 
@@ -1990,19 +1991,19 @@ export function createAgentSession(options: AgentSessionOptions) {
     // A read is a point-in-time acknowledgement. A view lease would outlive a hidden tab.
     async function markRead(threadId: string) {
         const thread = state.threads.find((t) => t.id === threadId);
-        if (!thread || !visible(threadId)) return;
+        if (!thread || !reading(threadId)) return;
         thread.unreadCount = 0;
         await mutate('PATCH', connectorApi.thread(threadId), { markRead: true }, '');
     }
 
-    async function openThread(threadId: string | null, pane = defaultPane) {
+    async function openThread(threadId: string | null, pane = defaultPane, focused = () => true) {
         panes.delete(pane);
-        if (threadId) panes.set(pane, threadId);
-        state.activeThreadId = [...panes.values()].at(-1) ?? null;
+        if (threadId) panes.set(pane, { threadId, focused });
+        state.activeThreadId = [...panes.values()].at(-1)?.threadId ?? null;
         if (!threadId || !state.threads.some((t) => t.id === threadId)) return;
         const revision = refreshRevision;
         const loaded = await readForPane(threadId);
-        if (panes.get(pane) !== threadId) return;
+        if (panes.get(pane)?.threadId !== threadId) return;
         // Retry transient failures through the same bounded backoff used after reconnect.
         if (loaded === undefined && revision === refreshRevision) scheduleRefresh();
         if (loaded && state.threads.find(t => t.id === threadId)?.unreadCount) await markRead(threadId);

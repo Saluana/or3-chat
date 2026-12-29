@@ -576,6 +576,7 @@ import { useDeepLinkDocumentPreview } from '~/composables/core/useDeepLinkDocume
 import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
 import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
+import { CLOUD_PANE } from '~/composables/agents/cloud/useCloudAgents';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
@@ -1401,6 +1402,9 @@ function buildPaneProps(
         recordId: pane.documentId ?? null,
         postType: app?.postType ?? pane.mode,
         postApi: panePluginApi?.posts ?? null,
+        ...((pane.mode === AGENT_PANE || pane.mode === CLOUD_PANE) && {
+            focused: paneIndex === activePaneIndex.value && !showDashboardModal.value,
+        }),
         ...(shopTab && { focused: paneIndex === activePaneIndex.value && shopTab.id === tabIdForPane(pane.id) }),
     };
 }

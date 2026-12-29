@@ -413,10 +413,15 @@ Open tabs share a workspace-scoped subscription to chat and document titles.
 Renaming a record updates its tab label. Reordering tabs reuses the same data.
 
 The sidebar shows a spinner during generation and a blue dot for an unread
-response. Tabs use a solid dot for unread responses. In both places, an
-amber diamond means a connector needs
-approval, and red indicates an error. Opening the conversation clears its
-new-response or error marker. Approval markers remain until the request is
+response. Tabs normally use a solid dot for unread responses. In the Blank
+theme, a centered dash marks a tab visible in another pane. A gray dash
+means idle. A blue segment moves along the dash while a reply streams and
+stays still with reduced motion. A solid blue dash means a new reply arrived
+while you were working elsewhere. Focus that pane to clear the unread marker.
+
+In both the sidebar and tabs, an amber diamond means a connector needs
+approval, and red indicates an error. Focusing the conversation clears its
+error marker. Approval markers remain until the request is
 resolved. Unseen results survive reloads in the same browser tab, scoped to
 your account and workspace. Open **Notifications → Activity Center** to
 inspect recent runs when the dashboard is available.

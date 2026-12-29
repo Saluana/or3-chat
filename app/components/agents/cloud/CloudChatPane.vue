@@ -30,7 +30,7 @@ import CloudComposer from './CloudComposer.vue';
 import CloudNotice, { type CloudNoticeAction } from './CloudNotice.vue';
 
 defineOptions({ inheritAttrs: false });
-const props = defineProps<{ recordId?: string | null; paneId: string; tabId?: string }>();
+const props = withDefaults(defineProps<{ recordId?: string | null; paneId: string; tabId?: string; focused?: boolean }>(), { focused: true });
 const { $theme } = useNuxtApp();
 const composerShell = computed(() => getComposerShell($theme.activeTheme.value));
 const cloud = useCloudAgents();
@@ -128,10 +128,10 @@ watch(shown, (next, _, cleanup) => {
     cleanup(following.stop);
 }, { immediate: true });
 watch([waiting, () => chat.value?.outgoing?.unsure], () => follow?.plan());
-watch(() => shown.value && !document.hidden && cloud.unread(id.value), unread => {
+watch(() => props.focused && shown.value && !document.hidden && cloud.unread(id.value), unread => {
     if (unread && chat.value?.loaded) cloud.markSeen(id.value);
 }, { immediate: true, flush: 'post' });
-const onVisible = () => { if (!document.hidden && shown.value) cloud.markSeen(shown.value); };
+const onVisible = () => { if (props.focused && !document.hidden && shown.value) cloud.markSeen(shown.value); };
 onMounted(() => {
     clock = setInterval(() => { now.value = Date.now(); }, 5000);
     document.addEventListener('visibilitychange', onVisible);

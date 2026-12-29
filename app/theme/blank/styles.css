@@ -1,6 +1,10 @@
 @import '../_shared/composer-shell-base.css';
 @reference '../../assets/css/main.css';
 
+@keyframes blank-split-stream {
+    to { transform: translateX(12px); }
+}
+
 /*
  * Specificity: the theme stylesheet is attached to <head> at activation, while
  * component-scoped CSS arrives whenever its chunk loads, so a bare
@@ -131,9 +135,51 @@ html[data-theme="blank"] {
         box-shadow: none;
     }
 
-    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
-        box-shadow: inset 0 -2px 0
-            color-mix(in srgb, var(--md-primary) 45%, transparent);
+    /* Forced colors keeps the tab bar's underline and status symbols. */
+    @media (forced-colors: none) {
+        .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
+            position: relative;
+
+            /* Use the status element itself for replies, keeping its tooltip
+               and the full title width. Other statuses keep their own icons. */
+            &:has(.workspace-tab-status:is(.is-streaming, .is-unread)) {
+                padding-right: 30px;
+            }
+            &:not(:has(.workspace-tab-status:is(.is-streaming, .is-unread)))::before {
+                content: '';
+                background: color-mix(in srgb, var(--md-primary) 58%, transparent);
+                pointer-events: none;
+            }
+            &::before,
+            .workspace-tab-status:is(.is-streaming, .is-unread) {
+                position: absolute;
+                inset: auto 0 2px;
+                margin-inline: auto;
+                width: 21px;
+                height: 2px;
+                border-radius: 999px;
+            }
+            .workspace-tab-status.is-unread {
+                height: 3px;
+                background: var(--blank-brand-accent);
+            }
+            .workspace-tab-status.is-streaming {
+                animation: none;
+                background: color-mix(in srgb, var(--blank-brand-accent) 30%, transparent);
+            }
+            .workspace-tab-status.is-streaming::after {
+                content: '';
+                display: block;
+                width: 9px;
+                height: 100%;
+                border-radius: inherit;
+                background: var(--blank-brand-accent);
+
+                @media (prefers-reduced-motion: no-preference) {
+                    animation: blank-split-stream 900ms ease-in-out infinite alternate;
+                }
+            }
+        }
     }
 
     .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions

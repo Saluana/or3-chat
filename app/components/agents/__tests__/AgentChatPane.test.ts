@@ -193,6 +193,21 @@ describe('agent transcript', () => {
         expect(connector.calls.find(c => c.path.endsWith('/fresh-session'))?.body).toEqual({});
     });
 
+    it('displays a split reply without acknowledging it until the pane gains focus', async () => {
+        const { wrapper, session, connector } = await openPane(0);
+        await wrapper.setProps({ focused: false });
+        connector.emit({ ...base, type: 'message.complete', seq: 1, eventId: 'reply', messageId: 'a', role: 'assistant', content: 'Split reply' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushPromises();
+        expect(wrapper.text()).toContain('Split reply');
+        expect(session.unreadCount.value).toBe(1);
+        expect(connector.calls.some(c => c.body?.markRead)).toBe(false);
+        await wrapper.setProps({ focused: true });
+        await flushPromises();
+        expect(session.unreadCount.value).toBe(0);
+        expect(connector.calls.filter(c => c.body?.markRead)).toHaveLength(1);
+    });
+
     it('waits for a hidden tab to become visible before marking a reply read', async () => {
         const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
         const { session, connector } = await openPane(0);

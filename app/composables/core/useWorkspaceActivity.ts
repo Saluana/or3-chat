@@ -1,6 +1,9 @@
 import { computed, onScopeDispose, reactive, watch, type InjectionKey } from 'vue';
 import { useDocumentVisibility, useSessionStorage } from '@vueuse/core';
 import { activeChatRuns } from '~/state/chatActivity';
+import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { CLOUD_PANE, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { useHooks } from '~/core/hooks/useHooks';
 import type { WorkspaceResource, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import type { useWorkspaceTabs } from './useWorkspaceTabs';
@@ -9,8 +12,30 @@ type Result = 'unread' | 'error';
 export const resourceStatusKey: InjectionKey<(resource: WorkspaceResource) => WorkspaceTabStatus | 'open'> =
     Symbol('workspace-resource-status');
 
+// Agent conversations are app records. Their own stores keep receiving replies
+// after a tab leaves a pane, independently of the ordinary chat hooks.
+function agentStatus(appId: string, id: string): WorkspaceTabStatus | undefined {
+    if (appId === AGENT_PANE) {
+        const session = useAgentSession();
+        const thread = session.state.threads.find(t => t.id === id);
+        if (!thread) return;
+        if (session.state.approvals.some(a => a.threadId === id && a.status === 'pending')) return 'attention';
+        const turn = session.activeTurn(id);
+        if (turn?.state === 'uncertain') return 'error';
+        if (turn || session.state.messages[id]?.at(-1)?.streaming) return 'streaming';
+        if (!thread.muted && thread.unreadCount) return 'unread';
+    } else if (appId === CLOUD_PANE) {
+        const cloud = useCloudAgents();
+        const turn = cloud.waitingTurn(id);
+        if (turn?.tools?.some(t => t.mode === 'ask' && t.state === 'pending')) return 'attention';
+        // A queued message can wait for a manual inbox check indefinitely.
+        if (turn?.state === 'fetched' && cloud.agent(id)?.status === 'active') return 'streaming';
+        if (cloud.unread(id)) return 'unread';
+    }
+}
+
 export function useWorkspaceActivity(
-    tabs: ReturnType<typeof useWorkspaceTabs>,
+    tabs: Pick<ReturnType<typeof useWorkspaceTabs>, 'tabs' | 'statusByTabId'>,
     workspace: () => string | null,
     user: () => string,
     focusedThread: () => string | undefined,
@@ -71,9 +96,14 @@ export function useWorkspaceActivity(
         const statuses = new Map(tabs.statusByTabId.value);
         for (const tab of tabs.tabs.value) {
             const resource = tab.resource;
-            if (resource.kind !== 'chat' || !resource.threadId) continue;
-            const status = threads.value.get(resource.threadId);
-            if (status && status !== 'open' && statuses.get(tab.id) !== 'loading') statuses.set(tab.id, status);
+            if (statuses.get(tab.id) === 'loading') continue;
+            if (resource.kind === 'chat' && resource.threadId) {
+                const status = threads.value.get(resource.threadId);
+                if (status && status !== 'open') statuses.set(tab.id, status);
+            } else if (resource.kind === 'app' && resource.recordId) {
+                const status = agentStatus(resource.appId, resource.recordId);
+                if (status) statuses.set(tab.id, status);
+            }
         }
         return statuses;
     });

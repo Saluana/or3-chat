@@ -245,16 +245,21 @@ describe('agent session', () => {
         expect(session.unreadCount.value).toBe(0);
     });
 
-    it('acknowledges both split panes and stops when one is deactivated', async () => {
+    it('acknowledges only the focused split and stops when it is deactivated', async () => {
         const other = 'or3-agent-2';
         const { connector, session } = await connected(fakeConnector({ threads: [agentThread(), agentThread({ id: other })] }));
         const left = Symbol();
-        await session.openThread(THREAD, left);
-        await session.openThread(other, Symbol());
+        let focused = THREAD;
+        await session.openThread(THREAD, left, () => focused === THREAD);
+        await session.openThread(other, Symbol(), () => focused === other);
         connector.emit(answer);
         connector.emit({ ...answer, eventId: 'right', threadId: other, seq: 6 });
+        expect(session.unreadCount.value).toBe(1);
+        focused = other;
+        await session.markRead(other);
         expect(session.unreadCount.value).toBe(0);
         await session.openThread(null, left);
+        focused = THREAD;
         connector.emit({ ...answer, eventId: 'later', messageId: 'later', seq: 7 });
         expect(session.unreadCount.value).toBe(1);
         expect(connector.calls.some(c => c.body?.viewed)).toBe(false);

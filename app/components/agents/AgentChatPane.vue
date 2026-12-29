@@ -39,7 +39,7 @@ defineOptions({ inheritAttrs: false });
 const { $theme } = useNuxtApp();
 // The themes size the composer's buttons for a phone through these classes.
 const composerShell = computed(() => getComposerShell($theme.activeTheme.value));
-const props = defineProps<{ recordId?: string | null; paneId: string; tabId?: string }>();
+const props = withDefaults(defineProps<{ recordId?: string | null; paneId: string; tabId?: string; focused?: boolean }>(), { focused: true });
 const session = useAgentSession();
 /** Set when this browser is a device linked to the computer running the agents. */
 const linked = useLinkedDevice();
@@ -314,6 +314,7 @@ watch([started, composer, viewActive], async () => {
 }, { immediate: true, flush: 'post' });
 
 const pane = Symbol(props.paneId);
+const focused = () => props.focused && viewActive.value;
 /** A chat with a past looks like one while it is read, not like a new one. */
 const opening = ref<string>();
 // A successful read always installs an array, even for an empty conversation.
@@ -323,7 +324,7 @@ const missingHistory = computed(() => {
 });
 async function openConversation(id?: string) {
     opening.value = id;
-    await session.openThread(id ?? null, pane);
+    await session.openThread(id ?? null, pane, focused);
     if (opening.value === id) opening.value = undefined;
 }
 watch(() => viewActive.value ? thread.value?.id : undefined, id => {
@@ -351,8 +352,11 @@ async function reviewRequest(event: KeyboardEvent) {
     card.focus({ preventScroll: true });
 }
 function onVisibility() {
-    if (!document.hidden && viewActive.value && thread.value) void session.openThread(thread.value.id, pane);
+    if (!document.hidden && viewActive.value && thread.value) void session.openThread(thread.value.id, pane, focused);
 }
+watch(() => props.focused, active => {
+    if (active && thread.value?.unreadCount) onVisibility();
+});
 onMounted(() => document.addEventListener('visibilitychange', onVisibility));
 onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', onVisibility);
