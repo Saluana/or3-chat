@@ -20,14 +20,14 @@ export function provideAgentShortcuts(pane: string, read: () => AgentChat[]) {
 
 export const AGENT_SHORTCUTS = 'agent-shortcuts';
 export function agentShortcuts(query: string): PaletteResult[] {
-    const term = query.trim().toLowerCase();
+    const term = query.trim().normalize().toLowerCase();
     if (!term) return [];
     const words = term.split(/\s+/);
     const matches: PaletteResult[] = [];
     for (const [appId, read] of panes) {
         for (const { id, title, agent, updatedAt } of read()) {
-            const name = title.toLowerCase();
-            const text = name + ' ' + agent.toLowerCase();
+            const name = title.normalize().toLowerCase();
+            const text = name + ' ' + agent.normalize().toLowerCase();
             if (!words.every(word => text.includes(word))) continue;
             const key = AGENT_SHORTCUTS + ':' + appId + ':' + id;
             matches.push({

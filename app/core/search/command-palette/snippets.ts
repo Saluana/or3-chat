@@ -1,27 +1,38 @@
 const DEFAULT_SNIPPET_RADIUS = 80;
 
-function matchOffset(text: string, needle: string): number {
+/** Locate a lowercased phrase or one of its words in the original text. */
+export function matchOffset(text: string, needle: string, matchWords = true): number {
     if (!needle) return -1;
-    const lower = text.toLowerCase();
+    const normalized = text.normalize();
+    const lower = normalized.toLowerCase();
     let index = lower.indexOf(needle);
-    if (index < 0) {
+    if (index < 0 && matchWords) {
         // Earlier query words may match a different field, such as the title.
         for (const token of needle.split(/\s+/)) {
             index = lower.indexOf(token);
             if (index >= 0) break;
         }
     }
-    if (index < 0 || lower.length === text.length) return index;
+    if (index < 0 || (normalized === text && lower.length === text.length)) return index;
 
-    // Lowercasing can expand a character (e.g. İ). Slice the original text
-    // using its own UTF-16 offsets, not the longer search string's offsets.
+    // Compare decomposed lengths when NFC combined several source characters.
+    // Also account for lowercasing expansions such as İ without rewriting excerpts.
+    const decompose = normalized !== text;
+    if (decompose) index = lower.slice(0, index).normalize('NFD').length;
     let offset = 0;
     for (const char of text) {
-        if (index <= 0) break;
-        index -= char.toLowerCase().length;
+        const folded = char.toLowerCase();
+        const width = decompose ? folded.normalize('NFD').length : folded.length;
+        if (index < width) break;
+        index -= width;
         offset += char.length;
     }
     return offset;
+}
+
+/** Keep clipped excerpts within their budget without leaving half an emoji. */
+export function sliceExcerpt(text: string, start: number, end: number): string {
+    return text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
 }
 
 /**
@@ -38,12 +49,12 @@ export function buildEscapedSnippet(
     // Markdown parsing contains patterns that can backtrack on malformed input.
     // Search the raw text first and only parse a bounded window around it.
     const needle = term.trim();
-    const lowerNeedle = needle.toLowerCase();
+    const lowerNeedle = needle.normalize().toLowerCase();
     const rawMatch = matchOffset(input, lowerNeedle);
     const windowSize = 2048;
     const windowStart = rawMatch < 0 ? 0 : Math.max(0, rawMatch - Math.min(radius * 2, windowSize / 2));
     const windowEnd = Math.min(input.length, windowStart + windowSize);
-    const source = stripMarkdown(input.slice(windowStart, windowEnd));
+    const source = stripMarkdown(sliceExcerpt(input, windowStart, windowEnd));
     if (!source) return '';
     const matchIndex = matchOffset(source, lowerNeedle);
     if (matchIndex < 0) {
@@ -53,7 +64,7 @@ export function buildEscapedSnippet(
 
     const start = Math.max(0, matchIndex - radius);
     const end = Math.min(source.length, matchIndex + needle.length + radius);
-    let snippet = source.slice(start, end).replace(/\s+/g, ' ').trim();
+    let snippet = sliceExcerpt(source, start, end).replace(/\s+/g, ' ').trim();
     if (start > 0 || windowStart > 0) snippet = `…${snippet}`;
     if (end < source.length || windowEnd < input.length) snippet = `${snippet}…`;
     return snippet;
@@ -62,7 +73,7 @@ export function buildEscapedSnippet(
 function truncate(text: string, max: number): string {
     const normalized = text.replace(/\s+/g, ' ').trim();
     if (normalized.length <= max) return normalized;
-    return `${normalized.slice(0, max).trim()}…`;
+    return `${sliceExcerpt(normalized, 0, max).trim()}…`;
 }
 
 /**
@@ -79,7 +90,9 @@ export function stripMarkdown(text: string): string {
         .replace(/^\s{0,3}#{1,6}\s+/gm, '')
         .replace(/^\s{0,3}>\s?/gm, '')
         .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, '')
-        .replace(/(^|[^\w*])(\*\*|__)(?=\S)([^\n]*?\S)\2(?![\w*])/g, '$1$3')
-        .replace(/(^|[^\w*])(\*|_)(?=\S)([^\n*_]*?\S)\2(?![\w*])/g, '$1$3')
+        .replace(/(^|[^\w*])\*\*(?=\S)([^\n]*?\S)\*\*(?![\w*])/g, '$1$2')
+        .replace(/(^|[^\p{L}\p{M}\p{N}_*])__(?=\S)([^\n]*?\S)__(?![\p{L}\p{M}\p{N}_*])/gu, '$1$2')
+        .replace(/(^|[^\w*])\*(?=\S)([^\n*_]*?\S)\*(?![\w*])/g, '$1$2')
+        .replace(/(^|[^\p{L}\p{M}\p{N}_*])_(?=\S)([^\n*_]*?\S)_(?![\p{L}\p{M}\p{N}_*])/gu, '$1$2')
         .replace(/~~(?=\S)([^\n]*?\S)~~/g, '$1');
 }

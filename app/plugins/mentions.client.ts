@@ -321,6 +321,7 @@ export default defineNuxtPlugin((nuxtApp) => {
         'db.documents.create:action:after', 'db.documents.update:action:after',
         'db.documents.delete:action:soft:after', 'db.documents.delete:action:hard:after',
         'db.threads.create:action:after', 'db.threads.upsert:action:after', 'db.threads.fork:action:after',
+        'branch.fork:action:after',
         'db.threads.delete:action:soft:after', 'db.threads.delete:action:hard:after',
         'db.files.create:action:after', 'db.files.restore:action:after',
         'db.files.delete:action:soft:after', 'db.files.delete:action:hard:after',

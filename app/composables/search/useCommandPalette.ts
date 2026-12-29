@@ -24,6 +24,7 @@ import type {
     PaletteCoordinatorSnapshot,
 } from '~/core/search/command-palette/coordinator';
 import { bindPaletteLifecycle } from '~/core/search/command-palette/lifecycle';
+import { parsePaletteQuery } from '~/core/search/command-palette/parse-query';
 import { PALETTE_MAX_TOTAL } from '~/core/search/command-palette/types';
 import { loadCommandPaletteSearchModule } from '~/core/search/command-palette/prewarm';
 import {
@@ -672,25 +673,19 @@ function openActionTray(includePrimary = false): boolean {
 }
 
 function setCategoryFilter(categoryId: string | null): void {
-    const parsed = stripCategoryPrefix(query.value);
+    const aliases = new Map<string, string>();
+    for (const category of categories.value) {
+        for (const alias of category.aliases) aliases.set(alias.trim().toLowerCase(), category.id);
+    }
+    const parsed = parsePaletteQuery(query.value, aliases);
     if (!categoryId) {
         setQuery(parsed.term);
         return;
     }
     const category = categories.value.find((entry) => entry.id === categoryId);
-    const alias = category?.aliases[0] ?? categoryId;
+    const alias = category?.aliases[0]?.trim() ?? categoryId;
     setQuery(parsed.term ? `${alias}: ${parsed.term}` : `${alias}: `);
     focusToken.value += 1;
-}
-
-function stripCategoryPrefix(raw: string): { term: string } {
-    const colonIndex = raw.indexOf(':');
-    if (colonIndex <= 0) return { term: raw.trim() };
-    const alias = raw.slice(0, colonIndex).trim().toLowerCase();
-    const known = categories.value.some((category) =>
-        category.aliases.includes(alias)
-    );
-    return { term: known ? raw.slice(colonIndex + 1).trim() : raw.trim() };
 }
 
 function titleize(value: string): string {

@@ -489,6 +489,10 @@ export function createPaletteCoordinator(options?: {
             } else {
                 const settled = await Promise.all(
                     eligible.map(async (entry) => {
+                        // A concurrent refresh owns the newer source status.
+                        const statusAtStart = entry.status;
+                        const canUpdateStatus = () => !querySignal.aborted &&
+                            entry.status === statusAtStart && statusAtStart.state !== 'loading';
                         try {
                             const searchResult = await entry.index.search({
                                 term,
@@ -498,10 +502,12 @@ export function createPaletteCoordinator(options?: {
                                     ? resource => resource.categoryId === parsed.categoryId
                                     : undefined,
                             });
-                            if (searchResult.usingFallback) {
+                            if (canUpdateStatus() &&
+                                (searchResult.usingFallback || entry.status.error?.code === 'search-failed')) {
                                 entry.status = {
-                                    ...entry.status,
-                                    usingFallback: true,
+                                    sourceId: entry.source.id,
+                                    state: 'ready',
+                                    usingFallback: searchResult.usingFallback,
                                 };
                             }
                             return searchResult.results.slice(
@@ -509,7 +515,7 @@ export function createPaletteCoordinator(options?: {
                                 PALETTE_MAX_PER_SOURCE
                             );
                         } catch (error) {
-                            if (isAbortError(error)) {
+                            if (!canUpdateStatus() || isAbortError(error)) {
                                 return [] as PaletteResult[];
                             }
                             entry.status = {

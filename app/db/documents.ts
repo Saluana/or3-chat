@@ -510,21 +510,28 @@ export async function listDocumentFileHashes(): Promise<string[]> {
     const hashes = new Set<string>();
     await dbRequired(
         async () => {
-            const { posts } = getDb();
+            const db = getDb();
+            const { posts } = db;
             try {
-                await posts.orderBy('document_reference_key')
-                    .eachKey((key) => {
-                        if (!Array.isArray(key) || typeof key[0] !== 'string') {
-                            return;
-                        }
+                await db.transaction('r', posts, async () => {
+                    // Files Trash preserves the reference key for restoration.
+                    // Read both indexes together without loading document bodies.
+                    const trashed = new Set(await posts.where('explorer_item_key')
+                        .between(['trash', 'document'], ['trash', 'document', []])
+                        .primaryKeys());
+                    await posts.orderBy('document_reference_key').eachKey((key) => {
+                        if (!Array.isArray(key) || typeof key[0] !== 'string' ||
+                            typeof key[1] !== 'string' || trashed.has(key[1])) return;
                         for (const hash of parseDocumentFileHashes(key[0])) {
                             hashes.add(hash);
                         }
                     });
+                });
             } catch {
                 hashes.clear();
                 const keys: NonNullable<ReturnType<typeof computeDocumentReferenceKey>>[] = [];
                 await posts.where('postType').equals('doc').each(row => {
+                    if (!isVisibleWorkspaceItem(row)) return;
                     const key = computeDocumentReferenceKey(row);
                     if (key) keys.push(key);
                 });

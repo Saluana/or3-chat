@@ -95,6 +95,7 @@ export function createMentionSuggestion(
                 onExit() {
                     token += 1;
                     current = null;
+                    popupQuery = null;
                     clearTimeout(timer);
                     stop?.();
                     lifecycle.onExit();

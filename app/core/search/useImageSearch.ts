@@ -145,6 +145,15 @@ export function useImageSearch(
             publish(fallback(raw), token);
             return;
         }
+        // Preserve attached language symbols when the literal name exists.
+        // Ordinary separators and misses still use the normal token search.
+        if (/[a-z0-9](?:\+\+|#)(?:$|[\s._-])/i.test(raw)) {
+            const literal = fallback(raw, true);
+            if (literal.size) {
+                publish(literal, token);
+                return;
+            }
+        }
         // The default tokenizer drops non-Latin words, leaving only a shared
         // number or file type to match on queries such as "東京 2026".
         if (/[^\x00-\x7f\p{Script=Latin}]/u.test(raw)) {

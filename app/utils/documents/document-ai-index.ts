@@ -1,3 +1,4 @@
+import { matchOffset } from '~/core/search/command-palette/snippets';
 import type { JSONContent } from '@tiptap/core';
 import type {
     DocumentAiBlockReference,
@@ -161,26 +162,13 @@ export function searchFrozenDocument(
     allowedRefs?: ReadonlySet<string>,
     limit = 24,
 ): Array<{ ref: string; type: string; snippet: string }> {
-    const needle = query.trim().toLowerCase();
+    const needle = query.trim().normalize().toLowerCase();
     if (!needle) return [];
     const results: Array<{ ref: string; type: string; snippet: string }> = [];
     for (const block of snapshot.blocks) {
         if (allowedRefs && !allowedRefs.has(block.ref)) continue;
-        const haystack = block.text.toLowerCase();
-        const match = haystack.indexOf(needle);
-        if (match < 0) continue;
-        // Lowercasing can expand characters such as İ. Translate the match
-        // back to the original text only when its offsets may have shifted.
-        let at = match;
-        if (haystack.length !== block.text.length) {
-            let folded = 0;
-            at = 0;
-            for (const character of block.text) {
-                folded += character.toLowerCase().length;
-                if (folded > match) break;
-                at += character.length;
-            }
-        }
+        const at = matchOffset(block.text, needle, false);
+        if (at < 0) continue;
         let start = Math.max(0, at - 40);
         let end = Math.min(block.text.length, at + needle.length + 60);
         // Do not split a surrogate pair at either edge of the snippet.
