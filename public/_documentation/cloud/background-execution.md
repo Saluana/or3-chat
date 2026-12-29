@@ -142,7 +142,7 @@ eligibility. Browser-run delegated chats need the originating browser to stay
 open until they finish. Native SQLite provider 0.0.25 supplies this capability
 with a compatible host. D1 lacks this capability.
 
-The [updated Convex source](/documentation/cloud/provider-convex#sync-and-agent-compatibility-in-the-next-provider)
+The [updated Convex source](/documentation/cloud/provider-convex#sync-and-agent-compatibility)
 supports durable delegation with a matching backend and host. Use the same
 Convex deployment for jobs and workspace history. A worker claims a saved wait
 under a lease and checks its revision before admitting children or resuming

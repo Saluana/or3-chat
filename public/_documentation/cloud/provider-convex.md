@@ -49,7 +49,7 @@ schema can reject otherwise valid edits.
 
 ## Sync qualification and history setup
 
-Published `or3-provider-convex@0.0.33` supports the matched host in **direct and gateway**
+Published `or3-provider-convex@0.0.34` supports the matched host in **direct and gateway**
 modes: incarnation fencing, durable unavailable reads and stored-record push
 holds. Version 0.0.27 also supports these contracts. Earlier 0.0.26 lacks these changes. The package and deployed backend must
 match; registry availability or a runtime capability alone does not qualify a deployment.
@@ -278,10 +278,10 @@ Bounded retained-metadata queries advertise `retainedStorageMetadata: 'v1'` and
 read deleted materialized file rows for accounting; unknown sizes stay unknown.
 This contract does not authorize physical cleanup for external storage.
 
-## Sync and agent compatibility in the next provider
+## Sync and agent compatibility
 
 These changes require the updated provider source and the matching deployed
-Convex backend. Installing the pinned 0.0.33 package alone leaves the previous
+Convex backend. Installing the 0.0.34 package alone leaves the previous
 behavior in place. Verify the backend digest and history initialization before
 enabling the updated clients. A provider upgrade does not require a history reset.
 
@@ -313,7 +313,7 @@ an upgrade. Dot and Muse have additional requirements below.
 
 [Dot and Muse](/documentation/guides/experimental-agent-chat) require a host with
 asynchronous inbox support, a Convex provider that registers the inbox store
-and its matching deployed schema and functions. The pinned 0.0.33 templates
+and its matching deployed schema and functions. The older 0.0.33 templates
 alone do not provide this feature. Upgrade the three components together and
 initialize the workspace history before enabling the
 [cloud agents trial](/documentation/cloud/environment-reference#cloud-agents-trial).

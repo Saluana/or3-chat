@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-29",
+  "node": "24.24.0",
+  "packages": [
+    {
+      "name": "or3-provider-convex",
+      "version": "0.0.34",
+      "sourceCommit": "957270b77a1d8f759cd686c9e6acf524e14aa471",
+      "tag": "v0.0.34",
+      "integrity": "sha512-v+HvfZ/CQEqFVjTjmUTEbmTTNKZJxjAYcnUTct8RDWXOK1TYIzb6qQF/VJrfR0QH9/PK7RiEeLTIOceoh7VNMw==",
+      "shasum": "de336c75c329c9aad569b5fbfb568e842695fa3b",
+      "tarball": "https://registry.npmjs.org/or3-provider-convex/-/or3-provider-convex-0.0.34.tgz",
+      "registryVerifiedAt": "2026-12-29T17:46:50.551Z",
+      "previousVersion": "0.0.33",
+      "workflow": "https://github.com/Saluana/or3-provider-convex/actions/runs/52575992842",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-fs",
+      "version": "0.0.21",
+      "sourceCommit": "4b48107c71c6a2e73931acb0d3d95adbb13e6be2",
+      "tag": "v0.0.21",
+      "integrity": "sha512-oiZjs1+6Vl8CyYqbtMzNMPBtYD2dMMwP1rshzq4+jIQ05+PxoQ2C4yX27PYlqHXKEHr7k3Rynhr3sSbT9Cgzow==",
+      "shasum": "4752accd55c6aaa9ccc3b7c1a3d242bb661140ce",
+      "tarball": "https://registry.npmjs.org/or3-provider-fs/-/or3-provider-fs-0.0.21.tgz",
+      "registryVerifiedAt": "2026-12-29T17:46:52.566Z",
+      "previousVersion": "0.0.20",
+      "workflow": "https://github.com/Saluana/or3-provider-fs/actions/runs/52574679729",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-s3",
+      "version": "0.0.23",
+      "sourceCommit": "f87f26348a2b75d5a5dc6bfb8c1f7d7b8cef10f4",
+      "tag": "v0.0.23",
+      "integrity": "sha512-/NXa0IKBIRCrOnR8gihlrWsPHIn4Z7EK0F1bOKkAaxaQCqE+uoKGU0QH1Cv2F+W87Le9ey1c4ojD7oKhcp9Yqw==",
+      "shasum": "282ede9caec1716be1eb4a311b5782cc23e72a87",
+      "tarball": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.23.tgz",
+      "registryVerifiedAt": "2026-12-29T17:46:54.496Z",
+      "previousVersion": "0.0.21",
+      "workflow": "https://github.com/Saluana/or3-provider-s3/actions/runs/52575303013",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-sqlite",
+      "version": "0.0.42",
+      "sourceCommit": "cf3ff9cc822d893fc5d41a9f11540fb1b7fca76d",
+      "tag": "v0.0.42",
+      "integrity": "sha512-oLEXzEpC4h5gUGzBfLkaeRFwGkJ62V8S/wVZfw3MSMOJg99fjQ2SEHYAAsyn60GQzKFS52kt3Pn+fLYi2VnMKg==",
+      "shasum": "1e47733b438f3369614f511f2fafb1e2756cb705",
+      "tarball": "https://registry.npmjs.org/or3-provider-sqlite/-/or3-provider-sqlite-0.0.42.tgz",
+      "registryVerifiedAt": "2026-12-29T17:46:56.348Z",
+      "previousVersion": "0.0.41",
+      "workflow": "https://github.com/Saluana/or3-provider-sqlite/actions/runs/52575071654",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-basic-auth",
+      "version": "0.0.24",
+      "sourceCommit": "c7891825101487af8d0195690abd475159187674",
+      "tag": "v0.0.24",
+      "integrity": "sha512-t6oFeWNTACtFPcF1phKiTxj4+VqDhp+9tXiqvN7dHP/MKpVmzMZCj9fWpTRo4hX5W/l4dMUtyrGlhiXyP14WnQ==",
+      "shasum": "c6b495509e4d5118ed15d0ebf58cb98f60853edf",
+      "tarball": "https://registry.npmjs.org/or3-provider-basic-auth/-/or3-provider-basic-auth-0.0.24.tgz",
+      "registryVerifiedAt": "2026-12-29T17:46:58.659Z",
+      "previousVersion": "0.0.24",
+      "workflow": "https://github.com/Saluana/or3-provider-basic-auth/actions/runs/52401842749",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-clerk",
+      "version": "0.0.17",
+      "sourceCommit": "fc3ee0bce5582534caf150f5af42bd0c1fee1546",
+      "tag": "v0.0.17",
+      "integrity": "sha512-cSCYhjdfvgpv7U64NT7yQwV9Zg6/tXf3jTz6rRpZe/ZgMVH8dganJEbaymsEz0X8AcUmFJf9W6l5dylgeIY/OA==",
+      "shasum": "e7751b71fc15a46e5983f8a269fc256ba5ed7480",
+      "tarball": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.17.tgz",
+      "registryVerifiedAt": "2026-12-29T17:47:00.624Z",
+      "previousVersion": "0.0.17",
+      "workflow": "https://github.com/Saluana/or3-provider-clerk/actions/runs/52401830603",
+      "workflowConclusion": "failure",
+      "registryMatchesWorkflowArchive": true,
+      "note": "The propagation check failed after publication. The npm tarball matches the workflow archive byte for byte."
+    }
+  ]
+}

@@ -22,7 +22,7 @@ modes with its matching deployed backend; see [Convex qualification and setup](/
 Earlier Convex 0.0.26 lacks these changes. Installing that older package
 or obtaining an auth token does not qualify it. Startup refuses an unqualified
 direct provider before subscribing or starting the outbox. Gateway providers
-also require server qualification. SQLite 0.0.41 binds the Basic image inspection/reset profile to the complete 042
+also require server qualification. SQLite 0.0.42 binds the Basic image inspection/reset profile to the complete 042
 ledger. D1 and managed replacement image activation retain their separate
 qualification gates.
 This source qualification does not publish or activate a release.
@@ -119,7 +119,7 @@ snapshot transactionally, then begins incremental replay strictly after the
 watermark.
 
 SQLite and Convex implement provider-side materialized snapshot page generators.
-The [updated Convex provider](/documentation/cloud/provider-convex#sync-and-agent-compatibility-in-the-next-provider)
+The [updated Convex provider](/documentation/cloud/provider-convex#sync-and-agent-compatibility)
 also checks for gaps before filtering private changes. A checked pull that
 finds a missing version requests a snapshot without advancing its cursor.
 A complete page can still have no visible changes. Always use the returned
@@ -809,7 +809,7 @@ part of the result identity: receipt fingerprints exclude them while continuing
 to bind the admission and terminal content. A retry may therefore replay the
 same result after a later workspace edit, but cannot substitute different content.
 Check both the job coordinator and the sync gateway at runtime. Native SQLite
-and the updated Convex source implement this contract. Convex 0.0.33 lacks it.
+and Convex 0.0.34 implement this contract. Convex 0.0.33 lacks it.
 
 ## Durable recovery and account ownership
 

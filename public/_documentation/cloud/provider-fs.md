@@ -11,6 +11,8 @@ Managed installations use the fixed profile in [Set up Cloud](/documentation/clo
 - Hash-addressed blob persistence (`sha256:<hex>` compatible).
 - Physical deletion and GC fail closed until a coordinated deletion protocol is available.
 
+Version 0.0.21 preserves reserved characters in UTF-8 download names and rejects empty MIME types before reserving storage.
+
 ## Install
 
 ```bash
