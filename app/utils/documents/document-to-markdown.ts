@@ -59,11 +59,22 @@ async function imageDataUrl(blob: Blob): Promise<string> {
 /** Native document export is self-contained, including local image bytes. */
 export async function documentToMarkdown(content: JSONContent, db = getDb()): Promise<string> {
     const hashes = new Set<string>();
-    function collect(node: JSONContent) {
+    function prepare(node: JSONContent): JSONContent {
         if (node.type === 'or3Image' && typeof node.attrs?.hash === 'string') hashes.add(node.attrs.hash);
-        for (const child of node.content ?? []) collect(child);
+        const children = node.content?.map(prepare);
+        // A space ends a bare Markdown link destination. Encode only the export
+        // copy so the saved URL and visible label stay untouched.
+        const marks = node.marks?.map((mark) => {
+            const href: unknown = mark.attrs?.href;
+            return mark.type === 'link' && typeof href === 'string' && href.includes(' ')
+                ? { ...mark, attrs: { ...mark.attrs, href: href.replaceAll(' ', '%20') } }
+                : mark;
+        });
+        const changed = children?.some((child, i) => child !== node.content?.[i])
+            || marks?.some((mark, i) => mark !== node.marks?.[i]);
+        return changed ? { ...node, ...(children && { content: children }), ...(marks && { marks }) } : node;
     }
-    collect(content);
+    const prepared = prepare(content);
     const images = new Map(await readBounded([...hashes], async (hash) => {
         const blob = await getFileBlob(hash, db);
         if (!blob) throw new Error('A document image is unavailable. Export was not completed.');
@@ -102,7 +113,7 @@ export async function documentToMarkdown(content: JSONContent, db = getDb()): Pr
     });
     const exportExtensions = [...extensions, Markdown];
     getSchema(exportExtensions).nodeFromJSON(content).check();
-    const editor = new Editor({ extensions: exportExtensions, content, editable: false });
+    const editor = new Editor({ extensions: exportExtensions, content: prepared, editable: false });
     try {
         const storage: unknown = editor.storage.markdown;
         if (!hasMarkdownSerializer(storage)) throw new Error('Document Markdown serializer is unavailable');
