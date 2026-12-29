@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { mapOpenAiModels } from '../models';
+import { describe, expect, it, vi } from 'vitest';
+import { fetchOpenAiCatalog, mapOpenAiModels } from '../models';
 import { encodeOpenAiRequest } from '../adapter';
 import { attachRequestUsage, captureUsagePrefix, estimateMeasuredChatRequest } from '../../chat/request-usage';
 import { normalizeOpenAiUsage } from '../../ai/events';
@@ -73,6 +73,20 @@ describe('OpenAI Responses stream contract', () => {
 // Contracts: endpoint capabilities and limits must prevent rejected requests;
 // selected identity must permit reuse of the provider's measured prefix.
 describe('OpenAI endpoint contracts', () => {
+    it('rejects redirects while preserving successful catalog responses', async () => {
+        const send = vi.fn().mockResolvedValue(Response.json({ data: [{ id: 'gpt-4o', created: 123 }] }));
+        vi.stubGlobal('fetch', send);
+        try {
+            await expect(fetchOpenAiCatalog('fixture-key', 'https://provider.example/v1')).resolves.toMatchObject([
+                { id: '@openai/gpt-4o', created: 123 },
+            ]);
+            expect(send).toHaveBeenCalledWith('https://provider.example/v1/models', expect.objectContaining({
+                redirect: 'error', headers: { Authorization: 'Bearer fixture-key' },
+            }));
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
     it.each(['@openai/gpt-6-astra', '@openai/gpt-6.1-sol', '@openai/gpt-5.6-terra'])(
         'keeps reusable history boundaries when project context moves on %s', model => {
             const history = [{ role: 'system', content: 'Stable instructions' },
