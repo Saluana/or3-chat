@@ -81,7 +81,7 @@ export function mapOpenAiModels(list: readonly { id: string; created?: number }[
 export async function fetchOpenAiCatalog(apiKey: string, baseUrl: unknown, signal?: AbortSignal): Promise<OpenRouterModel[]> {
     const url = openAiApiUrl(baseUrl, 'models');
     const deadline = AbortSignal.timeout(15_000);
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` },
+    const response = await fetch(url, { redirect: 'error', headers: { Authorization: `Bearer ${apiKey}` },
         signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
     if (!response.ok) throw new Error(`OpenAI model list failed with ${response.status}.`);
     const body = await response.json() as { data?: unknown };
