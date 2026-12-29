@@ -959,6 +959,10 @@ describe('chat document tools', () => {
             title: 'Invalid', content: { type: 'doc', content: [{ type: 'unknown-node' }] },
         }), { ...context, callId: 'invalid-call' }, { definition: tool!.definition });
         expect(invalid.error).toBeDefined();
+        const misplaced = await registry.executeTool('workspace_create_document', JSON.stringify({
+            title: 'Lost copy', content: { type: 'doc', content: [{ type: 'paragraph', text: 'Body' }] },
+        }), { ...context, callId: 'misplaced-text' }, { definition: tool!.definition });
+        expect(misplaced.error).toMatch(/text node/i);
         expect(await getDb().posts.count()).toBe(1);
         const distinct = await registry.executeTool('workspace_create_document', args,
             { ...context, requestId: 'deliberate-new-request' }, { definition: tool!.definition });

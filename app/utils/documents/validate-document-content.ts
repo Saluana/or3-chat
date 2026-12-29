@@ -44,8 +44,21 @@ export function parseNativeDocumentContent(schema: Schema, value: unknown): TipT
     return parsed.toJSON() as TipTapDocument;
 }
 
+/** ProseMirror silently ignores text on blocks and children of text nodes.
+ * Check the original input on writes without blocking reads of older documents. */
+export function assertDocumentTextShape(node: JSONContent): void {
+    if (node.type !== 'text' && typeof node.text === 'string') {
+        throw new Error('Place text in a text node inside the content array.');
+    }
+    if (node.type === 'text' && node.content?.length) {
+        throw new Error('A text node cannot contain child nodes.');
+    }
+    node.content?.forEach(assertDocumentTextShape);
+}
+
 export async function validateDocumentContent(schema: Schema, value: unknown, db: Or3DB): Promise<TipTapDocument> {
     const native = parseNativeDocumentContent(schema, value);
+    assertDocumentTextShape(value as JSONContent);
     for (const hash of collectDocumentFileHashes(native)) {
         const file = await db.file_meta.get(hash);
         if (!file || file.deleted) throw new Error('A referenced workspace image is unavailable.');

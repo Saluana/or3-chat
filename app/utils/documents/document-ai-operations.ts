@@ -3,6 +3,7 @@ import { Fragment, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { EditorState } from '@tiptap/pm/state';
 import { documentNodeText } from './document-content';
 import { isAllowedDocumentHref } from './document-href';
+import { assertDocumentTextShape } from './validate-document-content';
 
 import { MAX_DOCUMENT_AI_OPERATIONS } from './document-ai-tool-definitions';
 export { MAX_DOCUMENT_AI_OPERATIONS } from './document-ai-tool-definitions';
@@ -156,6 +157,7 @@ function validateInsertedNodes(editor: Pick<Editor, 'schema'>, nodes: JSONConten
     }
     for (const node of nodes) {
         if (hasInvalidLink(node)) throw new Error('AI edit contains an unsafe link.');
+        assertDocumentTextShape(node);
         checkedNodeFromJSON(editor, node);
     }
 }
