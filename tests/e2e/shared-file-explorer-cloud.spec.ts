@@ -1,3 +1,4 @@
+import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -147,7 +148,7 @@ test('one-time Files link downloads anonymously once and can be revoked', async 
     const files = page.getByRole('region', { name: 'Workspace Files' });
     const bytes = Buffer.from('A single disposable original.');
     const name = 'handout.txt';
-    await files.getByLabel('Upload files', { exact: true }).setInputFiles({ name, mimeType: 'text/plain', buffer: bytes });
+    await uploadWorkspaceFiles(files, { name, mimeType: 'text/plain', buffer: bytes });
     const menu = files.getByRole('button', { name: 'More actions for ' + name });
     const share = page.getByRole('menuitem', { name: 'Share…' });
     await expect(async () => {

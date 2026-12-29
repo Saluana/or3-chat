@@ -1,3 +1,4 @@
+import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -182,7 +183,7 @@ test.describe('Storage Layer', () => {
         test.setTimeout(90_000);
         const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
         await context.setOffline(true);
-        await files.getByLabel('Upload files', { exact: true }).setInputFiles({ name: 'offline-original.txt', mimeType: 'text/plain', buffer: Buffer.from('Offline original recovery bytes.') });
+        await uploadWorkspaceFiles(files, { name: 'offline-original.txt', mimeType: 'text/plain', buffer: Buffer.from('Offline original recovery bytes.') });
         const item = files.getByRole('listitem').filter({ hasText: 'offline-original.txt' });
         await expect(item).toBeVisible({ timeout: 30_000 });
         await context.setOffline(false);
@@ -199,7 +200,7 @@ test.describe('Storage Layer', () => {
     });
     test('Files waits for text composition to finish before saving a rename', async ({ page }) => {
         const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
-        await files.getByLabel('Upload files', { exact: true }).setInputFiles({
+        await uploadWorkspaceFiles(files, {
             name: 'composition.txt', mimeType: 'text/plain', buffer: Buffer.from('Composition test.'),
         });
         const item = files.getByRole('listitem').filter({ hasText: 'composition.txt' });
@@ -222,7 +223,7 @@ test.describe('Storage Layer', () => {
     test('a trusted file plugin receives lifecycle events, adds an action and cleans up', async ({ page }, info) => {
         await page.getByTestId('file-plugin-enable').click();
         const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
-        await files.getByLabel('Upload files', { exact: true }).setInputFiles({
+        await uploadWorkspaceFiles(files, {
             name: 'plugin-contract.txt', mimeType: 'text/plain', buffer: Buffer.from('Plugin contract original bytes.'),
         });
         const item = files.getByRole('listitem').filter({ hasText: 'plugin-contract.txt' });
@@ -261,7 +262,7 @@ test.describe('Storage Layer', () => {
         await page.goto('/_tests/_test-storage');
         const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
         await expect(files).toBeVisible();
-        await files.getByLabel('Upload files', { exact: true }).setInputFiles({
+        await uploadWorkspaceFiles(files, {
             name: 'catalog-acceptance.md', mimeType: 'text/markdown', buffer: Buffer.from('Catalog saffron acceptance marker.'),
         });
         const item = files.getByRole('listitem').filter({ hasText: 'catalog-acceptance.md' });
@@ -308,7 +309,7 @@ test.describe('Storage Layer', () => {
                 await createDocument({ title, content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Retained document content.' }] }] } });
             }, { clientUrl, title });
         } else {
-            await files.getByLabel('Upload files', { exact: true }).setInputFiles({
+            await uploadWorkspaceFiles(files, {
                 name: title, mimeType: 'text/plain', buffer: Buffer.from('Retained original bytes.'),
             });
         }

@@ -1,3 +1,4 @@
+import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 test.setTimeout(90_000);
@@ -15,7 +16,7 @@ async function createFolder(page: Page, files: Locator, parent: string, name: st
 }
 
 async function upload(files: Locator, name: string, text: string, mimeType = 'text/plain') {
-    await files.getByLabel('Upload files', { exact: true }).setInputFiles({
+    await uploadWorkspaceFiles(files, {
         name, mimeType, buffer: Buffer.from(text),
     });
     await expect(files.getByRole('button', { name: `Open ${name}`, exact: true })).toBeVisible();
@@ -591,7 +592,7 @@ test('duplicate intake reveals the existing Files location and folder removal ke
     });
     await expect(files.getByRole('button', { name: 'Open Findings.txt' })).toBeVisible();
     await root.getByRole('button', { name: 'Files', exact: true }).click();
-    await files.getByLabel('Upload files', { exact: true }).setInputFiles({
+    await uploadWorkspaceFiles(files, {
         name: 'Findings.txt', mimeType: 'text/plain', buffer: Buffer.from('The retained research sample'),
     });
     await files.getByRole('button', { name: 'Show in Files', exact: true }).click();

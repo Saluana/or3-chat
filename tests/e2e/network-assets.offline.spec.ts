@@ -1,3 +1,4 @@
+import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 
@@ -161,7 +162,7 @@ test('mobile workspace cold-starts and saves local work offline', async ({ page,
   }
   await openFiles();
   const original = 'Original file saved with no connection.';
-  await files.getByLabel('Upload files', { exact: true }).setInputFiles({
+  await uploadWorkspaceFiles(files, {
     name: 'field-notes.txt', mimeType: 'text/plain', buffer: Buffer.from(original),
   });
   await expect(files.getByRole('button', { name: 'Open field-notes.txt', exact: true })).toBeVisible();

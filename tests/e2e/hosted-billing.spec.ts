@@ -1,3 +1,4 @@
+import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
@@ -879,7 +880,7 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         const catalogPush = editorPage.waitForResponse(response =>
             new URL(response.url()).pathname === '/api/sync/push' &&
             (response.request().postData() ?? '').includes(fileName));
-        await editorPage.getByLabel('Upload files', { exact: true }).setInputFiles({ name: fileName, mimeType: 'text/plain', buffer: fileBytes });
+        await uploadWorkspaceFiles(editorPage.getByRole('region', { name: 'Workspace Files', exact: true }), { name: fileName, mimeType: 'text/plain', buffer: fileBytes });
         expect((await commit).ok()).toBe(true);
         expect((await catalogPush).ok()).toBe(true);
         // Catalog delivery can precede the final storage metadata push. Closing

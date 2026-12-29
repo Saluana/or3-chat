@@ -1,3 +1,4 @@
+import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { test, expect, type Page } from '@playwright/test';
 import { isAbsolute, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -1746,7 +1747,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         // Warm production intake and preview chunks before cutting the network.
         // Development assets are lazy-loaded, independently of storage/sync I/O.
         const warmName = 'warm-' + randomUUID() + '.txt';
-        await page.getByLabel('Upload files', { exact: true }).setInputFiles({ name: warmName, mimeType: 'text/plain', buffer: Buffer.from('Warm original') });
+        await uploadWorkspaceFiles(page.getByRole('region', { name: 'Workspace Files', exact: true }), { name: warmName, mimeType: 'text/plain', buffer: Buffer.from('Warm original') });
         await page.getByRole('button', { name: 'Open ' + warmName, exact: true }).click();
         const warmPreview = page.getByRole('complementary', { name: 'File preview', exact: true });
         await expect(warmPreview).toContainText('Synced', { timeout: 60_000 });
@@ -1758,7 +1759,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         const bytes = Buffer.from('Queued original ' + randomUUID());
         await page.context().setOffline(true);
         try {
-            await page.getByLabel('Upload files', { exact: true }).setInputFiles({ name, mimeType: 'text/plain', buffer: bytes });
+            await uploadWorkspaceFiles(page.getByRole('region', { name: 'Workspace Files', exact: true }), { name, mimeType: 'text/plain', buffer: bytes });
             await page.getByRole('button', { name: 'Open ' + name, exact: true }).click();
             const preview = page.getByRole('complementary', { name: 'File preview', exact: true });
             await expect(preview).toContainText('Saved locally · Waiting to sync');

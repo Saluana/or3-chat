@@ -1,3 +1,4 @@
+import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { expect, test, type Page } from '@playwright/test';
 import { chatPage, openPlainChat, routeModels } from './fixtures/production-chat-models';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -2315,7 +2316,7 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) {
         const mountedRows = files.getByRole('listitem');
         await expect(mountedRows.first()).toBeVisible();
         expect(await mountedRows.count()).toBeLessThan(61);
-        await files.getByLabel('Upload files', { exact: true }).setInputFiles({ name: 'keyboard.md', mimeType: 'text/markdown', buffer: Buffer.from('Keyboard and layout proof.') });
+        await uploadWorkspaceFiles(files, { name: 'keyboard.md', mimeType: 'text/markdown', buffer: Buffer.from('Keyboard and layout proof.') });
         await files.getByRole('textbox', { name: 'Search Files' }).fill('keyboard.md');
         const open = files.getByRole('button', { name: 'Open keyboard.md', exact: true });
         await expect(files.getByRole('listitem')).toHaveCount(1);
@@ -2440,7 +2441,7 @@ test('Files opens in a workspace tab and returns a reference to the preserved ch
     const files = page.locator('#main-content').getByRole('region', { name: 'Workspace Files', exact: true });
     await expect(files).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('Cannot switch page', { exact: true })).toHaveCount(0);
-    await files.getByLabel('Upload files', { exact: true }).setInputFiles({ name: 'draft-reference.md', mimeType: 'text/markdown', buffer: Buffer.from('Saffron Files handoff marker.') });
+    await uploadWorkspaceFiles(files, { name: 'draft-reference.md', mimeType: 'text/markdown', buffer: Buffer.from('Saffron Files handoff marker.') });
     const row = files.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Open draft-reference.md', exact: true }) });
     await expect(row).toBeVisible();
     const path = info.outputPath('files-workspace-tab.png');
@@ -2548,7 +2549,7 @@ test('Files batch retry preserves other failed items and already saved catalog e
     await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 45_000 });
     await page.getByRole('button', { name: 'Files', exact: true }).click();
     const files = page.locator('#main-content').getByRole('region', { name: 'Workspace Files' });
-    await files.getByLabel('Upload files', { exact: true }).setInputFiles(['saved.md', 'retry.md', 'denied.md'].map(name => ({
+    await uploadWorkspaceFiles(files, ['saved.md', 'retry.md', 'denied.md'].map(name => ({
         name, mimeType: 'text/markdown', buffer: Buffer.from(`Unique catalog content: ${name}`),
     })));
     const failures = files.getByRole('list', { name: 'Failed uploads' });
@@ -2571,7 +2572,7 @@ test('Files management preserves content when removing project associations and 
     await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 45_000 });
     await page.getByRole('button', { name: 'Files', exact: true }).click();
     const files = page.locator('#main-content').getByRole('region', { name: 'Workspace Files' });
-    await files.getByLabel('Upload files', { exact: true }).setInputFiles({ name: 'managed.csv', mimeType: 'text/csv', buffer: Buffer.from('name,value\nsaffron,preserved') });
+    await uploadWorkspaceFiles(files, { name: 'managed.csv', mimeType: 'text/csv', buffer: Buffer.from('name,value\nsaffron,preserved') });
     const item = (title: string) => files.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Open ${title}`, exact: true }) });
     await item('managed.csv').getByRole('button', { name: 'More actions for managed.csv', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
@@ -2641,7 +2642,7 @@ test('Files stores active content as download-only bytes without rendering it', 
         ['active.html', 'text/html', '<script>window.__filesActiveContentExecuted=true</script>'],
         ['active.svg', 'image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" onload="window.__filesActiveContentExecuted=true"></svg>'],
     ]) {
-        await files.getByLabel('Upload files', { exact: true }).setInputFiles({ name: name!, mimeType: mimeType!, buffer: Buffer.from(content!) });
+        await uploadWorkspaceFiles(files, { name: name!, mimeType: mimeType!, buffer: Buffer.from(content!) });
         await files.getByRole('button', { name: `Open ${name}`, exact: true }).click();
         const preview = page.getByRole('complementary', { name: 'File preview', exact: true });
         await expect(preview.locator('.preview-note')).toBeVisible();
@@ -4240,7 +4241,7 @@ test('Files review regressions preserve preview identity, native images, project
     await expect(preview).toContainText('Native document with an embedded image.');
     await page.waitForTimeout(500); // Allow the original-byte branch to settle before checking its error state.
     await expect(files.getByRole('alert')).toHaveCount(0);
-    await files.getByLabel('Upload files', { exact: true }).setInputFiles({ name: 'other-file.txt', mimeType: 'text/plain', buffer: Buffer.from('Other original bytes.') });
+    await uploadWorkspaceFiles(files, { name: 'other-file.txt', mimeType: 'text/plain', buffer: Buffer.from('Other original bytes.') });
     const other = files.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Open other-file.txt', exact: true }) });
     await other.getByRole('button', { name: /^More actions/ }).click();
     await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
