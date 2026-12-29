@@ -874,9 +874,14 @@ async function refresh() {
         const currentRead = () => !disposed && current === generation && origin === scope;
         subscription = retryLiveQuery(async () => {
             origin.assertCurrent();
+            // The covering index separates documents and uploads. Images still
+            // need the file metadata check below to establish their MIME type.
+            const kind = palette ? undefined
+                : type === 'document' ? 'document'
+                : type === 'file' || type === 'image' ? 'file' : undefined;
             const [currentProjects, keys, foldersResult] = await Promise.all([
                 origin.db.projects.filter(project => !project.deleted).toArray(),
-                explorerEnabled.value ? listExplorerKeys(origin.db, inTrash ? 'trash' : 'active') : null,
+                explorerEnabled.value ? listExplorerKeys(origin.db, inTrash ? 'trash' : 'active', undefined, kind) : null,
                 explorerEnabled.value ? readExplorerOrganization(origin, filesScope).then(
                     state => ({ state, message: '' }),
                     cause => ({ state: undefined, message: fileErrorMessage(cause, 'Folders could not be loaded.') }),
@@ -926,7 +931,8 @@ async function refresh() {
                 const hydrated = new Set(first);
                 items = visible.concat(await hydrateExplorerItems(origin.db, keys.filter(key => !hydrated.has(key)), currentRead));
             } else if (keys) {
-                items = await hydrateExplorerItems(origin.db, keys, currentRead);
+                const matching = members && !palette ? keys.filter(key => members.has(key[4])) : keys;
+                items = await hydrateExplorerItems(origin.db, matching, currentRead);
             }
             origin.assertCurrent();
             let ids: Set<string> | undefined;
@@ -1696,29 +1702,48 @@ async function backfillFiles(origin: WorkspaceOperationScope, importFolders: boo
         }
     }
     if (!active()) return;
-    try { await catalogExistingImages(origin); }
+    try { await catalogExistingImages(origin, active); }
     catch (cause) {
         if (active()) reportError(cause, { toast: false, severity: 'warn', tags: { domain: 'files', stage: 'image-backfill' } });
     }
 }
-async function catalogExistingImages(origin: WorkspaceOperationScope) {
+async function catalogExistingImages(origin: WorkspaceOperationScope, active: () => boolean) {
     const { catalogWorkspaceFile, workspaceFileId } = await import('~/db/workspace-files');
+    const isImage = (meta: Partial<FileMeta>) => !meta.deleted && meta.mime_type?.startsWith('image/');
     let cursor = '';
-    while (!disposed && origin === scope) {
+    while (active()) {
         origin.assertCurrent('write');
         const batch = await origin.db.file_meta.where('hash').above(cursor).limit(50).toArray();
         origin.assertCurrent('write');
+        if (!active()) return;
+        // On repeat visits most images already have catalog posts. Check a
+        // bounded range of IDs without reading their bodies, including tombstones.
+        let known: Set<string> | undefined;
+        try {
+            const ids = batch.filter(isImage).map(meta => workspaceFileId(meta.hash)).sort();
+            if (ids.length > 1) {
+                known = new Set(await origin.db.posts.where('id').between(ids[0]!, ids[ids.length - 1]!, true, true)
+                    .limit(batch.length).primaryKeys());
+            }
+        } catch {
+            // Invalid legacy hashes and failed key reads use the per-record path.
+        }
         for (const meta of batch) {
-            if (disposed || origin !== scope) return;
+            if (!active()) return;
             origin.assertCurrent('write');
-            if (meta.deleted || !meta.mime_type?.startsWith('image/')) continue;
+            if (!isImage(meta)) continue;
             try {
-                const existing = await origin.db.posts.get(workspaceFileId(meta.hash));
-                if (disposed || origin !== scope) return;
+                const id = workspaceFileId(meta.hash);
+                if (known?.has(id)) continue;
+                // A missing or out-of-range key needs a fresh check. An import
+                // can run hooks, so don't reuse the snapshot after yielding.
+                known = undefined;
+                const existing = await origin.db.posts.get(id);
+                if (!active()) return;
                 origin.assertCurrent('write');
                 if (!existing) await catalogWorkspaceFile(origin, meta.hash);
             } catch (cause) {
-                if (disposed || origin !== scope) return;
+                if (!active()) return;
                 // Don't continue under a changed authority. A single rejected
                 // or legacy record under the current authority can be skipped.
                 origin.assertCurrent('write');

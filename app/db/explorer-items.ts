@@ -16,12 +16,15 @@ export interface ExplorerItemMetadata {
 }
 
 /** Read metadata without loading post bodies unless the covering index fails. */
-export async function listExplorerKeys(db: Or3DB, state: ExplorerItemKey[0], members?: ReadonlySet<string>): Promise<ExplorerItemKey[]> {
+export async function listExplorerKeys(
+    db: Or3DB, state: ExplorerItemKey[0], members?: ReadonlySet<string>, kind?: ExplorerItemKey[1],
+): Promise<ExplorerItemKey[]> {
     if (members?.size === 0) return [];
     const keys: ExplorerItemKey[] = [];
     try {
+        const prefix = kind ? [state, kind] : [state];
         await db.posts.where('explorer_item_key').between(
-            [state, Dexie.minKey], [state, Dexie.maxKey], true, true,
+            [...prefix, Dexie.minKey], [...prefix, Dexie.maxKey], true, true,
         ).eachKey(key => {
             const entry = key as ExplorerItemKey;
             if (!members || members.has(explorerItemKey({ kind: entry[1], item_id: entry[4] }))) keys.push(entry);
@@ -33,7 +36,8 @@ export async function listExplorerKeys(db: Or3DB, state: ExplorerItemKey[0], mem
             if (entry && entry[0] === state
                 && (!members || members.has(explorerItemKey({ kind: entry[1], item_id: entry[4] })))) keys.push(entry);
         });
-        await Promise.all([collect('doc'), collect(FILE_CATALOG_POST_TYPE)]);
+        if (kind) await collect(kind === 'document' ? 'doc' : FILE_CATALOG_POST_TYPE);
+        else await Promise.all([collect('doc'), collect(FILE_CATALOG_POST_TYPE)]);
         keys.sort(cmp);
     }
 
