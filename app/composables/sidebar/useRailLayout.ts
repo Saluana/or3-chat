@@ -78,17 +78,16 @@ export function arrangeRail(saved: readonly string[], defaults: readonly string[
     if (!saved.includes(RAIL_SPACER)) return [...defaults];
     const available = new Set(defaults);
     const result = saved.filter((key) => available.has(key));
-    defaults.forEach((key, index) => {
-        if (result.includes(key)) return;
-        let position = 0;
-        for (let previous = index - 1; previous >= 0; previous--) {
-            const at = result.indexOf(defaults[previous]!);
-            if (at >= 0) {
-                position = at + 1;
-                break;
-            }
+    // Each new key follows the preceding default, wherever the user put it.
+    let insertAt = 0;
+    defaults.forEach((key) => {
+        const existingIndex = result.indexOf(key);
+        if (existingIndex >= 0) {
+            insertAt = existingIndex + 1;
+        } else {
+            result.splice(insertAt, 0, key);
+            insertAt++;
         }
-        result.splice(position, 0, key);
     });
     return result;
 }

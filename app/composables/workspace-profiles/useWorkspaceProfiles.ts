@@ -23,6 +23,7 @@ import {
   type ResolvedWorkspaceProfile,
   type WorkspaceProfileInitialPaneRequest,
   type WorkspaceProfileInventory,
+  type WorkspaceProfileInventoryItem,
   writeWorkspaceProfileSelectionCookie,
 } from "~/core/workspace-profiles";
 import {
@@ -116,12 +117,12 @@ function profilePreferenceStore(): WorkspaceProfilePreferenceStore {
 }
 
 function uniqueInventory(
-  core: readonly { id: string; label?: string }[],
-  contributions: readonly { id: string; label?: string }[],
-): { id: string; label?: string }[] {
+  core: readonly WorkspaceProfileInventoryItem[],
+  contributions: readonly WorkspaceProfileInventoryItem[],
+): WorkspaceProfileInventoryItem[] {
   const byId = new Map(core.map((item) => [item.id, { ...item }]));
-  for (const item of contributions) {
-    if (!byId.has(item.id)) byId.set(item.id, { ...item });
+  for (const { id, label } of contributions) {
+    if (!byId.has(id)) byId.set(id, { id, label });
   }
   return [...byId.values()];
 }
@@ -137,31 +138,19 @@ export function useWorkspaceProfiles() {
   const inventory = computed<WorkspaceProfileInventory>(() => ({
     navigation: uniqueInventory(
       DEFAULT_WORKSPACE_PROFILE_INVENTORY.navigation,
-      listSidebarPages.value.map((page) => ({
-        id: page.id,
-        label: page.label,
-      })),
+      listSidebarPages.value,
     ),
     dashboard: uniqueInventory(
       DEFAULT_WORKSPACE_PROFILE_INVENTORY.dashboard,
-      dashboardPlugins.value.map((plugin) => ({
-        id: plugin.id,
-        label: plugin.label,
-      })),
+      dashboardPlugins.value,
     ),
     panes: uniqueInventory(
       DEFAULT_WORKSPACE_PROFILE_INVENTORY.panes,
-      listPaneApps.value.map((pane) => ({
-        id: pane.id,
-        label: pane.label,
-      })),
+      listPaneApps.value,
     ),
     commands: uniqueInventory(
       DEFAULT_WORKSPACE_PROFILE_INVENTORY.commands,
-      palette.commands.value.map((command) => ({
-        id: command.id,
-        label: command.label,
-      })),
+      palette.commands.value,
     ),
   }));
 
@@ -185,20 +174,15 @@ export function useWorkspaceProfiles() {
     )) {
       return;
     }
-    const resolved = registration
-      ? resolveWorkspaceProfile(registration.profile, inventory.value, {
-          maxDesktopPanes: Math.max(1, Math.floor(or3Config.ui.maxPanes)),
-          mobilePolicy: "single-pane",
-        })
-      : resolveWorkspaceProfile(
-          undefined,
-          inventory.value,
-          {
-            maxDesktopPanes: Math.max(1, Math.floor(or3Config.ui.maxPanes)),
-            mobilePolicy: "single-pane",
-          },
-          { missingProfileId: state.selectedProfileId.value },
-        );
+    const resolved = resolveWorkspaceProfile(
+      registration?.profile,
+      inventory.value,
+      {
+        maxDesktopPanes: Math.max(1, Math.floor(or3Config.ui.maxPanes)),
+        mobilePolicy: "single-pane",
+      },
+      registration ? undefined : { missingProfileId: state.selectedProfileId.value },
+    );
     setResolvedWorkspaceProfile(resolved);
   }
 
@@ -321,6 +305,8 @@ export async function reloadWorkspaceProfile(): Promise<void> {
   const state = getRuntimeState();
   const generation = ++state.loadGeneration;
   const workspaceId = getActiveWorkspaceId();
+  const isCurrent = () =>
+    generation === state.loadGeneration && workspaceId === getActiveWorkspaceId();
   state.pending.value = true;
   state.error.value = null;
   state.initialPaneRequest.value = null;
@@ -331,12 +317,7 @@ export async function reloadWorkspaceProfile(): Promise<void> {
       store.get(WORKSPACE_PROFILE_INITIAL_PANES_KEY),
     ]);
     const selected = selection || STANDARD_OR3_PROFILE_ID;
-    if (
-      generation !== state.loadGeneration ||
-      workspaceId !== getActiveWorkspaceId()
-    ) {
-      return;
-    }
+    if (!isCurrent()) return;
     state.selectedProfileId.value = selected;
     state.initialized.value = true;
     writeWorkspaceProfileSelectionCookie(workspaceId, selected);
@@ -359,12 +340,7 @@ export async function reloadWorkspaceProfile(): Promise<void> {
       }
     }
   } catch (cause) {
-    if (
-      generation !== state.loadGeneration ||
-      workspaceId !== getActiveWorkspaceId()
-    ) {
-      return;
-    }
+    if (!isCurrent()) return;
     state.error.value = {
       message: "Unable to load the workspace profile preference",
       cause,

@@ -35,7 +35,10 @@ import {
 } from './useWorkspaceTabHost';
 
 type ActivationReason = 'pointer' | 'keyboard' | 'restore' | 'command';
-type ActivationOutcome = 'activated' | 'failed' | 'superseded';
+type ActivationResult = {
+    status: 'activated' | 'failed' | 'superseded';
+    tabId: string;
+};
 
 const NO_TAB: WorkspaceNavigationResult = { status: 'failed', tabId: null };
 
@@ -259,38 +262,38 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
     }
 
     /** A newer request owns the pane; don't leave the abandoned tab spinning. */
-    function abandonActivation(tabId: string): ActivationOutcome {
+    function abandonActivation(tabId: string): ActivationResult {
         if (
             !paneShowing(tabId) &&
             state.value.runtime.get(tabId)?.status === 'loading'
         ) {
             updateRuntime(tabId, { status: 'idle' });
         }
-        return 'superseded';
+        return { status: 'superseded', tabId };
     }
 
     async function activate(
         tabId: string,
         _reason: ActivationReason,
         forceBind: boolean
-    ): Promise<ActivationOutcome> {
+    ): Promise<ActivationResult> {
         const finishMeasure = measureWorkspaceTabAction('activate');
         try {
-            if (disposed) return 'superseded';
+            if (disposed) return { status: 'superseded', tabId };
             const before = state.value;
             const target = before.tabs.find((tab) => tab.id === tabId);
-            if (!target) return 'failed';
+            if (!target) return { status: 'failed', tabId };
             const visiblePane = paneShowing(tabId);
             const next = transitionActivateTab(before, tabId);
             const paneId = next.activePaneId;
-            if (!paneId) return 'failed';
+            if (!paneId) return { status: 'failed', tabId };
             commit(next);
             options.host.focusPane(paneId);
 
             // A tab visible in another split already owns its component tree.
             // Its bind may still be loading. Merely focusing it must not abort
             // that work without starting a replacement bind.
-            if (visiblePane === paneId && !forceBind) return 'activated';
+            if (visiblePane === paneId && !forceBind) return { status: 'activated', tabId };
 
             const activation = coordinator.begin(paneId);
             updateRuntime(tabId, { status: 'loading', errorMessage: undefined });
@@ -325,7 +328,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                 await options.restoreIncoming?.(tabId, paneId, activation);
                 if (!activation.isCurrent()) return abandonActivation(tabId);
                 updateRuntime(tabId, { status: 'idle' });
-                return 'activated';
+                return { status: 'activated', tabId };
             } catch (error) {
                 // A local storage transaction can also throw AbortError. Only a
                 // superseded activation can leave rollback to its successor.
@@ -362,7 +365,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                             : 'Unable to open tab',
                 });
                 options.onError?.(error, { tabId, action: 'activate' });
-                return 'failed';
+                return { status: 'failed', tabId };
             } finally {
                 settleOutgoing?.();
                 if (outgoingTabId && outgoingActivations.get(outgoingTabId) === outgoingSettled) {
@@ -379,14 +382,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         reason: ActivationReason = 'pointer',
         forceBind = false
     ): Promise<boolean> {
-        return (await activate(tabId, reason, forceBind)) === 'activated';
-    }
-
-    function navigated(
-        tabId: string,
-        outcome: ActivationOutcome
-    ): WorkspaceNavigationResult {
-        return { status: outcome, tabId };
+        return (await activate(tabId, reason, forceBind)).status === 'activated';
     }
 
     async function openResource(
@@ -417,7 +413,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         if (options_.target === 'background') {
             return { status: 'created', tabId: opened.tabId };
         }
-        return navigated(opened.tabId, await activate(opened.tabId, 'command', true));
+        return await activate(opened.tabId, 'command', true);
         } finally {
             finishMeasure();
         }
@@ -432,10 +428,19 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         const opened = newBlankTab(state.value, { reuseActiveBlank: false });
         commit(opened.state);
         if (!opened.tabId) return NO_TAB;
-        return navigated(opened.tabId, await activate(opened.tabId, 'command', false));
+        return await activate(opened.tabId, 'command', false);
         } finally {
             finishMeasure();
         }
+    }
+
+    function activateNewSplit(
+        next: WorkspaceTabsState,
+        paneId: string,
+        tabId: string
+    ): Promise<ActivationResult> {
+        commit(bindTabToPane(next, paneId, tabId));
+        return activate(tabId, 'command', true);
     }
 
     async function newSplit(): Promise<WorkspaceNavigationResult> {
@@ -444,21 +449,19 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         if (!paneId) return NO_TAB;
         const opened = newBlankTab(state.value, { reuseActiveBlank: false });
         if (!opened.tabId) return NO_TAB;
-        commit(bindTabToPane(opened.state, paneId, opened.tabId));
-        return navigated(opened.tabId, await activate(opened.tabId, 'command', true));
+        return await activateNewSplit(opened.state, paneId, opened.tabId);
     }
 
     async function openTabInSplit(tabId: string): Promise<WorkspaceNavigationResult> {
         if (disposed) return NO_TAB;
-        if (!state.value.tabs.some((tab) => tab.id === tabId)) return NO_TAB;
+        if (!tabById(tabId)) return NO_TAB;
         // Visible tabs already own a pane; focus it without duplicating the tab.
         if (paneShowing(tabId)) {
-            return navigated(tabId, await activate(tabId, 'command', false));
+            return await activate(tabId, 'command', false);
         }
         const paneId = options.host.addPane();
         if (!paneId) return { status: 'failed', tabId };
-        commit(bindTabToPane(state.value, paneId, tabId));
-        return navigated(tabId, await activate(tabId, 'command', true));
+        return await activateNewSplit(state.value, paneId, tabId);
     }
 
     async function openInSplit(
@@ -476,8 +479,12 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         if (opened.existing) return openTabInSplit(opened.tabId);
         const paneId = options.host.addPane();
         if (!paneId) return NO_TAB;
-        commit(bindTabToPane(opened.state, paneId, opened.tabId));
-        return navigated(opened.tabId, await activate(opened.tabId, 'command', true));
+        return await activateNewSplit(opened.state, paneId, opened.tabId);
+    }
+
+    // A host may veto the close, or another scope may own the panes by now.
+    function paneWasClosed(paneId: string, generation: number): boolean {
+        return generation === scopeGeneration && !options.host.paneIds().includes(paneId);
     }
 
     async function closeTab(tabId: string): Promise<boolean> {
@@ -519,7 +526,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                 }
                 return false;
             }
-            if (generation !== scopeGeneration || options.host.paneIds().includes(closed.paneToClose)) return false;
+            if (!paneWasClosed(closed.paneToClose, generation)) return false;
             coordinator.cancel(closed.paneToClose);
             // Host close hooks can update bindings while the save awaits.
             commit(transitionCloseTab(state.value, tabId).state);
@@ -555,7 +562,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             // its pending draft. A blank tab with a draft is kept.
             const discardBlankTabId = tabId && isUntouchedBlankChat(tabId) ? tabId : undefined;
             await options.host.closePane(paneId);
-            if (generation !== scopeGeneration || options.host.paneIds().includes(paneId)) return false;
+            if (!paneWasClosed(paneId, generation)) return false;
             commit(transitionCloseSplit(state.value, paneId, undefined, discardBlankTabId));
             coordinator.cancel(paneId);
             return true;
@@ -578,7 +585,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         // currently mounted before changing any pane binding.
         commit({ ...next, activeTabId: previous.activeTabId,
             activePaneId: previous.activePaneId, paneBindings: previous.paneBindings });
-        return navigated(tabId, await activate(tabId, 'command', true));
+        return await activate(tabId, 'command', true);
     }
 
     function reorderTab(tabId: string, index: number): void {
@@ -599,7 +606,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
     }
 
     function isUntouchedBlankChat(tabId: string): boolean {
-        const tab = state.value.tabs.find((entry) => entry.id === tabId);
+        const tab = tabById(tabId);
         return Boolean(tab?.ephemeral && tab.resource.kind === 'chat' && tab.resource.threadId === null &&
             options.canReuseActiveBlank?.(tabId) !== false);
     }
@@ -677,7 +684,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             if (!paneId) break;
             coordinator.cancel(paneId);
             await options.host.closePane(paneId);
-            if (generation !== scopeGeneration || options.host.paneIds().includes(paneId)) return false;
+            if (!paneWasClosed(paneId, generation)) return false;
         }
         while (options.host.paneIds().length < wantedPaneCount) {
             if (!options.host.addPane()) break;
@@ -725,7 +732,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             if (!paneId) break;
             coordinator.cancel(paneId);
             await options.host.closePane(paneId);
-            if (generation !== scopeGeneration || options.host.paneIds().includes(paneId)) return false;
+            if (!paneWasClosed(paneId, generation)) return false;
         }
         const paneId = options.host.paneIds()[0] ?? options.host.addPane();
         if (!paneId || generation !== scopeGeneration) return false;
@@ -810,13 +817,17 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         const currentTabId = state.value.paneBindings.get(paneId);
         const current = currentTabId ? tabById(currentTabId) : undefined;
         if (current && boundResourceMatches(current.resource, resource)) return current.id;
-        const alreadyVisibleElsewhere = state.value.tabs.some((tab) => {
-            if (!resourceEqual(tab.resource, resource)) return false;
-            const boundPane = [...state.value.paneBindings.entries()].find(
-                ([, tabId]) => tabId === tab.id
-            )?.[0];
-            return boundPane !== undefined && boundPane !== paneId;
-        });
+        let existingTarget = false;
+        let alreadyVisibleElsewhere = false;
+        for (const tab of state.value.tabs) {
+            if (!resourceEqual(tab.resource, resource)) continue;
+            existingTarget = true;
+            const boundPane = paneShowing(tab.id);
+            if (boundPane !== undefined && boundPane !== paneId) {
+                alreadyVisibleElsewhere = true;
+                break;
+            }
+        }
         if (
             current?.ephemeral &&
             current.resource.kind === 'chat' &&
@@ -833,9 +844,6 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             }
             return opened.tabId;
         }
-        const existingTarget = state.value.tabs.find((tab) =>
-            resourceEqual(tab.resource, resource)
-        );
         if (options_.replaceCurrent && current && !existingTarget) {
             commit({
                 ...state.value,

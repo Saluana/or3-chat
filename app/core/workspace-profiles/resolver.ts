@@ -7,7 +7,6 @@ import type {
   WorkspaceProfileDiagnostic,
   WorkspaceProfileDiagnosticCode,
   WorkspaceProfileInventory,
-  WorkspaceProfileInventoryItem,
 } from "./types";
 
 export function resolveWorkspaceProfile(
@@ -45,30 +44,30 @@ export function resolveWorkspaceProfile(
     profile = parsed.data;
   }
 
-  const navigation = resolveIds({
-    available: inventory.navigation,
-    order: profile.navigation?.order,
-    hidden: profile.navigation?.hidden,
-    diagnostics,
-    unknownCode: "unknown-navigation",
-    path: "navigation",
-  });
-  const dashboard = resolveIds({
-    available: inventory.dashboard,
-    order: profile.dashboard?.order,
-    hidden: profile.dashboard?.hidden,
-    diagnostics,
-    unknownCode: "unknown-dashboard",
-    path: "dashboard",
-  });
-  const commands = resolveIds({
-    available: inventory.commands,
-    order: profile.commands?.order,
-    hidden: profile.commands?.hidden,
-    diagnostics,
-    unknownCode: "unknown-command",
-    path: "commands",
-  });
+  function resolveItems(
+    surface: "navigation" | "dashboard" | "commands",
+    unknownCode: WorkspaceProfileDiagnosticCode,
+  ): string[] {
+    const available = new Set(inventory[surface].map((item) => item.id));
+    const settings = profile[surface];
+    const items = resolveSubset(
+      settings?.order,
+      [],
+      available,
+      diagnostics,
+      unknownCode,
+      `${surface}.order`,
+    );
+    // Append unspecified contributions in inventory order. Hiding an
+    // uninstalled contribution is a no-op and needs no diagnostic.
+    for (const id of available) items.add(id);
+    for (const id of settings?.hidden ?? []) items.delete(id);
+    return [...items];
+  }
+
+  const navigation = resolveItems("navigation", "unknown-navigation");
+  const dashboard = resolveItems("dashboard", "unknown-dashboard");
+  const commands = resolveItems("commands", "unknown-command");
 
   const availableNavigation = new Set(navigation);
   const defaultPageId = resolveDefaultPage(
@@ -77,7 +76,7 @@ export function resolveWorkspaceProfile(
     diagnostics,
     "navigation.defaultPageId",
   );
-  const bottomNavigation = resolveSubset(
+  const mobileItems = resolveSubset(
     profile.mobile?.bottomNavigation,
     navigation,
     availableNavigation,
@@ -85,6 +84,7 @@ export function resolveWorkspaceProfile(
     "unknown-navigation",
     "mobile.bottomNavigation",
   );
+  const bottomNavigation = [...mobileItems];
   const mobileDefaultPageId = resolveDefaultPage(
     profile.mobile?.defaultPageId ?? defaultPageId ?? undefined,
     bottomNavigation.length ? bottomNavigation : navigation,
@@ -165,7 +165,7 @@ export function resolveWorkspaceProfile(
     },
     commands: {
       items: commands,
-      pinned,
+      pinned: [...pinned],
       hidden: [...(profile.commands?.hidden ?? [])],
     },
     mobile: {
@@ -176,52 +176,6 @@ export function resolveWorkspaceProfile(
   });
 }
 
-function resolveIds(options: {
-  available: readonly WorkspaceProfileInventoryItem[];
-  order?: readonly string[];
-  hidden?: readonly string[];
-  diagnostics: WorkspaceProfileDiagnostic[];
-  unknownCode: WorkspaceProfileDiagnosticCode;
-  path: string;
-}): string[] {
-  const availableIds = options.available.map((item) => item.id);
-  const available = new Set(availableIds);
-  const hidden = new Set<string>();
-  // Hiding something that is not installed is a no-op, so it is not reported.
-  for (const id of options.hidden ?? []) {
-    if (available.has(id)) hidden.add(id);
-  }
-
-  const output: string[] = [];
-  for (const [index, id] of (options.order ?? []).entries()) {
-    if (!available.has(id)) {
-      pushUnknown(options, id, `${options.path}.order.${index}`);
-      continue;
-    }
-    if (!hidden.has(id) && !output.includes(id)) output.push(id);
-  }
-  for (const id of availableIds) {
-    if (!hidden.has(id) && !output.includes(id)) output.push(id);
-  }
-  return output;
-}
-
-function pushUnknown(
-  options: Pick<
-    Parameters<typeof resolveIds>[0],
-    "diagnostics" | "unknownCode"
-  >,
-  id: string,
-  path: string,
-): void {
-  options.diagnostics.push({
-    code: options.unknownCode,
-    message: `Ignoring unavailable contribution "${id}"`,
-    path,
-    id,
-  });
-}
-
 function resolveSubset(
   requested: readonly string[] | undefined,
   fallback: readonly string[],
@@ -229,9 +183,9 @@ function resolveSubset(
   diagnostics: WorkspaceProfileDiagnostic[],
   code: WorkspaceProfileDiagnosticCode,
   path: string,
-): string[] {
-  if (!requested) return [...fallback];
-  const output: string[] = [];
+): Set<string> {
+  if (!requested) return new Set(fallback);
+  const output = new Set<string>();
   for (const [index, id] of requested.entries()) {
     if (!available.has(id)) {
       diagnostics.push({
@@ -242,7 +196,7 @@ function resolveSubset(
       });
       continue;
     }
-    if (!output.includes(id)) output.push(id);
+    output.add(id);
   }
   return output;
 }
@@ -285,7 +239,7 @@ function resolveGroups(
       `navigation.groups.${groupIndex}.items`,
     );
     items.forEach((id) => claimed.add(id));
-    return { id: group.id, label: group.label, items };
+    return { id: group.id, label: group.label, items: [...items] };
   });
   const remaining = navigation.filter((id) => !claimed.has(id));
   if (remaining.length) {

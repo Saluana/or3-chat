@@ -80,9 +80,9 @@ function defaultTitle(resource: WorkspaceResource): string {
     return resource.appId;
 }
 
-function isBlankChat(tab: WorkspaceTab | undefined): boolean {
+function isBlankChat(tab: WorkspaceTab): boolean {
     return Boolean(
-        tab?.ephemeral &&
+        tab.ephemeral &&
             tab.resource.kind === 'chat' &&
             tab.resource.threadId === null
     );
@@ -122,11 +122,13 @@ function repairState(state: WorkspaceTabsState, factory?: TransitionFactory): Wo
         seen.add(tab.id);
         return true;
     });
-    if (!repaired.tabs.length) {
+    let firstTab = repaired.tabs[0];
+    if (!firstTab) {
         const timestamp = now(factory);
         let id = createId(factory);
         while (seen.has(id)) id = createId(factory);
-        repaired.tabs.push(blankTab(id, timestamp));
+        firstTab = blankTab(id, timestamp);
+        repaired.tabs.push(firstTab);
         seen.add(id);
     }
 
@@ -142,6 +144,7 @@ function repairState(state: WorkspaceTabsState, factory?: TransitionFactory): Wo
         if (!seen.has(tabId)) repaired.runtime.delete(tabId);
     }
 
+    // The active pane determines the active tab whenever a binding survives.
     if (
         repaired.activePaneId &&
         !repaired.paneBindings.has(repaired.activePaneId)
@@ -155,7 +158,7 @@ function repairState(state: WorkspaceTabsState, factory?: TransitionFactory): Wo
         ? repaired.paneBindings.get(repaired.activePaneId)
         : undefined;
     if (activePaneTab) repaired.activeTabId = activePaneTab;
-    else if (!seen.has(repaired.activeTabId)) repaired.activeTabId = repaired.tabs[0]!.id;
+    else if (!seen.has(repaired.activeTabId)) repaired.activeTabId = firstTab.id;
     return repaired;
 }
 
@@ -182,15 +185,15 @@ export function bindTabToPane(
     tabId: string,
     factory?: TransitionFactory
 ): WorkspaceTabsState {
-    if (!paneId) return repairState(input, factory);
     const state = repairState(input, factory);
-    if (!state.tabs.some((tab) => tab.id === tabId)) return state;
+    if (!paneId) return state;
+    const tab = state.tabs.find((entry) => entry.id === tabId);
+    if (!tab) return state;
     removeTabBindings(state, tabId);
     state.paneBindings.set(paneId, tabId);
     state.activePaneId = paneId;
     state.activeTabId = tabId;
-    const tab = state.tabs.find((entry) => entry.id === tabId);
-    if (tab) tab.lastActivatedAt = now(factory);
+    tab.lastActivatedAt = now(factory);
     return repairState(state, factory);
 }
 
@@ -201,13 +204,7 @@ export function unbindPane(
 ): WorkspaceTabsState {
     const state = repairState(input, factory);
     state.paneBindings.delete(paneId);
-    if (state.activePaneId === paneId) {
-        state.activePaneId = state.paneBindings.keys().next().value ?? null;
-        const active = state.activePaneId
-            ? state.paneBindings.get(state.activePaneId)
-            : undefined;
-        if (active) state.activeTabId = active;
-    }
+    if (state.activePaneId === paneId) state.activePaneId = null;
     return repairState(state, factory);
 }
 
@@ -223,16 +220,10 @@ export function activateTab(
     const visiblePane = findPaneForTab(state, tabId);
     if (visiblePane) {
         state.activePaneId = visiblePane;
-        state.activeTabId = tabId;
-    } else {
-        const paneId = state.activePaneId ?? state.paneBindings.keys().next().value;
-        if (paneId) {
-            removeTabBindings(state, tabId);
-            state.paneBindings.set(paneId, tabId);
-            state.activePaneId = paneId;
-        }
-        state.activeTabId = tabId;
+    } else if (state.activePaneId) {
+        state.paneBindings.set(state.activePaneId, tabId);
     }
+    state.activeTabId = tabId;
     tab.lastActivatedAt = now(factory);
     return repairState(state, factory);
 }
@@ -300,16 +291,16 @@ export function openTab(
     const active = state.tabs[activeIndex];
     if (
         options.reuseActiveBlank !== false &&
-        isBlankChat(active) &&
+        active && isBlankChat(active) &&
         !(resource.kind === 'chat' && resource.threadId === null)
     ) {
-        active!.resource = cloneResource(resource);
-        active!.cachedTitle = title;
-        active!.ephemeral = false;
-        active!.lastActivatedAt = timestamp;
+        active.resource = cloneResource(resource);
+        active.cachedTitle = title;
+        active.ephemeral = false;
+        active.lastActivatedAt = timestamp;
         return {
             state: repairState(state, factory),
-            tabId: active!.id,
+            tabId: active.id,
             existing: false,
             reusedBlank: true,
         };
@@ -337,8 +328,8 @@ export function newBlankTab(
 ): OpenTabResult {
     const state = repairState(input, factory);
     const active = state.tabs.find((tab) => tab.id === state.activeTabId);
-    if (options.reuseActiveBlank !== false && isBlankChat(active)) {
-        return { state, tabId: active!.id, existing: true, reusedBlank: true };
+    if (options.reuseActiveBlank !== false && active && isBlankChat(active)) {
+        return { state, tabId: active.id, existing: true, reusedBlank: true };
     }
     return openTab(state, { kind: 'chat', threadId: null }, options, factory);
 }
@@ -379,14 +370,11 @@ export function closeTab(
         if (replacement) {
             state.paneBindings.set(paneId, replacement.id);
             state.activePaneId = paneId;
-            state.activeTabId = replacement.id;
         } else if (state.paneBindings.size > 0) {
             paneToClose = paneId;
-            state.activePaneId = state.paneBindings.keys().next().value ?? null;
-            const active = state.activePaneId
-                ? state.paneBindings.get(state.activePaneId)
-                : undefined;
-            if (active) state.activeTabId = active;
+            // Collapsing a pane selects the first remaining binding, even
+            // when the closed tab was in the background.
+            state.activePaneId = null;
         }
     }
 
@@ -403,7 +391,6 @@ export function closeTab(
     return { state: repairState(state, factory), paneToClose, closed: true };
 }
 
-/** Closing a split unbinds its tab but never removes that tab from the session. */
 /**
  * Closing a split keeps its tab, except an untouched blank chat (the one New
  * split creates), which the caller names in `discardBlankTabId` after checking
@@ -417,13 +404,10 @@ export function closeSplit(
 ): WorkspaceTabsState {
     const state = unbindPane(input, paneId, factory);
     const index = state.tabs.findIndex((tab) => tab.id === discardBlankTabId);
-    if (index < 0 || !isBlankChat(state.tabs[index]) || findPaneForTab(state, discardBlankTabId!)) return state;
+    const tab = state.tabs[index];
+    if (!tab || !isBlankChat(tab) || findPaneForTab(state, tab.id)) return state;
     state.tabs.splice(index, 1);
-    state.runtime.delete(discardBlankTabId!);
-    if (state.activeTabId === discardBlankTabId) {
-        const active = state.activePaneId ? state.paneBindings.get(state.activePaneId) : undefined;
-        if (active) state.activeTabId = active;
-    }
+    state.runtime.delete(tab.id);
     return repairState(state, factory);
 }
 

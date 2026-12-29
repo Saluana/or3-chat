@@ -28,6 +28,12 @@ export async function readDraftBaseline(db: Or3DB, account: string, tab: string)
     }));
 }
 
+// A retired writer or empty sequence marker protects against stale retries
+// without occupying a slot reserved for unsent content.
+function occupiesDraftSlot(row: WorkspaceDraftVersionRow | undefined): boolean {
+    return row?.kind === 'version' && row.draft !== null;
+}
+
 /** Every submitted snapshot and any displaced legacy row commit atomically. No clock ordering or pruning. */
 export async function commitDraftVersion(db: Or3DB, input: {
     account: string; tab: string; writer: string; sequence: number;
@@ -61,7 +67,7 @@ export async function commitDraftVersion(db: Or3DB, input: {
             // A journal restored under quota pressure may be ahead of IDB or
             // absent there. Fence its retries too, without claiming a free slot.
             if (!previous || previous.sequence <= source.sequence) {
-                releasedSlot = previous?.kind === 'version' && previous.draft !== null;
+                releasedSlot = occupiesDraftSlot(previous);
                 retired = { id: sourceId, account_key: input.account, tab_id: input.tab, writer_id: source.writer,
                     sequence: source.sequence, updated_at: previous?.updated_at ?? Date.now(), kind: 'retired', draft: null };
             }
@@ -79,13 +85,11 @@ export async function commitDraftVersion(db: Or3DB, input: {
                     updated_at: canonical.updated_at, draft: canonical.draft });
             }
         }
-        // Empty composers persist null sequence floors. They protect against stale
-        // retries, but must not consume the capacity reserved for unsent content.
         const addedContent = additions.length + (input.draft ? 1 : 0)
-            - (own?.kind === 'version' && own.draft !== null ? 1 : 0) - (releasedSlot ? 1 : 0);
+            - (occupiesDraftSlot(own) ? 1 : 0) - (releasedSlot ? 1 : 0);
         if (addedContent > 0) {
             const versions = await db.workspace_draft_versions.where('account_key').equals(input.account).toArray();
-            const contentVersions = versions.filter(row => row.kind === 'version' && row.draft !== null).length;
+            const contentVersions = versions.filter(occupiesDraftSlot).length;
             if (contentVersions + addedContent > MAX_VERSIONS) throw new DraftVersionCapacityError();
         }
         // Sharing file_meta with deletion serializes publication of attachment refs.

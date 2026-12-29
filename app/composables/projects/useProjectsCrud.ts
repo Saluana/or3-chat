@@ -25,12 +25,21 @@ export interface DeleteProjectOptions {
     soft?: boolean;
 }
 
+function projectName(value: string): string {
+    const name = value.trim();
+    if (!name) throw new Error('Project name required');
+    return name;
+}
+
+function assertProjectTarget(row: Project, id: string): void {
+    if (row.id !== id || row.deleted) throw new Error('A project hook changed the operation target.');
+}
+
 export function useProjectsCrud() {
     async function createProject(input: CreateProjectInput): Promise<string> {
         const scope = captureProjectOperation();
         scope.assertCurrent('write');
-        const name = input.name.trim();
-        if (!name) throw new Error('Project name required');
+        const name = projectName(input.name);
         const now = nowSec();
         const id = input.id ?? newId();
         const payload: Project = {
@@ -44,7 +53,7 @@ export function useProjectsCrud() {
             clock: 0,
         };
         const prepared = await prepareProjectWrite(payload, 'create');
-        if (prepared.row.id !== id || prepared.row.deleted) throw new Error('A project hook changed the operation target.');
+        assertProjectTarget(prepared.row, id);
         await scope.db.transaction('rw', getWriteTxTableNames(scope.db, 'projects'), async () => {
             scope.assertCurrent('write');
             if (await scope.db.projects.get(id)) throw new Error('Project already exists.');
@@ -56,8 +65,7 @@ export function useProjectsCrud() {
     }
 
     async function renameProject(id: string, name: string): Promise<void> {
-        const trimmed = name.trim();
-        if (!trimmed) throw new Error('Project name required');
+        const trimmed = projectName(name);
         const scope = captureProjectOperation();
         scope.assertCurrent('write');
         const db = scope.db;
@@ -68,7 +76,7 @@ export function useProjectsCrud() {
             name: trimmed,
             updated_at: nowSec(),
         }, 'upsert');
-        if (prepared.row.id !== id || prepared.row.deleted) throw new Error('A project hook changed the operation target.');
+        assertProjectTarget(prepared.row, id);
         const saved = await db.transaction('rw', getWriteTxTableNames(db, 'projects'), async () => {
             scope.assertCurrent('write');
             const current = await db.projects.get(id);
@@ -140,7 +148,7 @@ export function useProjectsCrud() {
             .map((entry) => ({ ...entry }));
         const prepared = await prepareProjectWrite({ ...existing,
             data: mergeProjectEntries(existing.data, normalized), updated_at: nowSec() }, 'upsert');
-        if (prepared.row.id !== id || prepared.row.deleted) throw new Error('A project hook changed the operation target.');
+        assertProjectTarget(prepared.row, id);
         const requested = normalizeProjectData(prepared.row.data);
         const requestedIds: Record<ProjectEntryKind, Set<string>> = {
             chat: new Set(), doc: new Set(), file: new Set(),
