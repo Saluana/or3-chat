@@ -231,6 +231,19 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         expect(first.files).toEqual(second.files);
     });
 
+    it.each(['.', 'dist'])('preserves package files when --out %s contains the pack input', async (out) => {
+        const root = tempDir('or3-sdk-cli-pack-overlap-');
+        const dist = resolve(root, 'dist');
+        mkdirSync(dist);
+        writeFileSync(resolve(root, 'client.ts'), 'export default 1;');
+        writeFileSync(resolve(dist, 'or3.manifest.json'), '{}');
+
+        await expect(runPluginCli(['pack', root, '--out', resolve(root, out)]))
+            .rejects.toThrow(/output directory.*contains the source/i);
+        expect(readFileSync(resolve(root, 'client.ts'), 'utf8')).toBe('export default 1;');
+        expect(readFileSync(resolve(dist, 'or3.manifest.json'), 'utf8')).toBe('{}');
+    });
+
     it('refuses an archive destination inside the pack tree', async () => {
         const directory = createPortable('or3-sdk-cli-pack-inside-');
         const packRoot = resolve(directory, '.or3-pack');
