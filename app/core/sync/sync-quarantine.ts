@@ -73,19 +73,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function validStamp(value: unknown): SyncRevision | null {
-    if (!isRecord(value)) return null;
-    const { clock, hlc, opId } = value;
+function readRevision(record: Record<string, unknown>, idField: 'opId' | 'op_id'): SyncRevision | null {
+    const { clock, hlc } = record;
+    const opId = record[idField];
     if (typeof clock !== 'number' || !Number.isFinite(clock)) return null;
     if (typeof hlc !== 'string' || !hlc || typeof opId !== 'string' || !opId) return null;
     return { clock, hlc, opId };
 }
 
-function rowRevision(row: Record<string, unknown>): SyncRevision | null {
-    const { clock, hlc, op_id: opId } = row;
-    if (typeof clock !== 'number' || !Number.isFinite(clock)) return null;
-    if (typeof hlc !== 'string' || !hlc || typeof opId !== 'string' || !opId) return null;
-    return { clock, hlc, opId };
+function validStamp(value: unknown): SyncRevision | null {
+    return isRecord(value) ? readRevision(value, 'opId') : null;
 }
 
 /**
@@ -158,10 +155,27 @@ async function reconstruct(
     }
     const stamp = validStamp(op.stamp);
     const tomb = isRecord(tombstone) ? tombstone : null;
-    const tombRevision = tomb && typeof tomb.hlc === 'string' && tomb.hlc && typeof tomb.opId === 'string' && tomb.opId
-        && typeof tomb.clock === 'number' && Number.isFinite(tomb.clock)
-        ? { clock: tomb.clock, hlc: tomb.hlc, opId: tomb.opId }
-        : null;
+    const tombRevision = tomb && readRevision(tomb, 'opId');
+
+    // Only register the replacement after its row or tombstone has been re-stamped.
+    function finishRepair(
+        operation: PendingOp['operation'],
+        fresh: SyncRevision,
+        payload: Record<string, unknown> | undefined
+    ): RepairOutcome {
+        markRecentOpId(fresh.opId, { dbName: tx.db.name, historyIncarnation: (tx.db as Or3DB).syncHistoryAtOpen });
+        return {
+            kind: 'repaired',
+            note: operation === 'delete'
+                ? 'rebuilt from tombstone with a new op_id'
+                : 'rebuilt from local row with a new op_id',
+            op: {
+                id: createRuntimeUuid(), accountId: op.accountId, tableName, operation, pk, payload,
+                stamp: { deviceId, ...fresh },
+                createdAt: Date.now(), attempts: 0, status: 'pending',
+            },
+        };
+    }
 
     if (op.operation === 'delete') {
         if (!tomb || !tombRevision) return { kind: 'ambiguous', note: 'no complete tombstone for the delete' };
@@ -181,28 +195,19 @@ async function reconstruct(
         }
         const fresh: SyncRevision = { clock: tombRevision.clock, hlc: generateHLC(), opId: createRuntimeUuid() };
         await tx.table('tombstones').update(`${tableName}:${pk}`, { hlc: fresh.hlc, opId: fresh.opId });
-        markRecentOpId(fresh.opId, { dbName: tx.db.name, historyIncarnation: (tx.db as Or3DB).syncHistoryAtOpen });
-        return {
-            kind: 'repaired',
-            note: 'rebuilt from tombstone with a new op_id',
-            op: {
-                id: createRuntimeUuid(), accountId: op.accountId, tableName, operation: 'delete', pk, payload,
-                stamp: { deviceId, ...fresh },
-                createdAt: Date.now(), attempts: 0, status: 'pending',
-            },
-        };
+        return finishRepair('delete', fresh, payload);
     }
     if (op.operation !== 'put') return { kind: 'ambiguous', note: 'unknown operation' };
     if (!stamp) return { kind: 'ambiguous', note: 'operation has no usable revision to match against' };
 
     if (!isRecord(local)) {
         if (tombRevision && compareSyncRevision(tombRevision, stamp) >= 0
-            && (await coveredByLiveOp(tx, tableName, pk, op, tombRevision) || typeof tomb?.syncedAt === 'number')) {
+            && (await coveredByLiveOp(tx, tableName, pk, op, tombRevision) || typeof tomb.syncedAt === 'number')) {
             return { kind: 'superseded', note: 'a newer delete already covers this record' };
         }
         return { kind: 'ambiguous', note: 'no local row to rebuild from' };
     }
-    const revision = rowRevision(local);
+    const revision = readRevision(local, 'op_id');
     if (!revision) return { kind: 'ambiguous', note: 'local row has no complete revision' };
     if (local[getPkField(tableName)] !== pk) return { kind: 'ambiguous', note: 'local row identity does not match the operation' };
     if (tableName === 'messages' && local.pending === true) return { kind: 'ambiguous', note: 'local message is still streaming' };
@@ -231,16 +236,7 @@ async function reconstruct(
     }
     // Row and outbox must carry the same tuple, exactly as live capture does.
     await tx.table(tableName).update(pk, { hlc: fresh.hlc, op_id: fresh.opId });
-    markRecentOpId(fresh.opId, { dbName: tx.db.name, historyIncarnation: (tx.db as Or3DB).syncHistoryAtOpen });
-    return {
-        kind: 'repaired',
-        note: 'rebuilt from local row with a new op_id',
-        op: {
-            id: createRuntimeUuid(), accountId: op.accountId, tableName, operation: 'put', pk, payload,
-            stamp: { deviceId, ...fresh },
-            createdAt: Date.now(), attempts: 0, status: 'pending',
-        },
-    };
+    return finishRepair('put', fresh, payload);
 }
 
 /**

@@ -428,12 +428,7 @@ export class SubscriptionManager {
             }
 
             // Kick off the first fetch
-            let pendingFetch: Promise<PullResponse> | null = this.pull({
-                scope: this.scope,
-                cursor,
-                limit: this.config.bootstrapPageSize,
-                tables: this.config.tables,
-            });
+            let pendingFetch: Promise<PullResponse> | null = this.pull(cursor);
 
             while (hasMore) {
                 if (!this.isCurrentGeneration(generation)) break;
@@ -466,12 +461,7 @@ export class SubscriptionManager {
 
                 // Start prefetching the next page while we apply the current one
                 if (response.hasMore && response.nextCursor > cursor) {
-                    pendingFetch = this.pull({
-                        scope: this.scope,
-                        cursor: response.nextCursor,
-                        limit: this.config.bootstrapPageSize,
-                        tables: this.config.tables,
-                    });
+                    pendingFetch = this.pull(response.nextCursor);
                 } else {
                     pendingFetch = null;
                 }
@@ -506,18 +496,7 @@ export class SubscriptionManager {
             await this.cursorManager.markSyncComplete();
             if (!this.isCurrentGeneration(generation)) return;
 
-            // Fire-and-forget: remote cursor update is best-effort;
-            // the local cursor is already persisted above.
-            this.acknowledgeCursor(
-                this.scope,
-                this.cursorManager.getDeviceId(),
-                cursor, { signal: this.requestController.signal }
-            ).catch((err) => {
-                if (!this.isCurrentGeneration(generation) || isAbortLikeError(err)) {
-                    return;
-                }
-                console.warn('[SubscriptionManager] Failed to update remote cursor after bootstrap:', err);
-            });
+            this.acknowledgeInBackground(cursor, generation, 'bootstrap');
 
             const elapsedMs = Date.now() - startTime;
             await observeSyncAction(useHooks(), 'sync.bootstrap:action:complete', {
@@ -764,17 +743,7 @@ export class SubscriptionManager {
         if (tail) await clearSnapshotTail(this.db, this.scope, tail, () => this.isCurrentGeneration(generation));
         if (!this.isCurrentGeneration(generation)) return;
 
-        this.acknowledgeCursor(
-            this.scope,
-            this.cursorManager.getDeviceId(),
-            replay.cursor, { signal: this.requestController.signal }
-        ).catch((error) => {
-            if (!this.isCurrentGeneration(generation) || isAbortLikeError(error)) return;
-            console.warn(
-                '[SubscriptionManager] Failed to update remote cursor after snapshot bootstrap:',
-                error
-            );
-        });
+        this.acknowledgeInBackground(replay.cursor, generation, 'snapshot bootstrap');
 
         const elapsedMs = Date.now() - startTime;
         if (emitBootstrapEvents) {
@@ -802,11 +771,7 @@ export class SubscriptionManager {
             // this first request to apply the backlog immediately, instead of
             // discarding a one-row probe and waiting for the next poll timer.
             while (this.isCurrentGeneration(generation)) {
-                const page = await this.pull({
-                    scope: this.scope, cursor,
-                    limit: this.config.bootstrapPageSize,
-                    tables: this.config.tables,
-                });
+                const page = await this.pull(cursor);
                 if (!this.isCurrentGeneration(generation)) return true;
                 await this.enqueuePage(cursor, page, generation);
                 if (page.requiresSnapshot || !page.hasMore) return true;
@@ -816,12 +781,7 @@ export class SubscriptionManager {
         }
         let probe: PullResponse;
         try {
-            probe = await this.pull({
-                scope: this.scope,
-                cursor,
-                limit: 1,
-                tables: this.config.tables,
-            });
+            probe = await this.pull(cursor, 1);
         } catch (error) {
             if (this.history || isHistoryProtocolBoundary(error)) throw error;
             return false;
@@ -914,12 +874,7 @@ export class SubscriptionManager {
                     throw new Error('Circuit breaker opened during rescan');
                 }
 
-                const response = await this.pull({
-                    scope: this.scope,
-                    cursor,
-                    limit: this.config.bootstrapPageSize,
-                    tables: this.config.tables,
-                });
+                const response = await this.pull(cursor);
                 if (!this.isCurrentGeneration(generation)) return;
                 if (await this.honorRequiresSnapshot(response, generation)) return;
 
@@ -954,17 +909,7 @@ export class SubscriptionManager {
             await this.cursorManager.markSyncComplete();
             if (!this.isCurrentGeneration(generation)) return;
 
-            // Fire-and-forget: remote cursor update is best-effort
-            this.acknowledgeCursor(
-                this.scope,
-                this.cursorManager.getDeviceId(),
-                cursor, { signal: this.requestController.signal }
-            ).catch((err) => {
-                if (!this.isCurrentGeneration(generation) || isAbortLikeError(err)) {
-                    return;
-                }
-                console.warn('[SubscriptionManager] Failed to update remote cursor after rescan:', err);
-            });
+            this.acknowledgeInBackground(cursor, generation, 'rescan');
 
             await this.reapplyPendingOps();
             if (!this.isCurrentGeneration(generation)) return;
@@ -1052,10 +997,7 @@ export class SubscriptionManager {
     private async handlePage(fromCursor: number, page: PullResponse, generation: number): Promise<void> {
         if (!this.isCurrentGeneration(generation)) return;
         const parsed = PullResponseSchema.parse(page);
-        const error = getPullResponseContractError({
-            scope: this.scope, cursor: fromCursor, limit: this.config.bootstrapPageSize,
-            tables: this.config.tables,
-        }, parsed);
+        const error = getPullResponseContractError(this.pullRequest(fromCursor), parsed);
         if (error) throw new Error(error);
         if (await this.honorRequiresSnapshot(parsed, generation)) {
             if (this.isCurrentGeneration(generation)) await this.subscribe(generation);
@@ -1092,13 +1034,13 @@ export class SubscriptionManager {
                 if (this.pacedAck?.signal !== signal) {
                     this.pacedAck?.dispose();
                     this.pacedAck = createPacedCursorAck(signal,
-                        (version, requestSignal) => this.acknowledgeCursor(this.scope, this.cursorManager.getDeviceId(), version, { signal: requestSignal }),
+                        (version, requestSignal) => this.acknowledgeCursor(version, requestSignal),
                         () => { if (this.isCurrentGeneration(generation)) this.scheduleReconnect(generation); },
                     );
                 }
                 this.pacedAck.queue(this.pendingCursorAcknowledgement);
             } else {
-                await this.acknowledgeCursor(this.scope, this.cursorManager.getDeviceId(), this.pendingCursorAcknowledgement, { signal });
+                await this.acknowledgeCursor(this.pendingCursorAcknowledgement, signal);
                 if (!this.isCurrentGeneration(generation)) return;
             }
             this.pendingCursorAcknowledgement = null;
@@ -1190,11 +1132,7 @@ export class SubscriptionManager {
             }
 
             await this.cursorManager.markSyncComplete();
-            await this.acknowledgeCursor(
-                this.scope,
-                this.cursorManager.getDeviceId(),
-                maxVersion, { signal: this.requestController.signal }
-            );
+            await this.acknowledgeCursor(maxVersion);
             if (!this.isCurrentGeneration(generation)) return;
 
             await this.subscribe(generation);
@@ -1264,12 +1202,7 @@ export class SubscriptionManager {
                 );
             }
 
-            const response = await this.pull({
-                scope: this.scope,
-                cursor,
-                limit: this.config.bootstrapPageSize,
-                tables: this.config.tables,
-            });
+            const response = await this.pull(cursor);
             if (!this.isCurrentGeneration(generation)) break;
             if (await this.honorRequiresSnapshot(response, generation)) {
                 totals.cursor = await this.cursorManager.getCursor();
@@ -1409,7 +1342,18 @@ export class SubscriptionManager {
             getSyncCircuitBreaker(this.circuitBreakerKey).canRetry();
     }
 
-    private async acknowledgeCursor(scope: SyncScope, deviceId: string, version: number, options?: { signal?: AbortSignal }): Promise<void> {
+    // Initial sync has already persisted the cursor. Live receipts instead
+    // wait for acknowledgement or explicitly queue it with the pacer.
+    private acknowledgeInBackground(version: number, generation: number, phase: 'bootstrap' | 'snapshot bootstrap' | 'rescan'): void {
+        this.acknowledgeCursor(version).catch(error => {
+            if (!this.isCurrentGeneration(generation) || isAbortLikeError(error)) return;
+            console.warn(`[SubscriptionManager] Failed to update remote cursor after ${phase}:`, error);
+        });
+    }
+
+    private async acknowledgeCursor(version: number, signal = this.requestController.signal): Promise<void> {
+        const scope = this.scope;
+        const deviceId = this.cursorManager.getDeviceId();
         const generation = this.lifecycleGeneration;
         const captured = this.history;
         if (captured) {
@@ -1417,7 +1361,7 @@ export class SubscriptionManager {
             if (captured.phase !== 'ready') throw new StaleHistoryError();
         }
         try {
-            await this.provider.updateCursor(scope, deviceId, version, { ...options, historyIncarnation: captured?.historyIncarnation });
+            await this.provider.updateCursor(scope, deviceId, version, { signal, historyIncarnation: captured?.historyIncarnation });
             if (captured) await assertHistory(this.db, captured);
         } catch (error) {
             if (this.fenceAccountMismatch(error, generation)) throw error;
@@ -1427,12 +1371,20 @@ export class SubscriptionManager {
         }
     }
 
-    private async pull(request: PullRequest): Promise<PullResponse> {
+    private pullRequest(cursor: number, limit = this.config.bootstrapPageSize): PullRequest {
+        return { scope: this.scope, cursor, limit, tables: this.config.tables };
+    }
+
+    private async pull(cursor: number, limit?: number): Promise<PullResponse> {
         const generation = this.lifecycleGeneration;
         const captured = this.history;
         let response: PullResponse;
         try {
-            response = await this.provider.pull({ ...request, ...(captured ? { historyIncarnation: captured.historyIncarnation } : {}), unavailableRecordCapability: 'unavailable-v1' }, { signal: this.requestController.signal });
+            response = await this.provider.pull({
+                ...this.pullRequest(cursor, limit),
+                ...(captured ? { historyIncarnation: captured.historyIncarnation } : {}),
+                unavailableRecordCapability: 'unavailable-v1',
+            }, { signal: this.requestController.signal });
         } catch (error) {
             this.fenceAccountMismatch(error, generation);
             throw error;

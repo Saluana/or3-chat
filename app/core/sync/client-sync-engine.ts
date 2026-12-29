@@ -96,11 +96,11 @@ async function hasDirectProviderToken(provider: SyncProvider): Promise<boolean> 
     finally { if (cancelStartup === cancel) cancelStartup = null; }
 }
 
-/**
- * Capture belongs to the active DB, even while an Admin route pauses
- * transport. Workspace/account departure and DB eviction release it.
- */
-function releaseCapture(db: SyncEngineState['db'], scope: SyncScope): void {
+function releaseScope(db: SyncEngineState['db'], scope: SyncScope): void {
+    cleanupSubscriptionManager(getScopeKey(scope));
+    cleanupCursorManager(db.name, scope);
+    // Capture belongs to the active DB even while transport is paused on
+    // an admin route. Only release it on workspace or account departure.
     const session = getLocalWorkspaceSession();
     if (getActiveDbWorkspaceId() !== scope.workspaceId || !session?.authenticated
         || session.user?.id !== scope.principalId) cleanupHookBridge(db.name, db);
@@ -114,9 +114,7 @@ async function disposeEngine(state: SyncEngineState): Promise<void> {
     } finally {
         try { await state.provider.dispose(); }
         catch (error) { console.warn('[sync-engine] Provider dispose failed:', error); }
-        cleanupSubscriptionManager(getScopeKey(state.scope));
-        cleanupCursorManager(state.db.name, state.scope);
-        releaseCapture(state.db, state.scope);
+        releaseScope(state.db, state.scope);
     }
 }
 
@@ -184,20 +182,18 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
         const subscriptionManager = createSubscriptionManager(db, provider, scope, { snapshotAuthorization });
         const cancel = () => subscriptionManager.stop();
         cancelStartup = cancel;
-        let stopSubscription: (() => Promise<void>) | undefined;
+        let stopSubscription = cancel;
         try {
             stopSubscription = provider.mode === 'gateway'
                 ? await startCoordinatedSubscription(JSON.stringify([db.name, provider.id, scope]), subscriptionManager)
                 : await (async () => {
                     await subscriptionManager.start();
-                    return () => subscriptionManager.stop();
+                    return cancel;
                 })();
             if (generation !== lifecycleGeneration) {
                 refreshHistory.unsubscribe();
                 await stopSubscription();
-                cleanupSubscriptionManager(getScopeKey(scope));
-                cleanupCursorManager(db.name, scope);
-                releaseCapture(db, scope);
+                releaseScope(db, scope);
                 return;
             }
             // Viewers subscribe normally, but must not submit local startup
@@ -208,13 +204,11 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
             const gcManager = new GcManager(db, provider, scope);
             gcManager.start();
             engineState = { db, provider, scope, hookBridge, outboxManager,
-                subscriptionManager, stopSubscription: async () => { refreshHistory.unsubscribe(); await stopSubscription!(); }, gcManager };
+                subscriptionManager, stopSubscription: async () => { refreshHistory.unsubscribe(); await stopSubscription(); }, gcManager };
         } catch (error) {
             refreshHistory.unsubscribe();
-            await (stopSubscription ? stopSubscription() : subscriptionManager.stop());
-            cleanupSubscriptionManager(getScopeKey(scope));
-            cleanupCursorManager(db.name, scope);
-            releaseCapture(db, scope);
+            await stopSubscription();
+            releaseScope(db, scope);
             if (generation === lifecycleGeneration && !isHistoryProtocolBoundary(error) && !readInterruption(error)) scheduleAuthRetry(scope, generation, attempt);
             throw error;
         } finally {
@@ -342,51 +336,6 @@ export async function setupSyncEngine(): Promise<void> {
         return getCurrentPath();
     }
 
-    function updateSyncForRouteAndSession(
-        workspaceId: string | null,
-        path: string,
-        authenticated: boolean,
-        principalId?: string,
-        authorizationRevision?: number,
-        snapshotAuthorization?: string,
-        cloudEnabled = true
-    ): void {
-        const isAdmin = isAdminPath(path);
-        // Capture local edits even on Free Local, including after a reload. Only
-        // transport is paused; upgrade snapshots must preserve this local intent.
-        if (workspaceId && authenticated) {
-            getHookBridge(createWorkspaceDb(workspaceId)).start({ coalesceUnsent: !cloudEnabled });
-        }
-
-        if (isAdmin) {
-            // Admin routes shouldn't run the user sync engine (heavy + irrelevant).
-            // Keep the active workspace DB intact; clobbering it causes authenticated
-            // users to fall back to `or3-db` and leak local state into cloud sessions.
-            if (authRetryTimeout) {
-                clearTimeout(authRetryTimeout);
-                authRetryTimeout = null;
-            }
-            void stopSyncEngine().catch((error) => {
-                console.error('[sync-engine] Failed to stop sync engine:', error);
-            });
-            return;
-        }
-
-        if (workspaceId && authenticated && cloudEnabled) {
-            void startSyncEngine(workspaceId, principalId, authorizationRevision, snapshotAuthorization).catch((error) => {
-                console.error('[sync-engine] Failed to start sync engine:', error);
-            });
-        } else {
-            if (authRetryTimeout) {
-                clearTimeout(authRetryTimeout);
-                authRetryTimeout = null;
-            }
-            void stopSyncEngine().catch((error) => {
-                console.error('[sync-engine] Failed to stop sync engine:', error);
-            });
-        }
-    }
-
     const stopWatch = watch(
         () => ({
             workspaceId: activeWorkspaceId.value,
@@ -400,8 +349,25 @@ export async function setupSyncEngine(): Promise<void> {
                 ? sessionData.value.session.role : undefined,
             cloudEnabled: cloudEnabled.value,
         }),
-        ({ workspaceId, path, authenticated, principalId, authorizationRevision, snapshotAuthorization, cloudEnabled }) =>
-            updateSyncForRouteAndSession(workspaceId, path, authenticated, principalId, authorizationRevision, snapshotAuthorization, cloudEnabled),
+        ({ workspaceId, path, authenticated, principalId, authorizationRevision, snapshotAuthorization, cloudEnabled = true }) => {
+            const isAdmin = isAdminPath(path);
+            // Keep capturing local edits on Free Local and admin routes.
+            // Only the transport pauses, so later sync can replay those edits.
+            if (workspaceId && authenticated) {
+                getHookBridge(createWorkspaceDb(workspaceId)).start({ coalesceUnsent: !cloudEnabled });
+            }
+
+            if (!isAdmin && workspaceId && authenticated && cloudEnabled) {
+                void startSyncEngine(workspaceId, principalId, authorizationRevision, snapshotAuthorization).catch((error) => {
+                    console.error('[sync-engine] Failed to start sync engine:', error);
+                });
+            } else {
+                clearAuthRetry();
+                void stopSyncEngine().catch((error) => {
+                    console.error('[sync-engine] Failed to stop sync engine:', error);
+                });
+            }
+        },
         { immediate: true }
     );
 

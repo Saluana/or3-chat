@@ -1,7 +1,6 @@
 import { EXPLORER_CAPABILITY } from '~~/shared/explorer/sync-contract';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { isHistoryProtocolBoundary } from '../history-incarnation';
-import { HistoryIncarnationSchema } from '~~/shared/sync/schemas';
 import { WORKSPACE_ITEM_CAPABILITY } from "~~/shared/posts/workspace-item-capability";
 import { normalizeError, type ErrorCode } from '~~/shared/errors';
 import { prepareJsonBody } from '~/utils/compress-json';
@@ -46,6 +45,9 @@ import type {
     SyncRequestOptions,
 } from '~~/shared/sync/types';
 import {
+    HISTORY_INCARNATION_CAPABILITY,
+    HistoryIncarnationSchema,
+    UNAVAILABLE_RECORD_CAPABILITY,
     PullResponseSchema,
     PushResultSchema,
     SnapshotResponseSchema,
@@ -55,6 +57,18 @@ import {
 } from '~~/shared/sync/schemas';
 import { getDeviceId } from '../hlc';
 import { FILE_KIND_CAPABILITY } from '~~/shared/files/file-capability';
+
+// Keep the existing wire order. Polls put record flags before history, direct requests after it.
+const RECORD_CAPABILITIES = {
+    unavailableRecordCapability: UNAVAILABLE_RECORD_CAPABILITY,
+    workspaceItemCapability: WORKSPACE_ITEM_CAPABILITY,
+    explorerCapability: EXPLORER_CAPABILITY,
+    fileKindCapability: FILE_KIND_CAPABILITY,
+} as const;
+const DATA_CAPABILITIES = {
+    historyIncarnationCapability: HISTORY_INCARNATION_CAPABILITY,
+    ...RECORD_CAPABILITIES,
+} as const;
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 const DEFAULT_PULL_LIMIT = 100;
@@ -418,7 +432,7 @@ export function createGatewaySyncProvider(
         try {
             const response = await requestJson<PullResponse>(
                 '/api/sync/pull',
-                { ...request, historyIncarnationCapability: 'incarnation-v1', unavailableRecordCapability: 'unavailable-v1', workspaceItemCapability: WORKSPACE_ITEM_CAPABILITY, explorerCapability: EXPLORER_CAPABILITY, fileKindCapability: FILE_KIND_CAPABILITY },
+                { ...request, ...DATA_CAPABILITIES },
                 baseUrl, { signal, schema: PullResponseSchema }
             );
             assertGatewayResponseContract('/api/sync/pull', getPullResponseContractError(request, response));
@@ -481,7 +495,7 @@ export function createGatewaySyncProvider(
                 if (!EventSourceClass || channel || !active || !canPoll()) return;
                 let current: VersionChannel;
                 try {
-                    current = new EventSourceClass(`${baseUrl}/api/sync/events?workspaceId=${encodeURIComponent(scope.workspaceId)}&historyIncarnationCapability=incarnation-v1&historyIncarnation=${encodeURIComponent(historyIncarnation ?? '')}`, { withCredentials: true });
+                    current = new EventSourceClass(`${baseUrl}/api/sync/events?workspaceId=${encodeURIComponent(scope.workspaceId)}&historyIncarnationCapability=${HISTORY_INCARNATION_CAPABILITY}&historyIncarnation=${encodeURIComponent(historyIncarnation ?? '')}`, { withCredentials: true });
                 } catch {
                     // The optional channel may be exposed but unavailable. Retain
                     // the polling subscription and its normal disposal handle.
@@ -560,7 +574,7 @@ export function createGatewaySyncProvider(
                         cursor,
                         limit,
                         tables,
-                        unavailableRecordCapability: 'unavailable-v1', workspaceItemCapability: WORKSPACE_ITEM_CAPABILITY, explorerCapability: EXPLORER_CAPABILITY, fileKindCapability: FILE_KIND_CAPABILITY,
+                        ...RECORD_CAPABILITIES,
                     };
                     const response = await requestPull(request, pollAbortController.signal);
 
@@ -703,7 +717,7 @@ export function createGatewaySyncProvider(
         async snapshot(request: SnapshotRequest, options?: SyncRequestOptions): Promise<SnapshotResponse> {
             const response = await requestJson<SnapshotResponse>(
                 '/api/sync/snapshot',
-                { ...request, historyIncarnationCapability: 'incarnation-v1', unavailableRecordCapability: 'unavailable-v1', workspaceItemCapability: WORKSPACE_ITEM_CAPABILITY, explorerCapability: EXPLORER_CAPABILITY, fileKindCapability: FILE_KIND_CAPABILITY },
+                { ...request, ...DATA_CAPABILITIES },
                 baseUrl,
                 { signal: options?.signal, schema: SnapshotResponseSchema }
             );
@@ -717,7 +731,7 @@ export function createGatewaySyncProvider(
         async push(batch: PushBatch, options?: SyncRequestOptions): Promise<PushResult> {
             const response = await requestJson<PushResult>(
                 '/api/sync/push',
-                { ...batch, storedRecordCapability: 'stored-record-v1', historyIncarnationCapability: 'incarnation-v1', unavailableRecordCapability: 'unavailable-v1', workspaceItemCapability: WORKSPACE_ITEM_CAPABILITY, explorerCapability: EXPLORER_CAPABILITY, fileKindCapability: FILE_KIND_CAPABILITY },
+                { ...batch, storedRecordCapability: 'stored-record-v1', ...DATA_CAPABILITIES },
                 baseUrl,
                 { signal: options?.signal, schema: PushResultSchema }
             );
@@ -731,7 +745,7 @@ export function createGatewaySyncProvider(
         async updateCursor(scope: SyncScope, deviceId: string, version: number, options?: SyncRequestOptions): Promise<void> {
             const response = await requestJson<{ ok: boolean; historyIncarnation: string }>(
                 '/api/sync/update-cursor',
-                { scope, deviceId, version, historyIncarnation: options?.historyIncarnation, historyIncarnationCapability: 'incarnation-v1' },
+                { scope, deviceId, version, historyIncarnation: options?.historyIncarnation, historyIncarnationCapability: HISTORY_INCARNATION_CAPABILITY },
                 baseUrl, { signal: options?.signal }
             );
             if (!response.ok || response.historyIncarnation !== options?.historyIncarnation ||

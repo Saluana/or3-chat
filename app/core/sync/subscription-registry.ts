@@ -5,9 +5,7 @@ import type { SubscriptionManager } from './subscription-manager';
 // Singleton instances per scope
 export const subscriptionManagerInstances = new Map<string, SubscriptionManager>();
 
-/**
- * Get scope key for instance lookup
- */
+/** Manager lookup, persisted cursor IDs and snapshot receipts share this encoding. */
 export function getScopeKey(scope: SyncScope): string {
     const principal = scope.principalId ? `:principal:${encodeURIComponent(scope.principalId)}` : '';
     return `${scope.workspaceId}:${scope.projectId ?? 'default'}${principal}`;
@@ -48,11 +46,7 @@ export function cleanupSubscriptionManagersByWorkspace(
     workspaceId: string
 ): void {
     const prefix = `${workspaceId}:`;
-    for (const [scopeKey, manager] of subscriptionManagerInstances.entries()) {
-        if (!scopeKey.startsWith(prefix)) continue;
-        manager.stop().catch((error) => {
-            console.error('[SubscriptionManager] Failed to stop instance:', error);
-        });
-        subscriptionManagerInstances.delete(scopeKey);
+    for (const scopeKey of subscriptionManagerInstances.keys()) {
+        if (scopeKey.startsWith(prefix)) cleanupSubscriptionManager(scopeKey);
     }
 }
