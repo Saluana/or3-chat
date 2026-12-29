@@ -772,7 +772,8 @@ describe('openrouterStream', () => {
 });
 
 describe('background streaming helpers', () => {
-    const startTurn = () => startBackgroundStream({
+    const startTurn = (idleTimeoutMs?: number) => startBackgroundStream({
+        idleTimeoutMs,
         model: 'model-1', orMessages: [{ role: 'user', content: 'Hi' }],
         modalities: ['text'], threadId: 't1', messageId: 'm1', history: testHistory(),
     });
@@ -786,6 +787,25 @@ describe('background streaming helpers', () => {
             });
             expect(fetch).toHaveBeenCalledOnce();
         });
+    it('bounds a stalled admission error body without replaying a rate-limited turn', async () => {
+        const cancel = vi.fn();
+        const fetch = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel }), {
+            status: 429, headers: { 'Retry-After': '30' },
+        }));
+        vi.stubGlobal('fetch', fetch);
+        await expect(startTurn(25))
+            .rejects.toMatchObject({ status: 429, retryAfterMs: 30_000, backgroundAdmissionRetryable: false });
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(fetch).toHaveBeenCalledOnce();
+    });
+    it('preserves cancellation while reading the error body of a tracked poll', async () => {
+        const controller = new AbortController();
+        const body = new ReadableStream({
+            pull(stream) { controller.abort(); stream.close(); },
+        }, { highWaterMark: 0 });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 503 })));
+        await expect(pollJobStatus('job', 0, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    });
     it('still looks up an ambiguous admission when its next attempt is rate limited', async () => {
         const fetch = vi.fn().mockResolvedValueOnce(createJsonResponse({}, 503))
             .mockResolvedValueOnce(createJsonResponse({}, 429))
