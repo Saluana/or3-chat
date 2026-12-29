@@ -337,6 +337,7 @@
                                     -->
                                     <div v-if="isSsrAuthEnabled" class="mobile-nav-more-auth">
                                         <component
+                                            v-if="accountReady"
                                             :is="authUiOnlyComponent"
                                             layout="more-sheet"
                                         />
@@ -590,6 +591,15 @@ useHead(() => ({
 const moreDialogContent = useDialogFocus(undefined, () => 'fullscreen');
 const infoOpen = ref(false);
 const sheetPanelRef = ref<HTMLElement | null>(null);
+// The account adapter can open registration as soon as it mounts. Let the
+// sheet finish hiding background dialogs first, or it hides registration too.
+const accountReady = ref(false);
+watch(sheetPanelRef, (panel, _, onCleanup) => {
+    accountReady.value = false;
+    if (!panel || !isSsrAuthEnabled.value) return;
+    const frame = requestAnimationFrame(() => { accountReady.value = true; });
+    onCleanup(() => cancelAnimationFrame(frame));
+});
 const dismissing = ref(false);
 const {
     offset: dragY,

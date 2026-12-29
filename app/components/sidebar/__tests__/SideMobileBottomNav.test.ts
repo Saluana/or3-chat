@@ -402,7 +402,7 @@ describe('SideMobileBottomNav', () => {
         const wrapper = mountComponent();
         await openMoreSheet(wrapper);
 
-        const account = wrapper.get('.provider-account-row');
+        const account = await vi.waitFor(() => wrapper.get('.provider-account-row'));
         expect(account.attributes('data-layout')).toBe('more-sheet');
         expect(account.classes()).toContain('more-row');
     });

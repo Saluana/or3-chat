@@ -163,11 +163,12 @@ These changes are available with `or3-provider-basic-auth@0.0.13` or later. The 
 - Logout invalidates local session state.
 - Workspace-scoped routes still require `can()` authorization.
 
-Source contributors can exercise that complete journey with
-`bun run test:e2e:sign-in-gate -- --grep 'completes invite-only sign-up'`.
-The harness uses disposable accounts, databases and storage and saves browser
-traces, screenshots and a signup receipt. Release evidence must use the exact
-published provider version; rebuilt local provider output is pre-release proof.
+On mobile, open the sidebar and tap **More** to access the invitation form.
+Source contributors can follow the invite checks in `docs/releasing.md`.
+Run desktop and mobile separately so they each get a fresh rate-limit window.
+The harness uses disposable accounts, databases and storage. Keep browser
+traces, screenshots and signup receipts from the exact published provider
+version used by the host.
 Invite-link handoff requires `or3-provider-basic-auth@0.0.11` or later.
 
 The client status and silent-refresh recovery adapters activate only when SSR

@@ -283,10 +283,20 @@ to publish the provider tarball. The OpenClaw bridge uses `openclaw-v<version>`.
 The VPS operator never installs those packages; they are compiled into the
 image during this release.
 
-For changes to Basic Auth invite-only onboarding, also run
-`bun run test:e2e:sign-in-gate -- --grep 'completes invite-only sign-up'`
-against the exact published provider version selected by the host. This checks
-desktop and mobile registration from an Admin invite link, then verifies the
+For changes to Basic Auth invite-only onboarding, run both viewports against
+the exact published provider version selected by the host. Each run uses a
+fresh database. The four journeys make 12 registration requests, exceeding
+the provider's limit of 10 per minute if they share one loopback address.
+
+```bash
+for viewport in desktop mobile; do
+  OR3_LOCAL_PROVIDERS=false bun run test:e2e:sign-in-gate -- \
+    --grep "$viewport .*completes invite-only sign-up" \
+    --trace=on --output "test-results/invite-$viewport" || exit 1
+done
+```
+
+This checks registration from an Admin invite link, then verifies the
 invited workspace, role and session after reload. Keep the traces, screenshots
 and signup receipts with the candidate evidence. A host-cookie test or rebuilt
 unpublished provider output cannot replace this check.
