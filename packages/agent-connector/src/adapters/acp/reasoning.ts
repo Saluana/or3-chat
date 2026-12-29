@@ -25,12 +25,12 @@ export class ReasoningStream {
         if (!text || this.full) return;
         if (messageId && this.messageId && messageId !== this.messageId) this.flush();
         this.messageId = messageId ?? this.messageId;
-        if (this.gap && !text.startsWith('\n\n')) this.pending += '\n\n';
+        if (this.gap && !text.startsWith('\n\n')) text = '\n\n' + text;
         this.gap = false;
         const room = MAX_REASONING - this.length;
         this.pending += text.slice(0, room);
         this.length += Math.min(text.length, room);
-        if (text.length >= room) {
+        if (text.length > room) {
             this.full = true;
             this.flush();
             this.emit('\n\n[The rest of the thinking is not shown.]');
