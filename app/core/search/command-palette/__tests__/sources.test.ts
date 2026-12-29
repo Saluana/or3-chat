@@ -440,12 +440,12 @@ describe('palette source adapters', () => {
         } as never)).toBe(true);
     });
 
-    it('indexes plugin post metadata allowlist', () => {
+    it('indexes allowed plugin metadata without indexing empty editor markup', () => {
         const resource = postToPluginResource(
             {
                 id: 'todo-1',
                 title: 'Buy milk',
-                content: 'from store',
+                content: '{"type":"doc","content":[{"type":"paragraph"}]}',
                 postType: 'example-todo',
                 meta: JSON.stringify({
                     completed: false,
@@ -468,6 +468,7 @@ describe('palette source adapters', () => {
             },
             context
         );
+        expect(resource.content).toBe('');
         expect(resource.keywords).toContain('completed:false');
         expect(resource.metadata).toEqual({
             completed: false,

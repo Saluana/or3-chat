@@ -70,7 +70,7 @@ export function postToPluginResource(
     context: PaletteLoadContext,
     pluginGeneration?: number
 ): PaletteResource {
-    const content = tiptapToPlainText(post.content) || post.content || '';
+    const content = tiptapToPlainText(post.content);
     const keywords = normalizeScalarMetadata(post.meta, definition.metaKeys);
     const openTarget = definition.openTarget;
 
