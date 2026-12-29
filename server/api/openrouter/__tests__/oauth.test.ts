@@ -40,6 +40,7 @@ it('exchanges and persists on the server, returning only a clean status redirect
     const attempt = await start();
     const response = await request(new Request(`http://localhost/api/openrouter/oauth?code=one-use-code&state=${attempt.state}`, { headers: { host: 'localhost', cookie: attempt.cookie } }));
     expect(response.status).toBe(302); expect(response.headers.get('location')).toBe('/openrouter-callback?connection=connected');
+    expect(response.headers.get('set-cookie')).toMatch(/^or3-openrouter-local=; Max-Age=0/);
     expect(await response.text()).not.toContain('sk-or-');
     expect(fixture.saved.mock.calls[0]![1]).toEqual({ operation: 'save', key: 'sk-or-v1-oauth-secret-canary' });
     expect(fixture.fetch.mock.calls[0]![0]).toBe('https://openrouter.ai/api/v1/auth/keys');
@@ -50,11 +51,13 @@ it.each(['account', 'state', 'cookie'])('refuses an OAuth %s mismatch before exc
     if (mismatch === 'account') fixture.userId = 'account-b';
     const response = await request(new Request(`http://localhost/api/openrouter/oauth?code=one-use-code&state=${mismatch === 'state' ? 'foreign' : attempt.state}`, { headers: { host: 'localhost', cookie: mismatch === 'cookie' ? '' : attempt.cookie } }));
     expect(response.headers.get('location')).toBe('/openrouter-callback?connection=incomplete');
+    expect(response.headers.get('set-cookie')).toBeNull();
     expect(fixture.fetch).not.toHaveBeenCalled(); expect(fixture.saved).not.toHaveBeenCalled();
 });
 it('does not claim connection success when vault persistence fails', async () => {
     const attempt = await start(); fixture.saved.mockRejectedValue(new Error('private vault detail'));
     const response = await request(new Request(`http://localhost/api/openrouter/oauth?code=one-use-code&state=${attempt.state}`, { headers: { host: 'localhost', cookie: attempt.cookie } }));
     expect(response.headers.get('location')).toBe('/openrouter-callback?connection=failed');
+    expect(response.headers.get('set-cookie')).toMatch(/^or3-openrouter-local=; Max-Age=0/);
     expect(await response.text()).not.toContain('private vault detail');
 });
