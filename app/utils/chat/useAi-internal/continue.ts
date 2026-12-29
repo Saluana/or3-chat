@@ -529,7 +529,7 @@ export async function continueMessageImpl(
             }, target, latest => {
                 const data = latest?.data as Record<string, unknown> | undefined;
                 return Boolean(latest?.pending && !latest.deleted && data?.generation_id === newStreamId
-                    && data?.generation_state === 'streaming' && typeof data?.superseded_by !== 'string');
+                    && data.generation_state === 'streaming' && typeof data.superseded_by !== 'string');
             });
             throw new DOMException('Continuation cancelled.', 'AbortError');
         }
