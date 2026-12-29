@@ -358,7 +358,8 @@ test('Shop admin changes access and visibility from the list', async ({}, info) 
     await menu('Color Cards', 'Unlist');
     await dialog().getByRole('button', { name: 'Unlist' }).click();
     await said('Color Cards is no longer listed.');
-    await expect(page.getByRole('heading', { name: 'Color Cards' })).toBeFocused();
+    await expect(dialog()).toBeHidden();
+    await expect(row(COLORS).getByRole('heading', { name: 'Color Cards', exact: true })).toBeFocused();
     expect((await saved(COLORS)).offer).toMatchObject({ listed: false, approved: true });
     await menu('Color Cards', 'Withdraw approval');
     await expect(dialog()).toContainText('Nobody can turn it on in another workspace, including people who already have it');
