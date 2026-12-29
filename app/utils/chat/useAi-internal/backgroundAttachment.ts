@@ -12,7 +12,7 @@ import { deriveMessageContent } from '~/utils/chat/messages';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
 import { projectProviderHistory } from '~/utils/chat/transcript';
 import { readAiCompletionNotice } from '~~/shared/ai/events';
-import { createChatRequest, finalizeRequest, projectTerminalMessages, trackedOutcome, type ChatRequest, type RequestFinalization } from './requestController';
+import { createChatRequest, finalizeRequest, projectTerminalMessages, retryHeldFinalization, trackedOutcome, type ChatRequest, type RequestFinalization } from './requestController';
 import type { StoredMessage } from './nativeExecutionTypes';
 import type { createChatViewProjection } from './viewProjection';
 import type { BackgroundJobStatus } from '~/utils/chat/openrouterStream';
@@ -731,6 +731,12 @@ export function createBackgroundAttachmentCoordinator(ports: {
                             rawMessages,
                             tailAssistant,
                         });
+                    // This page may still hold more of the reply than was saved.
+                    const held = await retryHeldFinalization(reconcileDb, latest);
+                    if (held && !held.superseded) {
+                        recovery.projectTerminal(held);
+                        return;
+                    }
                     const storage = reconcileDb.name && recovery.streamId && !admissionId
                         ? streamRecovery({ dbName: reconcileDb.name, messageId: row.id, generationId: recovery.streamId })
                         : undefined;
