@@ -132,3 +132,45 @@ it('quietly skips default localhost but warns for an explicit invalid origin', a
         expect(warning).toHaveBeenCalledOnce();
     } finally { warning.mockRestore(); }
 });
+
+it('uses the enabled mail plugin for private signup codes and preserves custom senders', async () => {
+    const { default: register } = await import('../../../invite-email/sender');
+    const installation = await import('../../../invite-email/installation');
+    const app = { hooks: createHooks<NitroRuntimeHooks>() };
+    vi.stubGlobal('useNitroApp', () => app);
+    const email = 'verify@example.com';
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({ success: true, result: { queued: [email] } }));
+    vi.stubGlobal('fetch', fetch);
+    const get = vi.spyOn(installation, 'currentInstallation').mockResolvedValue(null);
+    const request = { context: {} } as import('h3').H3Event;
+    const listener = vi.fn();
+    app.hooks.hook('auth.invite:action:created', listener);
+    try {
+        register(app as never);
+        await app.hooks.callHook('request', request);
+        expect(get).not.toHaveBeenCalled();
+        expect(await request.context.or3SignupMailer()).toBeNull();
+        get.mockResolvedValue({ revision: 1, item: {
+            enabled: true, digest: 'test', manifest: { kind: 'invite_email', schema: 1,
+                id: 'or3.cloudflare-invites', version: '1.0.0', workspace: 'join-workspace',
+                signup: 'create-account', appearance: 'teal' },
+            settings: { token: 'fixture-key', accountId: 'a'.repeat(32), appName: 'OR3', from: 'mail@example.com' },
+        } });
+        const send = await request.context.or3SignupMailer();
+        const message = { email, code: '01234567', expiresAt: Date.now() + 900000, signal: new AbortController().signal };
+        expect(await send(message)).toBe(true);
+        const body = JSON.parse(String(fetch.mock.calls[0]![1].body));
+        expect(body.to).toBe(email);
+        expect(body.text).toContain(message.code);
+        expect(body.text).not.toMatch(/invite=|fixture-key/);
+        expect(listener).not.toHaveBeenCalled();
+        fetch.mockResolvedValueOnce(Response.json({ success: true, result: { queued: [] } }));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        expect(await send(message)).toBe(false);
+        const custom = vi.fn();
+        request.context.or3SignupMailer = custom;
+        await app.hooks.callHook('request', request);
+        expect(request.context.or3SignupMailer).toBe(custom);
+    } finally { vi.restoreAllMocks(); }
+});

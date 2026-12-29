@@ -29,20 +29,32 @@ clearing local data, the host verifies sign-out with two fresh session checks.
 
 For local Convex development, keep the local Convex backend running alongside the app.
 
+## Open registration with optional email
+
+Open registration works without an email service. The server chooses how new accounts sign up.
+
+- **No verification plugin** — choose a username and password. Usernames are case-insensitive and contain 3–32 ASCII letters, numbers, dots, underscores or hyphens, starting with a letter or number. An optional contact email is stored separately in the provider database. It can be shared by multiple accounts and grants no login, recovery, linking or workspace rights.
+- **Verification enabled** — enter an email and password, then the eight-digit code sent by the plugin. The code expires in 15 minutes and allows five guesses. The provider creates credentials and a session only after confirmation. If delivery fails, retry later. An outage keeps verification required.
+- **Invitations** — a valid, email-bound code still works without a mailer. Administrators can deliver it privately. A manually shared invitation authorizes that signup and does not establish independent mailbox ownership. An optional contact address cannot redeem an invitation.
+
+Existing users keep their login and internal ID even after the mail configuration changes. Existing email logins are preserved without retroactive verification. Treat any disputed legacy address as an account recovery issue. Verify the user independently before administrative recovery. Never transfer a workspace on the strength of a contact address.
+
+The enabled site-wide Cloudflare invitation plugin supplies verification automatically. Custom mail integrations can implement [signup verification delivery](/documentation/hooks/reference#signup-verification-delivery). An invite-only listener continues to handle invitations alone. Upgrade the host and Basic Auth provider together and back up the provider database before upgrading.
+
 ## Lock page
 
 With `OR3_AUTH_LOCK_PAGE_ENABLED=true`, `/welcome` shows the branded lock page.
-The updated Basic Auth component accepts an email address and opens the existing
-Create Account dialog with that address filled in. **Existing account? Sign in**
-opens the password sign-in dialog with the same address. When registration is
-disabled, **Continue with email** opens sign-in instead. Invite-only registration
+The updated Basic Auth component accepts a username or email and opens the existing
+Create Account dialog with the login filled in. **Existing account? Sign in**
+opens the password sign-in dialog with the same login. When registration is
+disabled, **Continue** opens sign-in instead. Invite-only registration
 still requires a valid invite; invite links continue to open registration with
 their token filled in. Safe `next` redirects preserve the destination's query and
 fragment. Accounts that authenticate but lack workspace access see the host's
 access explanation and account controls; session failures offer a retry.
 
-The server renders the email form, so it is usable at first paint. A tap on
-**Continue with email** or **Sign in**, or Enter in the email field, made while
+The server renders the login form, so it is usable at first paint. A tap on
+**Continue** or **Sign in**, or Enter in the login field, made while
 the app is still loading is acted on once the provider's form takes over: the
 first action runs once, with the typed address and keyboard focus kept. Later
 taps during loading are ignored. The action is held only in page memory; the
@@ -52,7 +64,7 @@ stays open. This uses a small inline script in the page head, as the theme and
 session start-up already do. If the Basic Auth provider's form is not installed,
 the page says that sign-in is unavailable.
 
-On mobile, the email field keeps its accessible label while showing an envelope
+On mobile, the login field keeps its accessible label while showing a user
 icon and placeholder, followed by the primary button and an OR divider. The host
 provides the responsive cloud artwork, curved card, and handwritten captions.
 Its footer includes handwritten **Learn more** and **GitHub** links to
@@ -62,7 +74,7 @@ The Create Account dialog carries the same cloud-and-bird artwork, with the
 configured site logo, theme-aware colors, labeled fields with icons, and an
 inline **Already registered? Sign in** link. It scrolls on short screens and
 stacks its actions on mobile. Decorative artwork is bundled with the provider;
-registration, password validation, and invite-code handling are unchanged.
+password validation and invite-code handling are unchanged.
 Source development needs a rebuilt provider, and published installations need
 an updated provider release to receive the redesigned dialog.
 

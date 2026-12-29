@@ -1,6 +1,7 @@
+import { testRuntimeConfig } from '../../../../tests/setup';
 import { createSSRApp, defineComponent, h, nextTick, onMounted, reactive, ref, shallowRef, type App, type Component } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { afterEach, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import BasicAuthSsrForm from '../BasicAuthSsrForm.vue';
 import { BASIC_AUTH_EARLY_INTENT_SCRIPT, takeEarlyBasicAuthIntent } from '../basic-auth-early-intent';
 import { type BasicAuthSsrFormApi, useBasicAuthHandoff } from '../basic-auth-handoff';
@@ -30,14 +31,15 @@ const UButton = defineComponent({
 const UFormField = defineComponent({ setup: (_props, { slots }) => () => h('div', slots.default?.()) });
 
 /** The installed provider's form shape: a real form, submit button and Sign in link-button. */
-function createProvider() {
+function createProvider(username = false) {
     const calls = { continue: [] as string[], signIn: [] as string[] };
     const state = reactive({ email: '' });
     const ProviderForm = defineComponent({
         setup: () => () => h('div', { class: 'lock-page-auth' }, [
             h('form', { onSubmit: (event: Event) => { event.preventDefault(); calls.continue.push(state.email); } }, [
                 h('input', {
-                    type: 'email',
+                    type: username ? 'text' : 'email',
+                    name: username ? 'email' : undefined,
                     value: state.email,
                     onInput: (event: Event) => { state.email = (event.target as HTMLInputElement).value; },
                 }),
@@ -90,7 +92,13 @@ async function hydrate(page: Component, container: HTMLElement) {
 const click = (element: Element) => element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 const pressEnter = (element: Element) => element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
+const originalPublicConfig = testRuntimeConfig.value.public;
+beforeEach(() => {
+    testRuntimeConfig.value.public = { ...originalPublicConfig, basicAuthUsernames: true, registrationMode: 'open' };
+});
+
 afterEach(() => {
+    testRuntimeConfig.value.public = originalPublicConfig;
     app?.unmount();
     app = null;
     takeEarlyBasicAuthIntent();
@@ -114,6 +122,18 @@ it('waits for the slotted form ref and snapshots it before allowing replacement'
     await nextTick();
     expect(snapshot).toHaveBeenCalledOnce();
     expect(ready.value).toBe(true);
+});
+
+it('passes a username typed before hydration into the updated provider', async () => {
+    const { ProviderForm, calls } = createProvider(true);
+    const page = createPage(ProviderForm);
+    const container = await loadServerPage(page);
+    const input = container.querySelector<HTMLInputElement>('input[data-or3-ssr-email]')!;
+    expect(input.type).toBe('text');
+    input.value = 'alice_7';
+    pressEnter(input);
+    await hydrate(page, container);
+    expect(calls.continue).toEqual(['alice_7']);
 });
 
 it('replays a Sign in tap made before hydration in the provider form, once', async () => {

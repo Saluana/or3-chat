@@ -119,7 +119,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Private invite delivery, host hook types, tool call settlement and async MCP job completion, workspace lifecycle events, per-turn tool filtering, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
+                    "summary": "Private signup verification and invite delivery, host hook types, tool call settlement and async MCP job completion, workspace lifecycle events, per-turn tool filtering, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
                 },
                 {
                     "name": "hook-catalog.md",
@@ -665,7 +665,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 8,
-                    "summary": "Configure Basic Auth credentials, first-boot account readiness, desktop and mobile invitation flows, and session recovery. Learn how the server-rendered email form preserves focus, typed text and the first sign-in action while the app loads."
+                    "summary": "Configure username registration without a mail service, email verification through a plugin, first-boot accounts, desktop and mobile invitations, lock-page sign-in and session recovery."
                 },
                 {
                     "name": "workspace-templates.md",

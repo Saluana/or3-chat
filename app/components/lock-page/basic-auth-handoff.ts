@@ -21,7 +21,7 @@ export type BasicAuthSsrFormApi = {
 };
 
 const CONTROL_SELECTORS: Record<BasicAuthFocusTarget, string> = {
-    email: 'input[type="email"]',
+    email: 'input[name="email"], input[type="email"]',
     // The provider's primary action is its form's submit button.
     continue: 'button[type="submit"]',
     'sign-in': '.lock-page-sign-in',

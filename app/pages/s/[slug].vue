@@ -46,7 +46,7 @@ const actionPanel = ref<HTMLElement>();
 async function focusAction() {
     await nextTick();
     const panel = actionPanel.value;
-    (panel?.querySelector<HTMLElement>('input[type="email"]') ?? panel)?.focus();
+    (panel?.querySelector<HTMLElement>('input[name="email"], input[type="email"]') ?? panel)?.focus();
 }
 async function cancelCreate() {
     confirm.value = false;

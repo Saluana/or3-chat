@@ -16,15 +16,15 @@
     @pointerdown="onPointerDown"
   >
     <div @keydown.enter="queueFromEnter">
-      <UFormField label="Email address" name="email" :ui="{ label: 'lock-page-email-label', container: 'lock-page-email-container' }">
+      <UFormField :label="emailOnly ? 'Email address' : 'Username or email'" name="email" :ui="{ label: 'lock-page-email-label', container: 'lock-page-email-container' }">
         <UInput
           ref="inputField"
           v-model="email"
-          type="email"
+          :type="emailOnly ? 'email' : 'text'"
           name="email"
-          placeholder="you@example.com"
-          icon="i-lucide-mail"
-          autocomplete="email"
+          :placeholder="emailOnly ? 'you@example.com' : 'Username or email'"
+          :icon="emailOnly ? 'i-lucide-mail' : 'i-lucide-user-round'"
+          :autocomplete="emailOnly ? 'email' : 'username'"
           required
           class="w-full"
           style="padding-inline-start: var(--lock-email-inset, 1rem) !important; outline: var(--lock-email-focus, none) !important; outline-offset: 2px"
@@ -44,7 +44,7 @@
         :ui="{ label: 'tracking-normal', trailingIcon: 'size-5 ms-0' }"
         @click="queue('continue')"
       >
-        Continue with email
+        {{ emailOnly ? 'Continue with email' : 'Continue' }}
       </UButton>
     </div>
 
@@ -66,9 +66,13 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef } from 'vue';
-import { useHead } from '#imports';
+import { useHead, useRuntimeConfig } from '#imports';
 import { BASIC_AUTH_EARLY_INTENT_SCRIPT, takeEarlyBasicAuthIntent } from './basic-auth-early-intent';
 import type { BasicAuthFocusTarget, BasicAuthHandoff, BasicAuthPendingAction } from './basic-auth-handoff';
+
+// Older providers only accept email. Invite registration also needs the bound address.
+const config = useRuntimeConfig().public;
+const emailOnly = config.basicAuthUsernames !== true || config.registrationMode === 'invite_only';
 
 if (import.meta.server) {
   // Runs before the body parses, so the first click or Enter is never lost.

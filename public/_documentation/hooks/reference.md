@@ -229,6 +229,23 @@ context.hooks.onAction('ai.document.edit:action:reviewed', review => {
 });
 ```
 
+## Signup verification delivery
+
+The built-in Cloudflare sender handles Basic Auth signup codes when enabled. For another mail service, install a trusted server plugin that sets `event.context.or3SignupMailer` on the Nitro `request` hook. The server resolves the sender when reading registration options and again when registering. A custom resolver takes precedence over the built-in sender.
+
+```ts
+type SignupMailer = (message: {
+    email: string
+    code: string
+    expiresAt: number
+    signal: AbortSignal
+}) => Promise<boolean>
+
+type ResolveSignupMailer = () => Promise<SignupMailer | null>
+```
+
+Return `null` only when mail is intentionally disabled. Throw on configuration or service errors. The sender must deliver the code to the supplied mailbox and return `true` only after the provider confirms delivery or queueing. Honor the abort signal. Expiry is in Unix milliseconds. Keep codes out of logs, analytics, invite events and generic webhooks. The built-in sender shares its delivery limits with invitations.
+
 ## Invite email delivery
 
 This credential-bearing event is reserved. Generic webhooks cannot subscribe to it or deliver previously queued copies. Check prior webhook registrations and delivery metadata during upgrade. If private links were shared unexpectedly, revoke affected outstanding invitations. Choose either the [site-wide Cloudflare sender](/documentation/plugins/install-and-manage#invite-email) or a custom listener to avoid duplicate emails.

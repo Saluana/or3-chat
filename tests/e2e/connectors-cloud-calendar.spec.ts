@@ -60,7 +60,7 @@ async function signIn(page: Page, fromPhone = false) {
             await button(page, 'Login').tap();
         }
     } else await button(page, 'Login').click();
-    await form.getByRole('textbox', { name: 'Email', exact: true }).fill('connectors-owner@example.test');
+    await form.getByRole('textbox', { name: /^(?:Username or email|Email)$/ }).fill('connectors-owner@example.test');
     await form.getByLabel('Password', { exact: true }).fill('DisposableConnectors!123');
     const authenticated = page.waitForResponse(response => new URL(response.url()).pathname === '/api/basic-auth/sign-in');
     await form.getByRole('button', { name: 'Sign in', exact: true }).click();

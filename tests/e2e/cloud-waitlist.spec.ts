@@ -69,7 +69,7 @@ test('optional waitlist: admission, admin controls, sign-in and invite registrat
         await page.getByRole('button', { name: 'Sign in', exact: true }).click();
         const signIn = page.getByRole('dialog', { name: 'Welcome back', exact: true });
         await expect(signIn).toBeVisible();
-        await signIn.getByRole('textbox', { name: 'Email', exact: true }).fill(process.env.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL!);
+        await signIn.getByRole('textbox', { name: /^(?:Username or email|Email)$/ }).fill(process.env.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL!);
         await signIn.getByLabel('Password', { exact: true }).fill(process.env.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD!);
         await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
         await expect(page).not.toHaveURL(/\/welcome/);

@@ -297,7 +297,7 @@ async function openSignInModal(page) {
 async function signInOwner(page, email, password) {
     await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
     const dialog = await openSignInModal(page);
-    await dialog.locator('input[type="email"]').fill(email);
+    await dialog.getByRole('textbox', { name: /^(?:Username or email|Email)$/ }).fill(email);
     await dialog.locator('input[type="password"]').fill(password);
     await dialog.locator('button[type="submit"]').click();
     // The anonymous shell can already contain the chat input behind the

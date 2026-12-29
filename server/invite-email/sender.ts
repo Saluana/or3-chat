@@ -111,6 +111,8 @@ async function send(body: NonNullable<ReturnType<typeof message>>, settings: Set
             console.warn(prefix, 'Recipient bounced or was suppressed.');
         } else if (!result?.delivered?.includes(body.to) && !result?.queued?.includes(body.to)) {
             console.warn(prefix, 'Cloudflare did not confirm delivery or queueing.');
+        } else {
+            return true;
         }
     } catch {
         // Errors and provider responses can contain credentials or personal information.
@@ -123,7 +125,7 @@ async function send(body: NonNullable<ReturnType<typeof message>>, settings: Set
 let rateKey: Buffer | undefined;
 type Attempt = { at: number; recipient: string; workspace?: string; inviter?: string };
 let attempts: Attempt[] = [];
-function reserveAttempt(invite: Invitation) {
+function reserveAttempt(invite: Invitation | { kind: 'verification'; email: string }) {
     const at = Date.now();
     attempts = attempts.filter(entry => entry.at > at - 3_600_000);
     if (attempts.length >= 100) return false;
@@ -158,10 +160,35 @@ async function deliver(invite: Invitation, signal: AbortSignal) {
     await send(body, current.item.settings, signal);
 }
 
+type VerificationMessage = { email: string; code: string; expiresAt: number; signal: AbortSignal };
+
+// Resolve lazily so ordinary requests never read the deployment vault.
+// Keep verification credentials off the generic webhook and invite event buses.
+async function signupMailer() {
+    if (!hasInviteStorage()) return null;
+    const current = await currentInstallation();
+    if (!current?.item.enabled) return null;
+    const settings = current.item.settings;
+    if (!settings || blockedReason()) throw new Error('Verification delivery unavailable');
+    return async ({ email, code, expiresAt, signal }: VerificationMessage) => {
+        if (signal.aborted || !mailbox.test(email) || !/^\d{8}$/.test(code) ||
+            !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() ||
+            !reserveAttempt({ kind: 'verification', email })) return false;
+        const subject = `Verify your email for ${settings.appName}`;
+        const text = `Your verification code is ${code}. It expires in 15 minutes. If you did not request this, ignore this email. Never share the code.`;
+        return await send({
+            from: settings.from, to: email, subject, text, html: `<p>${escapeHtml(text)}</p>`,
+        }, settings, signal) === true;
+    };
+}
+
 const registration = Symbol.for('or3.admin-invite-email.dispose');
 export default function register(app: NitroApp) {
     const host = app as NitroApp & { [registration]?: () => void };
     host[registration]?.();
+    const offMailer = app.hooks.hook('request', request => {
+        request.context.or3SignupMailer ??= signupMailer;
+    });
     const off = app.hooks.hook(event, async invite => {
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -177,6 +204,7 @@ export default function register(app: NitroApp) {
         finally { clearTimeout(timer); }
     });
     function dispose() {
+        offMailer();
         off();
         close();
         delete host[registration];

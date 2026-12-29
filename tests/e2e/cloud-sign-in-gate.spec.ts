@@ -140,7 +140,7 @@ test('the welcome form acts on input made before the app loads', async ({ page, 
         const signIn = tab.getByRole('dialog', { name: 'Welcome back', exact: true });
         await expect(signIn).toBeVisible({ timeout: 30_000 });
         const phoneDialogMs = Math.round(performance.now() - phoneRelease);
-        await expect(signIn.getByRole('textbox', { name: 'Email', exact: true })).toHaveValue(address);
+        await expect(signIn.getByRole('textbox', { name: /^(?:Username or email|Email)$/ })).toHaveValue(address);
         await expect(tab.getByRole('dialog')).toHaveCount(1);
         expect(await tab.evaluate(() => '__or3LockIntent' in window)).toBe(false);
         expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -201,7 +201,7 @@ for (const [label, viewport] of [
                 await cards.getByRole('button', { name, exact: true }).click();
                 const dialog = page.getByRole('dialog', { name: 'Welcome back', exact: true });
                 await expect(dialog, `Sign-in opens from ${name}`).toBeVisible();
-                await expect(dialog.getByRole('textbox', { name: 'Email', exact: true })).toBeVisible();
+                await expect(dialog.getByRole('textbox', { name: /^(?:Username or email|Email)$/ })).toBeVisible();
                 await expect(dialog.getByLabel('Password', { exact: true })).toBeVisible();
                 await expect(page.getByText(SIGN_IN_PROMPT, { exact: true })).toHaveCount(0);
                 await saveEvidence(info, `signed-out-empty-cards-${label}-${name.toLowerCase().replaceAll(' ', '-')}`, { body: await page.screenshot(), contentType: 'image/png' });
@@ -214,7 +214,7 @@ for (const [label, viewport] of [
             // authenticated owner can reach the existing creation forms.
             await cards.getByRole('button', { name: 'Start a project', exact: true }).click();
             const signIn = page.getByRole('dialog', { name: 'Welcome back', exact: true });
-            await signIn.getByRole('textbox', { name: 'Email', exact: true }).fill(credentials.email);
+            await signIn.getByRole('textbox', { name: /^(?:Username or email|Email)$/ }).fill(credentials.email);
             await signIn.getByLabel('Password', { exact: true }).fill(credentials.password);
             await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
             await expect(signIn).not.toBeVisible();
@@ -828,7 +828,7 @@ test('ordinary sign-in finishes credential-first signup with a replacement invit
         await registrationForm.getByRole('button', { name: 'Sign in', exact: true }).click();
         const signIn = page.getByRole('dialog', { name: 'Welcome back', exact: true });
         await expect(signIn).toBeVisible();
-        await signIn.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
+        await signIn.getByRole('textbox', { name: /^(?:Username or email|Email)$/ }).fill(email);
         await signIn.getByLabel('Password', { exact: true }).fill(password);
         await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
         await expect.poll(async () => {

@@ -1,7 +1,8 @@
+import { testRuntimeConfig } from '../../../../tests/setup';
 import { mount } from '@vue/test-utils';
 import { createSSRApp, defineComponent, h, nextTick, reactive, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import BasicAuthSsrForm from '../BasicAuthSsrForm.vue';
 import { BASIC_AUTH_EARLY_INTENT_SCRIPT, takeEarlyBasicAuthIntent } from '../basic-auth-early-intent';
 import { applyBasicAuthHandoff, type BasicAuthHandoff } from '../basic-auth-handoff';
@@ -77,7 +78,13 @@ function pressEnter(element: Element, init: KeyboardEventInit = {}) {
     return event;
 }
 
+const originalPublicConfig = testRuntimeConfig.value.public;
+beforeEach(() => {
+    testRuntimeConfig.value.public = { ...originalPublicConfig, basicAuthUsernames: true, registrationMode: 'open' };
+});
+
 afterEach(() => {
+    testRuntimeConfig.value.public = originalPublicConfig;
     takeEarlyBasicAuthIntent();
     document.body.innerHTML = '';
     vi.restoreAllMocks();
@@ -187,11 +194,21 @@ describe('hydration', () => {
 });
 
 describe('after hydration', () => {
+    it.each([{}, { basicAuthUsernames: true, registrationMode: 'invite_only' }])(
+        'retains native email validation for legacy providers and invitations (%j)', (config) => {
+            testRuntimeConfig.value.public = config;
+            const wrapper = mount(BasicAuthSsrForm, { global: { stubs } });
+            expect(wrapper.get('input').attributes('type')).toBe('email');
+            expect(wrapper.text()).toContain('Continue with email');
+            wrapper.unmount();
+        }
+    );
+
     it('queues the first action and reports the focused control', async () => {
         const wrapper = mount(BasicAuthSsrForm, { global: { stubs }, attachTo: document.body });
-        const input = wrapper.get('input[type="email"]');
-        expect(input.attributes('placeholder')).toBe('you@example.com');
-        expect(wrapper.text()).toContain('Continue with email');
+        const input = wrapper.get('input[name="email"]');
+        expect(input.attributes('placeholder')).toBe('Username or email');
+        expect(wrapper.text()).toContain('Continue');
         expect(wrapper.text()).toContain('Existing account?');
         await input.setValue('ada@example.com');
         (wrapper.get('.lock-page-sign-in').element as HTMLButtonElement).focus();
