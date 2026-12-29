@@ -19,7 +19,8 @@ export function nudgeSubscription(subscription: SubscriptionLifecycle) {
 
 export async function startCoordinatedSubscription(
     key: string,
-    subscription: SubscriptionLifecycle
+    subscription: SubscriptionLifecycle,
+    isCurrent: () => boolean = () => true
 ): Promise<() => Promise<void>> {
     // Web Locks are missing in older browsers and insecure contexts.
     const locks = navigator.locks as LockManager | undefined;
@@ -36,7 +37,8 @@ export async function startCoordinatedSubscription(
     const initialReady = new Promise<void>(resolve => { ready = resolve; });
     let releaseOwner: (() => void) | undefined;
     let pending: { abort: AbortController; done: Promise<void> } | undefined;
-    const eligible = () => active && pageActive &&
+    // A workspace switch can cancel startup before the browser answers the lock request.
+    const eligible = () => active && isCurrent() && pageActive &&
         document.visibilityState !== 'hidden' && navigator.onLine !== false;
 
     // Only the lock holder may read the gateway. Followers send no data.
@@ -119,7 +121,7 @@ export async function startCoordinatedSubscription(
             // Preserve the original per-window transport in that case.
             fallback = true;
             removeListeners();
-            if (active) {
+            if (active && isCurrent()) {
                 try { await subscription.start(); }
                 catch (failure) { console.error('[sync] Subscription fallback failed:', failure); }
             }

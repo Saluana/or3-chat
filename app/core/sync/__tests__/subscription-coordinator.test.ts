@@ -123,6 +123,21 @@ it('fences an in-flight bootstrap before releasing ownership and reacquires afte
     expect(subscription.stop).toHaveBeenCalledTimes(1);
 });
 
+it.each(['granted', 'denied'])('does not start a superseded workspace when a pending lock is %s', async result => {
+    let current = true;
+    const request = async (_key: string, _options: LockOptions, grant: (lock: object) => Promise<void>) => {
+        current = false;
+        if (result === 'denied') throw new DOMException('Restricted', 'SecurityError');
+        await grant({});
+    };
+    vi.stubGlobal('navigator', { onLine: true, locks: { request } });
+    const subscription = { start: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
+    const dispose = await startCoordinatedSubscription('old-workspace', subscription, () => current);
+    await dispose();
+    expect(current).toBe(false);
+    expect(subscription.start).not.toHaveBeenCalled();
+});
+
 describe.each(['absent', 'denied'] as const)('Web Locks %s', reason => {
     it('retains the normal subscription lifecycle', async () => {
         vi.stubGlobal('navigator', {

@@ -167,8 +167,8 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
         if (generation !== lifecycleGeneration) return;
         const hookBridge = getHookBridge(db);
         hookBridge.start();
-        const refreshHistory = retryLiveQuery(() => db.sync_state.get('sync_history'), db,
-            () => generation === lifecycleGeneration).subscribe({ next: guard => {
+        const isCurrent = () => generation === lifecycleGeneration;
+        const refreshHistory = retryLiveQuery(() => db.sync_state.get('sync_history'), db, isCurrent).subscribe({ next: guard => {
             if (generation !== lifecycleGeneration || guard?.phase !== 'ready' || guard.historyIncarnation === db.syncHistoryAtOpen) return;
             refreshHistory.unsubscribe();
             void requestEngine(scope, true, authorizationRevision, snapshotAuthorization).catch(error => {
@@ -185,7 +185,7 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
         let stopSubscription = cancel;
         try {
             stopSubscription = provider.mode === 'gateway'
-                ? await startCoordinatedSubscription(JSON.stringify([db.name, provider.id, scope]), subscriptionManager)
+                ? await startCoordinatedSubscription(JSON.stringify([db.name, provider.id, scope]), subscriptionManager, isCurrent)
                 : await (async () => {
                     await subscriptionManager.start();
                     return cancel;
