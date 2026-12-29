@@ -66,15 +66,21 @@ configuration so HTTPS API requests are not redirected back to themselves.
 
 ## Completing a pending dashboard handoff
 
-If the application update is complete but `recover --dry-run` reports
-`reconcile-handoff` with `dataLoss: false`, use the corrected exact CLI even
-while the previous application image is running:
+An update through 0.1.152 can leave the operator handoff pending if the
+helper starts before the application update finishes. Version 0.1.153 fixes
+the helper's wait loop. Check the recorded state from the deployment directory.
 
 ```sh
-npx --yes @or3/cloud@0.1.129 recover --dry-run
-npx --yes @or3/cloud@0.1.129 recover --finish
-npx --yes @or3/cloud@0.1.129 recover --dry-run
-npx --yes @or3/cloud@0.1.129 doctor
+npx --yes @or3/cloud@0.1.153 recover --dry-run
+```
+
+Only if the application update is complete and the result reports
+`reconcile-handoff` with `dataLoss: false`, finish the recorded handoff.
+
+```sh
+npx --yes @or3/cloud@0.1.153 recover --finish
+npx --yes @or3/cloud@0.1.153 recover --dry-run
+npx --yes @or3/cloud@0.1.153 doctor
 ```
 
 The finish command schedules the recorded operator job; completion is

@@ -3,7 +3,7 @@ import { appContentPolicy } from '../../../shared/security/content-policy';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -118,7 +118,7 @@ test('dashboard updates isolate Docker access to the operator sidecar', () => {
   expect(cli).toContain('await chmod(ipc, 0o710);');
 });
 
-test('dashboard updates hand operator recreation to a separate helper container', () => {
+test('dashboard updates hand operator recreation to a separate helper container', async () => {
   const cli = cloudCliSource();
   const operator = readFileSync(DASHBOARD_OPERATOR, 'utf8');
   expect(cli).toContain("'run', '--detach', '--rm', '--network', 'none', '--read-only'");
@@ -129,6 +129,30 @@ test('dashboard updates hand operator recreation to a separate helper container'
   expect(operator).not.toContain("['rm', '--force', ...containerIds]");
   expect(operator).toContain("'up', '-d', '--no-deps', '--force-recreate', 'or3-operator'");
   expect(operator).toContain("'ps', '--status', 'running', '-q', 'or3-operator'");
+
+  // The helper starts before the updater commits its job. Exercise the real
+  // wait loop and disable Docker only at the terminal handoff boundary.
+  await inDisposableDeployment(async (directory) => {
+    const cloud = resolve(directory, '.or3-cloud');
+    const job = { id: '123e4567-e89b-42d3-a456-426614174000', targetVersion: '1.2.3', startedAt: new Date().toISOString() };
+    const jobPath = resolve(cloud, 'dashboard-update.json');
+    await mkdir(cloud);
+    await writeFile(resolve(directory, '.env'), 'OR3_DASHBOARD_UPDATES_ENABLED=false');
+    await writeFile(resolve(cloud, 'state.json'), '{}');
+    await writeFile(jobPath, JSON.stringify({ ...job, phase: 'running' }));
+    const helper = Bun.spawn(['node', DASHBOARD_OPERATOR, '--complete-handoff', job.id, 'or3-test'], {
+      cwd: directory, stderr: 'pipe', timeout: 3000,
+    });
+    try {
+      await Bun.sleep(150);
+      await writeFile(resolve(cloud, 'next.json'), JSON.stringify({ ...job, phase: 'succeeded' }));
+      await rename(resolve(cloud, 'next.json'), jobPath);
+      if (await helper.exited !== 0) throw new Error(await new Response(helper.stderr).text() || 'Handoff timed out');
+    } finally {
+      if (helper.exitCode === null) helper.kill();
+      await helper.exited;
+    }
+  });
 });
 
 test('dashboard operator verifies exact release provenance before executing package code', () => {
