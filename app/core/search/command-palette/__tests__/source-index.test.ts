@@ -208,6 +208,20 @@ describe('PaletteSourceIndex', () => {
         } finally { index.dispose(); }
     });
 
+    it('finds literal operators that the full-text tokenizer drops', async () => {
+        vi.doUnmock('~/core/search/orama');
+        const { PaletteSourceIndex } = await import('../source-index');
+        const index = new PaletteSourceIndex('chat');
+        try {
+            await index.replaceAll([
+                { ...resources[0]!, content: 'Check a === b' },
+                { ...resources[1]!, content: 'Check a == b' },
+            ]);
+            const result = await index.search({ term: '===' });
+            expect(result.results.map(item => item.key)).toEqual(['chat:1']);
+        } finally { index.dispose(); }
+    });
+
     it('falls back to substring matching when forced', async () => {
         vi.doMock('~/core/search/orama', () => ({
             createDb: vi.fn(async () => {

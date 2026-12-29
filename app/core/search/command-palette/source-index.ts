@@ -311,9 +311,11 @@ export class PaletteSourceIndex {
                         await new Promise<void>(resolve => setTimeout(resolve, 0));
                         assertIndexCurrent();
                     }
-                    // Orama's default tokenizer can omit non-Latin scripts. Keep
-                    // its ranked results, but include literal Unicode matches too.
-                    const literalMatches = /[^\x00-\x7f]/u.test(term)
+                    // Orama can omit non-Latin scripts and discard every token
+                    // in a punctuation-only query such as a code operator.
+                    const needsLiteral = /[^\x00-\x7f]/u.test(term) ||
+                        (!grouped.length && !/[a-z0-9]/i.test(term));
+                    const literalMatches = needsLiteral
                         ? this.fallbackSearch(term, limit, options.accepts)
                         : [];
                     const combined = new Map<string, PaletteResult>();
