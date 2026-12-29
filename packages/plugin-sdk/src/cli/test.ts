@@ -19,7 +19,8 @@ function resolveTestCommand(root: string): string[] {
             return ['bun', 'run', 'test'];
         }
     }
-    if (existsSync(resolve(root, 'vitest.config.ts')) || existsSync(resolve(root, 'vitest.config.mjs'))) {
+    const extensions = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'];
+    if (extensions.some((extension) => existsSync(resolve(root, `vitest.config.${extension}`)))) {
         return ['bun', 'x', 'vitest', 'run'];
     }
     return ['bun', 'test'];

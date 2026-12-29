@@ -234,7 +234,8 @@ function parseRange(range: string): ComparatorSet[] | null {
         const rawTokens = part.split(/\s+/).filter((token) => token.length > 0);
         const tokens: string[] = [];
         for (let index = 0; index < rawTokens.length; index += 1) {
-            const token = rawTokens[index]!;
+            // npm's ~> shorthand has the same bounds as ~, with or without a space.
+            const token = rawTokens[index]!.replace(/^~>/, '~');
             if (/^(>=|<=|>|<|\^|~|=)$/.test(token)) {
                 const nextToken = rawTokens[index + 1];
                 if (nextToken === undefined) return null;

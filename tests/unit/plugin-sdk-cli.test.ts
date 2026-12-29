@@ -309,6 +309,18 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         expect(read.digest).toBe(fromRoot.digest);
     });
 
+    it('reports a missing first-action sample when inspecting a shipped archive', async () => {
+        const { packRoot: directory } = await packV2Package(createPortable('or3-sdk-cli-missing-sample-'));
+        const path = resolve(directory, 'or3.setup.json');
+        const setup = JSON.parse(readFileSync(path, 'utf8'));
+        setup.firstAction.samplePath = 'fixtures/missing.md';
+        writeFileSync(path, JSON.stringify(setup));
+        const archive = resolve(tempDir('or3-sdk-cli-missing-output-'), 'package.or3pkg');
+        writeFileSync(archive, await writeDeterministicPackageZip(directory));
+
+        expect((await inspectV2Package(archive)).conformanceStatus).toBe('nonconformant');
+    });
+
     it('inspects an archive by the digest of the artifact it verified', async () => {
         const directory = createPortable('or3-sdk-cli-archive-identity-');
         writeFileSync(resolve(directory, 'client.test.mjs'), 'export default 1;\n');
@@ -338,6 +350,15 @@ describe('@or3/plugin-sdk standalone CLI', () => {
 
 
 describe('test runner exit status', () => {
+    it('uses a Vitest JavaScript config when the package has no test script', () => {
+        const directory = createPortable('or3-sdk-vitest-');
+        writeFileSync(resolve(directory, 'package.json'), '{}');
+        writeFileSync(resolve(directory, 'vitest.config.js'), 'export default {};');
+        const runner = vi.fn(() => ({ status: 0 })) as never;
+        expect(testV2Package(directory, { runner, args: ['client'] }).command)
+            .toEqual(['bun', 'x', 'vitest', 'run', 'client']);
+    });
+
     it.each([
         { status: null, signal: 'SIGTERM', message: 'terminated by SIGTERM' },
         { status: null, signal: null, error: new Error('spawn failed'), message: 'failed to start: spawn failed' },
