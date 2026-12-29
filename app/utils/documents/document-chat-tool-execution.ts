@@ -11,11 +11,18 @@ import { getActiveDocumentEditorSession } from '~/composables/documents/useDocum
 import { getOpenWorkspaceTabs } from '~/core/search/command-palette/sources/workspace-tab-source';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
 import { tiptapToPlainText, normalizeMessageContent } from '~/core/search/command-palette/normalize';
-import { messagesByThread } from '~/db/messages';
+import { useHooks } from '~/core/hooks/useHooks';
+import { resolveThreadProjection } from '~/utils/chat/compaction/history';
 import { getThread } from '~/db/threads';
 
 const MAX_CONTEXT_CHARS = 18_000;
 const MAX_SEARCH_RESULTS = 10;
+
+function isPreviewMessage(row: unknown): row is { role: 'user' | 'assistant'; content?: unknown; data?: unknown } {
+    return typeof row === 'object' && row !== null && 'role' in row
+        && (row.role === 'user' || row.role === 'assistant')
+        && !('deleted' in row && row.deleted);
+}
 
 function truncate(text: string): string {
     return text.length > MAX_CONTEXT_CHARS
@@ -218,9 +225,12 @@ export async function openPaneContext(tabId: string | undefined, context: ToolEx
         const db = getDb();
         const thread = await getThread(resource.threadId);
         if (!thread || thread.deleted) throw new Error('This chat is no longer available.');
-        const messages = await messagesByThread(resource.threadId, db) as
-            Array<{ role: string; content?: unknown; data?: unknown; deleted?: boolean }> | undefined;
-        content = (messages ?? []).filter((message) => !message.deleted).slice(-30)
+        // Use the same anchored branch and selected answers as read_thread.
+        const { messages } = await resolveThreadProjection(resource.threadId, db);
+        const filtered = await useHooks().applyFilters('db.messages.byThread:filter:output', messages);
+        const rows: unknown[] = Array.isArray(filtered) ? filtered : [];
+        content = rows.filter(isPreviewMessage)
+            .slice(-30)
             .map((message) => `${message.role}: ${normalizeMessageContent(message).slice(0, 2_000)}`)
             .join('\n');
         if (!content.trim()) {
