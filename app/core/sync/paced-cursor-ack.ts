@@ -4,6 +4,10 @@ const PACE_MS = 8_000;
 const MAX_BACKOFF_MS = 60_000;
 const MAX_SERVER_RETRY_MS = 5 * 60_000;
 
+export function cursorAckRetryDelay(hint = 0): number {
+    return Number.isFinite(hint) ? Math.min(Math.max(0, hint), MAX_SERVER_RETRY_MS) : 0;
+}
+
 /** Per subscription generation. Only ever queues the already durable high watermark. */
 export function createPacedCursorAck(
     lifecycle: AbortSignal,
@@ -49,8 +53,7 @@ export function createPacedCursorAck(
                     return;
                 }
                 backoff = Math.min(MAX_BACKOFF_MS, backoff ? backoff * 2 : PACE_MS);
-                const hint = fault?.retryAfterMs ?? 0;
-                nextDelay = Math.max(backoff, Number.isFinite(hint) ? Math.min(hint, MAX_SERVER_RETRY_MS) : 0);
+                nextDelay = Math.max(backoff, cursorAckRetryDelay(fault?.retryAfterMs));
             } finally {
                 running = false;
                 schedule(nextDelay);

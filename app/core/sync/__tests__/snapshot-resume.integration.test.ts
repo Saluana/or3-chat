@@ -225,10 +225,31 @@ describe('durable first-sync save point', () => {
         await first.stop(); await stopped;
 
         const resumed = provider();
+        const idle = { historyIncarnation: 'I', ...FULL_HISTORY_PULL_RETENTION, changes: [], nextCursor: 11, hasMore: false };
+        resumed.pull.mockResolvedValueOnce(idle);
         await createManager(resumed).start();
         expect(resumed.snapshot).not.toHaveBeenCalled();
         expect(resumed.pull.mock.calls.map(([request]) => request.cursor)).toEqual([10]);
         expect(await readSnapshotBootstrapProgress(db, scope)).toBeNull();
+        await resumed.subscribe.mock.calls[0]![3]!.onPage!(11, idle);
+        expect(resumed.updateCursor.mock.calls.map(([, , version]) => version)).toEqual([11]);
+    });
+
+    it('retries a throttled snapshot ACK on a quiet page only after Retry-After', async () => {
+        const transport = provider();
+        transport.updateCursor.mockRejectedValueOnce({ status: 429, retryAfterMs: 25_000 });
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+        try {
+            await createManager(transport).start();
+            const receive = transport.subscribe.mock.calls[0]![3]!.onPage!;
+            const idle = { historyIncarnation: 'I', ...FULL_HISTORY_PULL_RETENTION, changes: [], nextCursor: 10, hasMore: false };
+            await receive(10, idle);
+            expect(transport.updateCursor).toHaveBeenCalledTimes(1);
+            clock.mockReturnValue(Date.now() + 25_000);
+            await receive(10, idle);
+            await receive(10, idle);
+            expect(transport.updateCursor.mock.calls.map(([, , version]) => version)).toEqual([10, 10]);
+        } finally { clock.mockRestore(); }
     });
 
     it('rejects a repeated continuation across an app reopen and keeps canonical data hidden', async () => {
