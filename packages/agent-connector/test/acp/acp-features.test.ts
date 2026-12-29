@@ -250,6 +250,16 @@ describe('questions', () => {
         ...(required ? { required: ['color'] } : {}),
     });
 
+    it('links a Codex note even when it precedes its required question in the schema', () => {
+        const { color, color_note } = choice(true).properties;
+        const form = describeForm(schema({ color_note, color }, ['color']), redact);
+        assert.ok(form && form !== 'secret');
+        const answers = { color_note: 'Teal' };
+        assert.deepEqual(checkAnswers(form.fields, answers), answers);
+        assert.equal(form.others.get('color'), 'None of the above');
+        assert.equal(answerMessage(form.fields, answers), '> Which color?\n\nTeal');
+    });
+
     it('takes an answer in the owner\'s own words instead of a choice', async () => {
         const { adapter, events, send } = await setup();
         const running = send('[elicit]' + JSON.stringify({ requestedSchema: choice(true) }));
