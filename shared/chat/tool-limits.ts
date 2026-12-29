@@ -50,8 +50,15 @@ export function isOutputLimitExceededError(
 }
 
 const textEncoder = new TextEncoder();
+// A UTF-16 code unit needs at most three UTF-8 bytes, including lone surrogates.
+const fragmentBytes = typeof textEncoder.encodeInto === 'function' ? new Uint8Array(3 * 1024) : undefined;
 
 export function utf8Bytes(value: string): number {
+    if (fragmentBytes && typeof value === 'string' && value.length * 3 <= fragmentBytes.length) {
+        const { written } = textEncoder.encodeInto(value, fragmentBytes);
+        fragmentBytes.fill(0, 0, written);
+        return written;
+    }
     return textEncoder.encode(value).byteLength;
 }
 

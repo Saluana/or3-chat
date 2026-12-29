@@ -659,6 +659,9 @@ export async function pollJobStatus(
     const retained = previous && previous.jobId === jobId && previous.attempt === attempt &&
         TOOL_VALIDATOR.test(previous.validator) && previous.calls.length
         ? previous : undefined;
+    // Tracked polls need the full terminal snapshot before settling. Older
+    // servers ignore this hint and the tracker still refetches partial replies.
+    if (tools && query.has('attempt')) query.set('ft', '1');
     if (tools && !tools.disabled) query.set('tv', retained?.validator ?? '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     const url = `/api/jobs/${jobId}/status${suffix}`;

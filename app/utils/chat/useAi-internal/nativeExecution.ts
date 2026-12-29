@@ -605,7 +605,8 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                                 requestThreadId,
                                 assistantDbMsg.id,
                                 rawMessages,
-                                threadIdRef
+                                threadIdRef,
+                                assistantDbMsg.index
                             );
                     } catch (writebackError) {
                         if (import.meta.dev) {

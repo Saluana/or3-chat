@@ -116,14 +116,35 @@ export async function commitDraftVersion(db: Or3DB, input: {
 
 /** Includes legacy orphan tabs; account and physical DB are captured by callers. */
 export async function listDraftVersions(db: Or3DB, account: string): Promise<WorkspaceDraftVersionRow[]> {
+    return (await readDraftRows(db, account)).versions;
+}
+
+async function readDraftRows(db: Or3DB, account: string) {
     return db.transaction('r', [db.workspace_tab_drafts, db.workspace_draft_versions], async () => {
-        const rows = (await db.workspace_draft_versions.where('account_key').equals(account).toArray()).filter(row => row.kind === 'version');
-        for (const canonical of await db.workspace_tab_drafts.where('account_key').equals(account).toArray()) {
+        const records = await db.workspace_draft_versions.where('account_key').equals(account).toArray();
+        const canonicalRows = await db.workspace_tab_drafts.where('account_key').equals(account).toArray();
+        const rows = records.filter(row => row.kind === 'version');
+        for (const canonical of canonicalRows) {
             if (rows.some(row => row.tab_id === canonical.tab_id && equal(row.draft, canonical.draft))) continue;
             rows.push({ ...canonical, id: `canonical:${canonical.id}`, writer_id: 'legacy', sequence: 0, kind: 'version' });
         }
-        return rows.sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id));
+        const versions = rows.sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id));
+        return { versions, canonicalRows, records };
     });
+}
+
+/** Restore writer hints and baselines from the same post-journal transaction. */
+export async function readDraftSnapshot(db: Or3DB, account: string) {
+    const { versions, canonicalRows, records } = await readDraftRows(db, account);
+    const canonicalById = new Map<string, WorkspaceTabDraftRow>();
+    const recordsById = new Map<string, WorkspaceDraftVersionRow>();
+    for (const row of canonicalRows) canonicalById.set(row.id, row);
+    for (const row of records) recordsById.set(row.id, row);
+    const baselineFor = (tab: string): DraftBaseline => ({
+        canonical: canonicalById.get(draftCanonicalId(account, tab)) ?? null,
+        state: recordsById.get(stateId(account, tab)) ?? null,
+    });
+    return { versions, baselineFor };
 }
 
 /** Explicit removal requires the exact version displayed; concurrent edits fail visibly. */

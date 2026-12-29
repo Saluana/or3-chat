@@ -10,7 +10,8 @@
  * workspace database, converts them through the canonical transcript
  * projection, then replaces the turn in place: the (possibly empty)
  * placeholder is swapped for the finished assistant and missing tool rows
- * are inserted in index order right after it.
+ * are inserted in index order right after it. A known assistant index limits
+ * the read to the turn itself when that range holds every tool result.
  *
  * Constraints:
  * - Read-only against the database; never writes.
@@ -50,6 +51,21 @@ function toolRowsForAssistant(
 }
 
 /**
+ * True when no row before this range can change the projected turn. The latest
+ * result wins for each call, and results are only projected beside their call.
+ */
+function holdsCompleteTurn(rows: StoredRow[], assistantId: string): boolean {
+    const assistant = rows.find((row) => row.id === assistantId);
+    if (!assistant) return false;
+    const calls: unknown = assistant.data?.tool_calls;
+    if (!Array.isArray(calls) || !calls.length) return true;
+    const results = new Set(
+        toolRowsForAssistant(rows, assistantId).map((row) => row.data?.tool_call_id)
+    );
+    return calls.every((call: { id?: unknown } | null) => results.has(call?.id));
+}
+
+/**
  * `reloadTurnIntoRawMessages`
  *
  * Purpose:
@@ -61,13 +77,16 @@ export async function reloadTurnIntoRawMessages(
     threadId: string,
     assistantId: string,
     rawMessages: Ref<ChatMessage[]>,
-    threadIdRef?: { value: string | undefined }
+    threadIdRef?: { value: string | undefined },
+    assistantIndex?: number
 ): Promise<void> {
-    const all = (await db.messages
+    const readFrom = async (index: number | typeof Dexie.minKey) => (await db.messages
         .where('[thread_id+index]')
-        .between([threadId, Dexie.minKey], [threadId, Dexie.maxKey])
+        .between([threadId, index], [threadId, Dexie.maxKey])
         .filter((message) => !message.deleted)
         .toArray()) as StoredRow[];
+    let all = assistantIndex === undefined ? undefined : await readFrom(assistantIndex);
+    if (!all || !holdsCompleteTurn(all, assistantId)) all = await readFrom(Dexie.minKey);
     all.sort(compareMessageOrder);
     const assistantRow = all.find((row) => row.id === assistantId);
     if (!assistantRow || assistantRow.thread_id !== threadId) return;

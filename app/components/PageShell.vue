@@ -1187,24 +1187,27 @@ const displayTabs = computed(() => workspaceTabs.tabs.value.map(tab =>
         ? { ...tab, cachedTitle: workspaceTabMetadata.titleFor(tab).title }
         : tab
 ));
-const workspaceTabIcons = computed(
-    () =>
-        new Map(
-            [...workspaceTabMetadata.metadata].map(([tabId, metadata]) => [
-                tabId,
-                metadata.icon,
-            ])
-        )
-);
-const workspaceTabImages = computed(
-    () =>
-        new Map(
-            [...workspaceTabMetadata.metadata].map(([tabId, metadata]) => [
-                tabId,
-                metadata.image,
-            ])
-        )
-);
+// A chat or document save refreshes title metadata. Keep the tab strip
+// from remeasuring every tab when its icons and images are unchanged.
+function tabAssets(field: 'icon' | 'image') {
+    return computed<Map<string, string | undefined>>((previous) => {
+        const metadata = workspaceTabMetadata.metadata;
+        if (previous && previous.size === metadata.size) {
+            const ids = previous.keys();
+            let unchanged = true;
+            for (const [id, tab] of metadata) {
+                if (ids.next().value !== id || previous.get(id) !== tab[field]) {
+                    unchanged = false;
+                    break;
+                }
+            }
+            if (unchanged) return previous;
+        }
+        return new Map([...metadata].map(([id, tab]) => [id, tab[field]]));
+    });
+}
+const workspaceTabIcons = tabAssets('icon');
+const workspaceTabImages = tabAssets('image');
 
 const themePlugin = useNuxtApp().$theme as ThemePlugin | undefined;
 const {

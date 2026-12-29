@@ -117,12 +117,16 @@ async function* threadPages(db: Or3DB) {
 }
 
 /** Match chatOwnerIn for unassigned chats within this read’s project snapshot. */
-async function legacyProjectMembers(db: Or3DB, projectId?: string) {
+async function legacyProjectMembers(db: Or3DB, projectId?: string, explicit?: ReadonlyMap<string, Thread>) {
     const legacy = new Set<string>();
     if (projectId === undefined) return legacy;
     const project = await db.projects.get(projectId);
     if (!project || project.deleted) return legacy;
-    const ids = [...new Set(normalizeProjectData(project.data).filter(entry => entry.kind === 'chat').map(entry => entry.id))];
+    // New chats are also listed in project.data. The project index already
+    // supplied their owners. Empty project IDs still count as unassigned.
+    const ids = [...new Set(normalizeProjectData(project.data)
+        .filter(entry => entry.kind === 'chat' && !explicit?.get(entry.id)?.project_id)
+        .map(entry => entry.id))];
     if (!ids.length) return legacy;
     const candidateIds: string[] = [];
     for (const thread of await db.threads.bulkGet(ids)) {
@@ -155,18 +159,16 @@ async function legacyProjectMembers(db: Or3DB, projectId?: string) {
     return legacy;
 }
 
-async function projectThreadRows(db: Or3DB, projectId: string, legacy: ReadonlySet<string>) {
-    const [explicit, inherited] = await Promise.all([
-        db.threads.where("project_id").equals(projectId).toArray(),
-        db.threads.bulkGet([...legacy]),
-    ]);
-    return [...new Map([...explicit, ...inherited.filter((row): row is Thread => Boolean(row && !row.project_id))]
-        .map(row => [row.id, row])).values()].sort(compare);
-}
-
-async function* activityThreadPages(db: Or3DB, filter: FamilyFilter, legacy: ReadonlySet<string>) {
-    if (filter.projectId === undefined) yield* threadPages(db);
-    else yield await projectThreadRows(db, filter.projectId, legacy);
+async function projectThreadRows(db: Or3DB, projectId: string) {
+    const explicit = await db.threads.where('project_id').equals(projectId).toArray();
+    const rows = new Map(explicit.map(row => [row.id, row]));
+    const legacy = await legacyProjectMembers(db, projectId, rows);
+    if (legacy.size) {
+        for (const row of await db.threads.bulkGet([...legacy])) {
+            if (row && !row.project_id) rows.set(row.id, row);
+        }
+    }
+    return { rows: [...rows.values()].sort(compare), legacy };
 }
 
 interface PageOptions { limit: number; type: 'all' | 'thread' | 'document'; filter: FamilyFilter }
@@ -267,14 +269,15 @@ async function parentIds(db: Or3DB, candidates: string[]) {
 async function readThreadHeaders(db: Or3DB, options: PageOptions) {
     if (options.type === 'document') return [];
     const resolver = rootResolver(db); const roots = new Set<string>();
-    const legacy = await legacyProjectMembers(db, options.filter.projectId);
+    const project = options.filter.projectId === undefined ? undefined : await projectThreadRows(db, options.filter.projectId);
+    const legacy = project?.legacy;
     const families: Array<{ member: Thread; root: Root }> = [];
     // A small library fits in one bounded primary-store read. Derive parents
     // from all rows (including hidden children) without a second index cursor.
     const small = options.filter.projectId === undefined && await db.threads.count() <= FAMILY_PAGE_SIZE
         ? await db.threads.limit(FAMILY_PAGE_SIZE + 1).toArray() : undefined;
     const complete = small && small.length <= FAMILY_PAGE_SIZE ? small.sort(compare) : undefined;
-    const pages = complete ? [complete] : activityThreadPages(db, options.filter, legacy);
+    const pages = complete ? [complete] : project ? [project.rows] : threadPages(db);
     for await (const page of pages) {
         resolver.seed(page);
         for (const member of page) {
@@ -369,9 +372,11 @@ async function legacyFamilyRows(db: Or3DB, rootId: string) {
 }
 
 async function scanFamilies(db: Or3DB, projectId?: string) {
-    const rows: Thread[] = [];
-    const legacy = await legacyProjectMembers(db, projectId);
-    for await (const page of activityThreadPages(db, { projectId }, legacy)) rows.push(...page);
+    const project = projectId === undefined ? undefined : await projectThreadRows(db, projectId);
+    const rows = project?.rows ?? [];
+    if (!project) {
+        for await (const page of threadPages(db)) rows.push(...page);
+    }
     const resolver = rootResolver(db);
     resolver.seed(rows);
     const families = new Map<string, Thread[]>();
@@ -382,27 +387,38 @@ async function scanFamilies(db: Or3DB, projectId?: string) {
         if (members) members.push(row);
         else families.set(rootId, [row]);
     }
-    return families;
+    return { families, legacy: project?.legacy };
 }
 
 /** Share discovered metadata between member paging and latest-compaction lookup in a refresh. */
 export function createFamilyFallback(db: Or3DB, filter: FamilyFilter = {}) {
     const byRoot = new Map<string, Promise<Thread[]>>();
-    let snapshot: Promise<Map<string, Thread[]>> | undefined;
-    const fromSnapshot = (rootId: string) => {
-        snapshot ??= scanFamilies(db, filter.projectId);
-        return snapshot.then(groups => groups.get(rootId) ?? []);
-    };
-    return (rootId: string) => {
-        if (filter.projectId !== undefined || snapshot) return fromSnapshot(rootId);
+    const projectId = filter.projectId;
+    let snapshot: ReturnType<typeof scanFamilies> | undefined;
+    const scan = () => snapshot ??= scanFamilies(db, projectId);
+    const fromSnapshot = (rootId: string) => scan().then(({ families }) => families.get(rootId) ?? []);
+    function lookup(rootId: string) {
+        if (projectId !== undefined || snapshot) return fromSnapshot(rootId);
         const cached = byRoot.get(rootId);
         if (cached) return cached;
         const rows = legacyFamilyRows(db, rootId).then(found => found ?? fromSnapshot(rootId));
         byRoot.set(rootId, rows);
         return rows;
+    }
+    // Project expansion always uses the shared scan. Reuse its ownership
+    // decisions for every member page and compaction in this refresh only.
+    lookup.projectMembers = async (source: Or3DB, id?: string) => {
+        if (id === undefined) return;
+        if (source !== db || id !== projectId) return legacyProjectMembers(source, id);
+        return (await scan()).legacy;
     };
+    return lookup;
 }
-type FamilyFallback = ReturnType<typeof createFamilyFallback>;
+
+interface FamilyFallback {
+    (rootId: string): Promise<Thread[]>;
+    projectMembers?(db: Or3DB, projectId?: string): Promise<ReadonlySet<string> | undefined>;
+}
 
 // The shared legacy snapshot deliberately omits rows with the correct root
 // index. Recover that partition separately if a compound range is rejected.
@@ -411,7 +427,7 @@ async function indexedRootRows(db: Or3DB, rootId: string) {
         return await db.threads.where('root_thread_id').equals(rootId).toArray();
     } catch {
         const rows: Thread[] = [];
-        for await (const page of activityThreadPages(db, {}, new Set())) {
+        for await (const page of threadPages(db)) {
             for (const row of page) if (row.root_thread_id === rootId) rows.push(row);
         }
         return rows;
@@ -421,7 +437,7 @@ async function indexedRootRows(db: Or3DB, rootId: string) {
 /** Indexed new members plus lazy legacy discovery, retained only one member page. */
 export async function readFamilyMembers(db: Or3DB, rootId: string, limit: number, filter: FamilyFilter, fallback: FamilyFallback = createFamilyFallback(db, filter)) {
     const resolver = rootResolver(db); const members = new Map<string, Thread>();
-    const projectMembers = await legacyProjectMembers(db, filter.projectId);
+    const projectMembers = await (fallback.projectMembers ?? legacyProjectMembers)(db, filter.projectId);
     let before: [string, number, number, string] | undefined;
     while (filter.projectId === undefined && members.size <= limit) {
         let indexed: Thread[];
@@ -458,7 +474,7 @@ export async function readFamilyMembers(db: Or3DB, rootId: string, limit: number
 
 export async function latestFamilyCompaction(db: Or3DB, rootId: string, filter: FamilyFilter, fallback: FamilyFallback = createFamilyFallback(db, filter)): Promise<string | undefined> {
     const resolver = rootResolver(db); let latest: Thread | undefined;
-    const projectMembers = await legacyProjectMembers(db, filter.projectId);
+    const projectMembers = await (fallback.projectMembers ?? legacyProjectMembers)(db, filter.projectId);
     const accept = (row: Thread) => {
         if (!latest || row.created_at > latest.created_at || row.created_at === latest.created_at && row.id > latest.id) latest = row;
     };

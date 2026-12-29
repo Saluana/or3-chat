@@ -13,7 +13,7 @@ import type {
 import { getActiveWorkspaceId, getDb, getWorkspaceDb, type Or3DB, type WorkspaceDraftVersionRow } from '~/db/client';
 import { getFileBlob } from '~/db/files';
 import { newId } from '~/db/util';
-import { commitDraftVersion, DraftVersionCapacityError, listDraftVersions, readDraftBaseline, removeDraftVersion, type DraftBaseline, type DraftSource } from '~/db/workspace-draft-recovery';
+import { commitDraftVersion, DraftVersionCapacityError, listDraftVersions, readDraftSnapshot, removeDraftVersion, type DraftBaseline, type DraftSource } from '~/db/workspace-draft-recovery';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 
 export interface WorkspaceChatTabDraft {
@@ -481,16 +481,26 @@ async function hydrate(scope: WorkspaceDraftScope, requestedTab: string): Promis
                     if (imported && journalStorageKey.startsWith(JOURNAL_PREFIX) && storage?.getItem(journalStorageKey) === raw) storage.removeItem(journalStorageKey);
                 } catch { /* Already archived; retaining a journal is safe to retry. */ }
             }
-            const versions = await listDraftVersions(db, scope.accountKey);
+            const { versions, baselineFor } = await readDraftSnapshot(db, scope.accountKey);
             const tabs = new Set([...rows.map(row => row.tab_id), ...versions.map(row => row.tab_id), ...journalChoices.keys()]);
+            const hints = new Map<string, string | null>();
             for (const tabId of tabs) {
                 const key = memoryKey(scope, tabId);
-                if (drafts.has(key) || dirty.has(key) || entry.errors.has(tabId)) continue;
-                const hint = readHint(scope, tabId);
-                const hinted = versions.find(row => row.tab_id === tabId && row.writer_id === hint)
-                    ?? states.find(row => row.kind === 'retired' && row.tab_id === tabId && row.writer_id === hint);
-                const baseline = await readDraftBaseline(db, scope.accountKey, tabId);
-                if (drafts.has(key) || dirty.has(key) || inFlightDrafts.has(key)) continue;
+                if (drafts.has(key) || dirty.has(key) || inFlightDrafts.has(key) || entry.errors.has(tabId)) continue;
+                hints.set(tabId, readHint(scope, tabId));
+            }
+            // A discarded tab still has a sequence floor. Match each hint once,
+            // preferring the first sorted version over a retired writer.
+            const hintedByTab = new Map<string, WorkspaceDraftVersionRow>();
+            function matchHint(row: WorkspaceDraftVersionRow) {
+                if (hints.get(row.tab_id) === row.writer_id && !hintedByTab.has(row.tab_id)) hintedByTab.set(row.tab_id, row);
+            }
+            for (const row of versions) matchHint(row);
+            for (const row of states) if (row.kind === 'retired') matchHint(row);
+            for (const tabId of hints.keys()) {
+                const key = memoryKey(scope, tabId);
+                const hinted = hintedByTab.get(tabId);
+                const baseline = baselineFor(tabId);
                 baselines.set(key, baseline);
                 const journal = journalChoices.get(tabId);
                 const value = journal ? journal.draft : hinted ? hinted.draft : baseline.canonical?.draft;

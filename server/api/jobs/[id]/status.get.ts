@@ -98,6 +98,15 @@ export default defineEventHandler(async (event) => {
         typeof effectiveContent === 'string'
     ) {
         const contentLength = effectiveContent.length;
+        // A committed terminal snapshot is immutable. For tracked polls return
+        // the same authorized view as a full read. A live-only result can still
+        // be superseded, so keep its refetch and all attempt resets intact.
+        if (query.ft === '1' && query.attempt === String(currentAttempt) &&
+            job.status !== 'streaming' && job.status === view.status && job.attempts === currentAttempt &&
+            Number.isFinite(job.completedAt) &&
+            job.content === effectiveContent && job.reasoning === effectiveReasoning && offset <= contentLength) {
+            return { ...view, reasoning_length: effectiveReasoning.length };
+        }
         const safeOffset = attemptChanged ? 0 : Math.min(offset, contentLength);
         const contentDelta = attemptChanged
             ? undefined

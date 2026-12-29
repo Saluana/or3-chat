@@ -83,13 +83,21 @@ export const WorkerCodeBlock = defineComponent({
             unsavedHighlight = undefined;
         }
 
+        function clearSettledState() {
+            // A quiet interval can still be inside an open streaming fence.
+            if (streaming || isStreaming()) return;
+            lease?.clearState();
+            fallback = undefined;
+        }
+
         function applyHighlight(input: HighlightInput, html: string, current: HighlightInput) {
             if (!body) return;
             replaceCodeHtml(body, html);
             highlightedCode = input.code;
             unsavedHighlight = undefined;
             renderedCode = current.code;
-            if (current.code !== input.code && !appendPlainCode(body, input.code, current.code, props.showLineNumbers)) renderPlain(current);
+            if (current.code === input.code) clearSettledState();
+            else if (!appendPlainCode(body, input.code, current.code, props.showLineNumbers)) renderPlain(current);
         }
 
         async function highlightLocally(input: HighlightInput) {
@@ -106,6 +114,7 @@ export const WorkerCodeBlock = defineComponent({
             const input = snapshot();
             if (!input.code) return;
             if (highlightedCode === input.code) {
+                clearSettledState();
                 if (!streaming && unsavedHighlight !== undefined) {
                     cacheHighlightHtml(input, options(), unsavedHighlight);
                     unsavedHighlight = undefined;
