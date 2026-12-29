@@ -9,7 +9,7 @@
 //   node scripts/release/scan-image.mjs <image> [--out <evidence.json>]
 //     [--syft <path>] [--trivy <path>] [--platform <linux/arch>]
 
-import { localeAbsent, localeFinding } from './locale-evidence.mjs';
+import { imageInventory, localeAbsent, localeFinding } from './locale-evidence.mjs';
 import { spawn } from 'node:child_process';
 import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -120,21 +120,16 @@ async function runSyft() {
   return { sbomPath, note: null };
 }
 
-// Check the actual merged filesystem, without running the candidate. An
-// incomplete export, a different image ID or any installed locale blocks VEX.
+// Check every layer, even files hidden by a later layer. An incomplete
+// inventory or an image ID different from Trivy's keeps the finding active.
 async function checkLocaleData(finding) {
-  const created = await runCommand('docker', ['create', '--pull=always', '--platform', platform, image]);
-  const id = created.stdout.trim();
-  if (!created.ok || !/^[a-f0-9]{64}$/.test(id)) return false;
   try {
-    const inspected = await runCommand('docker', ['inspect', '--format', '{{.Image}}', id]);
-    if (!inspected.ok || inspected.stdout.trim() !== finding.imageId) return false;
-    const listing = await runCommand('bash', ['-o', 'pipefail', '-c', 'docker export "$1" | tar -tf -', 'inventory', id]);
-    if (!listing.ok || !localeAbsent(listing.stdout, finding.arch)) return false;
-    await writeFile('locale-inventory.txt', listing.stdout);
-    return true;
-  } finally {
-    await runCommand('docker', ['rm', '-v', id]);
+    const listing = await imageInventory(expectedDigest, finding);
+    await writeFile('locale-inventory.txt', listing);
+    return localeAbsent(listing, finding.arch);
+  } catch (error) {
+    console.error('Locale inventory failed:', error.message);
+    return false;
   }
 }
 
