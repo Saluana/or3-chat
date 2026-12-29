@@ -13,7 +13,6 @@ import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { newId } from '~/db/util';
 import { serializeFileHashes } from '~/db/files-util';
 import { errorDiagnostics } from '~~/shared/errors';
-import { readAiCompletionNotice } from '~~/shared/ai/events';
 import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { startBackgroundStream, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
 import { prepareRecoveryInput, saveNativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
@@ -21,7 +20,7 @@ import { BackgroundTrackerConflict } from './background-tracker-conflict';
 import { makeAssistantPersister, updateMessageRecord, startForegroundGenerationHeartbeat } from './persistence';
 import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
 import { reloadTurnIntoRawMessages } from './turnWriteback';
-import { finalizeRequest, publishRequest, type ChatRequest } from './requestController';
+import { finalizeRequest, publishRequest, trackedTerminal, type ChatRequest } from './requestController';
 import type { createChatViewProjection } from './viewProjection';
 import type { createBackgroundAttachmentCoordinator } from './backgroundAttachment';
 import type { createNativeRecoveryCandidates } from './nativeRecovery';
@@ -63,6 +62,16 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
     return async function runPreparedNative(input: NativeExecutionInput): Promise<SendResult> {
         const { requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy, enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, startedAt, reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput, projectQuery, advertisedToolDefs } = input;
         const requestId = requestScope.requestId; const requestThreadId = requestScope.threadId!;
+        const messageIds = { userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+        /** The saved turn continues without this view. */
+        const detach = (): SendResult => {
+            requestScope.attached.value = false;
+            return { status: 'detached', requestId, reason: 'detached', ...messageIds };
+        };
+        const publishAccepted = () => {
+            if (ownsCurrentView(requestScope) && !isRequestCancelled(requestScope))
+                publishRequest(requestScope, { status: 'streaming', requestId, ...messageIds, providerAccepted: true });
+        };
         const ownsAdmission = () => ownsCurrentView(requestScope) || (requestScope.detachAdmissionOnNavigation === true
             && requestScope.ownsDetachedAdmission?.() === true);
         const preparationSignal = requestScope.abortController!.signal;
@@ -121,11 +130,10 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                 reportFinalization(await finalizeRequest(requestScope, {
                     outcome: 'aborted', messageError: 'stopped', deleteEmpty: true,
                 }));
-                return { status: 'aborted', requestId, reason: 'aborted', userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+                return { status: 'aborted', requestId, reason: 'aborted', ...messageIds };
             }
             if (!ownsAdmission()) {
-                requestScope.attached.value = false;
-                return { status: 'detached', requestId, reason: 'detached', userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+                return detach();
             }
             logBgStream('send-message-stream-mode-decision', {
                 threadId: requestThreadId,
@@ -237,9 +245,7 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                     if (isRequestCancelled(requestScope) || requestScope.abortController.signal.aborted)
                         throw new DOMException('Chat request cancelled.', 'AbortError');
                     if (!ownsAdmission()) {
-                        requestScope.attached.value = false;
-                        return { status: 'detached', requestId, reason: 'detached',
-                            userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+                        return detach();
                     }
 
                     const result = await startBackgroundStream({
@@ -284,14 +290,11 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                         reportFinalization(await finalizeRequest(requestScope, {
                             outcome: 'completed', persistence: 'tracker', canonicalFinalized: true,
                         }));
-                        return { status: 'detached', requestId, reason: 'detached',
-                            userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+                        return { status: 'detached', requestId, reason: 'detached', ...messageIds };
                     }
                     requestScope.jobId = result.jobId;
                     requestScope.diagnosticCheckpoint = 'receive_reply';
-                    if (ownsCurrentView(requestScope) && !isRequestCancelled(requestScope)) publishRequest(requestScope, {
-                        status: 'streaming', requestId, userMessageId: userDbMsg.id,
-                        assistantMessageId: assistantDbMsg.id, providerAccepted: true });
+                    publishAccepted();
                     nativeRecoveryCandidates.accepted(requestScope);
                     if (isRequestCancelled(requestScope) && requestScope.stopConfirmation) {
                         throw new DOMException('Admission cancelled', 'AbortError');
@@ -384,38 +387,13 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                     });
                     const [completion] = await Promise.all([tracker.completion, projection]);
                     if (completion.trackingInterrupted) {
-                        requestScope.attached.value = false;
-                        return {
-                            status: 'detached',
-                            requestId,
-                            reason: 'detached',
-                            userMessageId: userDbMsg.id,
-                            assistantMessageId: assistantDbMsg.id,
-                        };
+                        return detach();
                     }
                     reportFinalization(
                         await finalizeRequest(requestScope, {
-                            outcome:
-                                completion.status === 'complete'
-                                    ? 'completed'
-                                    : completion.status === 'aborted'
-                                      ? 'aborted'
-                                      : 'failed',
+                            ...trackedTerminal(completion, normalizeBackgroundToolCalls(completion.tool_calls),
+                                'Background stream failed'),
                             content: completion.content ?? tracker.lastContent,
-                            reasoning: completion.reasoning_text,
-                            toolCalls: normalizeBackgroundToolCalls(
-                                completion.tool_calls
-                            ),
-                            messageError:
-                                completion.status === 'complete'
-                                    ? readAiCompletionNotice(completion.error)
-                                    : completion.status === 'aborted'
-                                      ? 'stopped'
-                                      : (completion.error ??
-                                        'Background stream failed'),
-                            persistence: 'tracker',
-                            canonicalFinalized: completion.canonicalFinalized,
-                            attempt: completion.attempt,
                         })
                     );
                     logBgStream('send-message-background-completed', {
@@ -424,24 +402,11 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                         messageId: assistantDbMsg.id,
                     });
                     if (completion.status === 'aborted') {
-                        return {
-                            status: 'aborted',
-                            requestId,
-                            reason: 'aborted',
-                            userMessageId: userDbMsg.id,
-                            assistantMessageId: assistantDbMsg.id,
-                        };
+                        return { status: 'aborted', requestId, reason: 'aborted', ...messageIds };
                     }
                     if (completion.status === 'error') {
-                        return {
-                            status: 'failed',
-                            requestId,
-                            reason: 'stream_error',
-                            error:
-                                completion.error || 'Background stream failed',
-                            userMessageId: userDbMsg.id,
-                            assistantMessageId: assistantDbMsg.id,
-                        };
+                        return { status: 'failed', requestId, reason: 'stream_error',
+                            error: completion.error || 'Background stream failed', ...messageIds };
                     }
                 } catch (error) {
                     if (
@@ -455,16 +420,12 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                         throw error;
                     }
                     if (error instanceof BackgroundTrackerConflict) {
-                        requestScope.attached.value = false;
-                        return { status: 'detached', requestId, reason: 'detached',
-                            userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+                        return detach();
                     }
                     if (error instanceof Error && 'backgroundAdmissionUncertain' in error && error.backgroundAdmissionUncertain === true) {
                         nativeRecoveryCandidates.acceptedIfPresent(requestScope);
                         if (ownsCurrentView(requestScope)) notifyBackgroundAdmissionUncertain();
-                        requestScope.attached.value = false;
-                        return { status: 'detached', requestId, reason: 'detached',
-                            userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+                        return detach();
                     }
                     const errMessage =
                         error instanceof Error
@@ -493,22 +454,10 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                             failureReason,
                         })
                     );
-                    return {
-                        status: 'failed',
-                        requestId,
-                        reason: failureReason,
-                        error: errMessage,
-                        userMessageId: userDbMsg.id,
-                        assistantMessageId: assistantDbMsg.id,
-                    };
+                    return { status: 'failed', requestId, reason: failureReason, error: errMessage, ...messageIds };
                 }
 
-                return {
-                    status: 'complete',
-                    requestId,
-                    userMessageId: userDbMsg.id,
-                    assistantMessageId: assistantDbMsg.id,
-                };
+                return { status: 'complete', requestId, ...messageIds };
             }
 
             requestScope.abortController ??= new AbortController();
@@ -527,9 +476,7 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
             if (isRequestCancelled(requestScope) || getDb() !== requestScope.originDb
                 || getWorkspaceGeneration() !== streamGeneration) throw new DOMException('Chat request cancelled.', 'AbortError');
             if (!ownsCurrentView(requestScope)) {
-                requestScope.attached.value = false;
-                return { status: 'detached', requestId, reason: 'detached',
-                    userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+                return detach();
             }
             const completionNotice = await runForegroundStreamLoop({
                 chatLimits: { ...chatLimits, toolIterations: effectiveToolRoundLimit(chatLimits.toolIterations, preference?.maxToolRounds ?? null) },
@@ -545,9 +492,7 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                 onProviderAccepted: () => {
                     requestScope.diagnosticCheckpoint = 'receive_reply';
                     nativeRecoveryCandidates.accepted(requestScope);
-                    if (ownsCurrentView(requestScope) && !isRequestCancelled(requestScope)) publishRequest(requestScope, {
-                        status: 'streaming', requestId, userMessageId: userDbMsg.id,
-                        assistantMessageId: assistantDbMsg.id, providerAccepted: true });
+                    publishAccepted();
                 },
                 abortSignal: requestScope.abortController.signal,
                 assistantId: assistantDbMsg.id,
@@ -671,24 +616,12 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
             });
             reportFinalization(finalization);
             if (finalization.persistenceError) {
-                return {
-                    status: 'failed',
-                    requestId,
-                    reason: 'stream_error',
-                    error:
-                        finalization.persistenceError instanceof Error
-                            ? finalization.persistenceError.message
-                            : String(finalization.persistenceError),
-                    userMessageId: userDbMsg.id,
-                    assistantMessageId: assistantDbMsg.id,
-                };
+                return { status: 'failed', requestId, reason: 'stream_error',
+                    error: finalization.persistenceError instanceof Error
+                        ? finalization.persistenceError.message : String(finalization.persistenceError),
+                    ...messageIds };
             }
-            return {
-                status: 'complete',
-                requestId,
-                userMessageId: userDbMsg.id,
-                assistantMessageId: assistantDbMsg.id,
-            };
+            return { status: 'complete', requestId, ...messageIds };
         } catch (error) {
             stopForegroundHeartbeat?.();
             return await finalizeTurnFailure(ports, requestScope, error, {

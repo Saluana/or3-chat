@@ -8,6 +8,16 @@ export class AssistantWriteConflict extends Error {
     }
 }
 
+/** A retry replaced this saved reply. Nothing may write to it again, even its own late stream or job. */
+export function isReplacedReply(data: Record<string, unknown> | null | undefined): boolean {
+    return data?.generation_state === 'superseded' || typeof data?.superseded_by === 'string';
+}
+
+/** A server job can be retried under the same ID. An unnumbered attempt is never older. */
+export function isOlderAttempt(attempt: unknown, than: unknown): boolean {
+    return typeof attempt === 'number' && typeof than === 'number' && attempt < than;
+}
+
 export type ForegroundGenerationLease = {
     generation_lease_id: string;
     generation_heartbeat_at: number;

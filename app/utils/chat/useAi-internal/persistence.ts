@@ -22,6 +22,7 @@ import {
     AssistantWriteConflict,
     createForegroundGenerationLease,
     FOREGROUND_GENERATION_LEASE_MS,
+    isReplacedReply,
 } from '~/utils/chat/generation-lease';
 
 /** Keep a live request owned even while the model or a tool is quiet. */
@@ -45,9 +46,8 @@ export function startForegroundGenerationHeartbeat(
                 const data = latest?.data as Record<string, unknown> | null;
                 return !stopped && latest?.pending === true && !latest.deleted &&
                     data?.generation_lease_id === leaseId &&
-                    data.generation_state !== 'superseded' &&
-                    typeof data.background_job_id !== 'string' &&
-                    typeof data.superseded_by !== 'string';
+                    !isReplacedReply(data) &&
+                    typeof data.background_job_id !== 'string';
             }
         ).catch(() => {
             // Retry on the next heartbeat. A transient local write failure
@@ -180,7 +180,7 @@ export function makeAssistantPersister(
                     if (!latest) conflict = 'missing';
                     else if (latest.deleted) conflict = 'deleted';
                     else if (data?.generation_lease_id !== generationLeaseId ||
-                        data.generation_state === 'superseded' || typeof data.superseded_by === 'string' ||
+                        isReplacedReply(data) ||
                         (ifCurrent && !ifCurrent(latest))) conflict = 'replaced';
                     else if (latest.pending !== true) conflict = 'settled';
                     else return true;

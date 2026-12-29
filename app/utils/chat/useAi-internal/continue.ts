@@ -41,13 +41,12 @@ import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput } from '~/utils
 
 import { toRaw, triggerRef, type Ref } from 'vue';
 import { compareMessageOrder, patchMessageInDb } from '~/db/messages';
-import { projectTranscriptForOpenRouter, storedMessagesToCanonicalTranscript } from '~/utils/chat/transcript';
+import { projectProviderHistory } from '~/utils/chat/transcript';
 import type { ChatMessage, ContentPart } from '~/utils/chat/types';
 import type { UiChatMessage } from '~/utils/chat/uiMessages';
 import { getDb } from '~/db/client';
 import { newId } from '~/db/util';
 import { parseHashes } from '~/utils/files/attachments';
-import { createOrRefFile } from '~/db/files';
 import { getBuiltinMentionFilter } from '../mention-filter-identity';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
 import {
@@ -62,8 +61,6 @@ import {
     startBackgroundStream,
     prepareOpenRouterRequest,
 } from '~/utils/chat/openrouterStream';
-import { dataUrlToBlob, fetchImageBlob } from '~/utils/chat/files';
-import { TRANSPARENT_PIXEL_GIF_DATA_URI } from '~/utils/chat/imagePlaceholders';
 import { asAppError, reportError, err } from '~/utils/errors';
 import type { StoredMessage, OpenRouterMessage } from './types';
 import { makeAssistantPersister, updateMessageRecord, startForegroundGenerationHeartbeat } from './persistence';
@@ -71,6 +68,7 @@ import { createForegroundGenerationLease } from '~/utils/chat/generation-lease';
 import {
     buildOpenRouterMessagesForSend,
 } from './messageBuild';
+import { saveGeneratedImage, skippedImagesNote } from './generatedImages';
 import { createStreamWriteCoalescer } from './streamWriteCoalescer';
 import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES, utf8Bytes } from '~~/shared/chat/tool-limits';
 import { createNormalizedStreamState, reduceNormalizedStreamEvent } from '~~/shared/chat/normalized-stream-reducer';
@@ -82,7 +80,7 @@ import {
 } from '~~/shared/chat/continuation';
 import type { BackgroundJobTracker } from './types';
 import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
-import { finalizeRequest, type ChatRequest } from './requestController';
+import { finalizeRequest, trackedTerminal, type ChatRequest } from './requestController';
 
 /** Chat settings from useAiSettings */
 type ChatSettings = {
@@ -262,6 +260,15 @@ export async function continueMessageImpl(
     let stopHeartbeat: (() => void) | undefined;
     request.abortController = continuationAbortController;
     ctx.abortController.value = continuationAbortController;
+    const releaseAbortController = () => {
+        if (ctx.abortController.value === continuationAbortController) ctx.abortController.value = null;
+    };
+    /** Clears the live stream once this reply has settled, unless the view moved on or started a new request. */
+    const resetSettledStream = (ownsStream: () => boolean) => {
+        setTimeout(() => {
+            if (ownsStream() && !ctx.loading.value && ctx.streamState.finalized) ctx.resetStream();
+        }, 0);
+    };
 
     try {
         const { resolveChatProject } = await import('~/db/project-workspace');
@@ -324,9 +331,7 @@ export async function continueMessageImpl(
         // reject a tool result without its call, or a call without a result.
         // The recovery instruction below supplies the selected answer's text
         // tail. Keep the anchor's tools and media, not a second copy of its text.
-        const baseMessages: ChatMessage[] = projectTranscriptForOpenRouter(
-            storedMessagesToCanonicalTranscript(all)
-        ).map((message) => message.id === target.id ? {
+        const baseMessages: ChatMessage[] = projectProviderHistory(all).map((message) => message.id === target.id ? {
             ...message,
             content: Array.isArray(message.content) ? message.content.filter(part => part.type !== 'text') : '',
         } : message);
@@ -672,40 +677,18 @@ export async function continueMessageImpl(
                     request.attached.value = false;
                     return;
                 }
-                await finalizeRequest(request, {
-                    outcome:
-                        completion.status === 'complete'
-                            ? 'completed'
-                            : completion.status === 'aborted'
-                              ? 'aborted'
-                              : 'failed',
-                    content: completion.content,
-                    reasoning: completion.reasoning_text,
-                    toolCalls: completion.tool_calls?.map((call) => ({
+                await finalizeRequest(request, trackedTerminal(
+                    completion,
+                    completion.tool_calls?.map((call) => ({
                         ...call,
                         status:
                             call.status === 'skipped' ? 'error' : call.status,
                     })),
-                    messageError:
-                        completion.status === 'complete'
-                            ? readAiCompletionNotice(completion.error)
-                            : completion.status === 'aborted'
-                              ? 'stopped'
-                              : (completion.error ??
-                                'Background continuation failed'),
-                    persistence: 'tracker',
-                    canonicalFinalized: completion.canonicalFinalized,
-                    attempt: completion.attempt,
-                });
+                    'Background continuation failed',
+                ));
             } finally {
-                if (ctx.abortController.value === continuationAbortController) {
-                    ctx.abortController.value = null;
-                }
-                setTimeout(() => {
-                    if (ownsThread() && !ctx.loading.value && ctx.streamState.finalized) {
-                        ctx.resetStream();
-                    }
-                }, 0);
+                releaseAbortController();
+                resetSettledStream(ownsThread);
             }
             return;
         }
@@ -792,6 +775,11 @@ export async function continueMessageImpl(
         };
         continuationAbortController.signal.addEventListener('abort', drainStoppedText, { once: true });
 
+        const replyOwner = { assertCurrent() {
+            if (!ownsThread()) throw new ContinuationOwnershipLost();
+            continuationAbortController.signal.throwIfAborted();
+            imageOwner.assertCurrent();
+        } };
         innerStreamLifecycleStarted = true;
         let skippedImages = 0;
         let finalProgressStarted = false;
@@ -828,22 +816,10 @@ export async function continueMessageImpl(
                     if (assistantFileHashes.length < chatLimits.generatedImages) {
                         imageOwner.assertCurrent();
                         continuationAbortController.signal.throwIfAborted();
-                        const blob = ev.url.startsWith('data:image/') ? dataUrlToBlob(ev.url)
-                            : /^https?:/.test(ev.url) ? await fetchImageBlob(ev.url, continuationAbortController.signal) : null;
-                        if (!ownsThread()) throw new ContinuationOwnershipLost();
-                        continuationAbortController.signal.throwIfAborted();
-                        imageOwner.assertCurrent();
-                        if (!blob) throw new Error('The generated image could not be saved.');
-                        const meta = await createOrRefFile(blob, 'gen-image', { assertCurrent() {
-                            if (!ownsThread()) throw new ContinuationOwnershipLost();
-                            continuationAbortController!.signal.throwIfAborted();
-                            imageOwner.assertCurrent();
-                        } });
-                        if (!ownsThread()) throw new ContinuationOwnershipLost();
-                        continuationAbortController.signal.throwIfAborted();
-                        imageOwner.assertCurrent();
-                        assistantFileHashes.push(meta.hash);
-                        const placeholder = `![file-hash:${meta.hash}](${TRANSPARENT_PIXEL_GIF_DATA_URI})`;
+                        const { hash, placeholder } = await saveGeneratedImage(
+                            ev.url, continuationAbortController.signal, replyOwner);
+                        replyOwner.assertCurrent();
+                        assistantFileHashes.push(hash);
                         if (!current.text.includes(placeholder)) appendTextDelta((current.text ? '\n\n' : '') + placeholder);
                         current.file_hashes = [...assistantFileHashes];
                         publishMetadata();
@@ -859,7 +835,7 @@ export async function continueMessageImpl(
             if (!request.ownsView()) throw new ContinuationOwnershipLost();
             appendTextDelta(continuationNormalizer.finish());
             if (skippedImages) {
-                const note = `\n\n${skippedImages} generated ${skippedImages === 1 ? 'image was' : 'images were'} not saved. This workspace allows ${chatLimits.generatedImages} per reply.`;
+                const note = skippedImagesNote(skippedImages, chatLimits.generatedImages);
                 appendTextDelta(note);
                 writeCoalescer.markDirty(note.length);
             }
@@ -923,17 +899,8 @@ export async function continueMessageImpl(
         } finally {
             continuationAbortController.signal.removeEventListener('abort', drainStoppedText);
             await writeCoalescer.dispose({ clearRecovery: true });
-            if (ctx.abortController.value === continuationAbortController) {
-                ctx.abortController.value = null;
-            }
-            setTimeout(() => {
-                if (
-                    request.ownsView() &&
-                    !ctx.loading.value &&
-                    ctx.streamState.finalized
-                )
-                    ctx.resetStream();
-            }, 0);
+            releaseAbortController();
+            resetSettledStream(() => request.ownsView());
         }
     } catch (e) {
         if (e instanceof BackgroundTrackerConflict && !isStopped()) {
@@ -993,19 +960,8 @@ export async function continueMessageImpl(
         // Covers setup failures that happen before the inner stream finally.
         stopHeartbeat?.();
 
-        if (ctx.abortController.value === continuationAbortController) {
-            ctx.abortController.value = null;
-        }
-        if (!innerStreamLifecycleStarted && (activeCurrent || targetMarkedPending)) {
-            setTimeout(() => {
-                if (
-                    request.ownsView() &&
-                    !ctx.loading.value &&
-                    ctx.streamState.finalized
-                ) {
-                    ctx.resetStream();
-                }
-            }, 0);
-        }
+        releaseAbortController();
+        if (!innerStreamLifecycleStarted && (activeCurrent || targetMarkedPending))
+            resetSettledStream(() => request.ownsView());
     }
 }

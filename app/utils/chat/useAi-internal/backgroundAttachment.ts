@@ -7,12 +7,12 @@ import { streamRecovery } from './streamWriteCoalescer';
 import { newId } from '~/db/util';
 import { messagesByThread } from '~/db/messages';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
-import { isStaleForegroundGeneration, remainingForegroundLeaseMs } from '~/utils/chat/generation-lease';
+import { isOlderAttempt, isStaleForegroundGeneration, remainingForegroundLeaseMs } from '~/utils/chat/generation-lease';
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
-import { projectTranscriptForOpenRouter, storedMessagesToCanonicalTranscript } from '~/utils/chat/transcript';
+import { projectProviderHistory } from '~/utils/chat/transcript';
 import { readAiCompletionNotice } from '~~/shared/ai/events';
-import { createChatRequest, finalizeRequest, projectTerminalMessages, type ChatRequest, type RequestFinalization } from './requestController';
+import { createChatRequest, finalizeRequest, projectTerminalMessages, trackedOutcome, type ChatRequest, type RequestFinalization } from './requestController';
 import type { StoredMessage } from './nativeExecutionTypes';
 import type { createChatViewProjection } from './viewProjection';
 import type { BackgroundJobStatus } from '~/utils/chat/openrouterStream';
@@ -24,7 +24,7 @@ import { DelegationDisplayActivitySchema } from '~~/shared/chat/delegation-check
 import { BackgroundTrackerConflict } from './background-tracker-conflict';
 import { backgroundJobTrackers, primeBackgroundJobUpdate, stopBackgroundJobTracking,
     ensureBackgroundJobTracker, subscribeBackgroundJob } from './backgroundJobs';
-import type { BackgroundJobSubscriber, BackgroundJobTracker, EnsureBackgroundJobTrackerParams } from './types';
+import type { BackgroundJobSubscriber, BackgroundJobTracker, BackgroundJobUpdate, EnsureBackgroundJobTrackerParams } from './types';
 
 export interface BackgroundAttachmentParams {
     jobId: string;
@@ -305,14 +305,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 const previousText = target.text;
                 const previousReasoning = target.reasoning_text;
                 const incomingAttempt = params.initialAttempt;
-                const isNewerAttempt =
-                    typeof incomingAttempt === 'number' &&
-                    typeof priorTrackerAttempt === 'number' &&
-                    incomingAttempt > priorTrackerAttempt;
-                const isStaleAttempt =
-                    typeof incomingAttempt === 'number' &&
-                    typeof priorTrackerAttempt === 'number' &&
-                    incomingAttempt < priorTrackerAttempt;
+                const isNewerAttempt = isOlderAttempt(priorTrackerAttempt, incomingAttempt);
+                const isStaleAttempt = isOlderAttempt(incomingAttempt, priorTrackerAttempt);
                 if (
                     !isStaleAttempt &&
                     (isNewerAttempt ||
@@ -363,24 +357,15 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 });
             }
         }
-        const finalizeBackground = async (
-            outcome: 'completed' | 'failed' | 'aborted',
-            update: Parameters<
-                NonNullable<BackgroundJobSubscriber['onComplete']>
-            >[0]
-        ) => {
+        const finalizeBackground = async (update: BackgroundJobUpdate) => {
             // Subscriber delivery and the completion promise can carry the
             // same terminal status. Claim/report it only once.
             if (request.finalization) {
                 await request.finalization;
                 return;
             }
-            if (
-                typeof update.status.attempt === 'number' &&
-                typeof request.lastAttempt === 'number' &&
-                update.status.attempt < request.lastAttempt
-            )
-                return;
+            if (isOlderAttempt(update.status.attempt, request.lastAttempt)) return;
+            const outcome = trackedOutcome(update.status.status);
             if (request.ownsView() && !update.canonicalFinalized) {
                 request.message = resolveUiMessage(params.messageId);
                 syncTailAccumulator(
@@ -441,9 +426,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     if (
                         request.finalization ||
                         !request.ownsView() ||
-                        (typeof status.attempt === 'number' &&
-                            typeof request.lastAttempt === 'number' &&
-                            status.attempt < request.lastAttempt)
+                        isOlderAttempt(status.attempt, request.lastAttempt)
                     ) {
                         return;
                     }
@@ -507,15 +490,9 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         messages.value = [...messages.value];
                     }
                 },
-                onComplete: (update) => {
-                    void finalizeBackground('completed', update);
-                },
-                onError: (update) => {
-                    void finalizeBackground('failed', update);
-                },
-                onAbort: (update) => {
-                    void finalizeBackground('aborted', update);
-                },
+                onComplete: (update) => { void finalizeBackground(update); },
+                onError: (update) => { void finalizeBackground(update); },
+                onAbort: (update) => { void finalizeBackground(update); },
                 onTransportError: ({ status }) => {
                     if (request.finalization) return;
                     logBgStream('attach-bg-job-on-transport-error', {
@@ -584,20 +561,13 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     }
                     return;
                 }
-                await finalizeBackground(
-                    status.status === 'complete'
-                        ? 'completed'
-                        : status.status === 'aborted'
-                          ? 'aborted'
-                          : 'failed',
-                    {
-                        status,
-                        content: status.content ?? tracker.terminalContent ?? tracker.lastContent,
-                        reasoning: status.reasoning_text ?? tracker.lastReasoning,
-                        delta: '',
-                        canonicalFinalized: status.canonicalFinalized,
-                    }
-                );
+                await finalizeBackground({
+                    status,
+                    content: status.content ?? tracker.terminalContent ?? tracker.lastContent,
+                    reasoning: status.reasoning_text ?? tracker.lastReasoning,
+                    delta: '',
+                    canonicalFinalized: status.canonicalFinalized,
+                });
             })
             .catch((error) => {
                 reportError(error, {
@@ -613,20 +583,28 @@ export function createBackgroundAttachmentCoordinator(ports: {
     }
 
 
+    /**
+     * Captures the thread, account and workspace on screen, before the first await.
+     * Later work must target these, not whatever is current once an await resolves.
+     */
+    function captureView(threadId: string) {
+        const db = getDb();
+        const workspaceId = getActiveWorkspaceId() ?? 'local';
+        const userId = notificationUserId.value;
+        const generation = getWorkspaceGeneration();
+        const revision = ports.navigationRevision();
+        const isCurrent = () => !ports.disposed() &&
+            ports.navigationRevision() === revision &&
+            notificationUserId.value === userId && getWorkspaceGeneration() === generation &&
+            getDb() === db && threadIdRef.value === threadId;
+        return { db, workspaceId, userId, revision, isCurrent };
+    }
+
     async function reconcileForegroundGenerations(): Promise<void> {
         const reconcileThreadId = threadIdRef.value;
         if (!reconcileThreadId) return;
-        // Capture the workspace at admission: recovery must finalize rows in
-        // the thread's own database even if the user navigates mid-reconcile.
-        const reconcileDb = getDb();
-        const reconcileWorkspaceId = getActiveWorkspaceId() ?? 'local';
-        const reconcileUser = notificationUserId.value;
-        const reconcileGeneration = getWorkspaceGeneration();
-        const reconcileRevision = ports.navigationRevision();
-        const ownsReconcileView = () => !ports.disposed() &&
-            ports.navigationRevision() === reconcileRevision &&
-            notificationUserId.value === reconcileUser && getWorkspaceGeneration() === reconcileGeneration &&
-            getDb() === reconcileDb && threadIdRef.value === reconcileThreadId;
+        // Recovery must finalize rows in the thread's own database even if the user navigates mid-reconcile.
+        const { db: reconcileDb, workspaceId: reconcileWorkspaceId, isCurrent: ownsReconcileView } = captureView(reconcileThreadId);
         const persisted = (await messagesByThread(reconcileThreadId)) as
             | StoredMessage[]
             | undefined;
@@ -634,7 +612,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
         if (!ownsReconcileView()) return;
         const restoreSavedAssistant = (row: StoredMessage) => {
             if (!ownsReconcileView() || loading.value) return;
-            const restored = projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript([row]))
+            const restored = projectProviderHistory([row])
                 .find((message) => message.id === row.id);
             if (!restored) return;
             rawMessages.value = rawMessages.value.map((message) => message.id === row.id ? restored : message);
@@ -659,6 +637,13 @@ export function createBackgroundAttachmentCoordinator(ports: {
 
             let lookups = 0;
             const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+            const checkWhenOnline = () => { retryOnline(row.id, () => void interrupt()); };
+            /** False once this admission has used its quick lookups. */
+            const checkAgainSoon = () => {
+                if (++lookups >= 3) return false;
+                scheduleCheck(1000 * lookups);
+                return true;
+            };
             const checkRow = async () => {
                 if (!ownsReconcileView()) return;
                 foregroundReconcileTimers.delete(row.id);
@@ -678,7 +663,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 const generationId = latest.data?.generation_id;
                 if (typeof admissionId === 'string' && admissionId && latest.data?.generation_mode === 'background') {
                     if (isOffline()) {
-                        retryOnline(row.id, () => void interrupt());
+                        checkWhenOnline();
                         return;
                     }
                     // A late POST acknowledgement can race this read. Only GET
@@ -697,17 +682,11 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     if (lookupFailed || (job && (job.threadId !== reconcileThreadId || job.messageId !== row.id))) {
                         // Transport/auth/protocol failures never prove absence;
                         // keep the pending row alive and retry when reachable.
-                        if (isOffline()) {
-                            retryOnline(row.id, () => void interrupt());
-                        } else if (++lookups < 3) {
-                            scheduleCheck(1000 * lookups);
-                        } else {
-                            retryOnline(row.id, () => void interrupt());
-                        }
+                        if (isOffline() || !checkAgainSoon()) checkWhenOnline();
                         return;
                     }
                     if (isOffline() && !job) {
-                        retryOnline(row.id, () => void interrupt());
+                        checkWhenOnline();
                         return;
                     }
                     if (job) {
@@ -724,17 +703,13 @@ export function createBackgroundAttachmentCoordinator(ports: {
                             }, { admissionId, jobId: job.jobId, generationId: typeof generationId === 'string' ? generationId : undefined });
                         } catch (error) {
                             // A failed local write cannot disprove a confirmed admission.
-                            if (++lookups < 3) scheduleCheck(1000 * lookups);
-                            else reportError(error, { code: 'ERR_DB_WRITE_FAILED', tags: { domain: 'chat', stage: 'recover_admission' } });
+                            if (!checkAgainSoon()) reportError(error, { code: 'ERR_DB_WRITE_FAILED', tags: { domain: 'chat', stage: 'recover_admission' } });
                             return;
                         }
                         if (ownsReconcileView()) await reattachBackgroundJobs();
                         return;
                     }
-                    if (++lookups < 3) {
-                        scheduleCheck(1000 * lookups);
-                        return;
-                    }
+                    if (checkAgainSoon()) return;
                 }
                 let finalizedHere = false;
                 if (isStaleForegroundGeneration(latest)) {
@@ -852,24 +827,11 @@ export function createBackgroundAttachmentCoordinator(ports: {
             });
             return;
         }
-        // Capture navigation ownership before the first await. The query and
-        // every attachment below must target the thread/workspace that was
-        // current when reattachment started, not whatever is current after an
-        // await resolves.
         const reattachThreadId = threadIdRef.value;
-        const reattachDb = getDb();
-        const reattachWorkspaceId = getActiveWorkspaceId() ?? 'local';
-        const reattachWorkspaceGeneration = getWorkspaceGeneration();
-        const reattachUserId = notificationUserId.value;
-        const reattachRevision = ports.navigationRevision();
-        const ownsReattach = () =>
-            !ports.disposed() && backgroundStreamingAllowed.value &&
-            ports.navigationRevision() === reattachRevision &&
-            threadIdRef.value === reattachThreadId &&
-            getDb() === reattachDb &&
-            (getActiveWorkspaceId() ?? 'local') === reattachWorkspaceId &&
-            getWorkspaceGeneration() === reattachWorkspaceGeneration &&
-            notificationUserId.value === reattachUserId;
+        const { db: reattachDb, workspaceId: reattachWorkspaceId, userId: reattachUserId,
+            revision: reattachRevision, isCurrent } = captureView(reattachThreadId);
+        const ownsReattach = () => isCurrent() && backgroundStreamingAllowed.value &&
+            (getActiveWorkspaceId() ?? 'local') === reattachWorkspaceId;
         logBgStream('reattach-start', {
             threadId: reattachThreadId,
             workspaceId: reattachWorkspaceId,

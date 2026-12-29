@@ -10,6 +10,7 @@ import { getWriteTxTableNames, nowSec } from '~/db/util';
 import type { BackgroundJobStatus } from '~/utils/chat/openrouterStream';
 import type { BackgroundJobTracker, StoredMessage } from './types';
 import { updateMessageRecord } from './persistence';
+import { isOlderAttempt, isReplacedReply } from '~/utils/chat/generation-lease';
 import { getHookBridge } from '~/core/sync/hook-bridge';
 import Dexie from 'dexie';
 
@@ -32,14 +33,12 @@ function classifyProjection(
     if (!existing) return 'superseded';
     const data = existing.data && typeof existing.data === 'object'
         ? existing.data as Record<string, unknown> : {};
-    if (existing.deleted || typeof data.superseded_by === 'string' ||
-        data.generation_state === 'superseded' ||
+    if (existing.deleted || isReplacedReply(data) ||
         (typeof data.background_job_id === 'string' && data.background_job_id !== tracker.jobId) ||
         (tracker.generationId && typeof data.generation_id === 'string' && data.generation_id !== tracker.generationId) ||
         (tracker.canonicalHistory && tracker.generationId && data.generation_id !== tracker.generationId))
         return 'superseded';
-    if (typeof data.background_job_attempt === 'number' && typeof status.attempt === 'number' &&
-        data.background_job_attempt > status.attempt) return 'stale-attempt';
+    if (isOlderAttempt(status.attempt, data.background_job_attempt)) return 'stale-attempt';
     if (tracker.canonicalHistory && existing.pending !== true) return 'canonical-finalized';
     return 'eligible';
 }
@@ -79,8 +78,7 @@ export function isBackgroundUsageReset(
     previousAttempt: number | undefined
 ): boolean {
     return status.content_reset === true || status.reasoning_reset === true ||
-        (typeof status.attempt === 'number' && typeof previousAttempt === 'number' &&
-            status.attempt > previousAttempt);
+        isOlderAttempt(previousAttempt, status.attempt);
 }
 
 /**
@@ -119,7 +117,7 @@ export async function projectCanonicalBackgroundMessage(
                 ((expected.admissionId && (existing.deleted || !existing.pending ||
                     data.background_admission_id !== expected.admissionId ||
                     data.generation_id !== expected.generationId ||
-                    typeof data.superseded_by === 'string' || data.generation_state === 'superseded')) ||
+                    isReplacedReply(data))) ||
                     (expected.generationId &&
                     typeof data.generation_id === 'string' &&
                     data.generation_id !== expected.generationId) ||
@@ -301,8 +299,7 @@ export async function persistBackgroundTrackingInterruption(
     const current = (latest: StoredMessage | undefined) => {
         const next = latest?.data;
         return latest?.pending === true && !latest.deleted && !!next &&
-            next.background_job_id === tracker.jobId && typeof next.superseded_by !== 'string' &&
-            next.generation_state !== 'superseded' &&
+            next.background_job_id === tracker.jobId && !isReplacedReply(next) &&
             (!tracker.generationId || next.generation_id === tracker.generationId) &&
             !(typeof next.background_job_attempt === 'number' && next.background_job_attempt > (tracker.lastAttempt ?? 0)) &&
             next.content === data.content && next.reasoning_text === data.reasoning_text &&
@@ -459,9 +456,8 @@ export async function persistBackgroundJobUpdate(
             if (usageCleared) delete preservedData.usage;
             // A replacement attempt can legitimately start with no calls.
             // Do not resurrect the discarded attempt's tools from the local row.
-            if (!persistedToolCalls && typeof status.attempt === 'number' &&
-                typeof baseData.background_job_attempt === 'number' &&
-                status.attempt > baseData.background_job_attempt) delete preservedData.tool_calls;
+            if (!persistedToolCalls && isOlderAttempt(baseData.background_job_attempt, status.attempt))
+                delete preservedData.tool_calls;
             const incomingWorkflowState =
                 status.workflow_state &&
                 typeof status.workflow_state === 'object'

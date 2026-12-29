@@ -28,10 +28,7 @@ import type { Ref } from 'vue';
 import type { Or3DB } from '~/db/client';
 import { compareMessageOrder } from '~/db/messages';
 import type { ChatMessage } from '~/utils/chat/types';
-import {
-    projectTranscriptForOpenRouter,
-    storedMessagesToCanonicalTranscript,
-} from '~/utils/chat/transcript';
+import { projectProviderHistory } from '~/utils/chat/transcript';
 import type { StoredMessage } from './types';
 
 type StoredRow = StoredMessage & { thread_id: string };
@@ -96,10 +93,7 @@ export async function reloadTurnIntoRawMessages(
         assistantRow,
         ...toolRowsForAssistant(all, assistantId),
     ].sort(compareMessageOrder);
-    const projected = projectTranscriptForOpenRouter(
-        storedMessagesToCanonicalTranscript(turnRows as StoredMessage[])
-    );
-    const [finishedAssistant, ...toolMessages] = projected;
+    const [finishedAssistant, ...toolMessages] = projectProviderHistory(turnRows);
     if (!finishedAssistant) return;
 
     const next = [...rawMessages.value];
