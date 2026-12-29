@@ -165,7 +165,8 @@ export function normalizeStreamingMessage(input: {
         const savedResult = transcript?.transcriptVersion === 1 && transcript.kind === 'tool_result'
             && transcript.callId === id && transcript.toolName === name
             && (transcript.status === 'complete' || transcript.status === 'error') ? transcript : null;
-        const rawStatus = call.status;
+        // A skipped background call is terminal, just like its saved error transcript.
+        const rawStatus = call.status === 'skipped' ? 'error' : call.status;
         const receipt = asRecord(call.executionReceipt);
         const status: NormalizedStreamingToolCall['status'] =
             rawStatus === 'complete' ||

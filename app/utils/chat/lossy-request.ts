@@ -33,10 +33,12 @@ export async function prepareLossyRequest(params: OpenRouterStreamParams, scope:
     let turn: { positions: number[]; protected: boolean } | undefined;
     for (let position = 0; position < body.messages.length; position++) {
         const row = body.messages[position]!;
-        if (row.role === 'system' || position >= latestUser) {
+        if (row.role === 'system' && position < latestUser) {
             groups.push({ positions: [position], protected: true });
         } else if (row.role === 'user') {
-            turn = { positions: [position], protected: false }; groups.push(turn);
+            // Keep the protected suffix under one owner. Its complete tool
+            // pairs may reuse IDs from earlier, independently removable turns.
+            turn = { positions: [position], protected: position === latestUser }; groups.push(turn);
         } else if (turn) turn.positions.push(position);
         else groups.push({ positions: [position], protected: true });
     }
@@ -99,7 +101,7 @@ export async function prepareLossyRequest(params: OpenRouterStreamParams, scope:
                 continue;
             }
             const omitted = body.messages.flatMap((row, position) => keep(position) ? [] : [{ position, role: row.role,
-                excerpt: Array.from(typeof row.content === 'string' ? row.content : JSON.stringify(row.content)).slice(0, 200).join('') }]);
+                excerpt: Array.from(Array.isArray(row.content) ? JSON.stringify(row.content) : row.content ?? '').slice(0, 200).join('') }]);
             if (!omitted.length) throw new LossyRequestUnavailableError('This request fits without omissions. Send the full request.');
             const [originalDigest, candidateDigest, protectedDigest] = await Promise.all([digest(body), digest(messages),
                 digest(groups.filter((group) => group.protected).flatMap((group) => group.positions.map((position) => body.messages[position])))]);
