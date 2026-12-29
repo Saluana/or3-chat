@@ -1,6 +1,6 @@
 /**
  * OR3's plugin in an OpenClaw the person already has, added with OpenClaw's own commands. The settings
- * file is backed up first. Without OpenClaw, its official download is opened and OR3 waits.
+ * file is backed up first. On supported Macs, install the official app and wait for setup.
  */
 
 import { createHash } from 'node:crypto';
@@ -15,6 +15,7 @@ import { nodeFsProbe } from '../catalog/executables.ts';
 import { managedStateFile, readManagedState } from '../catalog/managed.ts';
 import { OPENCLAW_PLUGIN_PACKAGE, PROFILE_ID_PATTERN, REVIEWED_VERSIONS } from '../catalog/reviewed-catalog.ts';
 import { removeTree, writeFileAtomic, writeState } from './files.ts';
+import { installMacApp, openClawApp, OPENCLAW_DMG } from './openclaw-mac.ts';
 import { runProgram, type RunResult } from './process.ts';
 import {
     childEnv,
@@ -28,10 +29,7 @@ import {
 
 /** The plugin the app ships. */
 export const OR3_OPENCLAW_VERSION = '0.1.0';
-const macDownload = process.platform === 'darwin' && process.arch === 'arm64';
-export const OPENCLAW_DOWNLOAD_PAGE = macDownload
-    ? 'https://github.com/openclaw/openclaw/releases/download/v2026.12.22/OpenClaw-2026.12.22-arm64.dmg'
-    : 'https://github.com/openclaw/openclaw/releases/latest';
+export const OPENCLAW_DOWNLOAD_PAGE = 'https://docs.openclaw.ai/install';
 const PLUGIN_ID = 'or3-runs';
 const DEFAULT_GATEWAY_PORT = 18789;
 const RESTART_NOTE = 'OpenClaw restarts.';
@@ -187,15 +185,25 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
     }
 
     async function inspect(): Promise<InstallPlan | undefined> {
-        if (!findOwnProgram(context, 'openclaw')) {
+        const missing = !findOwnProgram(context, 'openclaw');
+        if (missing || (options.installOpenClawApp && !fs.existsSync(configPath))) {
+            if (options.installOpenClawApp) {
+                const installed = openClawApp(homeDir);
+                return {
+                    agentKey: 'openclaw',
+                    kind: installed ? 'hand_over' : 'install',
+                    what: installed ? 'OR3’s plugin for OpenClaw' : 'OpenClaw and OR3’s plugin',
+                    from: installed ? 'OR3' : 'OpenClaw Foundation and OR3',
+                    ...(!installed && { downloadBytes: OPENCLAW_DMG.bytes }),
+                    note: `${installed ? '' : 'OR3 installs OpenClaw in your Applications folder. '}Finish setup in OpenClaw. ${RESTART_IF_RUNNING_NOTE}`,
+                };
+            }
             return {
                 agentKey: 'openclaw',
                 kind: 'hand_over',
                 what: 'OpenClaw, and OR3’s plugin for it',
-                from: 'OpenClaw on GitHub',
-                note: macDownload
-                    ? `Your browser downloads OpenClaw. Finish setup so OR3 can add its plugin. ${RESTART_IF_RUNNING_NOTE}`
-                    : `Your browser opens OpenClaw’s download page. OR3 waits, then adds its plugin. ${RESTART_IF_RUNNING_NOTE}`,
+                from: 'OpenClaw',
+                note: `Follow OpenClaw’s installation guide. OR3 adds its plugin after setup. ${RESTART_IF_RUNNING_NOTE}`,
             };
         }
         const installed = installedPlugin();
@@ -232,19 +240,31 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
     }
 
     async function waitForOpenClaw(report: Parameters<AgentInstaller['install']>[1], signal: AbortSignal) {
-        if (!options.openLink) throw new InstallError('Download OpenClaw from its website, then try again.');
-        await options.openLink(OPENCLAW_DOWNLOAD_PAGE);
-        report({
-            phase: 'installing',
-            sentence: macDownload
-                ? 'Open the download, drag OpenClaw to Applications, then open it to finish setup.'
-                : 'Install OpenClaw and finish setup.',
-        });
+        const firstRun = !fs.existsSync(configPath);
+        if (options.installOpenClawApp) {
+            const app = await installMacApp(context, report, signal);
+            await options.onChanged?.();
+            signal.throwIfAborted();
+            if (!fs.existsSync(configPath) || !(await gatewayRunning())) {
+                const args = env.OPENCLAW_HOME ? ['--env', 'OPENCLAW_HOME=' + env.OPENCLAW_HOME, app] : [app];
+                const opened = await runProgram('/usr/bin/open', args, {
+                    cwd: homeDir, env: childEnv(context), signal, timeoutMs: 30_000,
+                });
+                if (opened.code !== 0) throw new InstallError('Open OpenClaw from Applications to finish setup.');
+            }
+        } else {
+            if (!options.openLink) throw new InstallError('Install OpenClaw from its website, then try again.');
+            await options.openLink(OPENCLAW_DOWNLOAD_PAGE);
+        }
+        report({ phase: 'installing', sentence: 'Finish setup in OpenClaw.' });
         const deadline = Date.now() + (openclaw.handOverTimeoutMs ?? 60 * 60 * 1000);
         for (;;) {
             // New programs may be in folders that did not exist before.
             await options.onChanged?.();
-            if (findOwnProgram(context, 'openclaw') && fs.existsSync(configPath)) return;
+            // The app writes settings before onboarding finishes. Let its gateway
+            // start before changing them or trying to restart it.
+            if (findOwnProgram(context, 'openclaw') && fs.existsSync(configPath) &&
+                (!firstRun || !options.installOpenClawApp || await gatewayRunning())) return;
             if (Date.now() > deadline) {
                 throw new InstallError('OR3 is still waiting for OpenClaw. Finish its setup, then try again.');
             }
@@ -353,7 +373,7 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
             }
             // Fail before opening a browser when there is nothing to add afterwards.
             bundledPackage();
-            if (plan.kind === 'hand_over') await waitForOpenClaw(report, signal);
+            if (plan.kind === 'install' || plan.kind === 'hand_over') await waitForOpenClaw(report, signal);
             await addPlugin(plan, report, signal);
         } catch (error) {
             signal.throwIfAborted();

@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { codexAdapterUsable } from './detector.ts';
 import { findExecutable, nodeFsProbe, safePathEntries } from './executables.ts';
-import { managedBinDir } from './managed.ts';
+import { managedAgentsDir, managedBinDir } from './managed.ts';
 
 type Env = Record<string, string | undefined>;
 
@@ -49,6 +49,7 @@ export function knownAgentFolders(homeDir: string): string[] {
         home('.fnm', 'aliases', 'default', 'bin'),
         ...nvmVersions,
         '/opt/local/bin',
+        path.join(managedAgentsDir(homeDir), 'openclaw', 'bin'),
     ].filter((folder) => nodeFsProbe.isDirectory(folder));
 }
 

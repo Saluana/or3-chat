@@ -102,7 +102,7 @@ If an agent is missing, the button says **Install**, **Update**, **Connect** or 
 | --- | --- |
 | **Codex** | If you already have a recent Codex, OR3 adds only what it needs to use it. If not, it installs both. They go into OR3's own folder. |
 | **Hermes** | OR3 runs the official installer from Nous Research. It is about 1 GB to download. Each percentage tracks the current step. When the installer has no total, the bar shows activity instead. Hermes installs in its usual place, adds the `hermes` command and keeps itself up to date. If there is a Hermes folder OR3 didn't make, OR3 leaves it alone and opens the Hermes download page. |
-| **OpenClaw** | On Apple silicon, choose **Download**, open the disk image and drag OpenClaw to Applications. Open OpenClaw and finish setup. OR3 then adds its plugin, after backing up OpenClaw's settings. This may restart OpenClaw. |
+| **OpenClaw** | On Apple silicon with macOS 26.2 or newer, choose **Install**. OR3 verifies the download and installs OpenClaw in your Applications folder. Finish setup in OpenClaw. OR3 reuses an existing installation. On older Macs, follow the installation guide that opens. OR3 then adds its plugin, after backing up OpenClaw's settings. This may restart OpenClaw. |
 
 If it fails, choose **Try again**.
 

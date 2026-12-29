@@ -18,6 +18,8 @@ export interface InstallerOptions {
     npmCliPath?: string;
     /** The `@or3/openclaw` folder the app ships. */
     openclawPackageDir?: string;
+    /** The Mac shell can install the signed OpenClaw app and open it for setup. */
+    installOpenClawApp?: boolean;
     /** Open an https page in the person's browser, for an agent's own installer. */
     openLink?: (url: string) => Promise<void>;
     /** True while the connector has this agent's program running. */

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { homedir } from 'node:os';
+import { homedir, release } from 'node:os';
 import { dirname, join } from 'node:path';
 import { useAgentSearchPath } from '../catalog/agent-path.ts';
 import { findExecutable } from '../catalog/executables.ts';
@@ -99,7 +99,11 @@ export async function runDesktop(dir: string, remote?: RemoteHost) {
         process.chdir(dir);
         await useAgentSearchPath(process.env);
         const root = dirname(dirname(process.execPath));
+        // This OpenClaw release requires Apple silicon and macOS 26.2 (Darwin 25.2).
+        const [major, minor] = release().split('.').map(Number);
         const installers = createInstallers({
+            installOpenClawApp: process.platform === 'darwin' && process.arch === 'arm64' &&
+                (major > 25 || (major === 25 && minor >= 2)),
             npmCliPath: join(root, 'npm', 'bin', 'npm-cli.js'),
             openclawPackageDir: join(root, 'openclaw-or3'),
             openLink,

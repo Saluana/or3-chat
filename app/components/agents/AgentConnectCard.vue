@@ -81,7 +81,7 @@ const installLabel = computed(() => {
     if (!props.app || !needsSetup.value) return undefined;
     if (finishInApp.value || finishing.value) return 'Finish installing';
     switch (props.card.recoveryAction?.kind) {
-        case 'install': return props.card.agentKey === 'openclaw' ? 'Download' : 'Install';
+        case 'install': return 'Install';
         case 'update': return 'Update';
         case 'enable_plugin': return 'Connect';
         default: return undefined;
