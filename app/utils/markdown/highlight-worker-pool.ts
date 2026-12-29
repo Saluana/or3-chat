@@ -275,12 +275,22 @@ export function createHighlightWorkerPool(createWorker: () => Worker) {
         prefetch: (input: HighlightInput) => enqueue(input, PREFETCH_OWNER),
         acquire() {
             const owner = ++nextBlockId;
+            let cleared = false;
             if (!disposed) owners.add(owner);
             clearTimeout(idleTimer);
             idleTimer = undefined;
             return {
                 highlight(input: HighlightInput) {
+                    cleared = false;
                     return owners.has(owner) ? enqueue(input, owner) : Promise.reject(unavailable());
+                },
+                // Forget the token tree without retiring the warm worker or
+                // interrupting a request shared with another visible block.
+                clearState() {
+                    if (!cleared && owners.has(owner) && active?.input.blockId !== owner && !queuedByOwner.has(owner)) {
+                        cleared = true;
+                        releaseBlock(owner);
+                    }
                 },
                 release() {
                     if (!owners.delete(owner)) return;
@@ -289,7 +299,7 @@ export function createHighlightWorkerPool(createWorker: () => Worker) {
                     if (active?.consumers.has(owner)) detach(active, owner);
                     // The job may still serve another lease. Release its worker
                     // state after the response if it started with this block ID.
-                    if (active?.input.blockId !== owner) releaseBlock(owner);
+                    if (!cleared && active?.input.blockId !== owner) releaseBlock(owner);
                     idleWhenUnused();
                 },
             };

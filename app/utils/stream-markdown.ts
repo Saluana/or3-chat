@@ -104,13 +104,16 @@ function createStreamingSplitter() {
     };
 }
 
-// Only single-line paragraphs with an unambiguous prose start. Exclude
-// containers, definitions, HTML, math and fences even in earlier paragraphs.
-function ordinaryParagraphs(source: string) {
+// Blank lines isolate single-line prose, ATX headings and pipe-led rows.
+// These starts cannot open a fence, so inline backticks stay in the block.
+// Keep containers, definitions, HTML and math on the full path.
+function independentBlocks(source: string) {
     if (!source.endsWith('\n\n')) return false;
-    return source.slice(0, -2).split('\n\n').every(line =>
-        /^(?:\*\*)?[a-z]/i.test(line) && !/[\n<>[\]$`~\\|]/.test(line),
-    );
+    return source.slice(0, -2).split('\n\n').every(block => {
+        if (/[<>[\]$~\\]/.test(block)) return false;
+        if (block.startsWith('|')) return !/\n(?!\|)/.test(block);
+        return !block.includes('\n') && /^(?:#{1,6}[ \t]|(?:\*\*)?\p{L})/u.test(block);
+    });
 }
 
 const ChatMermaidBlock = defineComponent({
@@ -317,7 +320,7 @@ export const StreamMarkdown = defineComponent({
             if (previous?.source && previous.options === options
                 && previous.nodes.length < 64 && source.startsWith(previous.source)) {
                 const appended = source.slice(previous.source.length);
-                if (ordinaryParagraphs(appended)) {
+                if (independentBlocks(appended)) {
                     const { segments } = getCompletedMarkdown(appended, props);
                     const segment = segments[0];
                     if (segments.length === 1 && segment?.kind === 'static') {
@@ -331,7 +334,7 @@ export const StreamMarkdown = defineComponent({
                 }
             }
             const segments = source ? getCompletedMarkdown(source, props).segments : [];
-            const reusable = segments.length === 1 && segments[0]?.kind === 'static' && ordinaryParagraphs(source);
+            const reusable = segments.length === 1 && segments[0]?.kind === 'static' && independentBlocks(source);
             return { ...renderCompleted(segments), source: reusable ? source : '', options };
         });
 

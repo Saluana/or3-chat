@@ -171,6 +171,8 @@ export function markdownToTipTapDoc(source: string): JSONContent {
     if (!source.trim()) return { type: 'doc', content: [] };
 
     const editor = new Editor({
+        // Parsing populates editor.state before mount. JSON conversion needs no editor view.
+        element: null,
         extensions: [
             DocumentStarterKit,
             TaskList,
