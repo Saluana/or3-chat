@@ -16,6 +16,7 @@ import { decodeOpenAiResponseStream } from '~~/shared/openai/responses';
 import { withIdleWatchdog } from '~~/shared/openrouter/deadlines';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { openAiKeyHeaders } from '~/core/auth/useOpenAiKey';
+import { encodeProviderRequest } from '~~/shared/ai/provider-body';
 import { createAiRuntime } from '~~/shared/ai/runtime';
 import { normalizeOpenAiUsage } from '~~/shared/ai/events';
 import { OpenRouterStreamError, normalizeProviderResponseError } from '~~/shared/openrouter/errors';
@@ -201,16 +202,18 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
     // Set by the openers below; widened so narrowing cannot treat the catch block's check as always false.
     let streamOpened = false as boolean;
 
-    async function currentProviderBody(body: OpenRouterRequestBody): Promise<OpenRouterRequestBody> {
-        if (!params.filterProviderTools || !body.tools?.length) return body;
-        const tools = await params.filterProviderTools(body.tools);
-        if (tools.length === body.tools.length) return body;
-        const sent = new Set(tools.map(tool => tool.function.name));
-        const sentTools = providerConfiguration.tools?.filter(tool => sent.has(tool.function.name));
+    async function currentProviderBody(body: OpenRouterRequestBody, direct = false): Promise<OpenRouterRequestBody> {
+        // The host envelope contains functions only. Online adds provider-native
+        // search to the projection, outside the connector registry.
+        if (!params.filterProviderTools || !requestSnapshot.tools?.length) return body;
+        const filtered = await params.filterProviderTools(requestSnapshot.tools);
+        if (filtered.length === requestSnapshot.tools.length) return body;
+        const tools = filtered.length ? filtered : undefined;
+        const sentTools = encodeProviderRequest({ model: requestSnapshot.model, tools }).tools;
         // Not awaited: nothing may yield between the grant filter and dispatch.
-        usagePrefix = measurePrefix({ ...providerConfiguration, tools: sentTools?.length ? sentTools : undefined,
-            tool_choice: sentTools?.length ? providerConfiguration.tool_choice : undefined });
-        return { ...body, tools: tools.length ? tools : undefined, tool_choice: tools.length ? body.tool_choice : undefined };
+        usagePrefix = measurePrefix({ ...providerConfiguration, tools: sentTools,
+            tool_choice: tools ? providerConfiguration.tool_choice : undefined });
+        return { ...body, tools: direct ? sentTools : tools, tool_choice: tools ? body.tool_choice : undefined };
     }
 
     async function openPreparedProvider(preparedBody: typeof providerSnapshot): Promise<Response> {
@@ -317,7 +320,7 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
         try {
             ({ response: resp, errorText: refusedText } = await sendWithAffordableReply(async requestBody => {
                 await admitDispatch();
-                const currentBody = await currentProviderBody(requestBody);
+                const currentBody = await currentProviderBody(requestBody, true);
                 return transportRequest(openRouterChatUrl, {
                     method: 'POST',
                     headers: {
