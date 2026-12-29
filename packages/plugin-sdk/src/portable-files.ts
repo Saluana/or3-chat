@@ -62,7 +62,12 @@ export function portableFileMetadata(raw: unknown): PortableFileMetadata {
         || !Number.isSafeInteger(file.size) || file.size! < 1 || file.size! > PORTABLE_FILE_LIMIT) {
         throw new Error('Each file must have a name and contain 1 byte to 20 MiB.');
     }
-    const name = file.name.replace(/[\x00-\x1f\x7f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/gu, '_').trim().slice(0, 240);
+    let name = file.name.replace(/[\x00-\x1f\x7f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/gu, '_').trim();
+    if (name.length > 240) {
+        // Transfers check the normalized name against the dotted accept tokens.
+        const extension = name.match(/\.[a-z0-9][a-z0-9.-]{0,31}$/iu)?.[0] ?? '';
+        name = name.slice(0, 240 - extension.length).replace(/[\uD800-\uDBFF]$/u, '') + extension;
+    }
     if (!name || /^\.+$/u.test(name)) throw new Error('The file name is invalid.');
     const mime = typeof file.mimeType === 'string' ? file.mimeType.toLowerCase() : '';
     return { name, mimeType: MIME.test(mime) ? mime : 'application/octet-stream', size: file.size! };

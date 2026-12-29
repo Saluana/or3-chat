@@ -412,6 +412,17 @@ describe('ACP adapter over real stdio', () => {
         assert.equal(calls[0]!.toolCallId, calls[3]!.toolCallId);
     });
 
+    it('projects activity when a new chat reuses a closed chat’s subagent ID', async () => {
+        const { adapter, send, events, remoteSessionId, workingDirectory } = await setup({ agentKey: 'codex' }, { MOCK_ACP_FULL: '1' });
+        await send('[subagent]');
+        await adapter.closeSession(remoteSessionId);
+        events.length = 0;
+        const next = await adapter.openSession({ threadId: 't2', workingDirectory });
+        await send('[subagent]', { threadId: 't2', remoteSessionId: next.remoteSessionId });
+        const activity = ofType(events, 'tool.activity');
+        assert.ok(activity.some(call => call.title === 'Read notes' && call.status === 'completed'));
+    });
+
     it('redacts tool titles before publishing both initial and merged updates', async () => {
         const { events, send } = await setup();
         await send('[tool][secret]');

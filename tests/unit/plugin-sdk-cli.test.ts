@@ -74,6 +74,17 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         }
     });
 
+    it('preserves quoted display names in generated modules and settings', () => {
+        const directory = tempDir('or3-sdk-cli-name-');
+        const name = `Sam's "Tools" $& More`;
+        createV2Package({ pluginId: 'or3.tools', directory, name });
+        for (const file of ['client.mjs', '.authoring/profile.config.mjs']) {
+            expect(readFileSync(resolve(directory, file), 'utf8')).toContain(`name: ${JSON.stringify(name)}`);
+        }
+        const schema = JSON.parse(readFileSync(resolve(directory, 'settings.schema.json'), 'utf8'));
+        expect(schema.title).toBe(`${name} Settings`);
+    });
+
     it('links an existing host locally and rejects missing or incompatible hosts', () => {
         const directory = createPortable('or3-sdk-cli-dev-');
         expect(() => resolveDevHost(directory)).toThrow('No OR3 host is linked');
@@ -85,6 +96,17 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         writeFileSync(resolve(other, 'package.json'), '{"name":"other","scripts":{}}');
         expect(() => resolveDevHost(directory, other)).toThrow('does not support plugin development');
         expect(resolveDevHost(directory)).toBe(repoRoot);
+    });
+
+    it('leaves existing project files intact when scaffolding would overwrite them', () => {
+        const directory = tempDir('or3-sdk-cli-existing-');
+        const packagePath = resolve(directory, 'package.json');
+        const original = '{"name":"my-project"}';
+        writeFileSync(packagePath, original);
+        expect(() => createV2Package({ pluginId: 'or3.example', directory }))
+            .toThrow(/overwrite.*package\.json/);
+        expect(readFileSync(packagePath, 'utf8')).toBe(original);
+        expect(() => readFileSync(resolve(directory, 'or3.manifest.json'))).toThrow(/ENOENT/);
     });
 
     it('ships a portable-v1 authoring generator that matches the committed descriptors', () => {
@@ -231,6 +253,19 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         expect(first.files).toEqual(second.files);
     });
 
+    it.each(['.', 'dist'])('preserves package files when --out %s contains the pack input', async (out) => {
+        const root = tempDir('or3-sdk-cli-pack-overlap-');
+        const dist = resolve(root, 'dist');
+        mkdirSync(dist);
+        writeFileSync(resolve(root, 'client.ts'), 'export default 1;');
+        writeFileSync(resolve(dist, 'or3.manifest.json'), '{}');
+
+        await expect(runPluginCli(['pack', root, '--out', resolve(root, out)]))
+            .rejects.toThrow(/output directory.*contains the source/i);
+        expect(readFileSync(resolve(root, 'client.ts'), 'utf8')).toBe('export default 1;');
+        expect(readFileSync(resolve(dist, 'or3.manifest.json'), 'utf8')).toBe('{}');
+    });
+
     it('refuses an archive destination inside the pack tree', async () => {
         const directory = createPortable('or3-sdk-cli-pack-inside-');
         const packRoot = resolve(directory, '.or3-pack');
@@ -239,6 +274,18 @@ describe('@or3/plugin-sdk standalone CLI', () => {
                 archivePath: resolve(packRoot, 'plugin.or3pkg'),
             })
         ).rejects.toThrow(/inside the pack tree/);
+    });
+
+    it('does not offer state initialization for a version the package cannot read', async () => {
+        const directory = createPortable('or3-sdk-cli-unreadable-');
+        const path = resolve(directory, 'or3.manifest.json');
+        const manifest = JSON.parse(readFileSync(path, 'utf8'));
+        manifest.stateCompatibility = { version: 1, reads: { minimum: 2, maximum: 3 }, rollback: 'safe' };
+        writeFileSync(path, JSON.stringify(manifest));
+
+        const inspected = await inspectV2Package(directory);
+        expect(inspected.statePreflight).toBeNull();
+        expect(inspected.conformanceStatus).toBe('nonconformant');
     });
 
     it('inspect reads a root and an archive with the same digest and no findings', async () => {
@@ -273,6 +320,18 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         expect(read.digest).toBe(fromRoot.digest);
     });
 
+    it('reports a missing first-action sample when inspecting a shipped archive', async () => {
+        const { packRoot: directory } = await packV2Package(createPortable('or3-sdk-cli-missing-sample-'));
+        const path = resolve(directory, 'or3.setup.json');
+        const setup = JSON.parse(readFileSync(path, 'utf8'));
+        setup.firstAction.samplePath = 'fixtures/missing.md';
+        writeFileSync(path, JSON.stringify(setup));
+        const archive = resolve(tempDir('or3-sdk-cli-missing-output-'), 'package.or3pkg');
+        writeFileSync(archive, await writeDeterministicPackageZip(directory));
+
+        expect((await inspectV2Package(archive)).conformanceStatus).toBe('nonconformant');
+    });
+
     it('inspects an archive by the digest of the artifact it verified', async () => {
         const directory = createPortable('or3-sdk-cli-archive-identity-');
         writeFileSync(resolve(directory, 'client.test.mjs'), 'export default 1;\n');
@@ -284,6 +343,9 @@ describe('@or3/plugin-sdk standalone CLI', () => {
         writeFileSync(pathA, archiveA);
         const inspectedA = await inspectV2Package(pathA);
         expect(inspectedA.digest).toBe(sourceDigest);
+        expect(inspectedA.moduleGraph).toContainEqual({ file: 'client.test.mjs', imports: [] });
+        const source = await inspectV2Package(directory);
+        expect(source.moduleGraph.map((entry) => entry.file)).not.toContain('client.test.mjs');
         expect((await readPackageZip(archiveA)).digest).toBe(inspectedA.digest);
 
         // A second archive differing only in a non-shipped test file must not
@@ -299,6 +361,15 @@ describe('@or3/plugin-sdk standalone CLI', () => {
 
 
 describe('test runner exit status', () => {
+    it('uses a Vitest JavaScript config when the package has no test script', () => {
+        const directory = createPortable('or3-sdk-vitest-');
+        writeFileSync(resolve(directory, 'package.json'), '{}');
+        writeFileSync(resolve(directory, 'vitest.config.js'), 'export default {};');
+        const runner = vi.fn(() => ({ status: 0 })) as never;
+        expect(testV2Package(directory, { runner, args: ['client'] }).command)
+            .toEqual(['bun', 'x', 'vitest', 'run', 'client']);
+    });
+
     it.each([
         { status: null, signal: 'SIGTERM', message: 'terminated by SIGTERM' },
         { status: null, signal: null, error: new Error('spawn failed'), message: 'failed to start: spawn failed' },

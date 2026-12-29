@@ -1056,6 +1056,24 @@ test('a queued message that never left goes back in front, with its files', asyn
     assert.equal(count, 2);
 });
 
+test('an unsaved detached question leaves a notice with the completed reply', async t => {
+    const s = await setupCodex(t);
+    const append = s.store.appendEvent.bind(s.store);
+    s.store.appendEvent = (ownerId, event, files) => {
+        if (event.type === 'question.prompt') throw Error('disk full');
+        return append(ownerId, event, files);
+    };
+    const turn = await s.send('[elicit]' + JSON.stringify({
+        _meta: { codex: { delivery: 'async' } },
+        requestedSchema: { type: 'object', properties: { color: { type: 'string' } } },
+    }));
+    await s.wait(turn, 'completed');
+    assert.equal(s.store.listApprovals(owner).length, 0);
+    const messages = s.store.listMessages(owner, s.thread.id);
+    assert.deepEqual(messages.map(message => message.role), ['user', 'assistant', 'system']);
+    assert.match(messages.at(-1)!.content, /asked a question/);
+});
+
 test('a question the agent did not wait for stays until it is answered, and the answer starts the next reply', async (t) => {
     const s = await setupCodex(t);
     const form = { message: 'Which color?', _meta: { codex: { delivery: 'async' } }, requestedSchema: { type: 'object', properties: {
@@ -1116,17 +1134,71 @@ test('a question the agent did not wait for stays until it is answered, and the 
     assert.equal(said(), 1, 'a question that can’t be shown leaves a note');
 });
 
+test('forking after a restart preserves the reviewed summary for the parent retry', async (t) => {
+    const s = await setupCodex(t);
+    const summaryText = 'Reviewed context';
+    const { thread } = await s.api<{ thread: AgentThread }>('threads/' + s.thread.id + '/fresh-session', { summaryText });
+    await s.wait(await s.send('[fail]{}', thread.id), 'failed');
+    const api = await s.restart();
+    await api('bindings/' + s.binding.id + '/reconnect', {});
+    const { auth } = follow(s);
+    const path = 'threads/' + thread.id;
+    await api(path + '/fork', auth());
+    const { turn } = await api<{ turn: TurnRecord }>(path + '/messages', {
+        ...auth(), text: 'retry', idempotencyKey: randomUUID(),
+    });
+    await s.wait(turn, 'completed');
+    const [first, retry] = s.received('session/prompt');
+    assert.ok(first.prompt[0].text.endsWith(summaryText));
+    assert.deepEqual(retry.prompt, [first.prompt[0], { type: 'text', text: 'retry' }]);
+});
+
+test('a maximum-length ACP session ID can resume and save the streamed answer', async (t) => {
+    const s = await setupCodex(t);
+    const sessionId = 's'.repeat(512);
+    writeFileSync(join(s.home, 'sessions.json'), JSON.stringify([sessionId]));
+    s.store.setDestination(owner, s.thread.id, sessionId);
+    await s.wait(await s.send('continue'), 'completed');
+    assert.equal(s.received('session/prompt')[0].sessionId, sessionId);
+    assert.equal(s.store.listMessages(owner, s.thread.id).at(-1)?.content, 'Hello from the mock.');
+});
+
 test('an owner title wins over the agent and reaches it once there is a session', async (t) => {
     const s = await setupCodex(t);
     const rename = (title: unknown) => s.api<{ thread: AgentThread }>('threads/' + s.thread.id, { title }, 'PATCH');
     for (const bad of ['', '   ', 'x'.repeat(121), 'a\nb', 'a\u202eb', 7]) await assert.rejects(rename(bad));
     assert.equal((await rename(' Shop work ')).thread.title, 'Shop work');
-    await s.wait(await s.send('first message'), 'completed');
+    await s.wait(await s.send('[fail]{}'), 'failed');
+    await s.wait(await s.send('retry'), 'completed');
     await t.waitFor(() => assert.deepEqual(s.received('session/set_title').map((p) => p.title), ['Shop work']));
+    await s.wait(await s.send('next message'), 'completed');
+    assert.equal(s.received('session/set_title').length, 1);
     const thread = s.store.getThread(owner, s.thread.id);
     s.store.updateSessionInfo(owner, s.binding.id, thread.id, thread.remoteSessionId!, { title: 'Agent idea', usage: { used: 1, size: 9 } });
     assert.deepEqual([s.store.getThread(owner, thread.id).title, s.store.getThread(owner, thread.id).usage?.used], ['Shop work', 1]);
     assert.equal(s.store.freshSession(owner, thread.id).titleLocked, true);
+});
+
+test('deleting a chat closes the ACP session opened to read models before the first prompt', async t => {
+    const s = await setupCodex(t);
+    const path = 'threads/' + s.thread.id;
+    await s.api(path + '/models', s.auth);
+    assert.equal(s.received('session/new').length, 1);
+    assert.equal(s.store.getThread(owner, s.thread.id).remoteSessionId, undefined);
+    await s.api(path, { ...s.auth, deleteAgentCopy: true }, 'DELETE');
+    const closed = s.received('session/close');
+    assert.equal(closed.length, 1);
+    assert.deepEqual(s.received('session/delete'), closed);
+});
+
+test('a refused deletion keeps the unsent session available for retry', async t => {
+    const s = await setupCodex(t, { MOCK_ACP_DELETE_FAILS: '1' });
+    const path = 'threads/' + s.thread.id;
+    await s.api(path + '/models', s.auth);
+    const remove = () => s.api(path, { ...s.auth, deleteAgentCopy: true }, 'DELETE');
+    await assert.rejects(remove(), /agent_error/);
+    await assert.rejects(remove(), /agent_error/);
+    assert.equal(s.received('session/delete').length, 2);
 });
 
 test('deleting stops the reply, removes every row and tells open tabs', async (t) => {

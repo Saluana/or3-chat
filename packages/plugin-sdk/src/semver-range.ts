@@ -31,9 +31,21 @@ interface PartialVersion {
     readonly prerelease: readonly (string | number)[];
 }
 
-const VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 const PARTIAL_PATTERN =
-    /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+    /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
+
+// Validate before Number() erases leading zeros or rounds an oversized component.
+function validIdentifiers(match: RegExpExecArray): boolean {
+    const [, major, minor, patch, prerelease, build] = match;
+    for (const component of [major, minor, patch]) {
+        if (component && /^\d+$/.test(component)) {
+            if (/^0\d/.test(component) || !Number.isSafeInteger(Number(component))) return false;
+        }
+    }
+    if (prerelease?.split('.').some((part) => !part || /^0\d+$/.test(part))) return false;
+    return !build?.split('.').includes('');
+}
 
 function prereleaseParts(raw: string): Array<string | number> {
     return raw.split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part));
@@ -41,7 +53,7 @@ function prereleaseParts(raw: string): Array<string | number> {
 
 export function parseVersion(input: string): ParsedVersion | null {
     const match = VERSION_PATTERN.exec(input.trim());
-    if (!match) return null;
+    if (!match || !validIdentifiers(match)) return null;
     return {
         major: Number(match[1]),
         minor: Number(match[2]),
@@ -50,24 +62,30 @@ export function parseVersion(input: string): ParsedVersion | null {
     };
 }
 
-function parsePartial(token: string): PartialVersion | null {
+function parsePartial(token: string, truncateAtWildcard = false): PartialVersion | null {
     const match = PARTIAL_PATTERN.exec(token.trim());
-    if (!match) return null;
+    if (!match || !validIdentifiers(match)) return null;
     const part = (value: string | undefined): number | null => {
         if (value === undefined || value === '' || value === 'x' || value === 'X' || value === '*') {
             return null;
         }
         return Number(value);
     };
+    // A prerelease needs a patch component, even if it is a wildcard.
+    if (match[4] && match[3] === undefined) return null;
     const major = part(match[1]);
     const minor = match[2] === undefined ? null : part(match[2]);
     const patch = match[3] === undefined ? null : part(match[3]);
-    if (major === null && (match[2] !== undefined || match[3] !== undefined)) return null;
+    // Plain comparators reject numbers after a wildcard. Carets, tildes
+    // and hyphen endpoints expand only up to the first wildcard.
+    if (!truncateAtWildcard && ((major === null && minor !== null) || (minor === null && patch !== null))) {
+        return null;
+    }
     return {
         major,
-        minor,
-        patch,
-        prerelease: match[4] ? prereleaseParts(match[4]) : [],
+        minor: major === null ? null : minor,
+        patch: major === null || minor === null ? null : patch,
+        prerelease: match[4] && major !== null && minor !== null && patch !== null ? prereleaseParts(match[4]) : [],
     };
 }
 
@@ -83,8 +101,10 @@ function version(
 function expandComparator(operator: ComparatorOperator, partial: PartialVersion): ComparatorSet | null {
     const major = partial.major;
     if (major === null) {
-        // A wildcard major matches any release version.
-        return operator === '<' ? [{ operator: '<', version: version(0, 0, 0) }] : [];
+        // Strictly above or below every version is an empty range.
+        return operator === '<' || operator === '>'
+            ? [{ operator: '<', version: version(0, 0, 0, [0]) }]
+            : [];
     }
     const minor = partial.minor;
     const patch = partial.patch;
@@ -158,7 +178,7 @@ function expandToken(token: string): ComparatorSet | null {
     const match = /^(>=|<=|>|<|\^|~|=)?\s*(.+)$/.exec(token);
     if (!match) return null;
     const operator = match[1];
-    const partial = parsePartial(match[2]!);
+    const partial = parsePartial(match[2]!, operator === '^' || operator === '~');
     if (!partial) return null;
     switch (operator) {
         case '^':
@@ -174,32 +194,12 @@ function expandToken(token: string): ComparatorSet | null {
 }
 
 function expandHyphen(lowerToken: string, upperToken: string): ComparatorSet | null {
-    const lowerPartial = parsePartial(lowerToken);
-    const upperPartial = parsePartial(upperToken);
-    if (!lowerPartial || !upperPartial || lowerPartial.major === null || upperPartial.major === null) {
-        return null;
-    }
+    const lowerPartial = parsePartial(lowerToken, true);
+    const upperPartial = parsePartial(upperToken, true);
+    if (!lowerPartial || !upperPartial) return null;
     const lower = expandComparator('>=', lowerPartial);
-    if (!lower) return null;
-    let upper: ComparatorSet;
-    if (upperPartial.minor === null) {
-        upper = [{ operator: '<', version: version(upperPartial.major + 1, 0, 0) }];
-    } else if (upperPartial.patch === null) {
-        upper = [{ operator: '<', version: version(upperPartial.major, upperPartial.minor + 1, 0) }];
-    } else {
-        upper = [
-            {
-                operator: '<=',
-                version: version(
-                    upperPartial.major,
-                    upperPartial.minor,
-                    upperPartial.patch,
-                    upperPartial.prerelease
-                ),
-            },
-        ];
-    }
-    return [...lower, ...upper];
+    const upper = expandComparator('<=', upperPartial);
+    return lower && upper ? [...lower, ...upper] : null;
 }
 
 function parseRange(range: string): ComparatorSet[] | null {
@@ -222,7 +222,8 @@ function parseRange(range: string): ComparatorSet[] | null {
         const rawTokens = part.split(/\s+/).filter((token) => token.length > 0);
         const tokens: string[] = [];
         for (let index = 0; index < rawTokens.length; index += 1) {
-            const token = rawTokens[index]!;
+            // npm's ~> shorthand has the same bounds as ~, with or without a space.
+            const token = rawTokens[index]!.replace(/^~>/, '~');
             if (/^(>=|<=|>|<|\^|~|=)$/.test(token)) {
                 const nextToken = rawTokens[index + 1];
                 if (nextToken === undefined) return null;

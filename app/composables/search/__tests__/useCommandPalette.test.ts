@@ -161,6 +161,33 @@ describe('useCommandPalette', () => {
         }
     });
 
+    it('counts live agent matches against the configured source and total limits', async () => {
+        const limits = await import('~/core/search/command-palette/types');
+        const perSource = vi.spyOn(limits, 'PALETTE_MAX_PER_SOURCE', 'get').mockReturnValue(1);
+        const total = vi.spyOn(limits, 'PALETTE_MAX_TOTAL', 'get').mockReturnValue(2);
+        const cleanup = provideAgentShortcuts('agents', () => [
+            { id: 'a', title: 'Plan', agent: 'Writer', updatedAt: 2 },
+            { id: 'b', title: 'Plan', agent: 'Writer', updatedAt: 1 },
+        ]);
+        const palette = useCommandPalette();
+        try {
+            await palette.warm();
+            palette.open();
+            palette.query.value = 'plan';
+            await nextTick();
+            emitSnapshot({ query: 'plan', results: [
+                result(), result({ key: 'doc:d', sourceId: 'document', categoryId: 'document' }),
+            ] });
+            expect(palette.flatResults.value.map(item => item.key))
+                .toEqual(['agent-shortcuts:agents:a', 'chat:t1']);
+        } finally {
+            palette.close();
+            cleanup();
+            perSource.mockRestore();
+            total.mockRestore();
+        }
+    });
+
     it('retries search initialization after a transient module load failure', async () => {
         const failure = new Error('Chunk download interrupted');
         loadSearchModule.mockRejectedValueOnce(failure);

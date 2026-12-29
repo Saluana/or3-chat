@@ -18,6 +18,8 @@ function rowsOf(table: ProseMirrorNode): ProseMirrorNode[][] {
 
 /** Markdown needs one header row on top and only paragraphs in unmerged cells. */
 function fitsMarkdown(rows: ProseMirrorNode[][]): boolean {
+    // Markdown truncates or pads each body row to the width of its header.
+    if (rows.some(cells => cells.length !== rows[0]?.length)) return false;
     return rows.every((cells, index) => cells.every((cell) =>
         (cell.type.name === 'tableHeader') === (index === 0)
         && !(cell.attrs.colspan > 1) && !(cell.attrs.rowspan > 1)

@@ -194,14 +194,36 @@ it('does not re-expand original rows during a rolling summary', async () => {
     expect(body).not.toContain('Evidence0'); expect(body).not.toContain('PRIVATE_REASONING_EXCLUDE'); expect(transport).toHaveBeenCalledOnce();
 });
 
+it('keeps embedded results when a different assistant reused the same call ID', async () => {
+    const call = { id: 'call-0', name: 'lookup', args: '{}', status: 'complete' };
+    await getDb().messages.update('m1', { data: { content: 'First', tool_calls: [{ ...call, result: 'Old embedded copy' }] } });
+    await getDb().messages.put({ id: 'tool', thread_id: 'source', role: 'tool', index: 1.5,
+        pending: false, deleted: false, created_at: 1, updated_at: 1, clock: 1,
+        data: { content: 'First durable answer', tool_call_id: call.id, tool_name: call.name, parent_assistant_id: 'm1' } });
+    await getDb().messages.update('m3', { data: { content: 'Second', tool_calls: [{ ...call, result: 'Second embedded answer' }] } });
+
+    await generate();
+    const body = bodyAt();
+    expect(body.match(/First durable answer/g)).toHaveLength(1);
+    expect(body).not.toContain('Old embedded copy');
+    expect(body.match(/Second embedded answer/g)).toHaveLength(1);
+});
+
 it('serializes canonical tools once with explicit Unicode excerpt/media omissions and no reasoning', async () => {
     await getDb().messages.update('m1', { data: { content: 'Spoken reply', reasoning_text: 'PRIVATE_REASONING_EXCLUDE', tool_calls: [{ id: 'call', name: 'lookup', args: 'α'.repeat(5000), status: 'complete', result: 'DUPLICATE_EMBEDDED_OUTPUT' }] } });
     await getDb().messages.put({ id: 'tool', thread_id: 'source', role: 'tool', index: 1.5, pending: false, deleted: false, created_at: 1, updated_at: 1, clock: 1,
         data: { content: `CANONICAL_START${'😀'.repeat(10000)}CANONICAL_END`, tool_call_id: 'call', tool_name: 'lookup', parent_assistant_id: 'm1' } });
     await getDb().messages.update('m2', { file_hashes: JSON.stringify(['owned-hash']), data: { content: `Media caption data:image/png;base64,AAAA ${'Task facts '.repeat(300)}` } });
+    await getDb().messages.update('m3', { data: { content: 'Processed media', tool_calls: [{
+        id: 'media', name: 'convert', status: 'complete',
+        args: JSON.stringify({ input: 'data:video/mp4;base64,QUJD' }),
+        result: 'Poster: data:image/png;base64,' + 'A'.repeat(9000) + ' (saved)',
+    }] } });
     await generate(); const body = bodyAt();
+    expect(body).not.toContain('base64,');
+    expect(body).toContain('Poster: [Media payload omitted] (saved)');
     expect(body).toContain('CANONICAL_START'); expect(body).toContain('CANONICAL_END'); expect(body).toContain('middle omitted');
-    expect(body).not.toContain('DUPLICATE_EMBEDDED_OUTPUT'); expect(body).not.toContain('PRIVATE_REASONING_EXCLUDE'); expect(body).not.toContain('base64,AAAA');
+    expect(body).not.toContain('DUPLICATE_EMBEDDED_OUTPUT'); expect(body).not.toContain('PRIVATE_REASONING_EXCLUDE');
     expect(body).toContain('Media caption'); expect(body).toContain('owned-hash'); expect(body).toContain('Image/PDF/audio contents omitted');
     const record = toolRecord(body);
     expect(record.display_index).toBe(3);

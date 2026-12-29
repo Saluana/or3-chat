@@ -7,9 +7,11 @@ import {
     getUserApiKeyGeneration,
 } from '~/core/auth/useUserApiKey';
 import { captureProjectOperation } from './operation';
+import { projectSearchText, projectSearchWords } from './search-passages';
 import { readDecisionModel, resolveFastModel, resolveLocalInference } from '~/utils/fast-model';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import {
+    PROJECT_MEMORY_LIMIT,
     readProjectPolicy,
     resolveChatProject,
     prepareProjectMemory,
@@ -87,8 +89,10 @@ export function createAutomaticMemoryCapture() {
     >();
     const flush = async (key: string) => {
         const job = jobs.get(key);
-        if (!job || job.running) return;
+        if (!job) return;
         clearTimeout(job.timer);
+        job.timer = undefined;
+        if (job.running) return;
         job.running = true;
         const assistantId = job.assistantId;
         job.ids.clear();
@@ -111,10 +115,12 @@ export function createAutomaticMemoryCapture() {
             } else reportMemoryInferenceFailure(error, 'capture');
         } finally {
             job.running = false;
-            if (jobs.get(key) !== job) return;
-            if (job.ids.size)
-                job.timer = setTimeout(() => void flush(key), 10000);
-            else jobs.delete(key);
+            const pending = jobs.get(key);
+            if (pending !== job) return;
+            // Keep the idle deadline of the last completion. If it already
+            // elapsed or three turns accumulated, the next batch is due now.
+            if (!pending.ids.size) jobs.delete(key);
+            else if (pending.timer === undefined) void flush(key);
         }
     };
     return {
@@ -157,7 +163,7 @@ export function createAutomaticMemoryCapture() {
                 job.assistantId = event.assistantId;
                 job.ids.add(event.assistantId);
                 clearTimeout(job.timer);
-                if (job.ids.size >= 3 && !job.running) void flush(key);
+                if (job.ids.size >= 3) void flush(key);
                 else job.timer = setTimeout(() => void flush(key), 10000);
             } catch {
                 /* Revoked/completed old workspace: no auxiliary work. */
@@ -244,9 +250,9 @@ export async function captureAutomaticMemories(
         .where('[postType+title]')
         .equals([PROJECT_POST_TYPES.memory, projectId])
         .filter((row) => !row.deleted)
-        .limit(501)
+        .limit(PROJECT_MEMORY_LIMIT + 1)
         .toArray();
-    if (memoryRows.length > 500) return;
+    if (memoryRows.length > PROJECT_MEMORY_LIMIT) return;
     // Dismissed references aid semantic deduplication but never consume live
     // capacity. Bound retained history independently of the live catalog.
     const dismissedRows = await scope.db.posts
@@ -260,11 +266,10 @@ export async function captureAutomaticMemories(
         const value = readPersistedProjectRecord(ProjectMemorySchema, row.content);
         return value ? [{ row, value }] : [];
     });
-    const freshText = rows
+    const freshText = projectSearchText(rows
         .filter((row) => row.index > lastIndex)
         .map(messageText)
-        .join(' ')
-        .toLowerCase();
+        .join(' '));
     // Cache substring checks for this batch only. Repeated terms still count each time.
     const matches = new Map<string, boolean>();
     const matchesFreshText = (term: string) => {
@@ -277,7 +282,7 @@ export async function captureAutomaticMemories(
     const existing = memories.length < 2 ? memories : memories
         .map((memory) => ({
             memory,
-            score: (memory.value.text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+            score: projectSearchWords(memory.value.text)
                 .filter(matchesFreshText).length,
         }))
         .sort((a, b) => b.score - a.score)
@@ -416,9 +421,9 @@ export async function captureAutomaticMemories(
                 .where('[postType+title]')
                 .equals([PROJECT_POST_TYPES.memory, projectId])
                 .filter(row => !row.deleted)
-                .limit(501)
+                .limit(PROJECT_MEMORY_LIMIT + 1)
                 .toArray();
-            if (currentMemories.length > 500) throw new StaleMemoryError('Memory catalog changed.');
+            if (currentMemories.length > PROJECT_MEMORY_LIMIT) throw new StaleMemoryError('Memory catalog changed.');
             const currentValues = currentMemories.map((row) => ({
                 row,
                 value: readPersistedProjectRecord(ProjectMemorySchema, row.content),
@@ -426,17 +431,22 @@ export async function captureAutomaticMemories(
             let automaticCount = currentValues.filter(
                 ({ row, value }) => !row.deleted && value?.origin === 'automatic',
             ).length;
-            const known = new Set([...currentValues, ...memories.filter(({ row }) => row.deleted)].flatMap(({ value }) => value ? [normalized(value.text)] : []));
+            // A save deleted or edited during inference must not be recreated
+            // under a new automatic ID. Check both the snapshot and live rows.
+            const known = new Set([...currentValues, ...memories].flatMap(({ value }) =>
+                value ? [normalized(value.text)] : []));
             let liveCount = currentMemories.length;
             const selected: T[] = [];
             for (const item of items) {
                 if (known.has(normalized(item.candidate.text))) continue;
                 if (item.prior) {
+                    // Two corrections to one row cannot both commit against its original clock.
+                    if (selected.some(other => other.id === item.id)) continue;
                     const current = await scope.db.posts.get(item.id);
                     if (!current || current.deleted || current.clock !== item.prior.row.clock
                         || current.content !== item.prior.row.content) continue;
                 } else {
-                    if (automaticCount >= 20 || liveCount >= 500 || await scope.db.posts.get(item.id)
+                    if (automaticCount >= 20 || liveCount >= PROJECT_MEMORY_LIMIT || await scope.db.posts.get(item.id)
                         || await scope.db.tombstones.get('posts:' + item.id)) continue;
                     automaticCount++;
                     liveCount++;

@@ -65,13 +65,15 @@ describe('Plugin V2 package conformance', () => {
         expect(await issueCodes(root)).toContain('nuxt-auto-import');
     });
 
-    it('allows a locally declared identifier that shares an auto-import name', async () => {
+    it.each([
+        "const ref = (value) => ({ value }); export default ref('local');",
+        'export default links => links.map((ref, index) => [index, ref]);',
+    ])('allows local bindings that share auto-import names in %s', async (source) => {
         const root = copyValidFixture();
-        writeFileSync(
-            resolve(root, 'client.mjs'),
-            "const ref = (value) => ({ value }); export default ref('local');\n"
-        );
+        writeFileSync(resolve(root, 'client.mjs'), source);
         expect(await issueCodes(root)).not.toContain('nuxt-auto-import');
+        const sdk = await checkSdkConformance(root);
+        expect(sdk.issues.map((item) => item.code)).not.toContain('nuxt-auto-import');
     });
 
     it('accepts minified host imports in the packed artifact without hiding real bare imports', async () => {
@@ -149,6 +151,20 @@ describe('Plugin V2 package conformance', () => {
             "export default { run(context) { context.features.require('host.contributions'); } };\n"
         );
         expect(await issueCodes(root)).not.toContain('unresolved-bare-import');
+    });
+
+    it('rejects malformed or blank manifest engine ranges before installation', async () => {
+        const root = copyValidFixture();
+        const path = resolve(root, 'or3.manifest.json');
+        const manifest = JSON.parse(readFileSync(path, 'utf8'));
+        manifest.engines = { or3: 'latest', pluginApi: '  ' };
+        writeFileSync(path, JSON.stringify(manifest));
+
+        const result = await checkSdkConformance(root);
+        expect(result.issues).toEqual(expect.arrayContaining([
+            expect.objectContaining({ code: 'manifest-invalid', subject: 'engines.or3' }),
+            expect.objectContaining({ code: 'plugin-api-range-invalid' }),
+        ]));
     });
 
     it('rejects incompatible SDK dependency and manifest API ranges', async () => {

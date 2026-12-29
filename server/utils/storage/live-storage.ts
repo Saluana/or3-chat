@@ -74,21 +74,33 @@ export async function resolveLiveStorageId(
 }
 
 export async function readVerifiedOriginal(response: Response, sizeBytes: number, hash: string) {
-    if (!response.ok || !response.body) throw createError({ statusCode: 404, statusMessage: 'Cloud attachment unavailable' });
+    if (!response.ok || !response.body) {
+        void response.body?.cancel().catch(() => {});
+        throw createError({ statusCode: 404, statusMessage: 'Cloud attachment unavailable' });
+    }
     const reader = response.body.getReader();
     const chunks: Buffer[] = [];
     let length = 0;
+    let completed = false;
     const digest = createHash('sha256');
     try {
         for (;;) {
             const { done, value } = await reader.read();
-            if (done) break;
+            if (done) {
+                completed = true;
+                break;
+            }
             length += value.byteLength;
-            if (length > sizeBytes) { await reader.cancel(); throw createError({ statusCode: 409, statusMessage: 'Cloud attachment size mismatch' }); }
+            if (length > sizeBytes) {
+                throw createError({ statusCode: 409, statusMessage: 'Cloud attachment size mismatch' });
+            }
             digest.update(value);
             chunks.push(Buffer.from(value));
         }
-    } finally { reader.releaseLock(); }
+    } finally {
+        if (!completed) await reader.cancel().catch(() => {});
+        reader.releaseLock();
+    }
     if (length !== sizeBytes || digest.digest('hex') !== hash.slice(7))
         throw createError({ statusCode: 409, statusMessage: 'Cloud attachment integrity mismatch' });
     return Buffer.concat(chunks, length);

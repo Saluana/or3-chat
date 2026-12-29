@@ -136,6 +136,22 @@ describe('useImageSearch', () => {
         ).toBe(true);
     });
 
+    it('filters by the full MIME type even when the index matches the shared image token', async () => {
+        summaries = ref([
+            summary('a', 'photo.png'),
+            { ...summary('b', 'map.jpg'), mime_type: 'image/jpeg' },
+        ]);
+        // Orama splits image/png at the slash and returns either token.
+        searchState.hitsOverride = summaries.value.map(row => ({
+            id: row.hash, name: row.name, mime: row.mime_type,
+        }));
+        const search = scope.run(() => useImageSearch(summaries))!;
+        search.query.value = 'image/png';
+        await nextTick();
+        await search.search();
+        expect([...(search.matches.value ?? [])]).toEqual(['a']);
+    });
+
     it('falls back to a whole-corpus substring scan when Orama fails', async () => {
         const docs = [
             { id: 'h1', name: 'sunset-beach.png', mime: 'image/png' },
@@ -170,6 +186,24 @@ describe('useImageSearch', () => {
         await search.search();
 
         expect([...(search.matches.value ?? [])]).toEqual(['h1']);
+    });
+
+    it('completes an explicit search in the same tick as a query change', async () => {
+        vi.useFakeTimers();
+        try {
+            searchState.corpus = [{ id: 'a1', name: 'alpha.png', mime: 'image/png' }];
+            summaries = ref([summary('a1', 'alpha.png')]);
+            const search = scope.run(() => useImageSearch(summaries))!;
+            search.query.value = 'alpha';
+            await search.search();
+
+            expect(search.status.value).toBe('ready');
+            expect([...(search.matches.value ?? [])]).toEqual(['a1']);
+            await vi.advanceTimersByTimeAsync(120);
+            expect(searchState.calls).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('drops stale search completions when the query changes', async () => {

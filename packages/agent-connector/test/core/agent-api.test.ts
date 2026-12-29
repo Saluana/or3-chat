@@ -162,6 +162,26 @@ test('the outcome of a lost send is known without sending again', async (t) => {
     assert.equal((await f.ask('GET', connectorApi.queued(other.id, 'two'))).status, 404);
 });
 
+test('a returning listener reloads when deleted chats no longer fit in replay', async t => {
+    const { api, store, generations } = await setup(t);
+    const client = api.connect({ kind: 'owner', from: 'window' });
+    const chats = Array.from({ length: 65 }, (_, i) =>
+        store.createThread(owner, { bindingId: 'binding', title: 'Chat ' + i }));
+    const cursor = store.latestSeq();
+    const replay = () => {
+        const events: ApiEvent[] = [];
+        const close = client.subscribe({ send: item => void events.push(item), end() {} }, cursor);
+        close();
+        return events;
+    };
+    for (const [i, chat] of chats.entries()) {
+        if (i === 64) assert.equal(replay().filter(item => item.type === 'deleted').length, 64);
+        const result = await client.request({ method: 'DELETE', path: connectorApi.thread(chat.id), body: generations });
+        assert.equal(result.status, 200);
+    }
+    assert.ok(replay().some(item => item.type === 'reset' && item.seq === store.latestSeq()));
+});
+
 test('a slow listener is told to reload instead of missing events', async (t) => {
     const f = await setup(t);
     const heard: ApiEvent[] = [];

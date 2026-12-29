@@ -22,6 +22,7 @@ import type {
     SendTurnParams,
     SendTurnResult,
     TurnState,
+    TurnReceipt,
 } from '../types.ts';
 
 export const SIMULATED_SCENARIOS = [
@@ -75,6 +76,7 @@ interface Turn {
     result: Promise<SendTurnResult>;
     cancelled: boolean;
     refusesCancel: boolean;
+    answerLost?: boolean;
     /** Streamed so far and not yet part of a complete message. */
     text: string;
     messageId: string;
@@ -101,6 +103,7 @@ export class SimulatedAdapter implements AgentAdapter {
     private readonly failedResumes = new Set<string>();
     private readonly summaries = new Map<string, string>();
     private readonly turns = new Map<string, Turn>();
+    private readonly receipts = new Map<string, TurnReceipt>();
     private readonly pending = new Map<string, Pending>();
 
     constructor(options: SimulatedAdapterOptions = {}) {
@@ -148,7 +151,7 @@ export class SimulatedAdapter implements AgentAdapter {
     }
 
     async sendTurn(params: SendTurnParams): Promise<SendTurnResult> {
-        const previous = this.turns.get(params.requestId);
+        const previous = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (previous) {
             if (previous.remoteSessionId !== params.remoteSessionId) {
                 throw new AgentAdapterError('duplicate_request', 'This request belongs to another session.');
@@ -188,7 +191,8 @@ export class SimulatedAdapter implements AgentAdapter {
             const turn = this.turns.get(params.requestId);
             if (turn && event.type === 'message.delta') turn.text += event.delta;
             if (turn && event.type === 'message.complete') turn.text = '';
-            this.deliver(params, event);
+            const saved = this.deliver(params, event);
+            if (turn && event.type === 'message.complete' && !saved) turn.answerLost = true;
             return event;
         };
 
@@ -214,7 +218,12 @@ export class SimulatedAdapter implements AgentAdapter {
             emit,
         };
         this.turns.set(params.requestId, turn);
-        turn.result = this.run(scenario, params, turn);
+        turn.result = this.run(scenario, params, turn).finally(() => {
+            const { remoteSessionId, status, result } = turn;
+            if (status === 'running') return;
+            this.turns.delete(params.requestId);
+            this.receipts.set(params.requestId, { remoteSessionId, status, result });
+        });
         return turn.result;
     }
 
@@ -222,7 +231,7 @@ export class SimulatedAdapter implements AgentAdapter {
         remoteSessionId: string;
         requestId: string;
     }): Promise<{ requested: boolean; confirmed: boolean }> {
-        const turn = this.turns.get(params.requestId);
+        const turn = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (!turn || turn.remoteSessionId !== params.remoteSessionId || turn.status !== 'running') {
             return { requested: false, confirmed: turn?.status === 'cancelled' };
         }
@@ -271,7 +280,7 @@ export class SimulatedAdapter implements AgentAdapter {
         remoteSessionId: string;
         requestId: string;
     }): Promise<'completed' | 'running' | 'uncertain' | 'not_found'> {
-        const turn = this.turns.get(params.requestId);
+        const turn = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (!turn || turn.remoteSessionId !== params.remoteSessionId) return 'not_found';
         if (turn.status === 'completed') return 'completed';
         return turn.status === 'running' ? 'running' : 'uncertain';
@@ -301,11 +310,20 @@ export class SimulatedAdapter implements AgentAdapter {
             }
             return true;
         };
-        const complete = (text: string, finalOnly = false): SendTurnResult => {
-            emit({ type: 'message.complete', messageId, text, finalOnly });
+        const finish = (): SendTurnResult => {
+            // Replayed events have the same ID and the runtime ignores them.
+            if (turn.answerLost) {
+                turn.status = 'uncertain';
+                state('uncertain');
+                return { accepted: true, completed: false, uncertain: true };
+            }
             turn.status = 'completed';
             state('completed');
             return { accepted: true, completed: true };
+        };
+        const complete = (text: string, finalOnly = false): SendTurnResult => {
+            emit({ type: 'message.complete', messageId, text, finalOnly });
+            return finish();
         };
 
         // Start on a later tick so `sendTurn` has registered the turn.
@@ -404,9 +422,7 @@ export class SimulatedAdapter implements AgentAdapter {
             sent.push(done);
             if (scenario === 'duplicate_delivery') this.deliver(params, { ...done });
             else for (const event of sent) this.deliver(params, { ...event });
-            turn.status = 'completed';
-            state('completed');
-            return { accepted: true, completed: true };
+            return finish();
         }
 
         // happy_stream, and forgot_session (whose turn succeeds, then the session is lost).
@@ -496,11 +512,12 @@ export class SimulatedAdapter implements AgentAdapter {
         turn.text = '';
     }
 
-    private deliver(params: SendTurnParams, event: AdapterEvent): void {
+    private deliver(params: SendTurnParams, event: AdapterEvent): boolean {
         try {
             params.onEvent(event);
+            return true;
         } catch {
-            // A consumer error must not change what the agent did.
+            return false;
         }
     }
 

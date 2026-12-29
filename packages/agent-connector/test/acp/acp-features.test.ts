@@ -136,6 +136,15 @@ describe('questions', () => {
     const schema = (properties: Record<string, unknown>, required: string[] = [], message = 'Pick') =>
         ({ message, requestedSchema: { type: 'object', properties, required } });
 
+    it('distinguishes an explicit empty-string choice from a missing answer', () => {
+        const form = describeForm(schema({
+            prefix: { type: 'string', oneOf: [{ const: '', title: 'No prefix' }, { const: 'dev-' }] },
+        }, ['prefix']), redact);
+        assert.ok(form && form !== 'secret');
+        assert.equal(checkAnswers(form.fields, {}), undefined);
+        assert.deepEqual(checkAnswers(form.fields, { prefix: '' }), { prefix: '' });
+    });
+
     it('describes every field type the spec has and checks answers against its rules', () => {
         const form = describeForm(schema({
             name: { type: 'string', title: 'Name', minLength: 2, maxLength: 5, pattern: '^[a-z]+$' },
@@ -165,6 +174,14 @@ describe('questions', () => {
             assert.equal(checkAnswers(form.fields, input), undefined, JSON.stringify(wrong));
         }
         assert.equal(checkAnswers(form.fields, null), undefined);
+    });
+
+    it('checks the calendar day of a date-time answer before applying its offset', () => {
+        const form = describeForm(schema({ when: { type: 'string', format: 'date-time' } }), redact);
+        assert.ok(form && form !== 'secret');
+        const leapDay = { when: '2024-02-29T23:30:00-08:00' };
+        assert.deepEqual(checkAnswers(form.fields, leapDay), leapDay);
+        assert.equal(checkAnswers(form.fields, { when: '2025-02-29T23:30:00-08:00' }), undefined);
     });
 
     it('limits the time an agent\'s pattern may take', () => {
@@ -250,6 +267,16 @@ describe('questions', () => {
         ...(required ? { required: ['color'] } : {}),
     });
 
+    it('links a Codex note even when it precedes its required question in the schema', () => {
+        const { color, color_note } = choice(true).properties;
+        const form = describeForm(schema({ color_note, color }, ['color']), redact);
+        assert.ok(form && form !== 'secret');
+        const answers = { color_note: 'Teal' };
+        assert.deepEqual(checkAnswers(form.fields, answers), answers);
+        assert.equal(form.others.get('color'), 'None of the above');
+        assert.equal(answerMessage(form.fields, answers), '> Which color?\n\nTeal');
+    });
+
     it('takes an answer in the owner\'s own words instead of a choice', async () => {
         const { adapter, events, send } = await setup();
         const running = send('[elicit]' + JSON.stringify({ requestedSchema: choice(true) }));
@@ -291,6 +318,19 @@ describe('questions', () => {
 });
 
 describe('thinking', () => {
+    it('counts thought separators toward the limit and only reports actual truncation', () => {
+        const out: string[] = [];
+        const stream = new ReasoningStream(text => text, delta => out.push(delta));
+        for (let i = 0; i < 64; i++) stream.push('x'.repeat(998), String(i));
+        stream.push('ok');
+        stream.flush();
+        assert.equal(out.join('').length, 64_000);
+        assert.ok(out.join('').endsWith('ok'));
+        stream.push('more');
+        stream.flush();
+        assert.equal(out.join('').slice(64_000), '\n\n[The rest of the thinking is not shown.]');
+    });
+
     it('never lets a secret through, however it is split', () => {
         const secret = 'hunter2-very-private';
         const text = `First I look at the file. password: ${secret}abc then Bearer abcdefgh12345678 and go on with more words after it, ` +

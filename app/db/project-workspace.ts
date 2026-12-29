@@ -30,12 +30,15 @@ import {
     type ProjectSettings,
     type ProjectMemoryInput,
     type ProjectSourceInput,
+    type SourceRevision,
 } from '~~/shared/projects/workspace';
 
 export const projectSettingsId = (projectId: string) =>
     `project-settings-${projectId}`;
-// Extraction itself has a 30-second deadline; allow a short persistence grace.
-export const PROJECT_INTAKE_TIMEOUT_SECONDS = 45;
+// Keep the default lease and allow persistence time after longer extraction deadlines.
+export const PROJECT_INTAKE_TIMEOUT_SECONDS = Math.max(
+    45, Math.ceil(policyNumber('files.indexing.projectTimeoutMs', 30_000) / 1000) + 15,
+);
 export const PROJECT_MEMORY_LIMIT = policyNumber('projects.memory.maxEntriesPerProject', 500);
 export interface ProjectRecord<T> {
     row: Post;
@@ -53,6 +56,13 @@ export async function readProjectPolicy(db: Or3DB, projectId: string) {
             ? readProjectSettings(settingsRow.content)
             : { ...defaultProjectSettings(), brief: project.description ?? '' };
     return { project, settings, settingsRow: settingsRow && !settingsRow.deleted ? settingsRow : undefined };
+}
+
+function displayedRevision(revision: SourceRevision): SourceRevision {
+    return revision.status === 'processing' &&
+        nowSec() >= (revision.processing_started_at ?? revision.created_at) + PROJECT_INTAKE_TIMEOUT_SECONDS
+        ? { ...revision, status: 'failed', coverage: 'none', error: 'Processing was interrupted. Retry this revision.' }
+        : revision;
 }
 
 export async function readProjectWorkspace(db: Or3DB, projectId: string) {
@@ -74,10 +84,7 @@ export async function readProjectWorkspace(db: Or3DB, projectId: string) {
     const sources = await read(PROJECT_POST_TYPES.source, (content) => {
         const source = readPersistedProjectRecord(ProjectSourceSchema, content);
         if (!source) return null;
-        return { ...source, revisions: source.revisions.map(revision =>
-            revision.status === 'processing' && nowSec() >= (revision.processing_started_at ?? revision.created_at) + PROJECT_INTAKE_TIMEOUT_SECONDS
-                ? { ...revision, status: 'failed' as const, coverage: 'none' as const, error: 'Processing was interrupted. Retry this revision.' }
-                : revision) };
+        return { ...source, revisions: source.revisions.map(displayedRevision) };
     });
     // Documents are live sources: resolve their current title on read so local
     // and synced renames also update existing bindings and live queries.
@@ -517,6 +524,14 @@ export function prepareProjectSourceWrite(
     expected: ProjectRecordExpectation = null,
 ) {
     const value = ProjectSourceSchema.parse(input);
+    // Expiration is a read-time status. A mode-only edit must retain the
+    // stored revisions so an unavailable source can still be turned off.
+    if (expected && typeof expected === 'object' && value.mode === 'off') {
+        const prior = readPersistedProjectRecord(ProjectSourceSchema, expected.content);
+        if (prior && prior.mode !== 'off' && JSON.stringify(value.revisions) === JSON.stringify(
+            ProjectSourceSchema.shape.revisions.parse(prior.revisions.map(displayedRevision)),
+        )) value.revisions = prior.revisions;
+    }
     const hashes = value.revisions.flatMap((r) =>
         [r.original_hash, r.text_hash].filter((hash): hash is string => !!hash),
     );

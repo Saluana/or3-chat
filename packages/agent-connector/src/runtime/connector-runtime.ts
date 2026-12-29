@@ -534,6 +534,7 @@ export class ConnectorRuntime implements AdapterRuntime {
             requireCurrent();
             const source = await adapter.openSession({
                 threadId: thread.id, workingDirectory: folderOf(binding, thread), resumeSessionId: sourceId,
+                summaryContext: thread.summaryText,
             });
             requireCurrent();
             if (!source.resumed || source.remoteSessionId !== sourceId) throw Error('session_resume_failed');
@@ -605,12 +606,16 @@ export class ConnectorRuntime implements AdapterRuntime {
     }
     async removeThread(binding: AgentBinding, thread: AgentThread, deleteAgentCopy: boolean) {
         const adapter = this.live(binding);
-        const sessionId = thread.remoteSessionId;
+        const sessionId = thread.remoteSessionId ?? adapter?.getOpenSessionId?.(thread.id);
         try {
-            if (sessionId) await adapter?.closeSession?.(sessionId);
-            if (!deleteAgentCopy || !sessionId) return;
-            if (!adapter?.deleteSession) throw Error('agent_offline');
-            await adapter.deleteSession(sessionId);
+            if (!sessionId) return;
+            if (thread.remoteSessionId) await adapter?.closeSession?.(sessionId);
+            if (deleteAgentCopy) {
+                if (!adapter?.deleteSession) throw Error('agent_offline');
+                await adapter.deleteSession(sessionId);
+            }
+            // Before the first prompt only the adapter knows the ID. Keep it if deletion failed.
+            if (!thread.remoteSessionId) await adapter?.closeSession?.(sessionId);
         } catch (error) {
             throw Error(safeCode(error));
         }
@@ -756,8 +761,9 @@ export class ConnectorRuntime implements AdapterRuntime {
                     store.releaseRejectedSession(this.ownerId, turn.requestId, session.remoteSessionId);
                 return notSent(isSafeErrorCode(result.code) ? result.code : 'agent_error');
             }
-            // Agents only store a title for a session that has a message in it.
-            if (result.completed && !thread.remoteSessionId) {
+            // A failed first prompt can leave a session ID before the agent can store a title.
+            if (result.completed && (!thread.remoteSessionId ||
+                (thread.titleLocked && !store.hasOtherCompletedTurn(this.ownerId, thread.id, turn.requestId)))) {
                 const named = store.getThread(this.ownerId, thread.id);
                 if (named.titleLocked) void this.renameSession(binding, named).catch(() => {});
             }
@@ -829,7 +835,9 @@ export class ConnectorRuntime implements AdapterRuntime {
                             : { ...base, type: 'question.prompt', question: { ...a, kind: 'question' } },
                     );
                     if (!a.detached) this.#prompts.set(a.approvalId, adapter);
-                } catch {
+                } catch (error) {
+                    // Detached questions have no live request to decline. Let the adapter record its fallback.
+                    if (a.detached) throw error;
                     void adapter.resolvePermission({ approvalId: a.approvalId, decision: 'deny' }).catch(() => {});
                 }
                 return;

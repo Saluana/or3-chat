@@ -60,6 +60,7 @@ export function describeForm(params: unknown, redact: ReturnType<typeof createRe
     const rawMessage = typeof params.message === 'string' ? params.message : '';
     const text = (value: unknown, max: number) => (typeof value === 'string' ? oneLine(redact(value), max) : '');
     const fields: AgentQuestionField[] = [];
+    const notes = new Map<AgentQuestionField, string>();
     const others = new Map<string, string>();
     for (const [id, property] of properties) {
         if (!isIdentifier(id) || id === '__proto__' || !isObject(property)) return undefined;
@@ -80,8 +81,15 @@ export function describeForm(params: unknown, redact: ReturnType<typeof createRe
         ) {
             return 'secret';
         }
-        const question = meta.role === 'user_note' && fields.find((other) => other.id === meta.questionId);
-        if (question && field.type === 'text') {
+        if (meta.role === 'user_note' && field.type === 'text' && typeof meta.questionId === 'string')
+            notes.set(field, meta.questionId);
+        fields.push(field);
+    }
+
+    // JSON object properties can arrive in either order.
+    for (const [field, questionId] of notes) {
+        const question = fields.find(other => !notes.has(other) && other.id === questionId);
+        if (question) {
             field.noteFor = question.id;
             const last = question.options?.at(-1);
             if (question.options && question.options.length > 1 && last?.value === OTHER_CHOICE && /\bnote\b/i.test(last.description ?? '')) {
@@ -89,7 +97,6 @@ export function describeForm(params: unknown, redact: ReturnType<typeof createRe
                 others.set(question.id, last.value);
             }
         }
-        fields.push(field);
     }
 
     const timeoutMs = optionalNumber(codexMeta(params).autoResolutionMs);

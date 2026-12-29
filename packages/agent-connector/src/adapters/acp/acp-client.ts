@@ -26,6 +26,7 @@ import type {
     SendTurnResult,
     SteerOutcome,
     SteerParams,
+    TurnReceipt,
 } from '../types.ts';
 import {
     buildAcpLaunch,
@@ -120,6 +121,7 @@ type EventBody = AdapterEvent extends infer E
 interface Turn {
     remoteSessionId: string;
     requestId: string;
+    messageId: string;
     status: 'running' | 'completed' | 'cancelled' | 'failed' | 'uncertain';
     accepted: boolean;
     toolActivity: boolean;
@@ -245,8 +247,9 @@ export class AcpAdapter implements AgentAdapter {
     private readonly sessions = new Map<string, Session>();
     /** Sessions being loaded, with the number of history updates replayed. */
     private readonly loading = new Map<string, number>();
-    /** Kept across reconnects so a dispatched request is never sent twice. */
     private readonly turns = new Map<string, Turn>();
+    /** Kept across reconnects so a dispatched request is never sent twice. */
+    private readonly receipts = new Map<string, TurnReceipt>();
     private readonly permissions = new Map<string, PendingCard>();
     /** Sessions that could not be resumed. Nothing is ever sent to them. */
     private readonly failedResumes = new Set<string>();
@@ -550,6 +553,7 @@ export class AcpAdapter implements AgentAdapter {
         if (running) await this.settled(running);
         if (this.runningTurn(remoteSessionId)) throw new AgentAdapterError('agent_still_running', 'The agent has not stopped yet.');
         this.sessions.delete(remoteSessionId);
+        this.subagents.closeRoot(remoteSessionId);
         this.earlyCommands.delete(remoteSessionId);
         this.pendingSummaries.delete(remoteSessionId);
         this.failedResumes.delete(remoteSessionId);
@@ -568,6 +572,10 @@ export class AcpAdapter implements AgentAdapter {
         }
     }
 
+    getOpenSessionId(threadId: string): string | undefined {
+        for (const [id, session] of this.sessions) if (session.threadId === threadId) return id;
+    }
+
     async openSession(params: OpenSessionParams): Promise<OpenSessionResult> {
         const transport = this.assertConnected();
         const cwd = prepareWorkingDirectory(params.workingDirectory, { homeDir: this.options.homeDir });
@@ -578,13 +586,13 @@ export class AcpAdapter implements AgentAdapter {
         // the first prompt. Empty sessions need not survive a connector restart.
         let replaced: Session | undefined;
         if (!resumeSessionId) {
-            for (const [remoteSessionId, session] of this.sessions) {
-                if (session.threadId !== threadId) continue;
+            const remoteSessionId = this.getOpenSessionId(threadId);
+            if (remoteSessionId) {
+                const session = this.sessions.get(remoteSessionId)!;
                 if (session.cwd === cwd) return { remoteSessionId, resumed: false, resumeSupported };
                 // A session cannot change folder. This one has had no message, so start it again there.
                 await this.closeSession(remoteSessionId);
                 replaced = session;
-                break;
             }
         }
         if (resumeSessionId) {
@@ -672,7 +680,7 @@ export class AcpAdapter implements AgentAdapter {
     }
 
     async sendTurn(params: SendTurnParams): Promise<SendTurnResult> {
-        const previous = this.turns.get(params.requestId);
+        const previous = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (previous) {
             if (previous.remoteSessionId !== params.remoteSessionId) {
                 throw new AgentAdapterError('duplicate_request', 'This request belongs to another session.');
@@ -711,11 +719,16 @@ export class AcpAdapter implements AgentAdapter {
             return notDispatched('not_sent', 'This agent session does not offer that model.');
         }
 
+        // A session ID can already fill the journal's entire identifier budget.
+        // Leave room for both event sequence numbers and the :question suffix.
+        const combined = `${params.remoteSessionId}:${params.requestId}`;
+        const messageId = isIdentifier(`${combined}:${Number.MAX_SAFE_INTEGER}`) ? combined : randomUUID();
         const messageSeq = { value: 0 };
         let markDone: () => void = () => {};
         const turn: Turn = {
             remoteSessionId: params.remoteSessionId,
             requestId: params.requestId,
+            messageId,
             status: 'running',
             accepted: false,
             toolActivity: false,
@@ -732,7 +745,7 @@ export class AcpAdapter implements AgentAdapter {
                 messageSeq.value += 1;
                 const event = {
                     ...body,
-                    eventId: `${params.remoteSessionId}:${params.requestId}:${messageSeq.value}`,
+                    eventId: `${messageId}:${messageSeq.value}`,
                     threadId: params.threadId,
                     requestId: params.requestId,
                     occurredAt: Date.now(),
@@ -749,7 +762,12 @@ export class AcpAdapter implements AgentAdapter {
         // Registered before any await so a concurrent retry cannot dispatch twice.
         this.turns.set(params.requestId, turn);
         turn.result = this.runTurn(transport, session, turn, params, attachments).finally(() => {
-            turn.media = [];
+            const { remoteSessionId, status, result } = turn;
+            // neverSent has already removed refusals that can safely be retried.
+            if (status !== 'running' && this.turns.get(turn.requestId) === turn) {
+                this.turns.delete(turn.requestId);
+                this.receipts.set(turn.requestId, { remoteSessionId, status, result });
+            }
             markDone();
         });
         return turn.result;
@@ -877,7 +895,7 @@ export class AcpAdapter implements AgentAdapter {
             saved = turn.emit({
                 type: 'message.complete',
                 ...(turn.media.length ? { media: turn.media } : {}),
-                messageId: `${turn.remoteSessionId}:${turn.requestId}`,
+                messageId: turn.messageId,
                 text: turn.text,
                 finalOnly: false,
                 stopReason,
@@ -886,7 +904,7 @@ export class AcpAdapter implements AgentAdapter {
         if (turn.missedQuestion) {
             turn.emit({
                 type: 'message.complete',
-                messageId: `${turn.remoteSessionId}:${turn.requestId}:question`,
+                messageId: `${turn.messageId}:question`,
                 role: 'system',
                 text: 'The agent asked a question that OR3 can’t show. Ask it to write the question in the chat.',
                 finalOnly: true,
@@ -967,7 +985,7 @@ export class AcpAdapter implements AgentAdapter {
         remoteSessionId: string;
         requestId: string;
     }): Promise<{ requested: boolean; confirmed: boolean }> {
-        const turn = this.turns.get(params.requestId);
+        const turn = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (!turn || turn.remoteSessionId !== params.remoteSessionId || turn.status !== 'running') {
             return { requested: false, confirmed: turn?.status === 'cancelled' };
         }
@@ -1014,7 +1032,7 @@ export class AcpAdapter implements AgentAdapter {
         remoteSessionId: string;
         requestId: string;
     }): Promise<'completed' | 'running' | 'uncertain' | 'not_found'> {
-        const turn = this.turns.get(params.requestId);
+        const turn = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (!turn || turn.remoteSessionId !== params.remoteSessionId) return 'not_found';
         if (turn.status === 'completed') return 'completed';
         // ACP v1 cannot query a past turn, so everything else stays unconfirmed.
@@ -1120,10 +1138,9 @@ export class AcpAdapter implements AgentAdapter {
     /** A question the agent isn't waiting on. It outlives this turn, so nothing here keeps track of it. */
     private showForm(turn: Turn, params: unknown): void {
         const form = this.readForm(turn, params);
-        if (!form) turn.missedQuestion = true;
-        else turn.emit({
+        if (!form || !turn.emit({
             ...this.formEvent(form), approvalId: `ask-${randomUUID()}`, expiresAt: Date.now() + DETACHED_QUESTION_MS, detached: true,
-        });
+        })) turn.missedQuestion = true;
     }
 
     /** Answers are information for the agent. They never grant a permission. */
@@ -1270,7 +1287,7 @@ export class AcpAdapter implements AgentAdapter {
                 if (turn.text.length > AUTH_NOTICE_LIMIT) this.accept(turn);
                 turn.emit({
                     type: 'message.delta',
-                    messageId: `${sessionId}:${turn.requestId}`,
+                    messageId: turn.messageId,
                     delta,
                 });
                 return;
@@ -1389,7 +1406,7 @@ export class AcpAdapter implements AgentAdapter {
         if (!turn.text) return;
         turn.emit({
             type: 'message.incomplete',
-            messageId: `${turn.remoteSessionId}:${turn.requestId}`,
+            messageId: turn.messageId,
             text: turn.text,
             incomplete: true,
         });

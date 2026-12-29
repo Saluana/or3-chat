@@ -53,7 +53,8 @@ export function sanitizeDownloadFilename(value: string | undefined): string {
     .replace(/[\\/]+/g, "_")
     .trim()
     .replace(/^\.+$/, "");
-  return sanitized.slice(0, 180) || "download";
+  // Truncation can split an emoji. Keep complete pairs encodable in filename*.
+  return sanitized.slice(0, 180).replace(/[\uD800-\uDFFF]/gu, "") || "download";
 }
 
 export function resolveDownloadPolicy(

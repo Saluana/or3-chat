@@ -58,17 +58,19 @@ function getWorker(): Worker | null {
     return worker;
 }
 
-function callWorker<T>(message: Omit<Record<string, unknown>, 'id'>): Promise<T> | null {
+async function callWorker<Request extends object, Result>(
+    message: Request, fallback: (request: Request) => Promise<Result>,
+): Promise<Result> {
     const activeWorker = getWorker();
-    if (!activeWorker) return null;
+    if (!activeWorker) return fallback(message);
     const id = `revision-${++requestCounter}`;
-    return new Promise<T>((resolve, reject) => {
-        // Revisions use a JSON wire format. Detach nested Vue proxies as well
-        // as the root; structuredClone/toRaw alone cannot do that recursively.
-        const payload: unknown = JSON.parse(JSON.stringify({ ...message, id }));
+    // Snapshot nested Vue proxies using the revision JSON wire format. Transport
+    // retries must use the same snapshot even if the caller has kept editing.
+    const payload = JSON.parse(JSON.stringify({ ...message, id })) as Request;
+    return new Promise<Result>((resolve, reject) => {
         const timeout = setTimeout(() => retireWorker(activeWorker, new Error('Revision worker timed out.')), WORKER_TIMEOUT_MS);
         pending.set(id, {
-            resolve: (value) => { clearTimeout(timeout); resolve(value as T); },
+            resolve: (value) => { clearTimeout(timeout); resolve(value as Result); },
             reject: (reason) => { clearTimeout(timeout); reject(reason); },
         });
         try {
@@ -76,25 +78,20 @@ function callWorker<T>(message: Omit<Record<string, unknown>, 'id'>): Promise<T>
         } catch (error) {
             retireWorker(activeWorker, error);
         }
+    }).catch((error) => {
+        if (!(error instanceof RevisionWorkerTransportError)) throw error;
+        return fallback(payload);
     });
 }
 
 export function encodeRevisionInWorker(
     snapshot: DocumentRevisionSnapshot
 ): Promise<EncodedDocumentRevision> {
-    const request = callWorker<EncodedDocumentRevision>({ kind: 'encode', snapshot });
-    return request?.catch((error) => {
-        if (!(error instanceof RevisionWorkerTransportError)) throw error;
-        return encodeDocumentRevision(snapshot);
-    }) ?? encodeDocumentRevision(snapshot);
+    return callWorker({ kind: 'encode', snapshot }, request => encodeDocumentRevision(request.snapshot));
 }
 
 export function decodeRevisionInWorker(
     encoded: DecodableDocumentRevision
 ): Promise<DocumentRevisionSnapshot> {
-    const request = callWorker<DocumentRevisionSnapshot>({ kind: 'decode', encoded });
-    return request?.catch((error) => {
-        if (!(error instanceof RevisionWorkerTransportError)) throw error;
-        return decodeDocumentRevision(encoded);
-    }) ?? decodeDocumentRevision(encoded);
+    return callWorker({ kind: 'decode', encoded }, request => decodeDocumentRevision(request.encoded));
 }

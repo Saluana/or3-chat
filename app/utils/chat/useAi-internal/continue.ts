@@ -2,7 +2,7 @@ import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import { addUsageTotals, readMeasuredRequestUsage } from '~~/shared/chat/request-usage';
 import { readRequestUsage, type RequestUsage } from '~~/shared/chat/compaction';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
-import { answerRevisionOf, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
+import { answerRevisionOf, answerRevisionParentId, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
 import { ChatContextAdmissionError, contextAdmissionFailureReason, type ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { BackgroundTrackerConflict } from './background-tracker-conflict';
 import { resolveOpenRouterLegacySelection } from '~~/shared/openrouter/selection';
@@ -304,8 +304,18 @@ export async function continueMessageImpl(
             : await readSelectedLocalRows();
         const anchor = selected.findIndex(row => row.id === target.id);
         if (anchor < 0) return;
-        const all = selected.filter((row, index) => index <= anchor
-            || (row.role === 'tool' && (row.data as Record<string, unknown> | undefined)?.parent_assistant_id === target.id));
+        // Legacy tool rows can omit their parent. Only adjacent results for a
+        // call on the selected answer qualify, even if a later turn reuses IDs.
+        let adjacent = true;
+        const all = selected.filter((row, index) => {
+            if (index <= anchor) return true;
+            if (row.role !== 'tool') { adjacent = false; return false; }
+            if (row.thread_id !== originThreadId) return false;
+            const parent = answerRevisionParentId(row);
+            if (parent !== undefined) return parent === target.id;
+            const callId = (row.data as Record<string, unknown> | undefined)?.tool_call_id;
+            return adjacent && normalizedTarget.toolCalls.some(call => call.id === callId);
+        });
         if (!ownsThread()) return;
 
         // Project history exactly as send does: wire-format tool calls, each
@@ -511,8 +521,18 @@ export async function continueMessageImpl(
                 },
             });
         if (!claimed) throw new ContinuationOwnershipLost();
-        if (isStopped())
+        if (isStopped()) {
+            // Stop can arrive while the committed claim is awaiting after-hooks,
+            // before the request owns a snapshot for normal terminal writeback.
+            await updateMessageRecord(originDb, messageId, {
+                pending: false, error: 'stopped', data: { generation_state: 'aborted' },
+            }, target, latest => {
+                const data = latest?.data as Record<string, unknown> | undefined;
+                return Boolean(latest?.pending && !latest.deleted && data?.generation_id === newStreamId
+                    && data.generation_state === 'streaming' && typeof data.superseded_by !== 'string');
+            });
             throw new DOMException('Continuation cancelled.', 'AbortError');
+        }
         if (!ownsThread()) { request.attached.value = false; return; }
 
         // A rejected claim owns neither persistence nor presentation. In
@@ -573,7 +593,9 @@ export async function continueMessageImpl(
         }
 
         const persistAssistant = makeAssistantPersister(originDb, target, assistantFileHashes, newStreamId);
-        request.persistAssistant = persistAssistant;
+        // Continue extends the answer without executing tools. Its view may be
+        // absent or stale, so leave the original tool history owned by the row.
+        request.persistAssistant = patch => persistAssistant({ ...patch, toolCalls: undefined });
 
         if (useBackground && backgroundAdmissionId) {
             request.backgroundAdmissionId = backgroundAdmissionId;
@@ -631,7 +653,7 @@ export async function continueMessageImpl(
                     background_job_id: result.jobId,
                     background_job_status: 'streaming',
                 },
-            });
+            }, { admissionId: backgroundAdmissionId, generationId: newStreamId, jobId: result.jobId });
             const tracker = ctx.attachBackgroundJob!({
                 jobId: result.jobId,
                 messageId: target.id,
@@ -730,7 +752,10 @@ export async function continueMessageImpl(
 
         let requestUsage: RequestUsage | undefined;
         // A continuation extends the reply, so its request adds to what was already spent.
-        const priorUsageTotals = readRequestUsage((target.data as Record<string, unknown> | null | undefined)?.usage)?.totals;
+        const priorUsage = readRequestUsage((target.data as Record<string, unknown> | null | undefined)?.usage);
+        // Before running totals, only a single-request reply had a complete measurement.
+        const priorUsageTotals = priorUsage?.totals
+            ?? (priorUsage?.iteration === 1 ? addUsageTotals(undefined, priorUsage) : undefined);
         const writeCoalescer = createStreamWriteCoalescer({
             recovery: originDb.name ? {
                 dbName: originDb.name,
@@ -743,7 +768,6 @@ export async function continueMessageImpl(
                     content: current.text,
                     usage: requestUsage,
                     reasoning: current.reasoning_text ?? null,
-                    toolCalls: current.toolCalls ?? undefined,
                     requireCurrent: true,
                 });
             },

@@ -12,13 +12,15 @@ export function normalizeOpenRouterBaseUrl(url: unknown): string {
         const parsed = new URL(trimmed);
         const normalizedPath = parsed.pathname.replace(/\/+$/, '');
         parsed.pathname = normalizedPath || '/';
-        return parsed.toString().replace(/\/$/, '');
+        return parsed.search || parsed.hash ? parsed.toString() : parsed.toString().replace(/\/$/, '');
     } catch {
         return DEFAULT_OPENROUTER_BASE_URL;
     }
 }
 
 export function getOpenRouterChatCompletionsUrl(baseUrl: unknown): string {
-    return `${normalizeOpenRouterBaseUrl(baseUrl)}/chat/completions`;
+    const url = new URL(normalizeOpenRouterBaseUrl(baseUrl));
+    url.pathname = `${url.pathname.replace(/\/+$/, '')}/chat/completions`;
+    return url.toString();
 }
 

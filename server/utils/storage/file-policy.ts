@@ -4,7 +4,11 @@ import { DEFAULT_FILE_POLICY, FILE_POLICY_KEY, FilePolicySchema } from '~~/share
 import { useRuntimeConfig } from '#imports';
 
 function defaultUploadLimit(config: { or3?: { limits?: { maxCloudFileSizeBytes?: number | string } } }) {
-    return Math.min(1024 ** 3, Number(config.or3?.limits?.maxCloudFileSizeBytes ?? DEFAULT_FILE_POLICY.maxUploadBytes));
+    const parsed = Number(config.or3?.limits?.maxCloudFileSizeBytes);
+    const limit = Number.isFinite(parsed) && Math.floor(parsed) >= 1
+        ? Math.floor(parsed)
+        : DEFAULT_FILE_POLICY.maxUploadBytes;
+    return Math.min(1024 ** 3, limit);
 }
 
 export async function readFilePolicy(event: H3Event, workspaceId: string) {

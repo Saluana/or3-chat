@@ -544,7 +544,7 @@ export class FileTransferQueue {
         if (!pending) this.freshDownloads.set(db, pending = new Map());
         let request = pending.get(key);
         if (!request) {
-            request = this.fetchFreshDownload(transfer, context, repair).finally(() => pending.delete(key));
+            request = this.fetchFreshDownload(transfer, context, meta?.size_bytes ?? 0, repair).finally(() => pending.delete(key));
             pending.set(key, request);
         }
         const blob = await request;
@@ -555,6 +555,7 @@ export class FileTransferQueue {
     private async fetchFreshDownload(
         transfer: FileTransfer,
         context: BoundQueueContext,
+        sizeBytes: number,
         repair?: FileBlobRow,
     ): Promise<Blob> {
         this.assertBoundContext(context);
@@ -565,7 +566,7 @@ export class FileTransferQueue {
         this.running.add(localTransfer.id);
         try {
             const blob = await withStorageDeadline(signal => this.doDownload(localTransfer, signal,
-                { ...context, workspaceId, dbName: db.name, db }, undefined, repair), controller.signal, 300_000);
+                { ...context, workspaceId, dbName: db.name, db }, undefined, repair), controller.signal, transferDeadlineMs(sizeBytes));
             this.assertBoundContext(context);
             return blob;
         } finally {
@@ -725,12 +726,6 @@ export class FileTransferQueue {
             const available = this.concurrency - this.running.size;
             const candidates = await this.claimQueuedTransfers(context, available, waitingForHistory);
 
-            if (!candidates.length) {
-                await this.scheduleNextPersistedRetry(context, waitingForHistory);
-                this.localDeferrals = 0;
-                return;
-            }
-
             this.localDeferrals = 0;
             for (const transfer of candidates) {
                 if (!this.isBoundContextCurrent(context) || isBrowserOffline() ||
@@ -755,6 +750,10 @@ export class FileTransferQueue {
                     this.runningUploads.delete(transfer.id);
                     if (!this.localDeferrals) this.scheduleProcessQueue(0);
                 });
+            }
+            // A long transfer must not delay a retry or lease expiry in a free slot.
+            if (this.running.size < this.concurrency && this.isBoundContextCurrent(context) && !isBrowserOffline()) {
+                await this.scheduleNextPersistedRetry(context, waitingForHistory);
             }
         } catch (error) {
             if (!this.retryLocalFailure(error, context, connection)) throw error;
@@ -1491,6 +1490,7 @@ export class FileTransferQueue {
         }
 
         if (!response.ok) {
+            void response.body?.cancel().catch(() => {});
             if ([401, 403, 404, 410, 416].includes(response.status)) this.partialDownloads.delete(transfer.id);
             if (response.status === 404 || response.status === 410) {
                 throw recoverableTransferError(
@@ -1807,6 +1807,9 @@ export class FileTransferQueue {
             return { blob, bytesTotal: contentLength || blob.size };
         } finally {
             signal?.removeEventListener('abort', abortReader);
+            // A progress write can lose its lease while the fetch is still streaming.
+            void reader.cancel().catch(() => {});
+            reader.releaseLock();
         }
     }
 

@@ -4,7 +4,7 @@ import {
     PORTABLE_BOOTSTRAP_READY_EVENT,
     createPortablePlugin,
 } from '@or3/plugin-sdk/portable-runtime';
-import { queuePortableCalls, PORTABLE_CONCURRENCY, type PortableClient, type PortableHostResult } from '@or3/plugin-sdk/portable';
+import { createPortableClient, queuePortableCalls, PORTABLE_CONCURRENCY, type PortableClient, type PortableHostResult } from '@or3/plugin-sdk/portable';
 import type { PortableUiView } from '@or3/plugin-sdk/ui';
 
 /**
@@ -94,6 +94,20 @@ function bootstrap(grants: readonly string[] = ['settings.read', 'ui.dashboard.r
 }
 
 describe('createPortablePlugin', () => {
+    it('still activates when an earlier transport subscriber throws', async () => {
+        let receive!: (event: { data?: unknown }) => void;
+        const client = createPortableClient({
+            addEventListener: (_, listener) => { receive = listener; },
+            postMessage: () => {},
+        });
+        client.onEvent(() => { throw new Error('listener failed'); });
+        const plugin = createPortablePlugin({ manifest, setup() {} }, { client });
+
+        receive({ data: { v: 1, kind: 'event', name: 'runtime.bootstrap', payload: bootstrap() } });
+        await plugin.ready;
+        expect(plugin.active()).toBe(true);
+    });
+
     it('acknowledges the bootstrap only after setup succeeds', async () => {
         const fake = fakeClient();
         const setupCalls: number[] = [];

@@ -23,6 +23,16 @@ const row = (input: Partial<Message> & Pick<Message, 'id' | 'role' | 'index'>): 
 });
 
 describe('canonical transcript projections', () => {
+    it('carries stored multipart text into the next request without serializing media as text', () => {
+        const records = storedMessagesToCanonicalTranscript([row({ id: 'question', role: 'user', index: 1,
+            data: { content: [
+                { type: 'text', text: 'Compare these' },
+                { type: 'image_url', image_url: { url: 'data:image/png;base64,fixture' } },
+                { type: 'text', text: 'Focus on cost' },
+            ] } })]);
+        expect(projectTranscriptForOpenRouter(records)[0]?.content).toBe('Compare these\nFocus on cost');
+    });
+
     it('sends one result per assistant call while retaining duplicate durable records', async () => {
         const rows = [row({ id: 'a', role: 'assistant', index: 1, data: { content: '',
             tool_calls: [{ id: 'replayed', name: 'write', args: '{}', status: 'error' }] } }),
@@ -30,7 +40,9 @@ describe('canonical transcript projections', () => {
             tool_call_id: 'replayed', tool_name: 'write', content: 'Original result' } }),
         row({ id: 'replay-result', role: 'tool', index: 3, data: { parent_assistant_id: 'a',
             tool_call_id: 'replayed', tool_name: 'write', content: 'Replay refused', tool_error: 'Conflicting arguments' } }),
-        row({ id: 'u', role: 'user', index: 4, data: { content: 'Recovery message' } })];
+        row({ id: 'stale', role: 'tool', index: 4, data: { parent_assistant_id: 'a',
+            tool_call_id: 'removed', tool_name: 'write', content: 'Stale result' } }),
+        row({ id: 'u', role: 'user', index: 5, data: { content: 'Recovery message' } })];
         const before = JSON.stringify(rows);
         const records = storedMessagesToCanonicalTranscript(rows);
         const { buildOpenRouterMessages } = await import('~/core/auth/openrouter-build');

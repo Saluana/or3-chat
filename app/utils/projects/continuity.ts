@@ -1,3 +1,4 @@
+import { projectSearchText } from './search-passages';
 import { normalizeProjectData } from '~/utils/projects/normalizeProjectData';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { readCompactionData } from '~~/shared/chat/compaction';
@@ -30,7 +31,7 @@ export async function projectContinuity(
     const legacyIds = normalizeProjectData(state.project.data)
         .filter((entry) => entry.kind === 'chat')
         .map((entry) => entry.id);
-    const legacy = (await scope.db.threads.bulkGet(legacyIds)).filter(
+    const legacy = (await scope.db.threads.bulkGet([...new Set(legacyIds)])).filter(
         (row): row is NonNullable<typeof row> =>
             Boolean(row && !row.project_id),
     );
@@ -59,7 +60,7 @@ export async function projectContinuity(
             continue;
         // Discover relevance from small summaries before validating their often
         // large source history. Only selected candidates pay that cost.
-        const searchable = (thread.title + ' ' + data.summary_markdown).toLowerCase();
+        const searchable = projectSearchText((thread.title ?? '') + ' ' + data.summary_markdown);
         const score = selection?.terms.filter(term => searchable.includes(term)).length ?? 0;
         if (selection && !score) continue;
         candidates.push({ thread, row, data, score });

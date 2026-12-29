@@ -105,7 +105,12 @@ export function resolveReasoningConfig(params: {
 }): OpenRouterReasoningConfig | undefined {
     if (!params.enabled) return undefined;
     const supportedEfforts = getSupportedReasoningEfforts(params.model);
-    if (!supportedEfforts.length && !params.model?.reasoning) return undefined;
+    const reasoning = params.model?.reasoning;
+    // An empty allowlist accepts no effort. Null accepts every effort, even
+    // when the model also offers a token budget.
+    if (!supportedEfforts.length && !reasoning) return undefined;
+    if (reasoning?.supported_efforts?.length === 0)
+        return reasoning.supports_max_tokens ? { max_tokens: 1024 } : { enabled: true };
 
     const effort =
         normalizeReasoningEffort({
@@ -115,10 +120,8 @@ export function resolveReasoningConfig(params: {
         }) ?? DEFAULT_REASONING_EFFORT;
 
     if (
-        params.model?.reasoning?.supports_max_tokens === true &&
-        Array.isArray(params.model.supported_parameters) &&
-        params.model.supported_parameters.includes('reasoning.max_tokens') &&
-        !Array.isArray(params.model.reasoning.supported_efforts)
+        reasoning?.supports_max_tokens && reasoning.supported_efforts === undefined &&
+        params.model?.supported_parameters?.includes('reasoning.max_tokens')
     ) {
         return { max_tokens: 1024 };
     }

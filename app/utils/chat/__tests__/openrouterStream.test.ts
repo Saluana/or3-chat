@@ -149,6 +149,34 @@ describe('openrouterStream', () => {
         });
     });
 
+    it.each(['server', 'direct'])('keeps Online search separate from connector revalidation on the %s route', async route => {
+        if (route === 'direct') localStorage.setItem('or3:server-route-available', JSON.stringify({ available: false, timestamp: Date.now() }));
+        else runtimeConfigMock.public.ssrAuthEnabled = true;
+        const fetchMock = vi.fn().mockResolvedValue(createStreamResponse());
+        vi.stubGlobal('fetch', fetchMock);
+        parseMock.mockImplementationOnce(async function* () {
+            yield { type: 'usage', usage: { prompt_tokens: 100, completion_tokens: 10 } };
+        });
+        const name = 'or3_connector_01234567-0123-4567-89ab-0123456789ab';
+        const connector = { type: 'function' as const, function: { name, description: 'Lookup', parameters: { type: 'object' as const, properties: {} } } };
+        const messages = [{ role: 'user', content: 'Question' }];
+        const events: ORStreamEvent[] = [];
+        for await (const event of openRouterStream({ apiKey: 'synthetic', model: 'vendor/model:online',
+            orMessages: messages, tools: [connector],
+            filterProviderTools: async tools => tools.filter(tool => tool.function.name !== name),
+        })) events.push(event);
+
+        const wire = JSON.parse(fetchMock.mock.calls[0]![1].body);
+        const tools = [{ type: 'openrouter:web_search' }];
+        expect(wire.tools).toEqual(route === 'direct' ? tools : undefined);
+        expect(wire.model).toBe(route === 'direct' ? 'vendor/model' : 'vendor/model:online');
+        expect(wire.tool_choice).toBeUndefined();
+        const configuration = { model: 'vendor/model', stream: true, tools };
+        const expected = await captureUsagePrefix({ model: configuration.model, messages, tools, configuration, countText: countTokensApprox });
+        const usage = events.find(event => event.type === 'usage');
+        expect(usage?.type === 'usage' && usage.requestUsage?.configuration_hash).toBe(expected.configuration_hash);
+    });
+
     it('binds Online usage provenance to the request actually sent upstream', async () => {
         localStorage.setItem('or3:server-route-available', JSON.stringify({ available: false, timestamp: Date.now() }));
         const fetchMock = vi.fn().mockResolvedValue(createStreamResponse());
@@ -630,7 +658,10 @@ describe('openrouterStream', () => {
         expect(localStorage.getItem('or3:server-route-available')).toBeNull();
     });
 
-    it('preserves a pre-header abort and never falls back to another request', async () => {
+    it.each([
+        { name: 'stream', stream: openRouterStream },
+        { name: 'retry wrapper', stream: openRouterStreamWithRetry },
+    ])('preserves a pre-header abort without fallback or replay ($name)', async ({ stream }) => {
         const controller = new AbortController();
         const fetchMock = vi.fn().mockImplementation(() => {
             controller.abort();
@@ -640,7 +671,7 @@ describe('openrouterStream', () => {
 
         const failure = await (async () => {
             try {
-                for await (const _event of openRouterStream({
+                for await (const _event of stream({
                     apiKey: 'key-1',
                     model: 'model-1',
                     orMessages: [{ role: 'user', content: 'hi' }],
@@ -741,7 +772,8 @@ describe('openrouterStream', () => {
 });
 
 describe('background streaming helpers', () => {
-    const startTurn = () => startBackgroundStream({
+    const startTurn = (idleTimeoutMs?: number) => startBackgroundStream({
+        idleTimeoutMs,
         model: 'model-1', orMessages: [{ role: 'user', content: 'Hi' }],
         modalities: ['text'], threadId: 't1', messageId: 'm1', history: testHistory(),
     });
@@ -755,6 +787,25 @@ describe('background streaming helpers', () => {
             });
             expect(fetch).toHaveBeenCalledOnce();
         });
+    it('bounds a stalled admission error body without replaying a rate-limited turn', async () => {
+        const cancel = vi.fn();
+        const fetch = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel }), {
+            status: 429, headers: { 'Retry-After': '30' },
+        }));
+        vi.stubGlobal('fetch', fetch);
+        await expect(startTurn(25))
+            .rejects.toMatchObject({ status: 429, retryAfterMs: 30_000, backgroundAdmissionRetryable: false });
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(fetch).toHaveBeenCalledOnce();
+    });
+    it('preserves cancellation while reading the error body of a tracked poll', async () => {
+        const controller = new AbortController();
+        const body = new ReadableStream({
+            pull(stream) { controller.abort(); stream.close(); },
+        }, { highWaterMark: 0 });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 503 })));
+        await expect(pollJobStatus('job', 0, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    });
     it('still looks up an ambiguous admission when its next attempt is rate limited', async () => {
         const fetch = vi.fn().mockResolvedValueOnce(createJsonResponse({}, 503))
             .mockResolvedValueOnce(createJsonResponse({}, 429))
@@ -924,6 +975,18 @@ describe('background streaming helpers', () => {
 
     beforeEach(() => {
         localStorage.clear();
+    });
+
+    it('returns an accepted job even when the browser cannot cache availability', async () => {
+        const fetch = vi.fn().mockResolvedValue(createJsonResponse({ jobId: 'accepted', status: 'streaming', historyVersion: 1 }));
+        vi.stubGlobal('fetch', fetch);
+        const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new DOMException('Storage full', 'QuotaExceededError');
+        });
+        try {
+            await expect(startTurn()).resolves.toMatchObject({ jobId: 'accepted', status: 'streaming' });
+            expect(fetch).toHaveBeenCalledOnce();
+        } finally { write.mockRestore(); }
     });
 
     it('startBackgroundStream sets availability cache', async () => {

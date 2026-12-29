@@ -167,9 +167,7 @@ export class PaletteSourceIndex {
             } catch (error) {
                 // A batch may have landed before interruption. Remove its
                 // deterministic IDs before a retry inserts the same chunks.
-                for (const doc of docs) {
-                    try { await removeDoc(db, doc.id); } catch { /* absent chunk */ }
-                }
+                await this.removeChunks(db, docs.map(doc => doc.id));
                 throw error;
             }
         }
@@ -206,12 +204,21 @@ export class PaletteSourceIndex {
         const chunkIds = this.tracker.remove(resourceKey);
         const db = this.db;
         if (!db || !this.oramaAvailable) return;
-        for (const id of chunkIds) {
-            try {
-                await removeDoc(db, id);
-            } catch {
-                // Ignore missing docs during incremental cleanup.
-            }
+        await this.removeChunks(db, chunkIds);
+    }
+
+    private async removeChunks(db: unknown, chunkIds: string[]): Promise<void> {
+        try {
+            for (const id of chunkIds) await removeDoc(db, id);
+        } catch {
+            // Missing documents are harmless, but a thrown removal can leave
+            // obsolete text searchable under the replacement resource's key.
+            if (db !== this.db) return;
+            this.revision += 1;
+            this.oramaAvailable = false;
+            this.db = null;
+            this.tracker.clear();
+            this.chatChunks.clear();
         }
     }
 
@@ -230,7 +237,7 @@ export class PaletteSourceIndex {
                 return resource ? [[hit.key, { ...resource }] as const] : [];
             })) };
         };
-        const term = options.term.trim();
+        const term = options.term.trim().normalize();
         const limit = options.limit ?? PALETTE_ORAMA_LIMIT;
         if (!term) {
             return finish({
@@ -311,9 +318,12 @@ export class PaletteSourceIndex {
                         await new Promise<void>(resolve => setTimeout(resolve, 0));
                         assertIndexCurrent();
                     }
-                    // Orama's default tokenizer can omit non-Latin scripts. Keep
-                    // its ranked results, but include literal Unicode matches too.
-                    const literalMatches = /[^\x00-\x7f]/u.test(term)
+                    // Tokens can omit scripts and punctuation even when Orama
+                    // returns hits (e.g. C++ and C# both become "c"). Keep
+                    // literal matches ahead of partial hits before capping.
+                    const needsLiteral = /[^\w\s'-]/u.test(term) ||
+                        (!grouped.length && !/[a-z0-9]/i.test(term));
+                    const literalMatches = needsLiteral
                         ? this.fallbackSearch(term, limit, options.accepts)
                         : [];
                     const combined = new Map<string, PaletteResult>();
@@ -371,20 +381,20 @@ export class PaletteSourceIndex {
             [];
         for (const resource of this.resources.values()) {
             if (accepts && !accepts(resource)) continue;
-            const title = resource.title.toLowerCase();
-            const subtitle = (resource.subtitle ?? '').toLowerCase();
-            const keywords = (resource.keywords ?? []).join(' ').toLowerCase();
-            const body = (resource.content ?? '').toLowerCase();
+            const title = resource.title.normalize().toLowerCase();
+            const subtitle = (resource.subtitle ?? '').normalize().toLowerCase();
+            const keywords = (resource.keywords ?? []).join(' ').normalize().toLowerCase();
+            const body = resource.content?.normalize();
             let score = 0;
             if (title.includes(needle)) score += 50;
             if (keywords.includes(needle)) score += 30;
             if (subtitle.includes(needle)) score += 20;
-            if (body.includes(needle)) score += 10;
+            if (body?.toLowerCase().includes(needle)) score += 10;
             if (score > 0) {
                 scored.push({
                     resource,
                     score,
-                    body: resource.content ?? resource.title,
+                    body: body ?? resource.title.normalize(),
                 });
             }
         }

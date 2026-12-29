@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { copySdkArchive } from './vendor-sdk';
 import {
@@ -60,6 +60,19 @@ export function createV2Package(options: CreateCommandOptions): {
     const root = resolve(options.directory);
     if (existsSync(resolve(root, 'or3.manifest.json'))) {
         throw new Error(`Refusing to overwrite existing package at ${root}`);
+    }
+    // Check every starter path before copying so a collision cannot leave a
+    // partial project. Existing unrelated files and directories may stay.
+    if (existsSync(root)) {
+        const paths = readdirSync(templateRoot, { recursive: true, encoding: 'utf8' });
+        if (options.withToolCard) paths.push('cards/greeting.mjs');
+        for (const path of paths) {
+            const destination = resolve(root, path);
+            if (!existsSync(destination)) continue;
+            const templateEntry = statSync(resolve(templateRoot, path), { throwIfNoEntry: false });
+            if (templateEntry?.isDirectory() && statSync(destination).isDirectory()) continue;
+            throw new Error(`Refusing to overwrite existing file at ${destination}`);
+        }
     }
     ensureDir(root);
     cpSync(templateRoot, root, { recursive: true });
@@ -166,13 +179,16 @@ export function createV2Package(options: CreateCommandOptions): {
         '.authoring/profile.config.mjs',
         '.authoring/generate.mjs',
     ]) {
+        if (!existsSync(resolve(templateRoot, file))) continue;
         const path = resolve(root, file);
         if (!existsSync(path)) continue;
-        writeFileSync(
-            path,
-            readFileSync(path, 'utf8')
-                .replaceAll('or3.example-plugin', pluginId)
-                .replaceAll('Example Plugin', displayName)
+        const source = readFileSync(path, 'utf8').replaceAll('or3.example-plugin', pluginId);
+        // The schema embeds the name inside a title. Modules use a complete
+        // string literal. Replacement callbacks also keep "$&" and "$'" literal.
+        const encoded = JSON.stringify(displayName);
+        writeFileSync(path, file.endsWith('.json')
+            ? source.replaceAll('Example Plugin', () => encoded.slice(1, -1))
+            : source.replaceAll("'Example Plugin'", () => encoded)
         );
     }
 

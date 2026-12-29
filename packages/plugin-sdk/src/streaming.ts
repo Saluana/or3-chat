@@ -117,7 +117,8 @@ export class PluginSseDecoder {
         const field = separator < 0 ? line : line.slice(0, separator);
         const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '');
         if (field === 'data') {
-            const nextBytes = this.#eventBytes + textEncoder.encode(value).byteLength + 1;
+            // Dispatch joins data lines with LF and omits the final newline.
+            const nextBytes = this.#eventBytes + textEncoder.encode(value).byteLength + (this.#data.length ? 1 : 0);
             if (nextBytes > this.#maxEventBytes) return { ok: false, message: 'SSE event is too large' };
             this.#eventBytes = nextBytes;
             this.#data.push(value);

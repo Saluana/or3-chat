@@ -74,6 +74,12 @@ export function deriveMessageContent(msg: {
     if (data && typeof data === 'object') {
         const contentField = (data as { content?: unknown }).content;
         if (typeof contentField === 'string') return contentField;
+        if (Array.isArray(contentField)) {
+            const parts = contentField.map(asRecord)
+                .filter((part): part is { type: 'text'; text: string } =>
+                    part?.type === 'text' && typeof part.text === 'string');
+            if (parts.length) return parts.map(part => part.text).join('\n');
+        }
         const textField = (data as { text?: unknown }).text;
         if (typeof textField === 'string') return textField;
     }
@@ -159,7 +165,8 @@ export function normalizeStreamingMessage(input: {
         const savedResult = transcript?.transcriptVersion === 1 && transcript.kind === 'tool_result'
             && transcript.callId === id && transcript.toolName === name
             && (transcript.status === 'complete' || transcript.status === 'error') ? transcript : null;
-        const rawStatus = call.status;
+        // A skipped background call is terminal, just like its saved error transcript.
+        const rawStatus = call.status === 'skipped' ? 'error' : call.status;
         const receipt = asRecord(call.executionReceipt);
         const status: NormalizedStreamingToolCall['status'] =
             rawStatus === 'complete' ||

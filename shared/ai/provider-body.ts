@@ -9,6 +9,7 @@ import { encodeOpenAiRequest } from '../openai/adapter';
  */
 export function encodeProviderRequest<T extends { model?: unknown; tools?: unknown }>(body: T): T {
     if (!isOpenAiModel(body.model)) return encodeOpenRouterRequest(body);
-    const { max_completion_tokens, ...wire } = encodeOpenAiRequest(body);
+    // Responses reports usage without Chat Completions' stream_options.
+    const { max_completion_tokens, stream_options: _streamOptions, ...wire } = encodeOpenAiRequest(body);
     return { ...wire, model: body.model, ...(max_completion_tokens !== undefined ? { max_tokens: max_completion_tokens } : {}) } as T;
 }

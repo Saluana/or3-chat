@@ -3,6 +3,7 @@ import {
     existsSync,
     mkdirSync,
     readdirSync,
+    realpathSync,
     readFileSync,
     rmSync,
     statSync,
@@ -51,7 +52,7 @@ export function posix(path: string): string {
 export function isWithinPath(ancestor: string, candidate: string): boolean {
     const parent = resolve(ancestor);
     const child = resolve(candidate);
-    return child === parent || child.startsWith(`${parent}${sep}`);
+    return child === parent || child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
 }
 
 export function ensureDir(path: string): void {
@@ -180,6 +181,13 @@ export function materializePackTree(
     const absoluteSource = resolve(sourceRoot);
     const absoluteOutput = resolve(outputRoot);
     if (existsSync(absoluteOutput)) {
+        // The CLI packs from dist, so --out . would remove the whole project.
+        if (
+            isWithinPath(absoluteOutput, absoluteSource) ||
+            isWithinPath(realpathSync(absoluteOutput), realpathSync(absoluteSource))
+        ) {
+            throw new Error(`Output directory "${absoluteOutput}" contains the source "${absoluteSource}".`);
+        }
         rmSync(absoluteOutput, { recursive: true, force: true });
     }
     ensureDir(absoluteOutput);

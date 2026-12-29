@@ -127,6 +127,22 @@ describe('or3-plugin build bundling', () => {
         expect(unresolvedBareImports('import{ref}from"vue";const css="!important";const x="from"in U&&"to"in U;'))
             .toEqual(['vue']);
     });
+    it('loads a portable entry with only relative imports as a standalone module', () => {
+        const { source, build } = packageWithEntry("export { answer as default } from './helper.mjs';");
+        try {
+            writeFileSync(resolve(source, 'helper.mjs'), 'export const answer = 42;');
+            const result = spawnSync('bun', ['-e', [
+                `import { bundleClientEntry } from ${JSON.stringify(resolve(import.meta.dirname, '../../../packages/plugin-sdk/src/cli/build.ts'))};`,
+                `await bundleClientEntry(${JSON.stringify(source)}, ${JSON.stringify(build)});`,
+                `console.log((await import(${JSON.stringify(resolve(build, 'client.mjs'))})).default);`,
+            ].join('\n')], { encoding: 'utf8' });
+            expect(result.status, result.stderr).toBe(0);
+            expect(result.stdout.trim()).toBe('42');
+        } finally {
+            rmSync(resolve(source, '..'), { recursive: true, force: true });
+        }
+    });
+
     it('leaves an already self-contained entry alone without a bundler', async () => {
         const { source, build } = packageWithEntry("export const ready = true;\n");
         // Node (no `Bun`): nothing to do, and no error for a self-contained entry.

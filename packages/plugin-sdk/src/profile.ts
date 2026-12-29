@@ -628,6 +628,7 @@ export function applyPortableProfileToManifest(
         features: {
             ...features,
             required,
+            optional: features.optional.filter((feature) => !required.includes(feature)),
         },
         settings: {
             ...(manifest.settings),
@@ -708,10 +709,14 @@ export function validatePortableProfile(
     const requiredFeatures = manifestField(features?.required, 'features.required', stringList) ?? [];
     manifestField(features?.optional, 'features.optional', stringList);
     const trust = typeof rawManifest.trust === 'string' ? rawManifest.trust : undefined;
-    const runtime = manifestField(rawManifest.runtime, 'runtime', objectField);
-    const client = manifestField(runtime?.client, 'runtime.client', objectField);
-    const clientIsolation = manifestField(client?.isolation, 'runtime.client.isolation', stringField);
-    const clientEntry = manifestField(client?.entry, 'runtime.client.entry', stringField);
+    const runtime = manifestField(rawManifest.runtime, 'runtime', objectField, true);
+    const client = manifestField(runtime?.client, 'runtime.client', objectField, !!runtime);
+    const clientEntry = manifestField(client?.entry, 'runtime.client.entry', stringField, !!client);
+    manifestField(client?.format, 'runtime.client.format', choiceField(['esm'], '"esm"'), !!client);
+    const clientIsolation = manifestField(
+        client?.isolation, 'runtime.client.isolation',
+        choiceField(['worker', 'iframe', 'host'], '"worker" or "iframe" for portable clients'), !!client
+    );
     const hasServerRuntime = runtime?.server !== undefined;
 
     const runtimeDependencies = manifestField(rawManifest.dependencies, 'dependencies', objectField);
@@ -737,13 +742,13 @@ export function validatePortableProfile(
     const settingsSchema = manifestField(settings?.schema, 'settings.schema', stringField);
     const state = manifestField(rawManifest.stateCompatibility, 'stateCompatibility', objectField);
     const stateRollback = state?.rollback;
-    const stateVersion = manifestField(state?.version, 'stateCompatibility.version', numberField, !!state) ?? 0;
+    const stateVersion = manifestField(state?.version, 'stateCompatibility.version', numberField, !!state);
     if (state && state.reads === undefined) {
         manifestAt('stateCompatibility.reads', 'stateCompatibility.reads must be an object with numeric minimum and maximum.');
     }
     const reads = manifestField(state?.reads, 'stateCompatibility.reads', objectField);
-    const readsMinimum = manifestField(reads?.minimum, 'stateCompatibility.reads.minimum', numberField, !!reads) ?? 0;
-    const readsMaximum = manifestField(reads?.maximum, 'stateCompatibility.reads.maximum', numberField, !!reads) ?? 0;
+    const readsMinimum = manifestField(reads?.minimum, 'stateCompatibility.reads.minimum', numberField, !!reads);
+    const readsMaximum = manifestField(reads?.maximum, 'stateCompatibility.reads.maximum', numberField, !!reads);
 
     if (!requiredFeatures.includes(PORTABLE_PROFILE_ID)) {
         report(
@@ -800,14 +805,17 @@ export function validatePortableProfile(
             }).`
         );
     }
-    if (stateVersion > readsMaximum) {
+    if (
+        stateVersion !== undefined && readsMinimum !== undefined && readsMaximum !== undefined &&
+        (stateVersion < readsMinimum || stateVersion > readsMaximum)
+    ) {
         report(
             'portable-state-migration-unsupported',
             'stateCompatibility.version',
-            `Set stateCompatibility.version to at most reads.maximum (${readsMaximum}); portable packages cannot migrate state forward across versions.`
+            `Set stateCompatibility.version within the readable range (${readsMinimum}-${readsMaximum}).`
         );
     }
-    if (readsMinimum > readsMaximum) {
+    if (readsMinimum !== undefined && readsMaximum !== undefined && readsMinimum > readsMaximum) {
         report(
             'portable-state-migration-unsupported',
             'stateCompatibility.reads',

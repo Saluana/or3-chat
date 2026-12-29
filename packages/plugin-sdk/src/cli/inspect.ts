@@ -11,7 +11,7 @@ import { readPackageZip } from './archive';
 import { checkV2PackageConformance, moduleSpecifiers } from './conformance';
 import {
     assertPackageRoot,
-    listPackageFiles,
+    listArtifactFiles,
     materializePackTree,
     posix,
     readJsonObject,
@@ -54,12 +54,11 @@ function parseStateCompatibility(raw: unknown): PluginStateCompatibilityPolicy |
     ) {
         return null;
     }
+    const { minimum, maximum } = reads as { minimum: number; maximum: number };
+    if (value.version < minimum || value.version > maximum) return null;
     return {
         version: value.version,
-        reads: {
-            minimum: (reads as { minimum: number }).minimum,
-            maximum: (reads as { maximum: number }).maximum,
-        },
+        reads: { minimum, maximum },
         rollback: value.rollback,
     };
 }
@@ -67,7 +66,7 @@ function parseStateCompatibility(raw: unknown): PluginStateCompatibilityPolicy |
 /** Reads the manifest and the shipped runtime module graph for a package root. */
 function readManifestAndGraph(root: string): Pick<InspectCommandResult, 'manifest' | 'moduleGraph'> {
     const manifest = readJsonObject(resolve(root, 'or3.manifest.json'));
-    const moduleGraph = listPackageFiles(root, { shippableOnly: true })
+    const moduleGraph = listArtifactFiles(root)
         .filter((file) => CODE_FILE.test(file))
         .map((file) => ({
             file: posix(relative(root, file)),
@@ -77,8 +76,8 @@ function readManifestAndGraph(root: string): Pick<InspectCommandResult, 'manifes
 }
 
 /**
- * Report the source manifest and module graph, but verify the exact tree the
- * packer would ship. Archives already contain that tree and must be reviewed
+ * Report the manifest and module graph from the same tree we verify.
+ * Archives already contain that tree and must be reviewed
  * as extracted. The repository CLI supplies its host conformance checker.
  */
 export async function inspectV2Package(
@@ -93,7 +92,7 @@ export async function inspectV2Package(
         throw new Error(`Package input is neither a directory nor an archive: ${input}`);
     }
 
-    const source = isDirectory ? readManifestAndGraph(assertPackageRoot(root)) : null;
+    if (isDirectory) assertPackageRoot(root);
     const artifactRoot = mkdtempSync(
         resolve(tmpdir(), isDirectory ? 'or3-inspect-pack-' : 'or3-inspect-archive-')
     );
@@ -103,7 +102,7 @@ export async function inspectV2Package(
         } else {
             await readPackageZip(readFileSync(root), { extractDirectory: artifactRoot });
         }
-        const { manifest, moduleGraph } = source ?? readManifestAndGraph(assertPackageRoot(artifactRoot));
+        const { manifest, moduleGraph } = readManifestAndGraph(assertPackageRoot(artifactRoot));
         const verification = await verifyPackageTree(artifactRoot);
         const conformance = await checkConformance(artifactRoot, { ...options, mode: 'artifact' });
         const grants = Array.isArray(manifest.requestedGrants)

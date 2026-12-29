@@ -93,6 +93,8 @@ export interface CanonicalTranscriptRecord {
     content: ChatMessage['content'];
     reasoning: string | null;
     fileHashes: string[];
+    /** Multipart history is flattened to text. Keep the omission visible to compaction. */
+    hasMedia?: boolean;
     index: number;
     orderKey?: string;
     editId?: string;
@@ -105,6 +107,7 @@ export interface CanonicalTranscriptRecord {
     parentAssistantId?: string;
     callId?: string;
     toolName?: string;
+    toolStatus?: 'complete' | 'error';
     toolCalls: CanonicalToolCall[];
     generation?: CanonicalGeneration;
     compaction?: CompactionData;
@@ -193,6 +196,11 @@ export function messageToCanonicalTranscript(
                 ? 'system'
                 : 'user';
     const parentAssistantId = readParentAssistantId(data, kind === 'tool_result');
+    const content = data.content ?? message.content;
+    const hasMedia = Array.isArray(content) && content.some((part: unknown) => {
+        const type = asObject(part).type;
+        return typeof type === 'string' && type !== 'text';
+    });
     const normalized = normalizeStreamingMessage({
         content: message.content,
         reasoning_text: message.reasoning_text,
@@ -226,6 +234,7 @@ export function messageToCanonicalTranscript(
         toolRouting: kind === 'user' ? readToolRouting(data) : undefined,
         reasoning: normalized.reasoningText,
         fileHashes: safeFileHashes(message.file_hashes),
+        ...(hasMedia ? { hasMedia } : {}),
         index: message.index,
         orderKey: message.order_key,
         answerVersions: message.answerVersions,
@@ -239,6 +248,8 @@ export function messageToCanonicalTranscript(
         parentAssistantId: parentAssistantId || undefined,
         callId: typeof data.tool_call_id === 'string' ? data.tool_call_id : undefined,
         toolName: typeof data.tool_name === 'string' ? data.tool_name : undefined,
+        toolStatus: kind === 'tool_result' && (data.tool_status === 'complete' || data.tool_status === 'error')
+            ? data.tool_status : undefined,
         toolCalls,
         generation: generationId
             ? {
@@ -275,13 +286,14 @@ export function messageToCanonicalTranscript(
         toolCards: readToolCardStates(data.tool_cards),
         error:
             message.error ??
-            (typeof data.tool_error === 'string' ? data.tool_error : null),
+            (typeof data.tool_error === 'string' ? data.tool_error
+                : kind === 'assistant' && typeof data.error === 'string' ? data.error : null),
         errorEnvelope:
             typeof data.error_envelope === 'string' ? data.error_envelope : undefined,
     };
 }
 
-function toolResultKey(threadId: string, parentAssistantId: string | undefined, callId: string): string {
+export function toolResultKey(threadId: string, parentAssistantId: string | undefined, callId: string): string {
     return JSON.stringify([threadId, parentAssistantId, callId]);
 }
 
@@ -320,7 +332,7 @@ export function reconcileTranscriptToolState(
                 if (!result) return call;
                 return {
                     ...call,
-                    status: result.error ? 'error' : 'complete',
+                    status: result.toolStatus ?? (result.error ? 'error' : 'complete'),
                     result: typeof result.content === 'string' ? result.content : '',
                     error: result.error ?? undefined,
                 };
@@ -351,18 +363,10 @@ export function projectToolCall(call: CanonicalToolCall) {
 export function projectTranscriptForOpenRouter(
     input: CanonicalTranscriptRecord[]
 ): ChatMessage[] {
-    input = resolveLegacyToolParents(input);
-    const durableResultByCall = new Map(input.filter((record) => record.kind === 'tool_result' && record.callId)
+    const records = reconcileTranscriptToolState(input);
+    const durableResultByCall = new Map(records.filter((record) => record.kind === 'tool_result' && record.callId)
         .map((record) => [toolResultKey(record.threadId, record.parentAssistantId, record.callId!), record]));
-    // A result whose recorded assistant is absent (superseded by a retry or
-    // removed) answers no call in this history; providers reject the request.
-    const assistantIds = new Set(input.filter((record) => record.kind === 'assistant')
-        .map((record) => JSON.stringify([record.threadId, record.id])));
-    return reconcileTranscriptToolState(input).flatMap((record) => {
-        if (record.kind === 'tool_result' && record.callId
-            && durableResultByCall.get(toolResultKey(record.threadId, record.parentAssistantId, record.callId)) !== record) return [];
-        if (record.kind === 'tool_result' && record.parentAssistantId
-            && !assistantIds.has(JSON.stringify([record.threadId, record.parentAssistantId]))) return [];
+    function project(record: CanonicalTranscriptRecord): ChatMessage {
         const toolCalls: ToolCall[] | undefined = record.toolCalls.length
             ? record.toolCalls.map((call) => ({
                   id: call.callId,
@@ -370,7 +374,7 @@ export function projectTranscriptForOpenRouter(
                   function: { name: call.name, arguments: call.arguments },
               }))
             : undefined;
-        const message: ChatMessage = {
+        return {
             thread_id: record.threadId,
             id: record.id,
             ...(record.answerVersions ? { answerVersions: record.answerVersions } : {}),
@@ -407,24 +411,29 @@ export function projectTranscriptForOpenRouter(
                 tool_calls: record.toolCalls.map(projectToolCall),
             },
         };
-        // Older/background projections keep completed results on the assistant
-        // instead of separate rows. Replay that saved evidence on the wire so
-        // the next request has a closed call/result pair. Never write synthetic
-        // rows or duplicate a result already present in the durable transcript.
-        const embeddedResults: ChatMessage[] = record.kind === 'assistant'
-            ? record.toolCalls.filter((call) => !durableResultByCall.has(toolResultKey(record.threadId, record.id, call.callId)))
-                .map((call) => ({ id: `${record.id}:tool-result:${call.callId}`, role: 'tool', thread_id: record.threadId,
-                    // This is provider context only, never a successful save or
-                    // permission to replay an operation with an unknown outcome.
-                    content: call.outcome !== 'unresolved' && call.executionReceipt?.state !== 'running'
-                        && call.executionReceipt?.state !== 'unresolved' && typeof call.result === 'string'
-                        && (call.status === 'complete' || call.status === 'error') ? call.result
-                        : JSON.stringify({ error: { code: 'TOOL_OUTCOME_UNRESOLVED',
-                            message: 'No durable tool result is available. The operation outcome is uncertain. Do not repeat it automatically.' } }),
-                    name: call.name, tool_call_id: call.callId,
-                    data: { parent_assistant_id: record.id, tool_call_id: call.callId, tool_name: call.name } }))
-            : [];
-        return [message, ...embeddedResults];
+    }
+    // A late result can sort after the next user turn. Emit results only
+    // beside their matching calls, without reordering the stored records.
+    return records.flatMap((record) => {
+        if (record.kind === 'tool_result') return [];
+        const message = project(record);
+        if (record.kind !== 'assistant') return [message];
+        const results = record.toolCalls.map((call): ChatMessage => {
+            const durable = durableResultByCall.get(toolResultKey(record.threadId, record.id, call.callId));
+            if (durable) return project(durable);
+            // Older/background projections keep results on the assistant.
+            return { id: `${record.id}:tool-result:${call.callId}`, role: 'tool', thread_id: record.threadId,
+                // This is provider context only, never a successful save or
+                // permission to replay an operation with an unknown outcome.
+                content: call.outcome !== 'unresolved' && call.executionReceipt?.state !== 'running'
+                    && call.executionReceipt?.state !== 'unresolved' && typeof call.result === 'string'
+                    && (call.status === 'complete' || call.status === 'error') ? call.result
+                    : JSON.stringify({ error: { code: 'TOOL_OUTCOME_UNRESOLVED',
+                        message: 'No durable tool result is available. The operation outcome is uncertain. Do not repeat it automatically.' } }),
+                name: call.name, tool_call_id: call.callId,
+                data: { parent_assistant_id: record.id, tool_call_id: call.callId, tool_name: call.name } };
+        });
+        return [message, ...results];
     });
 }
 
@@ -473,5 +482,34 @@ export function associateUiToolResultMessages(messages: UiChatMessage[], input: 
 export function storedMessagesToCanonicalTranscript(
     messages: StoredTranscriptMessage[]
 ): CanonicalTranscriptRecord[] {
-    return reconcileTranscriptToolState(messages.map(messageToCanonicalTranscript));
+    const records = messages.map(messageToCanonicalTranscript);
+    // Older assistants can store just a call ID, with its name on the
+    // adjacent result. Recover only calls actually listed on that assistant.
+    for (const [index, assistant] of records.entries()) {
+        if (assistant.kind !== 'assistant' || records[index + 1]?.kind !== 'tool_result') continue;
+        const data = asObject(messages[index]!.data);
+        const calls = data.tool_calls;
+        if (!Array.isArray(calls)) continue;
+        const names = new Map<string, string>();
+        for (let i = index + 1; records[i]?.kind === 'tool_result'; i++) {
+            const result = records[i]!;
+            if (result.threadId !== assistant.threadId || !result.callId) continue;
+            // Some legacy results link to the user turn, rather than the reply.
+            if (result.parentTurnId && !asObject(messages[i]!.data).parent_assistant_id
+                && (result.parentTurnId === assistant.parentTurnId || result.parentTurnId === assistant.turnId)
+                && calls.some((call: unknown) => asObject(call).id === result.callId)) {
+                result.parentAssistantId = assistant.id;
+            }
+            if (result.toolName && (!result.parentAssistantId || result.parentAssistantId === assistant.id))
+                names.set(result.callId, result.toolName);
+        }
+        if (!names.size || calls.length === assistant.toolCalls.length) continue;
+        const repaired = calls.map((value: unknown) => {
+            const call = asObject(value);
+            const name = typeof call.id === 'string' && names.get(call.id);
+            return name && !call.name && !asObject(call.function).name ? { ...call, name } : value;
+        });
+        records[index] = messageToCanonicalTranscript({ ...messages[index]!, data: { ...data, tool_calls: repaired } });
+    }
+    return reconcileTranscriptToolState(records);
 }

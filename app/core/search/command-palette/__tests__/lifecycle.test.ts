@@ -58,6 +58,20 @@ describe('bindPaletteLifecycle', () => {
         }
     );
 
+    it('refreshes a persisted background answer only in its active workspace', async () => {
+        const { getActiveWorkspaceId } = await import('~/db/client');
+        const { bindPaletteLifecycle } = await import('../lifecycle');
+        const refreshSources = vi.fn();
+        const dispose = bindPaletteLifecycle({ refreshSources } as unknown as PaletteCoordinator);
+        try {
+            const finished = actions.get('ai.chat.job:action:finished');
+            finished?.({ workspaceId: 'elsewhere', threadId: 'other', status: 'complete' });
+            finished?.({ workspaceId: getActiveWorkspaceId() ?? 'local', threadId: 'answer', status: 'complete' });
+            await vi.advanceTimersByTimeAsync(250);
+            expect(refreshSources).toHaveBeenCalledWith(['chat'], new Map([['chat', ['answer']]]));
+        } finally { dispose(); }
+    });
+
     it('refreshes only the thread whose selected answer changed', async () => {
         const refreshSources = vi.fn();
         const { bindPaletteLifecycle } = await import('../lifecycle');

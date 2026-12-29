@@ -99,6 +99,33 @@ describe('createPaletteCoordinator', () => {
         vi.useRealTimers();
     });
 
+    it('applies the Minimal Chat command list to empty searches', async () => {
+        const { MINIMAL_CHAT_PROFILE } = await import('~/core/workspace-profiles/builtins');
+        const { resolveWorkspaceProfile } = await import('~/core/workspace-profiles/resolver');
+        const { resolvedWorkspaceProfile, DEFAULT_WORKSPACE_PROFILE_INVENTORY } =
+            await import('~/core/workspace-profiles/projection');
+        const { createCommandPaletteSource } = await import('../sources/command-source');
+        const { createPaletteCoordinator } = await import('../coordinator');
+        const previous = resolvedWorkspaceProfile.value;
+        for (const [order, id] of ['new-document', 'open-dashboard', 'new-chat'].entries()) {
+            registerPaletteCommand({ id, label: id, order }, () => ({ ok: true }));
+        }
+        registerPaletteSource(createCommandPaletteSource());
+        const coordinator = createPaletteCoordinator();
+        try {
+            resolvedWorkspaceProfile.value = resolveWorkspaceProfile(
+                MINIMAL_CHAT_PROFILE, DEFAULT_WORKSPACE_PROFILE_INVENTORY,
+                { maxDesktopPanes: 3, mobilePolicy: 'single-pane' }
+            );
+            await coordinator.ensureWarm();
+            expect(coordinator.getSnapshot().results.map(row => row.recordId))
+                .toEqual(['new-chat', 'open-dashboard']);
+        } finally {
+            coordinator.dispose();
+            resolvedWorkspaceProfile.value = previous;
+        }
+    });
+
     it('keeps Settings and Dashboard discovery separate within their shared source', async () => {
         const settings = registerDashboardPlugin({ id: 'palette-filter-settings', label: 'Test settings',
             icon: 'i-lucide-settings', capabilities: ['canAccessSettings'] });
@@ -125,6 +152,27 @@ describe('createPaletteCoordinator', () => {
             await vi.advanceTimersByTimeAsync(0);
             expect(coordinator.getSnapshot().results).toHaveLength(2);
         } finally { coordinator.dispose(); settings.dispose(); dashboard.dispose(); }
+    });
+
+    it('does not let a cold category query overwrite a later search after warming', async () => {
+        let release!: (rows: PaletteResource[]) => void;
+        registerPaletteSource({
+            id: 'chat', label: 'Chats', order: 20,
+            category: CORE_PALETTE_CATEGORIES.find(category => category.id === 'chat')!,
+            load: () => new Promise<PaletteResource[]>(resolve => { release = resolve; }),
+        });
+        const { createPaletteCoordinator } = await import('../coordinator');
+        const coordinator = createPaletteCoordinator({ debounceMs: 10 });
+        try {
+            coordinator.setQuery('chat:');
+            await vi.advanceTimersByTimeAsync(10);
+            coordinator.setQuery('no matches');
+            release([makeResource({ key: 'chat:1', recordId: '1' })]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(coordinator.getSnapshot()).toMatchObject({
+                query: 'no matches', loading: false, results: [],
+            });
+        } finally { coordinator.dispose(); }
     });
 
     it('fans out, caps results, and supports empty-query discovery', async () => {
@@ -196,6 +244,33 @@ describe('createPaletteCoordinator', () => {
             expect(load).toHaveBeenCalledTimes(1);
             expect(loadRecords).toHaveBeenCalledWith(expect.anything(), ['a', 'c']);
             expect(coordinator.getSnapshot().results.map(result => result.title).sort()).toEqual(['Keep B', 'Updated A']);
+        } finally { coordinator.dispose(); }
+    });
+
+    it('recovers a missed edit when the next delta affects a different chat', async () => {
+        const first = makeResource({ key: 'chat:a', recordId: 'a', title: 'Original' });
+        const second = makeResource({ key: 'chat:b', recordId: 'b' });
+        let rows = [first, second];
+        registerPaletteSource({
+            id: 'chat', label: 'Chats', order: 20,
+            category: CORE_PALETTE_CATEGORIES.find(category => category.id === 'chat')!,
+            load: async () => rows,
+            loadRecords: async (_context, ids) => {
+                if (ids.includes('a')) throw new Error('Read interrupted');
+                return { resources: rows.filter(row => ids.includes(row.recordId)), removedKeys: [] };
+            },
+        });
+        const { createPaletteCoordinator } = await import('../coordinator');
+        const coordinator = createPaletteCoordinator();
+        try {
+            await coordinator.ensureWarm();
+            rows = [{ ...first, title: 'Edited' }, second];
+            await coordinator.refreshSources(['chat'], new Map([['chat', ['a']]]));
+            expect(coordinator.getSnapshot().statuses[0]?.state).toBe('error');
+            rows = [rows[0]!, { ...second, title: 'Another edit' }];
+            await coordinator.refreshSources(['chat'], new Map([['chat', ['b']]]));
+            expect(coordinator.getSnapshot().results.map(row => row.title).sort())
+                .toEqual(['Another edit', 'Edited']);
         } finally { coordinator.dispose(); }
     });
 
@@ -279,6 +354,32 @@ describe('createPaletteCoordinator', () => {
         coordinator.dispose();
     });
 
+    it('cancels a one-off search without waiting for or canceling the shared build', async () => {
+        let release!: (rows: PaletteResource[]) => void;
+        const load = vi.fn(() => new Promise<PaletteResource[]>(resolve => { release = resolve; }));
+        registerPaletteSource({
+            id: 'chat', label: 'Chats', order: 20, load,
+            category: CORE_PALETTE_CATEGORIES.find(category => category.id === 'chat')!,
+        });
+        const { createPaletteCoordinator } = await import('../coordinator');
+        const coordinator = createPaletteCoordinator();
+        const controller = new AbortController();
+        try {
+            const options = { term: '', sourceIds: ['chat'], limit: 1 };
+            const canceled = coordinator.searchOnce({ ...options, signal: controller.signal })
+                .catch((error: Error) => error.name);
+            const other = coordinator.searchOnce(options);
+            controller.abort();
+            await vi.advanceTimersByTimeAsync(0);
+            const outcome = await Promise.race([canceled, Promise.resolve('pending')]);
+
+            release([makeResource({ key: 'chat:1', recordId: '1' })]);
+            expect((await other).results[0]?.key).toBe('chat:1');
+            expect(load).toHaveBeenCalledTimes(1);
+            expect(outcome).toBe('AbortError');
+        } finally { coordinator.dispose(); }
+    });
+
     it('retries only the requested source', async () => {
         vi.useRealTimers();
         const chatCategory = CORE_PALETTE_CATEGORIES.find(
@@ -317,6 +418,28 @@ describe('createPaletteCoordinator', () => {
         await coordinator.retrySource('chat');
         expect([chatLoads, projectLoads]).toEqual([2, 1]);
         coordinator.dispose();
+    });
+
+    it('caps each source before filling empty-query suggestions', async () => {
+        const limits = await import('../types');
+        const cap = vi.spyOn(limits, 'PALETTE_MAX_PER_SOURCE', 'get').mockReturnValue(1);
+        const { createPaletteCoordinator } = await import('../coordinator');
+        registerPaletteCommand({ id: 'first', label: 'First', order: 1 }, () => ({ ok: true }));
+        registerPaletteCommand({ id: 'second', label: 'Second', order: 2 }, () => ({ ok: true }));
+        registerPaletteSource({
+            id: 'chat', label: 'Chats', order: 20,
+            category: CORE_PALETTE_CATEGORIES.find(category => category.id === 'chat')!,
+            load: async () => [
+                makeResource({ key: 'chat:a', recordId: 'a', updatedAt: 1 }),
+                makeResource({ key: 'chat:b', recordId: 'b', updatedAt: 2 }),
+            ],
+        });
+        const coordinator = createPaletteCoordinator();
+        try {
+            await coordinator.ensureWarm();
+            expect(coordinator.getSnapshot().results.map(item => item.key))
+                .toEqual(['command:first', 'chat:b']);
+        } finally { coordinator.dispose(); cap.mockRestore(); }
     });
 
     it('removes a source before loading or displaying a newly denied replacement', async () => {

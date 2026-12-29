@@ -40,6 +40,8 @@ export async function* backupOriginal(
                 chunk = await reader.read();
                 signal.throwIfAborted();
                 if (chunk.done) return;
+                // Immediately resolved empty reads must let the idle timer run.
+                if (!chunk.value.byteLength) await new Promise<void>(resolve => setImmediate(resolve));
             } while (!chunk.value.byteLength);
             clearTimeout(timer);
             yield chunk.value;

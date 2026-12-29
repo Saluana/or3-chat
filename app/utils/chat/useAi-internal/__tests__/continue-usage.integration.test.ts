@@ -47,6 +47,16 @@ function continuationFixture() {
     return { db, request, ctx, accumulator };
 }
 
+it('settles a continuation stopped as its pending claim commits', async () => {
+    const { db, request, ctx } = continuationFixture();
+    useHooks()._engine.addAction('db.messages.upsert:action:after', () => cancelRequest(request));
+    await continueMessageImpl(ctx, 'assistant');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await db.messages.get('assistant')).toMatchObject({
+        pending: false, error: 'stopped', data: { content: 'Hello', generation_state: 'aborted' },
+    });
+});
+
 it('keeps repeated digits in the visible and saved continuation', async () => {
     const { db, ctx, accumulator } = continuationFixture();
     await db.messages.update('assistant', { error: 'stream_interrupted', data: { content: 'Total: 100' } });
@@ -236,6 +246,9 @@ it.each([false, true])('persists measured continuation usage through canonical r
         yield { type: 'done' };
     });
     const { db, request, ctx } = continuationFixture();
+    const priorPrefix = await captureUsagePrefix({ model: 'model', messages: [{ role: 'user', content: 'Continue this' }], countText: countTokensApprox });
+    const prior = attachRequestUsage(priorPrefix, { prompt_tokens: 100, completion_tokens: 10 }, { requestId: 'first', iteration: 1, measuredAt: 1 });
+    await db.messages.update('assistant', { data: { content: 'Hello', plugin_owned: 'preserve', usage: prior } });
     await continueMessageImpl(ctx, 'assistant');
     const wire = provider.mock.calls[0]?.[0].orMessages;
     expect(wire).toEqual([
@@ -248,9 +261,23 @@ it.each([false, true])('persists measured continuation usage through canonical r
     const stored = (await db.messages.get('assistant'))!; const canonical = storedMessagesToCanonicalTranscript([stored])[0]!;
     expect(canonical.content).toBe('Hello world');
     expect(canonical.usage).toMatchObject({ prompt_tokens: 456, completion_tokens: 12, request_id: 'continued-request', iteration: 1, prefix_message_count: 2 });
+    expect(canonical.usage?.totals).toMatchObject({ requests: 2, prompt_tokens: 556, completion_tokens: 22 });
     expect(stored.data).toMatchObject({ plugin_owned: 'preserve' }); expect(stored.pending).toBe(false);
     expect(provider).toHaveBeenCalledOnce(); expect((await db.messages.toArray()).map((row) => row.id).sort()).toEqual(['assistant', 'user']);
     expect(request.phase.value).toBe('terminal');
+});
+
+it('keeps saved tool results when continuing before the message view has hydrated', async () => {
+    const { db, ctx } = continuationFixture();
+    const tool_calls = [{ id: 'lookup-1', name: 'lookup', args: '{}', status: 'complete', result: 'Saved evidence' }];
+    await db.messages.update('assistant', { data: { content: 'Hello', tool_calls } });
+    provider.mockImplementationOnce(async function* () { yield { type: 'text', text: '>> world' }; });
+
+    await continueMessageImpl(ctx, 'assistant');
+
+    expect(await db.messages.get('assistant')).toMatchObject({
+        pending: false, data: { content: 'Hello world', tool_calls },
+    });
 });
 
 it('adds a continuation request to the totals already spent on the reply', async () => {
@@ -330,6 +357,19 @@ it('preserves canonical continuation state when admission recovery is uncertain'
     expect(stored.error ?? null).toBeNull();
     expect(stored.data).toMatchObject({ content: 'Hello', generation_mode: 'background',
         generation_state: 'streaming', background_admission_id: expect.any(String), plugin_owned: 'preserve' });
+});
+
+it('does not overwrite a replacement job when an earlier continuation admission returns late', async () => {
+    const { db, ctx } = continuationFixture();
+    const replacement = { content: 'New attempt', generation_id: 'new-generation',
+        background_admission_id: 'new-admission', background_job_id: 'new-job', background_job_status: 'streaming' };
+    backgroundProvider.mockImplementationOnce(async () => {
+        await db.messages.update('assistant', { pending: true, data: replacement });
+        return { status: 'streaming', jobId: 'old-job', historyVersion: 1 };
+    });
+    await continueMessageImpl({ ...ctx, backgroundStreamingAllowed: true, workspaceId: workspace,
+        userId: 'user', attachBackgroundJob: () => { throw new BackgroundTrackerConflict(); } }, 'assistant');
+    expect((await db.messages.get('assistant'))?.data).toEqual(replacement);
 });
 
 it('leaves an accepted continuation pending when its tracker belongs to another scope', async () => {

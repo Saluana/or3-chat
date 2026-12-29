@@ -191,11 +191,12 @@ export async function prepareDocumentRevision(input: {
         title: input.title,
         content: input.content,
     };
+    // Capture file ownership from the same content the codec snapshots.
+    const fileHashes = collectDocumentFileHashes(snapshot.content);
     const encoded = await encodeRevisionInWorker(snapshot);
     const revisionId = newId();
     const createdAt = nowSec();
     const chunkIds = encoded.chunks.map((_, index) => `${revisionId}:chunk:${index}`);
-    const fileHashes = collectDocumentFileHashes(input.content);
     // Also supply an ordering hint for callers that embed prepared rows in
     // their own atomic document/receipt write.
     lastSequence = Math.max(lastSequence + 1, Date.now() * 1000);
@@ -243,19 +244,33 @@ function requireRevisionTransaction(db: Or3DB, tx: Transaction | null) {
 export async function writePreparedDocumentRevisionInTx(
     db: Or3DB, prepared: Awaited<ReturnType<typeof prepareDocumentRevision>>,
 ) {
+    // Chat Undo receipts require the exact prepared id, even for identical content.
+    await writeRevisionInTx(db, prepared);
+}
+
+async function writeRevisionInTx(
+    db: Or3DB, prepared: Awaited<ReturnType<typeof prepareDocumentRevision>>,
+    deduplicate?: { unreadableId?: string },
+) {
     requireRevisionTransaction(db, Dexie.currentTransaction);
-    // Serialize concurrent tabs under the posts write lock.
+    // Serialize both duplicate detection and sequencing under the posts write lock.
+    let newest: DocumentRevisionManifest | undefined;
     for (const row of await manifestRows(prepared.manifest.documentId, db)) {
         const prior = parseManifest(row);
-        if (prior?.sequence !== undefined) {
+        if (!prior) continue;
+        if (!newest || newestFirst(prior, newest) < 0) newest = prior;
+        if (prior.sequence !== undefined) {
             prepared.manifest.sequence = Math.max(prepared.manifest.sequence!, prior.sequence + 1);
         }
     }
+    if (deduplicate && newest?.titleContentHash === prepared.manifest.titleContentHash
+        && newest.revisionId !== deduplicate.unreadableId) return newest;
     if (!Number.isSafeInteger(prepared.manifest.sequence)) throw new Error('Revision sequence exhausted.');
     const row = prepared.rows.at(-1)!;
     row.content = JSON.stringify(prepared.manifest);
     assertRevisionSyncPayloadSize(row);
     await db.posts.bulkPut(prepared.rows);
+    return null;
 }
 
 export async function createDocumentRevision(input: {
@@ -265,15 +280,16 @@ export async function createDocumentRevision(input: {
     source: DocumentRevisionSource;
 }, db = getDb()): Promise<DocumentRevisionManifest | null> {
     const prepared = await prepareDocumentRevision(input);
-    const newest = (await manifestRows(input.documentId, db))
-        .map(parseManifest)
-        .filter((value): value is DocumentRevisionManifest => Boolean(value))
-        .sort(newestFirst)[0];
-    if (newest?.titleContentHash === prepared.manifest.titleContentHash && await readDocumentRevision(newest, db)) {
-        return null;
+    const deduplicate: { unreadableId?: string } = {};
+    for (;;) {
+        const duplicate = await db.transaction('rw', getWriteTxTableNames(db, 'posts'),
+            () => writeRevisionInTx(db, prepared, deduplicate));
+        if (!duplicate) break;
+        // Decode outside IndexedDB. If incomplete, recheck for a newer save
+        // under the lock before writing a replacement checkpoint.
+        if (await readDocumentRevision(duplicate, db)) return null;
+        deduplicate.unreadableId = duplicate.revisionId;
     }
-    await db.transaction('rw', getWriteTxTableNames(db, 'posts'),
-        () => writePreparedDocumentRevisionInTx(db, prepared));
     await pruneDocumentRevisions(input.documentId, db);
     return prepared.manifest;
 }
@@ -405,24 +421,25 @@ export async function repairOrphanRevisionChunks(options: {
 }, db = getDb()): Promise<number> {
     if (!options.bootstrapComplete) return 0;
     const threshold = (options.now ?? nowSec()) - (7 * 24 * 60 * 60);
-    const chunks = await db.posts.where('postType')
-        .equals(DOCUMENT_REVISION_CHUNK_POST_TYPE)
-        .and((row) => !row.deleted && row.created_at <= threshold)
-        .toArray();
-    const manifestIds = [...new Set(chunks.map((row) => row.title))];
-    const manifests = await db.posts.bulkGet(manifestIds);
-    const validIds = new Set(manifests
-        .filter((row): row is Post => Boolean(row && !row.deleted && row.postType === DOCUMENT_REVISION_POST_TYPE))
-        .map((row) => row.id));
-    const orphanIds = chunks
-        .filter((row) => !validIds.has(row.title))
-        .map((row) => row.id);
-    if (orphanIds.length) {
-        await db.transaction(
-            'rw',
-            getWriteTxTableNames(db, 'posts', { includeTombstones: true }),
-            async () => db.posts.bulkDelete(orphanIds)
-        );
+    const oldChunk = (row: Post) => !row.deleted && row.postType === DOCUMENT_REVISION_CHUNK_POST_TYPE
+        && row.created_at <= threshold;
+    async function orphanIds(chunks: Post[]) {
+        const manifestIds = [...new Set(chunks.map((row) => row.title))];
+        const manifests = await db.posts.bulkGet(manifestIds);
+        const validIds = new Set(manifests
+            .filter((row): row is Post => Boolean(row && !row.deleted && row.postType === DOCUMENT_REVISION_POST_TYPE))
+            .map((row) => row.id));
+        return chunks.filter((row) => !validIds.has(row.title)).map((row) => row.id);
     }
-    return orphanIds.length;
+    const candidates = await orphanIds(await db.posts.where('postType')
+        .equals(DOCUMENT_REVISION_CHUNK_POST_TYPE).and(oldChunk).toArray());
+    if (!candidates.length) return 0;
+    // Scan outside the write lock, then recheck only candidates. Another tab
+    // may have completed a revision or refreshed its chunks in the meantime.
+    return db.transaction('rw', getWriteTxTableNames(db, 'posts', { includeTombstones: true }), async () => {
+        const rows = await db.posts.bulkGet(candidates);
+        const confirmed = await orphanIds(rows.filter((row): row is Post => !!row && oldChunk(row)));
+        if (confirmed.length) await db.posts.bulkDelete(confirmed);
+        return confirmed.length;
+    });
 }

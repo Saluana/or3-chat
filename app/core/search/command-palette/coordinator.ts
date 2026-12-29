@@ -9,11 +9,11 @@ import { subscribeDashboardRegistry } from '~/composables/dashboard/useDashboard
 import { parsePaletteQuery } from './parse-query';
 import {
     getPaletteAliasMap,
-    listPaletteCommands,
     listPaletteSources,
     subscribePaletteRegistry,
 } from './registry';
 import { resourceToResult } from './group-hits';
+import { listProfileCommands } from './sources/command-source';
 import {
     buildFallbackPalettePreview,
     buildUnavailablePalettePreview,
@@ -105,6 +105,8 @@ export function createPaletteCoordinator(options?: {
     let warmAbortController = new AbortController();
     let queryAbortController = new AbortController();
     let refreshChain = Promise.resolve();
+    let activeRefresh: Promise<void> | null = null;
+    const pendingRefreshes = new Map<string, Promise<void>>();
     const listeners = new Set<SnapshotListener>();
     const bound = new Map<string, BoundSource>();
 
@@ -118,20 +120,20 @@ export function createPaletteCoordinator(options?: {
         void startWarm();
     });
     const unsubRegistry = subscribePaletteRegistry(() => {
-        invalidateFullWarm();
+        void invalidateFullWarm();
     });
     const unsubGate = subscribePluginGateChanges(() => {
-        invalidateFullWarm();
+        void invalidateFullWarm();
     });
     const unsubDashboard = subscribeDashboardRegistry(() => {
         void refreshSources(['dashboard']);
     });
 
-    function invalidateFullWarm(): void {
+    function invalidateFullWarm(): Promise<void> {
         requestedWarmVersion += 1;
         warmAbortController.abort();
         warmAbortController = new AbortController();
-        void startWarm();
+        return startWarm();
     }
 
     function loadContext(signal?: AbortSignal): PaletteLoadContext {
@@ -278,9 +280,14 @@ export function createPaletteCoordinator(options?: {
                     entry.ready = true;
                     entry.status = { sourceId: source.id, state: 'ready' };
                 } catch (error) {
-                    if (isAbortError(error)) return;
+                    // A database transaction can abort independently of this refresh.
+                    if (options?.signal?.aborted) return;
                     if (isDisposed() || generation !== workspaceGeneration) return;
                     if (bound.get(source.id) !== entry) return;
+                    // A later delta may cover different records. Reload this
+                    // source in full before trusting incremental changes again.
+                    entry.index.dispose();
+                    entry.ready = false;
                     entry.status = {
                         sourceId: source.id,
                         state: 'error',
@@ -307,6 +314,11 @@ export function createPaletteCoordinator(options?: {
         const generation = workspaceGeneration;
         const signal = warmAbortController.signal;
         const started = performance.now();
+        // A cancelled edit may still be removing chunks whose IDs the reload reuses.
+        if (activeRefresh) {
+            await activeRefresh;
+            if (signal.aborted || isDisposed() || generation !== workspaceGeneration) return;
+        }
         await reconcileSources(generation, { signal });
         if (isDisposed() || generation !== workspaceGeneration) {
             emitPaletteTelemetry({
@@ -343,13 +355,14 @@ export function createPaletteCoordinator(options?: {
 
     function ensureWarm(): Promise<void> {
         if (disposed) return Promise.resolve();
-        if (warmPromise) return warmPromise;
-        requestedWarmVersion += 1;
-        return startWarm();
+        // A full reload supersedes any older record reads still in flight.
+        return warmPromise ?? invalidateFullWarm();
     }
 
     async function searchSource(sourceId: string, term: string, limit: number): Promise<PaletteResult[]> {
         const generation = workspaceGeneration;
+        const pending = pendingRefreshes.get(sourceId);
+        if (pending) await pending;
         if (warmPromise) await warmPromise;
         else if (!bound.get(sourceId)?.ready) await ensureWarm();
         if (isDisposed() || generation !== workspaceGeneration) {
@@ -376,8 +389,16 @@ export function createPaletteCoordinator(options?: {
             }
         };
         assertCurrent();
-        if (warmPromise) await warmPromise;
-        else if (options.sourceIds.some((id) => !bound.get(id)?.ready)) await ensureWarm();
+        // Wait for edits already queued for these sources, without delaying
+        // unrelated reads or cancelling the shared refresh.
+        for (const id of options.sourceIds) {
+            const pending = pendingRefreshes.get(id);
+            if (pending) await abortable(pending, options.signal);
+        }
+        if (warmPromise) await abortable(warmPromise, options.signal);
+        else if (options.sourceIds.some((id) => !bound.get(id)?.ready)) {
+            await abortable(ensureWarm(), options.signal);
+        }
         assertCurrent();
         const queryResults: PaletteResult[] = [];
         const snapshots = new Map<string, PaletteResource>();
@@ -441,13 +462,16 @@ export function createPaletteCoordinator(options?: {
         emitSnapshot();
 
         if (!immediate && !bound.size) {
-            await ensureWarm();
+            // Warming runs the latest query. Resuming this request afterwards
+            // could overwrite that result with an obsolete category listing.
+            return ensureWarm();
         }
 
         const started = performance.now();
         const parsed = parsePaletteQuery(raw, getPaletteAliasMap());
         const term = parsed.term;
         const eligible = [...bound.values()].filter((entry) => {
+            if (!entry.ready) return false;
             if (parsed.kind === 'category') {
                 return (
                     entry.source.category.id === parsed.categoryId ||
@@ -589,15 +613,9 @@ export function createPaletteCoordinator(options?: {
     ): PaletteResult[] {
         const out: PaletteResult[] = [];
         if (kind === 'all' || categoryId === 'command') {
-            const commands = listPaletteCommands()
-                .slice()
-                .sort(
-                    (a, b) =>
-                        (a.order ?? 200) - (b.order ?? 200) ||
-                        a.id.localeCompare(b.id)
-                )
-                .slice(0, PALETTE_EMPTY_COMMANDS);
+            const commands = listProfileCommands().ordered.slice(0, PALETTE_EMPTY_COMMANDS);
             out.push(...commands.map(commandToResult));
+            if (out.length > PALETTE_MAX_PER_SOURCE) out.length = PALETTE_MAX_PER_SOURCE;
         }
 
         if (kind === 'all' || (categoryId && categoryId !== 'command')) {
@@ -618,10 +636,16 @@ export function createPaletteCoordinator(options?: {
                 })
                 .flatMap((entry) => entry.index.getResources())
                 .filter((resource) => kind !== 'category' || resource.categoryId === categoryId)
-                .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-                .slice(0, PALETTE_EMPTY_RECENTS)
-                .map((resource) => resourceToResult(resource));
-            out.push(...recentResources);
+                .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+            const counts = new Map<string, number>();
+            let remaining = PALETTE_EMPTY_RECENTS;
+            for (const resource of recentResources) {
+                const count = counts.get(resource.sourceId) ?? 0;
+                if (count >= PALETTE_MAX_PER_SOURCE) continue;
+                counts.set(resource.sourceId, count + 1);
+                out.push(resourceToResult(resource));
+                if (--remaining === 0) break;
+            }
         }
 
         return out.slice(0, PALETTE_MAX_TOTAL);
@@ -662,43 +686,37 @@ export function createPaletteCoordinator(options?: {
     }
 
     function refreshSources(sourceIds?: readonly string[], recordIds?: ReadonlyMap<string, readonly string[]>): Promise<void> {
-        if (!sourceIds) {
-            invalidateFullWarm();
-            return warmPromise ?? Promise.resolve();
-        }
+        if (!sourceIds) return invalidateFullWarm();
         const ids = new Set(sourceIds);
         if (!ids.size || disposed) return Promise.resolve();
         const generation = workspaceGeneration;
-        refreshChain = refreshChain
+        const refresh: Promise<void> = refreshChain
             .catch(() => undefined)
             .then(async () => {
                 if (!bound.size) await startWarm();
                 else if (warmPromise) await warmPromise;
                 if (isDisposed() || generation !== workspaceGeneration) return;
-                const controller = new AbortController();
-                const onWarmAbort = () => controller.abort();
-                warmAbortController.signal.addEventListener(
-                    'abort',
-                    onWarmAbort,
-                    { once: true }
-                );
+                const signal = warmAbortController.signal;
+                activeRefresh = refresh;
                 try {
                     await reconcileSources(generation, {
                         sourceIds: ids,
                         recordIds,
-                        signal: controller.signal,
+                        signal,
                     });
-                    if (!controller.signal.aborted) {
-                        await runSearch(rawQuery, true);
-                    }
                 } finally {
-                    warmAbortController.signal.removeEventListener(
-                        'abort',
-                        onWarmAbort
-                    );
+                    activeRefresh = null;
+                }
+                if (!signal.aborted) await runSearch(rawQuery, true);
+            })
+            .finally(() => {
+                for (const id of ids) {
+                    if (pendingRefreshes.get(id) === refresh) pendingRefreshes.delete(id);
                 }
             });
-        return refreshChain;
+        for (const id of ids) pendingRefreshes.set(id, refresh);
+        refreshChain = refresh;
+        return refresh;
     }
 
     return {

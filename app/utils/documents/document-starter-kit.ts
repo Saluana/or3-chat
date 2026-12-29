@@ -1,5 +1,43 @@
+import type { Node as TipTapNode } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
+import type { MarkdownNodeSpec } from 'tiptap-markdown';
 import { isAllowedDocumentHref } from './document-href';
+
+const textMarkdown: MarkdownNodeSpec = {
+    serialize(state, node, parent, index) {
+        // ProseMirror writes the URL directly between < and > for an autolink.
+        // Markdown escapes here become literal backslashes in the destination.
+        if ('inAutolink' in state && state.inAutolink) {
+            state.text((node.text ?? '').replace(/[<>\s]/gu, encodeURIComponent), false);
+            return;
+        }
+        // Markdown parses character references in prose. Escape their leading
+        // ampersand before encoding literal angle brackets.
+        const text = (node.text ?? '').replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/giu, '&amp;');
+        // Backslash-escaped square brackets are LaTeX delimiters on import.
+        let escaped = text.replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+            .replaceAll('[', '&#91;').replaceAll(']', '&#93;');
+        // In an ATX heading a final run of hashes can be a closing marker.
+        if (parent.type.name === 'heading' && index === parent.childCount - 1) {
+            escaped = escaped.replace(/(^|\s)#(?=#*\s*$)/u, '$1&#35;');
+        }
+        // A hard break begins another Markdown line inside the same paragraph.
+        const afterBreak = index > 0 && parent.child(index - 1).type.name === 'hardBreak';
+        if (index === 0 || afterBreak) {
+            // ProseMirror misses "1)" lists and markers at the end of a run.
+            escaped = escaped.replace(/^(\s*\d{1,9})\)(?=\s|$)/u, '$1&#41;')
+                .replace(/^(\s*\d{1,9})\.$/u, '$1&#46;')
+                .replace(/^(\s*)\+$/u, '$1&#43;');
+        }
+        if (afterBreak) {
+            // A line of equals signs would turn the preceding text into a heading.
+            escaped = escaped.replace(/^(\s*)=(?==*\s*$)/u, '$1&#61;');
+            state.text(state.esc(escaped, true), false);
+        } else {
+            state.text(escaped);
+        }
+    },
+};
 
 type LinkOptions = {
     isAllowedUri(url: string, context: { defaultValidate(url: string): boolean }): boolean;
@@ -16,6 +54,11 @@ type LinkOptions = {
 export const DocumentStarterKit = StarterKit.extend({
     addExtensions() {
         return (this.parent?.() ?? []).map((extension) => {
+            if (extension.name === 'text') {
+                return (extension as TipTapNode).extend({
+                    addStorage() { return { ...this.parent?.(), markdown: textMarkdown }; },
+                });
+            }
             if (extension.name !== 'link') return extension;
             const { shouldAutoLink } = extension.options as LinkOptions;
             return extension.configure({

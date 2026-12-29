@@ -97,7 +97,7 @@ async function requestJson<T>(
 export function createGatewayStorageProvider(
     config: GatewayStorageProviderConfig = {}
 ): ObjectStorageProvider {
-    const baseUrl = config.baseUrl ?? '';
+    const baseUrl = config.baseUrl?.replace(/\/+$/, '') ?? '';
     const id = config.id ?? 'gateway';
     const displayName = config.displayName ?? 'Gateway Storage';
 

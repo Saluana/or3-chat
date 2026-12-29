@@ -21,7 +21,9 @@ self.onmessage = async (
             { stream: encoded.length > remaining },
         );
         text += bounded;
-        textBytes += new TextEncoder().encode(bounded).length;
+        // Count source bytes even when the decoder withholds a split character.
+        // Later pages or paragraphs must not fill that gap in the prefix.
+        textBytes += Math.min(encoded.length, remaining);
         if (encoded.length > remaining) partial = true;
         if (locations.length < 1000)
             locations.push({ label, start, end: text.length });
@@ -37,7 +39,7 @@ self.onmessage = async (
             });
             try {
                 const document = await task.promise;
-                partial = document.numPages > maxPages;
+                let pagesRead = 0;
                 for (
                     let pageNumber = 1;
                     pageNumber <= Math.min(document.numPages, maxPages) &&
@@ -46,19 +48,22 @@ self.onmessage = async (
                 ) {
                     const page = await document.getPage(pageNumber);
                     const content = await page.getTextContent();
+                    // PDF.js supplies spaces, including separate space runs.
+                    // A font change can split a single word or amount.
                     const value = content.items
                         .map((item) =>
                             'str' in item
-                                ? item.str + (item.hasEOL ? '\n' : ' ')
+                                ? item.str + (item.hasEOL ? '\n' : '')
                                 : '',
                         )
                         .join('')
                         .trim();
                     if (!value) partial = true;
                     append(`Page ${pageNumber}`, value + '\n\n');
+                    pagesRead++;
                     page.cleanup();
                 }
-                if (locations.length < document.numPages) partial = true;
+                if (pagesRead < document.numPages) partial = true;
             } finally {
                 await task.destroy();
             }
@@ -72,7 +77,8 @@ self.onmessage = async (
             const media = { found: false };
             const xml = unzipSync(new Uint8Array(bytes), {
                 filter(file) {
-                    if (/^word\/media\//i.test(file.name)) media.found = true;
+                    if (/^word\/media\//i.test(file.name) && !file.name.endsWith('/'))
+                        media.found = true;
                     if (++entries > 1000)
                         throw new Error(
                             'This document contains too many archive entries.',
@@ -107,7 +113,10 @@ self.onmessage = async (
                 (message: { type: string }) =>
                     message.type === 'warning' || message.type === 'error',
             );
+            // Mammoth terminates every paragraph, including the last. Remove
+            // one terminator before splitting so real blank paragraphs survive.
             for (const [index, paragraph] of result.value
+                .replace(/\n\n$/u, '')
                 .split(/\n\n/)
                 .entries()) {
                 if (textBytes >= maxText) {

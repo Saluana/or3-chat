@@ -1,4 +1,5 @@
-import { appendModelVariant, stripModelVariantSuffix, type OpenRouterModelVariant } from './model-variants';
+import { appendModelVariant, type OpenRouterModelVariant } from './model-variants';
+import { splitOpenRouterVariant } from './selection';
 import { getSupportedReasoningEfforts, modelSupportsReasoning, resolveReasoningConfig, type OpenRouterReasoningEffort } from './reasoning';
 import type { OpenRouterModel } from './types';
 import type { ToolDefinition } from '../../app/utils/chat/types';
@@ -26,27 +27,43 @@ const terms = (value: string) => value.toLowerCase().replace(/\bv(?=\d)/g, '').s
 const normalize = (value: string) => value.toLowerCase().replace(/\bv(?=\d)/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 export const delegationModelDisplayName = (value: string) => value.replace(/^[^:]+:\s*/, '');
 
-function matchesModel(query: string, model: DelegationCatalogModel): boolean {
+function modelMatcher(query: string) {
     const queryTerms = terms(query);
-    const searchable = terms(`${model.id} ${model.name || ''} ${model.canonical_slug || ''}`);
-    return queryTerms.length > 0 && queryTerms.every(term => searchable.some(word =>
-        /^\d+$/.test(term) ? word === term : word.includes(term)));
+    // Name words can be reordered, but the components of "5.5" or "4.5" cannot.
+    const versions = query.match(/\bv?\d+(?:\.\d+)+\b/gi)?.map(version => ` ${normalize(version)} `);
+    return (model: DelegationCatalogModel) => {
+        const searchable = terms(`${model.id} ${model.name || ''} ${model.canonical_slug || ''}`);
+        if (versions) {
+            const words = ` ${searchable.join(' ')} `;
+            if (versions.some(version => !words.includes(version))) return false;
+        }
+        return queryTerms.length > 0 && queryTerms.every(term => searchable.some(word =>
+            /^\d+$/.test(term) ? word === term : word.includes(term)));
+    };
 }
 
 /** Bounded public search results; callers supply the catalog for their own authority scope. */
 export function searchDelegationModels(models: readonly DelegationCatalogModel[], query: string) {
-    const text = query.trim();
+    const text = query.trim().toLowerCase();
     if (!text || text.length > 200) throw new Error('Enter a model search query of at most 200 characters.');
-    const matches = models.filter(model => matchesModel(text, model));
+    const matches = models.filter(modelMatcher(text));
+    // Keep an exact route in the bounded result even in a large model family.
+    const exact = matches.findIndex(model => model.id.toLowerCase() === text);
+    if (exact > 0) matches.unshift(...matches.splice(exact, 1));
     return { models: matches.slice(0, 20).map(model => ({ id: model.id, name: model.name })), truncated: matches.length > 20 };
 }
 
 /** Resolve only an unambiguous catalog entry, preferring exact IDs then names. */
 export function resolveDelegationModel<T extends DelegationCatalogModel>(models: readonly T[], requested: string): T {
-    const base = stripModelVariantSuffix(requested.trim()).toLowerCase();
-    const exactId = models.filter(model => model.id.toLowerCase() === base || model.canonical_slug?.toLowerCase() === base);
-    const exactName = models.filter(model => normalize(delegationModelDisplayName(model.name || '')) === normalize(base));
-    const matches = exactId.length ? exactId : exactName.length ? exactName : models.filter(model => matchesModel(base, model));
+    const base = splitOpenRouterVariant(requested.trim()).model.toLowerCase();
+    let matches = models.filter(model => model.id.toLowerCase() === base);
+    if (!matches.length) matches = models.filter(model => model.canonical_slug?.toLowerCase() === base);
+    // A missing route must not fuzzy-match another model or billing platform.
+    if (!matches.length && !/^\S+\/\S+$/.test(base)) {
+        const name = normalize(base);
+        matches = models.filter(model => normalize(delegationModelDisplayName(model.name || '')) === name);
+        if (!matches.length) matches = models.filter(modelMatcher(base));
+    }
     const byId = new Map<string, T>();
     for (const model of matches) if (!byId.has(model.id)) byId.set(model.id, model);
     const unique = [...byId.values()];
@@ -60,7 +77,7 @@ export function selectDelegationModel(models: readonly OpenRouterModel[], query:
     variant?: OpenRouterModelVariant) {
     const requested = query.trim() || parent?.model || '';
     if (!requested) throw new DelegationModelSelectionError('The originating model is unavailable. Specify a model.');
-    const requestedBase = stripModelVariantSuffix(requested);
+    const selection = splitOpenRouterVariant(requested);
     const model = resolveDelegationModel(models, requested);
     if (effort && !getSupportedReasoningEfforts(model).includes(effort as OpenRouterReasoningEffort))
         throw new DelegationModelSelectionError(`${model.name || model.id} does not support the requested ${effort} reasoning effort.`);
@@ -71,7 +88,6 @@ export function selectDelegationModel(models: readonly OpenRouterModel[], query:
     const reasoning = resolveReasoningConfig({ model, enabled: thinking, effort: reasoningEffort });
     if (effort && reasoning?.effort !== effort)
         throw new DelegationModelSelectionError(`${model.name || model.id} cannot send the requested ${effort} reasoning effort.`);
-    let modelId = inherited ? requested : model.id + requested.slice(requestedBase.length);
-    if (variant) modelId = variant === 'off' ? stripModelVariantSuffix(modelId) : appendModelVariant(modelId, variant);
+    const modelId = appendModelVariant(inherited ? selection.model : model.id, variant ?? selection.variant);
     return { model: modelId, modelName: delegationModelDisplayName(model.name || model.id), thinking, reasoningEffort, reasoning };
 }

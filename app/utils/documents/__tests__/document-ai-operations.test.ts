@@ -39,6 +39,14 @@ describe('document AI operations', () => {
         expect(summarizeDocumentAiDiff(snapshot.content, candidate).changed).toBe(1);
     });
 
+    it('rejects replacement text that would disappear when the editor accepts it', () => {
+        const current = makeEditor();
+        expect(() => buildDocumentAiCandidate(current, freezeDocumentForAi(current), [{
+            kind: 'replace_block', ref: 'b2',
+            content: [{ type: 'paragraph', text: 'Replacement copy' }],
+        }])).toThrow(/text node/i);
+    });
+
     it('rejects unknown references and unsafe links', () => {
         const current = makeEditor();
         const snapshot = freezeDocumentForAi(current);
@@ -66,6 +74,13 @@ describe('document AI operations', () => {
     it('rejects oversized or malformed tool output', () => {
         expect(() => parseDocumentAiOperations({ operations: [{ kind: 'invent_node' }] })).toThrow(/unsupported/iu);
         expect(() => parseDocumentAiOperations({})).toThrow(/operations array/iu);
+    });
+
+    it('keeps hard line breaks in the text sent to Document AI for a selection', () => {
+        const current = makeEditor();
+        current.commands.setContent('<p>Unit 4<br>123 Main St</p>');
+        current.commands.setTextSelection({ from: 1, to: 19 });
+        expect(freezeDocumentForAi(current).selection?.text).toBe('Unit 4\n123 Main St');
     });
 
     it('freezes selection TipTap JSON with marks and applies replace_selection without flattening', () => {
@@ -115,4 +130,38 @@ describe('document AI operations', () => {
         });
         expect(sawBold).toBe(true);
     });
+});
+
+it('edits a selection from a nested list into the next item without losing the outer paragraph', () => {
+    const current = makeEditor();
+    current.commands.setContent('<ul><li>Outer<ul><li>Nested</li></ul></li><li>Next</li></ul>');
+    let from = 0;
+    let to = 0;
+    current.state.doc.descendants((node, pos) => {
+        if (node.text === 'Nested') from = pos;
+        if (node.text === 'Next') to = pos + node.nodeSize;
+    });
+    current.commands.setTextSelection({ from, to });
+    const snapshot = freezeDocumentForAi(current);
+    const replaceText = (value: unknown) => JSON.stringify(value).replace('Nested', 'Updated');
+    const candidate = buildDocumentAiCandidate(current, snapshot, [
+        { kind: 'replace_selection', content: JSON.parse(replaceText(snapshot.selection!.content)) },
+    ]);
+    expect(candidate).toEqual(JSON.parse(replaceText(snapshot.content)));
+});
+
+it('fits a list across two paragraphs without dropping the surrounding text', () => {
+    const current = makeEditor();
+    current.commands.setContent('<p>Keep A</p><p>B end</p>');
+    current.commands.setTextSelection({ from: 6, to: 10 });
+    const list = {
+        type: 'bulletList', content: [{ type: 'listItem', content: [
+            { type: 'paragraph', content: [{ type: 'text', text: 'item' }] },
+        ] }],
+    };
+    const candidate = buildDocumentAiCandidate(current, freezeDocumentForAi(current), [
+        { kind: 'replace_selection', content: [list] },
+    ]);
+    expect(current.schema.nodeFromJSON(candidate).textContent).toBe('Keep item end');
+    expect(candidate.content?.[1]?.type).toBe('bulletList');
 });

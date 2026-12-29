@@ -11,7 +11,7 @@ import {
     type V2ConformanceModule,
     type V2ConformanceResult,
 } from '../conformance-engine';
-import { PACKAGE_POLICY_FILE, PACKAGE_SETUP_FILE } from '../profile';
+import { PACKAGE_POLICY_FILE, PACKAGE_SETUP_FILE, parseSetupDescriptor } from '../profile';
 import { listArtifactFiles, listPackageFiles, packageRootFromCli, posix } from './shared';
 
 /**
@@ -75,15 +75,20 @@ export function collectV2ModuleGraph(
     mode: ConformanceReviewMode = 'source',
     analyze?: AnalyzeModule
 ): V2ConformanceModule[] {
-    let files: string[];
+    return scanModules(root, reviewFiles(root, mode), analyze);
+}
+
+function reviewFiles(root: string, mode: ConformanceReviewMode): string[] {
     try {
-        files =
-            mode === 'artifact'
-                ? listArtifactFiles(root)
-                : listPackageFiles(root, { shippableOnly: true });
+        return mode === 'artifact'
+            ? listArtifactFiles(root)
+            : listPackageFiles(root, { shippableOnly: true });
     } catch {
         return [];
     }
+}
+
+function scanModules(root: string, files: string[], analyze?: AnalyzeModule): V2ConformanceModule[] {
     return files
         .filter((file) => CODE_FILE.test(file) || /\.css$/.test(file))
         .map((file) => {
@@ -104,16 +109,30 @@ export async function checkV2PackageConformance(
     const root = resolve(packageRoot);
     const policyPath = resolve(root, PACKAGE_POLICY_FILE);
     const setupPath = resolve(root, PACKAGE_SETUP_FILE);
+    const files = reviewFiles(root, options.mode ?? 'source');
+    const setup = readPortableJson(setupPath);
     const decision = evaluateV2Conformance({
         manifest: readJsonOrNull(resolve(root, 'or3.manifest.json')),
         packageJson: readJsonOrNull(resolve(root, 'package.json')),
-        moduleGraph: collectV2ModuleGraph(root, options.mode ?? 'source', reviewer?.analyze),
+        moduleGraph: scanModules(root, files, reviewer?.analyze),
         bannedAutoImports: reviewer?.bannedAutoImports ?? CORE_NUXT_AUTO_IMPORTS,
         sdkVersion: (reviewer?.sdkVersion ?? sdkVersion)(),
         policy: readPortableJson(policyPath),
-        setup: readPortableJson(setupPath),
+        setup,
         shipsPolicy: existsSync(policyPath),
         shipsSetup: existsSync(setupPath),
     });
+    const sample = setup && parseSetupDescriptor(setup).value?.firstAction.samplePath;
+    if (decision.status === 'v2' && typeof sample === 'string' &&
+        !files.some((file) => posix(relative(root, file)) === sample)) {
+        const issue: V2ConformanceIssue = {
+            code: 'portable-sample-missing',
+            file: PACKAGE_SETUP_FILE,
+            subject: sample,
+            severity: 'error',
+            message: `firstAction.samplePath "${sample}" is not part of the package; the host cannot run the declared sample.`,
+        };
+        return composeV2Conformance(root, { ...decision, issues: [...decision.issues, issue] });
+    }
     return composeV2Conformance(root, decision);
 }

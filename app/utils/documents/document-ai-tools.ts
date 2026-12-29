@@ -12,6 +12,7 @@ import {
     buildDocumentOutline,
     chunkDocumentBlocks,
     clampDocumentAiChunkWords,
+    MAX_DOCUMENT_AI_CHUNK_WORDS,
     searchFrozenDocument,
     serializeBlocksForModel,
     sliceBlocksByRefRange,
@@ -151,7 +152,10 @@ export function executeDocumentAiTool(
                 return total + words;
             }, 0);
             const limit = clampDocumentAiChunkWords(ctx.chunkWordLimit);
-            if (wordCount > limit * 1.35) {
+            // A single table, list or paragraph is an indivisible chunk. It can
+            // exceed the target, but still has to fit the maximum read budget.
+            const budget = blocks.length === 1 ? MAX_DOCUMENT_AI_CHUNK_WORDS : limit;
+            if (wordCount > budget * 1.35) {
                 throw new Error(
                     `Requested range is ~${wordCount} words. Stay near the configured chunk size (${limit} words) or split the read.`,
                 );

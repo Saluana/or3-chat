@@ -12,6 +12,8 @@ export interface ProjectContextSnapshot {
     receipt: ProjectContextReceipt;
     marker: string;
     requiredSourceIds: string[];
+    /** Manual entries precede automatic recall in the selected memories. */
+    manualMemoryCount?: number;
     /** Order of reusable instructions and text references in the model prompt. */
     promptPrefixIndexes?: number[];
     purpose?: 'handoff';

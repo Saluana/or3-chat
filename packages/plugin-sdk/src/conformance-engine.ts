@@ -386,6 +386,7 @@ function declaredNames(masked: string): Set<string> {
         /\bfunction\b[^(]*\(([^()]*)\)/g,
         /\bcatch\s*\(([^()]*)\)/g,
         /\b([A-Za-z_$][\w$]*)\s*=>/g,
+        /\(\s*[A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*\s*,?\s*\)\s*=>/g,
     ];
     for (const pattern of patterns) {
         for (const match of masked.matchAll(pattern)) addAll(match[0]);
@@ -555,8 +556,20 @@ export function evaluateV2Conformance(
     const engines = isJsonObject(manifest.engines)
         ? manifest.engines
         : undefined;
+    // The manifest requires explicit engine ranges even though an empty
+    // string is a wildcard in general SemVer range syntax.
+    const validEngineRange = (range: unknown): range is string =>
+        typeof range === 'string' && range.trim() !== '' && isValidVersionRange(range);
+    if (!validEngineRange(engines?.or3)) {
+        issues.push(issue(
+            'manifest-invalid',
+            CONFORMANCE_MANIFEST_FILE,
+            'Manifest OR3 engine range is invalid',
+            'engines.or3'
+        ));
+    }
     const pluginApiRange = engines?.pluginApi;
-    if (typeof pluginApiRange !== 'string' || !isValidVersionRange(pluginApiRange)) {
+    if (!validEngineRange(pluginApiRange)) {
         issues.push(
             issue(
                 'plugin-api-range-invalid',
