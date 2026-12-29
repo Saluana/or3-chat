@@ -68,6 +68,21 @@ it('keeps system rows, incomplete turns, cross-turn tools and the latest suffix 
     expect((await confirmLossyRequest(preview, params, scope)).messages).toEqual(retained);
 });
 
+it('omits only the oldest complete tool turn when a later turn reused its call ID', async () => {
+    const turn = (content: string) => [
+        { role: 'user', content },
+        { role: 'assistant', content: '', tool_calls: [{ id: 'call-0', type: 'function', function: { name: 'lookup', arguments: '{}' } }] },
+        { role: 'tool', content: 'result for ' + content, tool_call_id: 'call-0' },
+        { role: 'assistant', content: 'done' },
+    ];
+    const retained = [...turn('recent'), { role: 'user', content: 'latest' }];
+    const params = { ...request(0), orMessages: [...turn('old'), ...retained] };
+    params.contextPolicy.userMaxContextTokens = await exactLimit(params, retained);
+    const preview = await prepareLossyRequest(params, scope);
+    expect(preview.omitted_turn_count).toBe(1);
+    expect((await confirmLossyRequest(preview, params, scope)).messages).toEqual(retained);
+});
+
 it('does not jump past an isolated measured fit, even at equal prefix length', async () => {
     const params = request(12);
     const messages = params.orMessages.slice(6);

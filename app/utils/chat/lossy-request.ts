@@ -50,11 +50,15 @@ export async function prepareLossyRequest(params: OpenRouterStreamParams, scope:
         if (row.role === 'tool' && typeof row.tool_call_id === 'string') results.set(row.tool_call_id, [...results.get(row.tool_call_id) ?? [], position]);
     }
     for (const id of new Set([...calls.keys(), ...results.keys()])) {
-        const positions = [...calls.get(id) ?? [], ...results.get(id) ?? []];
-        const associated = [...new Set(positions.map((position) => owners.get(position)!))];
-        // Unmatched or cross-turn evidence remains protected. This never
-        // creates an orphan call/result merely to make a candidate fit.
-        if (calls.get(id)?.length !== 1 || results.get(id)?.length !== 1 || associated.length !== 1) associated.forEach((group) => { group.protected = true; });
+        const callOwners = (calls.get(id) ?? []).map(position => owners.get(position)!);
+        const resultOwners = (results.get(id) ?? []).map(position => owners.get(position)!);
+        const associated = new Set([...callOwners, ...resultOwners]);
+        // IDs may recur across requests. Require exactly one matching pair
+        // in every affected turn, keeping ambiguous or cross-turn rows intact.
+        if (callOwners.length !== associated.size || resultOwners.length !== associated.size ||
+            callOwners.some((owner, index) => owner !== resultOwners[index])) {
+            for (const group of associated) group.protected = true;
+        }
     }
     for (const group of groups) if (!group.protected && !group.positions.some((position) => body.messages[position]?.role === 'assistant')) group.protected = true;
     // Number only removable turns. A protected row can sit inside a turn,
