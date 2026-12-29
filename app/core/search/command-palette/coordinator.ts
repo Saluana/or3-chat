@@ -376,8 +376,11 @@ export function createPaletteCoordinator(options?: {
             }
         };
         assertCurrent();
-        if (warmPromise) await warmPromise;
-        else if (options.sourceIds.some((id) => !bound.get(id)?.ready)) await ensureWarm();
+        // Cancel only this caller's wait. Other searches still share the build.
+        if (warmPromise) await abortable(warmPromise, options.signal);
+        else if (options.sourceIds.some((id) => !bound.get(id)?.ready)) {
+            await abortable(ensureWarm(), options.signal);
+        }
         assertCurrent();
         const queryResults: PaletteResult[] = [];
         const snapshots = new Map<string, PaletteResource>();
