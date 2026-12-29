@@ -169,7 +169,9 @@ async function discardArtwork(store: TemplateMediaStorage, assets: Iterable<Stor
     }
 }
 
-export async function writeWorkspaceHome(event: H3Event, input: z.output<typeof WorkspaceHomeWriteSchema>): Promise<WorkspaceHomeSettings> {
+/** `authorize` runs after artwork uploads, immediately before the saved layout changes. */
+export async function writeWorkspaceHome(event: H3Event, input: z.output<typeof WorkspaceHomeWriteSchema>,
+    authorize: () => Promise<void>): Promise<WorkspaceHomeSettings> {
     const { workspaceId, layout, uploads } = input;
     const settings = getWorkspaceSettingsStore(event);
     if (!settings.compareAndSet) {
@@ -209,17 +211,18 @@ export async function writeWorkspaceHome(event: H3Event, input: z.output<typeof 
         throw createError({ statusCode: 503, statusMessage: 'Removing artwork needs workspace storage.' });
     }
     const staged: StoredAsset[] = [];
-    if (media) {
-        try {
+    try {
+        if (media) {
             for (const [id, image] of pending) {
                 const stored = { provider: media.provider, id: await media.store.put(image.bytes, image.mime), mime: image.mime };
                 staged.push(stored);
                 assets[id] = stored;
             }
-        } catch (error) {
-            await discardArtwork(media.store, staged);
-            throw error;
         }
+        await authorize();
+    } catch (error) {
+        if (media) await discardArtwork(media.store, staged);
+        throw error;
     }
     const next = { version: 1, revision: previous.revision + 1, layout, assets } satisfies RecordValue;
     const encoded = JSON.stringify(next);

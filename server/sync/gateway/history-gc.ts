@@ -5,6 +5,7 @@ import { SyncScopeSchema } from '~~/shared/sync/schemas';
 import { resolveSessionContext } from '../../auth/session';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { requireCan } from '../../auth/can';
+import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import { isSyncEnabled } from '../../utils/sync/is-sync-enabled';
 import { getActiveSyncGatewayAdapter } from './registry';
@@ -80,5 +81,6 @@ export async function runSyncHistoryGc(
     }
 
     recordSyncRequest(session.user.id, 'sync:gc');
+    await requireStorageWorkspaceAccess(event, session, parsed.data.scope.workspaceId, 'workspace.settings.manage');
     return adapter[operation](event, parsed.data);
 }

@@ -1,6 +1,7 @@
 import { createError, defineEventHandler, getQuery } from 'h3';
 import { setNoCacheHeaders } from '../../utils/headers';
 import { readWorkspaceHome } from '../../workspaces/chat-home';
+import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { requireWorkspaceSession } from './_helpers';
 
 export default defineEventHandler(async (event) => {
@@ -11,5 +12,7 @@ export default defineEventHandler(async (event) => {
     if (expected !== undefined && expected !== workspaceId) {
         throw createError({ statusCode: 409, statusMessage: 'The active workspace changed.' });
     }
-    return readWorkspaceHome(event, session, workspaceId);
+    const home = await readWorkspaceHome(event, session, workspaceId);
+    await requireStorageWorkspaceAccess(event, session, workspaceId);
+    return home;
 });

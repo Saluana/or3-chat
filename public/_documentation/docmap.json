@@ -620,7 +620,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Configure sign-in, registration, invitations, accounts, default workspace templates, workspace access, local imports, shared-device sign-out and recovery cleanup, offline reopening, session refresh and retry, and Basic Auth rate limits. Includes concurrent registration and workspace creation limits."
+                    "summary": "Configure sign-in, registration, invitations, accounts, default workspace templates, workspace access, local imports, shared-device sign-out and recovery cleanup, offline reopening, session refresh and retry, immediate access revocation across workers, and Basic Auth rate limits. Includes concurrent registration and workspace creation limits."
                 },
                 {
                     "name": "background-execution.md",

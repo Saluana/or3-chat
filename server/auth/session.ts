@@ -11,6 +11,9 @@
  *   consistent session data throughout a single request's lifecycle and avoid
  *   redundant network calls to auth providers or databases.
  * - **Isolation**: Uses a generated `requestId` for cache isolation.
+ * - **Live Authorization**: The cross-request cache only saves identity and
+ *   provisioning work. Its workspace and role are checked against the store on
+ *   every reuse, because another worker may have changed the membership.
  * - **Provider-Agnostic**: Delegates to registered `AuthProvider` implementations.
  *
  * Flow:
@@ -140,6 +143,24 @@ function clearSharedSessionCacheEntry(
             sharedSessionCache.delete(key);
         }
     }
+}
+
+/** Invalidation reaches only this process, so the store decides whether a cached role still holds. */
+async function isMembershipCurrent(session: SessionContext, storeId: string): Promise<boolean> {
+    const userId = session.user?.id;
+    const workspaceId = session.workspace?.id;
+    const { getAuthWorkspaceStore } = await import('./store/registry');
+    const store = getAuthWorkspaceStore(storeId);
+    if (!store || !userId || !workspaceId) return false;
+    const memberships = await store.listUserWorkspaces(userId, workspaceId).catch((error: unknown) => {
+        console.error('[auth:session] Membership check failed:', {
+            error: error instanceof Error ? error.message : String(error),
+            stage: 'workspace.revalidate',
+        });
+        // Neither trust the cached role nor report an outage as a sign-out.
+        throw createError({ statusCode: 503, statusMessage: 'Workspace permissions unavailable' });
+    });
+    return memberships.find(workspace => workspace.id === workspaceId)?.role === session.role;
 }
 
 function getConfiguredSessionCacheTtlMs(config: ReturnType<typeof useRuntimeConfig>): number {
@@ -340,10 +361,13 @@ async function resolveSessionContextAttempt(
         if (sharedCached.expiresAtMs > Date.now()) {
             const checker = getDeploymentAdminChecker(event, sharedCached.session.user?.id);
             const revision = getAuthorizationRevision(providerSession.provider, providerSession.user.id, storeId);
-            const currentAdmin = checker.revalidateCachedSession
-                ? await checker.checkDeploymentAdmin(providerSession.user.id, providerSession.provider)
-                : sharedCached.session.deploymentAdmin;
-            if (revision === getAuthorizationRevision(providerSession.provider, providerSession.user.id, storeId)
+            const [currentAdmin, membershipCurrent] = await Promise.all([
+                checker.revalidateCachedSession
+                    ? checker.checkDeploymentAdmin(providerSession.user.id, providerSession.provider)
+                    : sharedCached.session.deploymentAdmin,
+                isMembershipCurrent(sharedCached.session, storeId),
+            ]);
+            if (membershipCurrent && revision === getAuthorizationRevision(providerSession.provider, providerSession.user.id, storeId)
                 && currentAdmin === sharedCached.session.deploymentAdmin) {
                 checkIdentity(sharedCached.session.user?.id);
                 recordSessionResolution(true);
