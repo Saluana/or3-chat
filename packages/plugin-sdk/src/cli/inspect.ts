@@ -54,12 +54,11 @@ function parseStateCompatibility(raw: unknown): PluginStateCompatibilityPolicy |
     ) {
         return null;
     }
+    const { minimum, maximum } = reads as { minimum: number; maximum: number };
+    if (value.version < minimum || value.version > maximum) return null;
     return {
         version: value.version,
-        reads: {
-            minimum: (reads as { minimum: number }).minimum,
-            maximum: (reads as { maximum: number }).maximum,
-        },
+        reads: { minimum, maximum },
         rollback: value.rollback,
     };
 }

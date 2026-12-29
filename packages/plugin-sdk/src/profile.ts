@@ -737,13 +737,13 @@ export function validatePortableProfile(
     const settingsSchema = manifestField(settings?.schema, 'settings.schema', stringField);
     const state = manifestField(rawManifest.stateCompatibility, 'stateCompatibility', objectField);
     const stateRollback = state?.rollback;
-    const stateVersion = manifestField(state?.version, 'stateCompatibility.version', numberField, !!state) ?? 0;
+    const stateVersion = manifestField(state?.version, 'stateCompatibility.version', numberField, !!state);
     if (state && state.reads === undefined) {
         manifestAt('stateCompatibility.reads', 'stateCompatibility.reads must be an object with numeric minimum and maximum.');
     }
     const reads = manifestField(state?.reads, 'stateCompatibility.reads', objectField);
-    const readsMinimum = manifestField(reads?.minimum, 'stateCompatibility.reads.minimum', numberField, !!reads) ?? 0;
-    const readsMaximum = manifestField(reads?.maximum, 'stateCompatibility.reads.maximum', numberField, !!reads) ?? 0;
+    const readsMinimum = manifestField(reads?.minimum, 'stateCompatibility.reads.minimum', numberField, !!reads);
+    const readsMaximum = manifestField(reads?.maximum, 'stateCompatibility.reads.maximum', numberField, !!reads);
 
     if (!requiredFeatures.includes(PORTABLE_PROFILE_ID)) {
         report(
@@ -800,14 +800,17 @@ export function validatePortableProfile(
             }).`
         );
     }
-    if (stateVersion > readsMaximum) {
+    if (
+        stateVersion !== undefined && readsMinimum !== undefined && readsMaximum !== undefined &&
+        (stateVersion < readsMinimum || stateVersion > readsMaximum)
+    ) {
         report(
             'portable-state-migration-unsupported',
             'stateCompatibility.version',
-            `Set stateCompatibility.version to at most reads.maximum (${readsMaximum}); portable packages cannot migrate state forward across versions.`
+            `Set stateCompatibility.version within the readable range (${readsMinimum}-${readsMaximum}).`
         );
     }
-    if (readsMinimum > readsMaximum) {
+    if (readsMinimum !== undefined && readsMaximum !== undefined && readsMinimum > readsMaximum) {
         report(
             'portable-state-migration-unsupported',
             'stateCompatibility.reads',
