@@ -42,7 +42,7 @@ export async function verificationFetch(url: URL, init: RequestInit = {}) {
 export async function verificationJson(
   baseUrl: URL,
   path: string,
-  options: { body?: unknown; cookie?: string; method?: 'GET' | 'POST'; allowStorageDeletionDeferral?: boolean } = {},
+  options: { body?: unknown; cookie?: string; method?: 'GET' | 'POST'; adminIntent?: boolean; allowStorageDeletionDeferral?: boolean } = {},
 ) {
   const method = options.method ?? (options.body === undefined ? 'GET' : 'POST');
   const response = await verificationFetch(new URL(path, baseUrl), {
@@ -52,6 +52,7 @@ export async function verificationJson(
       ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
       ...(options.cookie ? { cookie: options.cookie } : {}),
       ...(method === 'GET' ? {} : { origin: baseUrl.origin, 'x-or3-cloud-intent': 'mutation' }),
+      ...(options.adminIntent ? { 'x-or3-admin-intent': 'admin' } : {}),
     },
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
   });
@@ -268,7 +269,7 @@ async function provisionManagedCredentialsOnce(
   });
   if (adminSignIn.status !== 200) throw new Error(`Managed admin provisioning returned HTTP ${adminSignIn.status}.`);
   const adminCookie = responseCookie(adminSignIn, 'Managed admin provisioning');
-  await verificationJson(baseUrl, '/api/admin/auth/logout', { cookie: adminCookie, method: 'POST' });
+  await verificationJson(baseUrl, '/api/admin/auth/logout', { cookie: adminCookie, method: 'POST', adminIntent: true });
 }
 
 export async function provisionManagedCredentials(
