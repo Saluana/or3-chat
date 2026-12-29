@@ -21,7 +21,7 @@ export type ExplorerRevision = Pick<Post, 'clock' | 'hlc' | 'content' | 'title' 
 export type ExplorerMoveRow = { row: ExplorerRowRef; expected: ExplorerRevision | null };
 export type ExplorerUndoReceipt = Readonly<{
     scope: string;
-    entries: readonly { id: string; before: Post | undefined; expected: ExplorerRevision }[];
+    entries: readonly { id: string; before: Post | undefined; expected: ExplorerRevision; promotedParentId?: string | null }[];
 }>;
 type ScopedRecords = Awaited<ReturnType<typeof loadScopedRecords>>;
 
@@ -165,12 +165,12 @@ export async function renameExplorerFolder(origin: WorkspaceOperationScope, scop
         await assertExplorerQueueCapacity(origin, 1);
         await origin.db.kv.put(explorerKvRow(organizationPost(scope, id, EXPLORER_FOLDER_POST_TYPE,
             { ...folder.payload, name: parsedName }, current)));
-        return readUndoReceipt(origin.db, scope, [id], records.canonical);
+        return readUndoReceipt(origin.db, scope, [id], records);
     });
 }
 
 async function readUndoReceipt(db: Or3DB, scope: ExplorerScope, ids: string[],
-    before: ReadonlyMap<string, Post>): Promise<ExplorerUndoReceipt> {
+    before: ScopedRecords): Promise<ExplorerUndoReceipt> {
     const key = explorerScopeKey(scope);
     const prefix = 'kv:' + explorerPrefix(key);
     const committed = await db.kv.bulkGet(ids.map(id => prefix + id));
@@ -178,7 +178,13 @@ async function readUndoReceipt(db: Or3DB, scope: ExplorerScope, ids: string[],
         const expected = explorerRevision(row && explorerFromKv(row, key));
         if (!expected) throw new Error('Could not read the saved folder location.');
         const id = ids[i]!;
-        return { id, before: before.get(id), expected };
+        const post = before.canonical.get(id);
+        const prior = post && parseExplorerRecord(post);
+        const location = prior?.kind === 'placement'
+            ? before.tree.placements.get(explorerItemKey(prior.payload.item))
+            : before.tree.folderLocations.get(id);
+        // Removed folders promote children without rewriting their stored parent IDs.
+        return { id, before: post, expected, promotedParentId: location?.recovery === 'removed-folder' ? location.parentId : undefined };
     });
     return { scope: key, entries };
 }
@@ -195,7 +201,15 @@ export async function undoExplorerChange(origin: WorkspaceOperationScope, scope:
             if (!current || !previous) throw new Error('The original location is no longer available.');
             const deleted = entry.before?.deleted ?? true;
             if (!deleted) {
-                const parent = previous.payload.parent_id;
+                const original = previous.payload.parent_id;
+                const rename = records.tree.folders.get(entry.id)?.payload.parent_id === original;
+                // A rename restores only the name. For moves prefer the original
+                // parent if it has returned since the receipt was captured.
+                if (!rename && entry.promotedParentId !== undefined && original !== null
+                    && records.tree.folders.get(original)?.deleted !== false) {
+                    previous.payload.parent_id = entry.promotedParentId;
+                }
+                const parent = rename ? records.tree.folderLocations.get(entry.id)!.parentId : previous.payload.parent_id;
                 checkParent(records, parent);
                 if (previous.kind === 'folder') {
                     if (records.tree.path(parent).some(folder => folder.id === entry.id)) {
@@ -308,7 +322,7 @@ export async function moveExplorerRows(origin: WorkspaceOperationScope, scope: E
         await assertExplorerQueueCapacity(origin, changes.length);
         await origin.db.kv.bulkPut(changes.map(explorerKvRow));
         const undo = onUndo && changes.length
-            ? await readUndoReceipt(origin.db, scope, changes.map(row => row.id), canonical) : undefined;
+            ? await readUndoReceipt(origin.db, scope, changes.map(row => row.id), records) : undefined;
         return { count: changes.length, undo };
     });
     if (result.undo) onUndo?.(result.undo);

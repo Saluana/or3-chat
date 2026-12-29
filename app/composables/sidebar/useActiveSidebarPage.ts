@@ -52,6 +52,7 @@ interface ActiveSidebarPageState {
     initialRequestedPageId: string | null;
     isInitialized: boolean;
     activationGeneration: number;
+    explicitSelection: boolean;
 }
 
 const g = globalThis as {
@@ -78,6 +79,7 @@ function createActiveSidebarPageState(): ActiveSidebarPageState {
         initialRequestedPageId,
         isInitialized: false, // Track if we've run the mount logic
         activationGeneration: 0,
+        explicitSelection: false,
     };
 }
 
@@ -121,6 +123,10 @@ function profileSidebarPageIds() {
 
 /** Activate a sidebar page from a host callback without creating component watchers. */
 export async function setActiveSidebarPage(id: string): Promise<boolean> {
+    return activateSidebarPage(id, true);
+}
+
+async function activateSidebarPage(id: string, explicit = false): Promise<boolean> {
     const { getSidebarPage } = useSidebarPages();
     const hooks = useHooks();
     const state = g.__or3ActiveSidebarPageState!;
@@ -130,6 +136,7 @@ export async function setActiveSidebarPage(id: string): Promise<boolean> {
     const activeProfileDefaultPage = () => workspaceProfileDefaultPage(isMobile.value);
 
     if (!process.client) return false;
+    if (explicit) state.explicitSelection = true;
     // Page-owned guards/hooks may await. Only the newest request may publish
     // selection, persistence, or rollback after those hooks finish.
     const generation = state.activationGeneration + 1;
@@ -167,7 +174,7 @@ export async function setActiveSidebarPage(id: string): Promise<boolean> {
         if (nextPage.canActivate) {
             try {
                 const admission = await Promise.resolve(nextPage.canActivate(ctx));
-                if (!isCurrent()) return false;
+                if (!ctx.isCurrent()) return false;
                 if (admission === 'handled') return true;
                 if (!admission) return false;
             } catch (guardError) {
@@ -190,13 +197,17 @@ export async function setActiveSidebarPage(id: string): Promise<boolean> {
                 });
             }
         }
-        if (!isCurrent()) return false;
+        if (!ctx.isCurrent()) return false;
         previousPageId.value = activePageId.value;
         activePageId.value = nextPage.id;
         if (nextPage.onActivate) {
             try {
                 await Promise.resolve(nextPage.onActivate(ctx));
                 if (!isCurrent()) return false;
+                if (getSidebarPage(nextPage.id) !== nextPage) {
+                    activePageId.value = previousPageIdSnapshot;
+                    return false;
+                }
             } catch (activateError) {
                 if (!isCurrent()) return false;
                 console.error(`[useActiveSidebarPage] onActivate hook failed for ${id}:`, activateError);
@@ -309,7 +320,7 @@ export function useActiveSidebarPage() {
             console.warn(
                 `[useActiveSidebarPage] Active page ${pageId} not found, resetting to default`
             );
-            void setActivePage(activeProfileDefaultPage());
+            void activateSidebarPage(activeProfileDefaultPage());
         }
     });
 
@@ -331,7 +342,7 @@ export function useActiveSidebarPage() {
                     previousProjection.defaultPageId &&
                 current === previousProjection.defaultPageId;
             if (!available.includes(current) || followedPreviousDefault) {
-                void setActivePage(projection.defaultPageId);
+                void activateSidebarPage(projection.defaultPageId);
             }
         }
     );
@@ -358,7 +369,8 @@ export function useActiveSidebarPage() {
         }
 
         const attemptActivation = async () => {
-            await setActivePage(requestedPageId);
+            // A late registration must not supersede a selection made since startup.
+            if (!state.explicitSelection) await activateSidebarPage(requestedPageId);
         };
 
         if (getSidebarPage(requestedPageId)) {

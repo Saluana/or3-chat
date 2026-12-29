@@ -724,7 +724,10 @@ export async function moveChatProjectRows(scope: WorkspaceOperationScope, thread
     // Resolve legacy and explicit owners together, before any family member moves.
     const explicit = new Set<string>();
     const legacy: string[] = [];
-    for (const row of projectId === null ? members : [origin]) {
+    // A move started from a branch can also move its root's folder placement.
+    const root = (scope.explorerLocal || scope.explorerCloud) ? members.find(row =>
+        row && !row.parent_thread_id && (!row.root_thread_id || row.root_thread_id === row.id)) : undefined;
+    for (const row of projectId === null ? members : [origin, root]) {
         if (!row) continue;
         if (row.project_id) explicit.add(row.project_id);
         else legacy.push(row.id);
@@ -744,9 +747,9 @@ export async function moveChatProjectRows(scope: WorkspaceOperationScope, thread
     });
     const projects = new Map<string, Project>();
     const threads: Thread[] = [];
-    const placements = (scope.explorerLocal || scope.explorerCloud) && leaving && leaving !== projectId && !origin.parent_thread_id
-        && (!origin.root_thread_id || origin.root_thread_id === origin.id)
-        ? await clearProjectPlacement(scope.db, leaving, { kind: 'chat', item_id: origin.id }) : 0;
+    const rootOwner = root && chatOwnerIn(root, snapshot);
+    const placements = root && rootOwner && rootOwner !== projectId && moving.includes(root.id)
+        ? await clearProjectPlacement(scope.db, rootOwner, { kind: 'chat', item_id: root.id }) : 0;
     for (const id of moving) {
         const changed = await moveOneChatProjectRows(scope, id, projectId);
         for (const project of changed.projects) projects.set(project.id, project);

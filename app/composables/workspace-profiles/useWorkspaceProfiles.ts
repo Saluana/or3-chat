@@ -249,6 +249,20 @@ export function shouldPreserveHydratedWorkspaceProfile(
   );
 }
 
+function commitProfileSelection(
+  state: WorkspaceProfileRuntimeState,
+  workspaceId: string | null,
+  profileId: string,
+): void {
+  // A pending preference read may still resolve with the pre-save selection.
+  state.loadGeneration++;
+  state.pending.value = false;
+  state.initialized.value = true;
+  state.selectedProfileId.value = profileId;
+  state.error.value = null;
+  writeWorkspaceProfileSelectionCookie(workspaceId, profileId);
+}
+
 export async function applyProfile(profileId: string): Promise<void> {
   const state = getRuntimeState();
   if (!getWorkspaceProfile(profileId)) {
@@ -258,9 +272,7 @@ export async function applyProfile(profileId: string): Promise<void> {
   const store = profilePreferenceStore();
   await store.set(WORKSPACE_PROFILE_SELECTION_KEY, profileId);
   if (getActiveWorkspaceId() !== workspaceId) return;
-  state.selectedProfileId.value = profileId;
-  state.error.value = null;
-  writeWorkspaceProfileSelectionCookie(workspaceId, profileId);
+  commitProfileSelection(state, workspaceId, profileId);
 }
 
 export async function resetToStandard(options?: {
@@ -271,9 +283,7 @@ export async function resetToStandard(options?: {
   const store = profilePreferenceStore();
   await store.set(WORKSPACE_PROFILE_SELECTION_KEY, STANDARD_OR3_PROFILE_ID);
   if (getActiveWorkspaceId() !== workspaceId) return;
-  state.selectedProfileId.value = STANDARD_OR3_PROFILE_ID;
-  state.error.value = null;
-  writeWorkspaceProfileSelectionCookie(workspaceId, STANDARD_OR3_PROFILE_ID);
+  commitProfileSelection(state, workspaceId, STANDARD_OR3_PROFILE_ID);
 
   if (options?.resetLayout) {
     const profile = getWorkspaceProfile(STANDARD_OR3_PROFILE_ID)?.profile;

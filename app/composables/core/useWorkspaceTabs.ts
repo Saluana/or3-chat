@@ -1,4 +1,4 @@
-import { computed, getCurrentScope, onScopeDispose, shallowRef, type ComputedRef, type Ref } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
 import type {
     WorkspaceNavigationResult,
     WorkspaceResource,
@@ -171,7 +171,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
     const coordinator = createPaneActivationCoordinator();
     const outgoingActivations = new Map<string, Promise<void>>();
     let scopeGeneration = 0;
-    let persistenceSuspensions = 0;
+    const scopeLayout = shallowRef<'ready' | 'pending' | 'failed'>('ready');
     let disposed = false;
     const persistence = useWorkspaceTabPersistence({
         state,
@@ -191,8 +191,16 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
     function commit(next: WorkspaceTabsState): void {
         if (disposed) return;
         state.value = next;
-        if (!persistenceSuspensions) persistence.schedule();
+        if (scopeLayout.value === 'ready') persistence.schedule();
     }
+
+    // Keyboard pane navigation and split closure can change host focus without
+    // activating a tab. Follow the settled pane without rebinding its content.
+    watch([() => options.host.activePaneId(), () => state.value.activePaneId], ([paneId, active]) => {
+        if (!paneId || paneId === active) return;
+        const tabId = state.value.paneBindings.get(paneId);
+        if (tabId) commit(transitionActivateTab(state.value, tabId));
+    });
 
     function tabById(tabId: string) {
         return state.value.tabs.find((tab) => tab.id === tabId);
@@ -319,7 +327,9 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                 updateRuntime(tabId, { status: 'idle' });
                 return 'activated';
             } catch (error) {
-                if (isAbortError(error) || !activation.isCurrent()) {
+                // A local storage transaction can also throw AbortError. Only a
+                // superseded activation can leave rollback to its successor.
+                if (!activation.isCurrent()) {
                     return abandonActivation(tabId);
                 }
                 // Other operations may have committed while this one awaited,
@@ -491,7 +501,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                 if (!activation.isCurrent()) return false;
             }
         } catch (error) {
-            if (!isAbortError(error)) options.onError?.(error, { tabId, action: 'close' });
+            if (activation?.isCurrent() || !isAbortError(error)) options.onError?.(error, { tabId, action: 'close' });
             return false;
         }
 
@@ -504,7 +514,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             try {
                 await options.host.closePane(closed.paneToClose);
             } catch (error) {
-                if (generation === scopeGeneration && !isAbortError(error)) {
+                if (generation === scopeGeneration && (activation?.isCurrent() || !isAbortError(error))) {
                     options.onError?.(error, { tabId, action: 'close' });
                 }
                 return false;
@@ -550,7 +560,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             coordinator.cancel(paneId);
             return true;
         } catch (error) {
-            if (generation === scopeGeneration && !isAbortError(error) && tabId) {
+            if (generation === scopeGeneration && (activation.isCurrent() || !isAbortError(error)) && tabId) {
                 options.onError?.(error, { tabId, action: 'close-split' });
             }
             return false;
@@ -681,22 +691,32 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         if (linked && restored.activeTabId !== restoreOptions.reloadTabId) {
             restored = showLinkedResource(restored, linked);
         }
+        // Claim each pane before publishing the layout. A later navigation
+        // owns its pane even when it opens the same tab during restore.
+        const bindings = [...restored.paneBindings].map(([paneId, tabId]) => ({
+            paneId, tabId, activation: coordinator.begin(paneId),
+        }));
+        scopeLayout.value = 'ready';
         commit(restored);
         restoreOptions.onCommitted?.();
         if (restored.activePaneId) options.host.focusPane(restored.activePaneId);
-        const bindPane = async ([paneId, tabId]: [string, string]): Promise<boolean> => {
+        const bindPane = async ({ paneId, tabId, activation }: typeof bindings[number]): Promise<boolean> => {
+            if (!activation.isCurrent()) return false;
             const tab = restored.tabs.find((entry) => entry.id === tabId);
             if (!tab) return true;
-            const activation = coordinator.begin(paneId);
+            // Another split may have navigated while the focused pane loaded.
+            const current = tabById(tabId);
+            if (state.value.paneBindings.get(paneId) !== tabId ||
+                !current || !resourceEqual(current.resource, tab.resource)) return false;
             await bindResourceToPane(paneId, tab.resource, activation);
             return activation.isCurrent() && generation === scopeGeneration;
         };
         // The focused pane loads first; the other splits then load together.
-        const bindings = [...restored.paneBindings];
-        const active = bindings.find(([paneId]) => paneId === restored.activePaneId);
-        if (active && !(await bindPane(active))) return false;
+        const active = bindings.find(({ paneId }) => paneId === restored.activePaneId);
+        const activeBound = !active || await bindPane(active);
+        if (generation !== scopeGeneration) return false;
         const others = await Promise.all(bindings.filter((entry) => entry !== active).map(bindPane));
-        return others.every(Boolean);
+        return activeBound && others.every(Boolean);
     }
 
     async function resetScope(generation: number): Promise<boolean> {
@@ -710,6 +730,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         const paneId = options.host.paneIds()[0] ?? options.host.addPane();
         if (!paneId || generation !== scopeGeneration) return false;
         const next = createInitialState({ paneId });
+        scopeLayout.value = 'ready';
         commit(next);
         options.host.focusPane(paneId);
         const activation = coordinator.begin(paneId);
@@ -726,6 +747,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             if (!snapshot) {
                 // A fresh scope needs its initial blank tab saved deliberately,
                 // after the existing manifest has been checked for recovery.
+                scopeLayout.value = 'ready';
                 persistence.schedule();
                 return false;
             }
@@ -741,9 +763,11 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
     ): Promise<boolean> {
         if (disposed) return false;
         const generation = ++scopeGeneration;
-        persistenceSuspensions += 1;
         try {
             const snapshot = persistence.switchScope(workspaceId, profileId);
+            // Protect a saved layout until it commits. A new workspace can
+            // already save edits made while clearing the previous panes.
+            scopeLayout.value = snapshot ? 'pending' : 'ready';
             // Clear mounted content before any asynchronous metadata lookup so
             // the previous workspace can never remain visible in the new one.
             const paneIds = options.host.paneIds();
@@ -767,9 +791,8 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                 ? await applySnapshot(snapshot, generation)
                 : await resetScope(generation);
         } finally {
-            persistenceSuspensions -= 1;
-            if (!persistenceSuspensions && generation === scopeGeneration) {
-                persistence.schedule();
+            if (generation === scopeGeneration && scopeLayout.value === 'pending') {
+                scopeLayout.value = 'failed';
             }
         }
     }
@@ -787,6 +810,13 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         const currentTabId = state.value.paneBindings.get(paneId);
         const current = currentTabId ? tabById(currentTabId) : undefined;
         if (current && boundResourceMatches(current.resource, resource)) return current.id;
+        const alreadyVisibleElsewhere = state.value.tabs.some((tab) => {
+            if (!resourceEqual(tab.resource, resource)) return false;
+            const boundPane = [...state.value.paneBindings.entries()].find(
+                ([, tabId]) => tabId === tab.id
+            )?.[0];
+            return boundPane !== undefined && boundPane !== paneId;
+        });
         if (
             current?.ephemeral &&
             current.resource.kind === 'chat' &&
@@ -794,6 +824,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         ) {
             const focused = transitionActivateTab(state.value, current.id);
             const opened = openTab(focused, resource, {
+                allowDuplicate: options_.allowDuplicate ?? alreadyVisibleElsewhere,
                 reuseActiveBlank: resource.kind === 'chat' && (resource.threadId !== null
                     || options.canReuseActiveBlank?.(current.id) !== false),
             });
@@ -802,13 +833,6 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             }
             return opened.tabId;
         }
-        const alreadyVisibleElsewhere = state.value.tabs.some((tab) => {
-            if (!resourceEqual(tab.resource, resource)) return false;
-            const boundPane = [...state.value.paneBindings.entries()].find(
-                ([, tabId]) => tabId === tab.id
-            )?.[0];
-            return boundPane !== undefined && boundPane !== paneId;
-        });
         const existingTarget = state.value.tabs.find((tab) =>
             resourceEqual(tab.resource, resource)
         );
@@ -829,7 +853,6 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                           }
                         : tab
                 ),
-                activeTabId: current.id,
             });
             return current.id;
         }
@@ -891,9 +914,11 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         paneClosedExternally,
         updateRuntime,
         updateCachedTitle,
-        flushPersistence: persistence.flush,
-        persistenceStatus: persistence.status,
-        retryPersistence: persistence.retry,
+        flushPersistence: () => scopeLayout.value === 'ready' && persistence.flush(),
+        // A protected manifest cannot be flushed. Keep the unload guard active.
+        persistenceStatus: computed(() => scopeLayout.value === 'failed' && persistence.status.value === 'ok'
+            ? 'write_failed' as const : persistence.status.value),
+        retryPersistence: () => scopeLayout.value === 'ready' && persistence.retry(),
         getCorruptLayoutBackup: persistence.getCorruptBackup,
         discardCorruptLayoutBackup: persistence.discardCorruptBackup,
     };

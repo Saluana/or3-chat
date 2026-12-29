@@ -64,7 +64,8 @@ export function getStartOfMonth(timestamp: number): number {
 export function computeTimeGroup(timestamp: number): TimeGroup {
     const now = Date.now() / 1000;
     const todayStart = getStartOfDay(now);
-    const yesterdayStart = todayStart - 86400;
+    // Local days can be shorter or longer than 24 hours.
+    const yesterdayStart = getStartOfDay(todayStart - 1);
     const weekStart = getStartOfWeek(now);
     const monthStart = getStartOfMonth(now);
 
