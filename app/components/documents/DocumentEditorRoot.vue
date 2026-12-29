@@ -216,7 +216,7 @@
         <div class="editor-layout or3-new-content">
             <main ref="editorScroll" class="editor-scroll" :class="{ 'editor-scroll--idle-agent': aiPanelState.status === 'idle' && !aiPanelState.proposal }" @mousedown="focusCanvas">
                 <article v-theme="'document.canvas'" class="document-canvas">
-                    <UTextarea :disabled="editorLocked" id="document-title" :model-value="titleFieldValue" name="document-title" class="document-title-field" :ui="{ base: 'max-lg:text-[length:inherit]!' }" :rows="1" :maxrows="3" autoresize variant="none" maxlength="300" placeholder="Untitled" aria-label="Document title" @update:model-value="onTitleInput" @keydown.enter="onTitleEnter" />
+                    <UTextarea :disabled="editorLocked" id="document-title" :model-value="titleFieldValue" name="document-title" class="document-title-field" :ui="{ base: 'max-lg:text-[length:inherit]!' }" :rows="1" :maxrows="3" autoresize variant="none" maxlength="300" placeholder="Untitled" aria-label="Document title" @update:model-value="onTitleInput" @blur="titleInput = undefined" @keydown.enter="onTitleEnter" />
                     <p class="document-byline">
                         <span>{{ stats.words.toLocaleString() }} {{ stats.words === 1 ? 'word' : 'words' }}</span>
                         <span v-if="stats.readingMinutes">{{ stats.readingMinutes }} min read</span>
@@ -401,7 +401,7 @@ import {
 } from '~/composables/editor/useEditorToolbar';
 import { useHooks } from '~/core/hooks/useHooks';
 import { loadDocumentEditorExtensions } from '~/utils/documents/document-editor-schema';
-import { DEFAULT_DOCUMENT_TITLE, DocumentConflictError } from '~/db/documents';
+import { DEFAULT_DOCUMENT_TITLE, DocumentConflictError, normalizeDocumentTitle } from '~/db/documents';
 import { changeRefCount, createOrRefFile } from '~/db/files';
 import { createDocumentRevision, type CompleteDocumentRevision } from '~/db/document-revisions';
 import { emptyDocument, normalizedContent, withoutDisallowedLinks } from '~/utils/documents/document-content';
@@ -464,9 +464,16 @@ const editorScroll = ref<HTMLElement>();
 const aiComposerDock = ref<HTMLElement>();
 const state = computed(() => useDocumentState(props.documentId, editorDb.value));
 const titleDraft = ref('');
+// Autosave normalizes the stored title while the user may still be between words.
+const titleInput = ref<string>();
 const titleFieldValue = computed(() =>
-    titleDraft.value === DEFAULT_DOCUMENT_TITLE ? '' : titleDraft.value
+    titleInput.value ?? (titleDraft.value === DEFAULT_DOCUMENT_TITLE ? '' : titleDraft.value)
 );
+watch(titleDraft, (title) => {
+    if (titleInput.value !== undefined && normalizeDocumentTitle(titleInput.value) !== normalizeDocumentTitle(title)) {
+        titleInput.value = undefined;
+    }
+});
 let capturedTitle = '';
 let capturedEditorDocument: Editor['state']['doc'] | undefined;
 let documentOwnership: { id: string; db: ReturnType<typeof getDb>; release: () => Promise<void> } | undefined;
@@ -1440,6 +1447,7 @@ const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
     checkpointError.value = false;
     checkpointBusy.value = false;
     editorDb.value = getDb();
+    titleInput.value = undefined;
     titleDraft.value = '';
     capturedTitle = '';
     paneConflict.value = false;
@@ -1506,7 +1514,8 @@ function syncCleanTitle(): void {
     if (!documentLoaded.value || switchingDocument.value || loadedDocumentId !== props.documentId || !record) return;
     const title = state.value.pendingTitle ?? record.title;
     if (titleDraft.value === capturedTitle || titleDraft.value === title) {
-        const displaced = titleDraft.value !== title && editor.value && retainDisplacedRevision(editor.value);
+        const displaced = normalizeDocumentTitle(titleDraft.value) !== normalizeDocumentTitle(title)
+            && editor.value && retainDisplacedRevision(editor.value);
         titleDraft.value = title;
         capturedTitle = title;
         if (displaced) void saveAutomaticRevision(revisionGeneration);
@@ -1681,6 +1690,7 @@ onBeforeUnmount(() => {
 function onTitleInput(value: string | number | null) {
     if (editorLocked.value) return;
     const title = String(value ?? '');
+    titleInput.value = title;
     if (title === titleDraft.value) return;
     titleDraft.value = title;
     scheduleAutomaticRevision();

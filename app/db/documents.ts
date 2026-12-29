@@ -166,7 +166,7 @@ function documentEntityToRow(
         base ??
         ({
             id: entity.id,
-            title: normalizeTitle(entity.title ?? null),
+            title: normalizeDocumentTitle(entity.title ?? null),
             content: entity.content ?? JSON.stringify(emptyDocJSON()),
             postType: 'doc',
             created_at: entity.created_at ?? nowSec(),
@@ -228,7 +228,7 @@ function emptyDocJSON(): TipTapDocument {
 
 export const DEFAULT_DOCUMENT_TITLE = 'Untitled';
 
-function normalizeTitle(title?: string | null): string {
+export function normalizeDocumentTitle(title?: string | null): string {
     const t = (title ?? '').trim();
     return t.length ? t : DEFAULT_DOCUMENT_TITLE;
 }
@@ -250,7 +250,7 @@ async function resolveTitle(
     rawTitle: string | null | undefined,
     context: TitleFilterContext
 ): Promise<string> {
-    const base = normalizeTitle(rawTitle);
+    const base = normalizeDocumentTitle(rawTitle);
     return await hooks.applyFilters('db.documents.title:filter', base, context);
 }
 

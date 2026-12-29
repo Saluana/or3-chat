@@ -105,6 +105,35 @@ async function mountedWorkspaces(initialAvailability?: 'trashed' | 'missing', mo
 }
 
 describe('mounted document editor workspace lifecycle', () => {
+    it('keeps a space between words when title autosave runs mid-edit', async () => {
+        const { dbA } = await mountedWorkspaces();
+        const field = wrapper!.getComponent(Title).get('textarea');
+        const input = field.element as HTMLTextAreaElement;
+        await field.trigger('focus');
+        await field.setValue('Performance Speed ');
+        await vi.waitFor(async () => {
+            expect((await dbA.posts.get(documentId))?.title).toBe('Performance Speed');
+        }, { timeout: 3000 });
+        expect(input.value).toBe('Performance Speed ');
+        await field.setValue(input.value + 'Prompt');
+        await flush(documentId, dbA);
+        expect((await dbA.posts.get(documentId))?.title).toBe('Performance Speed Prompt');
+    });
+
+    it('lets users type past the default title and trims the field on blur', async () => {
+        const { dbA } = await mountedWorkspaces();
+        const field = wrapper!.getComponent(Title).get('textarea');
+        const input = field.element as HTMLTextAreaElement;
+        await field.trigger('focus');
+        await field.setValue('Untitled');
+        expect(input.value).toBe('Untitled');
+        await field.setValue(input.value + ' draft ');
+        await flush(documentId, dbA);
+        expect(input.value).toBe('Untitled draft ');
+        await field.trigger('blur');
+        expect(input.value).toBe('Untitled draft');
+    });
+
     it.each(['body', 'title'] as const)('bounds continuous %s editing saves and still saves after a pause', async (field) => {
         const { dbA, editor } = await mountedWorkspaces();
         let edits = 0;

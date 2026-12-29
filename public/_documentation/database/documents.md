@@ -21,6 +21,8 @@ with the saved content intact.
 Open editors observe their document in the workspace's local database. Incoming
 sync updates refresh a clean title and body without reopening; dirty buffers keep
 their existing conflict baseline. Open tab titles also follow stored renames.
+Autosave keeps spaces in the title field while you type, even if you pause
+between words. The saved title omits leading and trailing spaces.
 Autocomplete requires a usable user key or an authenticated instance-key path,
 and saved-content restoration never starts a suggestion request.
 
