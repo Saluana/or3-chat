@@ -360,7 +360,7 @@ export class OutboxManager {
 
             let didWork = false;
             try {
-                didWork = await this.flush(generation);
+                didWork = await this.flush(generation, idle);
             } catch (err) {
                 if (import.meta.dev) console.debug('[OutboxManager] Flush interrupted', errorDiagnostics(err, { source: 'sync' }));
             }
@@ -380,7 +380,7 @@ export class OutboxManager {
      * Flush pending operations to the server
      * Returns true if operations were processed
      */
-    async flush(generation = this.lifecycleGeneration): Promise<boolean> {
+    async flush(generation = this.lifecycleGeneration, idle = false): Promise<boolean> {
         if (!this.canFlush(generation)) return false;
 
         // Offline time must not consume the retry budget of durable local edits.
@@ -406,6 +406,13 @@ export class OutboxManager {
         }
         if (Date.now() < this.providerRateLimitedUntil) {
             return false;
+        }
+
+        // A single key covers every status, including abandoned leases from
+        // another tab. Never skip startup recovery or probe on an edit wake.
+        if (idle && !this.needsSyncingRecovery) {
+            const keys = await this.db.pending_ops.limit(1).primaryKeys();
+            if (!keys.length || !this.canFlush(generation)) return false;
         }
 
         const owner = Symbol('outbox-flush');

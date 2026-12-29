@@ -5,7 +5,7 @@ export async function prepareJsonBody(value: unknown, enabled: boolean, signal?:
 }> {
     const json = JSON.stringify(value);
     signal?.throwIfAborted();
-    if (!enabled || json.length < 32 * 1024 || typeof CompressionStream === 'undefined') {
+    if (!enabled || json.length < 8 * 1024 || typeof CompressionStream === 'undefined') {
         return { body: json, compressed: false };
     }
     try {
