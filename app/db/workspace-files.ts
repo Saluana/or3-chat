@@ -89,9 +89,15 @@ async function notify(post: Post, events: readonly PluginFileLifecycle[] = []): 
     } catch (error) { console.warn('[files] Catalog committed; notification failed', error); }
 }
 
+type CatalogOptions = { text?: ExtractedText; initialText?: ExtractedText; restore?: boolean; expected?: Post; recordingDurationMs?: number };
+
 /** Atomically establish ownership without renaming an existing catalog entry. */
-export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash: string,
-    options: { text?: ExtractedText; initialText?: ExtractedText; restore?: boolean; expected?: Post; recordingDurationMs?: number } = {}): Promise<{ post: Post; duplicate: boolean; restored: boolean }> {
+export function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash: string, options: CatalogOptions = {}) {
+    return saveCatalogFile(scope, hash, options);
+}
+
+async function saveCatalogFile(scope: WorkspaceOperationScope, hash: string, options: CatalogOptions,
+    intake?: { consumed: boolean }): Promise<{ post: Post; duplicate: boolean; restored: boolean }> {
     scope.assertCurrent('write');
     const id = workspaceFileId(hash);
     const [meta, existing] = await Promise.all([scope.db.file_meta.get(hash), scope.db.posts.get(id)]);
@@ -133,8 +139,11 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
             }
             throw changed();
         }
-        if (!existing || existing.deleted) {
-            const changed = await changeFileRefRows(hash, 1, scope.db);
+        // Transfer an import's temporary reference with the catalog row. A
+        // restored Trash entry already owns its bytes, so release the extra.
+        const delta = Number(!existing || existing.deleted) - Number(!!intake);
+        if (delta) {
+            const changed = await changeFileRefRows(hash, delta, scope.db);
             if (changed) referenceChanges.push(changed.notification);
         }
         scope.assertCurrent('write');
@@ -142,10 +151,11 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
         scope.assertCurrent('write');
         return { post, duplicate: !!existing, restored, committed: true };
     });
+    if (intake && result.committed) intake.consumed = true;
     // An ordinary import may have won the first insert. Apply the recorder's
     // metadata to that exact revision through the usual policy and write checks.
     if (!result.committed && markingRecording && workspaceItemMetadata(result.post.meta)?.recording_duration_ms === undefined) {
-        return catalogWorkspaceFile(scope, hash, { expected: result.post, recordingDurationMs: options.recordingDurationMs });
+        return saveCatalogFile(scope, hash, { expected: result.post, recordingDurationMs: options.recordingDurationMs }, intake);
     }
     await notifyFileRefChanges(referenceChanges);
     await notify(result.post, result.committed ? [event] : []);
@@ -177,12 +187,16 @@ export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: 
         onDirectUpload: options.onDirectUpload,
         onVerifiedFile: options.onVerifiedFile,
     });
-    // createOrRefFile holds an intake reference. Transfer it to catalog ownership
-    // without removing immutable bytes, including on failed/cancelled intake.
+    // Only a failed or duplicate intake has no catalog commit to take its reference.
+    const intake = { consumed: false };
     try {
         scope.assertCurrent('write');
-        return await catalogWorkspaceFile(scope, meta.hash, { restore: true, recordingDurationMs: options.recordingDurationMs, initialText: text });
-    } finally { await changeRefCount(meta.hash, -1, scope.db); }
+        return await saveCatalogFile(scope, meta.hash, {
+            restore: true, recordingDurationMs: options.recordingDurationMs, initialText: text,
+        }, intake);
+    } finally {
+        if (!intake.consumed) await changeRefCount(meta.hash, -1, scope.db);
+    }
 }
 
 export async function enableWorkspaceFileText(scope: WorkspaceOperationScope, id: string, revision: string): Promise<Post> {
@@ -221,8 +235,8 @@ export async function updateWorkspaceFile(scope: WorkspaceOperationScope, id: st
     if (await workspaceRevision(base) !== revision) throw changed();
     scope.assertCurrent('write');
     if (changes.title !== undefined && (!changes.title.trim() || changes.title.length > 500)) throw new Error('Enter a title of at most 500 characters.');
-    const documentUpdate = base.postType === 'doc' && changes.title !== undefined
-        ? await (await import('./documents')).prepareDocumentUpdate(base, { title: changes.title.trim() }) : null;
+    const documents = base.postType === 'doc' && changes.title !== undefined ? await import('./documents') : null;
+    const documentUpdate = documents && await documents.prepareDocumentUpdate(base, { title: changes.title!.trim() });
     scope.assertCurrent('write');
     if (documentUpdate && (documentUpdate.row.id !== id || documentUpdate.row.postType !== 'doc' || documentUpdate.row.deleted)) {
         throw new Error('A document hook changed the operation target.');
@@ -240,17 +254,23 @@ export async function updateWorkspaceFile(scope: WorkspaceOperationScope, id: st
     const lease = editorSessions?.leaseWorkspaceDocumentEditors(id, scope.db, {
         title: base.title, content: JSON.parse(base.content) as TipTapDocument,
     });
+    // Document hooks can replace images during a rename.
+    const syncRefs = post.file_hashes !== base.file_hashes ? documents?.syncDocumentFileRefRows : undefined;
     try {
-        await scope.db.transaction('rw', getWriteTxTableNames(scope.db, 'posts'), async () => {
+        const tables = getWriteTxTableNames(scope.db, syncRefs ? ['posts', 'file_meta'] : 'posts');
+        const refs = await scope.db.transaction('rw', tables, async () => {
             const current = await scope.db.posts.get(id);
             scope.assertCurrent('write');
             if (JSON.stringify(current) !== JSON.stringify(base)) throw changed();
             if (options?.explorerBulk) await assertExplorerQueueCapacity(scope, 1);
             await scope.db.posts.put(post);
+            const changes = syncRefs && await syncRefs(scope.db, base, post);
             scope.assertCurrent('write');
+            return changes;
         });
         // Update mounted buffers before notification hooks can trigger another save.
         lease?.accept(post);
+        if (refs?.length) await notifyFileRefChanges(refs);
         if (documentUpdate) {
             try { await documentUpdate.afterCommit(); }
             catch (error) { console.warn('[files] Document renamed; notification failed', error); }
