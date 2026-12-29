@@ -38,6 +38,24 @@ it('refuses an incomplete export when a referenced image is unavailable', async 
     await expect(documentToMarkdown(content)).rejects.toThrow();
 });
 
+it('embeds local images when a table falls back to HTML', async () => {
+    storage.read.mockResolvedValueOnce(new Blob(['image-bytes'], { type: 'image/png' }));
+    const markdown = await documentToMarkdown({ type: 'doc', content: [
+        { type: 'table', content: [
+            { type: 'tableRow', content: [
+                { type: 'tableCell', content: content.content },
+            ] },
+        ] },
+    ] });
+
+    const html = new DOMParser().parseFromString(markdown, 'text/html');
+    const image = html.querySelector('td img');
+    expect(image?.getAttribute('src')).toBe('data:image/png;base64,aW1hZ2UtYnl0ZXM=');
+    expect(image?.getAttribute('alt')).toBe('A <photo>');
+    expect(image?.getAttribute('style')).toMatch(/width:\s*50%/u);
+    expect(markdown).not.toContain('saved-image');
+});
+
 it('exports table cells with pipes, line breaks and alignment as one valid table', async () => {
     const cell = (type: string, content: object[], align?: string) => ({ type, attrs: { colspan: 1, rowspan: 1, colwidth: null, align }, content });
     const paragraph = (...content: object[]) => ({ type: 'paragraph', content });
