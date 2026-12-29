@@ -2,6 +2,7 @@
 /** The cloud agents inside "Add agent". Choosing one takes the whole dialog until it is done. */
 import { computed, nextTick, onMounted, ref } from 'vue';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
+import DesktopAccountItem from '~/features/desktop/DesktopAccountItem.vue';
 import { providerName } from '~/composables/agents/cloud/cloudAgents';
 import { openCloudChat, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
@@ -9,6 +10,7 @@ import type { CloudProvider } from '~~/shared/mcp/cloud-agents';
 import CloudAgentSetup from './CloudAgentSetup.vue';
 
 /** A provider is being set up, so the rest of the dialog steps aside. */
+const props = defineProps<{ localMac?: boolean }>();
 const active = defineModel<boolean>('active', { required: true });
 const emit = defineEmits<{ close: [] }>();
 const cloud = useCloudAgents();
@@ -17,7 +19,10 @@ onMounted(() => void cloud.load());
 
 /** Only agents there are instructions for. */
 const READY: CloudProvider[] = ['chatgpt', 'grok', 'muse'];
-const choices = computed(() => viewOnly.value ? [] : cloud.state.providers.filter(({ provider, setup }) => READY.includes(provider) && (provider !== 'muse' || !!setup))
+const localChoices = (['chatgpt', 'muse'] as const).map(provider => ({
+    provider, name: providerName(provider), trial: false, unfinished: undefined,
+}));
+const choices = computed(() => viewOnly.value ? [] : props.localMac ? localChoices : cloud.state.providers.filter(({ provider, setup }) => READY.includes(provider) && (provider !== 'muse' || !!setup))
     .map(({ provider, trial }) => ({
         provider, trial, name: providerName(provider),
         unfinished: cloud.state.agents.find(a => a.provider === provider && !['active', 'revoked'].includes(a.status))?.id,
@@ -54,7 +59,16 @@ function openChat(id: string) {
 <template>
     <template v-if="active && chosen">
         <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-left" data-back-agents @click="back">All agents</UButton>
-        <CloudAgentSetup v-model:agent-id="agentId" :provider="chosen" @open-chat="openChat" @done="emit('close')" />
+        <div v-if="localMac" class="space-y-3" data-cloud-intro>
+            <h3 class="font-medium">Connect {{ providerName(chosen) }}</h3>
+            <ol class="list-decimal ps-5 space-y-2 text-sm">
+                <li>Sign in to an OR3 server that supports {{ providerName(chosen) }}.</li>
+                <li>In Agents, choose Add agent and select {{ providerName(chosen) }}.</li>
+                <li>{{ chosen === 'chatgpt' ? 'Add the server URL to ChatGPT Plugins and approve the connection.' : 'Paste the setup prompt into Muse and approve the connection.' }}</li>
+            </ol>
+            <DesktopAccountItem @click="emit('close')" />
+        </div>
+        <CloudAgentSetup v-else v-model:agent-id="agentId" :provider="chosen" @open-chat="openChat" @done="emit('close')" />
     </template>
     <div v-else-if="choices.length" ref="rows" class="cloud-add">
         <h3 class="text-sm font-medium text-muted">Cloud</h3>

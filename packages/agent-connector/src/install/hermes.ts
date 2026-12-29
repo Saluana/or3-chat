@@ -57,15 +57,64 @@ export const HERMES_DESKTOP_PAGE = 'https://hermesagent.com/desktop#downloads';
 
 /** `setup` and `gateway` ask questions or add a background service, so they are never run. */
 const ALL_STAGES = ['prerequisites', 'repository', 'venv', 'python-deps', 'config', 'products', 'setup', 'gateway', 'complete'];
-const STAGES: Array<{ name: string; phase: InstallReport['phase']; sentence: string; at: number }> = [
-    { name: 'prerequisites', phase: 'checking', sentence: 'Checking what Hermes needs.', at: 0.02 },
-    { name: 'repository', phase: 'downloading', sentence: 'Downloading Hermes.', at: 0.05 },
-    { name: 'venv', phase: 'downloading', sentence: 'Setting up Python for Hermes.', at: 0.2 },
-    { name: 'python-deps', phase: 'downloading', sentence: 'Downloading what Hermes needs. This takes a while.', at: 0.25 },
-    { name: 'config', phase: 'installing', sentence: 'Preparing Hermes’s settings.', at: 0.65 },
-    { name: 'products', phase: 'installing', sentence: 'Building Hermes. This takes a few minutes.', at: 0.7 },
-    { name: 'complete', phase: 'installing', sentence: 'Finishing up.', at: 0.95 },
+const STAGES: Array<{ name: string; phase: InstallReport['phase']; sentence: string }> = [
+    { name: 'prerequisites', phase: 'checking', sentence: 'Checking what Hermes needs.' },
+    { name: 'repository', phase: 'downloading', sentence: 'Downloading Hermes.' },
+    { name: 'venv', phase: 'downloading', sentence: 'Setting up Python for Hermes.' },
+    { name: 'python-deps', phase: 'downloading', sentence: 'Downloading what Hermes needs. This takes a while.' },
+    { name: 'config', phase: 'installing', sentence: 'Preparing Hermes’s settings.' },
+    { name: 'products', phase: 'installing', sentence: 'Building Hermes. This takes a few minutes.' },
+    { name: 'complete', phase: 'installing', sentence: 'Finishing up.' },
 ];
+// The pinned installer pipes Git's stderr. Ask for progress only for its two
+// transfer commands, restoring the original PATH before Git runs any helpers.
+const GIT_PROGRESS = `#!/bin/sh
+export PATH="$OR3_GIT_PATH"
+case "$1" in
+    clone) shift; exec git clone --progress "$@" ;;
+    -C) if [ "$3" = checkout ]; then
+            printf '%s' "$2" > "$0.checkout"
+            dir="$2"; shift 3; exec git -C "$dir" checkout --progress "$@"
+        fi ;;
+esac
+exec git "$@"
+`;
+
+// A blobless clone downloads the actual files during checkout. Git can be
+// silent for this entire transfer. Only measure the current checkout's pack.
+function checkoutBytes(folder: string, home: string): number {
+    try {
+        const tree = fs.readFileSync(path.join(folder, 'git.checkout'), 'utf8');
+        const relative = path.relative(home, tree);
+        if (!/^\.hermes-clone-[a-zA-Z0-9]+\/tree$/.test(relative) && relative !== 'hermes-agent') return 0;
+        const packs = path.join(tree, '.git', 'objects', 'pack');
+        return fs.readdirSync(packs).filter(name => name.startsWith('tmp_pack_'))
+            .reduce((sum, name) => sum + fs.lstatSync(path.join(packs, name)).size, 0);
+    } catch {
+        // Checkout has not started, or Git just finalized the pack.
+        return 0;
+    }
+}
+
+function repositoryProgress(line: string): InstallReport | undefined {
+    const retry = /attempt ([23]) of ([23])/.exec(line);
+    if (retry) return { phase: 'downloading', sentence: `Retrying Hermes download (attempt ${retry[1]} of ${retry[2]}).` };
+    if (line.includes('Checking out ')) return { phase: 'downloading', sentence: 'Getting Hermes files.' };
+    const match = /^(Receiving objects|Resolving deltas|Updating files|Checking out files):\s*\d+% \((\d+)\/(\d+)\)(?:, (\d+(?:\.\d+)? (?:KiB|MiB|GiB)))?/.exec(line);
+    if (!match) return;
+    const [, step, current, total, size] = match;
+    const done = Number(current);
+    const count = Number(total);
+    if (!Number.isSafeInteger(count) || count <= 0 || done > count) return;
+    const label = step === 'Receiving objects' ? 'Downloading Hermes' :
+        step === 'Resolving deltas' ? 'Preparing Hermes' : 'Writing Hermes files';
+    const progress = done / count;
+    return {
+        phase: 'downloading', progress,
+        sentence: `${label} ${Math.floor(progress * 100)}%${size ? ` (${size})` : ''}`,
+    };
+}
+
 const STAGE_TIMEOUT_MS = 45 * 60 * 1000;
 const SCRIPT_LIMIT = 1024 * 1024;
 const LAUNCHERS = ['hermes', 'hermes-agent', 'hermes-acp'];
@@ -169,10 +218,17 @@ export function createHermesInstaller(options: InstallerOptions = {}, hermes: He
     }
 
     async function runStages(script: string, report: Parameters<AgentInstaller['install']>[1], signal: AbortSignal) {
+        const env = hermesEnv();
+        const folder = path.dirname(script);
+        writeFileAtomic(path.join(folder, 'git'), GIT_PROGRESS, 0o700);
+        const repositoryEnv = {
+            ...env, PATH: folder + path.delimiter + env.PATH, OR3_GIT_PATH: env.PATH!,
+            LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '120',
+        };
         const bash = async (args: string[], onLine?: (line: string) => void) =>
             runProgram('/bin/bash', [script, ...args], {
-                cwd: path.dirname(script),
-                env: hermesEnv(),
+                cwd: folder,
+                env: args[1] === 'repository' ? repositoryEnv : env,
                 signal,
                 timeoutMs: STAGE_TIMEOUT_MS,
                 onLine,
@@ -190,10 +246,26 @@ export function createHermesInstaller(options: InstallerOptions = {}, hermes: He
 
         for (const stage of STAGES) {
             signal.throwIfAborted();
-            report({ phase: stage.phase, sentence: stage.sentence, progress: stage.at });
+            report({ phase: stage.phase, sentence: stage.sentence });
+            let last = '';
+            let received = 0;
+            const monitor = stage.name === 'repository' ? setInterval(() => {
+                const bytes = checkoutBytes(folder, hermesHome);
+                if (!bytes || bytes === received || signal.aborted) return;
+                received = bytes;
+                const size = (bytes / 1_048_576).toFixed(1);
+                report({ phase: 'downloading', sentence: `Downloading Hermes files (${size} MiB)` });
+            }, 1000) : undefined;
             const result = await bash(
                 ['--stage', stage.name, '--json', '--non-interactive', '--channel', 'stable', '--commit', source.commit],
                 (line) => {
+                    if (stage.name === 'repository') {
+                        const update = repositoryProgress(line);
+                        if (update && last !== update.sentence) {
+                            last = update.sentence;
+                            report(update);
+                        }
+                    }
                     if (line.includes('click Install in the macOS dialog')) {
                         report({
                             phase: 'checking',
@@ -201,7 +273,7 @@ export function createHermesInstaller(options: InstallerOptions = {}, hermes: He
                         });
                     }
                 },
-            );
+            ).finally(() => clearInterval(monitor));
             const frame = result.stdout.trimEnd().split('\n').reverse().find((line) => line.startsWith('{"ok":'));
             let outcome: { ok?: boolean; reason?: string } = {};
             try {
@@ -210,6 +282,10 @@ export function createHermesInstaller(options: InstallerOptions = {}, hermes: He
                 // Treated as a failure.
             }
             if (result.code !== 0 || outcome.ok !== true) {
+                if (outcome.reason === 'git_missing') {
+                    throw new InstallError('Git couldn’t start. Finish installing Apple’s Command Line Tools, then try again.');
+                }
+                if (outcome.reason === 'git_clone_failed') throw installFailure(new Error(result.stderr), 'Hermes couldn’t download from GitHub. Check your connection and try again.');
                 throw installFailure(new Error(`${outcome.reason ?? ''}\n${result.stderr}`));
             }
         }
@@ -277,7 +353,7 @@ export function createHermesInstaller(options: InstallerOptions = {}, hermes: He
                 : !fs.existsSync(path.join(binDir, 'hermes'));
             save({ incomplete: true, createdLauncher, needsSignIn: !signedIn() });
             await runStages(script, report, signal);
-            report({ phase: 'installing', sentence: 'Checking that Hermes starts.', progress: 0.98 });
+            report({ phase: 'installing', sentence: 'Checking that Hermes starts.' });
             await testStart(signal);
             save({ incomplete: false, createdLauncher, needsSignIn: !signedIn() });
         } catch (error) {

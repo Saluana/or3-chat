@@ -309,6 +309,9 @@ describe('adding OR3 to OpenClaw', () => {
         assert.equal(done.plan.kind, 'hand_over');
         assert.equal(done.phase, 'ready');
         assert.deepEqual(opened, [OPENCLAW_DOWNLOAD_PAGE]);
+        if (process.platform === 'darwin' && process.arch === 'arm64') {
+            assert.match(opened[0]!, /^https:\/\/github\.com\/openclaw\/openclaw\/releases\/download\/v[0-9.]+\/OpenClaw-[0-9.]+-arm64\.dmg$/);
+        }
         assert.ok(fs.existsSync(path.join(dir(), 'extensions', 'or3-runs')));
     });
 

@@ -31,7 +31,12 @@ if [ -f "$HOME/fail-$stage" ]; then
 fi
 [ -f "$HOME/hang-$stage" ] && sleep 60
 case "$stage" in
-    repository) mkdir -p "$agent" && cp "$HOME/fake-hermes.js" "$agent/hermes.js" ;;
+    repository)
+        if [ -f "$HOME/test-progress" ]; then
+            git clone test || exit 1
+            git -C "$HOME/.hermes/.hermes-clone-test/tree" checkout --detach test || exit 1
+        fi
+        mkdir -p "$agent" && cp "$HOME/fake-hermes.js" "$agent/hermes.js" ;;
     products)
         mkdir -p "$HOME/.local/bin"
         printf '#!/bin/sh\\nexec "%s" "%s" "$@"\\n' "$(command -v node)" "$agent/hermes.js" > "$HOME/.local/bin/hermes"
@@ -153,12 +158,25 @@ describe('installing Hermes', () => {
         );
     };
 
-    it('reports progress that only moves forward', async () => {
+    it('shows measured progress per Git step and no made-up percentages between steps', async () => {
+        write(path.join(box.home, 'test-progress'), 'yes');
+        const git = path.join(box.bin, 'git');
+        write(git, `#!/bin/sh
+case "$*" in
+    'clone --progress test') printf 'Receiving objects:  42%% (42/100), 12.50 MiB | 1 MiB/s\\r' >&2 ;;
+    "-C $HOME/.hermes/.hermes-clone-test/tree checkout --progress --detach test")
+        mkdir -p "$2/.git/objects/pack"
+        dd if=/dev/zero of="$2/.git/objects/pack/tmp_pack_test" bs=1024 count=512 2>/dev/null
+        sleep 1.3
+        printf 'Updating files:  20%% (2/10)\\r' >&2 ;;
+    *) exit 1 ;;
+esac`);
+        fs.chmodSync(git, 0o700);
         const { reports } = await run(installer());
-        const progress = reports.flatMap((report) => report.progress ?? []);
-        assert.deepEqual(progress, [...progress].sort((a, b) => a - b));
-        assert.equal(progress.at(-1), 1);
-        assert.ok(progress.length > 8);
+        assert.deepEqual(reports.flatMap(r => r.progress ?? []), [0, 0.42, 0.2, 1]);
+        assert.ok(reports.some(r => r.sentence === 'Downloading Hermes 42% (12.50 MiB)'));
+        assert.ok(reports.some(r => r.sentence === 'Downloading Hermes files (0.5 MiB)' && r.progress === undefined));
+        assert.ok(reports.some(r => r.sentence === 'Writing Hermes files 20%'));
     });
 
     it('downloads the installer itself and refuses a half, missing or unreachable one', async () => {
@@ -264,7 +282,7 @@ describe('installing Hermes', () => {
         const controller = new AbortController();
         const job = run(installer(), {
             signal: controller.signal,
-            onReport: (report) => report.progress === 0.25 && setTimeout(() => controller.abort(), 200),
+            onReport: (report) => report.sentence.startsWith('Downloading what Hermes needs') && setTimeout(() => controller.abort(), 200),
         });
         const started = Date.now();
         await assert.rejects(job, { name: 'AbortError' });

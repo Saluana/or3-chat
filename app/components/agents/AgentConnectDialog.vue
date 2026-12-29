@@ -134,7 +134,7 @@ async function enable() {
                     data-rescan :disabled="!!scan" :loading="scan === 'checking'" @click="look('checking')">Check again</UButton>
             </template>
         </div>
-        <CloudAgentAdd v-model:active="cloudSetup" @close="emit('update:open', false)" />
+        <CloudAgentAdd v-model:active="cloudSetup" :local-mac="inApp && !linked && !cloudOffered" @close="emit('update:open', false)" />
     </AppModal>
 </template>
 

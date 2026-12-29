@@ -28,7 +28,10 @@ import {
 
 /** The plugin the app ships. */
 export const OR3_OPENCLAW_VERSION = '0.1.0';
-export const OPENCLAW_DOWNLOAD_PAGE = 'https://github.com/openclaw/openclaw/releases/latest';
+const macDownload = process.platform === 'darwin' && process.arch === 'arm64';
+export const OPENCLAW_DOWNLOAD_PAGE = macDownload
+    ? 'https://github.com/openclaw/openclaw/releases/download/v2026.12.22/OpenClaw-2026.12.22-arm64.dmg'
+    : 'https://github.com/openclaw/openclaw/releases/latest';
 const PLUGIN_ID = 'or3-runs';
 const DEFAULT_GATEWAY_PORT = 18789;
 const RESTART_NOTE = 'OpenClaw restarts.';
@@ -189,8 +192,10 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
                 agentKey: 'openclaw',
                 kind: 'hand_over',
                 what: 'OpenClaw, and OR3’s plugin for it',
-                from: 'OpenClaw, from its page on GitHub',
-                note: `Your browser opens OpenClaw’s download page. OR3 waits, then adds its plugin. ${RESTART_IF_RUNNING_NOTE}`,
+                from: 'OpenClaw on GitHub',
+                note: macDownload
+                    ? `Your browser downloads OpenClaw. Finish setup so OR3 can add its plugin. ${RESTART_IF_RUNNING_NOTE}`
+                    : `Your browser opens OpenClaw’s download page. OR3 waits, then adds its plugin. ${RESTART_IF_RUNNING_NOTE}`,
             };
         }
         const installed = installedPlugin();
@@ -231,7 +236,9 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
         await options.openLink(OPENCLAW_DOWNLOAD_PAGE);
         report({
             phase: 'installing',
-            sentence: 'Install OpenClaw and finish its setup. OR3 carries on by itself.',
+            sentence: macDownload
+                ? 'Open the download, drag OpenClaw to Applications, then open it to finish setup.'
+                : 'Install OpenClaw and finish setup.',
         });
         const deadline = Date.now() + (openclaw.handOverTimeoutMs ?? 60 * 60 * 1000);
         for (;;) {

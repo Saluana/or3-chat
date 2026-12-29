@@ -30,7 +30,7 @@ const UPopover = {
     data: () => ({ open: false }),
     template: '<div><span @click="open = true"><slot /></span><slot v-if="open" name="content" /></div>',
 };
-const global = { stubs: { UPopover, UFieldGroup: { template: '<div><slot /></div>' }, AgentAvatar: true, UIcon: true, AppModal: { props: ['title'], template: '<div role="dialog" :aria-label="title"><slot name="title" /><slot /></div>' }, UButton, UInput } };
+const global = { stubs: { DesktopAccountItem: true, UPopover, UFieldGroup: { template: '<div><slot /></div>' }, AgentAvatar: true, UIcon: true, AppModal: { props: ['title'], template: '<div role="dialog" :aria-label="title"><slot name="title" /><slot /></div>' }, UButton, UInput } };
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
@@ -64,6 +64,20 @@ const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); awai
 
 describe('setting up a cloud agent', () => {
     const step = (w: ReturnType<typeof mount>) => w.get('.cloud-setup').attributes('data-step');
+
+    it('offers setup instructions without creating cloud invitations on a local Mac', async () => {
+        await start({ agents: [] });
+        const wrapper = mount(CloudAgentAdd, { props: { active: false, localMac: true }, global });
+        expect(wrapper.findAll('[data-provider]').map(r => r.attributes('data-provider'))).toEqual(['chatgpt', 'muse']);
+        for (const provider of ['chatgpt', 'muse']) {
+            await wrapper.get(`[data-provider="${provider}"]`).trigger('click');
+            await wrapper.setProps({ active: true });
+            expect(wrapper.get('[data-cloud-intro]').text()).toContain(provider === 'muse' ? 'Paste the setup prompt' : 'ChatGPT Plugins');
+            expect(wrapper.findComponent(CloudAgentSetup).exists()).toBe(false);
+            await wrapper.get('[data-back-agents]').trigger('click');
+            await wrapper.setProps({ active: false });
+        }
+    });
 
     it('goes one step at a time, with one main button at most, from the invitation to the answer', async () => {
         const { server, cloud } = await start({ agents: [] });

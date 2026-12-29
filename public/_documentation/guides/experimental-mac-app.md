@@ -64,6 +64,8 @@ Open **Agents** in the sidebar.
 
 Without an account, that page is in the dashboard, over your chats. Signed in, it opens over your chats too. It uses the same dark or light mode and theme as the workspace behind it. Close it, press Esc or click beside it to go back. **Agents on this Mac** in the **View** menu (**⌘2**) and in the menu bar item open it too. While using agents inside your server's pages is off, which is the default, **Agents** in the sidebar opens it. With it on, see [Chat in your workspace](#chat-in-your-workspace).
 
+In the Mac app without an account, choose **Add agent** and select **ChatGPT Dot** or **Muse** for setup steps. Connecting either requires signing in to a server that supports it.
+
 The page has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row. A badge at the bottom right of the larger picture identifies the program. If you rename OpenClaw to **strawbz**, the line below says **OpenClaw · Connected** while it’s online. With the default name it just says **Connected**.
 
 - **Connect** links the agent and opens a chat with it. Later, **Open chat** goes back to it. Signed in, see [where the chat opens](#chat-in-your-workspace).
@@ -99,8 +101,8 @@ If an agent is missing, the button says **Install**, **Update**, **Connect** or 
 | Agent | What happens |
 | --- | --- |
 | **Codex** | If you already have a recent Codex, OR3 adds only what it needs to use it. If not, it installs both. They go into OR3's own folder. |
-| **Hermes** | OR3 runs the official installer from Nous Research. It is about 1 GB to download. Hermes installs in its usual place, adds the `hermes` command and keeps itself up to date. If there is a Hermes folder OR3 didn't make, OR3 leaves it alone and opens the Hermes download page. |
-| **OpenClaw** | If you don't have it, your browser opens OpenClaw's download page. Install it and finish its setup, and OR3 carries on. OR3 then adds its plugin, after backing up OpenClaw's settings. This may restart OpenClaw. |
+| **Hermes** | OR3 runs the official installer from Nous Research. It is about 1 GB to download. Each percentage tracks the current step. When the installer has no total, the bar shows activity instead. Hermes installs in its usual place, adds the `hermes` command and keeps itself up to date. If there is a Hermes folder OR3 didn't make, OR3 leaves it alone and opens the Hermes download page. |
+| **OpenClaw** | On Apple silicon, choose **Download**, open the disk image and drag OpenClaw to Applications. Open OpenClaw and finish setup. OR3 then adds its plugin, after backing up OpenClaw's settings. This may restart OpenClaw. |
 
 If it fails, choose **Try again**.
 

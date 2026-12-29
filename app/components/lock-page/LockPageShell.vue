@@ -6,6 +6,7 @@
             class="lock-mobile-showcase relative isolate xl:hidden"
         >
             <img
+                :class="{ 'lock-default-logo': !runtimeConfig.public?.branding?.logoUrl }"
                 :src="logoUrl"
                 :alt="siteName"
                 width="344"
@@ -81,6 +82,7 @@
             </svg>
             <div class="lock-content-inner mx-auto w-full max-w-[26rem] xl:[container-type:inline-size]">
                 <img
+                    :class="{ 'lock-default-logo': !runtimeConfig.public?.branding?.logoUrl }"
                     :src="logoUrl"
                     :alt="siteName"
                     width="344"
@@ -175,6 +177,10 @@ const logoUrl = computed(
 
 .lock-shell {
     --lock-hand: #719d94;
+}
+
+:root:is(.dark, .dark-high-contrast, .dark-medium-contrast) .lock-default-logo {
+    content: url('/logos/logo-svg-dark.svg');
 }
 
 .dark .lock-shell {
