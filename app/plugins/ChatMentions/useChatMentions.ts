@@ -144,7 +144,11 @@ export function initMentionsIndex(): Promise<void> {
                 }
                 return rows;
             });
-            const next = await createDb({ recordId: 'string', title: 'string', source: 'string' });
+            // Search only uses titles. Preserve Orama's validation for malformed stored IDs.
+            const schema: Record<string, string> = nextRecords.every(row => typeof row.recordId === 'string')
+                ? { title: 'string' }
+                : { recordId: 'string', title: 'string', source: 'string' };
+            const next = await createDb(schema, { sort: { enabled: false } });
             if (next) await buildIndex(next, nextRecords);
             // Workspace switches and mutations retire the entire snapshot.
             if (generation !== getWorkspaceGeneration()) return;

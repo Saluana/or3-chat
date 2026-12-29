@@ -78,10 +78,12 @@ export function useImageSearch(
         let db: OramaInstance | null = null;
         try {
             if (corpus.length) {
-                db = (await createDb({
-                    id: 'string',
-                    text: 'string',
-                })) as OramaInstance | null;
+                // Orama retains the hash as the document ID. Gallery queries
+                // search only text and never sort through the index.
+                db = (await createDb(
+                    { text: 'string' },
+                    { sort: { enabled: false } }
+                )) as OramaInstance | null;
                 if (db) {
                     const docs: ImageSearchDoc[] = corpus.map((summary) => ({
                         id: summary.hash,

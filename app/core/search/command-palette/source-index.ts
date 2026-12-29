@@ -377,6 +377,10 @@ export class PaletteSourceIndex {
 
     private fallbackSearch(term: string, limit: number, accepts?: (resource: PaletteResource) => boolean): PaletteResult[] {
         const needle = term.toLowerCase();
+        // Uncased queries can match the normalized body directly. Keep marks
+        // (İ lowercases to i + U+0307) and lone UTF-16 surrogates on the
+        // original path since they can match part of a lowercase mapping.
+        const foldBody = /[\p{Cased}\p{Mark}\p{Surrogate}]/u.test(needle);
         const scored: Array<{ resource: PaletteResource; score: number; body: string }> =
             [];
         for (const resource of this.resources.values()) {
@@ -389,7 +393,7 @@ export class PaletteSourceIndex {
             if (title.includes(needle)) score += 50;
             if (keywords.includes(needle)) score += 30;
             if (subtitle.includes(needle)) score += 20;
-            if (body?.toLowerCase().includes(needle)) score += 10;
+            if ((foldBody ? body?.toLowerCase() : body)?.includes(needle)) score += 10;
             if (score > 0) {
                 scored.push({
                     resource,

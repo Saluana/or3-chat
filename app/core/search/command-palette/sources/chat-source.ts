@@ -38,6 +38,39 @@ async function* readPages<T extends { id: string }>(
     }
 }
 
+// Plain ranges use getAll instead of a cursor per message. Bound each
+// read because soft-deleted rows can still contain large inline payloads.
+function readThreadMessages(db: Or3DB, id: string, signal?: AbortSignal) {
+    return db.transaction('r', db.messages, async () => {
+        const thread = db.messages.where('thread_id').equals(id);
+        const count = await thread.count();
+        signal?.throwIfAborted();
+        const pageSize = 250;
+        if (count <= pageSize) {
+            return (await thread.toArray()).filter(message => !message.deleted);
+        }
+        const live: Message[] = [];
+        let after = -Infinity;
+        let read = 0;
+        while (read < count) {
+            signal?.throwIfAborted();
+            const page = await db.messages.where('[thread_id+index]')
+                .between([id, after], [id, Infinity], false, true)
+                .limit(pageSize).toArray();
+            if (!page.length) {
+                // A legacy row lacks an index or a tie straddled a page.
+                // Re-read by thread in the same snapshot to include every row.
+                live.length = 0;
+                return thread.filter(message => !message.deleted).toArray();
+            }
+            for (const message of page) if (!message.deleted) live.push(message);
+            read += page.length;
+            after = page.at(-1)!.index;
+        }
+        return live;
+    });
+}
+
 /** Retain searchable text and anchor coordinates, not tool/reasoning payloads. */
 function searchMessageSnapshot(message: Message): Message {
     const {
@@ -83,9 +116,14 @@ export function createChatPaletteSource(): PaletteSearchSource {
             context.signal?.throwIfAborted();
             const db = (await context.getDb()) as Or3DB;
             const threads = new Map<string, Thread>();
+            const referenceParents = new Set<string>();
             for await (const page of readPages(db.threads, context.signal)) {
-                for (const thread of page)
-                    if (!thread.deleted) threads.set(thread.id, thread);
+                for (const thread of page) {
+                    if (thread.deleted) continue;
+                    threads.set(thread.id, thread);
+                    if (thread.branch_mode === 'reference' && thread.parent_thread_id)
+                        referenceParents.add(thread.parent_thread_id);
+                }
             }
             const messages = new Map<string, Message[]>();
             for await (const page of readPages(db.messages, context.signal)) {
@@ -104,6 +142,9 @@ export function createChatPaletteSource(): PaletteSearchSource {
                 resources.push(
                     buildChatResource(thread, threads, messages, context)
                 );
+                // Only ancestors can still be needed for a later branch.
+                // Release the rows once their joined search text is available.
+                if (!referenceParents.has(thread.id)) messages.delete(thread.id);
                 if (performance.now() - yieldedAt >= 8) {
                     await yieldToMain();
                     yieldedAt = performance.now();
@@ -146,9 +187,12 @@ export function createChatPaletteSource(): PaletteSearchSource {
             }
             context.signal?.throwIfAborted();
             const ids = [...threads.keys()];
-            const messages = ids.length
-                ? await db.messages.where('thread_id').anyOf(ids).filter(message => !message.deleted).toArray()
-                : [];
+            let messages: Message[] = [];
+            if (ids.length === 1) {
+                messages = await readThreadMessages(db, ids[0]!, context.signal);
+            } else if (ids.length) {
+                messages = await db.messages.where('thread_id').anyOf(ids).filter(message => !message.deleted).toArray();
+            }
             context.signal?.throwIfAborted();
             return {
                 resources: buildChatResources([...threads.values()], messages, context, affected),
