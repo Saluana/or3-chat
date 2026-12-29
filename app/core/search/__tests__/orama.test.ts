@@ -234,6 +234,16 @@ describe('model search lifecycle', () => {
         search.query.value = ''; await nextTick(); await vi.advanceTimersByTimeAsync(120);
         expect(search.results.value.map(model => model.id)).toEqual(['first', 'second']);
     });
+    it('ranks a literal workspace nickname ahead of punctuation-equivalent names', async () => {
+        const { useModelSearch } = await import('../useModelSearch');
+        const models = ref([model('vendor/fast', ''), model('vendor/premium', '')]);
+        const names = ref({ 'vendor/premium': 'Fast+' });
+        const search = scope.run(() => useModelSearch(models, names))!;
+        search.query.value = 'Fast+';
+        await vi.advanceTimersByTimeAsync(120);
+        expect(search.results.value[0]?.id).toBe('vendor/premium');
+    });
+
     // Live catalog: "gpt-6 luna" listed GPT-6 Luna Pro first because named
     // matches kept catalog order.
     it('lists the exact model before longer names that contain it', async () => {

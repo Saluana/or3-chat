@@ -171,6 +171,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
         // matches consume the result limit and bury the requested model.
         const normalizeName = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
         const nameQuery = normalizeName(raw);
+        const literalName = raw.toLowerCase();
         // Exact names first, then names starting with the query, then the
         // rest, each in catalog order; "Provider: " and "provider/" prefixes
         // are optional, so "gpt-6 luna" lists GPT-6 Luna before GPT-6 Luna Pro.
@@ -179,8 +180,11 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
             for (const value of [model.id, model.canonical_slug ?? '', model.name, modelNickname(nicknames?.value, model.id) ?? '']) {
                 for (const form of [value, value.slice(value.lastIndexOf('/') + 1), value.slice(value.indexOf(': ') + 1)]) {
                     const name = normalizeName(form);
-                    if (name === nameQuery) return 0;
-                    if (name.startsWith(nameQuery)) rank = Math.min(rank, 1);
+                    if (name === nameQuery) {
+                        // Keep punctuation significant for exact names like "Fast+".
+                        if (form.trim().toLowerCase() === literalName) return -1;
+                        rank = 0;
+                    } else if (name.startsWith(nameQuery)) rank = Math.min(rank, 1);
                     else if (name.includes(nameQuery)) rank = Math.min(rank, 2);
                 }
             }
