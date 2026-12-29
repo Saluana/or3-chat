@@ -31,9 +31,21 @@ interface PartialVersion {
     readonly prerelease: readonly (string | number)[];
 }
 
-const VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 const PARTIAL_PATTERN =
-    /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+    /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
+
+// Validate before Number() erases leading zeros or rounds an oversized component.
+function validIdentifiers(match: RegExpExecArray): boolean {
+    const [, major, minor, patch, prerelease, build] = match;
+    for (const component of [major, minor, patch]) {
+        if (component && /^\d+$/.test(component)) {
+            if (/^0\d/.test(component) || !Number.isSafeInteger(Number(component))) return false;
+        }
+    }
+    if (prerelease?.split('.').some((part) => !part || /^0\d+$/.test(part))) return false;
+    return !build?.split('.').includes('');
+}
 
 function prereleaseParts(raw: string): Array<string | number> {
     return raw.split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part));
@@ -41,7 +53,7 @@ function prereleaseParts(raw: string): Array<string | number> {
 
 export function parseVersion(input: string): ParsedVersion | null {
     const match = VERSION_PATTERN.exec(input.trim());
-    if (!match) return null;
+    if (!match || !validIdentifiers(match)) return null;
     return {
         major: Number(match[1]),
         minor: Number(match[2]),
@@ -52,7 +64,7 @@ export function parseVersion(input: string): ParsedVersion | null {
 
 function parsePartial(token: string): PartialVersion | null {
     const match = PARTIAL_PATTERN.exec(token.trim());
-    if (!match) return null;
+    if (!match || !validIdentifiers(match)) return null;
     const part = (value: string | undefined): number | null => {
         if (value === undefined || value === '' || value === 'x' || value === 'X' || value === '*') {
             return null;
