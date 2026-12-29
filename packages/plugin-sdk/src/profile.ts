@@ -709,10 +709,14 @@ export function validatePortableProfile(
     const requiredFeatures = manifestField(features?.required, 'features.required', stringList) ?? [];
     manifestField(features?.optional, 'features.optional', stringList);
     const trust = typeof rawManifest.trust === 'string' ? rawManifest.trust : undefined;
-    const runtime = manifestField(rawManifest.runtime, 'runtime', objectField);
-    const client = manifestField(runtime?.client, 'runtime.client', objectField);
-    const clientIsolation = manifestField(client?.isolation, 'runtime.client.isolation', stringField);
-    const clientEntry = manifestField(client?.entry, 'runtime.client.entry', stringField);
+    const runtime = manifestField(rawManifest.runtime, 'runtime', objectField, true);
+    const client = manifestField(runtime?.client, 'runtime.client', objectField, !!runtime);
+    const clientEntry = manifestField(client?.entry, 'runtime.client.entry', stringField, !!client);
+    manifestField(client?.format, 'runtime.client.format', choiceField(['esm'], '"esm"'), !!client);
+    const clientIsolation = manifestField(
+        client?.isolation, 'runtime.client.isolation',
+        choiceField(['worker', 'iframe', 'host'], '"worker" or "iframe" for portable clients'), !!client
+    );
     const hasServerRuntime = runtime?.server !== undefined;
 
     const runtimeDependencies = manifestField(rawManifest.dependencies, 'dependencies', objectField);

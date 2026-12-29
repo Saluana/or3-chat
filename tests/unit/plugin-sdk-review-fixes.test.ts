@@ -104,6 +104,17 @@ describe('malformed manifest fields are reported, never thrown', () => {
         });
     };
 
+    it.each([
+        [{}, 'runtime.client'],
+        [{ client: { entry: 'client.mjs', format: 'cjs', isolation: 'worker' } }, 'runtime.client.format'],
+    ])('rejects an incomplete portable runtime at %j', (runtime, path) => {
+        const findings = validate((value) => { value.runtime = runtime; });
+        expect(findings).toContainEqual(expect.objectContaining({
+            code: 'portable-manifest-invalid',
+            subject: `or3.manifest.json.${path}`,
+        }));
+    });
+
     it('reports features.required that is not an array', () => {
         const findings = validate((value) => {
             value.features = { required: {}, optional: [] };
