@@ -17,19 +17,72 @@ const codeMarkdown: MarkdownNodeSpec = {
         const fence = '`'.repeat(length);
         state.write(fence + String(node.attrs.language ?? '') + '\n');
         state.text(text, false);
-        state.ensureNewLine();
+        // The parser consumes one newline as part of the closing fence.
+        if (text) state.write('\n');
         state.write(fence);
         state.closeBlock(node);
     },
 };
 
+const breakMarkdown: MarkdownNodeSpec = {
+    serialize(state, _node, parent, index) {
+        // A physical newline ends an ATX heading. At the end of a block
+        // Markdown also discards a trailing break, so use an inline tag.
+        const inline = parent.type.name === 'heading' || index === parent.childCount - 1
+            || ('inTable' in state && state.inTable);
+        state.write(inline ? '<br>' : '\\\n');
+    },
+};
+
+const listMarkdown: MarkdownNodeSpec = {
+    serialize(state, node, parent, index) {
+        // Blank lines alone do not separate adjacent Markdown lists.
+        let alternate = false;
+        for (let i = index - 1; i >= 0 && parent.child(i).type === node.type; i--) {
+            alternate = !alternate;
+        }
+        if (node.type.name !== 'orderedList') {
+            state.renderList(node, '  ', () => alternate ? '* ' : '- ');
+            return;
+        }
+        // Zero is a valid first ordinal.
+        const start = Number(node.attrs.start ?? 1);
+        const width = String(start + node.childCount - 1).length;
+        const marker = alternate ? ') ' : '. ';
+        state.renderList(node, ' '.repeat(width + 2), i => String(start + i).padStart(width) + marker);
+    },
+};
+
+const paragraphMarkdown: MarkdownNodeSpec = {
+    serialize(state, node, parent, index) {
+        // A bare checkbox loses its required separator when Markdown trims
+        // the line. Keep the task without adding visible text.
+        if (!index && !node.childCount && parent.type.name === 'taskItem') state.write('&#32;');
+        else state.renderInline(node);
+        state.closeBlock(node);
+    },
+};
+
+const exportSerializers = new Map<string, MarkdownNodeSpec>([
+    ['codeBlock', codeMarkdown],
+    ['hardBreak', breakMarkdown],
+    ['orderedList', listMarkdown],
+    ['bulletList', listMarkdown],
+    ['taskList', listMarkdown],
+    ['paragraph', paragraphMarkdown],
+]);
+
+function withExportSerializer(extension: Extensions[number]) {
+    const markdown = exportSerializers.get(extension.name);
+    if (!markdown) return extension;
+    return (extension as TipTapNode).extend({
+        addStorage() { return { ...this.parent?.(), markdown }; },
+    });
+}
+
 const ExportStarterKit = DocumentStarterKit.extend({
     addExtensions() {
-        return (this.parent?.() ?? []).map((extension) => extension.name === 'codeBlock'
-            ? (extension as TipTapNode).extend({
-                addStorage() { return { ...this.parent?.(), markdown: codeMarkdown }; },
-            })
-            : extension);
+        return (this.parent?.() ?? []).map(withExportSerializer);
     },
 });
 
@@ -109,13 +162,13 @@ export async function documentToMarkdown(content: JSONContent, db = getDb()): Pr
                 // Tables with block content serialize through the schema's HTML renderer.
                 renderHTML({ node }) { return ['img', imageAttributes(node.attrs)]; },
             })
-            : extension;
+            : withExportSerializer(extension);
     });
     const exportExtensions = [...extensions, Markdown];
     getSchema(exportExtensions).nodeFromJSON(content).check();
     const editor = new Editor({ extensions: exportExtensions, content: prepared, editable: false });
     try {
-        const storage: unknown = editor.storage.markdown;
+        const storage = 'markdown' in editor.storage ? editor.storage.markdown : undefined;
         if (!hasMarkdownSerializer(storage)) throw new Error('Document Markdown serializer is unavailable');
         return storage.getMarkdown();
     } finally {

@@ -167,10 +167,25 @@ export function searchFrozenDocument(
     for (const block of snapshot.blocks) {
         if (allowedRefs && !allowedRefs.has(block.ref)) continue;
         const haystack = block.text.toLowerCase();
-        const at = haystack.indexOf(needle);
-        if (at < 0) continue;
-        const start = Math.max(0, at - 40);
-        const end = Math.min(block.text.length, at + needle.length + 60);
+        const match = haystack.indexOf(needle);
+        if (match < 0) continue;
+        // Lowercasing can expand characters such as İ. Translate the match
+        // back to the original text only when its offsets may have shifted.
+        let at = match;
+        if (haystack.length !== block.text.length) {
+            let folded = 0;
+            at = 0;
+            for (const character of block.text) {
+                folded += character.toLowerCase().length;
+                if (folded > match) break;
+                at += character.length;
+            }
+        }
+        let start = Math.max(0, at - 40);
+        let end = Math.min(block.text.length, at + needle.length + 60);
+        // Do not split a surrogate pair at either edge of the snippet.
+        if (start && block.text.codePointAt(start - 1)! > 0xffff) start--;
+        if (block.text.codePointAt(end - 1)! > 0xffff) end++;
         const snippet = `${start > 0 ? '…' : ''}${block.text.slice(start, end)}${end < block.text.length ? '…' : ''}`;
         results.push({ ref: block.ref, type: block.type, snippet });
         if (results.length >= limit) break;

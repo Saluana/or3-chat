@@ -7,7 +7,7 @@ import { isAllowedDocumentHref } from '~/utils/documents/document-href';
 
 /** The markdown-it surface used by the LaTeX rule, typed structurally. */
 type LatexToken = { type: string; tag: string; content: string; markup: string };
-type ImageToken = LatexToken & { attrGet(name: string): string | null };
+type ImageToken = LatexToken & { children: LatexToken[]; attrGet(name: string): string | null };
 type InlineState = {
     src: string;
     pos: number;
@@ -96,7 +96,13 @@ const RemoteImageLinks = Extension.create({
                             const token = tokens[index]!;
                             const src = token.attrGet('src') ?? '';
                             if (token.content.startsWith('file-hash:') || !/^https?:/iu.test(src) || !isAllowedDocumentHref(src)) return '';
-                            const label = escapeHtml(token.content.trim() || src);
+                            // The raw caption still has Markdown delimiters and entities.
+                            // Use its parsed text, including escaped punctuation and code.
+                            const caption = token.children.map(({ type, markup, content }) => {
+                                if (type === 'softbreak' || type === 'hardbreak') return ' ';
+                                return type === 'or3_latex_math' ? `${markup}${content}${markup}` : content;
+                            }).join('');
+                            const label = escapeHtml(caption.trim() || src);
                             const depth = tokens.slice(0, index).reduce((total, { type }) =>
                                 total + (type === 'link_open' ? 1 : type === 'link_close' ? -1 : 0), 0);
                             return depth > 0 ? label : `<a href="${escapeHtml(src)}">${label}</a>`;
@@ -106,6 +112,49 @@ const RemoteImageLinks = Extension.create({
             },
         };
     },
+});
+
+// The Markdown plugin labels a whole list as a checklist when *any* item
+// has a checkbox. TipTap needs homogeneous runs or it inserts empty items.
+function splitTaskLists(root: HTMLElement) {
+    for (const list of root.querySelectorAll('ul.contains-task-list, ol.contains-task-list')) {
+        const items = Array.from(list.children);
+        if (list.localName === 'ul' && items.every(item => item.classList.contains('task-list-item'))) continue;
+        let group: HTMLElement | undefined;
+        for (const [index, item] of items.entries()) {
+            const task = item.classList.contains('task-list-item');
+            if (!group || group.hasAttribute('data-type') !== task) {
+                group = root.ownerDocument.createElement(task ? 'ul' : list.localName);
+                if (task) group.dataset.type = 'taskList';
+                else if (list.localName === 'ol') {
+                    group.setAttribute('start', String(Number(list.getAttribute('start') ?? 1) + index));
+                }
+                list.before(group);
+            }
+            group.append(item);
+        }
+        list.remove();
+    }
+}
+
+function prepareMarkdownDOM(root: HTMLElement) {
+    splitTaskLists(root);
+    // Tell ProseMirror to preserve spaces and tabs in inline code only.
+    // This intermediate DOM is discarded after parsing.
+    for (const code of root.querySelectorAll('code')) {
+        if (!code.closest('pre')) code.style.whiteSpace = 'pre';
+        // TipTap removes these whitespace-only text nodes. Inside a code block
+        // ProseMirror reads each break as a literal newline.
+        else if (!code.childElementCount && /^\n(?:\s\s)?$/u.test(code.textContent)) {
+            code.replaceChildren(...Array.from(code.textContent, ch =>
+                ch === '\n' ? root.ownerDocument.createElement('br') : ch));
+        }
+    }
+}
+
+const DocumentMarkdown = Extension.create({
+    name: 'or3DocumentMarkdown',
+    addStorage() { return { markdown: { parse: { updateDOM: prepareMarkdownDOM } } }; },
 });
 
 /**
@@ -118,8 +167,8 @@ const RemoteImageLinks = Extension.create({
  * stale or cleared Vite optimizer chunks in development.
  */
 export function markdownToTipTapDoc(source: string): JSONContent {
-    const markdown = source.trim();
-    if (!markdown) return { type: 'doc', content: [] };
+    // Leading indentation and trailing spaces can be part of a code block.
+    if (!source.trim()) return { type: 'doc', content: [] };
 
     const editor = new Editor({
         extensions: [
@@ -130,8 +179,9 @@ export function markdownToTipTapDoc(source: string): JSONContent {
             Markdown,
             LatexDelimiters,
             RemoteImageLinks,
+            DocumentMarkdown,
         ],
-        content: markdown,
+        content: source.replace(/^\uFEFF/u, ''),
     });
 
     try {
