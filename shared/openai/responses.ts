@@ -1,17 +1,18 @@
-import type { AiCompletionNotice, AiEvent } from '../ai/events';
+import { normalizeProviderRequestUsage, type AiCompletionNotice, type AiEvent } from '../ai/events';
 import { MAX_SSE_EVENT_BYTES, MAX_TOOL_ARGUMENT_BYTES, utf8Bytes } from '../chat/tool-limits';
 import { OpenRouterProtocolError, OpenRouterProviderError } from '../openrouter/errors';
 import { openAiApiModel, openAiReasoningEfforts } from './models';
 
-type ResponsesStreamEvent = {
+type ResponsesError = { message?: string; code?: unknown };
+
+type ResponsesStreamEvent = ResponsesError & {
     type?: string;
     delta?: string;
-    message?: string;
-    error?: { message?: string };
+    error?: ResponsesError;
     response?: {
-        error?: { message?: string };
+        error?: ResponsesError;
         incomplete_details?: { reason?: string } | null;
-        output?: Record<string, unknown>[];
+        output?: unknown[];
         usage?: {
             input_tokens?: number;
             output_tokens?: number;
@@ -43,7 +44,11 @@ export function encodeOpenAiResponseRequest(body: Record<string, unknown>): Reco
             ? message.content.flatMap<Record<string, unknown>>(part => {
                 if (part.type === 'text') return [{ type: message.role === 'assistant' ? 'output_text' : 'input_text', text: part.text }];
                 if (part.type === 'image_url') return [{ type: 'input_image', image_url: typeof part.image_url === 'string' ? part.image_url : part.image_url?.url, detail: part.image_url?.detail ?? 'auto' }];
-                if (part.type === 'file') return [{ type: 'input_file', filename: part.file?.filename, file_data: part.file?.file_data }];
+                if (part.type === 'file') {
+                    const data: unknown = part.file?.file_data;
+                    const source = typeof data === 'string' && /^https?:/i.test(data) ? { file_url: data } : { file_data: data };
+                    return [{ type: 'input_file', filename: part.file?.filename, ...source }];
+                }
                 throw new Error('Unsupported content type in OpenAI request');
             }) : '';
         if (cacheBreakpoints && content.length && ['user', 'system', 'developer'].includes(String(message.role))) {
@@ -91,6 +96,7 @@ export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Ar
     let buffer = '';
     let bufferBytes = 0;
     let delimiterTail = '';
+    let receivedText = false;
     let refused = false;
     let sourceDone = false;
     try {
@@ -119,23 +125,41 @@ export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Ar
                 const event = parsed as ResponsesStreamEvent;
                 if (event.type === 'response.function_call_arguments.delta' && typeof event.delta === 'string' && event.delta.length)
                     onToolArgumentProgress?.();
-                if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') yield { type: 'text', text: event.delta };
-                if (event.type === 'response.refusal.delta' && typeof event.delta === 'string') {
-                    refused = true;
+                if ((event.type === 'response.output_text.delta' || event.type === 'response.refusal.delta') && typeof event.delta === 'string') {
+                    refused ||= event.type === 'response.refusal.delta';
+                    receivedText ||= event.delta.length > 0;
                     yield { type: 'text', text: event.delta };
                 }
                 if (event.type === 'response.reasoning_summary_text.delta' && typeof event.delta === 'string') yield { type: 'reasoning', text: event.delta };
-                if (event.type === 'error' || event.type === 'response.failed') throw new OpenRouterProviderError(
-                    (typeof event.message === 'string' ? event.message : undefined) ?? event.error?.message ?? event.response?.error?.message ?? 'OpenAI response failed');
+                if (event.type === 'error' || event.type === 'response.failed') {
+                    const code = event.code ?? event.error?.code ?? event.response?.error?.code;
+                    const message = event.message ?? event.error?.message ?? event.response?.error?.message;
+                    throw new OpenRouterProviderError(typeof message === 'string' ? message : 'OpenAI response failed', {
+                        providerCode: typeof code === 'string' || typeof code === 'number' ? code : undefined,
+                    });
+                }
                 if (event.type !== 'response.completed' && event.type !== 'response.incomplete') continue;
-                const response = event.response ?? {};
-                const output = Array.isArray(response.output) ? response.output : [];
+                const response = event.response;
+                if (!response || typeof response !== 'object' || Array.isArray(response)
+                    || (response.output !== undefined && !Array.isArray(response.output)))
+                    throw new OpenRouterProtocolError('Invalid OpenAI terminal response');
+                const output = response.output ?? [];
+                if (!output.every((item): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item)))
+                    throw new OpenRouterProtocolError('Invalid OpenAI output item');
                 const incomplete = event.type === 'response.incomplete';
                 const reason = incomplete ? response.incomplete_details?.reason : undefined;
-                const refusedOutput = output.some(item => item.type === 'message' && Array.isArray(item.content)
-                    && item.content.some(part => part?.type === 'refusal'));
+                // A terminal message can carry the entire reply without preceding text deltas.
+                for (const item of output) {
+                    if (item.type !== 'message' || !Array.isArray(item.content)) continue;
+                    for (const part of item.content) {
+                        refused ||= part?.type === 'refusal';
+                        if (receivedText) continue;
+                        const value: unknown = part?.type === 'output_text' ? part.text : part?.type === 'refusal' ? part.refusal : undefined;
+                        if (typeof value === 'string' && value) yield { type: 'text', text: value };
+                    }
+                }
                 let notice: AiCompletionNotice | undefined;
-                if (refused || refusedOutput || reason === 'content_filter') notice = 'provider_refused';
+                if (refused || reason === 'content_filter') notice = 'provider_refused';
                 else if (incomplete) notice = reason === 'max_output_tokens' ? 'output_limit' : 'provider_incomplete';
                 const reasoning = output.filter((item: Record<string, unknown>) => item.type === 'reasoning' && typeof item.encrypted_content === 'string');
                 if (reasoning.length) yield { type: 'provider_state', items: reasoning };
@@ -145,12 +169,13 @@ export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Ar
                         throw new OpenRouterProtocolError('Invalid OpenAI function call');
                     yield { type: 'tool_call', tool_call: { id: item.call_id, type: 'function', function: { name: item.name, arguments: item.arguments } } };
                 }
-                const usage = response.usage;
-                if (typeof usage?.input_tokens === 'number' && Number.isSafeInteger(usage.input_tokens)
-                    && typeof usage.output_tokens === 'number' && Number.isSafeInteger(usage.output_tokens)) yield { type: 'usage', usage: {
-                    prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens, model: response.model, response_id: response.id,
-                    ...(typeof usage.input_tokens_details?.cached_tokens === 'number' ? { cached_tokens: usage.input_tokens_details.cached_tokens } : {}),
-                    ...(typeof usage.output_tokens_details?.reasoning_tokens === 'number' ? { reasoning_tokens: usage.output_tokens_details.reasoning_tokens } : {}) } };
+                const usage = normalizeProviderRequestUsage({
+                    prompt_tokens: response.usage?.input_tokens, completion_tokens: response.usage?.output_tokens,
+                    model: response.model, response_id: response.id,
+                    cached_tokens: response.usage?.input_tokens_details?.cached_tokens,
+                    reasoning_tokens: response.usage?.output_tokens_details?.reasoning_tokens,
+                });
+                if (usage) yield { type: 'usage', usage };
                 yield {
                     type: 'done',
                     ...(notice ? { notice } : {}),
@@ -166,7 +191,8 @@ export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Ar
             }
             buffer += tail;
             bufferBytes += utf8Bytes(tail);
-            if (bufferBytes + delimiterTail.length > MAX_SSE_EVENT_BYTES) throw new OpenRouterProtocolError('OpenAI response event exceeds the size limit');
+            // A pending newline counts only if the next read places it inside the frame.
+            if (bufferBytes > MAX_SSE_EVENT_BYTES) throw new OpenRouterProtocolError('OpenAI response event exceeds the size limit');
             if (chunk.done) break;
         }
         throw new OpenRouterProtocolError('OpenAI response ended before completion');

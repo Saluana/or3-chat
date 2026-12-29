@@ -14,7 +14,7 @@
  *
  * Constraints:
  * - Uses `useRuntimeConfig()` at resolution time (must be called in Nuxt context)
- * - Provider instance is memoized per provider ID; changing config requires reset
+ * - The active registration owns the cached provider instance
  *
  * @see core/storage/types for ObjectStorageProvider interface
  * @see core/storage/providers/ for concrete implementations
@@ -54,17 +54,11 @@ export const useStorageProviders = registry.useItems;
 // Memoize provider instance to avoid repeated factory calls
 let cachedProvider: ObjectStorageProvider | null = null;
 let cachedProviderId: string | null = null;
+let cachedEntry: StorageProviderRegistryItem | null = null;
 
 function getConfiguredProviderId(): string {
     const config = useRuntimeConfig();
     return config.public.storage.provider || CONVEX_STORAGE_PROVIDER_ID;
-}
-
-function createProviderFromConfig(): ObjectStorageProvider | null {
-    const providerId = getConfiguredProviderId();
-    const items = registry.snapshot();
-    const entry = items.find((item) => item.id === providerId);
-    return entry?.create() ?? null;
 }
 
 /**
@@ -77,18 +71,27 @@ function createProviderFromConfig(): ObjectStorageProvider | null {
  *
  * Constraints:
  * - Must run in a Nuxt runtime config context
- * - Memoized per provider ID; call `_resetStorageProviders()` in tests
+ * - Memoized per registration entry; replacement or removal invalidates cache
  */
 export function getActiveStorageProvider(): ObjectStorageProvider | null {
     const providerId = getConfiguredProviderId();
+    const entry = registry.snapshot().find((item) => item.id === providerId) ?? null;
 
-    // Return cached instance if provider hasn't changed
-    if (cachedProvider && cachedProviderId === providerId) {
+    if (!entry) {
+        cachedProvider = null;
+        cachedProviderId = null;
+        cachedEntry = null;
+        return null;
+    }
+
+    // Return cached instance if the active registration entry hasn't changed
+    if (cachedProvider && cachedProviderId === providerId && cachedEntry === entry) {
         return cachedProvider;
     }
 
-    cachedProvider = createProviderFromConfig();
+    cachedProvider = entry.create();
     cachedProviderId = providerId;
+    cachedEntry = entry;
     return cachedProvider;
 }
 
@@ -101,5 +104,6 @@ export function getActiveStorageProvider(): ObjectStorageProvider | null {
 export function _resetStorageProviders(): void {
     cachedProvider = null;
     cachedProviderId = null;
+    cachedEntry = null;
     registry.listIds().forEach((id) => registry.unregister(id));
 }

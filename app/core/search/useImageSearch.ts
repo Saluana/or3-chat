@@ -8,8 +8,7 @@ import {
 
 interface ImageSearchDoc {
     id: string;
-    name: string;
-    mime: string;
+    text: string;
 }
 
 type OramaInstance = Record<string, unknown>;
@@ -63,17 +62,13 @@ export function useImageSearch(
         revision.value += 1;
     }
 
-    function fallback(raw: string): Set<string> {
+    function fallback(raw: string, matchWords = false): Set<string> {
         const needle = raw.toLocaleLowerCase();
+        const terms = matchWords ? needle.split(/[\s._-]+/) : [needle];
         const result = new Set<string>();
         for (const summary of summaries.value) {
-            if (
-                `${summary.name}\n${summary.mime_type}`
-                    .toLocaleLowerCase()
-                    .includes(needle)
-            ) {
-                result.add(summary.hash);
-            }
+            const text = `${summary.name}\n${summary.mime_type}`.normalize().toLocaleLowerCase();
+            if (terms.every(term => text.includes(term))) result.add(summary.hash);
         }
         return result;
     }
@@ -85,14 +80,13 @@ export function useImageSearch(
             if (corpus.length) {
                 db = (await createDb({
                     id: 'string',
-                    name: 'string',
-                    mime: 'string',
+                    text: 'string',
                 })) as OramaInstance | null;
                 if (db) {
                     const docs: ImageSearchDoc[] = corpus.map((summary) => ({
                         id: summary.hash,
-                        name: summary.name,
-                        mime: summary.mime_type,
+                        // Orama requires all query tokens in one field at threshold 0.
+                        text: `${summary.name} ${summary.mime_type}`.normalize().replace(/[-_]/g, ' '),
                     }));
                     await buildOramaIndex(db, docs);
                 }
@@ -138,17 +132,23 @@ export function useImageSearch(
 
     async function runSearch(): Promise<void> {
         clearTimeout(timeout);
-        const raw = query.value.trim();
+        const raw = query.value.trim().normalize();
         const token = ++queryToken;
         if (!raw) {
             matches.value = null;
             status.value = 'idle';
             return;
         }
-        // Orama splits MIME types at the slash and matches every image on
-        // the shared "image" token. Keep explicit type filters literal.
-        if (/^image\/[\w.+-]+$/i.test(raw)) {
+        // Orama splits MIME types and filenames, so a shared "image" or
+        // extension token alone can match unrelated files.
+        if (/^image\/[\w.+-]+$/i.test(raw) || /\S\.(?:png|jpe?g|webp|gif)$/i.test(raw)) {
             publish(fallback(raw), token);
+            return;
+        }
+        // The default tokenizer drops non-Latin words, leaving only a shared
+        // number or file type to match on queries such as "東京 2026".
+        if (/[^\x00-\x7f\p{Script=Latin}]/u.test(raw)) {
+            publish(fallback(raw, true), token);
             return;
         }
         status.value = 'pending';
@@ -171,13 +171,14 @@ export function useImageSearch(
                 1,
                 Math.ceil(known.size / IMAGE_SEARCH_BATCH_SIZE)
             );
+            const term = raw.replace(/[-_]/g, ' ');
             let offset = 0;
             for (let batch = 0; batch < maxBatches; batch += 1) {
                 const response = await searchWithIndex(
                     currentDb,
-                    raw,
+                    term,
                     IMAGE_SEARCH_BATCH_SIZE,
-                    { offset, properties: ['name', 'mime'] }
+                    { offset, properties: ['text'], threshold: 0 }
                 );
                 if (token !== queryToken) return;
                 const hits = Array.isArray(response.hits) ? response.hits : [];

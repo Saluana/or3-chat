@@ -1,6 +1,6 @@
 import { policyNumber } from '../../../shared/config/operator-policy';
 import { modelNickname, type WorkspaceModelChoices } from '~~/shared/ai/workspace-models';
-import { modelSearchText } from '~/utils/modelCatalog';
+import { getContextLength, modelSearchText } from '~/utils/modelCatalog';
 /**
  * @module app/core/search/useModelSearch
  *
@@ -46,8 +46,17 @@ interface ModelDoc {
     slug: string;
     name: string;
     description: string;
-    ctx: number;
-    modalities: string;
+}
+
+// Literal and indexed searches need the same capabilities. Orama only
+// tokenizes string fields, and requires all terms in one field at threshold 0.
+function searchableText(model: OpenRouterModel): string {
+    return [
+        modelSearchText(model),
+        ...(model.architecture?.input_modalities ?? []),
+        ...(model.architecture?.output_modalities ?? []),
+        getContextLength(model) || '',
+    ].join(' ').toLowerCase().normalize();
 }
 
 // Orama instance type (opaque to avoid @orama/orama type dependency)
@@ -61,20 +70,13 @@ async function buildIndex(
         slug: 'string',
         name: 'string',
         description: 'string',
-        ctx: 'number',
-        modalities: 'string',
     })) as OramaInstance | null;
     if (!db) return null;
     const docs: ModelDoc[] = models.map((m) => ({
         id: m.id,
         slug: m.canonical_slug || m.id,
         name: m.name || '',
-        description: modelSearchText(m),
-        ctx: m.top_provider?.context_length ?? m.context_length ?? 0,
-        modalities: [
-            ...(m.architecture?.input_modalities || []),
-            ...(m.architecture?.output_modalities || []),
-        ].join(' '),
+        description: searchableText(m),
     }));
     await buildOramaIndex(db, docs);
     return db;
@@ -139,7 +141,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
         const limit = policyNumber('workspaceDefaults.search.modelSearchPageSize', 100);
         const matches: OpenRouterModel[] = [];
         for (const model of models.value) {
-            const text = [modelSearchText(model), modelNickname(nicknames?.value, model.id)?.toLowerCase()].join(' ');
+            const text = [searchableText(model), modelNickname(nicknames?.value, model.id)?.toLowerCase().normalize()].join(' ');
             if (terms.every(term => text.includes(term))) matches.push(model);
             if (matches.length >= limit) break;
         }
@@ -161,7 +163,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
     }
 
     async function resolveQuery(token: number) {
-        const raw = query.value.trim();
+        const raw = query.value.trim().normalize();
         if (!raw) {
             results.value = models.value;
             return;
@@ -177,7 +179,8 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
         // are optional, so "gpt-6 luna" lists GPT-6 Luna before GPT-6 Luna Pro.
         const nameRank = (model: OpenRouterModel) => {
             let rank = 3;
-            for (const value of [model.id, model.canonical_slug ?? '', model.name, modelNickname(nicknames?.value, model.id) ?? '']) {
+            for (const field of [model.id, model.canonical_slug ?? '', model.name, modelNickname(nicknames?.value, model.id) ?? '']) {
+                const value = field.normalize();
                 for (const form of [value, value.slice(value.lastIndexOf('/') + 1), value.slice(value.indexOf(': ') + 1)]) {
                     const name = normalizeName(form);
                     if (name === nameQuery) {
@@ -199,7 +202,9 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
         const literal = fallbackSearch(raw);
         // Literal matches already win over full-text matches. Only build the
         // index when the query actually needs tokenized description search.
-        if (literal.length) {
+        // The default tokenizer drops non-Latin words. A missing nickname
+        // in "東京 audio" must not turn into a search for just "audio".
+        if (literal.length || /[^\x00-\x7f\p{Script=Latin}]/u.test(raw)) {
             results.value = literal;
             return;
         }
@@ -210,7 +215,10 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
             return;
         }
         try {
-            const r = await searchWithIndex(currentDb, raw, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100));
+            const r = await searchWithIndex(
+                currentDb, raw, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100),
+                { threshold: 0 }
+            );
             if (isDisposed() || token !== lastQueryToken) return;
             const hits = (Array.isArray(r.hits) ? r.hits : []) as Array<{
                 document?: { id?: string };

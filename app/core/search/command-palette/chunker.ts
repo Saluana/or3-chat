@@ -89,15 +89,24 @@ export function resourceToIndexDocuments(
     resource: PaletteResource
 ): PaletteIndexDocument[] {
     const plans = buildChunkPlan(resource);
-    const keywords = (resource.keywords ?? []).join(' ');
+    // Normalize searchable copies only. Scored snapshots retain the original
+    // text for comparisons with the current workspace record.
+    const title = resource.title.normalize();
+    const subtitle = resource.subtitle?.normalize() ?? '';
+    let keywords = (resource.keywords ?? []).join(' ').normalize();
+    // Orama treats hyphens and underscores as part of a token. Keep the
+    // original filename searchable as well as words inside it.
+    if ((resource.sourceId === 'file' || resource.sourceId === 'image') && /[-_]/.test(title)) {
+        keywords += ' ' + title.replace(/[-_]/g, ' ');
+    }
     return plans.map((plan) => ({
         id: plan.id,
         resourceKey: resource.key,
         recordId: resource.recordId,
-        title: resource.title,
-        subtitle: resource.subtitle ?? '',
+        title,
+        subtitle,
         keywords,
-        body: plan.body,
+        body: plan.body.normalize(),
         updatedAt: resource.updatedAt ?? 0,
         chunkIndex: plan.chunkIndex,
     }));

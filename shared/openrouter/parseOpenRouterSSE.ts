@@ -421,6 +421,11 @@ export async function* parseOpenRouterSSE(
         return null;
     };
 
+    const checkLineBytes = (bytes: number) => {
+        if (bytes > MAX_SSE_EVENT_BYTES)
+            throw new OpenRouterProtocolError(`SSE line exceeds ${MAX_SSE_EVENT_BYTES} UTF-8 bytes`);
+    };
+
     const pullLine = (atEof: boolean): string | null => {
         const index = buffer.search(/[\r\n]/);
         if (index >= 0) {
@@ -447,18 +452,18 @@ export async function* parseOpenRouterSSE(
             if (!done && !chunk) continue;
             buffer += chunk;
             bufferBytes += utf8Bytes(chunk);
-            if (bufferBytes > MAX_SSE_EVENT_BYTES) {
-                throw new OpenRouterProtocolError(
-                    `SSE line exceeds ${MAX_SSE_EVENT_BYTES} UTF-8 bytes`
-                );
-            }
             // A large image can span many network reads. Only inspect the
             // assembled line when a delimiter arrives or a split CRLF resolves.
-            if (!done && !trailingCR && !/[\r\n]/.test(chunk)) continue;
+            if (!done && !trailingCR && !/[\r\n]/.test(chunk)) {
+                checkLineBytes(bufferBytes);
+                continue;
+            }
 
             for (;;) {
                 const line = pullLine(done);
                 if (line === null) break;
+                // A single read can contain several individually bounded lines.
+                if (bufferBytes > MAX_SSE_EVENT_BYTES) checkLineBytes(utf8Bytes(line));
                 const payload = acceptLine(line);
                 if (payload === null) continue;
                 const result = parsePayload(payload);
@@ -470,6 +475,7 @@ export async function* parseOpenRouterSSE(
             }
             bufferBytes = buffer ? utf8Bytes(buffer) : 0;
             trailingCR = buffer.endsWith('\r');
+            checkLineBytes(bufferBytes - (trailingCR ? 1 : 0));
 
             if (done) {
                 if (dataLines.length > 0) {

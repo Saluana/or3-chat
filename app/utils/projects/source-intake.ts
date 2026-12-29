@@ -2,6 +2,7 @@ import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { extract, type Extraction } from './extract-document';
 import { createOrRefFile, getFileBlob, changeRefCount } from '~/db/files';
 import {
+    extractWorkspaceFileText,
     importWorkspaceFile,
     catalogWorkspaceFile,
 } from '~/db/workspace-files';
@@ -53,10 +54,14 @@ export async function addProjectUpload(
         const workspace = await readProjectWorkspace(scope.db, projectId);
         scope.assertCurrent('write');
         return workspace.sources.find(source => source.value.item_id === imported.post.id ||
-            source.value.revisions.some(revision => revision.original_hash === hash));
+            (!replace && source.value.revisions.some(revision => revision.original_hash === hash)));
     };
     const existing = await findExisting();
     if (!replace && existing) return existing;
+    // A text replacement stages a revision before promoting the new item.
+    // Reject an existing binding before that write can strand a processing revision.
+    if (replace && existing && existing.row.id !== replace.row.id)
+        throw new Error('This item is already project knowledge. Choose its existing source instead.');
     const revision: SourceRevision = {
         id: newId(),
         item_id: imported.post.id,
@@ -154,12 +159,14 @@ async function processSource(
     scope.assertCurrent('write');
     if (result.ok && !result.text.trim())
         result = { ok: false, error: 'This file has no readable text.' };
+    const textBlob = result.ok ? new Blob([result.text], { type: 'text/plain' }) : undefined;
+    const textName = `${source.value.title}.extracted.txt`;
     let textHash: string | undefined;
     try {
-        if (result.ok) {
+        if (textBlob) {
             const textFile = await createOrRefFile(
-                new Blob([result.text], { type: 'text/plain' }),
-                `${source.value.title}.extracted.txt`,
+                textBlob,
+                textName,
                 { assertCurrent: () => scope.assertCurrent('write') },
             );
             textHash = textFile.hash;
@@ -181,47 +188,38 @@ async function processSource(
                   coverage: 'none',
                   error: result.error.slice(0, 500),
               };
-        const saved = await saveProjectSource(
-            scope,
-            projectId,
-            {
-                ...source.value,
-                ...(result.ok &&
-                (current.id === source.value.current_revision_id ||
-                    current.id === source.value.revisions.at(-1)?.id)
-                    ? {
-                          current_revision_id: current.id,
-                          item_id: current.item_id ?? source.value.item_id,
-                      }
-                    : {}),
-                revisions: source.value.revisions.map((r) =>
-                    r.id === current.id ? next : r,
-                ),
-            },
-            source.row.id,
-            source.row,
-        );
+        const promote = result.ok && (current.id === source.value.current_revision_id ||
+            current.id === source.value.revisions.at(-1)?.id);
+        const updated = {
+            ...source.value,
+            ...(promote && {
+                current_revision_id: current.id,
+                item_id: current.item_id ?? source.value.item_id,
+            }),
+            revisions: source.value.revisions.map(r => r.id === current.id ? next : r),
+        };
+        // Location previews share the 128 KiB record with every past revision
+        // and retained extension fields. Bound only this new preview.
+        if (result.ok && next.locations.length) {
+            const record = { ...JSON.parse(source.row.content) as Record<string, unknown>, ...updated };
+            const encoder = new TextEncoder();
+            while (next.locations.length && encoder.encode(JSON.stringify(record)).length > 128 * 1024)
+                next.locations = next.locations.slice(0, Math.floor(next.locations.length / 2));
+        }
+        const saved = await saveProjectSource(scope, projectId, updated, source.row.id, source.row);
         emitWorkspaceAction(['project.source:action:processed', { workspaceId: scope.workspaceId, projectId,
             sourceId: saved.row.id, revisionId, status: next.status as 'ready' | 'partial' | 'failed' }]);
-        if (result.ok) {
+        if (result.ok && textBlob) {
             const catalog = await scope.db.posts.get(
                 current.item_id ?? source.value.item_id,
             );
             if (catalog && !catalog.deleted)
                 try {
-                    await catalogWorkspaceFile(scope, originalHash, {
-                        expected: catalog,
-                        text: {
-                            text: result.text.slice(0, 16000),
-                            coverage:
-                                result.text.length > 16000 || result.partial
-                                    ? 'prefix'
-                                    : 'full',
-                            indexed_bytes: new TextEncoder().encode(
-                                result.text.slice(0, 16000),
-                            ).byteLength,
-                        },
-                    });
+                    const text = await extractWorkspaceFileText(textBlob, textName);
+                    if (text.coverage !== 'none') {
+                        if (result.partial) text.coverage = 'prefix';
+                        await catalogWorkspaceFile(scope, originalHash, { expected: catalog, text });
+                    }
                 } catch (error) {
                     console.warn(
                         '[projects] Extraction saved; catalog indexing failed',

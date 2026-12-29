@@ -93,6 +93,7 @@ export function bindPaletteLifecycle(
                 'db.threads.create:action:after',
                 'db.threads.upsert:action:after',
                 'db.threads.fork:action:after',
+                'branch.fork:action:after',
                 'db.threads.updateSystemPrompt:action:after',
                 'db.threads.delete:action:soft:after',
                 'db.threads.delete:action:hard:after',
@@ -163,7 +164,9 @@ export function bindPaletteLifecycle(
     ];
     for (const group of localMutationGroups) {
         for (const name of group.names) {
-            const listener = (payload?: unknown) => {
+            const listener = (payload?: unknown, origin?: { workspaceId?: string }) => {
+                if (name === 'branch.fork:action:after' && origin?.workspaceId &&
+                    origin.workspaceId !== (getActiveWorkspaceId() ?? 'local')) return;
                 // Background answers are written directly to the message table.
                 // Their completion hook can arrive after a workspace switch.
                 if (name === 'ai.chat.job:action:finished' &&
@@ -236,7 +239,7 @@ function chatThreadIds(name: string, payload: unknown): string[] | undefined {
     const row = payload as Record<string, unknown>;
     const entity = row.entity && typeof row.entity === 'object'
         ? row.entity as Record<string, unknown> : row;
-    const id = name.startsWith('db.threads.') ? entity.id
+    const id = name.startsWith('db.threads.') || name === 'branch.fork:action:after' ? entity.id
         : entity.thread_id ?? row.threadId ?? row.toThreadId;
     return typeof id === 'string' && id ? [id] : undefined;
 }

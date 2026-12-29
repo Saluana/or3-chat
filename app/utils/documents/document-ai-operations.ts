@@ -2,8 +2,7 @@ import type { Editor, JSONContent } from '@tiptap/core';
 import { Fragment, ReplaceError, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { documentNodeText } from './document-content';
-import { isAllowedDocumentHref } from './document-href';
-import { assertDocumentTextShape } from './validate-document-content';
+import { assertDocumentNodeAttributes, assertDocumentTextShape } from './validate-document-content';
 
 import { MAX_DOCUMENT_AI_OPERATIONS } from './document-ai-tool-definitions';
 export { MAX_DOCUMENT_AI_OPERATIONS } from './document-ai-tool-definitions';
@@ -53,6 +52,7 @@ export function parseDocumentAiOperations(value: unknown): DocumentAiOperation[]
         ? (value as { operations?: unknown }).operations
         : undefined;
     if (!Array.isArray(raw)) throw new Error('AI response did not include an operations array.');
+    if (!raw.length) throw new Error('AI must propose at least one operation.');
     return raw.map((item) => {
         if (!item || typeof item !== 'object') throw new Error('AI edit operation is invalid.');
         const operation = item as Record<string, unknown>;
@@ -107,15 +107,6 @@ export function freezeDocumentContentForAi(content: JSONContent): DocumentAiFroz
     return { content, blocks, selection: null };
 }
 
-function hasInvalidLink(node: JSONContent): boolean {
-    for (const mark of node.marks ?? []) {
-        if (mark.type !== 'link') continue;
-        const href = String(mark.attrs?.href ?? '').trim();
-        if (!isAllowedDocumentHref(href)) return true;
-    }
-    return (node.content ?? []).some(hasInvalidLink);
-}
-
 function maxFragmentOpenDepth(fragment: Fragment, side: 'start' | 'end'): number {
     let depth = 0;
     let current = fragment;
@@ -151,16 +142,18 @@ export function buildDocumentAiSelectionSlice(
     return new Slice(fragment, clamped.openStart, clamped.openEnd);
 }
 
-type InsertContext = Pick<Editor, 'schema'> | 'open-slice';
+type InsertContext = Pick<Editor, 'schema'>;
 
-function validateInsertedNodes(editor: InsertContext, nodes: JSONContent[]): void {
+function validateInsertedNodes(editor: InsertContext, nodes: JSONContent[], openSlice = false): void {
     if (!Array.isArray(nodes) || !nodes.length) {
         throw new Error('AI edit content must include at least one node.');
     }
     for (const node of nodes) {
-        if (hasInvalidLink(node)) throw new Error('AI edit contains an unsafe link.');
+        if (node.type === 'doc') throw new Error('AI edit content must not include a doc wrapper.');
+        assertDocumentNodeAttributes(editor.schema, node);
         assertDocumentTextShape(node);
-        checkedNodeFromJSON(editor, node);
+        // Open edges can only be checked after joining the surrounding document.
+        if (!openSlice) checkedNodeFromJSON(editor, node);
     }
 }
 
@@ -170,8 +163,6 @@ function validateInsertedNodes(editor: InsertContext, nodes: JSONContent[]): voi
  * model gets an error it can correct instead of losing content.
  */
 function checkedNodeFromJSON(editor: InsertContext, json: JSONContent): void {
-    // Open edges can only be checked after joining the surrounding document.
-    if (editor === 'open-slice') return;
     try {
         editor.schema.nodeFromJSON(json).check();
     } catch (error) {
@@ -205,7 +196,7 @@ export function buildDocumentAiCandidate(
         );
         const slice = buildDocumentAiSelectionSlice(fragment, openStart, openEnd);
         if ((openStart || openEnd) && slice.openStart === openStart && slice.openEnd === openEnd) {
-            validateInsertedNodes('open-slice', operation.content);
+            validateInsertedNodes(editor, operation.content, true);
             // An open list item may start after its required first paragraph.
             // Join the edges exactly, then validate the complete structure.
             try {
@@ -219,6 +210,13 @@ export function buildDocumentAiCandidate(
             }
         }
         validateInsertedNodes(editor, operation.content);
+        const start = doc.resolve(from);
+        if (start.parent.inlineContent && start.sameParent(doc.resolve(to))
+            && fragment.content.every(node => node.isInline)) {
+            // Fitting inline content can strip marks or move unselected code
+            // into a new paragraph. Require an exact in-place replacement.
+            return doc.replace(from, to, slice).toJSON();
+        }
         const tr = EditorState.create({ doc }).tr.replace(from, to, slice);
         return tr.doc.toJSON();
     }
@@ -277,15 +275,37 @@ export function summarizeDocumentAiDiff(
     const left = before.content ?? [];
     const right = after.content ?? [];
     const entries: DocumentAiDiffSummary['entries'] = [];
-    const count = Math.max(left.length, right.length);
-    for (let index = 0; index < count; index += 1) {
-        const beforeNode = left[index];
-        const afterNode = right[index];
-        if (!beforeNode && afterNode) entries.push({ kind: 'added', after: documentNodeText(afterNode) });
-        else if (beforeNode && !afterNode) entries.push({ kind: 'removed', before: documentNodeText(beforeNode) });
-        else if (JSON.stringify(beforeNode) !== JSON.stringify(afterNode)) {
-            entries.push({ kind: 'changed', before: documentNodeText(beforeNode!), after: documentNodeText(afterNode!) });
+    // Selection replacement rebuilds JSON, but leaves the suffix unchanged.
+    let leftEnd = left.length;
+    let rightEnd = right.length;
+    while (leftEnd && rightEnd && (left[leftEnd - 1] === right[rightEnd - 1]
+        || JSON.stringify(left[leftEnd - 1]) === JSON.stringify(right[rightEnd - 1]))) {
+        leftEnd--;
+        rightEnd--;
+    }
+    // Block operations retain untouched nodes in order. Align at those nodes
+    // so an insertion cannot turn every subsequent paragraph into a change.
+    const positions = new Map<JSONContent, number>();
+    for (let i = 0; i < rightEnd; i++) {
+        const node = right[i]!;
+        positions.set(node, positions.has(node) ? -1 : i);
+    }
+    let from = 0;
+    let to = 0;
+    for (let i = 0; i <= leftEnd; i++) {
+        const next = i === leftEnd ? rightEnd : positions.get(left[i]!);
+        if (next === undefined || next < to) continue;
+        while (from < i || to < next) {
+            const beforeNode = from < i ? left[from++] : undefined;
+            const afterNode = to < next ? right[to++] : undefined;
+            if (!beforeNode && afterNode) entries.push({ kind: 'added', after: documentNodeText(afterNode) });
+            else if (beforeNode && !afterNode) entries.push({ kind: 'removed', before: documentNodeText(beforeNode) });
+            else if (beforeNode && afterNode && JSON.stringify(beforeNode) !== JSON.stringify(afterNode)) {
+                entries.push({ kind: 'changed', before: documentNodeText(beforeNode), after: documentNodeText(afterNode) });
+            }
         }
+        from = i + 1;
+        to = next + 1;
     }
     return {
         added: entries.filter((entry) => entry.kind === 'added').length,

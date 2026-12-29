@@ -64,7 +64,7 @@ function normalizeEntry(value: unknown): ProjectEntry | null {
     const name = coerceName(value.name);
     const kind = coerceKind(value.kind);
     if (!kind) return null;
-    return { id, name, kind };
+    return name === undefined ? { id, kind } : { id, name, kind };
 }
 
 /**
@@ -94,12 +94,21 @@ export function mergeProjectEntries(raw: unknown, entries: ProjectEntry[]): unkn
     if (raw != null && !original) throw new Error('Unsupported project membership format.');
     const remaining = new Map(entries.map(entry => [`${entry.kind}:${entry.id}`, entry]));
     const merged: unknown[] = [];
+    const positions = new Map<string, number>();
     for (const value of original ?? []) {
         const known = normalizeEntry(value);
         if (!known) { merged.push(value); continue; }
         const key = `${known.kind}:${known.id}`;
+        // Legacy IDs and object entries can refer to the same member.
+        // Keep its first position and any extra fields from later copies.
+        const index = positions.get(key);
+        if (index !== undefined) {
+            if (isPlainObject(value)) merged[index] = { ...value, ...(merged[index] as ProjectEntry) };
+            continue;
+        }
         const replacement = remaining.get(key);
         if (!replacement) continue;
+        positions.set(key, merged.length);
         merged.push({ ...(isPlainObject(value) ? value : {}), ...replacement });
         remaining.delete(key);
     }

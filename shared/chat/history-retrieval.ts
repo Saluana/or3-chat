@@ -15,13 +15,30 @@ export interface HistoryRetrievalContext {
 export interface GetHistoryMessageArgs { message_id: string; include_after_compaction?: boolean }
 export interface SearchParentArgs { query: string; kinds?: Kind[]; include_after_compaction?: boolean; cursor?: string }
 class ScopeError extends Error {}
+// A reduced final page can split an otherwise readable legacy index tie.
+// Stop at the cursor until a full page fits in the physical read budget.
+const PAGE_ROWS = 100;
+const SCAN_ROWS = 500;
 const bytes = (value: unknown) => new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value)).length;
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-const textOf = (row: Row) => {
-    const content = object(row.data).content ?? row.content;
-    return typeof content === 'string' ? content : Array.isArray(content)
-        ? content.map((part) => object(part)).filter((part) => part.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n') : '';
+const contentText = (content: unknown) => {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return undefined;
+    const parts = content.map(object).filter((part) => part.type === 'text' && typeof part.text === 'string');
+    return parts.length ? parts.map((part) => part.text).join('\n') : undefined;
 };
+const textOf = (row: Row) => {
+    // Match transcript reload precedence, including legacy data.text.
+    const data = object(row.data);
+    return contentText(data.content) ?? (typeof data.text === 'string' ? data.text : contentText(row.content) ?? '');
+};
+function hasFileHashes(value: unknown): boolean {
+    if (typeof value !== 'string' || !value || value === '[]') return false;
+    try {
+        const hashes: unknown = JSON.parse(value);
+        return Array.isArray(hashes) && hashes.some(hash => typeof hash === 'string' && hash.length > 0);
+    } catch { return false; }
+}
 const excerpt = (text: string, limit: number) => {
     const characters: string[] = [];
     for (const character of text) {
@@ -66,7 +83,8 @@ async function scope(ctx: HistoryRetrievalContext) {
     }
     const boundary = path.find((thread) => thread.branch_mode === 'compacted');
     if (!boundary || typeof boundary.summary_message_id !== 'string') throw new ScopeError('No complete compaction boundary is available.');
-    const memberships = new Map<string, Map<string, number>>(); const landmarks = new Map<string, Kind[]>();
+    const memberships = new Map<string, Map<string, number>>();
+    const candidates: CompactionData['landmarks'] = [];
     const pointers = new Set<string>(); const recipes: unknown[] = []; let summaryId: string | undefined = boundary.summary_message_id;
     while (summaryId) {
         if (pointers.has(summaryId)) throw new ScopeError('History scope references are cyclic.'); pointers.add(summaryId);
@@ -90,13 +108,15 @@ async function scope(ctx: HistoryRetrievalContext) {
             // It cannot grant an unrelated copied/imported segment authority.
             memberships.set(segment.thread_id, previous ? new Map([...previous].filter(([key]) => captured.has(key))) : captured);
         }
-        for (const landmark of metadata.landmarks) if (ancestors.has(landmark.thread_id)
-            && memberships.get(landmark.thread_id)?.has(landmark.message_id)) {
-            landmarks.set(landmark.message_id, [...(landmarks.get(landmark.message_id) ?? []), landmark.kind]);
-        }
+        candidates.push(...metadata.landmarks);
         summaryId = metadata.history_scope.inherited_scope_message_id;
     }
-    for (const messageId of landmarks.keys()) if (![...memberships.values()].some((members) => members.has(messageId))) landmarks.delete(messageId);
+    // A rolling summary may index an original first encountered in an older scope.
+    const landmarks = new Map<string, Kind[]>();
+    for (const landmark of candidates) {
+        if (!memberships.get(landmark.thread_id)?.has(landmark.message_id)) continue;
+        landmarks.set(landmark.message_id, [...(landmarks.get(landmark.message_id) ?? []), landmark.kind]);
+    }
     const refs = [...path].reverse().flatMap((thread) => [...(memberships.get(thread.id) ?? [])]
         .map(([messageId, clock]) => ({ threadId: thread.id, messageId, clock })));
     if (await ctx.revision() !== revision) throw new ScopeError('History changed while checking its scope. Retry explicitly.');
@@ -189,10 +209,10 @@ export function createHistoryRetrievalService() {
                     let threadPosition = threadIds.indexOf(String(row.thread_id)); let visited = 0; let found = false;
                     let pageCursor: string | undefined = encodeCanonicalChatSeek({ thread_id: String(row.thread_id), backward: direction < 0,
                         key: [Number(row.index), String(row.order_key ?? ''), row.id] });
-                    while (threadPosition >= 0 && threadPosition < threadIds.length && visited < 500) {
+                    while (threadPosition >= 0 && threadPosition < threadIds.length && visited + PAGE_ROWS <= SCAN_ROWS) {
                         const threadId = threadIds[threadPosition]!;
                         const page = await read(ctx, { kind: 'thread_page', thread_id: threadId,
-                            cursor: pageCursor ?? encodeCanonicalChatSeek({ thread_id: threadId, backward: direction < 0 }), limit: Math.min(100, 500 - visited) });
+                            cursor: pageCursor ?? encodeCanonicalChatSeek({ thread_id: threadId, backward: direction < 0 }), limit: PAGE_ROWS });
                         visited += page.examined_rows ?? page.messages?.length ?? 0;
                         for (const neighbor of page.messages ?? []) {
                             if (neighbor.thread_id !== threadId || neighbor.deleted || object(neighbor.data).superseded_by || !permitted(state, neighbor, true)) continue;
@@ -204,7 +224,7 @@ export function createHistoryRetrievalService() {
                             pageCursor = page.next_cursor;
                         } else { threadPosition += direction; pageCursor = undefined; }
                     }
-                    if (!found && visited >= 500) neighborsIncomplete = true;
+                    if (!found && threadPosition >= 0 && threadPosition < threadIds.length) neighborsIncomplete = true;
                     continue;
                 }
                 if (position < 0) continue;
@@ -217,12 +237,16 @@ export function createHistoryRetrievalService() {
                         || object(neighbor.data).superseded_by || !permitted(state, neighbor, expanded)) continue;
                     neighbors.push(describe(state, neighbor, 2000)); found = true; break;
                 }
-                if (!found && visited === 100) neighborsIncomplete = true;
+                const next = position + direction * (visited + 1);
+                if (!found && next >= 0 && next < state.refs.length) neighborsIncomplete = true;
             }
             const result = { status: replacements.length ? 'superseded' : 'ok', requested_message_id: args.message_id,
                 replacement_message_ids: replacements, message: describe(state, row, 8000), neighbors,
                 neighbors_incomplete: neighborsIncomplete };
-            while (bytes(result) > 24 * 1024 && result.neighbors.length) result.neighbors.pop();
+            while (bytes(result) > 24 * 1024 && result.neighbors.length) {
+                result.neighbors.pop();
+                result.neighbors_incomplete = true;
+            }
             while (bytes(result) > 24 * 1024 && result.message.text.length) { result.message.text = Array.from(result.message.text).slice(0, -256).join(''); result.message.truncated = true; }
             if (bytes(result) > 24 * 1024) throw new ScopeError('Historical metadata exceeds its response budget.');
             await guard(ctx);
@@ -255,16 +279,16 @@ export function createHistoryRetrievalService() {
             }
             const terms = [...new Set(query.split(/\s+/))]; let scanned = 0; let fetched = 0; let scannedBytes = 0; let complete = false;
             const found: Array<ReturnType<typeof describe> & { score: number; landmark: boolean; proximity: number; orderIndex: number; orderKey: string }> = [];
-            while (fetched < 500 && scannedBytes < 1024 * 1024) {
+            while (fetched + PAGE_ROWS <= SCAN_ROWS && scannedBytes < 1024 * 1024) {
                 await guard(ctx); let candidates: Row[]; let pageEndCursor: string | undefined; let hitBudget = false;
                 if (expanded) {
                     const thread = state.path.slice(1)[ancestor]; if (!thread) { complete = true; break; }
-                    const page = await read(ctx, { kind: 'thread_page', thread_id: thread.id, cursor: providerCursor, limit: Math.min(100, 500 - fetched) });
+                    const page = await read(ctx, { kind: 'thread_page', thread_id: thread.id, cursor: providerCursor, limit: PAGE_ROWS });
                     fetched += page.examined_rows ?? page.messages?.length ?? 0;
                     candidates = (page.messages ?? []).slice(pageOffset); pageEndCursor = page.next_cursor;
                     if (!candidates.length && pageEndCursor) throw new ScopeError('Canonical history paging made no progress.');
                 } else {
-                    const refs = state.refs.slice(position, position + Math.min(100, 500 - scanned));
+                    const refs = state.refs.slice(position, position + PAGE_ROWS);
                     if (!refs.length) { complete = true; break; }
                     const available = new Map((await rows(ctx, refs.map((ref) => ref.messageId))).map((row) => [row.id, row]));
                     fetched += refs.length;
@@ -276,14 +300,14 @@ export function createHistoryRetrievalService() {
                     const eligible = permitted(state, row, expanded) && !row.deleted && !object(row.data).superseded_by;
                     const text = eligible ? textOf(row) : ''; const size = bytes(text);
                     if (size > 1024 * 1024) throw new ScopeError('A historical row exceeds the bounded search work budget. Use its message lookup instead.');
-                    if (scannedBytes + size > 1024 * 1024 || scanned >= 500) { hitBudget = true; break; }
+                    if (scannedBytes + size > 1024 * 1024 || scanned >= SCAN_ROWS) { hitBudget = true; break; }
                     scanned++; scannedBytes += size; if (expanded) {
                         pageOffset++;
                         if (state.memberships.get(String(row.thread_id))?.has(row.id)) capturedSeen++;
                     } else position++;
                     if (!eligible) continue;
                     const kinds = [...(state.landmarks.get(row.id) ?? []), ...(row.role === 'tool' ? ['tool-result' as const] : []),
-                        ...(typeof row.file_hashes === 'string' && row.file_hashes !== '[]' ? ['file' as const] : [])];
+                        ...(args.kinds?.includes('file') && hasFileHashes(row.file_hashes) ? ['file' as const] : [])];
                     if (args.kinds?.length && !args.kinds.some((kind) => kinds.includes(kind))) continue;
                     const normalized = text.normalize('NFKC').toLowerCase(); const score = terms.filter((term) => normalized.includes(term)).length;
                     if (score) found.push({ ...describe(state, row, 300), score, landmark: state.landmarks.has(row.id),

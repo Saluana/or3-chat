@@ -82,6 +82,7 @@ export interface OramaSearchOptions {
     properties?: string[] | '*';
     boost?: Record<string, number>;
     tolerance?: number;
+    threshold?: number;
     offset?: number;
     distinctOn?: string;
 }
@@ -120,6 +121,9 @@ export async function searchWithIndex(
     }
     if (typeof options?.tolerance === 'number') {
         query.tolerance = options.tolerance;
+    }
+    if (typeof options?.threshold === 'number') {
+        query.threshold = options.threshold;
     }
     if (typeof options?.offset === 'number') {
         query.offset = options.offset;

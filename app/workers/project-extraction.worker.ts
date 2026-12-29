@@ -39,7 +39,7 @@ self.onmessage = async (
             });
             try {
                 const document = await task.promise;
-                partial = document.numPages > maxPages;
+                let pagesRead = 0;
                 for (
                     let pageNumber = 1;
                     pageNumber <= Math.min(document.numPages, maxPages) &&
@@ -60,9 +60,10 @@ self.onmessage = async (
                         .trim();
                     if (!value) partial = true;
                     append(`Page ${pageNumber}`, value + '\n\n');
+                    pagesRead++;
                     page.cleanup();
                 }
-                if (locations.length < document.numPages) partial = true;
+                if (pagesRead < document.numPages) partial = true;
             } finally {
                 await task.destroy();
             }
@@ -76,7 +77,8 @@ self.onmessage = async (
             const media = { found: false };
             const xml = unzipSync(new Uint8Array(bytes), {
                 filter(file) {
-                    if (/^word\/media\//i.test(file.name)) media.found = true;
+                    if (/^word\/media\//i.test(file.name) && !file.name.endsWith('/'))
+                        media.found = true;
                     if (++entries > 1000)
                         throw new Error(
                             'This document contains too many archive entries.',

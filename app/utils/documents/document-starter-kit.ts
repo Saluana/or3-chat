@@ -14,9 +14,24 @@ const textMarkdown: MarkdownNodeSpec = {
         // Markdown parses character references in prose. Escape their leading
         // ampersand before encoding literal angle brackets.
         const text = (node.text ?? '').replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/giu, '&amp;');
-        const escaped = text.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+        // Backslash-escaped square brackets are LaTeX delimiters on import.
+        let escaped = text.replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+            .replaceAll('[', '&#91;').replaceAll(']', '&#93;');
+        // In an ATX heading a final run of hashes can be a closing marker.
+        if (parent.type.name === 'heading' && index === parent.childCount - 1) {
+            escaped = escaped.replace(/(^|\s)#(?=#*\s*$)/u, '$1&#35;');
+        }
         // A hard break begins another Markdown line inside the same paragraph.
-        if (index > 0 && parent.child(index - 1).type.name === 'hardBreak') {
+        const afterBreak = index > 0 && parent.child(index - 1).type.name === 'hardBreak';
+        if (index === 0 || afterBreak) {
+            // ProseMirror misses "1)" lists and markers at the end of a run.
+            escaped = escaped.replace(/^(\s*\d{1,9})\)(?=\s|$)/u, '$1&#41;')
+                .replace(/^(\s*\d{1,9})\.$/u, '$1&#46;')
+                .replace(/^(\s*)\+$/u, '$1&#43;');
+        }
+        if (afterBreak) {
+            // A line of equals signs would turn the preceding text into a heading.
+            escaped = escaped.replace(/^(\s*)=(?==*\s*$)/u, '$1&#61;');
             state.text(state.esc(escaped, true), false);
         } else {
             state.text(escaped);

@@ -237,7 +237,7 @@ export class PaletteSourceIndex {
                 return resource ? [[hit.key, { ...resource }] as const] : [];
             })) };
         };
-        const term = options.term.trim();
+        const term = options.term.trim().normalize();
         const limit = options.limit ?? PALETTE_ORAMA_LIMIT;
         if (!term) {
             return finish({
@@ -318,9 +318,10 @@ export class PaletteSourceIndex {
                         await new Promise<void>(resolve => setTimeout(resolve, 0));
                         assertIndexCurrent();
                     }
-                    // Orama can omit non-Latin scripts and discard every token
-                    // in a punctuation-only query such as a code operator.
-                    const needsLiteral = /[^\x00-\x7f]/u.test(term) ||
+                    // Tokens can omit scripts and punctuation even when Orama
+                    // returns hits (e.g. C++ and C# both become "c"). Keep
+                    // literal matches ahead of partial hits before capping.
+                    const needsLiteral = /[^\w\s'-]/u.test(term) ||
                         (!grouped.length && !/[a-z0-9]/i.test(term));
                     const literalMatches = needsLiteral
                         ? this.fallbackSearch(term, limit, options.accepts)
@@ -380,20 +381,20 @@ export class PaletteSourceIndex {
             [];
         for (const resource of this.resources.values()) {
             if (accepts && !accepts(resource)) continue;
-            const title = resource.title.toLowerCase();
-            const subtitle = (resource.subtitle ?? '').toLowerCase();
-            const keywords = (resource.keywords ?? []).join(' ').toLowerCase();
-            const body = (resource.content ?? '').toLowerCase();
+            const title = resource.title.normalize().toLowerCase();
+            const subtitle = (resource.subtitle ?? '').normalize().toLowerCase();
+            const keywords = (resource.keywords ?? []).join(' ').normalize().toLowerCase();
+            const body = resource.content?.normalize();
             let score = 0;
             if (title.includes(needle)) score += 50;
             if (keywords.includes(needle)) score += 30;
             if (subtitle.includes(needle)) score += 20;
-            if (body.includes(needle)) score += 10;
+            if (body?.toLowerCase().includes(needle)) score += 10;
             if (score > 0) {
                 scored.push({
                     resource,
                     score,
-                    body: resource.content ?? resource.title,
+                    body: body ?? resource.title.normalize(),
                 });
             }
         }

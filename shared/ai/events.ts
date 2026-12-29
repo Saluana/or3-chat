@@ -1,9 +1,13 @@
 import type { RequestUsage } from '../chat/compaction';
+import { stripModelVariantSuffix } from '../openrouter/model-variants';
 import type { ToolCall } from './types';
 
 /** Preserve routed identity for prefix accounting; provider snapshots are not router IDs. */
 export function normalizeOpenAiUsage(usage: ProviderRequestUsage, model: string): ProviderRequestUsage {
-    return model.startsWith('@openai/') ? { ...usage, model } : usage;
+    // OpenRouter can report the base ID without the requested routing suffix.
+    // A different resolved model (e.g. auto routing) must remain distinct.
+    const sameRoute = usage.model !== model && usage.model === stripModelVariantSuffix(model);
+    return model.startsWith('@openai/') || sameRoute ? { ...usage, model } : usage;
 }
 
 export interface ProviderRequestUsage {

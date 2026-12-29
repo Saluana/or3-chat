@@ -54,15 +54,23 @@ export function answerRevisionParentId(row: TurnRow): string | undefined {
 
 export function answerRevisionMembership(rows: readonly TurnRow[]) {
     const membership = new Map<string, AnswerRevision>();
+    const turns = new Map<string, AnswerRevision>();
     for (const row of rows) {
         const revision = answerRevisionOf(row);
-        if (revision) membership.set(row.id, revision);
+        if (!revision) continue;
+        membership.set(row.id, revision);
+        const turnId = rowData(row).turn_id;
+        if (row.role === 'user' && typeof turnId === 'string' && turnId) turns.set(turnId, revision);
     }
-    for (const row of rows) {
-        if (membership.has(row.id)) continue;
-        const parent = answerRevisionParentId(row);
-        const revision = parent !== undefined ? membership.get(parent) : undefined;
-        if (revision) membership.set(row.id, revision);
+    // Resolve replies before their results even when tied rows arrive out of order.
+    for (const role of ['assistant', 'tool']) {
+        for (const row of rows) {
+            if (row.role !== role || membership.has(row.id)) continue;
+            const parent = answerRevisionParentId(row);
+            if (!parent) continue;
+            const revision = membership.get(parent) ?? turns.get(parent);
+            if (revision) membership.set(row.id, revision);
+        }
     }
     return membership;
 }
@@ -80,8 +88,10 @@ export function rowsForUserTurn<T extends TurnRow>(rows: readonly T[], user: T):
     return rows.filter((row, index) => {
         if (row.id === user.id || assistants.has(row.id)) return true;
         if (row.role !== 'tool') return false;
-        const parent = rowData(row).parent_assistant_id;
-        return typeof parent === 'string' ? assistants.has(parent) : linked(row, index);
+        const { parent_assistant_id, parent_turn_id } = rowData(row);
+        if (typeof parent_assistant_id === 'string') return assistants.has(parent_assistant_id);
+        // Legacy results can link to the assistant ID through parent_turn_id.
+        return (typeof parent_turn_id === 'string' && assistants.has(parent_turn_id)) || linked(row, index);
     });
 }
 
