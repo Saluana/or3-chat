@@ -29,6 +29,7 @@
  * @see docs/core-hook-map.md for hook conventions
  */
 import { hasHeldHistoryResetForHashes } from '~/core/sync/sync-quarantine';
+import { hasJournaledDraftAttachment } from './workspace-draft-recovery';
 import { listDocumentDraftFileHashes } from '~/utils/documents/document-recovery';
 import Dexie from 'dexie';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from './client';
@@ -102,7 +103,9 @@ async function assertFilesUnreferenced(db: ReturnType<typeof getDb>, hashes: str
         .filter((row: { kind: string; draft?: { attachments?: Array<{ hash: string }> } | null }) => row.kind === 'version' && (row.draft?.attachments?.some(attachment => targets.has(attachment.hash)) ?? false)).first()) {
         throw new Error('This file is attached to a saved draft version. Review it in chat Settings → Saved drafts and discard it there first.');
     }
-
+    if ((db as Partial<typeof db>).workspace_draft_versions && await hasJournaledDraftAttachment(db, getActiveWorkspaceId() ?? 'local', targets)) {
+        throw new Error('This file is attached to an unsaved draft. Send or discard the draft first.');
+    }
 }
 
 // Default max file size (20MB) - can be overridden by config

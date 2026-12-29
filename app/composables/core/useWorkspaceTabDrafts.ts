@@ -1,7 +1,5 @@
 import { policyNumber } from '../../../shared/config/operator-policy';
 import { readonly, ref, shallowReactive } from 'vue';
-import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
 import type {
     LargeTextBlock,
     PassageQuote,
@@ -13,7 +11,12 @@ import type {
 import { getActiveWorkspaceId, getDb, getWorkspaceDb, type Or3DB, type WorkspaceDraftVersionRow } from '~/db/client';
 import { getFileBlob } from '~/db/files';
 import { newId } from '~/db/util';
-import { commitDraftVersion, DraftVersionCapacityError, listDraftVersions, readDraftSnapshot, removeDraftVersion, type DraftBaseline, type DraftSource } from '~/db/workspace-draft-recovery';
+import {
+    LEGACY_JOURNAL_PREFIX, JOURNAL_PREFIX, journalStorage, draftJournalWriter,
+    parseDraftJournal, type JournalRecord,
+    commitDraftVersion, DraftVersionCapacityError, listDraftVersions, readDraftSnapshot,
+    removeDraftVersion, type DraftBaseline, type DraftSource,
+} from '~/db/workspace-draft-recovery';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 
 export interface WorkspaceChatTabDraft {
@@ -91,6 +94,9 @@ function writeHint(scope: WorkspaceDraftScope, tab: string, writer: string): voi
     try { window.sessionStorage.setItem(hintKey(scope, tab), writer); } catch { /* Recovery list remains available. */ }
 }
 function advanceSequence(key: string): number {
+    // A replacement or discard can overwrite the last receipt before its
+    // promise settles. Undo needs its own journal or confirmed write.
+    durableDrafts.delete(key);
     const next = (sequences.get(key) ?? 0) + 1; sequences.set(key, next); return next;
 }
 
@@ -199,21 +205,7 @@ function fromPersisted(value: UntrustedPersistedDraft | null | undefined): Works
  * draft change is also journaled synchronously to localStorage. The journal is
  * merged when drafts load and removed once IndexedDB confirms the same change.
  */
-const LEGACY_JOURNAL_PREFIX = 'or3:tab-draft-journal:v1:';
-const JOURNAL_PREFIX = 'or3:tab-draft-journal:v2:';
 const MAX_JOURNAL_CHARS = policyNumber('chat.draftRecovery.maxJournalChars', 100000);
-interface JournalRecord {
-    tabId: string;
-    updatedAt: number;
-    draft: PersistedWorkspaceTabDraft | null;
-    writerId?: string;
-    sequence?: number;
-    baseline?: DraftBaseline;
-    source?: DraftSource;
-}
-function journalStorage(): Storage | null {
-    try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
-}
 function journalKey(scope: WorkspaceDraftScope, tabId: string, sequence = sequences.get(memoryKey(scope, tabId)) ?? 0): string {
     return `${JOURNAL_PREFIX}${encodeURIComponent(scope.key)}:${encodeURIComponent(tabId)}:${writerId}:${sequence}`;
 }
@@ -276,20 +268,10 @@ function readJournals(scope: WorkspaceDraftScope, errors: Map<string, unknown>):
         catch { continue; } // Unknown keys remain untouched and cannot own a valid tab.
         try {
             const raw = storage.getItem(key); if (raw === null) continue;
-            const record = JSON.parse(raw) as JournalRecord | null;
-            if (!record || record.tabId !== tabId || typeof record.updatedAt !== 'number'
-                || !(record.draft === null || fromPersisted(record.draft))
-                || (key.startsWith(JOURNAL_PREFIX) && (typeof record.writerId !== 'string'
-                    || !Number.isSafeInteger(record.sequence) || record.sequence! < 0))) {
-                throw new Error('A saved draft journal could not be read.');
-            }
+            const { record, writerKey } = parseDraftJournal(raw, key, prefix, tabId);
             // Storage enumeration order is unspecified. Older clients left one
             // immutable key per edit, including clears, even when IDB was full.
-            if (key.startsWith(JOURNAL_PREFIX)) {
-                const writerKey = `${prefix}${encodeURIComponent(tabId)}:${record.writerId}:`;
-                if (key !== writerKey + record.sequence || !record.writerId || record.writerId.includes(':')) {
-                    throw new Error('A saved draft journal does not match its key.');
-                }
+            if (writerKey) {
                 const previous = results.get(writerKey);
                 if (previous && previous.record.sequence! >= record.sequence!) {
                     older.push({ key, raw, record });
@@ -346,8 +328,8 @@ async function persist(scope: WorkspaceDraftScope, tabId: string): Promise<Draft
         if (!receipt.superseded && sequence === sequences.get(key)) {
             baselines.set(key, receipt.baseline);
             restoredSources.delete(key);
+            if (matchesCurrentDraftReceipt(key, receipt.persisted)) durableDrafts.set(key, receipt.persisted);
         }
-        if (matchesCurrentDraftReceipt(key, receipt.persisted)) durableDrafts.set(key, receipt.persisted);
         clearJournalCoveredBy(scope, tabId, sequence, receipt.persisted);
         notifyVersionsChanged(db, scope.accountKey);
         return { saved: !receipt.superseded, persisted: receipt.persisted };
@@ -461,7 +443,7 @@ async function hydrate(scope: WorkspaceDraftScope, requestedTab: string): Promis
             // Import every independent journal before cleanup. Clock ties/age cannot authorize loss.
             for (const { key: journalStorageKey, raw, record } of readJournals(scope, entry.errors)) {
                 if (entry.errors.has(record.tabId)) continue;
-                const recordWriter = record.writerId ?? `legacy-journal:${bytesToHex(sha256(new TextEncoder().encode(raw)))}`;
+                const recordWriter = draftJournalWriter(record, raw);
                 const hint = readHint(scope, record.tabId);
                 const selected = hint === recordWriter || (!hint && !journalChoices.has(record.tabId));
                 let receipt: { persisted: PersistedWorkspaceTabDraft | null; superseded: boolean };

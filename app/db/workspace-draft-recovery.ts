@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { policyNumber } from '../../shared/config/operator-policy';
 import type { Or3DB, WorkspaceDraftVersionRow, WorkspaceTabDraftRow } from './client';
 import type { PersistedWorkspaceTabDraft } from '~/components/chat/chat-input/types';
@@ -20,6 +22,76 @@ export const draftCanonicalId = (account: string, tab: string) => `${account}\u0
 export const draftVersionId = (account: string, tab: string, writer: string) => `version:${account}\u0000${tab}\u0000${writer}`;
 const stateId = (account: string, tab: string) => `state:${draftCanonicalId(account, tab)}`;
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export const LEGACY_JOURNAL_PREFIX = 'or3:tab-draft-journal:v1:';
+export const JOURNAL_PREFIX = 'or3:tab-draft-journal:v2:';
+export function journalStorage(): Storage | null {
+    try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
+}
+export function draftJournalWriter(record: { writerId?: string }, raw: string): string {
+    return record.writerId ?? `legacy-journal:${bytesToHex(sha256(new TextEncoder().encode(raw)))}`;
+}
+
+export interface JournalRecord {
+    tabId: string;
+    updatedAt: number;
+    draft: PersistedWorkspaceTabDraft | null;
+    writerId?: string;
+    sequence?: number;
+    baseline?: DraftBaseline;
+    source?: DraftSource;
+}
+
+/** Deletion and hydration must agree on which writer owns each journal. */
+export function parseDraftJournal(raw: string, key: string, prefix: string, tabId: string) {
+    const record = JSON.parse(raw) as JournalRecord | null;
+    const draft = record?.draft;
+    if (!record || record.tabId !== tabId || typeof record.updatedAt !== 'number'
+        || (draft !== null && (draft?.version !== 1 || typeof draft.text !== 'string'
+            || !Array.isArray(draft.attachments) || !Array.isArray(draft.largeTextBlocks)))) {
+        throw new Error('A saved draft journal could not be read.');
+    }
+    if (key.startsWith(LEGACY_JOURNAL_PREFIX)) return { record };
+    const writerKey = `${prefix}${encodeURIComponent(tabId)}:${record.writerId}:`;
+    if (typeof record.writerId !== 'string' || !record.writerId || record.writerId.includes(':')
+        || !Number.isSafeInteger(record.sequence) || record.sequence! < 0 || key !== writerKey + record.sequence) {
+        throw new Error('A saved draft journal does not match its key.');
+    }
+    return { record, writerKey };
+}
+
+/** A failed or debounced save can leave the journal as the only attachment owner. */
+export async function hasJournaledDraftAttachment(db: Or3DB, workspace: string, hashes: ReadonlySet<string>): Promise<boolean> {
+    const storage = journalStorage();
+    if (!storage || !hashes.size) return false;
+    const prefixes = [JOURNAL_PREFIX, LEGACY_JOURNAL_PREFIX].map(prefix => prefix + encodeURIComponent(workspace + '\u0000'));
+    const heads = new Map<string, { sequence: number; attached: boolean }>();
+    for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        const prefix = prefixes.find(value => key?.startsWith(value));
+        if (!key || !prefix) continue;
+        const raw = storage.getItem(key);
+        if (!raw) continue;
+        const [account, tab] = key.slice(prefix.length).split(':');
+        if (account === undefined || tab === undefined) continue;
+        let record: JournalRecord;
+        let owner: string;
+        try {
+            owner = decodeURIComponent(account);
+            record = parseDraftJournal(raw, key, prefix + account + ':', decodeURIComponent(tab)).record;
+        } catch { continue; } // Malformed siblings have no recoverable ownership.
+        const id = draftVersionId(owner, record.tabId, draftJournalWriter(record, raw));
+        const sequence = record.sequence ?? 1;
+        if ((heads.get(id)?.sequence ?? -1) >= sequence) continue;
+        const refs: Array<{ hash: string } | null> = record.draft?.attachments ?? [];
+        heads.set(id, { sequence, attached: refs.some(ref => ref && hashes.has(ref.hash)) });
+    }
+    // A retained legacy journal or failed removeItem can outlive an explicit discard.
+    const matches = [...heads].filter(([, head]) => head.attached);
+    if (!matches.length) return false;
+    const floors = await db.workspace_draft_versions.bulkGet(matches.map(([id]) => id));
+    return matches.some(([, head], i) => (floors[i]?.sequence ?? -1) < head.sequence);
+}
 
 export async function readDraftBaseline(db: Or3DB, account: string, tab: string): Promise<DraftBaseline> {
     return db.transaction('r', [db.workspace_tab_drafts, db.workspace_draft_versions], async () => ({
