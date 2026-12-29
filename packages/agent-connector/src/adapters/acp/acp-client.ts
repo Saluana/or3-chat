@@ -568,6 +568,10 @@ export class AcpAdapter implements AgentAdapter {
         }
     }
 
+    getOpenSessionId(threadId: string): string | undefined {
+        for (const [id, session] of this.sessions) if (session.threadId === threadId) return id;
+    }
+
     async openSession(params: OpenSessionParams): Promise<OpenSessionResult> {
         const transport = this.assertConnected();
         const cwd = prepareWorkingDirectory(params.workingDirectory, { homeDir: this.options.homeDir });
@@ -578,13 +582,13 @@ export class AcpAdapter implements AgentAdapter {
         // the first prompt. Empty sessions need not survive a connector restart.
         let replaced: Session | undefined;
         if (!resumeSessionId) {
-            for (const [remoteSessionId, session] of this.sessions) {
-                if (session.threadId !== threadId) continue;
+            const remoteSessionId = this.getOpenSessionId(threadId);
+            if (remoteSessionId) {
+                const session = this.sessions.get(remoteSessionId)!;
                 if (session.cwd === cwd) return { remoteSessionId, resumed: false, resumeSupported };
                 // A session cannot change folder. This one has had no message, so start it again there.
                 await this.closeSession(remoteSessionId);
                 replaced = session;
-                break;
             }
         }
         if (resumeSessionId) {
