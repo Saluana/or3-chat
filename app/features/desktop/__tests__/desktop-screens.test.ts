@@ -255,22 +255,44 @@ describe('agents on this Mac', () => {
     });
 
     it('updates the plugin from OpenClaw details without disconnecting or opening a chat', async () => {
-        const installer = openclaw('ready', 10);
-        const { session, host } = await mac({ installers: [installer] });
+        // A binding refresh can replace the catalog during the update. Report
+        // the available update from the computer until installation completes.
+        const installer = openclaw();
+        const finish = Promise.withResolvers<void>();
+        let updated = false;
+        const { session, host } = await mac({ installers: [installer] }, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                const answer = await request(message, signal);
+                const body = answer.body as { catalog?: Record<string, unknown>[] };
+                const card = body?.catalog?.find(item => item.agentKey === 'openclaw');
+                if (card?.connectedBindingId && !updated) card.recoveryAction = { kind: 'update', label: 'Update plugin', instructions: '', requiresConfirmation: true };
+                return answer;
+            };
+        });
         const wrapper = mount(DesktopAgentList, { global: { stubs } });
         const claw = () => row(wrapper, 'OpenClaw');
         await see(() => expect(claw()).toBeTruthy());
         await claw().get('[data-install]').trigger('click');
         await see(() => expect(claw().text()).toContain('Open chat'));
+        const install = installer.install.bind(installer);
+        installer.install = async (plan, report, signal) => {
+            report({ phase: 'downloading', sentence: 'Downloading OpenClaw.', progress: 0 });
+            await finish.promise;
+            await install(plan, report, signal);
+            updated = true;
+        };
         const ids = () => host.agents.bindings.map(binding => binding.id);
         const before = ids();
-        const card = session.state.detected.find(item => item.agentKey === 'openclaw')!;
-        card.recoveryAction = { kind: 'update', label: 'Update plugin', instructions: '', requiresConfirmation: true };
         await claw().get('[data-details]').trigger('click');
         expect(claw().text()).toContain('Open chat');
         await claw().get('[data-update-plugin]').trigger('click');
-        await see(() => expect(claw().find('[role=progressbar]').exists()).toBe(true));
+        try {
+            await session.rescan();
+            await see(() => expect(claw().get('[role=progressbar]').attributes('aria-valuenow')).toBe('0'));
+        } finally { finish.resolve(); }
         await see(() => {
+            expect(updated).toBe(true);
             expect(claw().text()).toContain('Open chat');
             expect(claw().find('[data-update-plugin]').exists()).toBe(false);
         });
