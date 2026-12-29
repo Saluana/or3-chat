@@ -81,7 +81,7 @@ describe('AutocompleteExtension decorations', () => {
             expect(JSON.parse(init?.body as string).model).toBe(model);
             const content = '<next_line> from the fast model</next_line>';
             const frames = cloud
-                ? [{ type: 'response.output_text.delta', delta: content }, { type: 'response.completed' }]
+                ? [{ type: 'response.output_text.delta', delta: content }, { type: 'response.completed', response: { output: [] } }]
                 : [{ choices: [{ delta: { content } }] }, '[DONE]'];
             return new Response(frames.map(frame => 'data: ' + (typeof frame === 'string' ? frame : JSON.stringify(frame)) + '\n\n').join(''),
                 { headers: { 'Content-Type': 'text/event-stream' } });

@@ -579,7 +579,7 @@ it('uses the Dexie key for catalog authentication', async () => {
     const key = 'sk-or-v1-synthetic-catalog-key';
     await persistUserApiKey(key);
     localStorage.setItem('openrouter_api_key', 'obsolete-key');
-    list.mockReturnValue(pages());
+    list.mockResolvedValue(pages());
     await service.fetchModelCatalog({ force: true });
     expect(configure).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: key }));
 });
