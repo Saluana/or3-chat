@@ -48,10 +48,9 @@ export function useImageSearch(
     const matches = ref<ReadonlySet<string> | null>(null);
     const status = ref<ImageSearchStatus>('idle');
     const revision = ref(0);
-    let currentDb: OramaInstance | null = null;
-    let indexedCorpus: ImageSummary[] | null = null;
-    let activeBuild: Promise<void> | null = null;
-    let activeBuildCorpus: ImageSummary[] | null = null;
+    // An empty or failed corpus still has a settled index, with no database.
+    let index: { corpus: ImageSummary[]; db: OramaInstance | null } | null = null;
+    let activeBuild: { corpus: ImageSummary[]; promise: Promise<void> } | null = null;
     let queryToken = 0;
     let timeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -100,8 +99,7 @@ export function useImageSearch(
         // Obsolete builds must not publish an index for a corpus that changed
         // while it was constructing.
         if (summaries.value !== corpus) return;
-        currentDb = db;
-        indexedCorpus = corpus;
+        index = { corpus, db };
     }
 
     /**
@@ -113,21 +111,17 @@ export function useImageSearch(
         if (!process.client) return;
         for (;;) {
             const corpus = summaries.value;
-            if (indexedCorpus === corpus) return;
-            if (activeBuild && activeBuildCorpus === corpus) {
-                await activeBuild;
+            if (index?.corpus === corpus) return;
+            if (activeBuild?.corpus === corpus) {
+                await activeBuild.promise;
                 continue;
             }
-            const build = buildCorpusIndex(corpus);
+            const build = { corpus, promise: buildCorpusIndex(corpus) };
             activeBuild = build;
-            activeBuildCorpus = corpus;
             try {
-                await build;
+                await build.promise;
             } finally {
-                if (activeBuild === build) {
-                    activeBuild = null;
-                    activeBuildCorpus = null;
-                }
+                if (activeBuild === build) activeBuild = null;
             }
         }
     }
@@ -165,12 +159,12 @@ export function useImageSearch(
         status.value = 'pending';
         await ensureIndex();
         if (token !== queryToken) return;
-        while (summaries.value !== indexedCorpus) {
+        while (summaries.value !== index?.corpus) {
             if (!process.client) break;
             await ensureIndex();
             if (token !== queryToken) return;
         }
-        if (!currentDb) {
+        if (!index?.db) {
             publish(fallback(raw), token);
             return;
         }
@@ -186,7 +180,7 @@ export function useImageSearch(
             let offset = 0;
             for (let batch = 0; batch < maxBatches; batch += 1) {
                 const response = await searchWithIndex(
-                    currentDb,
+                    index.db,
                     term,
                     IMAGE_SEARCH_BATCH_SIZE,
                     { offset, properties: ['text'], threshold: 0 }
@@ -210,8 +204,7 @@ export function useImageSearch(
     }
 
     watch(summaries, () => {
-        currentDb = null;
-        indexedCorpus = null;
+        index = null;
         void runSearch();
     });
 

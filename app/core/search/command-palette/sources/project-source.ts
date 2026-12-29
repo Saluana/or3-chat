@@ -1,21 +1,14 @@
 import type { Or3DB } from '~/db/client';
 import type { Project } from '~/db/schema';
 import {
-    CORE_PALETTE_CATEGORIES,
+    coreSourceMetadata,
     type PaletteResource,
     type PaletteSearchSource,
 } from '../types';
 
-function category() {
-    return CORE_PALETTE_CATEGORIES.find((c) => c.id === 'project')!;
-}
-
 export function createProjectPaletteSource(): PaletteSearchSource {
     return {
-        id: 'project',
-        label: 'Projects',
-        category: category(),
-        order: 40,
+        ...coreSourceMetadata('project'),
         async load(context) {
             context.signal?.throwIfAborted();
             const db = (await context.getDb()) as Or3DB;

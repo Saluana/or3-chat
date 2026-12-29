@@ -36,25 +36,12 @@ export function groupHitsByResource(
         if (!resource) continue;
         const snippetSource =
             hit.document.body || resource.content || resource.title;
-        results.push({
-            key: resource.key,
-            sourceId: resource.sourceId,
-            categoryId: resource.categoryId,
-            recordId: resource.recordId,
-            title: resource.title,
-            subtitle: resource.subtitle,
+        results.push(resourceToResult(resource, {
             snippet: term
                 ? buildEscapedSnippet(snippetSource, term)
                 : undefined,
-            icon: resource.icon,
-            image: resource.image,
-            updatedAt: resource.updatedAt,
             score: hit.score,
-            primaryAction: resource.primaryAction,
-            secondaryActions: resource.secondaryActions ?? [],
-            metadata: resource.metadata ?? {},
-            pluginGeneration: resource.pluginGeneration,
-        });
+        }));
     }
 
     results.sort((a, b) => {

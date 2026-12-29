@@ -61,6 +61,24 @@ interface IndexRecord {
     title: string;
     source: MentionItem['source'];
 }
+
+// Indexed and re-read titles must agree for untitled records to stay selectable.
+function mentionTitle(source: MentionItem['source'], title?: string | null): string {
+    return title || (source === 'chat' ? 'Untitled Chat' : 'Untitled');
+}
+
+function titleRecord(
+    source: MentionItem['source'],
+    row: { id: string; title?: string | null }
+): IndexRecord {
+    return {
+        id: `${source}:${row.id}`,
+        recordId: row.id,
+        title: mentionTitle(source, row.title),
+        source,
+    };
+}
+
 let mentionsDb: unknown = null;
 let records: IndexRecord[] = [];
 let initPromise: Promise<void> | null = null;
@@ -130,17 +148,12 @@ export function initMentionsIndex(): Promise<void> {
                 const metadata = await db.file_meta.bulkGet(hashes);
                 const liveFiles = new Set(metadata.flatMap(meta => meta && !meta.deleted ? [meta.hash] : []));
                 const rows: IndexRecord[] = [];
-                for (const post of documents) {
-                    rows.push({ id: `document:${post.id}`, recordId: post.id,
-                        title: post.title || 'Untitled', source: 'document' });
-                }
+                for (const post of documents) rows.push(titleRecord('document', post));
                 for (const { post, hash } of candidates) {
-                    if (liveFiles.has(hash)) rows.push({ id: `file:${post.id}`, recordId: post.id,
-                        title: post.title || 'Untitled', source: 'file' });
+                    if (liveFiles.has(hash)) rows.push(titleRecord('file', post));
                 }
                 for (const thread of threads) {
-                    if (!thread.deleted) rows.push({ id: `chat:${thread.id}`, recordId: thread.id,
-                        title: thread.title || 'Untitled Chat', source: 'chat' });
+                    if (!thread.deleted) rows.push(titleRecord('chat', thread));
                 }
                 return rows;
             });
@@ -250,33 +263,31 @@ export async function searchMentionIndex(
         if (dirtyRevision === version || (fallbackMatches && enabled.some(row => fallbackMatches(row.title)))) return null;
         return [];
     }
-    const items: MentionItem[] = [];
-    let docCount = 0;
-    let chatCount = 0;
+    const documents: MentionItem[] = []; // Files share the document quota.
+    const chats: MentionItem[] = [];
     for (const record of matches) {
         if (!current()) return null;
-        if (record.source === 'chat' ? chatCount >= limit : docCount >= limit) continue;
+        const group = record.source === 'chat' ? chats : documents;
+        if (group.length >= limit) continue;
         const item: MentionItem = { id: record.recordId, source: record.source, label: record.title };
         if (record.source === 'chat') {
             const row = await db.threads.get(item.id);
-            if (!row || row.deleted || (row.title || 'Untitled Chat') !== record.title) continue;
-            chatCount += 1;
+            if (!row || row.deleted || mentionTitle(record.source, row.title) !== record.title) continue;
         } else {
             const row = await db.posts.get(item.id);
             if (!row || !isVisibleWorkspaceItem(row) || row.postType !== (record.source === 'file' ? FILE_CATALOG_POST_TYPE : 'doc')
-                || (row.title || 'Untitled') !== record.title) continue;
+                || mentionTitle(record.source, row.title) !== record.title) continue;
             if (record.source === 'file') {
                 const hashes = parseFileHashes(row.file_hashes);
                 const meta = hashes.length === 1 ? await db.file_meta.get(hashes[0]!) : undefined;
                 if (!meta || meta.deleted) continue;
                 if (meta.mime_type.startsWith('image/')) { item.imageHash = meta.hash; item.imageSizeBytes = meta.size_bytes; }
             }
-            docCount += 1;
         }
-        items.push(item);
+        group.push(item);
     }
-    if (!current() || !items.length) return null;
-    return [...items.filter(item => item.source !== 'chat'), ...items.filter(item => item.source === 'chat')];
+    if (!current() || (!documents.length && !chats.length)) return null;
+    return [...documents, ...chats];
 }
 
 /** Extract valid identities from saved editor JSON, once per source and ID. */

@@ -384,9 +384,7 @@ export function getCapabilities(m: OpenRouterModel): ModelCapabilities {
     const inputMods = m.architecture?.input_modalities ?? ['text'];
     const outputMods = m.architecture?.output_modalities ?? ['text'];
     const params = m.supported_parameters ?? [];
-    const hasPricing = totalPrice(m) !== null;
-    const promptPrice = getInputPrice(m);
-    const completionPrice = getOutputPrice(m);
+    const price = totalPrice(m);
     const ctx = getContextLength(m);
 
     const nonTextMods = [...inputMods, ...outputMods].filter((x) => x !== 'text');
@@ -415,11 +413,8 @@ export function getCapabilities(m: OpenRouterModel): ModelCapabilities {
             params.includes('reasoning') ||
             params.includes('include_reasoning'),
         longContext: ctx >= 128_000,
-        free: hasPricing && promptPrice === 0 && completionPrice === 0,
-        costEffective:
-            hasPricing &&
-            promptPrice + completionPrice > 0 &&
-            (promptPrice + completionPrice) * 1_000_000 <= 0.3,
+        free: price === 0,
+        costEffective: price !== null && price > 0 && price * 1_000_000 <= 0.3,
         openWeights: OPEN_WEIGHTS_RE.test(idAndName),
         isNew,
         moderated: !!m.top_provider?.is_moderated,
@@ -703,6 +698,19 @@ export function isChatModel(model: OpenRouterModel): boolean {
     return !getCapabilities(model).embedding && (!output || output.includes('text') || output.includes('image'));
 }
 
+interface ToolAlternative {
+    model: OpenRouterModel;
+    sameMaker: boolean;
+    hasPrice: boolean;
+    priceDifference: number;
+}
+
+function preferAlternative(candidate: ToolAlternative, best: ToolAlternative): boolean {
+    if (candidate.sameMaker !== best.sameMaker) return candidate.sameMaker;
+    if (candidate.hasPrice !== best.hasPrice) return candidate.hasPrice;
+    return candidate.priceDifference < best.priceDifference;
+}
+
 /**
  * The one model to offer when the chosen model can't use plugins or connectors:
  * same maker first, then the closest known price, then catalog order.
@@ -715,19 +723,19 @@ export function findToolCapableAlternative(
 ): OpenRouterModel | undefined {
     const maker = modelIdentity(current).maker;
     const price = totalPrice(current);
-    const rank = (model: OpenRouterModel) => {
-        const candidate = totalPrice(model);
-        return [modelIdentity(model).maker === maker ? 0 : 1, candidate === null ? 1 : 0,
-            price === null || candidate === null ? 0 : Math.abs(candidate - price)] as const;
-    };
     const currentId = modelIdentity(current).routeId;
-    let best: { model: OpenRouterModel; rank: readonly number[] } | undefined;
+    let best: ToolAlternative | undefined;
     for (const model of models) {
         if (modelIdentity(model).routeId === currentId || !getCapabilities(model).tools
             || !isChatModel(model) || !usable(model)) continue;
-        const next = rank(model);
-        const differs = best ? next.findIndex((value, index) => value !== best!.rank[index]) : -1;
-        if (!best || (differs !== -1 && next[differs]! < best.rank[differs]!)) best = { model, rank: next };
+        const candidatePrice = totalPrice(model);
+        const candidate = {
+            model,
+            sameMaker: modelIdentity(model).maker === maker,
+            hasPrice: candidatePrice !== null,
+            priceDifference: price === null || candidatePrice === null ? 0 : Math.abs(candidatePrice - price),
+        };
+        if (!best || preferAlternative(candidate, best)) best = candidate;
     }
     return best?.model;
 }

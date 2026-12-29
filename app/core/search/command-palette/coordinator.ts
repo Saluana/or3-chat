@@ -164,9 +164,9 @@ export function createPaletteCoordinator(options?: {
         bound.clear();
     }
 
-    function emitSnapshot(): void {
+    function getSnapshot(): PaletteCoordinatorSnapshot {
         const parsed = parsePaletteQuery(rawQuery, getPaletteAliasMap());
-        const snapshot: PaletteCoordinatorSnapshot = {
+        return {
             query: rawQuery,
             parsedKind: parsed.kind,
             categoryId:
@@ -176,6 +176,10 @@ export function createPaletteCoordinator(options?: {
             workspaceGeneration,
             loading,
         };
+    }
+
+    function emitSnapshot(): void {
+        const snapshot = getSnapshot();
         for (const listener of [...listeners]) {
             try {
                 listener(snapshot);
@@ -727,19 +731,7 @@ export function createPaletteCoordinator(options?: {
 
     return {
         setQuery,
-        getSnapshot: () => {
-            const parsed = parsePaletteQuery(rawQuery, getPaletteAliasMap());
-            return {
-                query: rawQuery,
-                parsedKind: parsed.kind,
-                categoryId:
-                    parsed.kind === 'category' ? parsed.categoryId : undefined,
-                results,
-                statuses,
-                workspaceGeneration,
-                loading,
-            };
-        },
+        getSnapshot,
         subscribe: (listener) => {
             listeners.add(listener);
             return () => listeners.delete(listener);
@@ -768,10 +760,7 @@ export function createPaletteCoordinator(options?: {
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
-    if (!signal?.aborted) return;
-    const error = new Error('Palette operation aborted');
-    error.name = 'AbortError';
-    throw error;
+    if (signal?.aborted) throw createAbortError();
 }
 
 function abortable<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {

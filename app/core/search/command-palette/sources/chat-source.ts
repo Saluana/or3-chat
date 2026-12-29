@@ -5,16 +5,12 @@ import { yieldToMain } from '~/core/search/orama';
 import { normalizeMessageContent } from '../normalize';
 import { projectWorkspaceConversation } from '~/utils/chat/workspace-conversation';
 import {
-    CORE_PALETTE_CATEGORIES,
+    coreSourceMetadata,
     type PaletteLoadContext,
     type PaletteResource,
     type PaletteSearchSource,
 } from '../types';
 import { chatActions } from './actions';
-
-function category() {
-    return CORE_PALETTE_CATEGORIES.find((c) => c.id === 'chat')!;
-}
 
 /** Primary-key pages include legacy messages without a compound order key. */
 async function* readPages<T extends { id: string }>(
@@ -108,10 +104,7 @@ function searchMessageSnapshot(message: Message): Message {
 
 export function createChatPaletteSource(): PaletteSearchSource {
     return {
-        id: 'chat',
-        label: 'Chats',
-        category: category(),
-        order: 20,
+        ...coreSourceMetadata('chat'),
         async load(context) {
             context.signal?.throwIfAborted();
             const db = (await context.getDb()) as Or3DB;

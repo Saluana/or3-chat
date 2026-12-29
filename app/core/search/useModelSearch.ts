@@ -48,6 +48,10 @@ interface ModelDoc {
     description: string;
 }
 
+function modelSearchPageSize(): number {
+    return policyNumber('workspaceDefaults.search.modelSearchPageSize', 100);
+}
+
 // Literal and indexed searches need the same capabilities. Orama only
 // tokenizes string fields, and requires all terms in one field at threshold 0.
 function searchableText(model: OpenRouterModel): string {
@@ -111,21 +115,25 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
     let indexBuild: Promise<void> | null = null;
     const idToModel = computed<Record<string, OpenRouterModel>>(() => Object.fromEntries(models.value.map(model => [model.id, model])));
 
+    function matchesCatalog(catalog: OpenRouterModel[] | null, count: number) {
+        return models.value === catalog && models.value.length === count;
+    }
+
     async function ensureIndex() {
         if (!process.client || isDisposed()) return;
         if (indexBuild) return await indexBuild;
-        if (models.value === lastIndexedCatalog && models.value.length === lastIndexedCount) return;
+        if (matchesCatalog(lastIndexedCatalog, lastIndexedCount)) return;
         indexBuild = (async () => {
             busy.value = true;
             try {
-                while (!isDisposed() && (models.value !== lastIndexedCatalog || models.value.length !== lastIndexedCount)) {
+                while (!isDisposed() && !matchesCatalog(lastIndexedCatalog, lastIndexedCount)) {
                     const catalog = models.value;
                     const snapshot = catalog.slice();
                     let db: OramaInstance | null = null;
                     try { db = await buildIndex(snapshot); }
                     catch (error) { console.warn('[useModelSearch] Using substring search; index unavailable:', error); }
                     if (isDisposed()) return;
-                    if (catalog !== models.value || snapshot.length !== models.value.length) continue;
+                    if (!matchesCatalog(catalog, snapshot.length)) continue;
                     currentDb = db;
                     lastIndexedCount = snapshot.length;
                     lastIndexedCatalog = catalog;
@@ -138,7 +146,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
 
     const fallbackSearch = (raw: string) => {
         const terms = raw.toLowerCase().split(/\s+/).filter(Boolean);
-        const limit = policyNumber('workspaceDefaults.search.modelSearchPageSize', 100);
+        const limit = modelSearchPageSize();
         const matches: OpenRouterModel[] = [];
         for (const model of models.value) {
             const text = [searchableText(model), modelNickname(nicknames?.value, model.id)?.toLowerCase().normalize()].join(' ');
@@ -196,7 +204,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
         const named = nameQuery ? models.value.map((model) => ({ model, rank: nameRank(model) }))
             .filter((entry) => entry.rank < 3).sort((a, b) => a.rank - b.rank).map((entry) => entry.model) : [];
         if (named.length) {
-            results.value = named.slice(0, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100));
+            results.value = named.slice(0, modelSearchPageSize());
             return;
         }
         const literal = fallbackSearch(raw);
@@ -216,7 +224,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
         }
         try {
             const r = await searchWithIndex(
-                currentDb, raw, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100),
+                currentDb, raw, modelSearchPageSize(),
                 { threshold: 0 }
             );
             if (isDisposed() || token !== lastQueryToken) return;

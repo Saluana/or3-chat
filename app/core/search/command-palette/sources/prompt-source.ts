@@ -3,7 +3,7 @@ import { parsePromptMeta } from '~/db/prompts';
 import type { Post } from '~/db/schema';
 import { tiptapToPlainText } from '../normalize';
 import {
-    CORE_PALETTE_CATEGORIES,
+    coreSourceMetadata,
     type PalettePreview,
     type PaletteResource,
     type PaletteSearchSource,
@@ -11,12 +11,7 @@ import {
 
 export function createPromptPaletteSource(): PaletteSearchSource {
     return {
-        id: 'prompt',
-        label: 'Prompts',
-        category: CORE_PALETTE_CATEGORIES.find(
-            (category) => category.id === 'prompt'
-        )!,
-        order: 45,
+        ...coreSourceMetadata('prompt'),
         async load(context) {
             context.signal?.throwIfAborted();
             const db = (await context.getDb()) as Or3DB;

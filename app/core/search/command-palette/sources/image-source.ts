@@ -6,16 +6,12 @@ import {
     isSupportedRasterMimeType,
 } from '~~/shared/files/file-kind';
 import {
-    CORE_PALETTE_CATEGORIES,
+    coreSourceMetadata,
     type PalettePreview,
     type PalettePreviewContext,
     type PaletteResource,
     type PaletteSearchSource,
 } from '../types';
-
-function category() {
-    return CORE_PALETTE_CATEGORIES.find((c) => c.id === 'image')!;
-}
 
 export function isImageFileMeta(meta: Omit<FileMeta, 'kind' | 'mime_type'> & { kind?: FileMeta['kind']; mime_type?: string }): boolean {
     const kind = meta.kind ?? classifyFileKind(meta.mime_type ?? '');
@@ -26,10 +22,7 @@ export function isImageFileMeta(meta: Omit<FileMeta, 'kind' | 'mime_type'> & { k
 
 export function createImagePaletteSource(): PaletteSearchSource {
     return {
-        id: 'image',
-        label: 'Images',
-        category: category(),
-        order: 60,
+        ...coreSourceMetadata('image'),
         async load(context) {
             context.signal?.throwIfAborted();
             const db = (await context.getDb()) as Or3DB;

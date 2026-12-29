@@ -4,6 +4,7 @@ import { policyNumber } from '../../shared/config/operator-policy';
  */
 
 import { defineNuxtPlugin } from '#app';
+import { searchIndexEvents } from '~/core/search/index-events';
 import { useAppConfig, useHooks } from '#imports';
 import { useOr3Config, isMentionSourceEnabled } from '~/composables/useOr3Config';
 import type { OpenRouterMessage } from '~/core/hooks/hook-types';
@@ -310,21 +311,16 @@ export default defineNuxtPlugin((nuxtApp) => {
     );
 
     // Invalidation also refreshes an already-open picker without another keystroke.
-    for (const name of [
-        'sync.bootstrap:action:complete', 'sync.pull:action:applied', 'sync.rescan:action:completed',
-    ] as const) {
+    for (const name of searchIndexEvents.sync) {
         refreshDisposers.push(hooks.on(name, refreshMentions, { kind: 'action' }));
     }
     for (const name of [
-        'db.posts.create:action:after', 'db.posts.upsert:action:after',
-        'db.posts.delete:action:soft:after', 'db.posts.delete:action:hard:after',
-        'db.documents.create:action:after', 'db.documents.update:action:after',
-        'db.documents.delete:action:soft:after', 'db.documents.delete:action:hard:after',
-        'db.threads.create:action:after', 'db.threads.upsert:action:after', 'db.threads.fork:action:after',
-        'branch.fork:action:after',
-        'db.threads.delete:action:soft:after', 'db.threads.delete:action:hard:after',
-        'db.files.create:action:after', 'db.files.restore:action:after',
-        'db.files.delete:action:soft:after', 'db.files.delete:action:hard:after',
+        ...searchIndexEvents.posts,
+        ...searchIndexEvents.documents,
+        ...searchIndexEvents.threadWrites,
+        ...searchIndexEvents.threadDeletes,
+        searchIndexEvents.fileCreated,
+        ...searchIndexEvents.fileVisibility,
     ] as const) {
         refreshDisposers.push(hooks.on(name, invalidateMentions, { kind: 'action' }));
     }

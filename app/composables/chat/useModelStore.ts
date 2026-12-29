@@ -182,6 +182,32 @@ function claimCatalog() {
     return identity;
 }
 
+function isCurrentCatalog(db: Or3DB, generation: number, identity: ReturnType<typeof modelCatalogIdentity>) {
+    return db === getDb() && generation === getWorkspaceGeneration() &&
+        identity.memory === modelCatalogIdentity().memory;
+}
+
+function captureCatalog() {
+    const db = getDb();
+    const generation = getWorkspaceGeneration();
+    const identity = claimCatalog();
+    return { db, identity, current: () => isCurrentCatalog(db, generation, identity) };
+}
+
+/** First and merged provider results must advance the same publication marker. */
+function publishCatalog(models: OpenRouterModel[], origins: CatalogOrigins, initial?: CatalogProvenance) {
+    catalogPublication += 1;
+    catalog.value = models;
+    if (initial) {
+        for (const model of models) {
+            origins[modelPlatform(model.id)] ??= { source: initial.source, fetchedAt: initial.fetchedAt };
+        }
+    }
+    // A slower provider can still update origins after the first publication.
+    catalogOrigins = { ...origins };
+    lastLoadedAt.value = oldestFetch(models, catalogOrigins) ?? undefined;
+}
+
 function resetCatalog() {
     catalogOwner = undefined;
     catalogPublication++;
@@ -219,11 +245,7 @@ export function useModelStore() {
         ttl: number
     ): Promise<OpenRouterModel[] | null> {
         if (!canUseDexie()) return null;
-        const db = getDb();
-        const generation = getWorkspaceGeneration();
-        const identity = claimCatalog();
-        const current = () => db === getDb() && generation === getWorkspaceGeneration() &&
-            identity.memory === modelCatalogIdentity().memory;
+        const { db, identity, current } = captureCatalog();
         // A cache-only reader can arrive after publication but before the
         // asynchronous KV write. Keep the same fresh result as fetchModels.
         if (catalog.value.length && isFresh(lastLoadedAt.value, ttl)) return catalog.value;
@@ -326,11 +348,7 @@ export function useModelStore() {
 
     async function fetchModels(opts?: { force?: boolean; ttlMs?: number }): Promise<OpenRouterModel[]> {
         const ttl = opts?.ttlMs ?? MODELS_TTL_MS;
-        const db = getDb();
-        const workspaceGeneration = getWorkspaceGeneration();
-        const identity = claimCatalog();
-        const current = () => db === getDb() && workspaceGeneration === getWorkspaceGeneration() &&
-            identity.memory === modelCatalogIdentity().memory;
+        const { db, identity, current } = captureCatalog();
 
         // Memory fast-path
         if (
@@ -413,27 +431,24 @@ export function useModelStore() {
                 } });
                 if (!ownsRequest()) return current() ? catalog.value : [];
                 const list = result.data;
-                catalogPublication += 1;
-                catalog.value = list;
-                for (const model of list) origins[modelPlatform(model.id)] ??= { source: result.source, fetchedAt: result.fetchedAt };
-                catalogOrigins = { ...origins };
-                lastLoadedAt.value = oldestFetch(list, catalogOrigins) ?? undefined;
+                publishCatalog(list, origins, result);
                 if (import.meta.dev) {
                     console.info('[models-cache] catalog loaded', {
                         source: result.source, fetchedAt: result.fetchedAt,
                     });
                 }
-                // persist async (don't block response)
-                if (!result.openAiPending && !result.openRouterPending) void saveToDexie(list, catalogOrigins, db, ownsRequest).catch(() => {});
-                if (result.openAiPending || result.openRouterPending) remainingModelsInFlight = (result.openAiPending ?? result.openRouterPending)!.then(models => {
-                    if (!ownsRequest()) return;
-                    const merged = [...list, ...models];
-                    catalogPublication += 1;
-                    catalog.value = merged;
-                    catalogOrigins = { ...origins };
-                    lastLoadedAt.value = oldestFetch(merged, catalogOrigins) ?? undefined;
-                    void saveToDexie(merged, catalogOrigins, db, ownsRequest).catch(() => {});
-                });
+                // Persist only the complete list, without blocking the picker.
+                const remaining = result.openAiPending ?? result.openRouterPending;
+                if (remaining) {
+                    remainingModelsInFlight = remaining.then(models => {
+                        if (!ownsRequest()) return;
+                        const merged = [...list, ...models];
+                        publishCatalog(merged, origins);
+                        void saveToDexie(merged, catalogOrigins, db, ownsRequest).catch(() => {});
+                    });
+                } else {
+                    void saveToDexie(list, catalogOrigins, db, ownsRequest).catch(() => {});
+                }
                 return list;
             } catch (err) {
                 if (!ownsRequest()) return [];
@@ -470,7 +485,7 @@ export function useModelStore() {
         const db = getDb();
         const generation = getWorkspaceGeneration();
         const checkCanceled = () => {
-            if (signal?.aborted || db !== getDb() || generation !== getWorkspaceGeneration() || identity.memory !== modelCatalogIdentity().memory)
+            if (signal?.aborted || !isCurrentCatalog(db, generation, identity))
                 throw new DOMException('Model preparation canceled.', 'AbortError');
         };
         checkCanceled();
@@ -620,13 +635,9 @@ export function useModelStore() {
      * a partial catalog as complete and substitute another model.
      */
     async function ensureCompleteCatalog(opts?: { ttlMs?: number }): Promise<OpenRouterModel[]> {
-        const db = getDb();
-        const generation = getWorkspaceGeneration();
-        const identity = claimCatalog();
+        const { current } = captureCatalog();
         if (!catalog.value.length || (lastLoadedAt.value !== undefined &&
             !isFresh(lastLoadedAt.value, opts?.ttlMs ?? MODELS_TTL_MS))) await fetchModels(opts);
-        const current = () => db === getDb() && generation === getWorkspaceGeneration() &&
-            identity.memory === modelCatalogIdentity().memory;
         // A replacement request owns the catalog before either platform
         // answers. Follow that request (including failures), then its sibling.
         if (!current()) return [];

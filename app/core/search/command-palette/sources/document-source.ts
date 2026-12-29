@@ -2,17 +2,13 @@ import type { Or3DB } from '~/db/client';
 import type { Post } from '~/db/schema';
 import { isIndexablePostType, tiptapToPlainText } from '../normalize';
 import {
-    CORE_PALETTE_CATEGORIES,
+    coreSourceMetadata,
     type PaletteLoadContext,
     type PaletteResource,
     type PaletteSearchSource,
 } from '../types';
 import { documentActions } from './actions';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
-
-function category() {
-    return CORE_PALETTE_CATEGORIES.find((c) => c.id === 'document')!;
-}
 
 function isSearchableDocument(post: Post | undefined): post is Post {
     return Boolean(post && isVisibleWorkspaceItem(post) &&
@@ -21,10 +17,7 @@ function isSearchableDocument(post: Post | undefined): post is Post {
 
 export function createDocumentPaletteSource(): PaletteSearchSource {
     return {
-        id: 'document',
-        label: 'Documents',
-        category: category(),
-        order: 30,
+        ...coreSourceMetadata('document'),
         async load(context) {
             context.signal?.throwIfAborted();
             const db = (await context.getDb()) as Or3DB;
