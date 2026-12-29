@@ -127,6 +127,27 @@ describe('createPaletteCoordinator', () => {
         } finally { coordinator.dispose(); settings.dispose(); dashboard.dispose(); }
     });
 
+    it('does not let a cold category query overwrite a later search after warming', async () => {
+        let release!: (rows: PaletteResource[]) => void;
+        registerPaletteSource({
+            id: 'chat', label: 'Chats', order: 20,
+            category: CORE_PALETTE_CATEGORIES.find(category => category.id === 'chat')!,
+            load: () => new Promise<PaletteResource[]>(resolve => { release = resolve; }),
+        });
+        const { createPaletteCoordinator } = await import('../coordinator');
+        const coordinator = createPaletteCoordinator({ debounceMs: 10 });
+        try {
+            coordinator.setQuery('chat:');
+            await vi.advanceTimersByTimeAsync(10);
+            coordinator.setQuery('no matches');
+            release([makeResource({ key: 'chat:1', recordId: '1' })]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(coordinator.getSnapshot()).toMatchObject({
+                query: 'no matches', loading: false, results: [],
+            });
+        } finally { coordinator.dispose(); }
+    });
+
     it('fans out, caps results, and supports empty-query discovery', async () => {
         const chatCategory = CORE_PALETTE_CATEGORIES.find((c) => c.id === 'chat')!;
         registerPaletteCommand(
