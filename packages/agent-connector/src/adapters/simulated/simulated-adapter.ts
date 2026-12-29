@@ -22,6 +22,7 @@ import type {
     SendTurnParams,
     SendTurnResult,
     TurnState,
+    TurnReceipt,
 } from '../types.ts';
 
 export const SIMULATED_SCENARIOS = [
@@ -101,6 +102,7 @@ export class SimulatedAdapter implements AgentAdapter {
     private readonly failedResumes = new Set<string>();
     private readonly summaries = new Map<string, string>();
     private readonly turns = new Map<string, Turn>();
+    private readonly receipts = new Map<string, TurnReceipt>();
     private readonly pending = new Map<string, Pending>();
 
     constructor(options: SimulatedAdapterOptions = {}) {
@@ -148,7 +150,7 @@ export class SimulatedAdapter implements AgentAdapter {
     }
 
     async sendTurn(params: SendTurnParams): Promise<SendTurnResult> {
-        const previous = this.turns.get(params.requestId);
+        const previous = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (previous) {
             if (previous.remoteSessionId !== params.remoteSessionId) {
                 throw new AgentAdapterError('duplicate_request', 'This request belongs to another session.');
@@ -214,7 +216,12 @@ export class SimulatedAdapter implements AgentAdapter {
             emit,
         };
         this.turns.set(params.requestId, turn);
-        turn.result = this.run(scenario, params, turn);
+        turn.result = this.run(scenario, params, turn).finally(() => {
+            const { remoteSessionId, status, result } = turn;
+            if (status === 'running') return;
+            this.turns.delete(params.requestId);
+            this.receipts.set(params.requestId, { remoteSessionId, status, result });
+        });
         return turn.result;
     }
 
@@ -222,7 +229,7 @@ export class SimulatedAdapter implements AgentAdapter {
         remoteSessionId: string;
         requestId: string;
     }): Promise<{ requested: boolean; confirmed: boolean }> {
-        const turn = this.turns.get(params.requestId);
+        const turn = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (!turn || turn.remoteSessionId !== params.remoteSessionId || turn.status !== 'running') {
             return { requested: false, confirmed: turn?.status === 'cancelled' };
         }
@@ -271,7 +278,7 @@ export class SimulatedAdapter implements AgentAdapter {
         remoteSessionId: string;
         requestId: string;
     }): Promise<'completed' | 'running' | 'uncertain' | 'not_found'> {
-        const turn = this.turns.get(params.requestId);
+        const turn = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (!turn || turn.remoteSessionId !== params.remoteSessionId) return 'not_found';
         if (turn.status === 'completed') return 'completed';
         return turn.status === 'running' ? 'running' : 'uncertain';

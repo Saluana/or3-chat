@@ -26,6 +26,7 @@ import type {
     SendTurnResult,
     SteerOutcome,
     SteerParams,
+    TurnReceipt,
 } from '../types.ts';
 import {
     buildAcpLaunch,
@@ -245,8 +246,9 @@ export class AcpAdapter implements AgentAdapter {
     private readonly sessions = new Map<string, Session>();
     /** Sessions being loaded, with the number of history updates replayed. */
     private readonly loading = new Map<string, number>();
-    /** Kept across reconnects so a dispatched request is never sent twice. */
     private readonly turns = new Map<string, Turn>();
+    /** Kept across reconnects so a dispatched request is never sent twice. */
+    private readonly receipts = new Map<string, TurnReceipt>();
     private readonly permissions = new Map<string, PendingCard>();
     /** Sessions that could not be resumed. Nothing is ever sent to them. */
     private readonly failedResumes = new Set<string>();
@@ -676,7 +678,7 @@ export class AcpAdapter implements AgentAdapter {
     }
 
     async sendTurn(params: SendTurnParams): Promise<SendTurnResult> {
-        const previous = this.turns.get(params.requestId);
+        const previous = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (previous) {
             if (previous.remoteSessionId !== params.remoteSessionId) {
                 throw new AgentAdapterError('duplicate_request', 'This request belongs to another session.');
@@ -753,7 +755,12 @@ export class AcpAdapter implements AgentAdapter {
         // Registered before any await so a concurrent retry cannot dispatch twice.
         this.turns.set(params.requestId, turn);
         turn.result = this.runTurn(transport, session, turn, params, attachments).finally(() => {
-            turn.media = [];
+            const { remoteSessionId, status, result } = turn;
+            // neverSent has already removed refusals that can safely be retried.
+            if (status !== 'running' && this.turns.get(turn.requestId) === turn) {
+                this.turns.delete(turn.requestId);
+                this.receipts.set(turn.requestId, { remoteSessionId, status, result });
+            }
             markDone();
         });
         return turn.result;
@@ -971,7 +978,7 @@ export class AcpAdapter implements AgentAdapter {
         remoteSessionId: string;
         requestId: string;
     }): Promise<{ requested: boolean; confirmed: boolean }> {
-        const turn = this.turns.get(params.requestId);
+        const turn = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (!turn || turn.remoteSessionId !== params.remoteSessionId || turn.status !== 'running') {
             return { requested: false, confirmed: turn?.status === 'cancelled' };
         }
@@ -1018,7 +1025,7 @@ export class AcpAdapter implements AgentAdapter {
         remoteSessionId: string;
         requestId: string;
     }): Promise<'completed' | 'running' | 'uncertain' | 'not_found'> {
-        const turn = this.turns.get(params.requestId);
+        const turn = this.turns.get(params.requestId) ?? this.receipts.get(params.requestId);
         if (!turn || turn.remoteSessionId !== params.remoteSessionId) return 'not_found';
         if (turn.status === 'completed') return 'completed';
         // ACP v1 cannot query a past turn, so everything else stays unconfirmed.
