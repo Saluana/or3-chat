@@ -18,6 +18,12 @@ import { getThread } from '~/db/threads';
 const MAX_CONTEXT_CHARS = 18_000;
 const MAX_SEARCH_RESULTS = 10;
 
+function isPreviewMessage(row: unknown): row is { role: 'user' | 'assistant'; content?: unknown; data?: unknown } {
+    return typeof row === 'object' && row !== null && 'role' in row
+        && (row.role === 'user' || row.role === 'assistant')
+        && !('deleted' in row && row.deleted);
+}
+
 function truncate(text: string): string {
     return text.length > MAX_CONTEXT_CHARS
         ? `${text.slice(0, MAX_CONTEXT_CHARS)}\n…[truncated]`
@@ -222,8 +228,8 @@ export async function openPaneContext(tabId: string | undefined, context: ToolEx
         // Use the same anchored branch and selected answers as read_thread.
         const { messages } = await resolveThreadProjection(resource.threadId, db);
         const filtered = await useHooks().applyFilters('db.messages.byThread:filter:output', messages);
-        content = (filtered ?? [])
-            .filter(message => !message.deleted && (message.role === 'user' || message.role === 'assistant'))
+        const rows: unknown[] = Array.isArray(filtered) ? filtered : [];
+        content = rows.filter(isPreviewMessage)
             .slice(-30)
             .map((message) => `${message.role}: ${normalizeMessageContent(message).slice(0, 2_000)}`)
             .join('\n');

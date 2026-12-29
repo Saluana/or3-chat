@@ -1197,7 +1197,8 @@ describe('chat document tools', () => {
             { ...row, id: 'anchor', index: 2, data: { content: 'Inherited question' } },
             { ...row, id: 'later', index: 3, data: { content: 'Parent only' } },
         ]);
-        useHooks().addFilter('db.messages.byThread:filter:output', rows => rows.filter(item => item.id !== 'filtered'));
+        useHooks().addFilter('db.messages.byThread:filter:output', rows =>
+            Array.isArray(rows) ? rows.filter((item: { id: string }) => item.id !== 'filtered') : rows);
         disposers.push(setWorkspaceTabPaletteProvider(() => [{
             id: 'tab-branch', resource: { kind: 'chat', threadId: 'branch' },
             cachedTitle: 'Branch', createdAt: 1, lastActivatedAt: 1, ephemeral: false,
