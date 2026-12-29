@@ -267,6 +267,19 @@ it.each([false, true])('persists measured continuation usage through canonical r
     expect(request.phase.value).toBe('terminal');
 });
 
+it('keeps saved tool results when continuing before the message view has hydrated', async () => {
+    const { db, ctx } = continuationFixture();
+    const tool_calls = [{ id: 'lookup-1', name: 'lookup', args: '{}', status: 'complete', result: 'Saved evidence' }];
+    await db.messages.update('assistant', { data: { content: 'Hello', tool_calls } });
+    provider.mockImplementationOnce(async function* () { yield { type: 'text', text: '>> world' }; });
+
+    await continueMessageImpl(ctx, 'assistant');
+
+    expect(await db.messages.get('assistant')).toMatchObject({
+        pending: false, data: { content: 'Hello world', tool_calls },
+    });
+});
+
 it('adds a continuation request to the totals already spent on the reply', async () => {
     const db = getDb();
     const priorPrefix = await captureUsagePrefix({ model: 'model', messages: [{ role: 'user', content: 'Continue this' }], countText: countTokensApprox });
