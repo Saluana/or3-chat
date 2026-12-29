@@ -55,7 +55,7 @@ export function createOpenAiDecisions(options: {
             // Probabilities arrive rounded to two places; restore a unit total so the callers' checks stay strict.
             const total = entries.reduce((sum, [, probability]) => sum + probability, 0);
             answers[answer.name] = { type: answer.type, choice: answer.choice,
-                ...(entries.length && Math.abs(total - 1) <= 0.03
+                ...(entries.length && Math.abs(total - 1) <= 0.03 + entries.length * Number.EPSILON
                     ? { probabilities: Object.fromEntries(entries.map(([value, probability]) => [value, probability / total])) } : {}) };
         }
         return { model: typeof body.model === 'string' ? body.model : '', answers, usage: { cost: null } };

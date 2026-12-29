@@ -39,6 +39,7 @@ export function wrapLegacyOAuthExchangeArgs(
 type ModelsListPage = {
     result?: {
         data?: SDKModel[];
+        links?: { next: string | null };
     };
 };
 
@@ -54,6 +55,8 @@ export async function collectModelsFromListPages(
     for await (const page of pages) {
         const batch = page.result?.data;
         if (Array.isArray(batch)) models.push(...batch);
+        // The SDK infers another page from a full batch even on the last page.
+        if (page.result?.links?.next === null) break;
     }
     return models;
 }
@@ -79,8 +82,21 @@ export async function fetchOpenRouterCatalog(client: Pick<OpenRouter, 'models'>,
     if (signal?.aborted) throw new DOMException('Model preparation canceled.', 'AbortError');
     const deadline = deadlineMs === undefined ? undefined : AbortSignal.timeout(deadlineMs);
     const bounded = signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline;
-    const pages = await client.models.list({}, { ...getRequestOptions(bounded), retries: CATALOG_RETRIES });
-    const records = await collectModelsFromListPages(pages);
-    if (signal?.aborted) throw new DOMException('Model preparation canceled.', 'AbortError');
-    return records.map(sdkModelToLocal);
+    const records = client.models.list({}, { ...getRequestOptions(bounded), retries: CATALOG_RETRIES })
+        .then(collectModelsFromListPages);
+    if (!bounded) return (await records).map(sdkModelToLocal);
+
+    // The SDK observes fetch cancellation but its retry delay does not.
+    // Bound the wait for the entire iterator, including time between pages.
+    let onAbort!: () => void;
+    const canceled = new Promise<never>((_, reject) => {
+        onAbort = () => reject(bounded.reason);
+        if (bounded.aborted) onAbort();
+        else bounded.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+        return (await Promise.race([records, canceled])).map(sdkModelToLocal);
+    } finally {
+        bounded.removeEventListener('abort', onAbort);
+    }
 }

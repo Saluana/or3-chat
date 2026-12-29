@@ -16,7 +16,8 @@ export function openAiApiModel(model: string): string {
 
 export function openAiApiUrl(baseUrl: unknown, path: 'chat/completions' | 'responses' | 'models' | 'decisions' | 'images/edits' | 'images/generations'): string {
     const base = typeof baseUrl === 'string' && baseUrl.trim() ? baseUrl.trim() : DEFAULT_OPENAI_BASE_URL;
-    return `${base.replace(/\/+$/, '')}/${path}`;
+    // Append to the path before any gateway query or fragment.
+    return base.replace(/\/*(?=[?#]|$)/, `/${path}`);
 }
 
 // Chat Completions models only. Responses-only, audio, image and embedding models have no chat surface here.
