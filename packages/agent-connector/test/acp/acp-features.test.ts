@@ -176,6 +176,14 @@ describe('questions', () => {
         assert.equal(checkAnswers(form.fields, null), undefined);
     });
 
+    it('checks the calendar day of a date-time answer before applying its offset', () => {
+        const form = describeForm(schema({ when: { type: 'string', format: 'date-time' } }), redact);
+        assert.ok(form && form !== 'secret');
+        const leapDay = { when: '2024-02-29T23:30:00-08:00' };
+        assert.deepEqual(checkAnswers(form.fields, leapDay), leapDay);
+        assert.equal(checkAnswers(form.fields, { when: '2025-02-29T23:30:00-08:00' }), undefined);
+    });
+
     it('limits the time an agent\'s pattern may take', () => {
         const form = describeForm(schema({ x: { type: 'string', pattern: '^(a+)+$' } }), redact);
         assert.ok(form && form !== 'secret');
