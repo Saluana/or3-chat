@@ -384,6 +384,14 @@ function retryTerminalRecovery(request: ChatRequest, manual: boolean): Promise<R
 export function retryRequestFinalization(request: ChatRequest): Promise<RequestFinalization | undefined> {
     return retryTerminalRecovery(request, true);
 }
+/** Retry the ended reply this page still holds for exactly this saved generation, if any. */
+export async function retryHeldFinalization(db: Or3DB, row: StoredMessage): Promise<RequestFinalization | undefined> {
+    for (const request of terminalRecoveries.keys()) {
+        if (request.kind !== 'recovery' && request.originDb.name === db.name && request.assistantMessageId === row.id
+            && request.threadId === row.thread_id && request.streamId && request.streamId === row.data?.generation_id)
+            return retryTerminalRecovery(request, false);
+    }
+}
 
 /**
  * Claim the terminal snapshot synchronously, before any write or hook awaits.

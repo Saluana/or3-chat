@@ -80,6 +80,26 @@ describe('document storage integrity and reference reads', () => {
         expect((await db.posts.get(base.id))?.file_hashes).toBeFalsy();
     });
 
+    it('commits a Files rename and filtered image ownership together', async () => {
+        const { updateWorkspaceFile } = await import('../workspace-files');
+        const { workspaceRevision } = await import('~/utils/chat/workspace-items');
+        const scope = { db, workspaceId, generation: 0, subject: null,
+            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const hash = `sha256:${'b'.repeat(64)}`;
+        const image = { type: 'doc', content: [{ type: 'or3Image', attrs: { hash } }] };
+        const { id } = await createDocumentInDb(db, { title: 'Original' });
+        const revision = await workspaceRevision((await db.posts.get(id))!);
+        hooks.addFilter('db.documents.update:filter:input', payload =>
+            ({ ...payload, updated: { ...payload.updated, content: JSON.stringify(image) } }));
+        const rename = () => updateWorkspaceFile(scope, id, revision, { title: 'Renamed' });
+        await expect(rename()).rejects.toThrow(/unavailable/);
+        expect((await db.posts.get(id))?.title).toBe('Original');
+        await db.file_meta.put({ hash, kind: 'image', name: 'photo.png', mime_type: 'image/png',
+            size_bytes: 1, ref_count: 0, created_at: 1, updated_at: 1, clock: 1, deleted: false });
+        expect((await rename()).file_hashes).toBe(JSON.stringify([hash]));
+        expect((await db.file_meta.get(hash))?.ref_count).toBe(1);
+    });
+
     it('transfers duplicate intake, releases removed images, and counts recovery copies independently', async () => {
         const store = await import('~/composables/documents/useDocumentsStore');
         const hash = `sha256:${'d'.repeat(64)}`;

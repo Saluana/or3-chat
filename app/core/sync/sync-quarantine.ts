@@ -633,6 +633,8 @@ export async function recoverHistoryPut(db: Or3DB, provider: import('~~/shared/s
             && candidate.stamp.hlc === saved.hlc && candidate.stamp.clock === clock && saved.clock === clock);
         review.assertAccess();
         if (!action) throw new Error('Local capture unavailable; saved evidence remains held.');
+        // This put advances past the tombstone. Its equal-revision sync echo cannot clear it.
+        if (tombstone) await db.tombstones.delete(tombstone.id);
         await db.sync_quarantine.put({ ...currentEvidence, status: 'repaired', repairedOpId: action.id,
             resolvedAt: Date.now(), resolution: `Explicit put reviewed in ${reviewedHistory}` });
         review.assertAccess();

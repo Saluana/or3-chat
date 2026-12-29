@@ -960,7 +960,8 @@ export async function importWorkspaceStream({
 async function* iterateLinesFromBlob(blob: Blob): AsyncGenerator<string> {
     const reader = blob
         .stream()
-        .pipeThrough(new TextDecoderStream())
+        // Substitution could turn damaged bytes into valid JSON and commit a lossy restore.
+        .pipeThrough(new TextDecoderStream('utf-8', { fatal: true }))
         .getReader();
     // A single record can contain a whole base64 file. Scan each decoded
     // chunk once and assemble the record only when its delimiter arrives.

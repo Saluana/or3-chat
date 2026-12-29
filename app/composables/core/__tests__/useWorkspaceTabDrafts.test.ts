@@ -734,6 +734,26 @@ describe('durable workspace tab drafts', () => {
         expect(restored?.attachmentRefs).toBeUndefined();
     });
 
+    it('keeps image bytes owned only by a failed save journal until the attachment is removed', async () => {
+        const { client, drafts, flush } = await reload();
+        const db = client.getDb();
+        const { softDeleteMany, hardDeleteMany } = await import('~/db/files');
+        const ref = { hash: 'journal-only', name: 'photo.png', mime: 'image/png', kind: 'image' as const };
+        await db.file_meta.put({ hash: ref.hash, name: ref.name, mime_type: ref.mime, kind: ref.kind,
+            size_bytes: 3, ref_count: 1, created_at: 1, updated_at: 1, deleted: false, clock: 1 });
+        await db.file_blobs.put({ hash: ref.hash, blob: new NodeBlob(['png']) as unknown as Blob });
+        vi.spyOn(db.workspace_tab_drafts, 'put').mockRejectedValueOnce(new DOMException('Full', 'QuotaExceededError'));
+        drafts.write('photo', draft('unsent', { attachmentRefs: [ref] }));
+        await flush();
+        expect(await db.workspace_draft_versions.count()).toBe(0);
+        await expect(softDeleteMany([ref.hash])).rejects.toThrow(/draft/);
+        await expect(hardDeleteMany([ref.hash])).rejects.toThrow(/draft/);
+        expect(await (await db.file_blobs.get(ref.hash))?.blob.text()).toBe('png');
+        drafts.write('photo', draft('removed'));
+        await flush();
+        expect(await hardDeleteMany([ref.hash])).toEqual([ref.hash]);
+    });
+
     it('keeps attachment references retryable when one local blob read is interrupted', async () => {
         const first = await reload(); const db = first.client.getDb();
         for (const hash of ['attachment-ok', 'attachment-read-fault']) {
@@ -776,6 +796,26 @@ describe('durable workspace tab drafts', () => {
         drafts.write('large-pending-tab', draft(text, { updatedAt: Date.now() + 1 }));
         expect(drafts.needsUnloadConfirmation()).toBe(false);
         held.mockRestore(); await flush(); drafts.discard('large-pending-tab'); await flush();
+    });
+
+    it('guards an unjournaled undo when a pending replacement overwrites the previous receipt', async () => {
+        const { drafts, flush } = await reload();
+        const text = 'A'.repeat(120_000);
+        drafts.write('undo', draft(text));
+        await flush();
+
+        drafts.write('undo', draft('replacement'));
+        const replacing = flush();
+        drafts.write('undo', draft(text));
+        expect(drafts.needsUnloadConfirmation()).toBe(true);
+        await replacing;
+        expect(journalKeys()).toEqual([]);
+        expect((await drafts.listVersions()).map(row => row.draft?.text)).toEqual(['replacement']);
+        expect(drafts.needsUnloadConfirmation()).toBe(true);
+
+        await flush();
+        expect(drafts.needsUnloadConfirmation()).toBe(false);
+        expect((await (await reload()).drafts.load('undo'))?.text).toBe(text);
     });
 
     it('uses a synchronous journal for pending small drafts, but guards a blocked journal', async () => {

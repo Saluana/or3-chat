@@ -51,7 +51,7 @@ import { nativeConnection, readInterruption, resetDroppedConnection } from '~/ut
 import { isAbortLikeError } from './providers/gateway-sync-provider';
 import { getSyncCircuitBreaker } from '~~/shared/sync/circuit-breaker';
 import { getPullResponseContractError, HistoryIncarnationSchema, PullResponseSchema } from '~~/shared/sync/schemas';
-import { createPacedCursorAck } from './paced-cursor-ack';
+import { createPacedCursorAck, cursorAckRetryDelay } from './paced-cursor-ack';
 import { SnapshotCancelledError, SnapshotStager, applyPendingOp, readSnapshotTail, clearSnapshotTail } from './snapshot-applier';
 import { QUARANTINE_SUPPORT_TABLES, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
 
@@ -142,7 +142,7 @@ export class SubscriptionManager {
     private lifecycleGeneration = 0;
     private requestController = new AbortController();
     private probeGeneration: number | null = null;
-    private pendingCursorAcknowledgement: number | null = null;
+    private pendingCursorAcknowledgement: { version: number; inFlight?: boolean; retryAt?: number } | null = null;
     private pacedAck?: ReturnType<typeof createPacedCursorAck>;
     /** Kept only for a recoverable local storage pause; explicit start retries it. */
     private pausedSnapshot: {
@@ -221,7 +221,7 @@ export class SubscriptionManager {
                     const state = await this.db.sync_state.get(getSyncStateId(this.scope));
                     if (!this.isCurrentGeneration(generation)) return;
                     if (state && state.historyIncarnation === this.history.historyIncarnation && state.cursor > 0) {
-                        this.pendingCursorAcknowledgement = state.cursor;
+                        this.pendingCursorAcknowledgement = { version: state.cursor };
                     }
                 }
                 // Only the subscription owner starts this manager. A follower's
@@ -1025,10 +1025,13 @@ export class SubscriptionManager {
             await this.cursorManager.setCursor(parsed.nextCursor);
             if (!this.isCurrentGeneration(generation)) return;
             await this.cursorManager.markSyncComplete();
-            this.pendingCursorAcknowledgement = parsed.nextCursor;
+            this.pendingCursorAcknowledgement = {
+                version: parsed.nextCursor, retryAt: this.pendingCursorAcknowledgement?.retryAt,
+            };
         }
         if (!this.isCurrentGeneration(generation)) return;
-        if (!parsed.hasMore && this.pendingCursorAcknowledgement !== null) {
+        const pending = this.pendingCursorAcknowledgement;
+        if (!parsed.hasMore && pending && !pending.inFlight && (!pending.retryAt || pending.retryAt <= Date.now())) {
             const signal = this.requestController.signal;
             if (this.provider.capabilities?.pacedCursorAcknowledgements) {
                 if (this.pacedAck?.signal !== signal) {
@@ -1038,9 +1041,9 @@ export class SubscriptionManager {
                         () => { if (this.isCurrentGeneration(generation)) this.scheduleReconnect(generation); },
                     );
                 }
-                this.pacedAck.queue(this.pendingCursorAcknowledgement);
+                this.pacedAck.queue(pending.version);
             } else {
-                await this.acknowledgeCursor(this.pendingCursorAcknowledgement, signal);
+                await this.acknowledgeCursor(pending.version, signal);
                 if (!this.isCurrentGeneration(generation)) return;
             }
             this.pendingCursorAcknowledgement = null;
@@ -1345,9 +1348,23 @@ export class SubscriptionManager {
     // Initial sync has already persisted the cursor. Live receipts instead
     // wait for acknowledgement or explicitly queue it with the pacer.
     private acknowledgeInBackground(version: number, generation: number, phase: 'bootstrap' | 'snapshot bootstrap' | 'rescan'): void {
-        this.acknowledgeCursor(version).catch(error => {
+        // A resumed tail supersedes the ACK reconstructed at start. Idle pages
+        // must neither send that older version nor duplicate this in-flight ACK.
+        const pending = { version, inFlight: true };
+        this.pendingCursorAcknowledgement = pending;
+        this.acknowledgeCursor(version).then(() => {
+            if (this.pendingCursorAcknowledgement === pending) this.pendingCursorAcknowledgement = null;
+        }, error => {
             if (!this.isCurrentGeneration(generation) || isAbortLikeError(error)) return;
             console.warn(`[SubscriptionManager] Failed to update remote cursor after ${phase}:`, error);
+            if (this.pendingCursorAcknowledgement !== pending) return;
+            const fault = error as { retryable?: boolean; retryAfterMs?: number } | null;
+            const status = snapshotStatus(error);
+            if (isHistoryProtocolBoundary(error) || fault?.retryable === false ||
+                (status !== undefined && status < 500 && status !== 429 && !fault?.retryable)) return;
+            // The next terminal page can retry only if newer coverage or a
+            // different history hasn't already replaced this obligation.
+            this.pendingCursorAcknowledgement = { version, retryAt: Date.now() + cursorAckRetryDelay(fault?.retryAfterMs) };
         });
     }
 

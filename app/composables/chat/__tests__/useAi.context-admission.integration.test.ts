@@ -107,6 +107,8 @@ function chat(threadId?: string) { scope = effectScope(); return scope.run(() =>
 
 it.each(['paint_picture', 'render_clip'])('keeps %s out of the short-lived background client claim', async name => {
     const { registerFixtures } = await import('~~/shared/or-media/__tests__/fixtures');
+    // The real media registrar loads the catalog module before offering either tool.
+    await import('~/utils/or-media/models');
     const unregister = registerFixtures();
     vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
     external.background = true;
@@ -1453,6 +1455,47 @@ describe('native context admission at the actual durable boundary', () => {
                 data: { type: 'workflow-execution', workflowId: 'source-flow', background_job_id: 'scripted-workflow-job' } });
         } finally { lifetime.abort(); cleanups.forEach((cleanup) => cleanup()); await controller.dispose(); }
     });
+    it('shows the saved stopped reply after switching away and back before it settles', async () => {
+        const [thread, other] = await Promise.all(['Here', 'Other'].map(title => createThreadInDb(getDb(), { title })));
+        const fallback = vi.mocked(fetch).getMockImplementation()!;
+        vi.mocked(fetch).mockImplementation(async (url, init) => url !== '/api/openrouter/stream' && !String(url).endsWith('/chat/completions')
+            ? fallback(url, init) : new Response(new ReadableStream({ start(controller) {
+                controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Partial answer"}}]}\n\n'));
+                init?.signal?.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')));
+            } }), { headers: { 'Content-Type': 'text/event-stream' } }));
+        const owner = chat(thread!.id);
+        const sending = owner.sendMessage('Question', { model: 'fixture/model' });
+        await vi.waitFor(() => expect(owner.streamState.text).toBe('Partial answer'), { timeout: 5000 });
+        await Promise.all([owner.switchThread(other!.id), owner.switchThread(thread!.id)]);
+        expect(await sending).toMatchObject({ status: 'aborted' });
+        expect(owner.threadId.value).toBe(thread!.id);
+        expect(owner.tailAssistant.value).toBeNull();
+        expect(owner.messages.value).toMatchObject([{ role: 'user' }, { text: 'Partial answer', pending: false, error: 'stopped' }]);
+    });
+
+    it('saves the full reply this page still holds when its lease expires', async () => {
+        const db = getDb();
+        const [thread, other] = await Promise.all(['Here', 'Other'].map(title => createThreadInDb(db, { title })));
+        const transaction = db.transaction.bind(db) as (...args: unknown[]) => unknown;
+        let full = true;
+        const writes = vi.spyOn(db, 'transaction').mockImplementation(((...args: unknown[]) => full && external.bodies.length && args[0] === 'rw'
+            ? Promise.reject(new Dexie.QuotaExceededError('Synthetic full storage')) : transaction(...args)) as never);
+        const now = Date.now.bind(Date);
+        const clock = vi.spyOn(Date, 'now');
+        try {
+            const owner = chat(thread!.id);
+            expect(await owner.sendMessage('Question', { model: 'fixture/model' })).toMatchObject({ status: 'failed' });
+            full = false;
+            clock.mockImplementation(() => now() + 31_000);
+            await owner.switchThread(other!.id);
+            await owner.switchThread(thread!.id);
+            const saved = (await db.messages.where('thread_id').equals(thread!.id).toArray()).find(row => row.role === 'assistant');
+            expect(saved).toMatchObject({ pending: false, data: { content: 'Scripted answer' } });
+            expect(owner.messages.value.at(-1)).toMatchObject({ text: 'Scripted answer', pending: false });
+            expect(external.bodies).toHaveLength(1);
+        } finally { clock.mockRestore(); writes.mockRestore(); }
+    });
+
     it('retains saved image identity and exact hydrated bytes through initial denial, reload and same-ID recovery', async () => {
         // jsdom's Blob lacks arrayBuffer and does not survive native structuredClone.
         // Use native binary storage and adapt only the browser FileReader boundary.

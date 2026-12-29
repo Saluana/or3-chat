@@ -1280,7 +1280,12 @@ export function useChat(
         const ownsSwitch = () => !disposed && switchRevision === threadSwitchRevision
             && switchDb === getDb() && switchGeneration === getWorkspaceGeneration() && switchAccount === accountRevision;
         const currentId = threadIdRef.value;
-        if (nextThreadId && currentId && nextThreadId === currentId) {
+        // An earlier switch may have stopped this chat's reply and already
+        // released its view. Finish as a full switch so the saved reply reloads.
+        const sameThread = Boolean(nextThreadId && currentId && nextThreadId === currentId);
+        const returning = sameThread && [activeRequestScope, activeContinuationScope]
+            .some(scope => scope?.cancelled && !scope.ownsView());
+        if (sameThread && !returning) {
             if (activeRequestScope) activeRequestScope.navigationPendingBeforeSave = false;
             if (switchOptions.pendingPromptId !== undefined) {
                 setPendingPrompt(switchOptions.pendingPromptId);
@@ -1402,12 +1407,16 @@ export function useChat(
         }
         aborted.value = false;
         streamId.value = undefined;
+        if (returning) flushTailAssistant();
         tailAssistant.value = null;
         if (!isForegroundStreamActive || canDetachAdmission) streamAcc.reset();
         detached.value = false;
 
         if (switchOptions.seedMessages) {
             replaceCanonicalHistory(switchOptions.seedMessages);
+        } else if (returning) {
+            // The same chat stays readable if its saved history cannot load.
+            streamAcc.reset();
         } else {
             clearConversation({ persistence: 'preserve' });
         }

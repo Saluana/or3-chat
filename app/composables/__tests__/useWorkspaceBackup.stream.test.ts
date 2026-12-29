@@ -482,6 +482,20 @@ describe('useWorkspaceBackup stream export', () => {
         expect(await db.table('sync_state').get('sync_history')).toMatchObject({ firstBindEligible: true });
     });
 
+    it('rejects invalid UTF-8 in streamed message text before replacing local data', async () => {
+        const { db, file } = await importFixture('stream');
+        const [start, end] = (await file.text()).split('Backup message');
+        const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+        const backup = useWorkspaceBackup();
+        backup.state.importMode.value = 'replace';
+        await backup.importWorkspace(new Blob([start!, new Uint8Array([0xc3]), end!]));
+        expect(backup.state.currentStep.value).toBe('error');
+        expect(await db.table('messages').toArray()).toEqual([{ id: 'existing', text: 'Keep this message' }]);
+        await backup.importWorkspace(new Blob([start!, 'Résumé 🌲', end!]));
+        expect(backup.state.currentStep.value).toBe('done');
+        expect(await db.table('messages').get('imported')).toMatchObject({ text: 'Résumé 🌲' });
+    });
+
     it.each(['invalid', 'count', 'missing', 'truncated', 'duplicate'])('rejects %s legacy replacement before clearing', async problem => {
         const { db, file } = await importFixture('dexie');
         const archive = JSON.parse(await file.text());

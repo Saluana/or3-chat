@@ -606,15 +606,11 @@ watch(
         deferredHistory = undefined;
         const currentId = chat.value?.threadId?.value;
         // Avoid re-initializing if the composable already set the same id (first-send case)
-        if (newId && currentId && newId === currentId) {
-            if (paneRebinding.value) {
-                paneRebindRevision++;
-                scrollContentKey.value = newTabId ?? newId;
-                void chat.value?.switchThread?.(newId);
-            }
-            paneRebinding.value = false;
+        const sameThread = Boolean(newId && currentId && newId === currentId);
+        if (sameThread) {
             if (historyChanged) syncMessageHistory(mh);
-            return;
+            // Returning before an earlier switch settled may still reload below.
+            if (!paneRebinding.value) return;
         }
         const rebindRevision = ++paneRebindRevision;
         scrollContentKey.value = newTabId ?? newId ?? 'new-thread';
@@ -630,7 +626,7 @@ watch(
         try {
             await chat.value?.switchThread?.(newId, {
                 pendingPromptId: pendingPromptId.value || undefined,
-                ...(newId && historyChanged
+                ...(newId && historyChanged && !sameThread
                     ? { seedMessages: mh ?? [], historyAlreadyLoaded: true }
                     : {}),
                 ...releaseOnHistoryReady,

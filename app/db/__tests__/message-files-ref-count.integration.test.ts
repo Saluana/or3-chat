@@ -310,6 +310,10 @@ describe('message file ref_count integrity', () => {
         const db = getDb();
         const scope = { db, workspaceId, generation: 0, subject: null,
             signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const observed: number[] = [];
+        hooks.doAction.mockImplementation(async name => {
+            if (name === 'workspace.files:action:after') observed.push((await db.file_meta.get(TEST_HASH))!.ref_count);
+        });
         const original = new Blob(['offline original'], { type: 'text/plain' });
         const first = await importWorkspaceFile(scope, original, 'notes.txt');
         if (trashed) await updateWorkspaceFile(scope, first.post.id, await workspaceRevision(first.post), { trashed: true });
@@ -317,6 +321,8 @@ describe('message file ref_count integrity', () => {
         const duplicate = await importWorkspaceFile(scope, original, 'uploaded-again.txt');
         expect(duplicate.post.id).toBe(first.post.id);
         expect(duplicate.restored).toBe(trashed);
+        // Closing at the commit notification must not strand a second reference.
+        expect(observed).toEqual(trashed ? [1, 1, 1] : [1]);
         expect(await (await db.file_blobs.get(TEST_HASH))?.blob.text()).toBe('offline original');
         expect((await db.file_meta.get(TEST_HASH))?.ref_count).toBe(1);
     });
