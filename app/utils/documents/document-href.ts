@@ -35,3 +35,14 @@ export function isAllowedDocumentHref(href: string): boolean {
     // Scheme-less path (e.g. "docs/guide") — treat as relative.
     return !/\s/u.test(trimmed);
 }
+
+export function escapeMarkdownEntities(value: string): string {
+    return value.replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/giu, '&amp;');
+}
+
+/** Markdown decodes entities in both the destination and the optional title. */
+export function markdownLinkTarget(href: string, title?: string | null): string {
+    const url = escapeMarkdownEntities(href).replaceAll(' ', '%20').replace(/[()"\\]/gu, '\\$&');
+    // A trailing backslash would escape the closing quote.
+    return title ? url + ' "' + escapeMarkdownEntities(title).replace(/["\\]/gu, '\\$&') + '"' : url;
+}

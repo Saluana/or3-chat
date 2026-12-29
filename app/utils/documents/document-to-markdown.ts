@@ -1,20 +1,62 @@
-import type { Extensions, JSONContent, Node as TipTapNode } from '@tiptap/core';
-import type { MarkdownStorage, MarkdownNodeSpec } from 'tiptap-markdown';
+import type { Extensions, JSONContent, Mark as TipTapMark, Node as TipTapNode } from '@tiptap/core';
+import type { MarkdownStorage, MarkdownMarkSpec, MarkdownNodeSpec } from 'tiptap-markdown';
 import { Or3DocumentImage } from '~/extensions/or3-document-image';
 import { getDb } from '~/db/client';
 import { getFileBlob } from '~/db/files';
 import { readBounded } from '~~/shared/files/read-bounded';
 import { MarkdownTableKit } from '~/utils/editor/markdown-table';
 import { loadDocumentEditorExtensions } from './document-editor-schema';
+import { markdownLinkTarget } from './document-href';
 import { DocumentStarterKit } from './document-starter-kit';
+
+function codeFence(text: string, minimum: number): string {
+    let length = minimum;
+    for (const [run] of text.matchAll(/`+/gu)) length = Math.max(length, run.length + 1);
+    return '`'.repeat(length);
+}
+
+function inlineDelimiter(text: string, opening: boolean): string {
+    const fence = codeFence(text, 1);
+    // Markdown strips a space from each end of a padded code span.
+    if (fence.length === 1 && !/^ .+ $/u.test(text)) return fence;
+    return opening ? fence + ' ' : ' ' + fence;
+}
+
+const inlineCodeMarkdown: MarkdownMarkSpec = {
+    serialize: {
+        escape: false,
+        open: (_state, _mark, parent, index) => inlineDelimiter(parent.child(index).textContent, true),
+        close: (_state, _mark, parent, index) => inlineDelimiter(parent.child(index - 1).textContent, false),
+    },
+};
+
+const linkMarkdown: MarkdownMarkSpec = {
+    serialize: {
+        mixable: true,
+        open(state, mark, parent, index) {
+            const node = parent.child(index);
+            // Only a single unformatted URL can use the angle-bracket shorthand.
+            const auto = !mark.attrs.title && node.text === mark.attrs.href && /^\w+:[^\s<>]+$/u.test(node.text ?? '')
+                && node.marks.at(-1) === mark
+                && (index + 1 === parent.childCount || !mark.isInSet(parent.child(index + 1).marks));
+            if ('inAutolink' in state) state.inAutolink = auto;
+            return auto ? '<' : '[';
+        },
+        close(state, mark) {
+            if ('inAutolink' in state && state.inAutolink) {
+                state.inAutolink = false;
+                return '>';
+            }
+            return '](' + markdownLinkTarget(String(mark.attrs.href), String(mark.attrs.title ?? '')) + ')';
+        },
+    },
+};
 
 const codeMarkdown: MarkdownNodeSpec = {
     serialize(state, node) {
         // A Markdown example may itself contain closing fences.
         const text = node.textContent;
-        let length = 3;
-        for (const [run] of text.matchAll(/`{3,}/gu)) length = Math.max(length, run.length + 1);
-        const fence = '`'.repeat(length);
+        const fence = codeFence(text, 3);
         state.write(fence + String(node.attrs.language ?? '') + '\n');
         state.text(text, false);
         // The parser consumes one newline as part of the closing fence.
@@ -58,6 +100,20 @@ const paragraphMarkdown: MarkdownNodeSpec = {
         // A bare checkbox loses its required separator when Markdown trims
         // the line. Keep the task without adding visible text.
         if (!index && !node.childCount && parent.type.name === 'taskItem') state.write('&#32;');
+        // Blank lines alone merge sibling lists and lose the second start.
+        // A block tag inside a list item would swallow its nested Markdown.
+        else if (!node.childCount && (parent.type.name === 'doc' || parent.type.name === 'blockquote')
+            && index > 0 && index + 1 < parent.childCount
+            && ['orderedList', 'bulletList', 'taskList'].includes(parent.child(index - 1).type.name)) {
+            // Only the first blank follows a list. Skip the rest of the gap.
+            let next = index + 1;
+            while (next < parent.childCount && parent.child(next).type === node.type && !parent.child(next).childCount) {
+                next++;
+            }
+            if (next < parent.childCount && parent.child(next).type === parent.child(index - 1).type) {
+                state.write('<p></p>');
+            }
+        }
         else state.renderInline(node);
         state.closeBlock(node);
     },
@@ -73,6 +129,9 @@ const exportSerializers = new Map<string, MarkdownNodeSpec>([
 ]);
 
 function withExportSerializer(extension: Extensions[number]) {
+    if (extension.name === 'code' || extension.name === 'link') return (extension as TipTapMark).extend({
+        addStorage() { return { ...this.parent?.(), markdown: extension.name === 'link' ? linkMarkdown : inlineCodeMarkdown }; },
+    });
     const markdown = exportSerializers.get(extension.name);
     if (!markdown) return extension;
     return (extension as TipTapNode).extend({
@@ -112,22 +171,11 @@ async function imageDataUrl(blob: Blob): Promise<string> {
 /** Native document export is self-contained, including local image bytes. */
 export async function documentToMarkdown(content: JSONContent, db = getDb()): Promise<string> {
     const hashes = new Set<string>();
-    function prepare(node: JSONContent): JSONContent {
+    function collectImages(node: JSONContent) {
         if (node.type === 'or3Image' && typeof node.attrs?.hash === 'string') hashes.add(node.attrs.hash);
-        const children = node.content?.map(prepare);
-        // A space ends a bare Markdown link destination. Encode only the export
-        // copy so the saved URL and visible label stay untouched.
-        const marks = node.marks?.map((mark) => {
-            const href: unknown = mark.attrs?.href;
-            return mark.type === 'link' && typeof href === 'string' && href.includes(' ')
-                ? { ...mark, attrs: { ...mark.attrs, href: href.replaceAll(' ', '%20') } }
-                : mark;
-        });
-        const changed = children?.some((child, i) => child !== node.content?.[i])
-            || marks?.some((mark, i) => mark !== node.marks?.[i]);
-        return changed ? { ...node, ...(children && { content: children }), ...(marks && { marks }) } : node;
+        node.content?.forEach(collectImages);
     }
-    const prepared = prepare(content);
+    collectImages(content);
     const images = new Map(await readBounded([...hashes], async (hash) => {
         const blob = await getFileBlob(hash, db);
         if (!blob) throw new Error('A document image is unavailable. Export was not completed.');
@@ -166,7 +214,7 @@ export async function documentToMarkdown(content: JSONContent, db = getDb()): Pr
     });
     const exportExtensions = [...extensions, Markdown];
     getSchema(exportExtensions).nodeFromJSON(content).check();
-    const editor = new Editor({ extensions: exportExtensions, content: prepared, editable: false });
+    const editor = new Editor({ extensions: exportExtensions, content, editable: false });
     try {
         const storage = 'markdown' in editor.storage ? editor.storage.markdown : undefined;
         if (!hasMarkdownSerializer(storage)) throw new Error('Document Markdown serializer is unavailable');

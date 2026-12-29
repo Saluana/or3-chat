@@ -192,7 +192,9 @@ export function seedEditableContext(
         (total, block) => total + countWords(block.text),
         0,
     );
-    const isEmptyDocument = totalWords === 0;
+    // An image or empty table has no words, but b1 is not a placeholder
+    // the model should be instructed to replace.
+    const isEmptyDocument = totalWords === 0 && snapshot.blocks.every(block => block.type === 'paragraph');
     const includeWholeDocument = totalWords <= limit && snapshot.blocks.length <= 80;
     const cursorIndex = resolveDocumentAiCursorBlockIndex(editor, snapshot);
     const cursorBlock = cursorIndex >= 0 ? snapshot.blocks[cursorIndex] ?? null : null;
@@ -280,10 +282,10 @@ type EstimateSeedCache = {
 };
 
 function estimateScopeKey(editor: Editor, scope: DocumentAiScope): string {
-    if (scope === 'document') return 'document';
-    if (scope === 'selection') {
-        const { from, to, empty } = editor.state.selection;
-        return empty ? 'selection:empty' : `selection:${from}:${to}`;
+    // The head chooses the cursor-local chunk, including for a reversed selection.
+    if (scope === 'document' || scope === 'selection') {
+        const { anchor, head } = editor.state.selection;
+        return `${scope}:${anchor}:${head}`;
     }
     const range = resolveDocumentAiScopeRange(editor, 'section');
     return range ? `section:${range.from}:${range.to}` : 'section:none';
