@@ -68,6 +68,7 @@ function searchMessageSnapshot(message: Message): Message {
             answer_revision_id: data?.answer_revision_id,
             answer_revision_selection: data?.answer_revision_selection,
             parent_turn_id: data?.parent_turn_id,
+            parent_assistant_id: data?.parent_assistant_id,
         },
     };
 }
