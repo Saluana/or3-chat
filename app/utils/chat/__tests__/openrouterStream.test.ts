@@ -630,7 +630,10 @@ describe('openrouterStream', () => {
         expect(localStorage.getItem('or3:server-route-available')).toBeNull();
     });
 
-    it('preserves a pre-header abort and never falls back to another request', async () => {
+    it.each([
+        { name: 'stream', stream: openRouterStream },
+        { name: 'retry wrapper', stream: openRouterStreamWithRetry },
+    ])('preserves a pre-header abort without fallback or replay ($name)', async ({ stream }) => {
         const controller = new AbortController();
         const fetchMock = vi.fn().mockImplementation(() => {
             controller.abort();
@@ -640,7 +643,7 @@ describe('openrouterStream', () => {
 
         const failure = await (async () => {
             try {
-                for await (const _event of openRouterStream({
+                for await (const _event of stream({
                     apiKey: 'key-1',
                     model: 'model-1',
                     orMessages: [{ role: 'user', content: 'hi' }],
