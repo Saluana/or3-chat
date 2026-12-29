@@ -227,7 +227,8 @@ test(
                 200,
             );
             const [prompt] = (await request('shell', 'GET', '/api/prompts')).body.prompts;
-            assert.match(prompt.message, /Test only, from Example.*42 MB/);
+            assert.equal(prompt.title, 'Install Test only?');
+            assert.equal(prompt.message, 'From Example. Space used: 42 MB.');
             assert.ok(frames.some((m) => m.id === 1 && m.item.what === 'prompts'));
             assert.ok(!frames.some((m) => m.id === 2 && m.item.what === 'prompts'));
             const path = '/api/prompts/' + prompt.id + '/answer';
