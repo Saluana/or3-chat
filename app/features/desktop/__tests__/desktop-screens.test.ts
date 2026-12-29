@@ -555,8 +555,8 @@ describe('linking and devices', () => {
 
         await wrapper.get('[data-stop-all]').trigger('click');
         await wrapper.get('[data-confirm-stop]').trigger('click');
-        await see(() => expect(host.devices()).toHaveLength(0));
-        expect(wrapper.text()).toContain('All access stopped.');
+        await see(() => expect(wrapper.text()).toContain('All access stopped.'));
+        expect(host.devices()).toHaveLength(0);
     });
 
     it('leaves opening the page to the person when OR3 was started from a terminal', async () => {
