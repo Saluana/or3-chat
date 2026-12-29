@@ -23,6 +23,10 @@ succeeds only when Clerk returns a nonempty token. The token, recovery, status,
 and logout adapters activate only when SSR auth selects Clerk. Merely loading
 its module does not install those adapters for another auth provider.
 
+From provider 0.0.18, switching to another Clerk account clears the previous
+account's local data only after Clerk and the server agree on the new identity.
+A failed check leaves local data intact.
+
 ## Clerk Core 3 compatibility
 
 Provider 0.0.16 pins Clerk Nuxt 3.2.1 and uses the Vue SDK’s `Show`

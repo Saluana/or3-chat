@@ -466,7 +466,7 @@ Use a stable HTTPS origin. Verify both discovery GETs and server-to-server POSTs
 
 They also need sign-in, a sync provider with inbox support (SQLite or a [compatible Convex deployment](/documentation/cloud/provider-convex#cloud-agent-inboxes)), the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
 
-**Local Dot, Muse and inbox tests** use the installed SQLite provider, both directly and through an asynchronous test adapter. Version `0.0.42` includes the inbox, read receipts, tool permissions and Muse recovery. Run `bun run test server/mcp` after installing dependencies.
+**Local Dot, Muse and inbox tests** use the installed SQLite provider, both directly and through an asynchronous test adapter. Version `0.0.43` includes the inbox, read receipts, tool permissions and Muse recovery. Run `bun run test server/mcp` after installing dependencies.
 
 For provider development only, set `OR3_PROJECT_SQLITE_SOURCE` to the path of a matching provider checkout and run `bun run build` there before running the tests. Use an authenticated SQLite sync profile with `OR3_SQLITE_DRIVER=better-sqlite3` and a disposable database. With the same variable, `bun run dev` rebuilds the local provider and `bun run build --inbox-sqlite` selects it for an SSR qualification build. Ordinary builds keep the installed package. Never open the migrated database with the older provider.
 

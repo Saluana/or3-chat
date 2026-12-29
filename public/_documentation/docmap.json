@@ -656,7 +656,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 7,
-                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.42 and Convex 0.0.34 require matched runtime qualification, deployed templates and initialized history."
+                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.43 and Convex 0.0.34 require matched runtime qualification, deployed templates and initialized history."
                 },
                 {
                     "name": "provider-basic-auth.md",
@@ -690,7 +690,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 9,
-                    "summary": "Configure SQLite sync, background history, versioned S3 coordination and storage accounting, runtime-reader backup inspection, the exact 0.0.42/042 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
+                    "summary": "Configure SQLite sync, background history, versioned S3 coordination and storage accounting, runtime-reader backup inspection, the exact 0.0.43/042 image profile and supported 032/033 histories, membership rechecks on sync writes, and capability-gated stored-record push holds."
                 },
                 {
                     "name": "provider-fs.md",
@@ -708,7 +708,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 11,
-                    "summary": "Native Clerk Core 3 support in provider 0.0.16, trusted-origin startup, HTTP handshake cookie recovery, session-scoped tokens, and provider-isolated client adapters."
+                    "summary": "Native Clerk Core 3 support in provider 0.0.16, trusted-origin startup, HTTP handshake cookie recovery, session-scoped tokens, verified account switches, and provider-isolated client adapters."
                 },
                 {
                     "name": "provider-convex.md",
@@ -726,7 +726,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 13,
-                    "summary": "S3 and Hippius setup, SHA-256 attachment reads, exact-origin CORS and production release checks, server timeouts and retries, backup compatibility, verified transfers, opt-in versioned uploads, restore, independent recovery journal and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
+                    "summary": "S3 and Hippius setup, SHA-256 attachment reads, exact-origin CORS and production release checks, server timeouts, retries and response limits, backup compatibility, verified transfers, opt-in versioned uploads, restore, independent recovery journal and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
                 },
                 {
                     "name": "deployment-operations.md",
@@ -735,7 +735,7 @@
                     "category": "Operations",
                     "categoryOrder": 3,
                     "order": 14,
-                    "summary": "Managed operations with standalone backup revalidation on recovery, recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.42 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
+                    "summary": "Managed operations with standalone backup revalidation on recovery, recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.43 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
                 },
                 {
                     "name": "troubleshooting.md",
