@@ -27,6 +27,28 @@ export function answerRevisionData(groupId: string, versionId: string) {
     return { answer_revision_group: groupId, answer_revision_id: versionId };
 }
 
+/** Point a copied row's turn, tool and answer-version links at the other rows copied with it. */
+export function remapCopiedLinks(source: Record<string, unknown>, copiedIds: ReadonlyMap<string, string>): Record<string, unknown> {
+    const remap = (value: unknown) => typeof value === 'string' ? copiedIds.get(value) ?? value : value;
+    const data = { ...source };
+    for (const key of ['turn_id', 'parent_turn_id', 'parent_assistant_id',
+        'answer_revision_group', 'answer_revision_id', 'superseded_by'] as const) {
+        if (key in data) data[key] = remap(data[key]);
+    }
+    const selection = data.answer_revision_selection;
+    if (selection && typeof selection === 'object')
+        data.answer_revision_selection = { ...selection, version_id: remap((selection as Record<string, unknown>).version_id) };
+    if (Array.isArray(data.tool_calls)) data.tool_calls = data.tool_calls.map((value: unknown) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+        const call = value as Record<string, unknown>;
+        if (!call.transcript || typeof call.transcript !== 'object' || Array.isArray(call.transcript)) return value;
+        const transcript = call.transcript as Record<string, unknown>;
+        return { ...call, transcript: { ...transcript,
+            turnId: remap(transcript.turnId), parentAssistantId: remap(transcript.parentAssistantId) } };
+    });
+    return data;
+}
+
 function selectionOf(row: TurnRow) {
     const selection = rowData(row).answer_revision_selection as Record<string, unknown> | undefined;
     if (typeof selection?.version_id !== 'string' || typeof selection.hlc !== 'string'

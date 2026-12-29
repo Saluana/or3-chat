@@ -2,7 +2,7 @@ import type { Ref } from 'vue';
 import type { ChatMessage, ContentPart, SendResult } from '~/utils/chat/types';
 import type { NativeSendMessageParams } from '~/utils/chat/native-recovery';
 import { hasDurableSendAcceptance } from '~/utils/chat/types';
-import { storedMessagesToCanonicalTranscript, projectTranscriptForOpenRouter } from '~/utils/chat/transcript';
+import { projectStoredHistory, storedMessagesToCanonicalTranscript, projectTranscriptForOpenRouter } from '~/utils/chat/transcript';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
 import { captureRetryRevision } from '~/db/retry-revision';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
@@ -118,7 +118,7 @@ export async function retryMessageImpl(
 
         // Hydrate the complete current view, including reference ancestors. Only
         // durable replacement can remove any of the selected turn's rows.
-        ctx.replaceCanonicalHistory(projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(projection.messages)));
+        ctx.replaceCanonicalHistory(projectStoredHistory(projection.messages));
         const retainedRows = projection.messages.filter(message => !selectedIds.has(message.id));
         const retryHistory = projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(retainedRows));
 

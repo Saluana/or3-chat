@@ -52,6 +52,7 @@ import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSe
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { messageEditBaseline, patchMessageInDb, StaleMessageEditError, type MessageEditBaseline } from '~/db/messages';
 import { newId } from '~/db/util';
+import { moveToolOffsets } from '~/utils/chat/assistant-message-parts';
 
 /**
  * How a `saveEdit()` call ended:
@@ -345,12 +346,19 @@ export function useMessageEditing(message: EditableMessageSource, threadId?: () 
             const existing = await db.messages.get(id);
             assertCurrent();
             if (!existing || existing.deleted) throw notFound('Message not found');
+            const { content: savedText, tool_calls: savedCalls } = (existing.data ?? {}) as Record<string, unknown>;
+            const toolCalls = typeof savedText === 'string' && Array.isArray(savedCalls) && savedCalls.length
+                ? moveToolOffsets(savedCalls, savedText, trimmed) : undefined;
             // The transaction callback can find newer content while the patch waits.
             const latest = { unchanged: false };
-            const saved = await patchMessageInDb(db, id, { data: { content: trimmed, edit_id: newId() } }, undefined,
+            const saved = await patchMessageInDb(db, id, { data: { content: trimmed, edit_id: newId(),
+                ...(toolCalls ? { tool_calls: toolCalls } : {}) } }, undefined,
                 current => {
                     assertCurrent();
                     if (!current || current.deleted || current.thread_id !== existing.thread_id) return false;
+                    // Tool state that changed while this edit was prepared has positions for the old text.
+                    if (JSON.stringify((current.data as Record<string, unknown> | null)?.tool_calls) !== JSON.stringify(savedCalls))
+                        throw new StaleMessageEditError(messageEditBaseline(current));
                     latest.unchanged = (current.data as Record<string, unknown> | null)?.content === trimmed;
                     return !latest.unchanged;
                 }, undefined, { edit: baseline, tables: ['threads'], assertCurrent: async () => {

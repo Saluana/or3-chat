@@ -912,9 +912,15 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
             if (!parent || parent.deleted) throw new Error('Destination thread unavailable.');
             const index = await nextThreadMessageIndex(db, toThreadId);
             if (transfer.rows.length) await db.kv.bulkPut(transfer.rows);
+            const data = transfer.data && typeof transfer.data === 'object' && !Array.isArray(transfer.data)
+                ? { ...transfer.data } as Record<string, unknown> : transfer.data;
+            // A lone copy is not a version of an answer in another chat. Keeping
+            // these links would hide it as an unselected or replaced version.
+            if (data && kind === 'copy' && toThreadId !== current.thread_id) for (const key of ['answer_revision_group', 'answer_revision_id',
+                'answer_revision_selection', 'superseded_by']) delete (data as Record<string, unknown>)[key];
             await db.messages.put({
                 ...current,
-                ...(transfer.changed ? { data: transfer.data } : {}),
+                data,
                 ...(kind === 'copy' ? { id: newId() } : {}),
                 thread_id: toThreadId,
                 index,
