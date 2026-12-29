@@ -11,12 +11,13 @@ import type { Post } from '~/db/schema';
 import { chunkText } from '~/core/search/command-palette/chunker';
 import { tiptapToPlainText } from '~/core/search/command-palette/normalize';
 import { projectToolSourceAccess } from './tool-sources';
-import { searchPassages } from './search-passages';
+import { projectSearchText, projectSearchWords, searchPassages } from './search-passages';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { parseFileHashes } from '~/db/files-util';
 import { PROJECT_MEMORY_HEADING, projectToolEnabled } from '~~/shared/projects/workspace';
 import { asAppError } from '~/utils/errors';
 import { workspaceRevision, type WorkspaceItemKind } from '~/utils/chat/workspace-items';
+import { jsonTextPage } from '~/utils/chat/workspace-text-page';
 import { workspaceSourceReceipts } from '~/utils/chat/workspace-source-receipts';
 import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 import type { ChatMessage } from '~/utils/chat/types';
@@ -40,9 +41,16 @@ const QUERY_STOP_WORDS = new Set(['the', 'and', 'for', 'you', 'your', 'are', 'wa
 
 /** One retrieval tokenizer for memories, sources and continuity; stop words never establish relevance. */
 export function projectQueryTerms(query: string): string[] {
-    return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])]
+    return [...new Set(projectSearchWords(query))]
         .filter((term) => !QUERY_STOP_WORDS.has(term));
 }
+
+// Chunk and preview limits use UTF-16 offsets. Discard a partial character
+// at either boundary before sending or recording the excerpt.
+function wholeCharacters(text: string) {
+    return text.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, '');
+}
+
 async function blobUrl(blob: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -84,7 +92,7 @@ export async function buildProjectContext(
     const marker = `[OR3 project ${projectId}]`;
     const terms = projectQueryTerms(query);
     const rankedMemories = state.memories.map(memory => {
-        const text = memory.value.text.toLowerCase();
+        const text = projectSearchText(memory.value.text);
         return { memory, score: terms.filter(term => text.includes(term)).length };
     }).sort((a, b) => b.score - a.score || b.memory.row.updated_at - a.memory.row.updated_at);
     // Manual memories are bounded by relevance/recency so they cannot exhaust the model context.
@@ -118,7 +126,7 @@ export async function buildProjectContext(
         version: 1,
         project_id: projectId,
         project_name: state.project.name,
-        instructions: state.settings.instructions,
+        instructions: state.settings.instructions.trim() ? state.settings.instructions : '',
         brief: state.settings.brief,
         omitted_memory_count: rankedManual.length - selectedManual.length,
         memories: selectedMemories.map((m) => ({
@@ -146,14 +154,15 @@ export async function buildProjectContext(
             messages,
             receipt,
             marker,
+            manualMemoryCount: selectedManual.length,
             requiredSourceIds: [],
             purpose: 'handoff',
         };
     }
-    if (state.settings.instructions.trim())
+    if (receipt.instructions)
         messages.push({
             role: 'system',
-            content: `${marker}\nProject instructions:\n${state.settings.instructions}`,
+            content: `${marker}\nProject instructions:\n${receipt.instructions}`,
         });
     if (state.settings.brief)
         messages.push({
@@ -171,15 +180,16 @@ export async function buildProjectContext(
             role: 'user',
             content: `${marker}\n${PROJECT_MEMORY_HEADING}\n${memoryFacts}`,
         });
-    const scored = state.sources.map((source) => ({
-        source,
-        excerpt: undefined as string | undefined,
-        searchedItem: undefined as Post | undefined,
-        skipped: undefined as string | undefined,
-        score: terms.filter((term) =>
-            source.value.title.toLowerCase().includes(term),
-        ).length,
-    }));
+    const scored = state.sources.map((source) => {
+        const title = projectSearchText(source.value.title);
+        return {
+            source,
+            excerpt: undefined as string | undefined,
+            searchedItem: undefined as Post | undefined,
+            skipped: undefined as string | undefined,
+            score: terms.filter(term => title.includes(term)).length,
+        };
+    });
     scored.sort((a, b) => b.score - a.score || a.source.row.id.localeCompare(b.source.row.id));
     let retrievalBytes = 8 * 1024 * 1024;
     // Blob decoding and revision hashing yield outside IndexedDB. Check the
@@ -212,7 +222,7 @@ export async function buildProjectContext(
         const item = await scope.db.posts.get(entry.source.value.item_id);
         if (!(await sourceAvailable(entry.source, item))) { entry.skipped = 'Source unavailable'; continue; }
         const document = item!.postType === 'doc';
-        let readText: () => string | Promise<string> = () =>
+        let readText: () => string | Promise<string | undefined> = () =>
             document ? tiptapToPlainText(item!.content) : '';
         let size: number | undefined;
         const revision = entry.source.value.revisions.find(
@@ -240,7 +250,7 @@ export async function buildProjectContext(
             if (!blob) { entry.skipped = 'Extracted text unavailable'; continue; }
             retrievalBytes -= blob.size;
             size = blob.size;
-            readText = () => blob.text();
+            readText = () => blob.text().catch(() => undefined);
         }
         const passages = await searchPassages(scope, [
             projectId, entry.source.row.id, item!.id, revision.id,
@@ -259,6 +269,12 @@ export async function buildProjectContext(
                 entry.excerpt = passage;
                 entry.searchedItem = item;
             }
+        }
+        // A title-only match uses the first passage already read against the
+        // budget. Decoding the whole file again would bypass that limit.
+        if (entry.score && !bestScore) {
+            entry.excerpt = passages[0]?.text;
+            entry.searchedItem = item;
         }
         entry.score += bestScore;
     }
@@ -320,9 +336,10 @@ export async function buildProjectContext(
             }
             const blob = await getFileBlob(meta.hash, scope.db);
             scope.assertCurrent();
-            if (!blob) {
+            const image = blob && await blobUrl(blob).catch(() => undefined);
+            if (!image) {
                 if (required)
-                    throw projectInputError('A required image is unavailable offline.');
+                    throw projectInputError(`Required image “${source.value.title}” is unavailable.`);
                 sourceReceipt.reason = 'Image unavailable';
                 continue;
             }
@@ -335,7 +352,7 @@ export async function buildProjectContext(
                     },
                     {
                         type: 'image',
-                        image: await blobUrl(blob),
+                        image,
                         mediaType: meta.mime_type,
                     },
                 ],
@@ -353,15 +370,16 @@ export async function buildProjectContext(
             } else if (revision.text_hash) {
                 const blob = await getFileBlob(revision.text_hash, scope.db);
                 scope.assertCurrent();
-                if (!blob) {
+                const extracted = blob && await blob.text().catch(() => undefined);
+                if (extracted === undefined) {
                     if (required)
                         throw projectInputError(
-                            'Required extracted text is unavailable offline.',
+                            `Required extracted text for “${source.value.title}” is unavailable.`,
                         );
                     sourceReceipt.reason = 'Text unavailable';
                     continue;
                 }
-                text = await blob.text();
+                text = extracted;
             } else if (source.value.kind === 'document') {
                 text = tiptapToPlainText(item!.content);
             }
@@ -370,18 +388,16 @@ export async function buildProjectContext(
                     `“${source.value.title}” is only partially readable. Use when relevant or replace it.`,
                 );
             if (!required) {
-                const normalized = text.toLowerCase();
+                const normalized = projectSearchText(text);
                 const first =
                     terms
                         .map((term) => normalized.indexOf(term))
                         .filter((at) => at >= 0)
                         .sort((a, b) => a - b)[0] ?? 0;
-                text = text.slice(
-                    Math.max(0, first - 500),
-                    Math.max(0, first - 500) + 8000,
-                );
+                const start = Math.max(0, first - 500);
+                text = wholeCharacters(text.slice(start, start + 8000));
             }
-            sourceReceipt.excerpt = text.slice(0, 8000);
+            sourceReceipt.excerpt = wholeCharacters(text.slice(0, 8000));
             if (source.value.kind === 'document')
                 sourceReceipt.revision = await workspaceRevision(item!);
             selectedMessage = {
@@ -415,13 +431,14 @@ export async function buildProjectContext(
         let text = summary.data.summary_markdown.slice(0, 4000);
         let bestScore = 0;
         for (const passage of chunkText(summary.data.summary_markdown, { size: 4000, overlap: 500 })) {
-            const normalized = passage.toLowerCase();
+            const normalized = projectSearchText(passage);
             const score = terms.filter(term => normalized.includes(term)).length;
             if (score > bestScore) {
                 bestScore = score;
                 text = passage;
             }
         }
+        text = wholeCharacters(text);
         receipt.chats.push({
             thread_id: summary.thread.id,
             message_id: summary.row.id,
@@ -443,6 +460,7 @@ export async function buildProjectContext(
         messages,
         receipt,
         marker,
+        manualMemoryCount: selectedManual.length,
         requiredSourceIds: state.sources
             .filter((s) => s.value.mode === 'always')
             .map((s) => s.row.id),
@@ -555,14 +573,15 @@ export function finalizeProjectReceipt(
     if (!includes(snapshot.receipt.brief)) receipt.brief = '';
     receipt.instructions_included = Boolean(receipt.instructions);
     receipt.brief_included = Boolean(receipt.brief);
-    receipt.memories = receipt.memories.filter(
-        (memory) => includes(memory.id) && includes(memory.text),
-    );
-    // Budget omissions plus memories that admission removed from this request.
-    receipt.omitted_memory_count =
-        (snapshot.receipt.omitted_memory_count ?? 0) +
-        snapshot.receipt.memories.length -
-        receipt.memories.length;
+    // Only explicit memories contribute to the omission count.
+    const manualCount = snapshot.manualMemoryCount ?? receipt.memories.length;
+    let omitted = receipt.omitted_memory_count ?? 0;
+    receipt.memories = receipt.memories.filter((memory, index) => {
+        const included = includes(memory.id) && includes(memory.text);
+        if (!included && index < manualCount) omitted++;
+        return included;
+    });
+    receipt.omitted_memory_count = omitted;
     for (const source of receipt.sources)
         if (
             source.state === 'retrieved' &&
@@ -634,11 +653,13 @@ export function finalizeProjectReceipt(
             )
         ) {
             try {
+                type Passage = { thread_id?: unknown; message_id?: unknown; text?: unknown };
                 const value = JSON.parse(result) as {
                     threadId?: unknown;
                     messages?: Array<{ content?: unknown }>;
-                    message?: { thread_id?: unknown; message_id?: unknown; text?: unknown };
-                    results?: Array<{ thread_id?: unknown; message_id?: unknown; text?: unknown }>;
+                    message?: Passage;
+                    neighbors?: Passage[];
+                    results?: Passage[];
                 };
                 const passages =
                     message.name === 'read_thread'
@@ -656,7 +677,7 @@ export function finalizeProjectReceipt(
                               },
                           ]
                         : message.name === 'get_message'
-                          ? [value.message]
+                          ? [value.message, ...(Array.isArray(value.neighbors) ? value.neighbors : [])]
                           : value.results;
                 for (const passage of Array.isArray(passages) ? passages : [])
                     if (
@@ -713,13 +734,7 @@ export function finalizeProjectReceipt(
     const encode = new TextEncoder();
     let budget = Math.max(0, Math.min(32 * 1024, 128 * 1024 - reservedMetadataBytes - 4096 - encode.encode(JSON.stringify(receipt)).byteLength));
     for (const preview of previews) {
-        let lo = 0; let hi = Math.min(preview.text.length, budget);
-        while (lo < hi) {
-            const mid = Math.ceil((lo + hi) / 2);
-            if (encode.encode(JSON.stringify(preview.text.slice(0, mid))).byteLength - 2 <= budget) lo = mid;
-            else hi = mid - 1;
-        }
-        const text = preview.text.slice(0, lo);
+        const text = jsonTextPage(wholeCharacters(preview.text), 0, budget);
         preview.set(text); budget -= encode.encode(JSON.stringify(text)).byteLength - 2;
     }
     return receipt;

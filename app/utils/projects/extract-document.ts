@@ -22,8 +22,10 @@ export async function extract(
             ok: false,
             error: `Extractable uploads are limited to ${maxInputMiB} MiB.`,
         };
-    const bytes = await blob.arrayBuffer();
+    const bytes = await blob.arrayBuffer().catch(() => undefined);
     signal.throwIfAborted();
+    if (!bytes)
+        return { ok: false, error: 'Could not read this file. Try adding it again.' };
     return new Promise((resolve, reject) => {
         const worker = new Worker(
             new URL(

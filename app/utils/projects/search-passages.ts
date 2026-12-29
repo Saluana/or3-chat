@@ -4,6 +4,17 @@ import { chunkText } from '~/core/search/command-palette/chunker';
 import { subscribeFileInvalidation } from '~/db/file-cache-invalidation';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 
+// Match canonically equivalent spellings but keep original text for excerpts.
+export function projectSearchText(value: string) {
+    return value.normalize('NFC').toLowerCase();
+}
+
+// Combining marks stay with their base letter and do not count toward
+// the minimum. Capture ranking counts repeats; turn retrieval deduplicates.
+export function projectSearchWords(text: string): string[] {
+    return projectSearchText(text).match(/(?:[\p{L}\p{N}]\p{M}*){3,}/gu) ?? [];
+}
+
 type Passage = { text: string; normalized: string };
 type Entry = { passages: Passage[]; bytes: number; until: number };
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -52,7 +63,7 @@ function observe() {
 export async function searchPassages(
     scope: WorkspaceOperationScope,
     identity: readonly (string | number | undefined)[],
-    read: () => string | Promise<string>,
+    read: () => string | Promise<string | undefined>,
     revalidate: () => Promise<boolean>,
 ): Promise<Passage[] | undefined> {
     scope.assertCurrent();
@@ -71,10 +82,10 @@ export async function searchPassages(
         }
     }
     const text = await read();
-    if (!await revalidate()) return;
+    if (text === undefined || !await revalidate()) return;
     scope.assertCurrent();
     const passages = chunkText(text, { size: 8000, overlap: 500 })
-        .map(value => ({ text: value, normalized: value.toLowerCase() }));
+        .map(value => ({ text: value, normalized: projectSearchText(value) }));
     // Conservatively charge UTF-16, including overlap and per-passage overhead.
     const size = passages.reduce((n, p) => n + 80 + (p.text.length + p.normalized.length) * 2, 0);
     if (!size || size > MAX_BYTES || owner !== scope.db || !listening) return passages;
