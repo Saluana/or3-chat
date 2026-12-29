@@ -22,7 +22,7 @@ import { newId, nowSec, nextClock, getWriteTxTableNames } from './util';
 import type { Thread, Message } from './schema';
 import { useHooks } from '../core/hooks/useHooks';
 import { resolveRootThreadId, resolveThreadProjection } from '../utils/chat/compaction/history';
-import { answerRevisionOf, answerRevisionParentId, selectedAnswerVersionRows } from '../utils/chat/answer-revisions';
+import { answerRevisionOf, answerRevisionParentId, remapCopiedLinks, selectedAnswerVersionRows } from '../utils/chat/answer-revisions';
 import { isSupersededMessage } from '../utils/chat/transcript';
 import { compareMessageOrder } from './messages';
 import type {
@@ -265,26 +265,14 @@ export async function forkThread({
             const { messages: ancestors } = await resolveThreadProjection(sourceThreadId, db, anchorMessageId);
             if (ancestors.some(message => message.pending)) throw new Error('Wait for streaming responses to finish before copying this conversation.');
             const copiedIds = new Map(ancestors.map(message => [message.id, newId()]));
-            const remap = (value: unknown) => typeof value === 'string' ? copiedIds.get(value) ?? value : value;
             const messagesToCopy = ancestors.map((m, i) => {
                 const data: Record<string, unknown> | null = m.data && typeof m.data === 'object' && !Array.isArray(m.data) ? { ...m.data } : null;
                 if (data) {
                     delete data.answer_revision_group;
                     delete data.answer_revision_id;
                     delete data.answer_revision_selection;
-                    for (const key of ['turn_id', 'parent_turn_id', 'parent_assistant_id'] as const) {
-                        if (key in data) data[key] = remap(data[key]);
-                    }
-                    if (Array.isArray(data.tool_calls)) data.tool_calls = data.tool_calls.map((value: unknown) => {
-                        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-                        const call = value as Record<string, unknown>;
-                        if (!call.transcript || typeof call.transcript !== 'object' || Array.isArray(call.transcript)) return value;
-                        const transcript = call.transcript as Record<string, unknown>;
-                        return { ...call, transcript: { ...transcript,
-                            turnId: remap(transcript.turnId), parentAssistantId: remap(transcript.parentAssistantId) } };
-                    });
                 }
-                return { ...m, data: data ?? m.data, id: copiedIds.get(m.id)!, thread_id: forkId, index: i, clock: nextClock() };
+                return { ...m, data: data ? remapCopiedLinks(data, copiedIds) : m.data, id: copiedIds.get(m.id)!, thread_id: forkId, index: i, clock: nextClock() };
             });
             await db.messages.bulkPut(messagesToCopy);
             refs = await changeMessageFileRefs(db, messagesToCopy, 1);

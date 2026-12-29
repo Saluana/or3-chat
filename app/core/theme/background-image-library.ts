@@ -10,7 +10,7 @@
  * - Queries are bounded and use the gallery indexes; blobs are never read here.
  * - Only trusted raster images (png/jpeg/webp/gif) in the current workspace DB qualify.
  */
-import Dexie from 'dexie';
+import Dexie, { cmp } from 'dexie';
 import { getDb, type Or3DB } from '~/db/client';
 import { getImageMetasByHashes, listImagePage, listImageSummaries } from '~/db/files-select';
 import { parseFileHashes } from '~/db/files-util';
@@ -105,14 +105,14 @@ export async function listBackgroundImages(input: {
     query?: string;
 }): Promise<BackgroundImagePage> {
     const limit = Math.max(1, Math.floor(input.limit));
-    const query = input.query?.trim().toLowerCase() ?? '';
+    const query = input.query?.trim().normalize().toLowerCase() ?? '';
     if (!query) {
         const page = await listImagePage({ state: 'active', sort: 'newest', limit });
         return { items: page.items, hasMore: page.hasMore };
     }
     const matches = (await listImageSummaries())
-        .filter((row) => row.state === 'active' && row.name.toLowerCase().includes(query))
-        .sort((a, b) => b.created_at - a.created_at || (a.hash < b.hash ? -1 : 1));
+        .filter((row) => row.state === 'active' && row.name.normalize().toLowerCase().includes(query))
+        .sort((a, b) => b.created_at - a.created_at || cmp(b.hash, a.hash));
     const items = await getImageMetasByHashes(matches.slice(0, limit).map((row) => row.hash));
     return { items: items.filter((item) => item.deleted !== true), hasMore: matches.length > limit };
 }

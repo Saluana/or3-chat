@@ -421,19 +421,40 @@ export function projectTranscriptForOpenRouter(
         const results = record.toolCalls.map((call): ChatMessage => {
             const durable = durableResultByCall.get(toolResultKey(record.threadId, record.id, call.callId));
             if (durable) return project(durable);
-            // Older/background projections keep results on the assistant.
+            // Older/background projections keep results on the assistant. A
+            // branch anchored at this reply also leaves its later result rows behind.
+            const savedResult = call.result ?? (call.status === 'error' && call.error
+                ? `Error executing tool "${call.name}": ${call.error}` : undefined);
             return { id: `${record.id}:tool-result:${call.callId}`, role: 'tool', thread_id: record.threadId,
                 // This is provider context only, never a successful save or
                 // permission to replay an operation with an unknown outcome.
                 content: call.outcome !== 'unresolved' && call.executionReceipt?.state !== 'running'
-                    && call.executionReceipt?.state !== 'unresolved' && typeof call.result === 'string'
-                    && (call.status === 'complete' || call.status === 'error') ? call.result
+                    && call.executionReceipt?.state !== 'unresolved' && typeof savedResult === 'string'
+                    && (call.status === 'complete' || call.status === 'error') ? savedResult
                     : JSON.stringify({ error: { code: 'TOOL_OUTCOME_UNRESOLVED',
                         message: 'No durable tool result is available. The operation outcome is uncertain. Do not repeat it automatically.' } }),
                 name: call.name, tool_call_id: call.callId,
                 data: { parent_assistant_id: record.id, tool_call_id: call.callId, tool_name: call.name } };
         });
         return [message, ...results];
+    });
+}
+
+/**
+ * Projects saved rows for a chat view. Provider history omits presentation
+ * metadata, so keep the saved fields, as a pane's own rows do. Reloading a
+ * message must not drop its workflow, delegation, files or project receipt.
+ */
+export function projectStoredHistory(rows: Parameters<typeof storedMessagesToCanonicalTranscript>[0]): ChatMessage[] {
+    const stored = new Map(rows.map((row) => [row.id, asObject(row.data)]));
+    return projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(rows)).map((message) => {
+        const data = message.id ? stored.get(message.id) : undefined;
+        if (!data) return message;
+        const saved = new Map((Array.isArray(data.tool_calls) ? data.tool_calls : [])
+            .map((call: unknown) => [asObject(call).id, asObject(call)]));
+        const calls = (message.data?.tool_calls ?? []) as Record<string, unknown>[];
+        return { ...message, data: { ...data, ...message.data,
+            tool_calls: calls.map((call) => ({ ...saved.get(call.id), ...call })) } };
     });
 }
 

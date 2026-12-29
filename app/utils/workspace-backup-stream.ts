@@ -262,18 +262,15 @@ function base64ToBlob(payload: { data: string; type: string }): Blob {
  * `detectWorkspaceBackupFormat`
  *
  * Purpose:
- * Peeks at the first line to determine the backup format type.
+ * Peeks at a bounded prefix to determine the backup format type.
  */
 export async function detectWorkspaceBackupFormat(
     file: Blob
 ): Promise<'stream' | 'dexie' | 'unknown'> {
-    // Older Dexie archives can be one enormous JSON line. Inspect a bounded
-    // prefix, then let its streaming parser handle the actual import.
-    const firstLine = (await file.slice(0, 16 * 1024).text()).split('\n')[0] ?? '';
-    if (!firstLine) return 'unknown';
-    if (firstLine.includes('"formatName"') && firstLine.includes('"dexie"')) {
-        return 'dexie';
-    }
+    // Dexie exports can be a single enormous line or pretty-printed JSON.
+    // Check the JSONL header first so later rows cannot change the format.
+    const prefix = await file.slice(0, 16 * 1024).text();
+    const firstLine = prefix.split('\n', 1)[0] ?? '';
     try {
         const parsed = JSON.parse(firstLine) as Partial<WorkspaceBackupLine>;
         if (
@@ -284,9 +281,9 @@ export async function detectWorkspaceBackupFormat(
             return 'stream';
         }
     } catch {
-        // ignore
+        // A partial or multi-line Dexie header is not a complete JSON line.
     }
-    return 'unknown';
+    return /"formatName"\s*:\s*"dexie"/u.test(prefix) ? 'dexie' : 'unknown';
 }
 
 /**

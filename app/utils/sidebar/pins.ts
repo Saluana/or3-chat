@@ -28,7 +28,12 @@ function parsePin(row: { name: string; value?: string | null; deleted?: boolean 
     const [kind, encoded] = row.name.slice(PREFIX.length).split(/:(.*)/s);
     if ((kind !== 'thread' && kind !== 'document') || !encoded) return null;
     const pinnedAt = Number(row.value);
-    return { kind, id: decodeURIComponent(encoded), pinnedAt: Number.isFinite(pinnedAt) ? pinnedAt : 0 };
+    try {
+        return { kind, id: decodeURIComponent(encoded), pinnedAt: Number.isFinite(pinnedAt) ? pinnedAt : 0 };
+    } catch {
+        // A malformed saved ID must not hide every other pin.
+        return null;
+    }
 }
 
 /** Live pin rows, newest pin first. A pinned item that no longer exists is still listed here. */

@@ -457,6 +457,11 @@ export async function persistBackgroundJobUpdate(
             const usageCleared = resetsStoredUsage && !acceptedUsage;
             const preservedData = { ...baseData };
             if (usageCleared) delete preservedData.usage;
+            // A replacement attempt can legitimately start with no calls.
+            // Do not resurrect the discarded attempt's tools from the local row.
+            if (!persistedToolCalls && typeof status.attempt === 'number' &&
+                typeof baseData.background_job_attempt === 'number' &&
+                status.attempt > baseData.background_job_attempt) delete preservedData.tool_calls;
             const incomingWorkflowState =
                 status.workflow_state &&
                 typeof status.workflow_state === 'object'

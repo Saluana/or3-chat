@@ -1,4 +1,5 @@
 import { normalizeMessageContent } from '~/core/search/command-palette/normalize';
+import { matchOffset, sliceExcerpt } from '~/core/search/command-palette/snippets';
 import type { Project } from '~/db/schema';
 import { workspaceItemMetadata } from '~~/shared/posts/workspace-item';
 import { useCommandPalette } from '~/composables/search/useCommandPalette';
@@ -94,6 +95,7 @@ async function searchWorkspace(args: Record<string, unknown>, context: ToolExecu
     const scope = captureWorkspaceOperation(context);
     const query = String(args.query).trim();
     if (!query) throw new Error('Enter a workspace search term.');
+    const needle = query.normalize().toLowerCase();
     const selected = Array.isArray(args.kinds) ? args.kinds as WorkspaceItemKind[] : [...kinds];
     const limit = typeof args.limit === 'number' ? args.limit : 20;
     let members: Set<string> | undefined;
@@ -137,10 +139,11 @@ async function searchWorkspace(args: Record<string, unknown>, context: ToolExecu
             if (!snapshot || snapshot.title !== loaded.source.title || (snapshot.content ?? '') !== currentBody) {
                 unavailableHits += 1; continue;
             }
-            const at = loaded.content.toLowerCase().indexOf(query.toLowerCase());
+            const at = matchOffset(loaded.content, needle);
+            const start = Math.max(0, at - 80);
             const textCoverage = hit.sourceId === 'file' ? workspaceItemMetadata('meta' in loaded.row ? loaded.row.meta : undefined)?.text?.coverage ?? 'none' : undefined;
             if (textCoverage && textCoverage !== 'full') partialFiles = true;
-            results.push({ source: loaded.source, excerpt: loaded.content.slice(Math.max(0, at - 80), Math.max(0, at - 80) + 300), ...(textCoverage ? { textCoverage } : {}) });
+            results.push({ source: loaded.source, excerpt: sliceExcerpt(loaded.content, start, start + 300), ...(textCoverage ? { textCoverage } : {}) });
         } catch {
             scope.assertCurrent();
             unavailableHits += 1;

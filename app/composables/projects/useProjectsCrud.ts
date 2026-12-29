@@ -160,7 +160,6 @@ export function useProjectsCrud() {
             // Branch families move with the chat they belong to, so relatives keep a readable shared history.
             const ownership = removedChats.length ? await db.projects.toArray() : [];
             const familyIn = new Set<string>();
-            const detached = new Set<string>();
             for (const entry of addedChats) {
                 for (const relative of await chatFamilyIds(db, entry.id)) familyIn.add(relative);
                 const change = await moveChatProjectRows(scope, entry.id, id, { family: true });
@@ -172,17 +171,18 @@ export function useProjectsCrud() {
                 if (!chat || chatOwnerIn(chat, ownership) !== id) continue;
                 const change = await moveChatProjectRows(scope, entry.id, null, { family: true });
                 changes.push(change);
-                for (const thread of change.threads) detached.add(thread.id);
                 related += change.threads.filter(thread => thread.id !== entry.id).length;
             }
             const current = changes.length ? await db.projects.get(id) : observed;
             if (!current || current.deleted) throw new Error('Project unavailable.');
-            const relatives = familyIn.size ? normalizeProjectData(current.data).filter(entry =>
-                entry.kind === 'chat' && familyIn.has(entry.id) && !requestedIds.chat.has(entry.id)) : [];
+            // Legacy branches can leave via project.data alone, without a thread write.
+            const currentChats = normalizeProjectData(current.data).filter(entry => entry.kind === 'chat');
+            const retained = new Set(currentChats.map(entry => entry.id));
+            const relatives = currentChats.filter(entry => familyIn.has(entry.id) && !requestedIds.chat.has(entry.id));
             const next = {
                 ...current,
                 data: mergeProjectEntries(current.data, [...requested.filter(entry =>
-                    entry.kind !== 'chat' || !detached.has(entry.id)), ...relatives]),
+                    entry.kind !== 'chat' || retained.has(entry.id)), ...relatives]),
                 updated_at: nowSec(),
                 clock: nextClock(current.clock),
             };

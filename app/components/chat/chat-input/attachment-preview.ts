@@ -39,7 +39,12 @@ export function textBlock(text: string, minimumWords = 0): LargeTextBlock | unde
 export function clipboardDraft(event: ClipboardEvent, minimumWords: number) {
     const data = event.clipboardData;
     const text = data?.getData('text/plain') ?? '';
-    const items = Array.from(data?.items ?? [], item => ({ type: item.type, file: item.getAsFile() }));
+    // Some clipboards expose files only through FileList, or return null
+    // from getAsFile(). Never attach both representations of the same file.
+    const files = data?.files;
+    const items = files?.length
+        ? Array.from(files, file => ({ type: file.type, file }))
+        : Array.from(data?.items ?? [], item => ({ type: item.type, file: item.getAsFile() }));
     const names = new Set(items.map(item => item.file?.name.normalize()));
     const onlyNames = text.split(/[\r\n]+/).every(line => !line.trim() || names.has(line.trim().normalize()));
     return {

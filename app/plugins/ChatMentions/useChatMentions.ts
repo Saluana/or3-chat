@@ -216,7 +216,8 @@ export async function searchMentionIndex(
     const needle = query.trim().toLowerCase();
     let matches: IndexRecord[];
     try {
-        const response = await searchWithIndex(index, needle, 50, { properties: ['title'] });
+        const pageSize = 50;
+        const response = await searchWithIndex(index, needle, pageSize, { properties: ['title'] });
         if (!current()) return null;
         const byId = new Map(enabled.map(row => [row.id, row]));
         matches = response.hits.flatMap(hit => {
@@ -224,7 +225,22 @@ export async function searchMentionIndex(
             const row = byId.get(result.id ?? result.document?.id ?? '');
             return row ? [row] : [];
         });
-        if (!matches.length) matches = enabled.filter(row => row.title.toLowerCase().includes(needle));
+        if (response.hits.length === pageSize) {
+            // A single group can occupy the entire ranked page. Only append
+            // enough literal title matches to fill the other group's slots.
+            const ranked = new Set(matches);
+            let chats = matches.filter(row => row.source === 'chat').length;
+            let docs = matches.length - chats;
+            for (const row of enabled) {
+                if (chats >= limit && docs >= limit) break;
+                const chat = row.source === 'chat';
+                if ((chat ? chats : docs) >= limit || ranked.has(row)) continue;
+                if (!row.title.toLowerCase().includes(needle)) continue;
+                matches.push(row);
+                if (chat) chats++;
+                else docs++;
+            }
+        } else if (!matches.length) matches = enabled.filter(row => row.title.toLowerCase().includes(needle));
     } catch {
         if (!current()) return null;
         matches = enabled.filter(row => row.title.toLowerCase().includes(needle));

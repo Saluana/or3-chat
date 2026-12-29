@@ -139,6 +139,11 @@ function splitTaskLists(root: HTMLElement) {
 
 function prepareMarkdownDOM(root: HTMLElement) {
     splitTaskLists(root);
+    // A list item must start with a paragraph. Without an explicit empty
+    // one, ProseMirror lifts the nested list out of its parent item.
+    for (const list of root.querySelectorAll('li > ul:first-child, li > ol:first-child')) {
+        if (!list.previousSibling?.textContent?.trim()) list.before(root.ownerDocument.createElement('p'));
+    }
     // Tell ProseMirror to preserve spaces and tabs in inline code only.
     // This intermediate DOM is discarded after parsing.
     for (const code of root.querySelectorAll('code')) {

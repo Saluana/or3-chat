@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "d3b3e1b7f2948fbe597ca09c07e85056ce803926eeb3650c76a0ac6f2ca66ec9",
+      "apiSha256": "f5f64a89bddb7b24200d42e4f17a51ed278e3aced1dede712b6138754c11e658",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -3649,7 +3649,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useMessageEditing.ts",
-              "line": 65,
+              "line": 66,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface EditableMessage {\n    id?: string;\n    text?: string;\n    content?: string;\n    edited?: boolean;\n    sourceThreadId?: string;\n    thread_id?: string;\n    clock?: number;\n    updated_at?: number;\n}"
             }
@@ -3733,7 +3733,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useMessageEditing.ts",
-              "line": 63,
+              "line": 64,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type EditSaveOutcome = 'saved' | 'unchanged' | 'cancelled' | 'ignored';"
             }
@@ -7139,7 +7139,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 292,
+                "line": 294,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentAiAgent(options: {\n    editor: Ref<Editor | null>;\n    documentId: Ref<string>;\n    title: Ref<string>;\n    contentVersion: Ref<number>;\n    persistCurrent: () => Promise<void>;\n    revealHunk?: (element: HTMLElement) => void;\n    readOnly?: Readonly<Ref<boolean>>;\n});"
               }
@@ -7148,7 +7148,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 292,
+              "line": 294,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentAiAgent(options: {\n    editor: Ref<Editor | null>;\n    documentId: Ref<string>;\n    title: Ref<string>;\n    contentVersion: Ref<number>;\n    persistCurrent: () => Promise<void>;\n    revealHunk?: (element: HTMLElement) => void;\n    readOnly?: Readonly<Ref<boolean>>;\n});"
             }
@@ -7451,7 +7451,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useMessageEditing.ts",
-                "line": 104,
+                "line": 105,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined,\n    onStorageError?: (error: unknown) => void);"
               }
@@ -7460,7 +7460,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useMessageEditing.ts",
-              "line": 104,
+              "line": 105,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined,\n    onStorageError?: (error: unknown) => void);"
             }

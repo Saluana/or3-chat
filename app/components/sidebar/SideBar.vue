@@ -880,14 +880,15 @@ async function handleRenameEntry(payload: {
         const project = await db.projects.get(payload.projectId);
         if (!project) return;
         const entries = normalizeProjectData(project.data);
-        const entry = entries.find((d) => d.id === payload.entryId);
+        const entry = entries.find(d => d.id === payload.entryId && (!payload.kind || d.kind === payload.kind));
         if (!entry) return;
         const newName = prompt('Rename entry', entry.name || '');
         if (newName == null) return;
         const name = newName.trim();
         if (!name) return;
-        entry.name = name;
-        if (!entry.kind && payload.kind) entry.kind = payload.kind;
+        for (const member of entries) {
+            if (member.id === entry.id && member.kind === entry.kind) member.name = name;
+        }
         await updateProjectEntries(payload.projectId, entries);
         if (payload.kind === 'chat') {
             // sync thread title too
@@ -915,12 +916,13 @@ async function handleRemoveFromProject(payload: {
         const project = await db.projects.get(payload.projectId);
         if (!project) return;
         const entries = normalizeProjectData(project.data);
-        const idx = entries.findIndex((d) => d.id === payload.entryId);
-        if (idx === -1) return;
-        const [removed] = entries.splice(idx, 1);
-        notifyRelatedChats(await updateProjectEntries(payload.projectId, entries));
+        const removed = entries.find(d => d.id === payload.entryId && (!payload.kind || d.kind === payload.kind));
+        if (!removed) return;
+        // Legacy lists may contain several references to the same member.
+        const remaining = entries.filter(d => d.id !== removed.id || d.kind !== removed.kind);
+        notifyRelatedChats(await updateProjectEntries(payload.projectId, remaining));
         // Its Knowledge would otherwise keep feeding the project's chats.
-        if (removed && (removed.kind === 'doc' || removed.kind === 'file')) {
+        if (removed.kind === 'doc' || removed.kind === 'file') {
             const { captureProjectOperation } = await import('~/utils/projects/operation');
             const { removeProjectKnowledge } = await import('~/utils/projects/source-intake');
             await removeProjectKnowledge(captureProjectOperation(), payload.projectId, removed.id);

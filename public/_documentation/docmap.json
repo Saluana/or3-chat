@@ -179,7 +179,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Message CRUD, atomic retry admission, canonical ordering and revision-checked transfers that retain attachments and tool-result bytes."
+                    "summary": "Message CRUD, retry admission, ordering and transfers, including how cross-thread copies retain attachments and tool results while dropping answer-version links."
                 },
                 {
                     "name": "branching.md",

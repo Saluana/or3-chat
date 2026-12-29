@@ -42,7 +42,10 @@ function delimiter(cell: ProseMirrorNode): string {
 function serializeTable(state: TableMarkdownState, table: ProseMirrorNode): void {
     const rows = rowsOf(table);
     if (!fitsMarkdown(rows)) {
-        state.write(getHTMLFromFragment(Fragment.from(table), table.type.schema));
+        // A blank line ends the HTML block. Even a single literal newline
+        // can escape an enclosing list or quote, splitting a code cell.
+        const html = getHTMLFromFragment(Fragment.from(table), table.type.schema);
+        state.write(html.replace(/\r\n?|\n/gu, '&#10;'));
         state.closeBlock(table);
         return;
     }

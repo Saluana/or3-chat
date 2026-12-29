@@ -1,3 +1,4 @@
+import { markdownLinkTarget } from '~/utils/documents/document-href';
 import { Node, mergeAttributes } from '@tiptap/core';
 
 type ImageToken = { content: string; attrGet(name: string): string | null };
@@ -6,8 +7,6 @@ type ImageMarkdownParser = {
     utils: { escapeHtml(text: string): string };
 };
 type MarkdownState = { write(content: string): void };
-
-const parens = { '(': '%28', ')': '%29' } as Record<string, string>;
 
 /**
  * Keeps an image's Markdown intact while a message is edited. The editor shows
@@ -37,8 +36,7 @@ export const MessageImage = Node.create({
         markdown: {
             serialize(state: MarkdownState, node: { attrs: { src: string; alt: string; title: string | null } }) {
                 const { src, alt, title } = node.attrs;
-                const target = src.replace(/[()]/g, (paren) => parens[paren]!);
-                state.write(`![${alt}](${target}${title ? ` "${title.replace(/["\\]/g, '\\$&')}"` : ''})`);
+                state.write('![' + alt + '](' + markdownLinkTarget(src, title) + ')');
             },
             parse: {
                 setup(parser: ImageMarkdownParser) {

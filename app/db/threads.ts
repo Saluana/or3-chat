@@ -23,6 +23,7 @@ import { dbRequired } from './dbTry';
 import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { resolveRootThreadId } from '../utils/chat/compaction/history';
+import { remapCopiedLinks } from '../utils/chat/answer-revisions';
 import { resolveSidebarFamilyId, pruneRetiredFamilyPreference } from '../utils/sidebar/thread-families';
 import {
     newId,
@@ -566,9 +567,12 @@ export async function forkThread(
                 );
             const live = msgs.filter(message => !message.deleted);
             if (live.some(message => message.pending)) throw new Error('Wait for streaming responses to finish before copying this conversation.');
+            const copiedIds = new Map(live.map(message => [message.id, newId()]));
             const newMessages: Message[] = live.map((m) => ({
                 ...m,
-                id: newId(),
+                ...(m.data && typeof m.data === 'object' && !Array.isArray(m.data)
+                    ? { data: remapCopiedLinks(m.data as Record<string, unknown>, copiedIds) } : {}),
+                id: copiedIds.get(m.id)!,
                 thread_id: forkId,
                 clock: nextClock(),
             }));

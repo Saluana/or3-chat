@@ -362,7 +362,7 @@ export function useImageGallery(
     function nameOrderKey(filter: Set<string> | null): string {
         return [
             summariesRevision.value,
-            referencesRevision.value,
+            activeView.value === 'used-in-docs' ? referencesRevision.value : 0,
             search.revision.value,
             activeView.value,
             sortMode.value,
@@ -415,6 +415,12 @@ export function useImageGallery(
         void drain();
     }
 
+    async function hydrateNameSlice(ids: string[]): Promise<FileMeta[]> {
+        const trash = state.value === 'trash';
+        const rows = await getImageMetasByHashes(ids);
+        return rows.filter(row => (row.deleted === true) === trash);
+    }
+
     async function fetchWindow(targetPages: number): Promise<{
         items: FileMeta[];
         cursor: ImageIndexedCursor | null;
@@ -425,7 +431,7 @@ export function useImageGallery(
             const order = computeNameOrder(filter);
             const wanted = Math.min(targetPages * pageSize, order.ids.length);
             let slice = order.ids.slice(0, wanted);
-            let rows = await getImageMetasByHashes(slice);
+            let rows = await hydrateNameSlice(slice);
             if (rows.length < slice.length) {
                 // Drop rows lost during hydration from the snapshot so offsets
                 // stay consistent; a summaries emission rebuilds the corpus.
@@ -435,9 +441,10 @@ export function useImageGallery(
                 );
                 order.ids = order.ids.filter((id) => !missing.has(id));
                 slice = order.ids.slice(0, wanted);
-                rows = await getImageMetasByHashes(slice);
+                rows = await hydrateNameSlice(slice);
             }
-            order.consumed = Math.min(slice.length, rows.length);
+            // A second disappearance on retry still consumes its snapshot ID.
+            order.consumed = slice.length;
             return {
                 items: rows,
                 cursor: null,
@@ -530,7 +537,7 @@ export function useImageGallery(
                     done.value = true;
                     return;
                 }
-                let rows = await getImageMetasByHashes(slice);
+                let rows = await hydrateNameSlice(slice);
                 if (version !== requestVersion) return;
                 if (rows.length < slice.length) {
                     // Drop rows lost during hydration from the snapshot so the
@@ -541,10 +548,10 @@ export function useImageGallery(
                     );
                     order.ids = order.ids.filter((id) => !missing.has(id));
                     slice = order.ids.slice(start, start + pageSize);
-                    rows = await getImageMetasByHashes(slice);
+                    rows = await hydrateNameSlice(slice);
                     if (version !== requestVersion) return;
                 }
-                order.consumed = start + Math.min(slice.length, rows.length);
+                order.consumed = start + slice.length;
                 items.value = [...items.value, ...rows];
                 pagesLoaded.value += 1;
                 done.value = order.consumed >= order.ids.length;

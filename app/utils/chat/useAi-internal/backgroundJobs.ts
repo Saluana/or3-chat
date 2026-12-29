@@ -1256,8 +1256,9 @@ async function retryTerminalPersistence(
         finishPersistedJob(tracker);
         return;
     }
-    if (persistence.missing) {
-        bgStreamWarn('terminal-persist-retry-row-missing', {
+    // A newer durable attempt cannot be repaired by replaying this terminal snapshot.
+    if (persistence.missing || ('staleAttempt' in persistence && persistence.staleAttempt)) {
+        bgStreamWarn('terminal-persist-retry-row-superseded', {
             jobId: tracker.jobId,
         });
         finalizeTrackerCleanup(tracker);
@@ -1316,7 +1317,9 @@ export async function primeBackgroundJobUpdate(
         knownContentLength: tracker.lastContent.length,
         subscribers: tracker.subscribers.size,
     });
-    // Fetch full content from server (no offset) - server is source of truth
+    // A stopped tracker can be explicitly primed, but a stop during this
+    // request invalidates the response even if the same job is reattached.
+    const runId = tracker.pollRunId;
     let initialStatus: BackgroundJobStatus | null = null;
     try {
         initialStatus = await pollJobStatus(
@@ -1332,7 +1335,8 @@ export async function primeBackgroundJobUpdate(
         initialStatus = null;
     }
 
-    if (!initialStatus) return;
+    if (!initialStatus || tracker.pollRunId !== runId || tracker.terminalStatus ||
+        tracker.transportInterrupted || backgroundJobTrackers.get(tracker.jobId) !== tracker) return;
     bgStreamLog('prime-status-received', {
         jobId: tracker.jobId,
         status: initialStatus.status,
@@ -1757,6 +1761,15 @@ function startBackgroundJobTracking(
                                         resetSseFailures(tracker);
                                     if (!shouldContinue) {
                                         closeStream();
+                                    } else if (status.status !== 'streaming') {
+                                        // The transport closes even on a discarded terminal
+                                        // frame. Give the replacement attempt one poll interval
+                                        // to become visible before checking its status.
+                                        setTimeout(() => {
+                                            if (closed || tracker.sseGeneration !== sseGeneration) return;
+                                            closeStream();
+                                            fallbackToPolling();
+                                        }, BACKGROUND_JOB_POLL_INTERVAL_ACTIVE_MS);
                                     }
                                 }
                             );
@@ -1905,7 +1918,13 @@ export function ensureBackgroundJobTracker(
             typeof incomingAttempt === 'number' &&
             typeof currentAttempt === 'number' &&
             incomingAttempt < currentAttempt;
-        if (isNewerAttempt) existing.lastAttempt = incomingAttempt;
+        if (isNewerAttempt) {
+            existing.lastAttempt = incomingAttempt;
+            // The next transport frame already matches this attempt. It cannot
+            // detect that the previous attempt's measurement was discarded.
+            existing.lastUsage = undefined;
+            existing.lastPersistedUsageFingerprint = undefined;
+        }
         if (typeof existing.preferSse !== 'boolean') {
             existing.preferSse = false;
         }
@@ -1957,8 +1976,8 @@ export function ensureBackgroundJobTracker(
         if (typeof params.preferServerNotifications === 'boolean') {
             existing.preferServerNotifications = params.preferServerNotifications;
         }
-        if (params.useSse && !existing.polling && !existing.streaming) {
-            startBackgroundJobTracking(existing, { useSse: true });
+        if (!existing.polling && !existing.streaming && !existing.transportInterrupted) {
+            startBackgroundJobTracking(existing, { useSse: params.useSse });
         }
         return existing;
     }

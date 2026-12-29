@@ -1,3 +1,5 @@
+import { isHistoryProtocolBoundary, StaleHistoryError } from './history-incarnation';
+
 const PACE_MS = 8_000;
 const MAX_BACKOFF_MS = 60_000;
 const MAX_SERVER_RETRY_MS = 5 * 60_000;
@@ -37,7 +39,11 @@ export function createPacedCursorAck(
                 if (controller.signal.aborted) return;
                 const fault = error as { status?: number; statusCode?: number; code?: string; name?: string; retryable?: boolean; retryAfterMs?: number } | undefined;
                 const status = fault?.status ?? fault?.statusCode;
-                if (fault?.code === 'OR3_SYNC_HISTORY_UNSUPPORTED' || fault?.name === 'StaleHistoryError' || fault?.retryable === false || (status !== undefined && status < 500 && status !== 429)) {
+                // StaleHistoryError deliberately uses the DOM AbortError name.
+                // Opaque proxy refusals can carry a retryable 401/403.
+                if (error instanceof StaleHistoryError || isHistoryProtocolBoundary(error) ||
+                    fault?.name === 'StaleHistoryError' || fault?.retryable === false ||
+                    (fault?.retryable !== true && status !== undefined && status < 500 && status !== 429)) {
                     dispose();
                     onTerminalFailure();
                     return;

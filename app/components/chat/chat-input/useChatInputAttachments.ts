@@ -191,7 +191,7 @@ export function useChatInputAttachments(
         const attachment = reactive<UploadedImage>({
             file,
             url: makePreviewUrl(file),
-            name: name || file.name,
+            name: name || file.name || `pasted-${Date.now()}.${mime.split('/')[1]}`,
             status: 'pending',
             mime,
             kind: validation.kind,
@@ -317,31 +317,15 @@ export function useChatInputAttachments(
 
     async function handlePaste(event: ClipboardEvent) {
         const { items, block } = clipboardDraft(event, LARGE_TEXT_WORD_THRESHOLD);
-        const owner = captureIntake();
-        let handled = false;
-        for (let i = 0; i < items.length; i++) {
-            try {
-                owner.assertCurrent();
-            } catch {
-                return;
-            }
-            const it = items[i];
-            if (!it) continue;
-            const mime = it.type || '';
-            if (classifyKind(mime)) {
-                event.preventDefault();
-                handled = true;
-                const file = it.file;
-                if (!file) continue;
-                await processAttachment(
-                    file,
-                    file.name ||
-                        `pasted-${Date.now()}.${mime.split('/')[1]}`,
-                    owner
-                );
-            }
+        const files = items.flatMap(({ file, type }) =>
+            file && classifyKind(type || file.type) ? [file] : []);
+        if (files.length) {
+            event.preventDefault();
+            // Reserve the entire paste before an upload can yield to Send.
+            await processFiles(files);
+            return;
         }
-        if (handled || !block) return;
+        if (!block) return;
         event.preventDefault();
         event.stopPropagation();
         largeTextBlocks.value.push(block);

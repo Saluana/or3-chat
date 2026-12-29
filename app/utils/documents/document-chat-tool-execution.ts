@@ -119,12 +119,13 @@ export async function searchDocuments(query: string, context: ToolExecutionConte
     assertChatWorkspace(context);
     if (getDb().name !== originDbName) throw new Error('The workspace changed during document search.');
     const tabs = getOpenWorkspaceTabs();
+    const titleNeedle = normalized.normalize().toLowerCase();
     return JSON.stringify({
         query,
         results: results.map((item) => ({
             documentId: item.recordId,
             title: item.title,
-            match: item.title.toLocaleLowerCase().includes(normalized.toLocaleLowerCase()) ? 'title' : 'content',
+            match: item.title.normalize().toLowerCase().includes(titleNeedle) ? 'title' : 'content',
             snippet: item.snippet ?? '',
             openTabIds: tabs.flatMap((tab) =>
                 tab.resource.kind === 'document' && tab.resource.documentId === item.recordId

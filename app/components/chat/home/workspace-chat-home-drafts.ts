@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { createRuntimeUuid } from '~~/shared/runtime-id';
 import type { WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
 
 export interface WorkspaceHomeDraft {
@@ -52,7 +53,7 @@ export function writeWorkspaceHomeDraft(key: string, draft: WorkspaceHomeDraft, 
     return drafts.db.transaction('rw', drafts, assets, async () => {
         const current = await drafts.get(key);
         if (!matches(current, expected)) return false;
-        draft.version = crypto.randomUUID();
+        draft.version = createRuntimeUuid();
         const { images, ...metadata } = draft;
         const assetIds = Object.keys(images);
         const previous = new Set(current?.assetIds);

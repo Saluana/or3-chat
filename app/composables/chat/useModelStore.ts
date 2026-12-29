@@ -224,6 +224,9 @@ export function useModelStore() {
         const identity = claimCatalog();
         const current = () => db === getDb() && generation === getWorkspaceGeneration() &&
             identity.memory === modelCatalogIdentity().memory;
+        // A cache-only reader can arrive after publication but before the
+        // asynchronous KV write. Keep the same fresh result as fetchModels.
+        if (catalog.value.length && isFresh(lastLoadedAt.value, ttl)) return catalog.value;
         const requestOwner = latestCatalogRequest;
         const publication = catalogPublication;
         try {
@@ -513,9 +516,24 @@ export function useModelStore() {
         return lookup() ?? { ok: false, code: 'model_metadata_unavailable' };
     }
 
-    async function readFavorites(db: ReturnType<typeof getDb>) {
-        const record = await kv.get('favorite_models', db);
-        const rows: unknown = JSON.parse(record?.value ?? '[]');
+    // Each tab queues its own local writes independently.
+    // Read strictly and merge again if the saved revision changed in a hook.
+    async function updateModelList<T>(key: string, db: Or3DB, current: () => boolean, merge: (raw: string) => T[]) {
+        for (let attempt = 1; attempt <= 3 && current(); attempt++) {
+            const { row, revision } = await getKvRecordByName(key, db);
+            if (!current()) return;
+            const next = merge(row?.value ?? '[]');
+            try {
+                await setKvByName(key, JSON.stringify(next), db, { isValid: current, ifClock: revision });
+                return next;
+            } catch (error) {
+                if (attempt === 3 || !(error instanceof Error && 'rpcCode' in error && error.rpcCode === 'conflict')) throw error;
+            }
+        }
+    }
+
+    function parseFavorites(raw: string) {
+        const rows: unknown = JSON.parse(raw);
         if (!Array.isArray(rows)) throw new Error('Invalid favorite model list');
         return rows.flatMap(row => {
             const parsed = openRouterModelSchema.safeParse(row);
@@ -529,11 +547,8 @@ export function useModelStore() {
         favoriteRevision++;
         const current = () => db === getDb() && generation === getWorkspaceGeneration();
         const write = favoriteWrites.then(async () => {
-            if (!current()) return;
-            const next = update(await readFavorites(db));
-            if (!current()) return;
-            await kv.set('favorite_models', JSON.stringify(next), db, { isValid: current });
-            if (current()) favoriteModels.value = next;
+            const next = await updateModelList('favorite_models', db, current, raw => update(parseFavorites(raw)));
+            if (next && current()) favoriteModels.value = next;
         });
         favoriteWrites = write.catch(error => { console.warn('[useModelStore] persist favorites failed', error); });
         return favoriteWrites;
@@ -559,7 +574,7 @@ export function useModelStore() {
         try {
             await favoriteWrites;
             if (!current()) return favoriteModels.value;
-            const rows = await readFavorites(db);
+            const rows = parseFavorites((await kv.get('favorite_models', db))?.value ?? '[]');
             if (current()) favoriteModels.value = rows;
         } catch {
             // A failed read says nothing about the saved choices.
@@ -567,27 +582,30 @@ export function useModelStore() {
         return favoriteModels.value;
     }
 
+    function parseRecentModels(raw: string) {
+        try {
+            const ids: unknown = JSON.parse(raw);
+            return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string').slice(0, 20) : [];
+        } catch { return []; }
+    }
+
     async function loadRecentModels() {
         const db = getDb(); const generation = getWorkspaceGeneration();
         const revision = recentRevision;
         const result = await getKvRecordByName('RECENT_MODELS', db);
         if (db !== getDb() || generation !== getWorkspaceGeneration() || revision !== recentRevision) return;
-        try { const ids: unknown = JSON.parse(result.row?.value ?? '[]');
-            recentModelIds.value = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string').slice(0, 20) : [];
-        } catch { recentModelIds.value = []; }
+        recentModelIds.value = parseRecentModels(result.row?.value ?? '[]');
     }
     function recordRecentModel(id: string) {
         const db = getDb(); const generation = getWorkspaceGeneration();
         const isCurrent = () => db === getDb() && generation === getWorkspaceGeneration();
         recentWrites = recentWrites.catch(() => {}).then(async () => {
-            if (!isCurrent()) return;
-            // A send can happen before the catalog opens and hydrates recent choices.
-            await loadRecentModels();
-            if (!isCurrent()) return;
-            recentRevision++;
             const route = openRouterCatalogLookupId(id);
-            recentModelIds.value = [route, ...recentModelIds.value.filter(value => value !== route)].slice(0, 20);
-            await setKvByName('RECENT_MODELS', JSON.stringify(recentModelIds.value), db, { isValid: isCurrent });
+            const next = await updateModelList('RECENT_MODELS', db, isCurrent, raw =>
+                [route, ...parseRecentModels(raw).filter(value => value !== route)].slice(0, 20));
+            if (!next || !isCurrent()) return;
+            recentRevision++;
+            recentModelIds.value = next;
         });
         return recentWrites;
     }
@@ -607,8 +625,23 @@ export function useModelStore() {
         const identity = claimCatalog();
         if (!catalog.value.length || (lastLoadedAt.value !== undefined &&
             !isFresh(lastLoadedAt.value, opts?.ttlMs ?? MODELS_TTL_MS))) await fetchModels(opts);
-        if (remainingModelsInFlight) await remainingModelsInFlight;
-        return db === getDb() && generation === getWorkspaceGeneration() && identity.memory === modelCatalogIdentity().memory ? catalog.value : [];
+        const current = () => db === getDb() && generation === getWorkspaceGeneration() &&
+            identity.memory === modelCatalogIdentity().memory;
+        // A replacement request owns the catalog before either platform
+        // answers. Follow that request (including failures), then its sibling.
+        if (!current()) return [];
+        let owner = latestCatalogRequest;
+        if (inFlight) await inFlight;
+        while (current()) {
+            if (owner !== latestCatalogRequest) {
+                owner = latestCatalogRequest;
+                await owner;
+                continue;
+            }
+            if (remainingModelsInFlight) await remainingModelsInFlight;
+            if (owner === latestCatalogRequest) break;
+        }
+        return current() ? catalog.value : [];
     }
 
     return {
