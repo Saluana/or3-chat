@@ -631,7 +631,7 @@ export async function continueMessageImpl(
                     background_job_id: result.jobId,
                     background_job_status: 'streaming',
                 },
-            });
+            }, { admissionId: backgroundAdmissionId, generationId: newStreamId, jobId: result.jobId });
             const tracker = ctx.attachBackgroundJob!({
                 jobId: result.jobId,
                 messageId: target.id,
