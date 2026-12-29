@@ -1,6 +1,6 @@
 {
   "name": "@or3/openclaw",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Two-way OR3 Chat channel for OpenClaw",
   "type": "module",
   "license": "GPL-3.0-or-later",

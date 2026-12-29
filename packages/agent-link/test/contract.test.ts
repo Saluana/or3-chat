@@ -82,6 +82,11 @@ test('every class of action refuses a device by default', () => {
     const device = (change: Partial<DeviceAccess> = {}): Caller => ({ kind: 'device', deviceId: 'd', access: () => ({ ...access, ...change }) });
     const action = (method: string, path: string, body?: unknown) => matchAction(method, path, body)!;
     const send = action('POST', '/api/threads/t/messages');
+    const openApp = action('POST', '/api/bindings/a/open-app');
+    assert.equal(openApp.params.binding, 'a');
+    assert.equal(refusal(device(), openApp, {}), 'signature_required');
+    assert.equal(refusal(device({ unlocked: false }), openApp, { signed: true }), 'locked');
+    assert.equal(refusal(device(), openApp, { signed: true }), undefined);
     const read = action('GET', '/api/state');
     const stop = action('POST', '/api/threads/t/turns/r/cancel');
     const approve = action('POST', '/api/approvals/a/resolve');

@@ -2842,14 +2842,14 @@ test.describe('ordinary chat queue', () => {
         await page.setViewportSize({ width: 390, height: 844 });
         await start(page);
         await enqueue(page, 'Estimate the cost.');
+        const stop = page.getByRole('button', { name: 'Stop generation' });
+        await expect(stop).toBeInViewport();
         await input(page).fill('Keep it wheelchair accessible.');
         const arrow = page.getByRole('button', { name: 'Send after this reply' });
         await expect(arrow).toBeInViewport();
         await expect(page.locator('[data-chat-input] [aria-label="Queued messages"]')).toHaveCount(0);
         await expect(page.getByText('Steer', { exact: true })).toHaveCount(0);
-        const stop = page.getByRole('button', { name: 'Stop generation' });
-        await expect(stop).toHaveCount(1);
-        await expect(stop).toBeInViewport();
+        await expect(stop).toHaveCount(0);
         await page.screenshot({ path: info.outputPath('steer-phone.png'), animations: 'disabled' });
         const point = await arrow.boundingBox();
         if (!point) throw new Error('Send arrow is hidden');

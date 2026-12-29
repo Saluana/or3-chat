@@ -11,7 +11,7 @@ vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: 
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({ value: {} }) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: () => ({ value: 'arrow-down' }) }));
 vi.mock('~/components/chat/ChatMessage.vue', () => ({
-    default: { props: ['agent', 'message'], template: '<span data-test-message :data-thinking="message.reasoning_text">{{ message.text || (message.pending ? "Waiting" : "") }}</span><slot name="agent-receipt" />' },
+    default: { props: ['agent', 'message'], template: '<span v-if="message.reasoning_text" :data-thinking="message.reasoning_text" /><slot name="agent-activity" /><span data-test-message>{{ message.text || (message.pending ? "Waiting" : "") }}</span><slot name="agent-receipt" />' },
 }));
 vi.mock('~/components/chat/ChatInputDropper.vue', () => ({
     default: { name: 'ChatInputDropper', props: ['noticesTarget', 'showRequest'], emits: ['resize'], methods: { focus() {} }, template: '<div />' },
@@ -80,6 +80,20 @@ describe('an agent question', () => {
         expect(wrapper.get('[data-msg-id="question:ask"]').text()).toContain('Wren');
     });
 
+    it('shows turn details only once when one request produces multiple replies', async () => {
+        const { wrapper, session } = await openPane(2, [{ ...question, requestId: 'old-0', status: 'answered' }]);
+        session.state.reasoning['old-0'] = 'Thinking';
+        session.state.activityByRequest['old-0'] = [
+            { seq: 1, toolCallId: 'read', toolName: 'read', summary: 'Read notes', status: 'completed' },
+        ];
+        session.state.messages[THREAD] = session.state.messages[THREAD]!.map(row => ({ ...row, requestId: 'old-0' }));
+        await flushPromises();
+        const details = '[data-thinking], .tool-call-indicator, .agent-answered';
+        expect(wrapper.get('[data-msg-id="m-0"]').findAll(details)).toHaveLength(3);
+        expect(wrapper.get('[data-msg-id="m-1"]').findAll(details)).toHaveLength(0);
+        expect(wrapper.findAll('[data-test-message]').map(item => item.text())).toEqual(['Reply 0', 'Reply 1']);
+    });
+
     it('is the last thing in the conversation, and stays there while a reply streams', async () => {
         const { wrapper, connector } = await openPane(3, [question]);
         const ids = () => wrapper.findAll('.chat-message-row').map(row => row.attributes('data-msg-id'));
@@ -110,15 +124,17 @@ describe('an agent question', () => {
         expect(decide).toHaveBeenCalledWith('ask', 'submit', { next: 'Half an ans' });
     });
 
-    it('leaves one line after its reply once it is closed', async () => {
+    it('keeps each closed question and answer together before the corresponding reply', async () => {
         const done = (patch: Partial<ApprovalRequest>) => ({ ...question, requestId: 'old-0', ...patch });
         const { wrapper } = await openPane(2, [
             done({ approvalId: 'a', status: 'answered', form: undefined, selectedOptionId: 'mon', options: [{ id: 'mon', label: 'Monday', kind: 'answer' }] }),
             done({ approvalId: 'b', status: 'expired' }),
             done({ approvalId: 'c', status: 'answered', detached: true }),
         ]);
-        expect(wrapper.findAll('.chat-message-row').map(row => row.attributes('data-msg-id'))).toEqual(['m-0', 'question:a', 'question:b', 'm-1']);
-        expect(wrapper.findAll('.agent-answered').map(row => row.text())).toEqual(['What next?Monday', 'What next?Expired']);
+        expect(wrapper.findAll('.chat-message-row').map(row => row.attributes('data-msg-id'))).toEqual(['m-0', 'm-1']);
+        const reply = wrapper.get('[data-msg-id="m-0"]');
+        expect(reply.findAll('dt, dd, [data-test-message]').map(row => row.text()))
+            .toEqual(['What next?', 'Monday', 'What next?', 'Expired', 'Reply 0']);
         expect(wrapper.find('article').exists()).toBe(false);
     });
 
@@ -230,9 +246,12 @@ describe('agent transcript', () => {
         const failed = { ...base, requestId: 'server-2' };
         connector.emit({ ...failed, type: 'message.complete', eventId: 'u2', seq: 5, role: 'user', messageId: 'u2', content: 'Again' });
         connector.emit({ ...failed, type: 'reasoning.delta', eventId: 't2', seq: 6, delta: 'Unfinished' });
-        connector.emit({ ...failed, type: 'turn.state', eventId: 'f2', seq: 7, state: 'failed' });
+        connector.emit({ ...failed, type: 'tool.activity', eventId: 'tool', seq: 7, toolCallId: 't', toolName: 'read', summary: 'Read notes', status: 'failed' });
+        connector.emit({ ...failed, type: 'turn.state', eventId: 'f2', seq: 8, state: 'failed' });
         await nextTick();
-        expect(wrapper.get('[data-msg-id="u2"]').text()).toContain('Unfinished');
+        const fallback = wrapper.get('[data-msg-id="u2"]');
+        expect(fallback.text()).toContain('Unfinished');
+        expect(fallback.findAll('.tool-call-indicator')).toHaveLength(1);
     });
 
     it('retries unavailable history without suggesting a new conversation', async () => {
@@ -315,7 +334,8 @@ describe('agent transcript', () => {
         await emit({ type: 'reasoning.delta', delta: 'Hm.' });
         await emit({ type: 'tool.activity', toolCallId: 't1', toolName: 'read', summary: 'Read notes', status: 'running' });
         await emit({ type: 'message.delta', role: 'assistant', delta: 'Draft' });
-        expect(row.textContent).toBe('Draft');
+        expect(row.querySelector('[data-test-message]')?.textContent).toBe('Draft');
+        expect(row.querySelector('[data-thinking] + .tool-call-indicator + [data-test-message]')).not.toBeNull();
         expect(row.querySelector('time')).toBeNull();
         expect(row.querySelector('[data-thinking]')?.getAttribute('data-thinking')).toBe('Hm.');
         expect(wrapper.text()).toContain('Read notes');
@@ -326,6 +346,8 @@ describe('agent transcript', () => {
         await emit({ type: 'approval.resolved', approvalId: 'ask', status: 'answered', resolvedAt: 3 });
         await emit({ type: 'message.complete', role: 'assistant', messageId: 'answer', content: 'Final' });
         expect(wrapper.get('[data-msg-id="answer"]').element).toBe(row);
+        expect(row.querySelector('[data-thinking] + .tool-call-indicator + dl + [data-test-message]')?.textContent).toBe('Final');
+        expect(wrapper.findAll('.tool-call-indicator')).toHaveLength(1);
         expect(row.querySelector('time')?.dateTime).toBe(new Date(base.timestamp).toISOString());
         await emit({ type: 'turn.state', state: 'completed' });
         // A later read of the saved history changes nothing on screen.

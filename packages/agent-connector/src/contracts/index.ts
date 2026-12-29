@@ -29,6 +29,9 @@ export const safeErrors = {
     folder_refused: 'Choose a project folder, not your home folder, the whole disk or OR3’s own data.',
     sign_in_unavailable: 'This agent cannot sign in from OR3. Sign in with its own command.',
     sign_in_failed: 'Sign-in did not finish. Try again.',
+    open_app_unavailable: 'This app isn’t available on your Mac.',
+    open_app_failed: 'Couldn’t open the app on your Mac. Try again.',
+    rate_limited: 'Wait a moment before opening another app.',
 } as const;
 export type SafeErrorCode = keyof typeof safeErrors;
 export const isSafeErrorCode = (value: unknown): value is SafeErrorCode =>
@@ -115,6 +118,8 @@ export type BirdPreference = { animated?: boolean } & (
 );
 
 export interface AgentBinding {
+    /** Live host capability. A linked device can ask the Mac to open this agent locally. */
+    canOpenApp?: boolean;
     id: string;
     schemaVersion: typeof SCHEMA_VERSION;
     ownerId: string;
@@ -413,6 +418,7 @@ export const isAgentCapabilities = shape<AgentCapabilities>({
     sessionDelete: optional(bool),
 });
 export const isAgentBinding = shape<AgentBinding>({
+    canOpenApp: optional(bool),
     id,
     schemaVersion: oneOf(SCHEMA_VERSION),
     ownerId: id,

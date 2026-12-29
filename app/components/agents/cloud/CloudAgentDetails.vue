@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** A connected or ended cloud agent: what it may do, and how to end it. */
 import { computed, nextTick, ref, useId, watch } from 'vue';
+import { useIcon } from '~/composables/useIcon';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 import MuseDelivery from './MuseDelivery.vue';
 import CloudCopyField from './CloudCopyField.vue';
@@ -13,6 +14,12 @@ const cloud = useCloudAgents();
 const agent = computed(() => cloud.agent(props.agentId));
 const ended = computed(() => agent.value?.status === 'revoked');
 const service = computed(() => agent.value && providerService(agent.value.provider));
+const iconOpen = useIcon('ui.open_tab');
+const appLink = computed(() => {
+    if (agent.value?.status !== 'active') return;
+    if (agent.value.provider === 'muse') return { name: 'Muse', url: 'https://muse.ai/' };
+    if (agent.value.provider === 'chatgpt') return { name: 'ChatGPT', url: 'https://chatgpt.com/' };
+});
 const formId = useId();
 const asking = ref<{ id: string; action: 'delete' | 'disconnect' }>();
 const busy = ref(false);
@@ -76,6 +83,10 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
                 <DashboardListRow v-if="agent.tools && agent.status === 'active'" ref="toolButton" class="cloud-details__tools"
                     label="Tool access" :value="toolCount === undefined ? '' : toolCount ? toolCount + ' enabled' : 'All off'"
                     @click="emit('tools')" />
+                <a v-if="appLink" :href="appLink.url" target="_blank" rel="noopener noreferrer" class="dashboard-list-row" data-open-service>
+                    <span class="dashboard-list-text"><span class="dashboard-list-label">Open {{ appLink.name }}</span></span>
+                    <UIcon :name="iconOpen" class="size-4" aria-hidden="true" />
+                </a>
                 <DashboardListRow v-if="agent.lastContactAt && deliveryOffline(agent)" static label="Last check-in"
                     :title="endsAt(agent.lastContactAt)" :value="shortDate(agent.lastContactAt, true)" />
                 <DashboardListRow v-if="agent.accessExpiresAt" static :label="agent.provider === 'muse' ? 'Expires if idle' : 'Access expires'"

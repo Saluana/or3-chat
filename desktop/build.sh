@@ -52,6 +52,8 @@ node icons.mjs
 "$tauri" build --ci --no-bundle ${features[@]+"${features[@]}"} -- --locked
 cp "$CARGO_TARGET_DIR/$profile/or3" "$app/Contents/MacOS/OR3"
 cp Info.plist "$app/Contents/"
+cp openclaw-runtime-lock.json "$resources/"
+node openclaw-native.mjs "$resources"
 version=$(awk -F'"' '/^version =/ {print $2; exit}' Cargo.toml)
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
@@ -98,6 +100,7 @@ codesign --verify --deep --strict "$app"
 "$resources/bin/node" --version
 "$resources/bin/node" "$resources/npm/bin/npm-cli.js" --version
 if [[ $identity != - ]]; then
+    (cd "$resources" && bin/node -e "require('./openclaw-native/fs-safe-native.node'); require('./openclaw-native/proc-safe-native.node')")
     (cd "$resources/connector" && ../bin/node -e "require('@number0/iroh')")
 else
     echo 'Ad hoc build. macOS library validation may block iroh.' >&2

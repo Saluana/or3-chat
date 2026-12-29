@@ -20,6 +20,7 @@ const props = defineProps<{
     /** Its name by itself, to edit. `name` may add which one it is. */
     givenName?: string;
     /** Given where the agent can be renamed. */
+    openApp?: () => Promise<AgentActionResult>;
     rename?: (name: string) => Promise<AgentActionResult>;
     /** Inside an open list of one product's agents: smaller, with only what it still needs. */
     compact?: boolean;
@@ -56,6 +57,22 @@ const confirmed = ref(false);
 const iconMore = useIcon('ui.chevron.down');
 const iconWarning = useIcon('ui.warning');
 const detailsOpen = ref(false);
+const iconOpen = useIcon('ui.open_tab');
+const opening = ref(false);
+const openError = ref('');
+watch([detailsOpen, () => props.card.connectedBindingId], () => { openError.value = ''; });
+async function openApp() {
+    if (!props.openApp || opening.value) return;
+    const id = props.card.connectedBindingId;
+    opening.value = true;
+    openError.value = '';
+    try {
+        const result = await props.openApp();
+        if (!result.ok && id === props.card.connectedBindingId && detailsOpen.value) openError.value = result.error;
+    } finally {
+        opening.value = false;
+    }
+}
 const setupOpen = ref<boolean>();
 const disconnecting = ref(false);
 watch(() => [detailsOpen.value, props.card.connectedBindingId], () => { disconnecting.value = false; });
@@ -67,9 +84,11 @@ const connected = computed(() => !!props.card.connectedBindingId);
 const practice = computed(() => props.card.agentKey === 'simulated');
 const product = computed(() => practice.value ? 'Practice agent' : props.card.displayName);
 const fullName = computed(() => practice.value ? product.value : props.name ?? agentName(props.card));
-const needsSetup = computed(() => !connected.value && props.card.status === 'missing_prerequisite');
-const installing = computed(() => !connected.value && isInstalling(props.install));
-const failed = computed(() => !connected.value && props.install?.phase === 'failed');
+const pluginUpdate = computed(() => props.app && props.card.agentKey === 'openclaw' &&
+    props.card.status === 'ready' && props.card.recoveryAction?.kind === 'update');
+const needsSetup = computed(() => !connected.value && (props.card.status === 'missing_prerequisite' || pluginUpdate.value));
+const installing = computed(() => (!connected.value || pluginUpdate.value) && isInstalling(props.install));
+const failed = computed(() => (!connected.value || pluginUpdate.value) && props.install?.phase === 'failed');
 const finishing = computed(() => props.card.recoveryAction?.label.startsWith('Finish installing') === true);
 /** OpenClaw's own setup happens in its app, which the installer waits for. */
 const finishInApp = computed(() => props.app && props.card.agentKey === 'openclaw' &&
@@ -97,6 +116,7 @@ const SETUP = { install: 'Not installed', sign_in: 'Signed out', enable_plugin: 
 /** Before connecting, this sentence is what the owner agrees to: whose account, and what it can reach. */
 const summary = computed(() => {
     if (installing.value || failed.value) return props.install!.sentence;
+    if (pluginUpdate.value && (!connected.value || !props.presence || props.presence.online)) return 'Plugin update available';
     if (connected.value) {
         if (props.presence && !props.presence.online) return props.presence.label.split(' · ')[0];
         const harness = harnessName(props.card.agentKey);
@@ -298,12 +318,17 @@ function connect() {
                     :aria-describedby="`${ids}-disconnect`" @click="confirmDisconnect(false)">Keep connected</UButton>
             </template>
             <template v-else>
+                <UButton v-if="pluginUpdate && !installing && !failed" size="sm" color="neutral" variant="soft"
+                    data-update-plugin :disabled="busy || blocked" @click="emit('install', false)">Update plugin</UButton>
+                <UButton v-if="props.openApp" size="sm" color="neutral" variant="soft" data-open-app
+                    :trailing-icon="iconOpen" :loading="opening" :disabled="opening" @click="openApp">Open {{ harnessName(card.agentKey) }}</UButton>
                 <UButton v-if="canRename" size="sm" color="neutral" variant="soft" data-rename-agent
                     :aria-label="`Rename agent ${fullName}`" :disabled="editing" @click="startRename">Rename agent</UButton>
                 <UButton v-if="changeBird" size="sm" color="neutral" variant="soft" data-change-bird
                     @click="changeBird(card.connectedBindingId)">Change bird</UButton>
                 <UButton size="sm" color="error" variant="ghost" data-disconnect :aria-label="`Disconnect ${fullName}`"
                     @click="confirmDisconnect(true)">Disconnect</UButton>
+                <p v-if="openError" role="alert" class="connect-row__error">{{ openError }}</p>
             </template>
         </div>
     </article>

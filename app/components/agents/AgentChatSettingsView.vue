@@ -12,7 +12,7 @@ import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { agentPresence } from './agent-presence';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { supportsAgentSettings, supportsNewSession } from '~~/shared/agents/readiness';
-import { agentName } from '~~/shared/agents/names';
+import { agentName, harnessName } from '~~/shared/agents/names';
 import { safeLocalDashboardUrl } from '~~/shared/agents/safety';
 import type { AgentBinding, AgentThread } from '~~/shared/agents/types';
 import AgentModelSelector from './AgentModelSelector.vue';
@@ -71,7 +71,10 @@ function changeBird() {
     }
 }
 const onComputer = computed(() => `Do this on ${binding.value?.hostName.replace(/\.local$/, '')}`);
-const dashboardUrl = computed(() => local.value
+const onLinkedDevice = linked && !showAgents;
+const canOpenApp = computed(() => binding.value?.canOpenApp && online.value && session.state.status === 'ready'
+    && (onLinkedDevice ? mac?.lock?.state === 'unlocked' : local.value || !!showAgents));
+const dashboardUrl = computed(() => !linked && local.value
     ? safeLocalDashboardUrl(binding.value?.capabilities.localDashboardUrl) : null);
 const paused = computed(() => binding.value?.status === 'paused' || binding.value?.pausedAt !== undefined);
 
@@ -172,6 +175,12 @@ async function run<T>(action: () => Promise<AgentActionResult<T>>, problem = err
     busy.value = false;
     if (!result.ok) problem.value = result.error;
     return result;
+}
+
+async function openApp() {
+    const current = binding.value;
+    if (!current || !canOpenApp.value || busy.value) return;
+    if ((await run(() => session.openApp(current)))?.ok) emit('close');
 }
 
 async function startSession() {
@@ -331,7 +340,12 @@ async function disconnect() {
                     <USwitch :id="`${ids}-mute`" size="sm" :model-value="thread.muted" :disabled="busy"
                         @update:model-value="run(() => session.setMuted(thread!.id, $event))" />
                 </div>
-                <a v-if="dashboardUrl" class="agent-settings__row" data-open-dashboard :href="dashboardUrl"
+                <button v-if="canOpenApp" type="button" class="agent-settings__row" data-open-app :disabled="busy" @click="openApp">
+                    <UIcon :name="iconSettings" class="agent-settings__icon" aria-hidden="true" />
+                    <span class="agent-settings__row-title">{{ onLinkedDevice ? 'Open on Mac' : `Open ${harnessName(binding.agentKey)}` }}</span>
+                    <UIcon :name="iconOpen" class="agent-settings__icon" aria-hidden="true" />
+                </button>
+                <a v-else-if="dashboardUrl" class="agent-settings__row" data-open-dashboard :href="dashboardUrl"
                     target="_blank" rel="noopener noreferrer">
                     <UIcon :name="iconSettings" class="agent-settings__icon" aria-hidden="true" />
                     <span class="agent-settings__row-title">Open agent settings</span>

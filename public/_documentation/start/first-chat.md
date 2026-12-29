@@ -54,7 +54,7 @@ Choose a model with the capabilities your request needs. For an image or file, u
 
 ### Send a follow-up while the model replies
 
-While a reply is streaming in this chat, type another message and choose **Send after this reply**. You can also press **Enter** if that normally sends your message. Follow-ups appear above the input. You can edit or remove them before they send. Each one waits for the previous reply to finish.
+While a reply is streaming, typing replaces **Stop generation** with the send arrow. Choose **Send after this reply** to queue your message. Clear the input or queue the message to bring **Stop generation** back. You can also press **Enter** if that normally sends your message. Follow-ups appear above the input. You can edit or remove them before they send. Each one waits for the previous reply to finish.
 
 Choose **Send now** beside a queued message to stop the current reply and send that message first. Your draft stays in the input.
 

@@ -66,6 +66,12 @@ Without an account, that page is in the dashboard, over your chats. Signed in, i
 
 In the Mac app without an account, choose **Add agent** and select **ChatGPT Dot** or **Muse** for setup steps. Connecting either requires signing in to a server that supports it.
 
+When you open OR3, it tries to reconnect your offline agents. You can also choose **Reconnect** to start a stopped Hermes or Codex process or a local OpenClaw gateway with the OR3 plugin. Paused agents stay paused until you resume them.
+
+If OpenClaw shows **Plugin update available**, expand its row and choose **Update plugin**. If you haven’t connected it yet, choose **Update**. OR3 backs up your OpenClaw settings before updating the plugin.
+
+Expand a connected agent’s row or open its chat settings to choose **Open Hermes**, **Open Codex** or **Open OpenClaw** when available. OR3 opens the app or its dashboard on the Mac. If you use the Hermes command-line version, **Open Hermes** opens its settings dashboard in your browser. A dashboard started by OR3 closes when you quit OR3.
+
 The page has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row. A badge at the bottom right of the larger picture identifies the program. If you rename OpenClaw to **strawbz**, the line below says **OpenClaw · Connected** while it’s online. With the default name it just says **Connected**.
 
 - **Connect** links the agent and opens a chat with it. Later, **Open chat** goes back to it. Signed in, see [where the chat opens](#chat-in-your-workspace).
@@ -102,7 +108,7 @@ If an agent is missing, the button says **Install**, **Update**, **Connect** or 
 | --- | --- |
 | **Codex** | If you already have a recent Codex, OR3 adds only what it needs to use it. If not, it installs both. They go into OR3's own folder. |
 | **Hermes** | OR3 runs the official installer from Nous Research. It is about 1 GB to download. Each percentage tracks the current step. When the installer has no total, the bar shows activity instead. Hermes installs in its usual place, adds the `hermes` command and keeps itself up to date. If there is a Hermes folder OR3 didn't make, OR3 leaves it alone and opens the Hermes download page. |
-| **OpenClaw** | On Apple silicon with macOS 26.2 or newer, choose **Install**. OR3 verifies the download and installs OpenClaw in your Applications folder. Finish setup in OpenClaw. OR3 reuses an existing installation. On older Macs, follow the installation guide that opens. OR3 then adds its plugin, after backing up OpenClaw's settings. This may restart OpenClaw. |
+| **OpenClaw** | Choose **Install**. On macOS 26.2 or newer, OR3 verifies and installs the OpenClaw app in Applications. On earlier supported Macs, OR3 installs a private copy and opens setup in your default browser. This gives that browser administrator access to local OpenClaw. If prompted, connect a provider. OR3 detects your sign-in and checks the connection automatically. If interrupted, choose **Finish installing**. OR3 reuses existing installations and backs up settings before adding its plugin, which may restart OpenClaw. |
 
 If it fails, choose **Try again**.
 

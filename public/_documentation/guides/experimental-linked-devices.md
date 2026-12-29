@@ -66,6 +66,10 @@ Typing "yes" or "no" on a linked device does not get around this. Commands that 
 
 Connecting, renaming, pausing or disconnecting agents, installing them, signing them in, changing their permissions or working folder, and linking or removing devices can only be done on the computer.
 
+## Open an agent on the Mac
+
+With your device unlocked and the Mac online, open a shared agent’s chat settings and choose **Open on Mac** if available. The app or dashboard opens on the Mac. The link and sign-in stay there. For Hermes, this shortcut requires the Mac app for Hermes.
+
 ## When the computer is away
 
 - **Office Mac is asleep** (with your computer's name) means the Mac app said so before it slept.

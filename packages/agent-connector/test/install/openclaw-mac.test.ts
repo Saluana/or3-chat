@@ -59,3 +59,13 @@ describe('OpenClaw for Mac', () => {
         assert.equal(findOwnProgram(ctx, 'openclaw'), own);
     });
 });
+
+it('opens only the verified local setup page for the expected gateway', async () => {
+    const { setupUrl } = await import('../../src/install/openclaw-runtime.ts');
+    for (const browserUrl of ['https://example.com/', 'http://localhost:18790/', 'file:///app',
+        'http://localhost:18789@example.com/', 'http://user@localhost:18789/']) {
+        assert.throws(() => setupUrl(JSON.stringify({ ok: true, tokenIncluded: false, browserUrl }), 18789), /setup/);
+    }
+    assert.throws(() => setupUrl('not json', 18789), /setup/);
+    assert.throws(() => setupUrl(JSON.stringify({ok:true, browserUrl:'http://localhost:18789/', tokenIncluded:true}), 18789));
+});

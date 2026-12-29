@@ -399,9 +399,17 @@ describe('ChatInputDropper', () => {
         try {
             const vm = wrapper.vm as unknown as { setText(text: string): void };
             await flushPromises();
+            const stopVisible = () => wrapper.find('[aria-label="Stop generation"]').exists();
+            expect(stopVisible()).toBe(true);
+            vm.setText('Draft');
+            await vi.waitFor(() => expect(stopVisible()).toBe(false));
+            vm.setText('');
+            await vi.waitFor(() => expect(stopVisible()).toBe(true));
             vm.setText('Do this next');
             await vi.waitFor(() => expect(wrapper.get<HTMLButtonElement>('[aria-label="Send after this reply"]').element.disabled).toBe(false));
+            expect(stopVisible()).toBe(false);
             await wrapper.get('[aria-label="Send after this reply"]').trigger('click');
+            await vi.waitFor(() => expect(stopVisible()).toBe(true));
             expect(noticesTarget.textContent).toContain('Do this next');
             beforeSendAction.apply = async () => { entered.resolve(); await hook.promise; };
             await wrapper.setProps({ loading: false, streaming: false, queueAfter: undefined });

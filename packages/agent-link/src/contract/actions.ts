@@ -45,6 +45,7 @@ export const actions = {
 
     cancelTurn: { method: 'POST', path: '/api/threads/:thread/turns/:turn/cancel', class: 'stop' },
 
+    openApp: { method: 'POST', path: '/api/bindings/:binding/open-app', class: 'send' },
     createThread: { method: 'POST', path: '/api/threads', class: 'send' },
     deleteThread: { method: 'DELETE', path: '/api/threads/:thread', class: 'send' },
     sendMessage: { method: 'POST', path: '/api/threads/:thread/messages', class: 'send' },

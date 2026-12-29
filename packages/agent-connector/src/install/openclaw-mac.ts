@@ -13,7 +13,7 @@ export const OPENCLAW_DMG = {
     bytes: 236159454,
 };
 
-const requirement = 'anchor apple generic and identifier "ai.openclaw.mac" and certificate leaf[subject.OU] = "FWJYW4S8P8"';
+export const OPENCLAW_REQUIREMENT = 'anchor apple generic and identifier "ai.openclaw.mac" and certificate leaf[subject.OU] = "FWJYW4S8P8"';
 type Report = (status: InstallReport) => void;
 
 export function openClawApp(home: string): string | undefined {
@@ -52,7 +52,7 @@ export async function installMacApp(context: Context, report: Report, signal: Ab
     };
     const verify = async (app: string) => {
         report({ phase: 'checking', sentence: 'Verifying OpenClaw.' });
-        await checked('/usr/bin/codesign', ['--verify', '--strict', '-R=' + requirement, app],
+        await checked('/usr/bin/codesign', ['--verify', '--strict', '-R=' + OPENCLAW_REQUIREMENT, app],
             'Couldn’t verify the OpenClaw app. Download a new copy from OpenClaw.');
         await checked('/usr/sbin/spctl', ['--assess', '--type', 'execute', app],
             'macOS couldn’t verify OpenClaw. Check your connection and try again.');

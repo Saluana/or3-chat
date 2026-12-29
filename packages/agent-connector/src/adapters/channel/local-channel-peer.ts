@@ -110,6 +110,17 @@ function channelCaller(file: string, options: LocalChannelPeerOptions) {
   }
 }
 
+/** Probe the actual profile's channel without registering a callback or creating a chat. */
+export async function localChannelReady(stateDir: string): Promise<boolean> {
+  const file = join(stateDir, CHANNEL_PEER_DIRECTORY, CHANNEL_PEER_FILE)
+  try {
+    const result = await channelCaller(file, { timeoutMs: 1000 })<unknown>('diagnostics', {})
+    return isRecord(result) && typeof result.pending === 'number'
+  } catch {
+    return false
+  }
+}
+
 /**
  * Listing does not start a callback listener or send any binding information. An OpenClaw that answers
  * but can't list is an older one with a single agent. One that doesn't answer throws.

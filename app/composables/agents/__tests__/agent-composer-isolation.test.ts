@@ -156,16 +156,18 @@ describe('agent thread composer', () => {
         expect(JSON.stringify({ ...localStorage })).not.toContain('private plan');
     });
 
-    it('keeps Stop beside Send while the agent works, edits a queued message without touching the draft', async () => {
+    it('swaps Stop for Send while typing, restores Stop after queueing and edits a queued message without touching the draft', async () => {
         const { wrapper } = mountComposer();
         await session.sendMessage(THREAD, { text: 'First' });
         await flushPromises();
         expect(wrapper.find('[aria-label="Stop generation"]').exists()).toBe(true);
         await type(wrapper, 'second thought');
-        expect(wrapper.findAll('[aria-label="Stop generation"]').length).toBeGreaterThan(0);
+        expect(wrapper.find('[aria-label="Stop generation"]').exists()).toBe(false);
         await wrapper.get('[aria-label="Send after this reply"]').trigger('click');
         await flushPromises();
         expect(connector.sends()).toHaveLength(1);
+        expect(wrapper.find('[aria-label="Stop generation"]').exists()).toBe(true);
+        expect(wrapper.find('[aria-label="Send after this reply"]').exists()).toBe(false);
         expect(wrapper.get('.agent-queue__text').text()).toBe('second thought');
         await type(wrapper, 'my new draft');
         const originalId = session.state.queue[THREAD]![0]!.id;

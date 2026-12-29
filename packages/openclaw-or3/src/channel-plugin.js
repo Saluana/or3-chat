@@ -49,7 +49,7 @@ function messageText(message) {
     .join("\n");
 }
 
-/** Some models mark text between steps as commentary. OR3 shows it with the thinking. */
+/** Some models mark text between steps as commentary. Omit it as in the live stream. */
 function narration({ textSignature }) {
   try {
     return JSON.parse(textSignature).phase === "commentary";

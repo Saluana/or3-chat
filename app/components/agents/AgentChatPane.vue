@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { createReusableTemplate } from '@vueuse/core';
 import { useNuxtApp, useToast } from '#imports';
 import type { AgentAnswers, AgentMessage, ApprovalRequest } from '~~/shared/agents/types';
 import { useTranscriptMarkdown } from '~/components/chat/useTranscriptMarkdown';
@@ -60,7 +61,9 @@ const {
 } = viewport;
 defineExpose({ captureViewState, restoreViewState });
 const { enteringMessageKeys, animateMessages, resetArrival, onMessageArrivalEnd } = useMessageArrival();
-type Row = { id: string; key?: string; message?: AgentMessage; request?: ApprovalRequest };
+type TurnDetails = { requestId: string; startedAt: number; questions: ApprovalRequest[] };
+type Row = { id: string; key?: string; message?: AgentMessage; request?: ApprovalRequest; details?: TurnDetails };
+const [DefineActivity, TurnActivity] = createReusableTemplate<{ details: TurnDetails }>();
 const messageKey = (row: Row) => row.key ?? row.id;
 const boxClass = computed(() => ['chat-input agent-composer pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2',
     composerShell.value?.dropperClass]);
@@ -169,38 +172,30 @@ const replyKeys = computed(() => {
 });
 const waitingFor = computed(() => !approvals.value.length ? undefined : name.value +
     (approvals.value.some(({ kind }) => kind === 'approval') ? ' needs your permission' : ' has a question'));
-/** A closed question leaves one line behind. An answer sent as a message, and Stop, already speak for themselves. */
+/** Keep the question and answer together. An answer sent as a message, and Stop, already speak for themselves. */
 const closed = computed(() => session.state.approvals.filter(a => a.threadId === thread.value?.id && a.kind === 'question' &&
     a.status !== 'pending' && !(a.detached && a.status === 'answered') &&
     !(a.status === 'cancelled' && session.state.turns[a.requestId]?.state === 'cancelled')));
 const requestRow = (request: ApprovalRequest): Row => ({ id: `${request.kind}:${request.approvalId}`, request });
 /** Whatever is waiting for the owner comes last, so the newest text never pushes it out of reach. */
 const rows = computed<Row[]>(() => {
-    const list = displayMessages.value;
-    const closedByRequest = new Map<string, Row[]>();
-    for (const question of closed.value) {
-        const bucket = closedByRequest.get(question.requestId);
-        const item = requestRow(question);
-        if (bucket) bucket.push(item);
-        else closedByRequest.set(question.requestId, [item]);
-    }
-    const lastIndex = new Map<string, number>();
-    if (closedByRequest.size) {
-        for (let i = 0; i < list.length; i++) {
-            const requestId = list[i]!.requestId;
-            if (requestId && closedByRequest.has(requestId)) lastIndex.set(requestId, i);
-        }
-    }
+    // Attach activity to the first reply, or to the prompt while a question is
+    // pending or a turn ended without an assistant message.
+    const owners = new Map<string, Row>();
     const keys = replyKeys.value;
-    const result: Row[] = [];
-    for (let index = 0; index < list.length; index++) {
-        const message = list[index]!;
-        result.push({ id: message.id, key: keys.get(message.id), message });
+    const result = displayMessages.value.map(message => {
+        const row: Row = { id: message.id, key: keys.get(message.id), message };
         const { requestId } = message;
-        if (requestId && lastIndex.get(requestId) === index) {
-            result.push(...closedByRequest.get(requestId)!);
+        if (!requestId) return row;
+        const prior = owners.get(requestId);
+        if (row.key || (!prior && message.role === 'user')) {
+            row.details = { requestId, startedAt: prior?.details?.startedAt ?? message.createdAt, questions: [] };
+            if (prior) delete prior.details;
+            owners.set(requestId, row);
         }
-    }
+        return row;
+    });
+    for (const question of closed.value) owners.get(question.requestId)?.details?.questions.push(question);
     for (const request of approvals.value) result.push(requestRow(request));
     return result;
 });
@@ -232,19 +227,19 @@ async function decide(id: string, option: string, answers?: AgentAnswers) {
 // streaming row changes, without retaining discarded threads.
 const rendered = new WeakMap<AgentMessage, { reasoning?: string; message: ReturnType<typeof ensureUiMessage> }>();
 function toUi(row: AgentMessage) {
-    const reasoning = row.role === 'assistant' && row.requestId ? session.state.reasoning[row.requestId] : undefined;
+    const key = replyKeys.value.get(row.id);
+    const reasoning = key && row.requestId ? session.state.reasoning[row.requestId] : undefined;
     const cached = rendered.get(row);
-    if (cached && cached.reasoning === reasoning) return cached.message;
+    if (cached && cached.reasoning === reasoning && cached.message.id === (key ?? row.id)) return cached.message;
     const message = ensureUiMessage({
-        id: replyKeys.value.get(row.id) ?? row.id, role: row.role, text: row.content, pending: row.streaming, reasoning_text: reasoning ?? null,
+        id: key ?? row.id, role: row.role, text: row.content, pending: row.streaming, reasoning_text: reasoning ?? null,
     });
     if (!row.streaming) rendered.set(row, { reasoning, message });
     return message;
 }
-/** Thinking from a request that ended without a reply still has a place to be read. */
-const strayReasoning = (row: AgentMessage) => row.role === 'user' && row.requestId && turn.value?.requestId !== row.requestId &&
-    !messages.value.some(m => m.role === 'assistant' && m.requestId === row.requestId)
-    ? session.state.reasoning[row.requestId] : undefined;
+function hasActivity(requestId: string) {
+    return session.state.plans[requestId]?.entries.length || session.state.activityByRequest[requestId]?.length;
+}
 const prefetchRange = useTranscriptMarkdown({
     messages: displayMessages, toUi, scrollContentKey, viewActive, viewport,
     theme: $theme.current, paused: working,
@@ -377,6 +372,19 @@ watch(() => last.value?.id, (id, previous) => {
     <main ref="container" :aria-label="name" @keydown="reviewRequest" :aria-keyshortcuts="approvals.length ? 'Meta+Shift+. Control+Shift+.' : undefined" :data-or3-agent-thread="viewActive ? thread?.id : undefined" v-bind="containerProps" class="agent-chat chat-container-root relative flex h-full min-h-0 w-full flex-col overflow-hidden [container:chat-pane/size] text-[color:var(--md-on-surface)]">
         <template v-if="thread && binding">
             <span class="sr-only" role="status" aria-atomic="true">{{ announcement }}</span>
+            <DefineActivity v-slot="{ details }">
+                <AgentToolActivity v-if="hasActivity(details.requestId)"
+                    :steps="session.state.plans[details.requestId]?.entries"
+                    :calls="session.state.activityByRequest[details.requestId] ?? []" :started-at="details.startedAt"
+                    :active="working && turn?.requestId === details.requestId"
+                    :awaiting-decision="approvals.some(a => a.requestId === details.requestId && !a.detached)" />
+                <dl v-if="details.questions.length" class="my-3 space-y-3 text-sm">
+                    <div v-for="question in details.questions" :key="question.approvalId" class="agent-answered wrap-anywhere">
+                        <dt class="text-(--md-on-surface-variant)">{{ question.summary }}</dt>
+                        <dd class="mt-1 whitespace-pre-wrap font-medium">{{ closedAs(question) }}</dd>
+                    </div>
+                </dl>
+            </DefineActivity>
             <!-- Connector echoes and replay can replace keys inside the list. -->
             <ChatTranscript
                 v-if="rows.length"
@@ -393,12 +401,8 @@ watch(() => last.value?.id, (id, previous) => {
                 @prefetch-range="prefetchRange"
                 @arrival-end="onMessageArrivalEnd"
             >
-                <template #default="{ item: { message, request } }">
-                    <p v-if="request && request.status !== 'pending'" class="agent-answered">
-                        <span class="truncate" :title="request.summary">{{ request.summary }}</span>
-                        <span class="shrink-0" :title="closedAs(request)">{{ closedAs(request) }}</span>
-                    </p>
-                    <AgentApprovalCard v-else-if="request" class="agent-request" :approval="request" :agent-name="name"
+                <template #default="{ item: { message, request, details } }">
+                    <AgentApprovalCard v-if="request" class="agent-request" :approval="request" :agent-name="name"
                         :draft="request.kind === 'question' ? session.answerDraft(request.approvalId) : undefined"
                         :busy="Boolean(session.state.deciding[request.approvalId])"
                         :error="session.state.decisionErrors[request.approvalId]"
@@ -416,6 +420,9 @@ watch(() => last.value?.id, (id, previous) => {
                             @retry="composer?.reviewAgentRetry()"
                             @fork="fork"
                             @reuse-text="composer?.reuseAgentText($event)">
+                            <template v-if="message.role === 'assistant' && details && (hasActivity(details.requestId) || details.questions.length)" #agent-activity>
+                                <TurnActivity :details="details" />
+                            </template>
                             <template v-if="message.role === 'assistant' && !message.streaming && !message.incomplete && message.createdAt" #agent-receipt>
                                 <AgentMessageTime :at="message.createdAt" />
                             </template>
@@ -426,16 +433,14 @@ watch(() => last.value?.id, (id, previous) => {
                                 </div>
                             </template>
                         </ChatMessage>
-                        <AgentToolActivity
-                            v-if="message.role === 'user' && message.requestId &&
-                                (session.state.plans[message.requestId]?.entries.length || session.state.activityByRequest[message.requestId]?.length)"
-                            :steps="session.state.plans[message.requestId]?.entries"
-                            :calls="session.state.activityByRequest[message.requestId] ?? []" :started-at="message.createdAt"
-                            :active="working && turn?.requestId === message.requestId"
-                            :awaiting-decision="approvals.some(a => a.requestId === message.requestId && !a.detached)" />
-                        <p v-else-if="waiting && message.id === last?.id && progress && progress !== 'Thinking'"
+                        <div v-if="message.role === 'user' && details && (session.state.reasoning[details.requestId] || hasActivity(details.requestId) || details.questions.length)"
+                            class="px-[var(--agent-chat-inset)]">
+                            <ReasoningAccordion v-if="session.state.reasoning[details.requestId]" :content="session.state.reasoning[details.requestId]" />
+                            <TurnActivity :details="details" />
+                        </div>
+                        <p v-else-if="waiting && message.id === last?.id && progress && progress !== 'Thinking' &&
+                            (!message.requestId || !hasActivity(message.requestId))"
                             class="truncate px-4 pt-3 text-sm text-(--md-on-surface-variant) sm:px-7" :title="progress">{{ progress }}</p>
-                        <ReasoningAccordion v-if="strayReasoning(message)" class="px-4" :content="strayReasoning(message)" />
                         <p v-if="failure && !thread.errorCode && message.id === last?.id" role="alert" class="wrap-anywhere px-4 py-3 text-sm text-error">{{ failure }}</p>
                     </template>
                 </template>
@@ -507,6 +512,4 @@ watch(() => last.value?.id, (id, previous) => {
     pointer-events: auto;
 }
 .agent-dock:not(:empty) { padding-bottom: 0.5rem; }
-.agent-answered { display: flex; gap: 0.5rem; padding-inline: var(--agent-chat-inset); font-size: 0.8125rem; color: var(--md-on-surface-variant); }
-.agent-answered > :last-child { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 </style>

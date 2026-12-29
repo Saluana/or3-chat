@@ -13,7 +13,7 @@
                 'chat-input-main--agent': agentMode,
                 'chat-input-main--has-attachments': uploadedImages.length > 0 || largeTextBlocks.length > 0 || attachmentTrayCollapsing,
                 'chat-input-main--has-compat': modelCannotReadAttachments && !streaming,
-                'chat-input-main--extra-action': showTouchQuote || (canQueue && hasSendableDraft),
+                'chat-input-main--extra-action': showTouchQuote,
             },
             mainContainerProps?.class || '',
         ]"
@@ -356,10 +356,6 @@
                         @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
                         :aria-label="alreadyQuoted ? 'Quoted' : 'Quote'"
                         :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage" />
-                <UButton v-if="(agentMode || canQueue) && showStop && hasSendableDraft" v-bind="stopButtonProps" class="chat-input-stop-btn me-2 sm:me-0"
-                    type="button" aria-label="Stop generation" @click="handleStopClick">
-                    <UIcon :name="iconStop" class="w-4 h-4" />
-                </UButton>
                 <div class="or3-view-stack">
                     <Transition name="or3-fade" @before-leave="makeLeavingInert">
                     <UButton

@@ -39,7 +39,7 @@ test("follows one run: text, thinking, steps, and nothing from other runs", asyn
   const first = await live.read("r1", 0);
   assert.deepEqual(first.events.map(({ type, delta, status, title }) => [type, delta ?? status, title].filter(Boolean)), [
     ["thinking", "Hmm"], ["text", "Let me look."], ["tool", "running", "Exec: print text"], ["tool", "failed", "Exec"],
-    ["thinking", "\n\nChecking the log."], ["text", "\n\nDone."], ["usage"],
+    ["text", "\n\nDone."], ["usage"],
   ]);
   // A lost response is read again unchanged, even when more was written meanwhile.
   event("assistant", { text: "Done. Really.", itemId: "b" });
@@ -51,6 +51,16 @@ test("follows one run: text, thinking, steps, and nothing from other runs", asyn
   live.finish("r1");
   assert.equal((await waiting).done, true);
   assert.equal((await live.read("nope", 0)).known, false);
+});
+
+test("commentary alone never creates a thinking block or displaces the final answer", async () => {
+  const live = createOr3Live({ settleMs: 1, waitMs: 20 });
+  live.open("r1");
+  live.handle({ runId: "r1", stream: "assistant", data: { phase: "commentary", text: "Looking now." } });
+  live.handle({ runId: "r1", stream: "assistant", data: { phase: "final_answer", text: "Found it." } });
+  live.finish("r1");
+  const { events } = await live.read("r1", 0);
+  assert.deepEqual(events.map(({ type, delta }) => [type, delta]), [["text", "Found it."]]);
 });
 
 test("runs everyday commands and skills, and refuses the rest of what OpenClaw knows", () => {

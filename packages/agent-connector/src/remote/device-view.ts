@@ -20,6 +20,7 @@ function binding(b: AgentBinding): AgentBinding {
     return {
         id: b.id, schemaVersion: b.schemaVersion, ownerId: b.ownerId, workspaceId: b.workspaceId, hostName: b.hostName, agentKey: b.agentKey,
         displayName: profileDisplayName(b), avatar: b.avatar, profileId: 'default', protocol: b.protocol, status: b.status, capabilities,
+        ...(b.canOpenApp === true && { canOpenApp: true }),
         // Keep an unused hatch private on the host.
         bird: b.bird?.mode === 'preset' ? { mode: 'preset', id: b.bird.id } :
             b.bird?.mode === 'hatched' ? b.bird : b.bird?.mode === 'base' ? { mode: 'base' } : undefined,
@@ -61,6 +62,7 @@ const shown: Record<string, (value: never, viewer: Viewer) => unknown> = {
         list.filter((item) => shared(item.thread.bindingId)).map((item) => ({ ...item, thread: thread(item.thread) })),
     // One chat. Access to it was checked before it was read.
     thread,
+    opened: (value: unknown) => value === true,
     approvals: (list: ApprovalRequest[], { deviceId }) => list.map((item) => approval(item, deviceId)),
     approval: (item: ApprovalRequest, { deviceId }) => approval(item, deviceId),
     ...Object.fromEntries([

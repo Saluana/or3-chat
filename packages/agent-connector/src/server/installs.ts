@@ -15,9 +15,9 @@ interface Run { state: InstallState; stop: AbortController; done: Promise<void>;
 /** "90 MB", "4 GB", "1.5 GB" */
 const size = (bytes: number) => bytes >= 999_500_000
     ? Number((bytes / 1e9).toFixed(1)).toLocaleString('en-US') + ' GB' : Math.max(1, Math.round(bytes / 1e6)) + ' MB';
-function describe({ what, from, downloadBytes, diskBytes, note }: InstallPlan) {
+function describe({ from, downloadBytes, diskBytes, note }: InstallPlan) {
     return [
-        `${what[0]?.toUpperCase()}${what.slice(1)}, from ${from}.`,
+        `From ${from}.`,
         downloadBytes === undefined ? '' : `Download: ${size(downloadBytes)}.`,
         diskBytes === undefined ? '' : `Space used: ${size(diskBytes)}.`,
         note ?? '',
@@ -84,8 +84,14 @@ export class AgentInstalls {
         const plan = await installer.plan(signal);
         if (!plan) return true;
         if (!isInstallPlan(plan) || plan.agentKey !== installer.agentKey) throw new InstallError('This didn’t finish. Try again.');
+        const resume = plan.kind === 'hand_over' && plan.agentKey === 'openclaw';
+        const action = plan.kind === 'update' ? 'Update' : 'Install';
         const allowed = await this.#prompts.ask({
-            kind: 'install', title: `Install ${plan.what}?`, message: describe(plan), confirm: 'Install', cancel: 'Cancel',
+            kind: 'install',
+            title: resume ? 'Continue OpenClaw setup?' : `${action} ${plan.what}?`,
+            message: resume ? `${plan.what}. ${describe(plan)}` : describe(plan),
+            confirm: resume ? 'Continue' : action,
+            cancel: 'Cancel',
         }, signal);
         if (allowed) await installer.install(plan, report, signal);
         return allowed;

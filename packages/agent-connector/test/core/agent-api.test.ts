@@ -12,7 +12,7 @@ const runtime = {
     resolve: () => true, cancel: () => true,
 } as unknown as AdapterRuntime;
 
-async function setup(t: TestContext, options: { installers?: AgentInstaller[] } = {}) {
+async function setup(t: TestContext, options: { installers?: AgentInstaller[]; runtime?: AdapterRuntime } = {}) {
     const f = fixture(t);
     const api = new AgentApi({ store: f.store, runtime, ...options });
     await api.start();
@@ -80,6 +80,95 @@ test('a locked device can read and stop, but not send', async (t) => {
     assert.equal((await f.ask('GET', '/api/state')).code, 'locked');
     f.linked.access = undefined;
     assert.equal((await f.ask('GET', messages)).code, 'removed');
+});
+
+test('desktop startup is ready before a slow agent and manual reconnect shares the pending retry', async t => {
+    const f = fixture(t);
+    let finish!: () => void;
+    const started = new Promise<void>(resolve => {
+        finish = resolve;
+    });
+    let launches = 0;
+    const api = new AgentApi({ store: f.store, runtime: {
+        ...runtime,
+        async reconnectBinding() {
+            launches++;
+            await started;
+        },
+    } });
+    t.after(async () => { finish(); await api.close(); });
+    f.store.createBinding(binding('paused'));
+    f.store.setBindingStatus(owner, 'paused', 'paused');
+    await api.start({ recoverBindings: true, backgroundRecovery: true });
+    await t.waitFor(() => assert.equal(launches, 1));
+    assert.equal(f.store.getBinding(owner, 'binding').status, 'offline');
+    const window = api.connect({ kind: 'owner', from: 'window' });
+    const retry = window.request({ method: 'POST', path: connectorApi.reconnect('binding'), body: {} });
+    await wait(10);
+    finish();
+    assert.equal((await retry).status, 200);
+    assert.equal(launches, 1);
+    assert.equal(f.store.getBinding(owner, 'binding').status, 'connected');
+    assert.equal(f.store.getBinding(owner, 'paused').status, 'paused');
+});
+
+test('opening an app requires a current, shared binding and only returns confirmation', async (t) => {
+    const launches: string[] = [];
+    const f = await setup(t, { runtime: {
+        ...runtime, canOpenApp: (_binding, linked) => linked,
+        async openApp(binding, _signal, requireCurrent, linked) {
+            requireCurrent();
+            assert.equal(linked, true);
+            launches.push(binding.id);
+        },
+    } });
+    const path = connectorApi.openApp('binding');
+    const signed = { signed: true };
+    const open = () => f.ask('POST', path, f.generations, signed);
+    assert.equal((await f.ask('GET', '/api/state')).bindings[0].canOpenApp, true);
+    assert.equal(f.store.getBinding(owner, 'binding').canOpenApp, undefined);
+    assert.equal((await f.ask('POST', path, f.generations)).code, 'signature_required');
+    f.access.unlocked = false;
+    assert.equal((await open()).code, 'locked');
+    f.access.unlocked = true;
+    f.access.agentIds = [];
+    assert.equal((await open()).code, 'agent_not_shared');
+    f.access.agentIds = ['binding'];
+    assert.equal((await f.ask('POST', path, { ...f.generations, url: 'file:///tmp/test' }, signed)).status, 400);
+    assert.equal((await f.ask('POST', path, { ...f.generations, bindingGeneration: 2 }, signed)).code, 'stale_authority');
+    const local = f.api.connect({ kind: 'local' });
+    assert.equal((await local.request({ method: 'POST', path, body: f.generations })).status, 409);
+    assert.deepEqual(await open(), { status: 200, opened: true });
+    assert.equal((await open()).status, 429);
+    f.store.createBinding({ ...binding('second'), agentKey: 'hermes' });
+    f.access.agentIds = ['binding', 'second'];
+    assert.deepEqual(await f.ask('POST', connectorApi.openApp('second'), f.generations, signed), { status: 200, opened: true });
+    assert.equal((await open()).status, 429);
+    f.store.setBindingStatus(owner, 'binding', 'offline');
+    assert.equal((await f.ask('GET', '/api/state')).bindings[0].canOpenApp, undefined);
+    assert.equal((await open()).status, 409);
+    assert.deepEqual(launches, ['binding', 'second']);
+});
+
+test('a device losing access while the app is being verified cannot launch it', async (t) => {
+    const f = await setup(t, { runtime: {
+        ...runtime, canOpenApp: () => true,
+        async openApp(_binding, _signal, requireCurrent) {
+            f.access.unlocked = false;
+            requireCurrent();
+        },
+    } });
+    assert.equal((await f.ask('POST', connectorApi.openApp('binding'), f.generations, { signed: true })).code, 'locked');
+});
+
+test('a local launch error never sends a dashboard URL to the client', async (t) => {
+    const f = await setup(t, { runtime: {
+        ...runtime, canOpenApp: () => true,
+        async openApp() { throw new Error('http://localhost:9999/#private'); },
+    } });
+    const result = await f.ask('POST', connectorApi.openApp('binding'), f.generations, { signed: true });
+    assert.equal(result.code, 'open_app_failed');
+    assert.doesNotMatch(JSON.stringify(result), /private|localhost/);
 });
 
 test('a device never reaches host-only actions, including the permission level', async (t) => {
@@ -229,7 +318,8 @@ test('installing waits for the Mac app’s own dialog', async (t) => {
     assert.equal((await start()).status, 200);
     await wait(5);
     const [prompt] = await prompts();
-    assert.equal(prompt.message, 'Codex 1.0, from OpenAI. Download: 90 MB.');
+    assert.equal(prompt.title, 'Install Codex 1.0?');
+    assert.equal(prompt.message, 'From OpenAI. Download: 90 MB.');
     const answer = { method: 'POST', path: `/api/prompts/${prompt.id}/answer`, body: { allow: true } };
     assert.equal(((await window.request(answer)).body as any).code, 'mac_app_required');
     assert.equal((await window.request({ method: 'GET', path: '/api/prompts' })).status, 403);
@@ -272,7 +362,7 @@ test('the installer signs its agent in, and says how big things are in plain siz
     await window.request({ method: 'POST', path: '/api/installs', body: { agentKey: 'hermes' } });
     await wait(5);
     const [prompt] = f.api.prompts.list();
-    assert.equal(prompt!.message, 'Hermes 1.0, from Nous Research. Download: 1.5 GB. Space used: 4 GB.');
+    assert.equal(prompt!.message, 'From Nous Research. Download: 1.5 GB. Space used: 4 GB.');
     f.api.prompts.answer(prompt!.id, true);
     await wait(5);
     assert.equal((await install()).phase, 'needs_sign_in');

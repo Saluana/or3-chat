@@ -70,8 +70,8 @@ export function createOr3Live({ now = Date.now, settleMs = 60, waitMs = WAIT_MS,
       const record = runs.get(runId);
       if (!record || !data) return;
       if (stream === "assistant") {
-        // Narration between steps is not part of the answer.
-        write(record, data.phase === "commentary" ? "thinking" : "text", data);
+        // Match saved history. Intermediate narration is neither reasoning nor the reply.
+        if (data.phase !== "commentary") write(record, "text", data);
       } else if (stream === "thinking") {
         write(record, "thinking", data);
       } else if (stream === "item" && typeof data.toolCallId === "string" && data.name !== "ask_user") {

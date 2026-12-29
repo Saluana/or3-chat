@@ -67,16 +67,23 @@ describe('setting up a cloud agent', () => {
 
     it('offers setup instructions without creating cloud invitations on a local Mac', async () => {
         await start({ agents: [] });
-        const wrapper = mount(CloudAgentAdd, { props: { active: false, localMac: true }, global });
+        const wrapper = mount(CloudAgentAdd, { props: { active: false, localMac: true }, global, attachTo: document.body });
         expect(wrapper.findAll('[data-provider]').map(r => r.attributes('data-provider'))).toEqual(['chatgpt', 'muse']);
         for (const provider of ['chatgpt', 'muse']) {
+            const name = provider === 'muse' ? 'Muse' : 'ChatGPT Dot';
+            expect(wrapper.get(`[data-provider="${provider}"]`).attributes('aria-label')).toBe('Set up ' + name);
             await wrapper.get(`[data-provider="${provider}"]`).trigger('click');
             await wrapper.setProps({ active: true });
+            expect(wrapper.get('[data-cloud-intro] h3').text()).toBe('Connect ' + name);
+            expect(wrapper.findAll('[data-cloud-intro] li')).toHaveLength(3);
+            expect(wrapper.get('desktop-account-item-stub').attributes()).toHaveProperty('primary');
             expect(wrapper.get('[data-cloud-intro]').text()).toContain(provider === 'muse' ? 'Paste the setup prompt' : 'ChatGPT Plugins');
             expect(wrapper.findComponent(CloudAgentSetup).exists()).toBe(false);
             await wrapper.get('[data-back-agents]').trigger('click');
             await wrapper.setProps({ active: false });
+            expect(document.activeElement).toBe(wrapper.get(`[data-provider="${provider}"]`).element);
         }
+        wrapper.unmount();
     });
 
     it('goes one step at a time, with one main button at most, from the invitation to the answer', async () => {
@@ -572,6 +579,21 @@ describe('the sidebar and details', () => {
         expect(rows()).toEqual(['two']);
         await wrapper.setProps({ query: '' });
         expect(rows()).toEqual(['grok-1']);
+    });
+
+    it.each([
+        ['muse', 'Open Muse', 'https://muse.ai/'],
+        ['chatgpt', 'Open ChatGPT', 'https://chatgpt.com/'],
+    ] as const)('links to %s from active connections only', async (provider, label, url) => {
+        const { cloud, server } = await start({ agents: [cloudAgentRow({ provider, id: 'my-app', status: 'active' })] });
+        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'my-app' }, global });
+        const link = wrapper.get('a[data-open-service]');
+        expect(link.text()).toBe(label);
+        expect(link.attributes()).toMatchObject({ href: url, target: '_blank', rel: 'noopener noreferrer' });
+        server.setAgent('my-app', { status: 'revoked' });
+        await cloud.load();
+        await flushPromises();
+        expect(wrapper.find('[data-open-service]').exists()).toBe(false);
     });
 
     it('cancels a pending disconnect when another device disconnects instead of offering deletion in its place', async () => {

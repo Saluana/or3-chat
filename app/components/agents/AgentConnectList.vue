@@ -55,6 +55,12 @@ function newChat(card: ConnectCard) {
     return !!binding && supportsNewSession(binding);
 }
 
+function appOpener(card: ConnectCard) {
+    if (!props.app || !card.connectedBindingId || !card.presence?.online) return;
+    const binding = session.state.bindings.find(b => b.id === card.connectedBindingId);
+    if (binding?.canOpenApp && binding.status === 'connected') return () => session.openApp(binding);
+}
+
 const cardProps = (card: ConnectCard) => ({
     quick: newChat(card),
     card,
@@ -63,6 +69,7 @@ const cardProps = (card: ConnectCard) => ({
     rename: props.app && card.connectedBindingId
         ? (name: string) => session.renameAgent(card.connectedBindingId!, name) : undefined,
     app: props.app,
+    openApp: appOpener(card),
     presence: card.presence,
     userEnabled: props.userEnabled,
     // Only the row doing the work shows a spinner. A second Connect would be ignored.

@@ -11,10 +11,12 @@ by tests with a fake gateway, and everything below was also run through a live
 `2026.12.19` gateway with a scripted local model. Qualification with a real model
 provider is pending.
 
+In OR3 for Mac, expand a connected OpenClaw agent and choose **Update plugin** when available. The bundled 0.1.1 update covers both 0.1.0 channel builds and leaves linked source checkouts alone.
+
 ## The OR3 channel
 
 An OR3 chat shows the reply as it is written, with the agent's thinking and
-steps, and can stop it. It has the chat's model and thinking level, a `/` menu,
+steps, and can stop it. Intermediate narration stays out of the transcript. It has the chat's model and thinking level, a `/` menu,
 images and files in both directions, and cards for permission requests and
 questions. The connector asks the plugin what it supports, so either side can be
 updated first.

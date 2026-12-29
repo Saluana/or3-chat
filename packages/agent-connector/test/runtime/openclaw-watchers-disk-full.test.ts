@@ -52,7 +52,7 @@ async function setup(t: TestContext, { orphan = false } = {}) {
         detection: {
             homeDir: home, env: {}, pathOverride: '/test',
             fsProbe: {
-                listDirectory: () => [], isDirectory: () => true, isFile: () => true, realPath: path => path,
+                listDirectory: () => [], isDirectory: () => true, isFile: (file) => !file.endsWith('/setup-pending'), realPath: path => path,
                 isExecutable: file => file.endsWith('/openclaw'),
                 readTextFile: path => path.endsWith('openclaw.json')
                     ? '{"plugins":{"entries":{"or3":{"enabled":true}}}}' : '{"channels":["or3"]}',

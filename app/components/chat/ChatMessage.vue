@@ -234,16 +234,6 @@
                     {{ responseNotice }}
                 </p>
                 <span v-if="props.message.edited" class="block text-xs opacity-60">Edited</span>
-                <LoadingGenerating
-                    v-if="
-                        props.message.pending &&
-                        props.message.role === 'assistant' &&
-                        !hasContent &&
-                        !hasOrderedAssistantParts &&
-                        !props.message.reasoning_text
-                    "
-                    class="loading-generating"
-                />
                 <div
                     class="reasoning-accordion-wrapper"
                     v-if="
@@ -259,6 +249,17 @@
                     />
                 </div>
 
+                <slot v-if="agent && props.message.role === 'assistant'" name="agent-activity" />
+                <LoadingGenerating
+                    v-if="
+                        props.message.pending &&
+                        props.message.role === 'assistant' &&
+                        !hasContent &&
+                        !hasOrderedAssistantParts &&
+                        !props.message.reasoning_text
+                    "
+                    class="loading-generating"
+                />
                 <span
                     v-if="
                         props.message.role === 'user' &&

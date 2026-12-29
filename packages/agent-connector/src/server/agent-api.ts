@@ -186,7 +186,8 @@ export class AgentApi {
     #queueRevision = Date.now();
     #folderDialog?: AbortController;
     #signingIn = false;
-    #reconnecting = new Set<string>();
+    readonly #nextAppOpen = new Map<string, number>();
+    #reconnecting = new Map<string, Promise<{ binding: AgentBinding }>>();
     /** Turns that ended while nothing could be saved, with their conversation. */
     #unsettled = new Map<string, string>();
     #lost = new Map<string, { tries: number; at: number; timer?: NodeJS.Timeout }>();
@@ -207,10 +208,12 @@ export class AgentApi {
             () => this.#streams.broadcast({ type: 'changed', what: 'installs' }));
         this.link = opts.link?.({ store: this.store, authority: this.authority, prompts: this.prompts, api: this });
     }
-    async start({ recoverBindings = false } = {}) {
+    async start({ recoverBindings = false, backgroundRecovery = false } = {}) {
         const interrupted = recoverBindings ? this.store.reconcileOnRestart() : [];
         await this.runtime?.start?.();
-        await this.restoreBindings(interrupted);
+        // The Mac shell has a startup deadline. Its normal offline retry loop
+        // can restore these same bindings after the connector starts serving.
+        if (!backgroundRecovery) await this.restoreBindings(interrupted);
         if (this.runtime) this.runtime.onLost = (id) => this.bringBack(id);
         if (recoverBindings) this.bringAllBack();
         this.#revision = this.store.externalRevision();
@@ -268,6 +271,7 @@ export class AgentApi {
         await this.#installs.close();
         await Promise.allSettled(this.#controls.values());
         await this.runtime?.close?.();
+        await Promise.allSettled(this.#reconnecting.values());
     }
     private poll() {
         try {
@@ -312,6 +316,31 @@ export class AgentApi {
             const answer = (value: unknown): ApiResult =>
                 ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.snapshotViewer(caller)) : value });
             if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url, caller));
+            if (action.name === 'openApp') {
+                requireApi(Object.keys(body).length === 2 && !url.search);
+                const id = action.params.binding!;
+                const requireCurrent = () => {
+                    signal.throwIfAborted();
+                    this.authorize(caller, action, request.proven, body);
+                    this.requireGeneration(this.binding(id), body);
+                    return this.store.requireActiveBinding(this.ownerId, id);
+                };
+                const binding = requireCurrent();
+                const { runtime } = this;
+                requireApi(runtime?.openApp && runtime.canOpenApp?.(binding, caller.kind === 'device'), 409, 'open_app_unavailable');
+                requireApi(Date.now() >= (this.#nextAppOpen.get(binding.agentKey) ?? 0), 429, 'rate_limited');
+                this.#nextAppOpen.set(binding.agentKey, Infinity);
+                try {
+                    await runtime.openApp(binding, signal, requireCurrent, caller.kind === 'device');
+                    return answer({ opened: true });
+                } catch (error) {
+                    if (error instanceof ApiError) throw error;
+                    requireCurrent();
+                    throw new ApiError(502, 'open_app_failed');
+                } finally {
+                    this.#nextAppOpen.set(binding.agentKey, Date.now() + 3000);
+                }
+            }
             const result = await this.mutate(method, url.pathname, body, client, signal);
             if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result && !('unchanged' in result)))
                 this.#streams.refreshHost();
@@ -340,7 +369,8 @@ export class AgentApi {
                 binding.bird.lastHatch === action.params.bird, 404, 'not_found');
             return;
         }
-        if (action.name === 'createThread') bindingId = body.bindingId;
+        if (action.name === 'openApp') bindingId = action.params.binding;
+        else if (action.name === 'createThread') bindingId = body.bindingId;
         else if (action.name === 'resolveApproval') {
             const asked = this.store.getApproval(this.ownerId, action.params.approval!);
             bindingId = asked.bindingId;
@@ -487,7 +517,8 @@ export class AgentApi {
             return {
                 host,
                 toggles: { instanceEnabled, userEnabled, hostRemoteEnabled, hostGeneration },
-                bindings,
+                bindings: bindings.map(b => b.status === 'connected' && userEnabled && !host.paused &&
+                    this.runtime?.openApp && this.runtime.canOpenApp?.(b, caller.kind === 'device') ? { ...b, canOpenApp: true } : b),
                 birdIds,
                 birdPresetIds,
                 canHatch: true,
@@ -969,18 +1000,17 @@ export class AgentApi {
         const { ownerId, store, runtime } = this;
         const { id } = b;
         const host = store.requireEnabled();
-        requireApi(
-            runtime &&
-                !this.#reconnecting.has(id) &&
-                (action === 'resume'
-                    ? b.status === 'paused'
-                    : ['offline', 'needs_auth', 'error'].includes(b.status)),
-            409,
-            'agent_offline',
-        );
-        this.#reconnecting.add(id);
-        try {
+        requireApi(runtime && (action === 'resume' ? b.status === 'paused' :
+            ['offline', 'needs_auth', 'error'].includes(b.status)), 409, 'agent_offline');
+        // Manual Reconnect can arrive while the automatic retry is starting the same process.
+        const key = [id, host.hostGeneration, b.bindingGeneration, action].join(':');
+        const existing = this.#reconnecting.get(key);
+        if (existing) return existing;
+        const attempt = (async () => {
             await this.#controls.get('pause:' + id);
+            this.#ended.signal.throwIfAborted();
+            if (store.requireEnabled().hostGeneration !== host.hostGeneration ||
+                this.binding(id).bindingGeneration !== b.bindingGeneration) throw Error('stale_authority');
             const capabilities = await (action === 'resume'
                 ? runtime.resumeBinding(id)
                 : runtime.reconnectBinding(id));
@@ -995,8 +1025,12 @@ export class AgentApi {
             const binding = store.setBindingStatus(ownerId, id, 'connected', capabilities || undefined);
             runtime.bindingConnected?.(binding);
             return { binding };
+        })();
+        this.#reconnecting.set(key, attempt);
+        try {
+            return await attempt;
         } finally {
-            this.#reconnecting.delete(id);
+            this.#reconnecting.delete(key);
         }
     }
     private requireLink() {

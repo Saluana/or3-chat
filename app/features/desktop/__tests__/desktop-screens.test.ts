@@ -127,6 +127,21 @@ describe('agents on this Mac', () => {
         await see(() => expect(row(wrapper, 'strawbz')?.get('[role=status]').text()).toBe('Codex · Connected'));
     });
 
+    it('opens the connected app from details only when the Mac offers it', async () => {
+        const { session } = await mac();
+        const wrapper = mountIn(DesktopAgentsPage);
+        await see(() => expect(row(wrapper, 'Codex')).toBeTruthy());
+        const codex = session.state.bindings.find(binding => binding.agentKey === 'codex')!;
+        codex.canOpenApp = true;
+        const open = vi.spyOn(session, 'openApp').mockResolvedValue({ ok: true });
+        expect(row(wrapper, 'Codex').find('[data-open-app]').exists()).toBe(false);
+        await row(wrapper, 'Codex').get('[data-details]').trigger('click');
+        const button = row(wrapper, 'Codex').get('[data-open-app]');
+        expect(button.text()).toBe('Open Codex');
+        await button.trigger('click');
+        expect(open).toHaveBeenCalledWith(codex);
+    });
+
     it('renames an agent in its row, keeps the name after a failure, and leaves its chats alone', async () => {
         const { host, session } = await mac();
         const wrapper = mountIn(DesktopAgentsPage);
@@ -237,6 +252,30 @@ describe('agents on this Mac', () => {
         expect(host.agents.bindings.map(item => item.agentKey)).toContain('openclaw');
         await row(wrapper, 'OpenClaw').get('[data-confirm-disconnect]').trigger('click');
         await see(() => expect(host.agents.bindings.map(item => item.agentKey)).not.toContain('openclaw'));
+    });
+
+    it('updates the plugin from OpenClaw details without disconnecting or opening a chat', async () => {
+        const installer = openclaw('ready', 10);
+        const { session, host } = await mac({ installers: [installer] });
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        const claw = () => row(wrapper, 'OpenClaw');
+        await see(() => expect(claw()).toBeTruthy());
+        await claw().get('[data-install]').trigger('click');
+        await see(() => expect(claw().text()).toContain('Open chat'));
+        const ids = () => host.agents.bindings.map(binding => binding.id);
+        const before = ids();
+        const card = session.state.detected.find(item => item.agentKey === 'openclaw')!;
+        card.recoveryAction = { kind: 'update', label: 'Update plugin', instructions: '', requiresConfirmation: true };
+        await claw().get('[data-details]').trigger('click');
+        expect(claw().text()).toContain('Open chat');
+        await claw().get('[data-update-plugin]').trigger('click');
+        await see(() => expect(claw().find('[role=progressbar]').exists()).toBe(true));
+        await see(() => {
+            expect(claw().text()).toContain('Open chat');
+            expect(claw().find('[data-update-plugin]').exists()).toBe(false);
+        });
+        expect(ids()).toEqual(before);
+        expect(wrapper.emitted('open-thread')).toBeUndefined();
     });
 
     it('says one sentence after a failure and tries again', async () => {
@@ -373,6 +412,26 @@ describe('several agents of one product on this Mac', () => {
         expect(wrapper.find('form').exists()).toBe(false);
         await wrapper.get('[data-open-list]').trigger('click');
         expect(wrapper.findAll('[data-pick]')).toHaveLength(2);
+    });
+
+    it('does not silently connect another profile if the chosen one is still unavailable', async () => {
+        const connects: unknown[] = [];
+        const { session } = await mac({ installers: [openclaw()] }, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/bindings' && message.method === 'POST') connects.push(message.body);
+                const answer = await request(message, signal);
+                const body = answer.body as { catalog?: Record<string, unknown>[] };
+                return body?.catalog ? { ...answer, body: { ...body, catalog: body.catalog.map(card =>
+                    card.agentKey === 'openclaw' && card.status === 'ready' ? { ...card, profileId: 'work' } : card) } } : answer;
+            };
+        });
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        await see(() => expect(session.state.detected.some(c => c.profileId === 'work')).toBe(true));
+        await flushPromises();
+        expect(connects).toEqual([]);
     });
 
     it('has one row to install a product that several profiles are waiting for', async () => {

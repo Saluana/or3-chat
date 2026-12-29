@@ -61,6 +61,21 @@ it.each([undefined, 'ERR_RATE_LIMIT', 'ERR_STREAM_FAILURE'] as const)(
     },
 );
 
+it('places agent activity between reasoning and the answer, including while waiting', async () => {
+    const message = { id: 'pending', role: 'assistant' as const, text: '', pending: true };
+    const wrapper = mount(ChatMessage, {
+        props: { agent: true, message },
+        slots: { 'agent-activity': '<div data-activity />' },
+        global: { stubs: { ThreadChildLinks: true, ProjectMessageContext: true } },
+    });
+    try {
+        expect(wrapper.find('[data-activity] + .loading-generating').exists()).toBe(true);
+        await wrapper.setProps({ message: { ...message, reasoning_text: 'Checking', text: 'Reply' } });
+        expect(wrapper.find('.reasoning-accordion-wrapper + [data-activity] + .message-body').exists()).toBe(true);
+        expect(wrapper.find('.loading-generating').exists()).toBe(false);
+    } finally { wrapper.unmount(); }
+});
+
 it.each([false, true])('keeps Copy feedback inside the button (agent=%s)', async agent => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');

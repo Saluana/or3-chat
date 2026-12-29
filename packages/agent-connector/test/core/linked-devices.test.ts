@@ -257,6 +257,7 @@ test('every way into a chat of an agent that isn’t shared is closed', async (t
         assert.equal((await tab.ask('GET', path)).code, 'agent_not_shared', path);
     for (const path of [connectorApi.messages(id), connectorApi.models(id), connectorApi.queue(id), connectorApi.fork(id), connectorApi.freshSession(id), connectorApi.sendQueued(id, 'x')])
         assert.equal((await tab.send('POST', path, f.message('Hi'))).code, 'agent_not_shared', path);
+    assert.equal((await tab.send('POST', connectorApi.openApp('hidden'), {})).code, 'agent_not_shared');
     assert.equal((await tab.send('POST', '/api/threads', { bindingId: 'hidden' })).code, 'agent_not_shared');
     // Its chat moves on while the device listens.
     await f.owner('POST', connectorApi.messages(id), f.message('Secret plan'));

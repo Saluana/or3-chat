@@ -32,10 +32,10 @@ watch(() => ready.value && enabled.value, active => {
 }, { immediate: true });
 
 /** Installers know only the product, so its news is shown on the row whose button was pressed. */
-const pressed = ref<Record<string, string>>({});
+const pressed = ref<Record<string, { id: string; updateOnly?: boolean }>>({});
 const rowOf = (agentKey: string) => {
     const own = cards.value.filter(card => card.agentKey === agentKey).map(detectedCardId);
-    return own.find(id => id === pressed.value[agentKey]) ?? own[0] ?? agentKey;
+    return own.find(id => id === pressed.value[agentKey]?.id) ?? own[0] ?? agentKey;
 };
 const byRow = <T,>(news: Record<string, T>) => Object.fromEntries(Object.entries(news).map(([agentKey, item]) => [rowOf(agentKey), item]));
 
@@ -46,6 +46,8 @@ async function connectNext({ agentKey, profileId }: { agentKey: string; profileI
         !session.state.bindings.some(b => b.agentKey === agentKey && b.profileId === card.profileId));
     // It may turn out to have several agents, and which to add is the person's choice. So is a folder of their own.
     if (waiting.length > 1) return open && openList(agentKey);
+    // Installation reports only the product. A different profile may have been ready all along.
+    if (waiting[0] && !profileId && pressed.value[agentKey]?.id !== detectedCardId(waiting[0])) return;
     if (waiting[0]?.workingDirectory.isDefaultSafeDir) await (open ? connect : connectQuietly)(waiting[0]);
 }
 /** Only open a chat for this visit's explicit action. Background installs can also finish here. */
@@ -61,25 +63,27 @@ const { installs, errors: installErrors, start, cancel } = useInstalls(async sta
     const { agentKey, phase } = state;
     if (phase === 'failed' || !enabled.value) return void openAfter.delete(agentKey);
     // The row still shows the old button until the agents are looked at again, so it spins meanwhile.
+    const updatingPlugin = pressed.value[agentKey]?.updateOnly;
     busyCard.value = rowOf(agentKey);
     await session.rescan();
     busyCard.value = null;
     const open = openAfter.delete(agentKey);
-    if (phase === 'ready' && enabled.value) await connectNext(state, open);
+    if (!updatingPlugin && phase === 'ready' && enabled.value) await connectNext(state, open);
 });
 
 async function install(card: DetectedAgentCard, thenConnect: boolean) {
     // Installed and only signed out: "Try again" means sign in. OpenClaw signs in inside its own installer.
     if (!thenConnect && card.recoveryAction?.kind === 'sign_in' && card.agentKey !== 'openclaw') return finishSignIn(card);
-    pressed.value[card.agentKey] = detectedCardId(card);
-    if (thenConnect || props.quick) openAfter.add(card.agentKey);
+    const updateOnly = card.status === 'ready' && card.recoveryAction?.kind === 'update';
+    pressed.value[card.agentKey] = { id: detectedCardId(card), updateOnly };
+    if (!updateOnly && (thenConnect || props.quick)) openAfter.add(card.agentKey);
     delete errors.value[detectedCardId(card)];
     if (!await start(card.agentKey)) openAfter.delete(card.agentKey);
 }
 
 /** A finished install line has nothing more to say once someone has signed in. */
 async function finishSignIn(card: DetectedAgentCard) {
-    pressed.value[card.agentKey] = detectedCardId(card);
+    pressed.value[card.agentKey] = { id: detectedCardId(card) };
     const mine = visit;
     if (!await signIn(card)) return;
     if (installs.value[card.agentKey]) await cancel(card.agentKey);

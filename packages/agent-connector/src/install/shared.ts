@@ -20,6 +20,8 @@ export interface InstallerOptions {
     openclawPackageDir?: string;
     /** The Mac shell can install the signed OpenClaw app and open it for setup. */
     installOpenClawApp?: boolean;
+    /** The signed Mac bundle's dependency lock for Macs that cannot run OpenClaw.app. */
+    openClawRuntimeLock?: string;
     /** Open an https page in the person's browser, for an agent's own installer. */
     openLink?: (url: string) => Promise<void>;
     /** True while the connector has this agent's program running. */

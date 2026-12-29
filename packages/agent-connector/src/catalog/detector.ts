@@ -10,7 +10,7 @@ import { isRecord } from '../contracts/index.ts';
 import type { AgentCapabilities, AgentProtocol, WorkingDirectoryPolicy } from '../adapters/types.ts';
 import { findExecutable, nodeFsProbe } from './executables.ts';
 import type { FsProbe } from './executables.ts';
-import { managedBinDir, managedCodex, readManagedState } from './managed.ts';
+import { managedAgentsDir, managedBinDir, managedCodex, readManagedState } from './managed.ts';
 import type { ManagedHermesState } from './managed.ts';
 import {
     CODEX_ACP_PACKAGE,
@@ -455,11 +455,18 @@ function openClawPlugins(context: { probe: FsProbe }, profile: { dir: string }, 
     return found;
 }
 
-export function hasOpenClawChannel(context: { probe: FsProbe }, profile: { dir: string }): boolean {
+export function hasOpenClawChannel(
+    context: { probe: FsProbe },
+    profile: { dir: string; configPath?: string },
+    { localOnly = false } = {},
+): boolean {
     const { probe } = context;
-    const config = readJson(probe, path.join(profile.dir, 'openclaw.json')) as
+    const config = readJson(probe, profile.configPath ?? path.join(profile.dir, 'openclaw.json')) as
         | {
+              gateway?: { mode?: string };
+              channels?: { or3?: { enabled?: boolean } };
               plugins?: {
+                  enabled?: boolean;
                   entries?: Record<string, { enabled?: boolean } | null>;
                   allow?: unknown;
                   deny?: unknown;
@@ -468,7 +475,8 @@ export function hasOpenClawChannel(context: { probe: FsProbe }, profile: { dir: 
           }
         | undefined;
     // Unreadable config: enablement cannot be confirmed.
-    if (!config) return false;
+    if (!config || config.channels?.or3?.enabled === false || config.plugins?.enabled === false) return false;
+    if (localOnly && config.gateway?.mode !== undefined && config.gateway.mode !== 'local') return false;
     const { entries = {}, allow, deny, load } = config.plugins ?? {};
     const enabled = (id: string) =>
         /^[a-z0-9][a-z0-9_-]*$/i.test(id) &&
@@ -506,7 +514,8 @@ function openclawMissing(context: Context, profile: Profile, check: VersionCheck
         };
     }
     if (check.missing) return check.missing;
-    if (!context.probe.isFile(path.join(profile.dir, 'openclaw.json'))) {
+    if (!context.probe.isFile(path.join(profile.dir, 'openclaw.json')) ||
+        (profile.id === 'default' && context.probe.isFile(path.join(managedAgentsDir(context.homeDir), 'openclaw', 'setup-pending')))) {
         return {
             hint: 'OpenClaw has not been set up in this profile.',
             action: {

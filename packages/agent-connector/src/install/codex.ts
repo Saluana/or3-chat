@@ -22,6 +22,7 @@ import type { ManagedCodexCopy, ManagedCodexState } from '../catalog/managed.ts'
 import { acpHello } from './acp-check.ts';
 import { CODEX_LOCKFILE, CODEX_PACKAGE_JSON, CODEX_SIZES } from './codex-lock.ts';
 import { directorySize, removeTree, writeFileAtomic, writeState } from './files.ts';
+import { installLockedPackages } from './npm.ts';
 import { runProgram } from './process.ts';
 import {
     childEnv,
@@ -31,7 +32,6 @@ import {
     installFailure,
     requireFreeSpace,
     SENTENCES,
-    type Context,
     type InstallerOptions,
 } from './shared.ts';
 
@@ -68,26 +68,9 @@ export interface CodexInstaller extends AgentInstaller {
     rollback(): Promise<boolean>;
 }
 
-const NPM_TIMEOUT_MS = 30 * 60 * 1000;
 const SPARE_BYTES = 200 * 1024 * 1024;
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-
-/** npm ships next to Node: `<prefix>/bin/node` and `<prefix>/lib/node_modules/npm`. */
-function findNpm(nodePath: string): string | undefined {
-    const nodes = [nodePath];
-    try {
-        nodes.push(fs.realpathSync(nodePath));
-    } catch {
-        // A missing Node fails below.
-    }
-    return nodes
-        .flatMap((node) => [
-            path.join(path.dirname(node), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-            path.join(path.dirname(node), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-        ])
-        .find((candidate) => fs.existsSync(candidate));
-}
 
 export function createCodexInstaller(options: InstallerOptions = {}, source: CodexSource = CODEX_SOURCE): CodexInstaller {
     const context = installContext(options);
@@ -198,20 +181,6 @@ export function createCodexInstaller(options: InstallerOptions = {}, source: Cod
     }
 
     async function npmInstall(staging: string, adapterOnly: boolean, report: (r: InstallReport) => void, signal: AbortSignal) {
-        const npm = options.npmCliPath ?? findNpm(context.nodePath);
-        if (!npm || !fs.existsSync(npm)) {
-            throw new InstallError("OR3 couldn't find the tool it installs with. Reinstall OR3 and try again.");
-        }
-        const home = path.join(staging, '.home');
-        fs.mkdirSync(home, { mode: 0o700 });
-        writeFileAtomic(path.join(staging, 'package.json'), JSON.stringify(source.packageJson));
-        writeFileAtomic(path.join(staging, 'package-lock.json'), JSON.stringify(source.lockfile));
-        // Empty settings files, so the person's own .npmrc is never read.
-        const userConfig = path.join(home, 'user.npmrc');
-        const globalConfig = path.join(home, 'global.npmrc');
-        fs.writeFileSync(userConfig, '');
-        fs.writeFileSync(globalConfig, '');
-
         const { downloadBytes } = source.sizes[adapterOnly ? 'adapter' : 'full'];
         const downloading = 'Downloading Codex.';
         report({ phase: 'downloading', sentence: downloading, progress: 0 });
@@ -232,30 +201,7 @@ export function createCodexInstaller(options: InstallerOptions = {}, source: Cod
             });
         }, 500);
         try {
-            const result = await runProgram(
-                context.nodePath,
-                [
-                    npm,
-                    'ci',
-                    '--ignore-scripts',
-                    '--no-audit',
-                    '--no-fund',
-                    '--omit=dev',
-                    ...(adapterOnly ? ['--omit=optional'] : []),
-                    `--userconfig=${userConfig}`,
-                    `--globalconfig=${globalConfig}`,
-                    `--cache=${cache}`,
-                    `--registry=${source.registry}`,
-                    '--no-update-notifier',
-                    '--fetch-retries=2',
-                    // npm's own pauses add up to over a minute before a person hears there is no internet.
-                    '--fetch-retry-mintimeout=2000',
-                    '--fetch-retry-maxtimeout=10000',
-                    '--loglevel=error',
-                ],
-                { cwd: staging, env: childEnv(context, { HOME: home }), signal, timeoutMs: NPM_TIMEOUT_MS },
-            );
-            if (result.code !== 0) throw installFailure(new Error(result.stderr));
+            await installLockedPackages(context, staging, cache, source, signal, adapterOnly);
         } finally {
             finished = true;
             clearInterval(meter);

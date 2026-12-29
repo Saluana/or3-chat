@@ -283,13 +283,30 @@ test('a streamed Hermes sign-in failure keeps the reviewed summary for the first
     assert.deepEqual(prompts[3], [{ type: 'text', text: 'more' }]);
 });
 
+test('a pending OpenClaw setup takes precedence over an installed plugin', async (t) => {
+    const { catalog } = await setup(t, {
+        pathOverride: '/test',
+        fsProbe: {
+            listDirectory: () => [],
+            isDirectory: () => true,
+            isFile: (file) => file.endsWith('/openclaw.json') || file.endsWith('/openclaw/setup-pending'),
+            isExecutable: (file) => file.endsWith('/openclaw'),
+            realPath: (path) => path,
+            readTextFile: (file) => file.endsWith('/openclaw.json')
+                ? '{"plugins":{"entries":{"or3":{"enabled":true}}}}' : '{"channels":["or3"]}',
+        },
+    });
+    const card = catalog.find((item) => item.agentKey === 'openclaw');
+    assert.equal(card?.recoveryAction?.label, 'Finish OpenClaw setup');
+});
+
 test('catalog detection preserves version warnings and directs OpenClaw users to the local Channel plugin', async (t) => {
     const { catalog } = await setup(t, {
         pathOverride: '/test',
         fsProbe: {
             listDirectory: () => [],
             isDirectory: () => true,
-            isFile: () => true,
+            isFile: (file) => !file.endsWith('/setup-pending'),
             isExecutable: (path) => path.endsWith('/hermes') || path.endsWith('/openclaw'),
             realPath: (path) => path,
             readTextFile: (path) => (path.endsWith('/hermes_cli/__init__.py') ? '__version__ = "1.2.0"' : '{}'),
@@ -449,7 +466,7 @@ async function setupChannel(t: TestContext, features?: string[], peer: Partial<O
                 listDirectory: () => [],
                 isDirectory: () => true,
                 isExecutable: (file) => file.endsWith('/openclaw'),
-                isFile: () => true,
+                isFile: (file) => !file.endsWith('/setup-pending'),
                 realPath: (path) => path,
                 readTextFile: (path) =>
                     path.endsWith('openclaw.json')

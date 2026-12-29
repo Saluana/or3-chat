@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentPublicInstance } from 'vue';
+import { reactive, type ComponentPublicInstance } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import * as transport from '~/composables/agents/agentTransport';
 import * as linkedDevice from '~/composables/agents/linked/useLinkedDevice';
@@ -104,6 +104,19 @@ describe('AgentChatSettingsView', () => {
         expect(unsupported.wrapper.find('[data-new-session]').exists()).toBe(false);
     });
 
+    it('opens the connected profile using its current generations', async () => {
+        const binding = agentBinding({ canOpenApp: true });
+        const { wrapper, connector } = await open(binding, true);
+        const request = vi.spyOn(connector.transport, 'request').mockResolvedValueOnce({ opened: true });
+        expect(wrapper.get('[data-open-app]').text()).toBe('Open Hermes');
+        await wrapper.get('[data-open-app]').trigger('click');
+        await flushPromises();
+        expect(request).toHaveBeenCalledWith('POST', '/api/bindings/binding-1/open-app', {
+            hostGeneration: binding.hostGeneration, bindingGeneration: binding.bindingGeneration,
+        }, undefined);
+        expect(wrapper.emitted('close')).toHaveLength(1);
+    });
+
     it('opens agent settings only on the computer that runs the agent', async () => {
         const remote = await open(withDashboard(), false);
         expect(remote.wrapper.find('[data-open-dashboard]').exists()).toBe(false);
@@ -172,6 +185,26 @@ describe('AgentChatSettingsView', () => {
 
 describe('Rename agent', () => {
     afterEach(() => { vi.restoreAllMocks(); });
+
+    it('offers Open on Mac only while unlocked and online, without a local URL', async () => {
+        vi.spyOn(transport, 'agentClientKind').mockReturnValue('linked');
+        const device = reactive<Pick<NonNullable<ReturnType<typeof linkedDevice.useLinkedDevice>>, 'lock'>>({ lock: null });
+        vi.mocked(vi.spyOn(linkedDevice, 'useLinkedDevice'), { partial: true }).mockReturnValue(device);
+        const { wrapper, session } = await open({ ...withDashboard(), canOpenApp: true });
+        expect(wrapper.find('[data-open-app]').exists()).toBe(false);
+        device.lock = { state: 'unlocked', method: 'pin', until: Date.now() + 5000, remainingMs: 5000 };
+        await flushPromises();
+        expect(wrapper.find('[data-open-dashboard]').exists()).toBe(false);
+        expect(wrapper.get('[data-open-app]').text()).toBe('Open on Mac');
+        const action = vi.spyOn(session, 'openApp').mockResolvedValue({ ok: false, error: 'Couldn’t open the app.' });
+        await wrapper.get('[data-open-app]').trigger('click');
+        await flushPromises();
+        expect(action).toHaveBeenCalledOnce();
+        expect(wrapper.text()).toContain('Couldn’t open the app.');
+        session.state.status = 'reconnecting';
+        await flushPromises();
+        expect(wrapper.find('[data-open-app]').exists()).toBe(false);
+    });
 
     it('is asked of the Mac app from a workspace, and hidden where nobody can', async () => {
         vi.spyOn(transport, 'agentClientKind').mockReturnValue('linked');

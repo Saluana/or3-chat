@@ -46,6 +46,12 @@ Each ACP conversation has its own folder. The default is `~/.or3/agent-workspace
 
 ## Agent integrations
 
+The Mac installer offers **Update plugin** for older copies of `@or3/openclaw` in the default profile. An update keeps existing bindings, backs up settings, verifies the installed version and checks that the plugin loads. Linked checkouts are excluded.
+
+On Mac, startup retries offline connections in the background. **Reconnect** joins a retry already in progress. Hermes and Codex start their ACP processes on demand. For OpenClaw, the connector can start one loopback gateway per local profile with the OR3 channel enabled. It leaves remote gateways and existing listeners alone and stops only processes it started. Paused bindings stay paused.
+
+On Mac, a connected binding can advertise `canOpenApp`. `POST /api/bindings/:binding/open-app` takes the current host and binding generations. The Mac chooses the app or local dashboard and returns only `{ "opened": true }`. A linked device must be unlocked, sign the request and have access to that binding. Only a local user can start the Hermes CLI dashboard. Hermes opens the browser itself. OR3 stops dashboards it started on exit and leaves existing ones running.
+
 Enable Agent Chat before connecting or sending. The simulated agent runs in process, calls no model and accepts test messages including `[sim:unanswered_permission]`, `[sim:half_stream_disconnect]` and `[sim:duplicate_delivery]`. Hermes and Codex use the reviewed catalog and installed ACP executables. Detection and launch use trusted host settings. Browser requests cannot specify a program or environment.
 
 ### Versions and launch environment
@@ -67,6 +73,8 @@ When an ACP prompt fails because the agent is signed out, the binding changes to
 When a new session receives an authentication rejection before acceptance, the connector releases the empty session ID. Retrying in the same OR3 thread creates a new ACP session. Established sessions and uncertain deliveries retain their destinations.
 
 ### OpenClaw Channel
+
+In OR3 for Mac, choose **Install**. OR3 adds the bundled channel automatically. On supported Apple silicon Macs before macOS 26.2, a fresh install uses a private OpenClaw runtime. OR3 starts its loopback gateway on demand and opens provider setup in your default browser, which gets local administrator access to OpenClaw. OR3 waits for the channel to respond and checks for an available configured model, including a default selected during sign-in. It retries during gateway reloads and leaves other profiles alone. The commands below are for manual installations.
 
 The published `@or3/openclaw` 0.1.0 lacks the OR3 Channel. Until a channel-enabled version is published, run these commands from the OR3 Chat source checkout root. If you use `plugins.allow`, add `or3-runs` to the existing list.
 

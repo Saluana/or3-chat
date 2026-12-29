@@ -1088,6 +1088,18 @@ export function createAgentSession(options: AgentSessionOptions) {
         pendingStops.get(localId)?.(requestId);
     }
 
+    async function openApp(binding: AgentBinding): Promise<AgentActionResult> {
+        const failure = 'Couldn’t open the app on your Mac.';
+        if (!binding.canOpenApp || binding.status !== 'connected' || state.status !== 'ready')
+            return { ok: false, error: failure };
+        const result = await mutate<{ opened: boolean } | null>(
+            'POST', connectorApi.openApp(binding.id), authority(binding), failure,
+            { explain: ['open_app_unavailable', 'open_app_failed', 'rate_limited'] },
+        );
+        if (!result.ok) return result;
+        return result.value?.opened === true ? { ok: true } : { ok: false, error: failure };
+    }
+
     async function sessionModels(
         threadId: string,
         change?: { modelId: string } | { effortId: string } | { permissionId: string; confirmed: true },
@@ -2433,6 +2445,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 ? change(connectorApi.pause(bindingId), {}, 'Couldn’t pause.')
                 : change(connectorApi.resume(bindingId), {}, 'Couldn’t resume.'),
         sessionModels,
+        openApp,
         preload,
         setMuted: (threadId: string, muted: boolean) =>
             change(connectorApi.thread(threadId), { muted }, 'Couldn’t change notifications.', 'PATCH'),
