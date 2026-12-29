@@ -107,9 +107,9 @@ function validateOneOp(
  * 2. Authenticates and authorizes workspace.write.
  * 3. Records the request against the push rate limit.
  * 4. Validates each op; invalid ops become mixed 200 results.
- * 5. Forwards valid ops to the adapter.
+ * 5. Rechecks live membership, then forwards valid ops to the adapter.
  */
-export default defineSyncDataHandler('push', PushEnvelopeSchema, MAX_SYNC_PUSH_BATCH_BYTES, async (event, request, userId) => {
+export default defineSyncDataHandler('push', PushEnvelopeSchema, MAX_SYNC_PUSH_BATCH_BYTES, async (event, request, userId, authorize) => {
     recordSyncRequest(userId, 'sync:push');
 
     const adapter = getActiveSyncGatewayAdapter();
@@ -188,6 +188,7 @@ export default defineSyncDataHandler('push', PushEnvelopeSchema, MAX_SYNC_PUSH_B
         ...(request.workspaceItemCapability ? { workspaceItemCapability: request.workspaceItemCapability } : {}),
     };
 
+    await authorize();
     const adapterResult = PushResultSchema.safeParse(
         await adapter.push(event, normalizedBatch)
     );

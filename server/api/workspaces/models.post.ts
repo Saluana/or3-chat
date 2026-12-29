@@ -6,6 +6,7 @@ import { requireCan } from '../../auth/can';
 import { setNoCacheHeaders } from '../../utils/headers';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
+import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { requireWorkspaceSession } from './_helpers';
 
 const input = z.object({ workspaceId: z.string().min(1).max(256), models: WorkspaceModelChoicesSchema }).strict();
@@ -19,6 +20,8 @@ export default defineEventHandler(async event => {
     const parsed = input.safeParse(await readLimitedJsonBody(event, 640 * 1024));
     if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'Check the available models, pins and default.' });
     if (parsed.data.workspaceId !== workspace) throw createError({ statusCode: 409, statusMessage: 'The active workspace changed. Reopen model settings.' });
+    // The upload can outlast the session check.
+    await requireStorageWorkspaceAccess(event, session, workspace, 'workspace.settings.manage');
     await getWorkspaceSettingsStore(event).set(workspace, WORKSPACE_MODEL_CHOICES_KEY, JSON.stringify(parsed.data.models));
     return { ok: true };
 });

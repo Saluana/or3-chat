@@ -7,6 +7,7 @@ const gateway = vi.hoisted(() => ({
     setResponseHeader: vi.fn(),
     resolveSessionContext: vi.fn(),
     requireCan: vi.fn(),
+    requireStorageWorkspaceAccess: vi.fn(),
     isSsrAuthEnabled: vi.fn(),
     isSyncEnabled: vi.fn(),
     checkSyncRateLimit: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('h3', async (original) => ({
 }));
 vi.mock('../../../auth/session', () => ({ resolveSessionContext: gateway.resolveSessionContext }));
 vi.mock('../../../auth/can', () => ({ requireCan: gateway.requireCan }));
+vi.mock('../../../utils/storage/workspace-access', () => ({ requireStorageWorkspaceAccess: gateway.requireStorageWorkspaceAccess }));
 vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({ isSsrAuthEnabled: gateway.isSsrAuthEnabled }));
 vi.mock('../../../utils/sync/is-sync-enabled', () => ({ isSyncEnabled: gateway.isSyncEnabled }));
 vi.mock('../../../sync/gateway/registry', () => ({ getActiveSyncGatewayAdapter: gateway.getActiveSyncGatewayAdapter }));

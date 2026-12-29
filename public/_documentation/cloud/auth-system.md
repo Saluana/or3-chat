@@ -82,6 +82,12 @@ Entitlements are separate plan/feature flags resolved by a registered backend re
 
 The core server resolver in `server/auth/session.ts` verifies a registered provider session, maps the external identity through `AuthWorkspaceStore`, resolves active membership and role, and checks deployment-admin status. The result is cached on the current request. It does not directly hard-code a Convex workspace mutation.
 
+Each server process also keeps resolved sessions for up to 60 seconds to avoid repeating identity and provisioning lookups. This cache never decides access on its own. Every reuse reads the member's current role from the workspace store, so removing or downgrading someone takes effect on their next request to any worker. If the store cannot be read, the request gets a retryable `503`.
+
+Sync, Home and model settings check membership again before returning data or handing a write to the provider. A request that was already waiting when access was revoked is refused.
+
+Custom workspace stores should make `listUserWorkspaces(userId, workspaceId)` a fast, uncached lookup, because it runs on every authenticated request.
+
 Permission invalidation also fences in-flight resolution: an older lookup cannot restore a revoked role in the shared cache. Resolution retries against the current revision and returns `503` if permissions keep changing during the bounded retries.
 
 `GET /api/auth/session` keeps the `auth:session` budget for anonymous requests

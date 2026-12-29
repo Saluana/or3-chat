@@ -219,7 +219,7 @@ describe('storage signing membership continuation with real session caching', ()
         const signersStarted = new Promise<void>(resolve => { bothSigning = resolve; });
         fixture.list.mockImplementation(async () => {
             const snapshot = fixture.role ? [{ id: 'synthetic-workspace', name: 'Synthetic', role: fixture.role }] : [];
-            if (++initialReads > 2 && finalReads < 2) {
+            if (++initialReads > 4 && finalReads < 2) { // each request first checks its cached session, then its own access
                 finalReads++;
                 if (finalReads === 2) bothEntered();
                 await held;
@@ -248,7 +248,7 @@ describe('storage signing membership continuation with real session caching', ()
         if (reader.status !== 200) expect(await reader.text()).not.toContain('/synthetic-download');
         if (writer.status !== 200) expect(await writer.text()).not.toContain('/synthetic-download');
         expect(fixture.sign).toHaveBeenCalledTimes(2);
-        expect(fixture.list).toHaveBeenCalledTimes(6); // two initial reads, two stale snapshots, two independent retries
+        expect(fixture.list).toHaveBeenCalledTimes(8); // two cached-session checks, two initial reads, two stale snapshots, two independent retries
     });
 
     it.each(['unrelated-store', 'global'] as const)('handles %s invalidation during a membership read', async scope => {

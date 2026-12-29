@@ -155,6 +155,8 @@ export interface AuthWorkspaceStore {
      * Purpose:
      * Retrieves live workspace memberships. Stores may narrow the indexed lookup
      * to workspaceId. Callers still match the returned id for older providers.
+     * Never serve this from a process-local cache: cached sessions are revalidated
+     * with it on every request, so a stale row would outlive a revocation.
      */
     listUserWorkspaces(
         userId: string,

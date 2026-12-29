@@ -6,6 +6,7 @@ import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { checkSyncRateLimit, recordSyncRequest } from '../../utils/sync/rate-limiter';
 import { workspaceHomeRequestBytes, WorkspaceHomeWriteSchema, writeWorkspaceHome } from '../../workspaces/chat-home';
+import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { requireWorkspaceSession } from './_helpers';
 
 export default defineEventHandler(async (event) => {
@@ -24,5 +25,6 @@ export default defineEventHandler(async (event) => {
     if (input.data.workspaceId !== workspaceId) {
         throw createError({ statusCode: 409, statusMessage: 'The active workspace changed.' });
     }
-    return writeWorkspaceHome(event, input.data);
+    return writeWorkspaceHome(event, input.data, () =>
+        requireStorageWorkspaceAccess(event, session, workspaceId, 'workspace.settings.manage'));
 });

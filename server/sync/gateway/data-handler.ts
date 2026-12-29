@@ -9,6 +9,7 @@ import { setNoCacheHeaders } from '../../utils/headers';
 import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
+import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { requireHistoryCapability } from '../../utils/sync/history-incarnation';
 import { isSyncEnabled } from '../../utils/sync/is-sync-enabled';
 import { checkSyncRateLimit, getSyncRateLimitStats } from '../../utils/sync/rate-limiter';
@@ -17,12 +18,15 @@ import { observeSyncRequest } from '../observations';
 type Operation = 'push' | 'pull' | 'snapshot' | 'cursor';
 
 /** Common admission boundary for workspace data transfer. The adapter-specific
- * handler records the request at the point its own admission checks complete. */
+ * handler records the request at the point its own admission checks complete.
+ *
+ * Membership can be revoked while a request waits. Reads are rechecked here
+ * before delivery; mutations must await `authorize` immediately before their write. */
 export function defineSyncDataHandler<T extends { scope: { workspaceId: string } }, R>(
     operation: Operation,
     schema: ZodType<T>,
     maxBytes: number,
-    handle: (event: H3Event, request: T, userId: string) => Promise<R>
+    handle: (event: H3Event, request: T, userId: string, authorize: () => Promise<void>) => Promise<R>
 ) {
     return defineEventHandler(async (event) => {
         if (!isSsrAuthEnabled(event) || !isSyncEnabled(event)) {
@@ -53,9 +57,14 @@ export function defineSyncDataHandler<T extends { scope: { workspaceId: string }
             throw createError({ statusCode: 401, statusMessage: 'Workspace session changed' });
         }
         const workspaceId = request.data.scope.workspaceId;
-        requireCan(session, operation === 'push' ? 'workspace.write' : 'workspace.read', {
-            kind: 'workspace', id: workspaceId,
-        });
+        const permission = operation === 'push' ? 'workspace.write' : 'workspace.read';
+        requireCan(session, permission, { kind: 'workspace', id: workspaceId });
+        const authorize = () => requireStorageWorkspaceAccess(event, session, workspaceId, permission);
+        const run = async () => {
+            const result = await handle(event, request.data, userId, authorize);
+            if (operation === 'pull' || operation === 'snapshot') await authorize();
+            return result;
+        };
 
         return observeSyncRequest(event, userId, workspaceId, operation, () => {
             if (fair && (operation === 'pull' || operation === 'cursor')) {
@@ -63,7 +72,7 @@ export function defineSyncDataHandler<T extends { scope: { workspaceId: string }
                 setResponseHeader(event, 'X-RateLimit-Limit', String(result.limit));
                 setResponseHeader(event, 'X-RateLimit-Remaining', String(result.remaining));
                 enforceRateLimit(event, result);
-                return handle(event, request.data, userId);
+                return run();
             }
             const rateKey = `sync:${operation}`;
             enforceRateLimit(event, checkSyncRateLimit(userId, rateKey));
@@ -72,7 +81,7 @@ export function defineSyncDataHandler<T extends { scope: { workspaceId: string }
                 setResponseHeader(event, 'X-RateLimit-Limit', String(stats.limit));
                 setResponseHeader(event, 'X-RateLimit-Remaining', String(stats.remaining));
             }
-            return handle(event, request.data, userId);
+            return run();
         });
     });
 }

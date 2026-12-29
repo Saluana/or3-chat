@@ -30,7 +30,7 @@ const UpdateCursorSchema = z.object({
  * - Updates device cursors via registered SyncGatewayAdapter.
  * - Allows backend to safely trim oplog.
  */
-export default defineSyncDataHandler('cursor', UpdateCursorSchema, 8 * 1024, async (event, request, userId) => {
+export default defineSyncDataHandler('cursor', UpdateCursorSchema, 8 * 1024, async (event, request, userId, authorize) => {
     const adapter = getActiveSyncGatewayAdapter();
     if (!adapter) {
         throw createError({ statusCode: 500, statusMessage: 'Sync adapter not configured' });
@@ -39,7 +39,7 @@ export default defineSyncDataHandler('cursor', UpdateCursorSchema, 8 * 1024, asy
     const history = await checkHistory(event, adapter, request);
     recordSyncRequest(userId, 'sync:cursor');
 
-    // Dispatch to adapter
+    await authorize();
     await adapter.updateCursor(event, request);
 
     return { ok: true, historyIncarnation: history };

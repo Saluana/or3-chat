@@ -24,6 +24,7 @@ const fixture = vi.hoisted(() => ({
 // selection are synthetic; H3 guards, can(), roles, sync and persisted rows are real.
 // Cached-session freshness has a separate owner and is deliberately not modeled.
 vi.mock('../../../auth/session', () => ({
+    getAuthorizationRevision: () => 0,
     resolveSessionContext: async (event: H3Event) => {
         const session = {
             authenticated: true, provider: 'fixture', providerUserId: fixture.userId,
@@ -34,6 +35,7 @@ vi.mock('../../../auth/session', () => ({
         return session;
     },
 }));
+vi.mock('../../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => fixture.auth }));
 vi.mock('../../../sync/gateway/registry', () => ({ getActiveSyncGatewayAdapter: () => fixture.adapter }));
 vi.mock('../../../utils/webhooks/runtime', () => ({ emitWebhookSystemHook: async () => {} }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ auth: { enabled: true }, sync: { enabled: true }, security: { proxy: {} } }) }));
