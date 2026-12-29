@@ -140,6 +140,9 @@ async function writer() {
     const sync = getActiveSyncGatewayAdapter()!;
     const scope = { workspaceId };
     const historyIncarnation = await sync.getHistoryIncarnation!(event, scope);
+    // A signed-in push is accepted only while its user is a live member.
+    getRawDb().prepare("INSERT OR IGNORE INTO workspaces (id, name, owner_user_id) VALUES (?, 'Test', 'owner')").run(workspaceId);
+    getRawDb().prepare("INSERT OR IGNORE INTO workspace_members (id, workspace_id, user_id, role) VALUES ('owner-member', ?, 'owner', 'owner')").run(workspaceId);
     return (...ops: PendingOp[]) => sync.push(event, { historyIncarnation, scope, ops });
 }
 

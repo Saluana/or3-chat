@@ -1,5 +1,5 @@
 {
-  "sha256": "3c89a720ffa587fa3f4398de3de911cd5c26a347e8289ac928dae85dabed3709",
+  "sha256": "587ad7c8975179fe338095ce3e2033ea408ce0b8805f184e18e96d926e75ad31",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -50,9 +50,9 @@
         "mammoth": "^1.13.1",
         "nuxt": "4.7.1",
         "oidc-provider": "9.16.3",
-        "or3-provider-clerk": "0.0.17",
-        "or3-provider-s3": "0.0.23",
-        "or3-provider-sqlite": "0.0.42",
+        "or3-provider-clerk": "0.0.18",
+        "or3-provider-s3": "0.0.24",
+        "or3-provider-sqlite": "0.0.43",
         "or3-scroll": "0.1.9",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
@@ -680,9 +680,9 @@
     },
     "node_modules/optionator": {
       "node_modules/or3-provider-clerk": {
-        "version": "0.0.17",
-        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.17.tgz",
-        "integrity": "sha512-cSCYhjdfvgpv7U64NT7yQwV9Zg6/tXf3jTz6rRpZe/ZgMVH8dganJEbaymsEz0X8AcUmFJf9W6l5dylgeIY/OA==",
+        "version": "0.0.18",
+        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.18.tgz",
+        "integrity": "sha512-CEAfwEEUhdSEqSje7dEWZwXoHiK8bA9H2SqjvzCkkaoscuo+INp7eIa3qfduPFilbEpDm15edTHYtTLNnOigrA==",
         "license": "MIT",
         "dependencies": {
           "@clerk/nuxt": "3.2.1"
@@ -696,9 +696,9 @@
         }
       },
       "node_modules/or3-provider-s3": {
-        "version": "0.0.23",
-        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.23.tgz",
-        "integrity": "sha512-/NXa0IKBIRCrOnR8gihlrWsPHIn4Z7EK0F1bOKkAaxaQCqE+uoKGU0QH1Cv2F+W87Le9ey1c4ojD7oKhcp9Yqw==",
+        "version": "0.0.24",
+        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.24.tgz",
+        "integrity": "sha512-PdDNF09nvfv4mK7uZhB+RZUXpNqpV0LQM1e0fiD3Nl13bM8ya97KplnU338oD9g1vJ5vKzaJabcmBbjtEcIWBw==",
         "license": "MIT",
         "dependencies": {
           "@aws-sdk/client-s3": "^3.1194.0",
