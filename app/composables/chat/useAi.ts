@@ -5,7 +5,7 @@ import { useToast, useAppConfig, useRuntimeConfig, useUserApiKey, useActivePromp
 import { newId } from '~/db/util';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
 import { parseHashes } from '~/utils/files/attachments';
-import { COMPOSER_MESSAGE_ID, type ContentPart, type ChatMessage, type SendMessageParams, type SendResult, type ChatRequestState } from '~/utils/chat/types';
+import { COMPOSER_MESSAGE_ID, type ChatMessage, type SendMessageParams, type SendResult, type ChatRequestState } from '~/utils/chat/types';
 import { ensureUiMessage, type UiChatMessage } from '~/utils/chat/uiMessages';
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
@@ -538,12 +538,7 @@ export function useChat(
         }
         if (!ownsCurrentView()) return;
 
-        const persistedFileHashes =
-            persistedRow?.file_hashes !== null &&
-            persistedRow?.file_hashes !== undefined
-                ? persistedRow.file_hashes
-                : undefined;
-        let updated = false;
+        const persistedFileHashes = persistedRow?.file_hashes ?? undefined;
 
         const rawIdx = rawMessages.value.findIndex((m) => m.id === messageId);
         const existingRaw = rawIdx !== -1 ? rawMessages.value[rawIdx] : null;
@@ -555,7 +550,6 @@ export function useChat(
                 file_hashes: persistedFileHashes ?? existingRaw.file_hashes,
             };
             rawMessages.value.splice(rawIdx, 1, next);
-            updated = true;
         }
 
         const uiIdx = messages.value.findIndex((m) => m.id === messageId);
@@ -572,58 +566,33 @@ export function useChat(
                         : existingUi.file_hashes,
             };
             messages.value.splice(uiIdx, 1, next);
-            updated = true;
         }
 
-        if (!updated && persistedRow) {
+        if (!existingRaw && !existingUi && persistedRow) {
             try {
                 const row = persistedRow;
-                if (row.thread_id === originThreadId) {
-                    const data =
-                        (row.data as Record<string, unknown> | null) || null;
-                    const content =
-                        deriveMessageContent({
-                            content: (
-                                row as {
-                                    content?: string | ContentPart[] | null;
-                                }
-                            ).content,
-                            data,
-                        }) || finalOutput;
-                    const chatMsg: ChatMessage = {
-                        role: row.role as ChatMessage['role'],
-                        content,
-                        id: row.id,
-                        stream_id: row.stream_id ?? undefined,
-                        file_hashes: row.file_hashes ?? undefined,
-                        reasoning_text:
-                            data &&
-                            typeof data === 'object' &&
-                            typeof (data as { reasoning_text?: unknown })
-                                .reasoning_text === 'string'
-                                ? (data as { reasoning_text: string })
-                                      .reasoning_text
-                                : null,
-                        data: data || null,
-                        index:
-                            typeof row.index === 'number'
-                                ? row.index
-                                : typeof row.index === 'string'
-                                  ? Number(row.index) || null
-                                  : null,
-                        created_at:
-                            typeof row.created_at === 'number'
-                                ? row.created_at
-                                : null,
-                    };
-                    rawMessages.value.push(chatMsg);
-                    messages.value.push(
-                        ensureUiMessage({
-                            ...chatMsg,
-                            data,
-                        })
-                    );
-                }
+                const data = row.data || null;
+                const chatMsg: ChatMessage = {
+                    role: row.role as ChatMessage['role'],
+                    content: deriveMessageContent({ content: row.content, data }) || finalOutput,
+                    id: row.id,
+                    stream_id: row.stream_id ?? undefined,
+                    file_hashes: row.file_hashes ?? undefined,
+                    reasoning_text: typeof data?.reasoning_text === 'string' ? data.reasoning_text : null,
+                    data,
+                    index:
+                        typeof row.index === 'number'
+                            ? row.index
+                            : typeof row.index === 'string'
+                              ? Number(row.index) || null
+                              : null,
+                    created_at:
+                        typeof row.created_at === 'number'
+                            ? row.created_at
+                            : null,
+                };
+                rawMessages.value.push(chatMsg);
+                messages.value.push(ensureUiMessage(chatMsg));
             } catch {
                 /* intentionally empty */
             }
@@ -1591,6 +1560,24 @@ export function useChat(
         });
     }
 
+    function notifyStopUnconfirmed(): void {
+        toast.add({
+            title: 'Stop not confirmed',
+            description: 'The server did not confirm cancellation. The response may still be running.',
+            color: 'warning',
+            duration: 4000,
+        });
+    }
+
+    function notifyStopRequestFailed(): void {
+        toast.add({
+            title: 'Stop request failed',
+            description: 'Could not reach the server to confirm cancellation. The response may still be running.',
+            color: 'warning',
+            duration: 4000,
+        });
+    }
+
     const backgroundStopsInFlight = new Set<string>();
 
     /**
@@ -1661,25 +1648,13 @@ export function useChat(
                 return;
             }
             logBgStream('abort-background-unconfirmed', { jobId });
-            toast.add({
-                title: 'Stop not confirmed',
-                description:
-                    'The server did not confirm cancellation. The response may still be running.',
-                color: 'warning',
-                duration: 4000,
-            });
+            notifyStopUnconfirmed();
         } catch (error) {
             logBgStream('abort-background-request-failed', {
                 jobId,
                 error: error instanceof Error ? error.message : String(error),
             });
-            toast.add({
-                title: 'Stop request failed',
-                description:
-                    'Could not reach the server to confirm cancellation. The response may still be running.',
-                color: 'warning',
-                duration: 4000,
-            });
+            notifyStopRequestFailed();
         } finally {
             backgroundStopsInFlight.delete(jobId);
         }
@@ -1688,33 +1663,24 @@ export function useChat(
     async function confirmAdmissionStop(admissionId: string): Promise<boolean> {
         if (backgroundStopsInFlight.has(admissionId)) return false;
         backgroundStopsInFlight.add(admissionId);
-        const scope =
-            activeRequestScope?.backgroundAdmissionId === admissionId
-                ? activeRequestScope
-                : null;
-        const continuation =
-            activeContinuationScope?.backgroundAdmissionId === admissionId
-                ? activeContinuationScope
-                : null;
-        const messageId =
-            scope?.assistantMessageId ?? continuation?.assistantMessageId;
+        const request = [activeRequestScope, activeContinuationScope]
+            .find(scope => scope?.backgroundAdmissionId === admissionId) ?? undefined;
         logBgStream('abort-admission-request', {
             admissionId,
-            messageId: messageId ?? null,
+            messageId: request?.assistantMessageId ?? null,
         });
         // Cancel our own in-flight admission request immediately; the server
         // request below ensures a job that committed anyway gets cancelled.
         try {
-            const request = scope ?? continuation;
             if (request) cancelRequest(request);
         } catch {
             /* intentionally empty */
         }
         try {
             const { abortBackgroundAdmission } = await import('../../utils/chat/openrouterStream');
-            const result = await abortBackgroundAdmission(admissionId, scope?.workspaceId ?? continuation?.workspaceId);
+            const result = await abortBackgroundAdmission(admissionId, request?.workspaceId);
             if (result.aborted && (!result.state || result.state === 'aborted')) {
-                await markBackgroundStopped(scope ?? continuation ?? undefined);
+                await markBackgroundStopped(request);
                 logBgStream('abort-admission-confirmed', {
                     admissionId,
                     aborted: result.aborted,
@@ -1736,25 +1702,13 @@ export function useChat(
                 return false;
             }
             logBgStream('abort-admission-unconfirmed', { admissionId, state: result.state });
-            toast.add({
-                title: 'Stop not confirmed',
-                description:
-                    'The server did not confirm cancellation. The response may still be running.',
-                color: 'warning',
-                duration: 4000,
-            });
+            notifyStopUnconfirmed();
         } catch (error) {
             logBgStream('abort-admission-request-failed', {
                 admissionId,
                 error: error instanceof Error ? error.message : String(error),
             });
-            toast.add({
-                title: 'Stop request failed',
-                description:
-                    'Could not reach the server to confirm cancellation. The response may still be running.',
-                color: 'warning',
-                duration: 4000,
-            });
+            notifyStopRequestFailed();
         } finally {
             backgroundStopsInFlight.delete(admissionId);
         }

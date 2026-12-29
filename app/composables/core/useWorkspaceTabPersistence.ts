@@ -278,17 +278,15 @@ export function useWorkspaceTabPersistence(options: {
         }, debounceMs);
     }
 
-    /** Unsaved state belongs to the scope it was made in and is not carried over. */
-    function enterScope(nextKey: string): void {
-        if (nextKey === activeStorageKey) return;
-        activeStorageKey = nextKey;
-        dirty = false;
-        unbackedCorrupt = null;
-        unreadLayout = false;
-    }
-
-    /** Reads the active scope as a new failure episode. Never throws. */
-    function loadScope(): WorkspaceTabsSnapshotV1 | null {
+    /** Start a new failure episode on every read, keeping unsaved work only within its scope. */
+    function loadScope(nextKey: string): WorkspaceTabsSnapshotV1 | null {
+        if (nextKey !== activeStorageKey) {
+            activeStorageKey = nextKey;
+            dirty = false;
+            unbackedCorrupt = null;
+            unreadLayout = false;
+        }
+        scopeInitialized = true;
         status.value = 'ok';
         episodeReported = false;
         const storage = getStorage();
@@ -333,9 +331,7 @@ export function useWorkspaceTabPersistence(options: {
             options.profileId()
         );
         if (scopeInitialized && nextKey !== activeStorageKey) flushPending();
-        enterScope(nextKey);
-        scopeInitialized = true;
-        return loadScope();
+        return loadScope(nextKey);
     }
 
     function switchScope(
@@ -343,9 +339,7 @@ export function useWorkspaceTabPersistence(options: {
         profileId: string | null | undefined
     ): WorkspaceTabsSnapshotV1 | null {
         flushPending();
-        enterScope(getWorkspaceTabsStorageKey(workspaceId, profileId));
-        scopeInitialized = true;
-        return loadScope();
+        return loadScope(getWorkspaceTabsStorageKey(workspaceId, profileId));
     }
 
     const onPageHide = () => flushPending();

@@ -1,3 +1,4 @@
+import type { JSONContent } from '@tiptap/core';
 import type { StarterKitOptions } from '@tiptap/starter-kit';
 
 /**
@@ -20,3 +21,13 @@ export const PLAIN_TEXT_STARTER_KIT: Partial<StarterKitOptions> = {
     dropcursor: false,
     gapcursor: false,
 };
+
+/** Keep every line break without creating empty text nodes. */
+export function plainTextInlineNodes(lines: readonly string[]): JSONContent[] {
+    const content: JSONContent[] = [];
+    for (const [index, text] of lines.entries()) {
+        if (index) content.push({ type: 'hardBreak' });
+        if (text) content.push({ type: 'text', text });
+    }
+    return content;
+}

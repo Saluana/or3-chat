@@ -6,8 +6,8 @@ import {
 } from '~/composables/dashboard/useDashboardPlugins';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import {
-    CORE_PALETTE_CATEGORIES,
-    type PaletteCategory,
+    coreSourceMetadata,
+    type PaletteCategoryId,
     type PaletteResource,
     type PaletteSearchSource,
 } from '../types';
@@ -24,22 +24,12 @@ function isSettingsPlugin(plugin: DashboardPlugin): boolean {
     return (plugin.capabilities ?? []).includes('canAccessSettings');
 }
 
-function categoryForPlugin(plugin: DashboardPlugin): PaletteCategory {
-    if (isSettingsPlugin(plugin)) {
-        return CORE_PALETTE_CATEGORIES.find((c) => c.id === 'setting')!;
-    }
-    return CORE_PALETTE_CATEGORIES.find((c) => c.id === 'dashboard')!;
-}
-
 /**
  * Dashboard + settings source. Observes the live dashboard registry on each load.
  */
 export function createDashboardPaletteSource(): PaletteSearchSource {
     return {
-        id: 'dashboard',
-        label: 'Dashboard',
-        category: CORE_PALETTE_CATEGORIES.find((c) => c.id === 'dashboard')!,
-        order: 80,
+        ...coreSourceMetadata('dashboard'),
         async load(context) {
             context.signal?.throwIfAborted();
             return collectDashboardResources();
@@ -54,8 +44,8 @@ export function collectDashboardResources(): PaletteResource[] {
     for (const plugin of plugins) {
         const ownerPluginId = plugin.pluginId ?? plugin.id;
         if (!getPluginGateDecision(ownerPluginId, plugin.access).allowed) continue;
-        const category = categoryForPlugin(plugin);
-        resources.push(pluginToResource(plugin, category));
+        const categoryId = isSettingsPlugin(plugin) ? 'setting' : 'dashboard';
+        resources.push(pluginToResource(plugin, categoryId));
 
         const pages = listDashboardPluginPages(plugin.id);
         for (const page of pages) {
@@ -65,7 +55,7 @@ export function collectDashboardResources(): PaletteResource[] {
             ) {
                 continue;
             }
-            resources.push(pageToResource(plugin, page, category));
+            resources.push(pageToResource(plugin, page, categoryId));
         }
     }
     return resources;
@@ -73,12 +63,12 @@ export function collectDashboardResources(): PaletteResource[] {
 
 function pluginToResource(
     plugin: DashboardPlugin,
-    category: PaletteCategory
+    categoryId: PaletteCategoryId
 ): PaletteResource {
     return {
         key: `dashboard:${plugin.id}`,
         sourceId: 'dashboard',
-        categoryId: category.id,
+        categoryId,
         recordId: plugin.id,
         title: plugin.label,
         subtitle: plugin.description,
@@ -104,12 +94,12 @@ function pluginToResource(
 function pageToResource(
     plugin: DashboardPlugin,
     page: DashboardPluginPage,
-    category: PaletteCategory
+    categoryId: PaletteCategoryId
 ): PaletteResource {
     return {
         key: `dashboard:${plugin.id}:${page.id}`,
         sourceId: 'dashboard',
-        categoryId: category.id,
+        categoryId,
         recordId: `${plugin.id}/${page.id}`,
         title: page.title,
         subtitle: plugin.label,

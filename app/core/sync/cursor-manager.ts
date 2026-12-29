@@ -25,11 +25,11 @@ import type { Or3DB } from '~/db/client';
 // ... imports
 import type { SyncScope, SyncState } from '~~/shared/sync/types';
 import { getDeviceId } from './hlc';
+import { getScopeKey } from './subscription-registry';
 
 /** Local coverage must not be shared across differently filtered accounts. */
 export function getSyncStateId(scope: SyncScope): string {
-    const principal = scope.principalId ? `:principal:${encodeURIComponent(scope.principalId)}` : '';
-    return `sync_state:${scope.workspaceId}:${scope.projectId ?? 'default'}${principal}`;
+    return `sync_state:${getScopeKey(scope)}`;
 }
 
 /**

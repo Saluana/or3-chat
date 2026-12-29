@@ -107,6 +107,17 @@ function hasFileHashesArray(obj: unknown): obj is { file_hashes: string[] } {
     );
 }
 
+/** The payload plugins receive when a message row is created or updated. */
+function messageEvent(row: Message) {
+    return { entity: toMessageEntity(row), tableName: 'messages' };
+}
+
+/** Callers may pass file hashes as an array. Rows store them as text. Changes the input itself. */
+function serializeHashArray(input: unknown): void {
+    if (hasFileHashesArray(input))
+        (input as { file_hashes: string | string[] }).file_hashes = serializeFileHashes(input.file_hashes);
+}
+
 /**
  * Purpose:
  * Create a message record in the local database.
@@ -137,11 +148,7 @@ export async function createMessageInDb(db: Or3DB, input: MessageCreate): Promis
         'db.messages.create:filter:input',
         input
     );
-    // Support passing file_hashes as string[] for convenience
-    if (hasFileHashesArray(filtered)) {
-        (filtered as { file_hashes: string | string[] }).file_hashes =
-            serializeFileHashes(filtered.file_hashes);
-    }
+    serializeHashArray(filtered);
     // Apply defaults (id/clock/timestamps) then validate fully
     const prepared = parseOrThrow(MessageCreateSchema, filtered);
     const value = parseOrThrow(MessageSchema, {
@@ -149,20 +156,14 @@ export async function createMessageInDb(db: Or3DB, input: MessageCreate): Promis
         clock: nextClock(prepared.clock),
         hlc: prepared.hlc ?? generateHLC(),
     });
-    await hooks.doAction('db.messages.create:action:before', {
-        entity: toMessageEntity(value),
-        tableName: 'messages',
-    });
+    await hooks.doAction('db.messages.create:action:before', messageEvent(value));
     await db.transaction('rw', getWriteTxTableNames(db, 'messages'), async () => {
         await dbRequired(
             () => db.messages.put(value),
             { op: 'write', entity: 'messages', action: 'create' }
         );
     });
-    await hooks.doAction('db.messages.create:action:after', {
-        entity: toMessageEntity(value),
-        tableName: 'messages',
-    });
+    await hooks.doAction('db.messages.create:action:after', messageEvent(value));
     return value;
 }
 
@@ -213,10 +214,7 @@ export async function upsertMessageInDb(
         clock: nextClock(previewExisting?.clock ?? validated.clock),
         hlc: validated.hlc ?? generateHLC(),
     };
-    await hooks.doAction('db.messages.upsert:action:before', {
-        entity: toMessageEntity(preview),
-        tableName: 'messages',
-    });
+    await hooks.doAction('db.messages.upsert:action:before', messageEvent(preview));
     const next = await db.transaction(
         'rw',
         getWriteTxTableNames(db, 'messages'),
@@ -237,10 +235,7 @@ export async function upsertMessageInDb(
             return fresh;
         }
     );
-    await hooks.doAction('db.messages.upsert:action:after', {
-        entity: toMessageEntity(next),
-        tableName: 'messages',
-    });
+    await hooks.doAction('db.messages.upsert:action:after', messageEvent(next));
 }
 
 function dataRecord(value: unknown): Record<string, unknown> {
@@ -365,10 +360,7 @@ export async function prepareMessagePatchInDb(...args: Parameters<typeof patchMe
         candidateOutside
     );
     const validatedOutside = parseOrThrow(MessageSchema, filteredOutside);
-    await hooks.doAction('db.messages.upsert:action:before', {
-        entity: toMessageEntity(validatedOutside),
-        tableName: 'messages',
-    });
+    await hooks.doAction('db.messages.upsert:action:before', messageEvent(validatedOutside));
 
     // Diff the filtered preparation result against the outside read so the
     // inner transaction can re-apply only owned/filter-touched keys onto the
@@ -485,10 +477,7 @@ export async function prepareMessagePatchInDb(...args: Parameters<typeof patchMe
             return fresh;
         },
     );
-    const afterCommit = (next: Message) => hooks.doAction('db.messages.upsert:action:after', {
-        entity: toMessageEntity(next),
-        tableName: 'messages',
-    });
+    const afterCommit = (next: Message) => hooks.doAction('db.messages.upsert:action:after', messageEvent(next));
     return { commit, afterCommit };
 }
 
@@ -705,7 +694,7 @@ async function appendMessageGroupToDb(
         const row = parseOrThrow(MessageSchema, { ...filtered, id: old.id, thread_id: old.thread_id,
             data: { ...dataRecord(filtered.data), ...archive },
             updated_at: nowSec(), clock: nextClock(old.clock), hlc: generateHLC() });
-        await hooks.doAction('db.messages.upsert:action:before', { entity: toMessageEntity(row), tableName: 'messages' });
+        await hooks.doAction('db.messages.upsert:action:before', messageEvent(row));
         // A finalization already incorporated into the archive must now
         // match exactly, even if the row changes again while hooks run.
         replacements.push({ expected: changed ? old : expected, row });
@@ -778,7 +767,7 @@ async function appendMessageGroupToDb(
     await prepared.afterCommit(message);
     if (assistant) await preparedCompanion!.afterCommit(assistant);
     for (const { row } of replacements) {
-        try { await hooks.doAction('db.messages.upsert:action:after', { entity: toMessageEntity(row), tableName: 'messages' }); }
+        try { await hooks.doAction('db.messages.upsert:action:after', messageEvent(row)); }
         catch (error) { console.warn('[messages] Retry committed; notification failed', error); }
     }
     return [message, assistant];
@@ -788,9 +777,7 @@ async function appendMessageGroupToDb(
 export async function prepareMessageAppend(input: MessageCreate) {
     const hooks = useHooks();
     const processedInput = structuredClone(input);
-    if (hasFileHashesArray(processedInput)) {
-        (processedInput as { file_hashes: string | string[] }).file_hashes = serializeFileHashes(processedInput.file_hashes);
-    }
+    serializeHashArray(processedInput);
     const value = parseOrThrow(MessageCreateSchema, processedInput);
     await hooks.doAction('db.messages.append:action:before', value);
     return {
@@ -820,13 +807,7 @@ export async function appendMessageRows(db: Or3DB, input: MessageCreate): Promis
         clock: nextClock(value.clock),
     });
     await db.messages.put(finalized);
-    const now = nowSec();
-    await db.threads.put({
-        ...t,
-        last_message_at: now,
-        updated_at: now,
-        clock: nextClock(t.clock),
-    });
+    await touchThread(db, t, nowSec());
     return finalized;
 }
 
@@ -863,6 +844,11 @@ async function prepareTransferredToolResults(db: Or3DB, source: Message, threadI
     }
     const changed = replacements.size > 0;
     return { data: changed ? data : source.data, rows, changed };
+}
+
+/** Records new activity on a thread, inside the message write that caused it. */
+function touchThread(db: Or3DB, thread: Thread, now: number) {
+    return db.threads.put({ ...thread, last_message_at: now, updated_at: now, clock: nextClock(thread.clock) });
 }
 
 async function nextThreadMessageIndex(db: Or3DB, threadId: string): Promise<number> {
@@ -932,11 +918,7 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
             if (kind === 'copy' && current.file_hashes) refs = await changeMessageFileRefs(db, [current], 1);
             const now = nowSec();
             const thread = await db.threads.get(toThreadId);
-            if (thread) {
-                await db.threads.put({
-                    ...thread, last_message_at: now, updated_at: now, clock: nextClock(thread.clock),
-                });
-            }
+            if (thread) await touchThread(db, thread, now);
             return true;
         }
     );
@@ -977,9 +959,7 @@ export async function insertMessageAfter(
     const newIndex = normalize ? 1000 + position * 1000 + 500
         : next ? after.index + Math.floor((next.index - after.index) / 2) : after.index + 1000;
     const processedInput = { ...input };
-    if (hasFileHashesArray(processedInput)) {
-        (processedInput as { file_hashes: string | string[] }).file_hashes = serializeFileHashes(processedInput.file_hashes);
-    }
+    serializeHashArray(processedInput);
     const value = parseOrThrow(MessageCreateSchema, { ...processedInput, index: newIndex, thread_id: after.thread_id });
     // Plugin actions may await network/timers; no IndexedDB transaction is open.
     if (normalize) await hooks.doAction('db.messages.normalize:action:before', { threadId: after.thread_id, start: 1000, step: 1000 });
@@ -995,8 +975,7 @@ export async function insertMessageAfter(
             if (normalize) await normalizeThreadIndexRows(db, after.thread_id);
             const result = parseOrThrow(MessageSchema, { ...value, thread_id: after.thread_id, index: newIndex, clock: nextClock(value.clock) });
             await db.messages.put(result);
-            const now = nowSec();
-            await db.threads.put({ ...parent, last_message_at: now, updated_at: now, clock: nextClock(parent.clock) });
+            await touchThread(db, parent, nowSec());
             return result;
         },
     );

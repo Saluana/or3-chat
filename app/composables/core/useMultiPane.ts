@@ -1002,17 +1002,13 @@ export function useMultiPane(
                 pane: prevPane,
                 previousIndex: prevIndex,
             });
-        // Preserve existing switch hook for compatibility
-        void hooks.doAction('ui.pane.switch:action', {
-            pane: nextPane,
-            index: i,
-            previousIndex: prevIndex,
-        });
-        void hooks.doAction('ui.pane.active:action', {
-            pane: nextPane,
-            index: i,
-            previousIndex: prevIndex,
-        });
+        notifyPaneActive(nextPane, i, prevIndex);
+    }
+
+    function notifyPaneActive(pane: PaneState, index: number, previousIndex: number) {
+        // Compatibility listeners receive a separate payload before the active event.
+        void hooks.doAction('ui.pane.switch:action', { pane, index, previousIndex });
+        void hooks.doAction('ui.pane.active:action', { pane, index, previousIndex });
     }
 
     /** Swap the pane identities and content at two adjacent positions. */
@@ -1059,15 +1055,19 @@ export function useMultiPane(
         // Normalize widths after adding pane
         normalizeStoredWidths(panes.value.length);
 
-        const prevIndex = activePaneIndex.value;
-        const newIndex = panes.value.length - 1;
-        setActive(newIndex);
+        activateAddedPane(pane, activePaneIndex.value);
+        return pane.id;
+    }
+
+    function activateAddedPane(pane: PaneState, previousIndex: number): number {
+        const index = panes.value.length - 1;
+        setActive(index);
         void hooks.doAction('ui.pane.open:action:after', {
             pane,
-            index: newIndex,
-            previousIndex: prevIndex === newIndex ? undefined : prevIndex,
+            index,
+            previousIndex: previousIndex === index ? undefined : previousIndex,
         });
-        return pane.id;
+        return index;
     }
 
     async function closePane(i: number) {
@@ -1142,16 +1142,7 @@ export function useMultiPane(
                     // `setActive` intentionally skips the current index. Once the
                     // active pane is removed, that index can now point at a
                     // different pane, which still needs an active/switch event.
-                    void hooks.doAction('ui.pane.switch:action', {
-                        pane: nextPane,
-                        index: nextIndex,
-                        previousIndex: closingIndex,
-                    });
-                    void hooks.doAction('ui.pane.active:action', {
-                        pane: nextPane,
-                        index: nextIndex,
-                        previousIndex: closingIndex,
-                    });
+                    notifyPaneActive(nextPane, nextIndex, closingIndex);
                 }
             } else if (closingIndex < activePaneIndex.value) {
                 activePaneIndex.value -= 1;
@@ -1251,15 +1242,7 @@ export function useMultiPane(
             // Push pane and activate
             const prevIndex = activePaneIndex.value;
             panes.value.push(pane);
-            const newIndex = panes.value.length - 1;
-            setActive(newIndex);
-
-            // Fire existing pane open hook
-            void hooks.doAction('ui.pane.open:action:after', {
-                pane,
-                index: newIndex,
-                previousIndex: prevIndex === newIndex ? undefined : prevIndex,
-            });
+            const newIndex = activateAddedPane(pane, prevIndex);
 
             if (import.meta.dev) {
                 try {
@@ -1283,6 +1266,13 @@ export function useMultiPane(
         } finally {
             pendingPaneCreations.value--;
         }
+    }
+
+    function setAppRecord(pane: PaneState, recordId: string | undefined) {
+        pane.documentId = recordId;
+        pane.threadId = '';
+        pane.pendingThreadId = undefined;
+        pane.messages = [];
     }
 
     /**
@@ -1325,10 +1315,7 @@ export function useMultiPane(
             // Restored apps can register after the shell mounts. Preserve the
             // resource so PaneUnknown renders until its component is available.
             pane.mode = appId;
-            pane.documentId = opts.recordId;
-            pane.threadId = "";
-            pane.pendingThreadId = undefined;
-            pane.messages = [];
+            setAppRecord(pane, opts.recordId);
             if (import.meta.dev) {
                 console.warn(
                     `[multiPane] setPaneApp: Pane app "${appId}" not registered`
@@ -1363,12 +1350,8 @@ export function useMultiPane(
         }
 
         if (!isCurrent()) return;
-        // Update pane to app mode
         pane.mode = appId;
-        pane.documentId = recordId;
-        pane.threadId = '';
-        pane.pendingThreadId = undefined;
-        pane.messages = [];
+        setAppRecord(pane, recordId);
 
         // Fire hook if mode changed
         if (oldMode !== appId) {

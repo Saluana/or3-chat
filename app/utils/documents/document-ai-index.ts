@@ -108,7 +108,7 @@ export function chunkDocumentBlocks(
         const wouldExceed = words > 0 && words + blockWords > limit;
         if (wouldExceed) {
             const slice = blocks.slice(start, index);
-            chunks.push(makeChunk(chunks.length, slice, start));
+            chunks.push(makeChunk(chunks.length, slice));
             start = index;
             words = 0;
         }
@@ -116,14 +116,13 @@ export function chunkDocumentBlocks(
     }
 
     const tail = blocks.slice(start);
-    if (tail.length) chunks.push(makeChunk(chunks.length, tail, start));
+    if (tail.length) chunks.push(makeChunk(chunks.length, tail));
     return chunks;
 }
 
 function makeChunk(
     index: number,
     blocks: readonly DocumentAiBlockReference[],
-    absoluteStart: number,
 ): DocumentAiChunk {
     const first = blocks[0]!;
     const last = blocks[blocks.length - 1]!;
@@ -179,6 +178,17 @@ export function searchFrozenDocument(
         if (results.length >= limit) break;
     }
     return results;
+}
+
+/** The seed and list_document_chunks expose the same map, without the block contents. */
+export function serializeChunksForModel(blocks: readonly DocumentAiBlockReference[], chunkWordLimit: number) {
+    return chunkDocumentBlocks(blocks, chunkWordLimit).map((chunk) => ({
+        index: chunk.index,
+        fromRef: chunk.fromRef,
+        toRef: chunk.toRef,
+        wordCount: chunk.wordCount,
+        blockCount: chunk.blocks.length,
+    }));
 }
 
 export function serializeBlocksForModel(blocks: readonly DocumentAiBlockReference[]) {

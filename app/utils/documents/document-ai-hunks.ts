@@ -49,14 +49,8 @@ export function clipDocumentAiPreview(value: string, max = 160): string {
     return `${trimmed.slice(0, max - 1)}…`;
 }
 
-function fullPreview(value: string): string {
-    const trimmed = value.trim();
-    if (trimmed.length <= MAX_PREVIEW_CHARS) return trimmed;
-    return `${trimmed.slice(0, MAX_PREVIEW_CHARS - 1)}…`;
-}
-
 function contentPreview(nodes: JSONContent[]): string {
-    return fullPreview(nodes.map((node) => documentNodeText(node, '\n')).join('\n\n'));
+    return clipDocumentAiPreview(nodes.map((node) => documentNodeText(node, '\n')).join('\n\n'), MAX_PREVIEW_CHARS);
 }
 
 function firstLineTitle(text: string, fallback: string): string {
@@ -65,56 +59,31 @@ function firstLineTitle(text: string, fallback: string): string {
     return clipDocumentAiPreview(line, 52);
 }
 
-function kindForOperation(operation: DocumentAiOperation): DocumentAiHunkKind {
-    switch (operation.kind) {
-        case 'delete_block':
-            return 'remove';
-        case 'insert_before':
-        case 'insert_after':
-        case 'insert_end':
-            return 'add';
-        case 'replace_selection':
-        case 'replace_block':
-            return 'replace';
-        default: {
-            const _exhaustive: never = operation;
-            return _exhaustive;
-        }
-    }
-}
-
 export function describeDocumentAiOperation(
     operation: DocumentAiOperation,
     snapshot: DocumentAiFrozenSnapshot,
 ): { label: string; kind: DocumentAiHunkKind; beforePreview: string; afterPreview: string } {
-    const kind = kindForOperation(operation);
     switch (operation.kind) {
-        case 'replace_selection': {
-            const before = fullPreview(snapshot.selection?.text ?? '');
-            const after = contentPreview(operation.content);
-            return {
-                kind,
-                label: firstLineTitle(after || before, 'Updated selection'),
-                beforePreview: before,
-                afterPreview: after,
-            };
-        }
+        case 'replace_selection':
         case 'replace_block': {
-            const block = snapshot.blocks.find((entry) => entry.ref === operation.ref);
-            const before = fullPreview(block?.text ?? '');
+            const selection = operation.kind === 'replace_selection';
+            const original = selection
+                ? snapshot.selection?.text
+                : snapshot.blocks.find((entry) => entry.ref === operation.ref)?.text;
+            const before = clipDocumentAiPreview(original ?? '', MAX_PREVIEW_CHARS);
             const after = contentPreview(operation.content);
             return {
-                kind,
-                label: firstLineTitle(after || before, 'Updated paragraph'),
+                kind: 'replace',
+                label: firstLineTitle(after || before, selection ? 'Updated selection' : 'Updated paragraph'),
                 beforePreview: before,
                 afterPreview: after,
             };
         }
         case 'delete_block': {
             const block = snapshot.blocks.find((entry) => entry.ref === operation.ref);
-            const before = fullPreview(block?.text ?? '');
+            const before = clipDocumentAiPreview(block?.text ?? '', MAX_PREVIEW_CHARS);
             return {
-                kind,
+                kind: 'remove',
                 label: firstLineTitle(before, 'Removed paragraph'),
                 beforePreview: before,
                 afterPreview: '',
@@ -125,7 +94,7 @@ export function describeDocumentAiOperation(
         case 'insert_end': {
             const after = contentPreview(operation.content);
             return {
-                kind,
+                kind: 'add',
                 label: firstLineTitle(after, 'Added content'),
                 beforePreview: '',
                 afterPreview: after,

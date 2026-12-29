@@ -6,6 +6,8 @@ import {
     activityErr,
     activityOk,
     type ActivityActionInput,
+    type ActivityApproval,
+    type ActivityArtifact,
     type ActivityError,
     type ActivityEvent,
     type ActivityListInput,
@@ -71,6 +73,21 @@ function normalizeSummary(
     return activityOk(Object.freeze({ ...input, actions: [...input.actions] }));
 }
 
+function freezeDetailItems<T extends ActivityArtifact | ActivityApproval>(
+    items: readonly T[]
+): readonly T[] {
+    return Object.freeze(
+        items.map((item) =>
+            Object.freeze<T>({
+                ...item,
+                metadata: item.metadata
+                    ? Object.freeze({ ...item.metadata })
+                    : undefined,
+            })
+        )
+    );
+}
+
 function normalizeDetail(
     sourceId: string,
     runId: string,
@@ -110,28 +127,10 @@ function normalizeDetail(
                 )
             ),
             artifacts: input.artifacts
-                ? Object.freeze(
-                      input.artifacts.map((artifact) =>
-                          Object.freeze({
-                              ...artifact,
-                              metadata: artifact.metadata
-                                  ? Object.freeze({ ...artifact.metadata })
-                                  : undefined,
-                          })
-                      )
-                  )
+                ? freezeDetailItems(input.artifacts)
                 : undefined,
             approvals: input.approvals
-                ? Object.freeze(
-                      input.approvals.map((approval) =>
-                          Object.freeze({
-                              ...approval,
-                              metadata: approval.metadata
-                                  ? Object.freeze({ ...approval.metadata })
-                                  : undefined,
-                          })
-                      )
-                  )
+                ? freezeDetailItems(input.approvals)
                 : undefined,
         })
     );
@@ -398,10 +397,6 @@ export class ActivityRegistry {
             if (!source.subscribe) continue;
             let staleReported = false;
             let legStopped = false;
-            let legDispose: (() => void) | undefined;
-            const stopLeg = () => {
-                legDispose?.();
-            };
             try {
                 const dispose = source.subscribe({
                     runId: input.runId,
@@ -459,7 +454,7 @@ export class ActivityRegistry {
                     },
                 });
                 if (typeof dispose === 'function') {
-                    legDispose = () => {
+                    const stopLeg = () => {
                         if (legStopped) return;
                         legStopped = true;
                         this.#liveLegs.get(source.id)?.delete(stopLeg);
@@ -471,8 +466,8 @@ export class ActivityRegistry {
                         this.#liveLegs.set(source.id, legs);
                     }
                     legs.add(stopLeg);
-                    disposers.push(legDispose);
-                    if (this.#sources.get(source.id)?.owner !== owner) legDispose();
+                    disposers.push(stopLeg);
+                    if (this.#sources.get(source.id)?.owner !== owner) stopLeg();
                 }
             } catch (cause) {
                 const error = sourceFailure(source.id, cause, input.runId);

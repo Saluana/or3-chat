@@ -1,6 +1,6 @@
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
 import {
-    CORE_PALETTE_CATEGORIES,
+    coreSourceMetadata,
     type PaletteResource,
     type PaletteSearchSource,
 } from '../types';
@@ -43,10 +43,7 @@ function tabIcon(tab: WorkspaceTab): string {
 
 export function createWorkspaceTabPaletteSource(): PaletteSearchSource {
     return {
-        id: 'workspace-tab',
-        label: 'Open tabs',
-        category: CORE_PALETTE_CATEGORIES.find((entry) => entry.id === 'tab')!,
-        order: 15,
+        ...coreSourceMetadata('tab', 'workspace-tab'),
         async load() {
             return getOpenWorkspaceTabs().map(
                 (tab): PaletteResource => ({

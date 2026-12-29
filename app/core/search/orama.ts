@@ -9,9 +9,24 @@
  * - Isolated DB instances per schema (no cross-contamination)
  */
 
-// Orama types are dynamically imported and not strongly typed
-type OramaModule = Record<string, unknown>;
+import type { AnySchema } from '@orama/orama';
+
 type OramaInstance = unknown;
+type MaybePromise<T> = T | Promise<T>;
+
+// Callers own the schema and pass opaque databases and documents back to
+// Orama. Check the lazy module against just the operations we use.
+interface OramaModule {
+    create: typeof import('@orama/orama').create;
+    insertMultiple(db: OramaInstance, docs: unknown[]): MaybePromise<string[]>;
+    search(
+        db: OramaInstance,
+        query: Record<string, unknown>
+    ): MaybePromise<{ hits: unknown[] } | null | undefined>;
+    insert(db: OramaInstance, doc: unknown): MaybePromise<string>;
+    remove(db: OramaInstance, id: string): MaybePromise<boolean>;
+    update(db: OramaInstance, id: string, doc: unknown): MaybePromise<string>;
+}
 
 let oramaModuleCache: OramaModule | null = null;
 
@@ -28,9 +43,8 @@ async function importOrama(): Promise<OramaModule> {
     if (oramaModuleCache) return oramaModuleCache;
 
     try {
-        const mod = await import('@orama/orama');
-        oramaModuleCache = mod as OramaModule;
-        return mod as OramaModule;
+        oramaModuleCache = await import('@orama/orama');
+        return oramaModuleCache;
     } catch (error) {
         throw new Error(`Failed to import Orama: ${String(error)}`);
     }
@@ -47,12 +61,8 @@ export async function createDb(
     schema: Record<string, string>,
     options?: { sort: { enabled: boolean } }
 ): Promise<OramaInstance> {
-    const orama = await importOrama();
-    const create = orama.create as (options: {
-        schema: Record<string, string>;
-        sort?: { enabled: boolean };
-    }) => Promise<OramaInstance>;
-    return create({ schema, ...options });
+    const { create } = await importOrama();
+    return create({ schema: schema as AnySchema, ...options });
 }
 
 /**
@@ -67,11 +77,7 @@ export async function buildIndex<T = unknown>(
     docs: T[]
 ): Promise<OramaInstance> {
     if (!docs.length) return db;
-    const orama = await importOrama();
-    const insertMultiple = orama.insertMultiple as (
-        db: OramaInstance,
-        docs: T[]
-    ) => Promise<void>;
+    const { insertMultiple } = await importOrama();
     await insertMultiple(db, docs);
     return db;
 }
@@ -101,11 +107,7 @@ export async function searchWithIndex(
     limit = 100,
     options?: OramaSearchOptions
 ): Promise<{ hits: unknown[] }> {
-    const orama = await importOrama();
-    const searchFn = orama.search as (
-        db: OramaInstance,
-        query: Record<string, unknown>
-    ) => Promise<{ hits: unknown[] }>;
+    const { search } = await importOrama();
     const query: Record<string, unknown> = { term, limit };
     if (options?.returning && Array.isArray(options.returning)) {
         query.returning = options.returning;
@@ -129,8 +131,7 @@ export async function searchWithIndex(
         query.offset = options.offset;
     }
     if (options?.distinctOn) query.distinctOn = options.distinctOn;
-    const result = await searchFn(db, query);
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- searchFn may return null at runtime
+    const result = await search(db, query);
     return result ?? { hits: [] };
 }
 
@@ -162,7 +163,7 @@ export async function insertDocumentsBatched<T = unknown>(
         }
         const batch = docs.slice(i, i + batchSize);
         const started = performance.now();
-        await buildIndex(db, batch as T[]);
+        await buildIndex(db, batch);
         options?.onBatchComplete?.(performance.now() - started, batch.length);
         // A zero-delay browser timer is clamped after consecutive yields.
         // Spend a short task budget across cheap batches while retaining the
@@ -195,11 +196,7 @@ export async function insertDoc<T = unknown>(
     db: OramaInstance,
     doc: T
 ): Promise<string> {
-    const orama = await importOrama();
-    const insert = orama.insert as (
-        db: OramaInstance,
-        doc: T
-    ) => Promise<string>;
+    const { insert } = await importOrama();
     return insert(db, doc);
 }
 
@@ -213,11 +210,7 @@ export async function removeDoc(
     db: OramaInstance,
     id: string
 ): Promise<void> {
-    const orama = await importOrama();
-    const remove = orama.remove as (
-        db: OramaInstance,
-        id: string
-    ) => Promise<void>;
+    const { remove } = await importOrama();
     await remove(db, id);
 }
 
@@ -234,11 +227,6 @@ export async function updateDoc<T = unknown>(
     id: string,
     doc: T
 ): Promise<string> {
-    const orama = await importOrama();
-    const update = orama.update as (
-        db: OramaInstance,
-        id: string,
-        doc: T
-    ) => Promise<string>;
+    const { update } = await importOrama();
     return update(db, id, doc);
 }

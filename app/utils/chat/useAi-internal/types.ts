@@ -98,13 +98,8 @@ export type BackgroundJobTracker = {
     generationId?: string;
     /** Terminal snapshot retained until local persistence succeeds. */
     terminalStatus?: BackgroundJobStatus;
-    /** Content/replace semantics captured for terminal persistence retries. */
+    /** Final text for a view that attaches after the job has ended. */
     terminalContent?: string;
-    terminalReplace?: boolean;
-    terminalReasoning?: string;
-    terminalReasoningReplace?: boolean;
-    /** True once terminal callbacks/notifications fired (must only fire once). */
-    terminalNotified?: boolean;
     /** Bounded retry bookkeeping for terminal persistence. */
     terminalPersistAttempts?: number;
     terminalPersistTimer?: ReturnType<typeof setTimeout>;

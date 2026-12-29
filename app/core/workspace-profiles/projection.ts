@@ -126,22 +126,12 @@ export function projectProfileItems<T extends { id: string }>(
   items: readonly T[],
 ): T[] {
   const profile = resolvedWorkspaceProfile.value;
-  const ids =
-    surface === "navigation"
-      ? profile.navigation.items
-      : surface === "dashboard"
-        ? profile.dashboard.items
-        : surface === "commands"
-          ? profile.commands.items
-          : profile.mobile.bottomNavigation;
-  const hidden =
-    surface === "navigation"
-      ? new Set(profile.navigation.hidden)
-      : surface === "dashboard"
-        ? new Set(profile.dashboard.hidden)
-        : surface === "commands"
-          ? new Set(profile.commands.hidden)
-          : null;
+  const supportsHiddenItems =
+    surface === "navigation" || surface === "dashboard" || surface === "commands";
+  const ids = supportsHiddenItems
+    ? profile[surface].items
+    : profile.mobile.bottomNavigation;
+  const hidden = supportsHiddenItems ? new Set(profile[surface].hidden) : null;
   const byId = new Map(items.map((item) => [item.id, item]));
   const projected = ids.flatMap((id) => {
     const item = byId.get(id);

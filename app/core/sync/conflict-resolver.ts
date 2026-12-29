@@ -30,7 +30,7 @@ import { retainIncomingEvidenceInTx } from './incoming-evidence';
 import type { Or3DB } from '~/db/client';
 import type { ChangeStamp, SyncChange, Tombstone, PullUnavailableRecord } from '~~/shared/sync/types';
 import type { Transaction } from 'dexie';
-import { compareSyncRevision } from '~~/shared/sync/revision';
+import { compareSyncRevision, tombstoneBlocksRevision } from '~~/shared/sync/revision';
 import { getHookBridge, getLocalOnlyKvNames } from './hook-bridge';
 import { observeSyncAction } from './sync-observers';
 import { useHooks } from '~/core/hooks/useHooks';
@@ -47,6 +47,14 @@ interface LocalRecord {
     [key: string]: unknown;
 }
 
+interface PendingConflict {
+    tableName: string;
+    pk: string;
+    local: LocalRecord;
+    remote: unknown;
+    winner: 'local' | 'remote';
+}
+
 function rowRevision(record: LocalRecord) {
     return {
         clock: record.clock ?? 0,
@@ -55,15 +63,23 @@ function rowRevision(record: LocalRecord) {
     };
 }
 
-function tombstoneBlocks(stamp: ChangeStamp, tombstone: Tombstone): boolean {
-    if (tombstone.clock !== stamp.clock) return tombstone.clock > stamp.clock;
-    // A legacy equal-clock tombstone has an ambiguous order. Fail closed until
-    // the repair command can prove its originating delete from change_log.
-    if (!tombstone.hlc || !tombstone.opId) return true;
-    return compareSyncRevision(
-        { clock: tombstone.clock, hlc: tombstone.hlc, opId: tombstone.opId },
-        stamp
-    ) >= 0;
+function queueConflict(
+    conflicts: PendingConflict[],
+    change: SyncChange,
+    local: LocalRecord,
+    applied: boolean
+): ChangeResult {
+    const { tableName, pk, op, stamp } = change;
+    const winner = applied ? 'remote' : 'local';
+    if (import.meta.dev) {
+        console.debug(`[sync] conflict ${op} tie -> ${winner}`, {
+            tableName, pk, localClock: local.clock ?? 0, remoteClock: stamp.clock,
+            localHlc: local.hlc ?? '', remoteHlc: stamp.hlc,
+        });
+    }
+    const remote = op === 'delete' ? { deleted: true } : change.payload;
+    conflicts.push({ tableName, pk, local, remote, winner });
+    return { applied, skipped: !applied, isConflict: true, winner };
 }
 
 /**
@@ -127,13 +143,7 @@ export class ConflictResolver {
 
         // Collect conflicts to emit hooks AFTER transaction completes
         // (calling async hooks inside transaction causes PrematureCommitError)
-        const conflicts: Array<{
-            tableName: string;
-            pk: string;
-            local: LocalRecord | undefined;
-            remote: unknown;
-            winner: 'local' | 'remote';
-        }> = [];
+        const conflicts: PendingConflict[] = [];
 
         // Apply in a single transaction for atomicity and performance
         await this.db.transaction('rw', tables, async (tx) => {
@@ -225,7 +235,7 @@ export class ConflictResolver {
         change: SyncChange,
         local: LocalRecord | undefined,
         existingTombstone: Tombstone | undefined,
-        conflicts: Array<{ tableName: string; pk: string; local: LocalRecord | undefined; remote: unknown; winner: 'local' | 'remote' }>
+        conflicts: PendingConflict[]
     ): Promise<ChangeResult> {
         const { tableName, pk, stamp } = change;
         const table = tx.table(tableName);
@@ -248,12 +258,10 @@ export class ConflictResolver {
             return { applied: false, skipped: true, isConflict: false };
         }
 
-        // Check if remote delete wins
-        const localClock = local.clock ?? 0;
-        const comparison = compareSyncRevision(stamp, rowRevision(local));
-
-        if (stamp.clock > localClock) {
-            // Remote wins
+        const revision = rowRevision(local);
+        const comparison = compareSyncRevision(stamp, revision);
+        const applied = comparison > 0;
+        if (applied) {
             const remotePayload = change.payload as { deleted_at?: number } | undefined;
             const deletedAt = remotePayload?.deleted_at ?? nowSec();
 
@@ -266,66 +274,21 @@ export class ConflictResolver {
                 op_id: stamp.opId,
             });
             await this.writeTombstone(tx, tableName, pk, stamp, change.serverVersion, existingTombstone);
-            return { applied: true, skipped: false, isConflict: false };
-        } else if (stamp.clock === localClock) {
-            if (comparison > 0) {
-                const remotePayload = change.payload as { deleted_at?: number } | undefined;
-                const deletedAt = remotePayload?.deleted_at ?? nowSec();
-
-                await table.update(pk, {
-                    ...retained,
-                    deleted: true,
-                    deleted_at: deletedAt,
-                    clock: stamp.clock,
-                    hlc: stamp.hlc,
-                    op_id: stamp.opId,
-                });
-                await this.writeTombstone(tx, tableName, pk, stamp, change.serverVersion, existingTombstone);
-                if (import.meta.dev) {
-                    console.debug('[sync] conflict delete tie -> remote', {
-                        tableName,
-                        pk,
-                        localClock,
-                        remoteClock: stamp.clock,
-                        localHlc: local.hlc ?? '',
-                        remoteHlc: stamp.hlc,
-                    });
-                }
-                // Queue conflict for hook emission after transaction
-                conflicts.push({ tableName, pk, local, remote: { deleted: true }, winner: 'remote' });
-                return { applied: true, skipped: false, isConflict: true, winner: 'remote' };
-            }
-            if (comparison === 0) {
-                // Exact duplicate delivery, not a conflict.
-                return { applied: false, skipped: true, isConflict: false };
-            }
-            // Queue conflict for hook emission after transaction
-            if (import.meta.dev) {
-                console.debug('[sync] conflict delete tie -> local', {
-                    tableName,
-                    pk,
-                    localClock,
-                    remoteClock: stamp.clock,
-                    localHlc: local.hlc ?? '',
-                    remoteHlc: stamp.hlc,
-                });
-            }
-            conflicts.push({ tableName, pk, local, remote: { deleted: true }, winner: 'local' });
-            return { applied: false, skipped: true, isConflict: true, winner: 'local' };
         }
-
-        // Local wins (local clock higher)
-        return { applied: false, skipped: true, isConflict: false };
+        if (stamp.clock === revision.clock && comparison !== 0) {
+            return queueConflict(conflicts, change, local, applied);
+        }
+        return { applied, skipped: !applied, isConflict: false };
     }
 
     private resolvePut(
         change: SyncChange,
         local: LocalRecord | undefined,
         tombstone: Tombstone | undefined,
-        conflicts: Array<{ tableName: string; pk: string; local: LocalRecord | undefined; remote: unknown; winner: 'local' | 'remote' }>
+        conflicts: PendingConflict[]
     ): ChangeResult {
-        const { tableName, pk, payload, stamp } = change;
-        if (tombstone && tombstoneBlocks(stamp, tombstone)) {
+        const { stamp } = change;
+        if (tombstoneBlocksRevision(tombstone, stamp)) {
             return { applied: false, skipped: true, isConflict: false };
         }
         if (!local) return { applied: true, skipped: false, isConflict: false };
@@ -333,15 +296,7 @@ export class ConflictResolver {
         const comparison = compareSyncRevision(stamp, revision);
         const applied = comparison > 0;
         if (stamp.clock === revision.clock && comparison !== 0) {
-            const winner = applied ? 'remote' : 'local';
-            if (import.meta.dev) {
-                console.debug(`[sync] conflict put tie -> ${winner}`, {
-                    tableName, pk, localClock: revision.clock, remoteClock: stamp.clock,
-                    localHlc: revision.hlc, remoteHlc: stamp.hlc,
-                });
-            }
-            conflicts.push({ tableName, pk, local, remote: payload, winner });
-            return { applied, skipped: !applied, isConflict: true, winner };
+            return queueConflict(conflicts, change, local, applied);
         }
         return { applied, skipped: !applied, isConflict: false };
     }
@@ -356,7 +311,7 @@ export class ConflictResolver {
     ): Promise<void> {
         const id = `${tableName}:${pk}`;
 
-        if (existing && tombstoneBlocks(stamp, existing)) {
+        if (tombstoneBlocksRevision(existing, stamp)) {
             return;
         }
 

@@ -21,7 +21,7 @@ import { parseHashes, mergeAssistantFileHashes } from '~/utils/files/attachments
 import { resolveThreadProjection, requestHistoryFingerprint } from '~/utils/chat/compaction/history';
 import { recoveryInputFingerprint, discardStaleRecovery, type NativeSendMessageParams } from '~/utils/chat/native-recovery';
 import { isReadOnlyTool } from '~~/shared/chat/tool-policy';
-import { projectTranscriptForOpenRouter, storedMessagesToCanonicalTranscript } from '~/utils/chat/transcript';
+import { projectProviderHistory } from '~/utils/chat/transcript';
 import { waitForTranscriptToolResultSync } from '~/utils/chat/tool-result-sync';
 import { buildParts, shouldKeepAssistantMessage, getChatModalities } from '~/utils/chat/messages';
 import { prepareOpenRouterRequest, getBackgroundClientToolCapability } from '~/utils/chat/openrouterStream';
@@ -88,6 +88,8 @@ export function createTurnPreparation(ports: {
     return async function prepareTurn(requestScope: ChatRequest, contentOrParams: string | (SendMessageParams & { content: string }),
         maybeParams?: SendMessageParams) {
         const requestId = requestScope.requestId;
+        const aborted = () => early({ status: 'aborted', requestId, reason: 'aborted' });
+        const unavailable = (error: string) => early({ status: 'rejected', requestId, reason: 'unavailable', error });
         requestScope.diagnosticCheckpoint = 'prepare_conversation';
         let content: string;
         let sendMessagesParams: NativeSendMessageParams;
@@ -135,7 +137,7 @@ export function createTurnPreparation(ports: {
             && getWorkspaceGeneration() === workspaceGeneration;
         const aiSettings = useAiSettings();
         const { resolveChatProject, readProjectWorkspace, moveChatToProject } = await import('~/db/project-workspace');
-        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        if (!ownsPreparation()) return aborted();
         const reads = captureTurnReads();
         const waits = { externalWait: false };
         const markExternalWait = () => { waits.externalWait = true; };
@@ -145,14 +147,14 @@ export function createTurnPreparation(ports: {
             requestScope.threadId && !sendMessagesParams.historyOverride
                 ? requestScope.originDb.chat_request_recoveries.get(requestScope.threadId) : undefined,
         ]);
-        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        if (!ownsPreparation()) return aborted();
         requestScope.expectedProjectId = initialProjectId;
         // Project intake is tied to the active pane. A pending navigation must
         // not allow that intake to write after the pane has changed.
         if (initialProjectId && requestScope.navigationPendingBeforeSave) {
             requestScope.cancelled = true;
             preparationController.abort();
-            return early({ status: 'aborted', requestId, reason: 'aborted' });
+            return aborted();
         }
         let projectAttachmentScope: WorkspaceOperationScope | undefined;
         let projectExtractionScope: WorkspaceOperationScope | undefined;
@@ -167,7 +169,7 @@ export function createTurnPreparation(ports: {
                 await moveChatToProject(scope, requestScope.threadId, initialProjectId, { family: false });
         }
         const projectState = initialProjectId ? await readProjectWorkspace(requestScope.originDb, initialProjectId) : undefined;
-        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        if (!ownsPreparation()) return aborted();
         const settings = aiSettings.settings.value;
         const masterPrompt = settings.masterSystemPrompt;
         const modelStore = useModelStore();
@@ -181,8 +183,7 @@ export function createTurnPreparation(ports: {
                 lastSelected, recommended: ports.defaultModel,
                 isConnected: id => isOpenAiModel(id) || hasOpenRouterKey,
             });
-            if (!choice.id) return early({ status: 'rejected', requestId, reason: 'unavailable',
-                error: 'Choose an available model in chat settings before sending.' });
+            if (!choice.id) return unavailable('Choose an available model in chat settings before sending.');
             sendMessagesParams.model = choice.id;
             if (choice.fellBackFromFixed) fallbackModel = choice.id;
         }
@@ -241,11 +242,11 @@ export function createTurnPreparation(ports: {
                 && !await discardStaleRecovery(requestScope.originDb, recovery)) {
                 // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A durable checkpoint can be written by a newer client.
                 if (recovery.version !== 1)
-                    return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This saved attempt uses an unsupported recovery version. Update the app or edit the draft to prepare a new request.' });
+                    return unavailable('This saved attempt uses an unsupported recovery version. Update the app or edit the draft to prepare a new request.');
                 if (sendMessagesParams.inspectLossyRequest || sendMessagesParams.lossyConfirmation)
-                    return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This saved attempt has a final payload. Retry it with another model or reply allowance, or edit the draft for a new request.' });
+                    return unavailable('This saved attempt has a final payload. Retry it with another model or reply allowance, or edit the draft for a new request.');
                 const preferences = await readChatToolPreferences(requestScope.originDb, requestScope.threadId);
-                if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+                if (!ownsPreparation()) return aborted();
                 const missingBeforeRecovery = checkConnectorKeys(preferences);
                 if (missingBeforeRecovery) return missingBeforeRecovery;
                 return early(await recoverNativeTurn(requestScope, recovery, sendMessagesParams));
@@ -253,7 +254,7 @@ export function createTurnPreparation(ports: {
         }
 
         if (requiredRecoveryId)
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'The saved attempt changed. Retry the latest turn again.' });
+            return unavailable('The saved attempt changed. Retry the latest turn again.');
 
         // Extract extra text parts early so we can account for them in validation.
         // Large pastes (>600 words) are captured into extraTextParts while the
@@ -295,7 +296,7 @@ export function createTurnPreparation(ports: {
             (requestScope.threadId &&
                 threadIdRef.value !== requestScope.threadId)
         ) {
-            return early({ status: 'aborted', requestId, reason: 'aborted' });
+            return aborted();
         }
 
         const preparationThreadId = requestScope.threadId;
@@ -384,7 +385,7 @@ export function createTurnPreparation(ports: {
             Array.isArray(files) ? files.map(normalizeFileUrl) : []
         );
         if (isRequestCancelled(requestScope) || threadIdRef.value !== preparationThreadId) {
-            return early({ status: 'aborted', requestId, reason: 'aborted' });
+            return aborted();
         }
 
         const parts: ContentPart[] = buildParts(
@@ -410,12 +411,11 @@ export function createTurnPreparation(ports: {
             try {
                 if (historyRead && 'error' in historyRead) throw historyRead.error;
                 let projection = historyRead?.projection ?? await resolveThreadProjection(preparationThreadId, requestScope.originDb);
-                const asHistory = (rows: typeof projection.messages) => projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(rows));
-                const history = asHistory(projection.messages);
+                const history = projectProviderHistory(projection.messages);
                 const reread = await waitForTranscriptToolResultSync(history, requestScope.originDb, preparationSignal);
                 if (reread) {
                     markExternalWait();
-                    if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+                    if (!ownsPreparation()) return aborted();
                     projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
                 }
                 sourceFingerprint = requestHistoryFingerprint(projection);
@@ -439,10 +439,10 @@ export function createTurnPreparation(ports: {
                     if ([...excluded].some((id) => !projection.messages.some((row) => row.id === id && row.thread_id === preparationThreadId))) {
                         return early({ status: 'rejected', requestId, reason: 'unavailable' });
                     }
-                    canonicalHistory = asHistory(projection.messages.filter(row => !excluded.has(row.id)));
-                } else if (!sendMessagesParams.historyOverride) canonicalHistory = reread ? asHistory(projection.messages) : history;
+                    canonicalHistory = projectProviderHistory(projection.messages.filter(row => !excluded.has(row.id)));
+                } else if (!sendMessagesParams.historyOverride) canonicalHistory = reread ? projectProviderHistory(projection.messages) : history;
             } catch (error) {
-                if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+                if (!ownsPreparation()) return aborted();
                 toast.add({ title: 'Conversation unavailable', description: presentError(error).message, color: 'warning' });
                 return early({ status: 'rejected', requestId, reason: 'unavailable' });
             }
@@ -482,7 +482,7 @@ export function createTurnPreparation(ports: {
         let firstTurnPromptId: string | undefined;
         if (capturedPreference.experimentalPromptSelection && firstTurnCanSelectPrompt && persistedUserText
             && !sendMessagesParams.retryReplacement && !sendMessagesParams.historyOverride) {
-            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+            if (!ownsPreparation()) return aborted();
             try {
                 const selection = preparationThreadId ? await getThreadSystemPrompt(preparationThreadId) : newPromptSelection;
                 if (!selection || selection === DEFAULT_PROMPT_SELECTION) {
@@ -492,7 +492,7 @@ export function createTurnPreparation(ports: {
                         signal: preparationSignal, isCurrent: ownsPreparation });
                 }
             } catch { /* An unavailable decision leaves the default selection in place. */ }
-            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+            if (!ownsPreparation()) return aborted();
         }
         const systemMessage = promptRead !== undefined ? promptRead : await buildSystemPromptMessage({ threadId: firstTurnPromptId ? undefined : preparationThreadId,
             promptSelection: firstTurnPromptId ?? newPromptSelection, activePromptContent: taskPrompt,
@@ -547,7 +547,7 @@ export function createTurnPreparation(ports: {
         const excludedRows = sendMessagesParams.retryExcludedMessageIds;
         if (includeHints && excludedRows?.length) uploadHistory = uploadHistory.filter(row => !excludedRows.includes(row.id));
         const uploads = await prepareUploadHints(admissionThreadId, requestScope.originDb, uploadHistory, file_hashes, includeHints);
-        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        if (!ownsPreparation()) return aborted();
         let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
             uploadHint: !includeHints ? undefined : message => message.id ? uploads.hints.get(message.id)
                 : message.file_hashes === candidateUser.file_hashes && message === sanitizedEffectiveMessages.at(-1)
@@ -575,17 +575,16 @@ export function createTurnPreparation(ports: {
         const clearRetryClaim = () => { if (sendMessagesParams.retryReadOnly === true && !claimedBefore) consumeChatSendHandled(); };
         recordPreparationFilter('ai.chat.send:filter:prepare');
         const prepared = await hooks.applyFilters('ai.chat.send:filter:prepare', preparation).finally(clearRetryClaim);
-        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        if (!ownsPreparation()) return aborted();
         if (!ownsFilterChain() || preparationHookNames.some((name, index) => (hooks._diagnostics.errors[name] ?? 0) > preparationErrors[index]!))
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request filters changed or failed during preparation. Retry the request.' });
-        if (prepared.delegation && readOnlyRetry) return early({ status: 'rejected', requestId, reason: 'unavailable',
-            error: 'A retry of an interrupted lookup can only use read-only tools.' });
-        if (prepared.delegation && requestScope.projectContext) return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This workflow has not declared a project context boundary. Use a normal project chat.' });
-        if (prepared.error) return early({ status: 'rejected', requestId, reason: 'unavailable', error: prepared.error.message });
+            return unavailable('Request filters changed or failed during preparation. Retry the request.');
+        if (prepared.delegation && readOnlyRetry) return unavailable('A retry of an interrupted lookup can only use read-only tools.');
+        if (prepared.delegation && requestScope.projectContext) return unavailable('This workflow has not declared a project context boundary. Use a normal project chat.');
+        if (prepared.error) return unavailable(prepared.error.message);
         if (prepared.requestId !== requestId || prepared.workspaceId !== requestScope.workspaceId
             || prepared.workspaceGeneration !== workspaceGeneration || prepared.model !== modelId
             || prepared.signal !== preparationSignal || !Array.isArray(prepared.messages))
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request preparation changed ownership. Retry the request.' });
+            return unavailable('Request preparation changed ownership. Retry the request.');
         orMessages = JSON.parse(JSON.stringify(prepared.messages)) as OpenRouterMessage[];
         if (!prepared.delegation && !orMessages.length)
             return early({ status: 'rejected', requestId, reason: 'empty_context', error: 'No model input remained after preparation.' });
@@ -597,10 +596,9 @@ export function createTurnPreparation(ports: {
         if (sendMessagesParams.retryReplacement && !referenceFiles.length && file_hashes.length) {
             // Retry only carries hashes. Check the originals even when tools were disabled.
             const metadata = await requestScope.originDb.file_meta.bulkGet(file_hashes);
-            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+            if (!ownsPreparation()) return aborted();
             const originals = retryMediaFiles(file_hashes, metadata);
-            if (!originals) return early({ status: 'rejected', requestId, reason: 'unavailable',
-                error: 'An original attachment is unavailable. Restore it before retrying this message.' });
+            if (!originals) return unavailable('An original attachment is unavailable. Restore it before retrying this message.');
             referenceFiles = originals;
         }
         const media = mediaAttachmentPlan(referenceFiles, file_hashes, referenceTools, { image: imageInput, video: videoInput });
@@ -639,9 +637,8 @@ export function createTurnPreparation(ports: {
         try {
             if (sendMessagesParams.inspectLossyRequest || sendMessagesParams.lossyConfirmation) {
                 const { prepareLossyRequest, confirmLossyRequest, LossyRequestUnavailableError } = await import('~/utils/chat/lossy-request');
-                if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
-                if (prepared.delegation) return early({ status: 'rejected', requestId, reason: 'unavailable',
-                    error: 'Delegated requests cannot omit native history. Edit the request or compact the conversation.' });
+                if (!ownsPreparation()) return aborted();
+                if (prepared.delegation) return unavailable('Delegated requests cannot omit native history. Edit the request or compact the conversation.');
                 if (sendMessagesParams.inspectLossyRequest) {
                     try { lossyPreview = await prepareLossyRequest(providerPreparation, lossyScope); }
                     catch (error) {
@@ -664,10 +661,10 @@ export function createTurnPreparation(ports: {
                 readPreferences(),
             ]);
             if (currentProject !== initialProjectId)
-                return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This chat changed projects during preparation. Retry the request.' });
+                return unavailable('This chat changed projects during preparation. Retry the request.');
             if (currentProjection && requestHistoryFingerprint(currentProjection) !== sourceFingerprint)
-                return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Conversation changed during preparation. Retry the request.' });
-            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+                return unavailable('Conversation changed during preparation. Retry the request.');
+            if (!ownsPreparation()) return aborted();
             const draftConsumed = connectorDraft && current.cleared && current.revision === reviewedToolRevision + 1;
             const keepTool = (tool: ToolDefinition) => !draftConsumed || !isConnectorToolName(tool.function.name);
             const preferencesForComparison = draftConsumed ? chatToolPreferences
@@ -680,9 +677,9 @@ export function createTurnPreparation(ports: {
                 || !ownsFilterChain() || aiSettings.settings.value.masterSystemPrompt !== masterPrompt
                 || (!preparationThreadId && !requestScope.navigationPendingBeforeSave && (pendingPromptIdRef.value || DEFAULT_PROMPT_SELECTION) !== newPromptSelection)
                 || JSON.stringify(getTurnTools(preferencesForComparison, keepTool)) !== JSON.stringify(eligibleTools.filter(keepTool)))
-                return early({ status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED });
+                return unavailable(CHAT_CONFIGURATION_CHANGED);
             if (!preparationThreadId && !requestScope.navigationPendingBeforeSave && options.toolDraftId?.() !== toolDraftId)
-                return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'The active draft changed. Retry the request.' });
+                return unavailable('The active draft changed. Retry the request.');
             if (lossyPreview) return early({ status: 'rejected', requestId, reason: 'context_full', lossyPreview,
                 error: 'Review the listed omissions before sending this one request.' });
             if (fallbackModel && modelId === model && !prepared.delegation) {

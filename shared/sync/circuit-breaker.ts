@@ -87,8 +87,7 @@ export class SyncCircuitBreaker {
             if (outcome === 'success') this.recordSuccess();
             else if (outcome === 'failure') this.recordFailure();
             else if (this.probeOwner === owner) {
-                this.probeOwner = null;
-                this.epoch++;
+                this.invalidateProbes();
             }
         };
         return {
@@ -103,11 +102,7 @@ export class SyncCircuitBreaker {
      * Resets the circuit to closed state.
      */
     recordSuccess(): void {
-        this.failureCount = 0;
-        this.state = 'closed';
-        this.openedAt = 0;
-        this.probeOwner = null;
-        this.epoch++;
+        this.close();
     }
 
     /**
@@ -117,16 +112,11 @@ export class SyncCircuitBreaker {
     recordFailure(): void {
         this.failureCount++;
         this.lastFailureTime = Date.now();
-        this.probeOwner = null;
-        this.epoch++;
+        this.invalidateProbes();
 
-        if (this.failureCount >= this.failureThreshold) {
+        if (this.failureCount >= this.failureThreshold || this.state === 'half-open') {
             this.state = 'open';
             this.openedAt = Date.now();
-        } else if (this.state === 'half-open') {
-             // If we failed in half-open, immediately reopen
-             this.state = 'open';
-             this.openedAt = Date.now();
         }
     }
 
@@ -159,10 +149,19 @@ export class SyncCircuitBreaker {
      * Use sparingly - typically for user-initiated retries.
      */
     reset(): void {
+        this.lastFailureTime = 0;
+        this.close();
+    }
+
+    private close(): void {
         this.failureCount = 0;
         this.state = 'closed';
         this.openedAt = 0;
-        this.lastFailureTime = 0;
+        this.invalidateProbes();
+    }
+
+    // Also fence outstanding leases acquired while the circuit was closed.
+    private invalidateProbes(): void {
         this.probeOwner = null;
         this.epoch++;
     }
@@ -173,8 +172,7 @@ export class SyncCircuitBreaker {
     private updateState(): void {
         const now = Date.now();
         if (this.probeOwner !== null && now >= this.probeExpiresAt) {
-            this.probeOwner = null;
-            this.epoch++;
+            this.invalidateProbes();
         }
 
         // Reset failure count if enough time has passed since last failure

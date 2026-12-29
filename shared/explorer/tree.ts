@@ -23,29 +23,31 @@ export function projectExplorerTree(records: readonly ExplorerOrganization[]) {
     for (const row of records) if (row.kind === 'folder') folders.set(row.id, row);
 
     const folderLocations = new Map<string, ExplorerLocation>();
-    const visiting = new Map<string, number>();
+    const chain = new Map<ExplorerFolderRow, number>();
     // Break every cycle at the same ID on every device, including cycles
     // through deleted rows. The projection never writes a repair to storage.
-    for (const id of folders.keys()) {
-        if (folderLocations.has(id)) continue;
-        const chain: string[] = [];
-        let cursor: string | null = id;
-        while (cursor !== null && folders.has(cursor) && !folderLocations.has(cursor)) {
-            const cycleStart = visiting.get(cursor);
+    for (const first of folders.values()) {
+        if (folderLocations.has(first.id)) continue;
+        chain.clear();
+        let cursor: ExplorerFolderRow | undefined = first;
+        while (cursor && !folderLocations.has(cursor.id)) {
+            const cycleStart = chain.get(cursor);
             if (cycleStart !== undefined) {
-                const cut = chain.slice(cycleStart).sort()[0]!;
+                let cut = cursor.id;
+                for (const [member, index] of chain) {
+                    if (index >= cycleStart && member.id < cut) cut = member.id;
+                }
                 folderLocations.set(cut, { parentId: null, recovery: 'cycle' });
                 break;
             }
-            visiting.set(cursor, chain.length);
-            chain.push(cursor);
-            cursor = folders.get(cursor)!.payload.parent_id;
+            chain.set(cursor, chain.size);
+            const parentId: string | null = cursor.payload.parent_id;
+            cursor = parentId === null ? undefined : folders.get(parentId);
         }
-        for (const member of chain) {
-            visiting.delete(member);
-            if (!folderLocations.has(member)) {
-                const parentId = folders.get(member)!.payload.parent_id;
-                folderLocations.set(member, parentId !== null && !folders.has(parentId)
+        for (const member of chain.keys()) {
+            if (!folderLocations.has(member.id)) {
+                const parentId = member.payload.parent_id;
+                folderLocations.set(member.id, parentId !== null && !folders.has(parentId)
                     ? { parentId: null, recovery: 'missing-folder' }
                     : { parentId });
             }

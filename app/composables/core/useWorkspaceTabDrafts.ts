@@ -315,8 +315,14 @@ function readJournals(scope: WorkspaceDraftScope, errors: Map<string, unknown>):
     return [...results.values()];
 }
 
+interface DraftSaveResult {
+    saved: boolean;
+    full?: boolean;
+    persisted?: PersistedWorkspaceTabDraft | null;
+}
+
 /** Return the confirmed snapshot, or a rejected write to retain for retry. */
-async function persist(scope: WorkspaceDraftScope, tabId: string): Promise<{ saved: boolean; full?: boolean; persisted?: PersistedWorkspaceTabDraft | null }> {
+async function persist(scope: WorkspaceDraftScope, tabId: string): Promise<DraftSaveResult> {
     let db = scope.db;
     if (!db) return { saved: true };
     // Eviction or history rebind may close a mounted composer's handle.
@@ -370,6 +376,15 @@ function matchesCurrentDraftReceipt(key: string, persisted: PersistedWorkspaceTa
     return JSON.stringify(current ? toPersisted(current) : null) === JSON.stringify(persisted);
 }
 
+function updateSaveFailure(key: string, result: DraftSaveResult): void {
+    if (!result.saved) {
+        failedDrafts.set(key, result.full ? 'capacity' : 'save');
+    } else if (matchesCurrentDraftReceipt(key, result.persisted)) {
+        // An older save or discard cannot acknowledge a later failed edit.
+        failedDrafts.delete(key);
+    }
+}
+
 /** Write every pending draft now (also runs when the page is hidden). Failed writes stay pending and are retried. */
 export async function flushWorkspaceTabDrafts(): Promise<void> {
     if (persistTimer) clearTimeout(persistTimer);
@@ -381,17 +396,9 @@ export async function flushWorkspaceTabDrafts(): Promise<void> {
         batch.map(async (entry) => ({ entry, ...await persist(entry.scope, entry.tabId) }))
     );
     const failed = outcomes.filter((outcome) => !outcome.saved);
-    for (const { entry, saved, persisted, full } of outcomes) {
-        const key = memoryKey(entry.scope, entry.tabId);
-        if (!saved) {
-            failedDrafts.set(key, full ? 'capacity' : 'save');
-        } else {
-            // Completion of an older same-tab save cannot acknowledge a later
-            // failed edit. Compare the actual receipt, including attachment refs.
-            if (matchesCurrentDraftReceipt(key, persisted)) {
-                failedDrafts.delete(key);
-            }
-        }
+    for (const outcome of outcomes) {
+        const { scope, tabId } = outcome.entry;
+        updateSaveFailure(memoryKey(scope, tabId), outcome);
     }
     saveFailed.value = failedDrafts.size > 0;
     if (!failed.length) {
@@ -551,6 +558,10 @@ function samePersistedContent(a: PersistedWorkspaceTabDraft | null, b: Persisted
         JSON.stringify(b ? { ...b, updatedAt: 0 } : null);
 }
 
+function hasUnsavedAttachments(draft: WorkspaceChatTabDraft | undefined): boolean {
+    return draft?.attachments.some(item => item.status !== 'ready' || !item.hash) ?? false;
+}
+
 /** Pending writes need confirmation only when neither a receipt nor the synchronous journal protects their bytes. */
 function needsUnloadConfirmation(): boolean {
     const pending = new Map<string, { scope: WorkspaceDraftScope; tabId: string }>(dirty);
@@ -559,7 +570,7 @@ function needsUnloadConfirmation(): boolean {
     for (const [key, { scope, tabId }] of pending) {
         try {
             const draft = drafts.get(key)?.draft;
-            if (draft?.attachments.some(item => item.status !== 'ready' || !item.hash)) return true;
+            if (hasUnsavedAttachments(draft)) return true;
             const current = draft ? toPersisted(draft) : null;
             if (current === undefined) return true;
             const durable = durableDrafts.get(key);
@@ -706,13 +717,9 @@ export function useWorkspaceTabDrafts() {
         writeJournal(scope, tabId, null);
         releaseDraftAttachments(draft);
         // Deleted right away: a pending debounce must not resurrect it. A failed delete is retried.
-        void persist(scope, tabId).then(({ saved, persisted, full }) => {
-            if (saved) {
-                if (matchesCurrentDraftReceipt(key, persisted)) failedDrafts.delete(key);
-            } else {
-                failedDrafts.set(key, full ? 'capacity' : 'save');
-                markDirty(scope, tabId);
-            }
+        void persist(scope, tabId).then(result => {
+            updateSaveFailure(key, result);
+            if (!result.saved) markDirty(scope, tabId);
             saveFailed.value = failedDrafts.size > 0;
         });
         return draft;
@@ -743,7 +750,7 @@ export function useWorkspaceTabDrafts() {
     }
     async function restoreVersion(tabId: string, version: WorkspaceDraftVersionRow, scope = currentWorkspaceDraftScope(), isCurrent: () => boolean = () => true): Promise<void> {
         if (!scope.db || version.account_key !== scope.accountKey) throw new Error('Draft account changed.');
-        if (drafts.get(memoryKey(scope, tabId))?.draft.attachments.some(item => item.status !== 'ready' || !item.hash)) {
+        if (hasUnsavedAttachments(drafts.get(memoryKey(scope, tabId))?.draft)) {
             throw new Error('Wait for your attachments to finish saving, or remove the failed files, before restoring another draft.');
         }
         const key = memoryKey(scope, tabId);
@@ -755,7 +762,7 @@ export function useWorkspaceTabDrafts() {
         // Matching content can also be a failed undo. Never replace an
         // unsaved edit just because it looks like the archived draft.
         const changed = () => !isCurrent() || failedDrafts.has(key) || dirty.has(key) || inFlightDrafts.has(key)
-            || drafts.get(key)?.draft.attachments.some(item => item.status !== 'ready' || !item.hash) || !same(live());
+            || hasUnsavedAttachments(drafts.get(key)?.draft) || !same(live());
         markDirty(scope, tabId); await flushWorkspaceTabDrafts();
         const snapshot = live();
         if (snapshot === undefined || !same(snapshot) || !samePersistedContent(snapshot, durableDrafts.get(key) ?? null) || failedDrafts.has(key)) {

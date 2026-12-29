@@ -2,7 +2,7 @@
 export const CLOUD_MUTATION_INTENT = 'mutation-incarnation-v1';
 
 import type { z } from 'zod';
-import type { PullUnavailableRecordSchema, SnapshotUnavailableRecordSchema } from './schemas';
+import type { PendingOpZ, PullUnavailableRecordSchema, SnapshotUnavailableRecordSchema, SyncErrorCodeZ } from './schemas';
 export type PullUnavailableRecord = z.infer<typeof PullUnavailableRecordSchema>;
 export type SnapshotUnavailableRecord = z.infer<typeof SnapshotUnavailableRecordSchema>;
 import type { ErrorMetadata } from '../errors';
@@ -83,16 +83,7 @@ export interface PendingOp {
  * Durable outbox lifecycle. `syncing` and `failed` are retained only so
  * databases created by older clients can be recovered in place.
  */
-export type PendingOpStatus =
-    | 'pending'
-    | 'in_flight'
-    | 'retry_wait'
-    | 'failed_retryable'
-    | 'failed_permanent'
-    | 'applied'
-    | 'discarded'
-    | 'syncing'
-    | 'failed';
+export type PendingOpStatus = PendingOpZ['status'];
 
 /**
  * A change received from the server
@@ -231,17 +222,7 @@ export interface PushBatch {
 /**
  * Error codes for sync operations
  */
-export type SyncErrorCode = 
-    | 'VALIDATION_ERROR'      // Schema validation failed
-    | 'UNAUTHORIZED'          // Auth/permission denied
-    | 'STORED_RECORD_UNAVAILABLE' // Stored content held for explicit recovery
-    | 'CONFLICT'              // Optimistic lock conflict
-    | 'NOT_FOUND'             // Resource not found
-    | 'RATE_LIMITED'          // Rate limit exceeded
-    | 'OVERSIZED'             // Payload too large
-    | 'NETWORK_ERROR'         // Network/transport failure
-    | 'SERVER_ERROR'          // Internal server error
-    | 'UNKNOWN';              // Unclassified error
+export type SyncErrorCode = SyncErrorCodeZ;
 
 /** Current materialized winner when a pushed revision did not win LWW. */
 export type PushWinner =

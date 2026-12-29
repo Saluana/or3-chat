@@ -35,7 +35,7 @@ import { errorDiagnostics, presentError, type ErrorMetadata } from '~~/shared/er
  */
 import Dexie, { type Table, type Transaction } from 'dexie';
 import type { Or3DB, SyncQuarantineRow } from '~/db/client';
-import type { SyncProvider, SyncScope, SyncState, PendingOp, PushWinner } from '~~/shared/sync/types';
+import type { SyncProvider, SyncScope, SyncState, PendingOp, PushWinner, SyncErrorCode } from '~~/shared/sync/types';
 import { observeSyncAction } from './sync-observers';
 import { useHooks } from '~/core/hooks/useHooks';
 import { nowSec } from '~/db/util';
@@ -50,7 +50,7 @@ import {
 import { markRecentOpId, unmarkRecentOpId } from './recent-op-cache';
 import { getHookBridge, SYNCED_TABLES } from './hook-bridge';
 import { getSyncCircuitBreaker } from '~~/shared/sync/circuit-breaker';
-import { compareSyncRevision } from '~~/shared/sync/revision';
+import { compareSyncRevision, tombstoneBlocksRevision, type SyncRevision } from '~~/shared/sync/revision';
 import { normalizeSyncPayload, retainedExplorerPost } from './sync-payload-normalizer';
 import {
     discardQuarantined,
@@ -123,9 +123,7 @@ function hasComparableRevision(op: UncheckedOp): boolean {
         && typeof op.pk === 'string' && !!op.pk;
 }
 
-type LocalRevision = { clock: number; hlc: string; opId: string };
-
-function materializedRevisionFromRow(row: unknown): LocalRevision {
+function materializedRevisionFromRow(row: unknown): SyncRevision {
     const rec = (row && typeof row === 'object' ? row : {}) as Record<string, unknown>;
     return {
         clock: typeof rec.clock === 'number' && Number.isFinite(rec.clock) ? rec.clock : 0,
@@ -139,7 +137,7 @@ function materializedRevisionFromRow(row: unknown): LocalRevision {
     };
 }
 
-function winnerRevisionFromPayload(payload: unknown, fallback: LocalRevision): LocalRevision {
+function winnerRevisionFromPayload(payload: unknown, fallback: SyncRevision): SyncRevision {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return fallback;
     }
@@ -159,7 +157,7 @@ function winnerRevisionFromPayload(payload: unknown, fallback: LocalRevision): L
     };
 }
 
-function tombstoneRevisionFromRow(row: unknown): LocalRevision | undefined {
+function tombstoneRevisionFromRow(row: unknown): SyncRevision | undefined {
     if (!row || typeof row !== 'object') return undefined;
     const rec = row as { clock?: unknown; hlc?: unknown; opId?: unknown; op_id?: unknown };
     if (typeof rec.clock !== 'number' || !Number.isFinite(rec.clock)) return undefined;
@@ -168,23 +166,6 @@ function tombstoneRevisionFromRow(row: unknown): LocalRevision | undefined {
         hlc: typeof rec.hlc === 'string' ? rec.hlc : '',
         opId: typeof rec.opId === 'string' ? rec.opId : typeof rec.op_id === 'string' ? rec.op_id : '',
     };
-}
-
-// Fail closed like the pull path: an equal-clock tombstone without full
-// tie-break metadata blocks the incoming revision until repaired.
-function tombstoneBlocksRevision(
-    tombstone: { clock: number; hlc?: string; opId?: string } | undefined,
-    incoming: LocalRevision
-): boolean {
-    if (!tombstone) return false;
-    if (tombstone.clock !== incoming.clock) return tombstone.clock > incoming.clock;
-    if (!tombstone.hlc || !tombstone.opId) return true;
-    return (
-        compareSyncRevision(
-            { clock: tombstone.clock, hlc: tombstone.hlc, opId: tombstone.opId },
-            incoming
-        ) >= 0
-    );
 }
 
 function interleaveByStatus<T extends PendingOp>(
@@ -1166,39 +1147,16 @@ export class OutboxManager {
             }
             if (!await this.historyMatches()) return { successCount: 0, failCount: 0, deferred: true };
             const status = httpStatusOf(error);
-            // Connectivity can disappear after flush() claims the batch. A
-            // transport failure while offline must preserve the same retry
-            // budget and op_ids as edits queued before going offline.
+            // Losing connectivity after claiming a batch, an authorization
+            // refusal and an upstream deferral all preserve the retry budget.
+            let deferredRetryDelayMs: number | null;
+            let throttleProvider = false;
             if (status === null && typeof navigator !== 'undefined' && navigator.onLine === false) {
-                await this.releaseBatchForDeferredRetry(batch, 0);
-                if (generation !== this.lifecycleGeneration) {
-                    return { successCount: 0, failCount: 0, deferred: false };
-                }
-                await observeSyncAction(hooks, 'sync.push:action:after', {
-                    scope: this.scope,
-                    successCount: 0,
-                    failCount: 0,
-                });
-                return { successCount: 0, failCount: 0, deferred: true };
-            }
-            if (status === 401 || status === 403) {
+                deferredRetryDelayMs = 0;
+            } else if (status === 401 || status === 403) {
                 const firstDelay = this.config.retryDelays[0] ?? DEFAULT_RETRY_DELAYS[0] ?? 250;
-                await this.releaseBatchForDeferredRetry(
-                    batch,
-                    Math.min(MAX_AUTH_RETRY_DELAY_MS, firstDelay * 2 ** this.authFailures++)
-                );
-                if (generation !== this.lifecycleGeneration) {
-                    return { successCount: 0, failCount: 0, deferred: false };
-                }
-                await observeSyncAction(hooks, 'sync.push:action:after', {
-                    scope: this.scope,
-                    successCount: 0,
-                    failCount: 0,
-                });
-                return { successCount: 0, failCount: 0, deferred: true };
-            }
-
-            if (this.isWholeRequestClientError(error) && batch.length > 1) {
+                deferredRetryDelayMs = Math.min(MAX_AUTH_RETRY_DELAY_MS, firstDelay * 2 ** this.authFailures++);
+            } else if (this.isWholeRequestClientError(error) && batch.length > 1) {
                 const mid = Math.ceil(batch.length / 2);
                 const left = await this.pushBatchWithSplit(
                     batch.slice(0, mid),
@@ -1223,15 +1181,19 @@ export class OutboxManager {
                     deferred: right.deferred,
                     serviceFailure: !!left.serviceFailure || !!right.serviceFailure,
                 };
+            } else {
+                deferredRetryDelayMs = this.getUpstreamRetryDelayMs(error);
+                throttleProvider = deferredRetryDelayMs !== null;
             }
 
-            const deferredRetryDelayMs = this.getDeferredRetryDelayMs(error);
             if (deferredRetryDelayMs !== null) {
                 await this.releaseBatchForDeferredRetry(batch, deferredRetryDelayMs);
-                this.providerRateLimitedUntil = Math.max(
-                    this.providerRateLimitedUntil,
-                    Date.now() + deferredRetryDelayMs
-                );
+                if (throttleProvider) {
+                    this.providerRateLimitedUntil = Math.max(
+                        this.providerRateLimitedUntil,
+                        Date.now() + deferredRetryDelayMs
+                    );
+                }
                 if (generation !== this.lifecycleGeneration) {
                     return { successCount: 0, failCount: 0, deferred: false };
                 }
@@ -1240,7 +1202,7 @@ export class OutboxManager {
                     successCount: 0,
                     failCount: 0,
                 });
-                if (import.meta.dev) {
+                if (import.meta.dev && throttleProvider) {
                     console.warn('[OutboxManager] Push deferred by transient upstream status', {
                         scope: this.scope,
                         batchSize: batch.length,
@@ -1319,35 +1281,18 @@ export class OutboxManager {
             if (!await this.historyMatches()) return;
             await invalidateFirstBindEligibility(tx);
             const table = tx.table(op.tableName);
+            // An older operation may have been sent ahead of a deferred local
+            // edit. Both put and delete winners must beat the materialized row
+            // and its tombstone before replacing either.
+            const winnerRev = winner.revision;
+            const local: unknown = await table.get(op.pk);
+            if (local && compareSyncRevision(winnerRev, materializedRevisionFromRow(local)) <= 0) return;
+
+            const tombstoneId = `${op.tableName}:${op.pk}`;
+            const tombstone: unknown = await tx.table('tombstones').get(tombstoneId);
+            if (tombstoneBlocksRevision(tombstoneRevisionFromRow(tombstone), winnerRev)) return;
+
             if (winner.kind === 'put') {
-                // Eligibility-first selection can push an older revision while a
-                // newer revision for the same record stays deferred. The server
-                // winner is newer than the pushed op but may still be older
-                // than local materialized state; applying it unconditionally
-                // would overwrite newer local data that the deferred row alone
-                // cannot restore. Fail closed on ambiguous ties.
-                const winnerRev = winner.revision;
-                const local: unknown = await table.get(op.pk);
-                if (local) {
-                    if (compareSyncRevision(winnerRev, materializedRevisionFromRow(local)) <= 0) {
-                        return;
-                    }
-                }
-                const tombstone: unknown = await tx.table('tombstones').get(`${op.tableName}:${op.pk}`);
-                const tombRev = tombstoneRevisionFromRow(tombstone);
-                if (
-                    tombRev &&
-                    tombstoneBlocksRevision(
-                        {
-                            clock: tombRev.clock,
-                            hlc: tombRev.hlc || undefined,
-                            opId: tombRev.opId || undefined,
-                        },
-                        winnerRev
-                    )
-                ) {
-                    return;
-                }
                 const normalized = normalizeSyncPayload(op.tableName, op.pk, winner.payload, winnerRev);
                 if (!normalized.isValid) {
                     throw new InvalidServerWinnerError(`Invalid server winner for ${op.tableName}:${op.pk}: ${normalized.errors?.join(', ')}`);
@@ -1365,41 +1310,21 @@ export class OutboxManager {
                       }
                     : normalized.payload;
                 await table.put(payload);
-                await tx.table('tombstones').delete(`${op.tableName}:${op.pk}`);
-                return;
-            }
-            // A tombstone winner can supersede either a put or a delete.
-            const local: unknown = await table.get(op.pk);
-            if (local && compareSyncRevision(winner.revision, materializedRevisionFromRow(local)) <= 0) {
-                return;
-            }
-            const existingTombstone: unknown = await tx.table('tombstones').get(`${op.tableName}:${op.pk}`);
-            const existingRev = tombstoneRevisionFromRow(existingTombstone);
-            if (
-                existingRev &&
-                tombstoneBlocksRevision(
-                    {
-                        clock: existingRev.clock,
-                        hlc: existingRev.hlc || undefined,
-                        opId: existingRev.opId || undefined,
-                    },
-                    winner.revision
-                )
-            ) {
+                await tx.table('tombstones').delete(tombstoneId);
                 return;
             }
             const deletedAt = winner.serverDeletedAt ?? nowSec();
-            const retained = retainedExplorerPost(op.tableName, op.pk, local, winner.revision);
+            const retained = retainedExplorerPost(op.tableName, op.pk, local, winnerRev);
             if (retained) await table.put({ ...retained, deleted_at: deletedAt });
             else await table.delete(op.pk);
             await tx.table('tombstones').put({
-                id: `${op.tableName}:${op.pk}`,
+                id: tombstoneId,
                 tableName: op.tableName,
                 pk: op.pk,
                 deletedAt,
-                clock: winner.revision.clock,
-                hlc: winner.revision.hlc,
-                opId: winner.revision.opId,
+                clock: winnerRev.clock,
+                hlc: winnerRev.hlc,
+                opId: winnerRev.opId,
                 syncedAt: nowSec(),
             });
         });
@@ -1412,10 +1337,11 @@ export class OutboxManager {
         op: PendingOp,
         generation: number,
         error?: string,
-        errorCode?: string,
+        errorCode?: SyncErrorCode,
         details?: ErrorMetadata
     ): Promise<void> {
         const hooks = useHooks();
+        let updatedOp: PendingOp;
         if (details?.code === 'ERR_RATE_LIMIT' || errorCode === 'RATE_LIMITED') {
             const rateLimitDelayMs =
                 details?.retryAfterMs ??
@@ -1424,68 +1350,48 @@ export class OutboxManager {
                 250;
             const nextAttemptAt = Date.now() + rateLimitDelayMs;
             this.providerRateLimitedUntil = Math.max(this.providerRateLimitedUntil, nextAttemptAt);
-            const updatedOp = {
+            updatedOp = { ...op, status: 'retry_wait', nextAttemptAt };
+        } else {
+            const attempts = Math.min(op.attempts + 1, Number.MAX_SAFE_INTEGER);
+            const permanent = this.isPermanentFailure(errorCode, details);
+            updatedOp = {
                 ...op,
-                status: 'retry_wait' as const,
-                nextAttemptAt,
+                status: permanent ? 'failed_permanent' : 'retry_wait',
+                attempts,
+                lastError: details ? presentError(details).message : error,
+                lastErrorDetails: details,
+                lastErrorCode: errorCode,
             };
-            if (!await this.updateClaimedOp(op, updatedOp)) return;
-            if (generation !== this.lifecycleGeneration) return;
-            await observeSyncAction(hooks, 'sync.retry:action', { op: updatedOp, attempt: op.attempts });
-            return;
+            if (permanent) {
+                updatedOp.failureKind = 'permanent';
+                updatedOp.failedAt = Date.now();
+            } else {
+                const delay = this.config.retryDelays[Math.min(attempts - 1, this.config.retryDelays.length - 1)]
+                    ?? DEFAULT_RETRY_DELAYS[DEFAULT_RETRY_DELAYS.length - 1]!;
+                updatedOp.nextAttemptAt = Date.now() + delay;
+            }
         }
 
-        const attempts = Math.min(op.attempts + 1, Number.MAX_SAFE_INTEGER);
-
-        // Check for permanent failures that should not be retried
-        const isPermanent = this.isPermanentFailure(errorCode, details);
-
-        if (isPermanent) {
-            // Permanent content/admission failures remain visible until explicitly resolved
-            const updatedOp = {
-                ...op,
-                status: 'failed_permanent' as const,
-                attempts,
-                lastError: details ? presentError(details).message : error,
-                lastErrorDetails: details,
-                lastErrorCode: errorCode as PendingOp['lastErrorCode'],
-                failureKind: 'permanent' as const,
-                failedAt: Date.now(),
-            };
-            if (!await this.updateClaimedOp(op, updatedOp)) return;
-            if (generation !== this.lifecycleGeneration) return;
-
+        if (!await this.updateClaimedOp(op, updatedOp)) return;
+        if (generation !== this.lifecycleGeneration) return;
+        if (updatedOp.status === 'failed_permanent') {
             // Keep each failure in the outbox. The notification listener groups
             // related failures without printing a private record key per row.
-            await observeSyncAction(hooks, 'sync.error:action', { op: updatedOp, error: details ?? error, permanent: isPermanent });
+            await observeSyncAction(hooks, 'sync.error:action', { op: updatedOp, error: details ?? error, permanent: true });
         } else {
-            // Schedule retry
-            const delay = this.config.retryDelays[Math.min(attempts - 1, this.config.retryDelays.length - 1)]
-                ?? DEFAULT_RETRY_DELAYS[DEFAULT_RETRY_DELAYS.length - 1]!;
-            const updatedOp = {
-                ...op,
-                status: 'retry_wait' as const,
-                attempts,
-                lastError: details ? presentError(details).message : error,
-                lastErrorDetails: details,
-                lastErrorCode: errorCode as PendingOp['lastErrorCode'],
-                nextAttemptAt: Date.now() + delay,
-            };
-            if (!await this.updateClaimedOp(op, updatedOp)) return;
-            if (generation !== this.lifecycleGeneration) return;
-            await observeSyncAction(hooks, 'sync.retry:action', { op: updatedOp, attempt: attempts });
+            await observeSyncAction(hooks, 'sync.retry:action', { op: updatedOp, attempt: updatedOp.attempts });
         }
     }
 
     /**
      * Check if an error is permanent and should not be retried
      */
-    private isPermanentFailure(errorCode?: string, details?: ErrorMetadata): boolean {
+    private isPermanentFailure(errorCode?: SyncErrorCode, details?: ErrorMetadata): boolean {
         return errorCode === 'VALIDATION_ERROR' || errorCode === 'OVERSIZED' || errorCode === 'UNAUTHORIZED' ||
             details?.status === 400 || details?.status === 413 || details?.status === 422;
     }
 
-    private getDeferredRetryDelayMs(error: unknown): number | null {
+    private getUpstreamRetryDelayMs(error: unknown): number | null {
         if (!error || typeof error !== 'object') return null;
         const candidate = error as { retryAfterMs?: unknown };
         const status = httpStatusOf(error);

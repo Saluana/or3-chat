@@ -16,7 +16,7 @@ import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useProjectTreeActions, type ProjectTreeChild, type ProjectTreeRoot } from '~/composables/projects/useProjectTreeActions';
 import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import {
-    createExplorerFolder, explorerRevision, moveExplorerRows, planExplorerFolderRemoval,
+    createExplorerFolder, explorerRevision, moveExplorerRows, planExplorerFolderRemoval, prepareExplorerMoveRow,
     importPreviewExplorerRecords, readExplorerOrganization, readExplorerProjectItems, removeExplorerFolder, renameExplorerFolder, type ExplorerRevision,
 } from '~/db/explorer';
 import { listExplorerItems } from '~/db/explorer-items';
@@ -24,7 +24,7 @@ import { removeExplorerProjectItems } from '~/db/explorer-project-removal';
 import { captureProjectOperation } from '~/utils/projects/operation';
 import { readFamilyPage } from '~/utils/sidebar/thread-families';
 import {
-    EXPLORER_MAX_WRITES, explorerItemKey, explorerPlacementId, type ExplorerItemRef,
+    EXPLORER_MAX_WRITES, explorerItemKey, type ExplorerItemRef,
 } from '~~/shared/explorer/records';
 import { explorerRecoveryLabel, type ExplorerFolderRow } from '~~/shared/explorer/tree';
 import { workspaceRevision } from '~~/shared/posts/workspace-revision';
@@ -444,13 +444,12 @@ async function move(parent: string | null) {
     const records = organization.value?.canonical;
     if (!nodes.length) return;
     await run(async () => {
-        await moveExplorerRows(origin, scope, await Promise.all(nodes.map(async node => {
-            if (node.folder) return { row: { kind: 'folder' as const, id: node.key },
-                expected: explorerRevision(records?.get(node.key)) };
-            const item = node.item!;
-            return { row: { kind: 'item' as const, item },
-                expected: explorerRevision(records?.get(await explorerPlacementId(scope, item))) };
-        })), parent, receipt => undo.save(origin, receipt, 'Project locations updated'));
+        const targets = await Promise.all(nodes.map(node => prepareExplorerMoveRow(
+            scope, records, node.folder
+                ? { kind: 'folder', id: node.key }
+                : { kind: 'item', item: node.item! },
+        )));
+        await moveExplorerRows(origin, scope, targets, parent, receipt => undo.save(origin, receipt, 'Project locations updated'));
         if (parent) expand(parent);
         clearSelection();
         moveDialog.value = false;

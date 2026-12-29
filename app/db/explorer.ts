@@ -81,6 +81,16 @@ export function explorerRevision(post: Post | undefined): ExplorerRevision | nul
     return { clock, hlc, content, title, deleted };
 }
 
+/** Compare a move against the organization the user selected from. */
+export async function prepareExplorerMoveRow(
+    scope: ExplorerScope,
+    records: ReadonlyMap<string, Post> | undefined,
+    row: ExplorerRowRef,
+): Promise<ExplorerMoveRow> {
+    const post = records?.get(row.kind === 'folder' ? row.id : await explorerPlacementId(scope, row.item));
+    return { row, expected: explorerRevision(post) };
+}
+
 function assertExpected(post: Post | undefined, expected: ExplorerRevision | null) {
     const current = explorerRevision(post);
     if ((!current && expected) || (current && (!expected || current.clock !== expected.clock

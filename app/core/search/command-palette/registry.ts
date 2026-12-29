@@ -560,48 +560,29 @@ export function getPaletteAliasMap(): Map<string, string> {
 
 export function listPaletteSources(): PaletteSearchSource[] {
     void reactiveState.version;
-    return listPaletteSourcesRaw().filter(isPaletteSourceAccessible);
-}
-
-function listPaletteSourcesRaw(): PaletteSearchSource[] {
-    if (useV2Surface()) {
-        return v2Kernel.items.value
-            .filter(
-                (item): item is Extract<PaletteRegistryContribution, { kind: 'source' }> =>
-                    item.kind === 'source'
-            )
-            .map((item) => item.source)
-            .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-    }
-    return Array.from(getState().sources.values())
-        .map((entry) => entry.value)
-        .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+    const sources = useV2Surface()
+        ? v2Kernel.items.value
+              .filter((item) => item.kind === 'source')
+              .map((item) => item.source)
+        : Array.from(getState().sources.values(), (entry) => entry.value);
+    return sources
+        .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+        .filter(isPaletteEntryAccessible);
 }
 
 export function listPaletteCommands(): RegisteredPaletteCommand[] {
     void reactiveState.version;
-    return listPaletteCommandsRaw().filter(isPaletteCommandAccessible);
-}
-
-function listPaletteCommandsRaw(): RegisteredPaletteCommand[] {
-    if (useV2Surface()) {
-        return v2Kernel.items.value
-            .filter(
-                (item): item is Extract<PaletteRegistryContribution, { kind: 'command' }> =>
-                    item.kind === 'command'
-            )
-            .map((item) => item.command)
-            .sort(
-                (a, b) =>
-                    (a.order ?? 200) - (b.order ?? 200) || a.id.localeCompare(b.id)
-            );
-    }
-    return Array.from(getState().commands.values())
-        .map((entry) => entry.value)
+    const commands = useV2Surface()
+        ? v2Kernel.items.value
+              .filter((item) => item.kind === 'command')
+              .map((item) => item.command)
+        : Array.from(getState().commands.values(), (entry) => entry.value);
+    return commands
         .sort(
             (a, b) =>
                 (a.order ?? 200) - (b.order ?? 200) || a.id.localeCompare(b.id)
-        );
+        )
+        .filter(isPaletteEntryAccessible);
 }
 
 export function listPaletteCategories(): PaletteCategory[] {
@@ -638,14 +619,7 @@ export function listPalettePostSourceDefinitions(): Array<
     void reactiveState.version;
     if (useV2Surface()) {
         return v2Kernel.items.value
-            .filter(
-                (
-                    item
-                ): item is Extract<
-                    PaletteRegistryContribution,
-                    { kind: 'post-source' }
-                > => item.kind === 'post-source'
-            )
+            .filter((item) => item.kind === 'post-source')
             .map((item) => ({
                 ...item.definition,
                 pluginId: item.pluginId,
@@ -662,7 +636,7 @@ export function getPaletteCommand(
     void reactiveState.version;
     const command = findPaletteCommandRaw(commandId);
     if (!command) return undefined;
-    if (!options?.includeInaccessible && !isPaletteCommandAccessible(command)) {
+    if (!options?.includeInaccessible && !isPaletteEntryAccessible(command)) {
         return undefined;
     }
     return command;
@@ -675,7 +649,7 @@ export function getPaletteSource(
     void reactiveState.version;
     const source = findPaletteSourceRaw(sourceId);
     if (!source) return undefined;
-    if (!options?.includeInaccessible && !isPaletteSourceAccessible(source)) {
+    if (!options?.includeInaccessible && !isPaletteEntryAccessible(source)) {
         return undefined;
     }
     return source;
@@ -721,46 +695,28 @@ export function __resetPaletteRegistryForTests(): void {
     reactiveState.version = 0;
 }
 
-function isPaletteSourceAccessible(source: PaletteSearchSource): boolean {
-    if (!source.access) return true;
-    const decision = getPluginGateDecision(source.pluginId, source.access);
-    return decision.allowed && !isPluginGateDecisionPending(source.pluginId);
-}
-
-function isPaletteCommandAccessible(command: RegisteredPaletteCommand): boolean {
-    if (!command.access) return true;
-    const decision = getPluginGateDecision(command.pluginId, command.access);
-    return decision.allowed && !isPluginGateDecisionPending(command.pluginId);
+function isPaletteEntryAccessible(
+    entry: PaletteSearchSource | RegisteredPaletteCommand
+): boolean {
+    if (!entry.access) return true;
+    const decision = getPluginGateDecision(entry.pluginId, entry.access);
+    return decision.allowed && !isPluginGateDecisionPending(entry.pluginId);
 }
 
 function findPaletteSourceRaw(sourceId: string): PaletteSearchSource | undefined {
-    if (useV2Surface()) {
-        return v2Kernel.items.value.find(
-            (
-                item
-            ): item is Extract<
-                PaletteRegistryContribution,
-                { kind: 'source' }
-            > => item.kind === 'source' && item.source.id === sourceId
-        )?.source;
+    if (!useV2Surface()) return getState().sources.get(sourceId)?.value;
+    for (const item of v2Kernel.items.value) {
+        if (item.kind === 'source' && item.source.id === sourceId) return item.source;
     }
-    return getState().sources.get(sourceId)?.value;
 }
 
 function findPaletteCommandRaw(
     commandId: string
 ): RegisteredPaletteCommand | undefined {
-    if (useV2Surface()) {
-        return v2Kernel.items.value.find(
-            (
-                item
-            ): item is Extract<
-                PaletteRegistryContribution,
-                { kind: 'command' }
-            > => item.kind === 'command' && item.command.id === commandId
-        )?.command;
+    if (!useV2Surface()) return getState().commands.get(commandId)?.value;
+    for (const item of v2Kernel.items.value) {
+        if (item.kind === 'command' && item.command.id === commandId) return item.command;
     }
-    return getState().commands.get(commandId)?.value;
 }
 
 function assertContributionIdentity(options: {

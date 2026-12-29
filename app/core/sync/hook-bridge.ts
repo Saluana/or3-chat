@@ -9,7 +9,7 @@
  * - Suppression: Can disable capture when applying remote changes
  * - Auto order_key: Generates HLC-based order_key for messages
  */
-import { type Transaction } from 'dexie';
+import type { DexieEvent, Transaction } from 'dexie';
 import { generateHLC, getDeviceId, hlcToOrderKey } from './hlc';
 import { isLocalOnlyKvChange, LOCAL_ONLY_KV_NAMES } from '~~/shared/sync/local-only-kv';
 import type { PendingOp, ChangeStamp, Tombstone } from '~~/shared/sync/types';
@@ -108,12 +108,13 @@ function toRecord(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
 }
 
-type DexieHookTable = {
-    hook: (
-        event: 'creating' | 'updating' | 'deleting',
-        fn?: (...args: never[]) => unknown
-    ) => unknown;
-};
+// Some older Dexie builds and test doubles omit the unsubscribe handle.
+function unsubscribeHook(
+    event: Partial<DexieEvent> | undefined,
+    listener: Parameters<DexieEvent['unsubscribe']>[0]
+): void {
+    event?.unsubscribe?.(listener);
+}
 
 /**
  * Purpose:
@@ -158,8 +159,7 @@ export class HookBridge {
 
         const existingTables = new Set(this.db.tables.map((t) => logicalStoreName(t.name)));
 
-        const tableNames = SYNCED_TABLES as unknown as string[];
-        for (const tableName of tableNames) {
+        for (const tableName of SYNCED_TABLES) {
             if (!existingTables.has(tableName)) {
                 if (import.meta.dev) {
                     console.warn(
@@ -170,14 +170,14 @@ export class HookBridge {
                 continue;
             }
 
-            const table = this.db.table(tableName) as unknown as DexieHookTable;
+            const table = this.db.table<unknown, string>(tableName);
 
-            const creating = ((primKey: unknown, obj: unknown, transaction: Transaction) => {
+            const creating = (primKey: unknown, obj: unknown, transaction: Transaction) => {
                 if (!this.captureEnabled || this.isSyncTransaction(transaction)) return;
                 this.captureWrite(transaction, tableName, 'put', primKey, obj);
-            }) as (...args: never[]) => unknown;
+            };
 
-            const updating = ((
+            const updating = (
                 modifications: unknown,
                 primKey: unknown,
                 obj: unknown,
@@ -217,16 +217,19 @@ export class HookBridge {
                     merged,
                     isSoftDelete
                 );
-            }) as (...args: never[]) => unknown;
+            };
 
-            const deleting = ((primKey: unknown, obj: unknown, transaction: Transaction) => {
+            const deleting = (primKey: unknown, obj: unknown, transaction: Transaction) => {
                 if (!this.captureEnabled || this.isSyncTransaction(transaction)) return;
                 this.captureWrite(transaction, tableName, 'delete', primKey, obj);
-            }) as (...args: never[]) => unknown;
+            };
 
-            this.registerTableHook(table, 'creating', creating);
-            this.registerTableHook(table, 'updating', updating);
-            this.registerTableHook(table, 'deleting', deleting);
+            table.hook('creating', creating);
+            this.hookUnsubscribers.push(() => unsubscribeHook(table.hook('creating'), creating));
+            table.hook('updating', updating);
+            this.hookUnsubscribers.push(() => unsubscribeHook(table.hook('updating'), updating));
+            table.hook('deleting', deleting);
+            this.hookUnsubscribers.push(() => unsubscribeHook(table.hook('deleting'), deleting));
         }
         this.hooksInstalled = true;
         this.captureEnabled = true;
@@ -239,20 +242,6 @@ export class HookBridge {
     stop(): void {
         this.captureEnabled = false;
         this.uninstallTableHooks();
-    }
-
-    private registerTableHook(
-        table: DexieHookTable,
-        event: 'creating' | 'updating' | 'deleting',
-        fn: (...args: never[]) => unknown
-    ): void {
-        table.hook(event, fn);
-        this.hookUnsubscribers.push(() => {
-            const hooked = table.hook(event) as
-                | { unsubscribe?: (listener: (...args: never[]) => unknown) => void }
-                | undefined;
-            hooked?.unsubscribe?.(fn);
-        });
     }
 
     private uninstallTableHooks(): void {
@@ -277,7 +266,7 @@ export class HookBridge {
 
     private isSyncTransaction(tx: Transaction | undefined): boolean {
         if (!tx) return false;
-        if (this.syncTransactionTokens.has(tx as object)) {
+        if (this.syncTransactionTokens.has(tx)) {
             return true;
         }
         const nativeToken = this.getNativeTransactionToken(tx);
@@ -285,15 +274,15 @@ export class HookBridge {
     }
 
     private getNativeTransactionToken(tx: Transaction): object | null {
-        const candidate = (tx as unknown as { idbtrans?: unknown }).idbtrans;
+        const candidate: unknown = tx.idbtrans;
         return candidate && typeof candidate === 'object'
-            ? (candidate as object)
+            ? candidate
             : null;
     }
 
     private markSyncToken(token: unknown): void {
         if (token && typeof token === 'object') {
-            this.syncTransactionTokens.add(token as object);
+            this.syncTransactionTokens.add(token);
         }
     }
 

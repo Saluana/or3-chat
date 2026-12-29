@@ -1,4 +1,5 @@
 import type { SuggestionOptions, SuggestionProps } from '@tiptap/suggestion';
+import { plainTextInlineNodes } from '~/utils/editor/plain-text-starter-kit';
 import DocumentAiActionPopover from './DocumentAiActionPopover.vue';
 import {
     createSuggestionItemsLoader,
@@ -20,10 +21,7 @@ export function createDocumentAiActionSuggestion(
         allow: ({ range }) => range.from === 1,
         command: ({ editor, range, props }) => {
             const action = props as DocumentAiPromptAction;
-            const content = action.prompt.split('\n').flatMap((line, index) => [
-                ...(index ? [{ type: 'hardBreak' }] : []),
-                ...(line ? [{ type: 'text', text: line }] : []),
-            ]);
+            const content = plainTextInlineNodes(action.prompt.split('\n'));
             editor
                 .chain()
                 .focus()

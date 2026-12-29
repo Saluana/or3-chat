@@ -8,7 +8,7 @@ import {
     resolvedWorkspaceProfile,
 } from '~/core/workspace-profiles/projection';
 import {
-    CORE_PALETTE_CATEGORIES,
+    coreSourceMetadata,
     type PaletteCommandHandler,
     type PaletteResource,
     type PaletteSearchSource,
@@ -31,10 +31,7 @@ export function listProfileCommands() {
  */
 export function createCommandPaletteSource(): PaletteSearchSource {
     return {
-        id: 'command',
-        label: 'Commands',
-        category: CORE_PALETTE_CATEGORIES.find((c) => c.id === 'command')!,
-        order: 10,
+        ...coreSourceMetadata('command'),
         async load(context) {
             context.signal?.throwIfAborted();
             const { ordered, pinned } = listProfileCommands();

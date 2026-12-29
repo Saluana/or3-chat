@@ -607,7 +607,7 @@ import {
     getPanePendingPrompt,
 } from '~/composables/core/usePanePrompt';
 import { documentSaveWarning, registerWorkspaceDraftCapture, saveBeforeLeavingDocument, useWorkspaceTabTransition } from '~/composables/workspace/useWorkspaceManager';
-import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
+import { useWorkspaceTabDrafts, type WorkspaceChatTabDraft } from '~/composables/core/useWorkspaceTabDrafts';
 import { linkedDraft } from '~/utils/chat/linkedDraft';
 import { usePaneDocuments } from '~/composables/documents/usePaneDocuments';
 import { useHeaderActions, type HeaderActionEntry } from '#imports';
@@ -864,16 +864,10 @@ const workspaceTabs = useWorkspaceTabs({
     workspaceId: () => (process.client ? getActiveWorkspaceId() : null),
     profileId: () => resolvedProfile.value.id,
     canReuseActiveBlank(tabId) {
-        const paneId = [...workspaceTabs.state.value.paneBindings.entries()]
-            .find(([, boundTabId]) => boundTabId === tabId)?.[0];
-        // Capture before checking: typing may still be inside the draft debounce.
-        if (paneId) getPaneComponentRef(paneId)?.captureDraft?.();
+        captureTabDraft(tabId);
         if (typeof getPanePendingPrompt(tabId) === 'string') return false;
         if (!workspaceTabDrafts.isLoaded(tabId)) return false;
-        const draft = workspaceTabDrafts.read(tabId);
-        return !draft || (!draft.text.trim() && !draft.attachments.length &&
-            !draft.attachmentRefs?.length && !draft.missingAttachments?.length &&
-            !draft.largeTextBlocks.length && !draft.quotes?.length && !draft.composer?.pendingPromptId);
+        return !hasUnsentDraft(workspaceTabDrafts.read(tabId));
     },
     async captureOutgoing(tabId, paneId) {
         const tab = workspaceTabs.state.value.tabs.find((entry) => entry.id === tabId);
@@ -1647,6 +1641,20 @@ function onWorkspaceTabClose(tabId: string): void {
     void closeWorkspaceTabs([tabId]);
 }
 
+function captureTabDraft(tabId: string): void {
+    // Capture before checking: typing may still be inside the draft debounce.
+    const paneId = [...workspaceTabs.state.value.paneBindings].find(([, id]) => id === tabId)?.[0];
+    if (paneId) getPaneComponentRef(paneId)?.captureDraft?.();
+}
+
+function hasUnsentDraft(draft: WorkspaceChatTabDraft | undefined): boolean {
+    return Boolean(draft && (
+        draft.text.trim() || draft.attachments.length || draft.attachmentRefs?.length ||
+        draft.missingAttachments?.length || draft.largeTextBlocks.length ||
+        draft.quotes?.length || draft.composer?.pendingPromptId
+    ));
+}
+
 async function closeWorkspaceTabs(tabIds: readonly string[]): Promise<void> {
     const scope = workspaceTabDrafts.scope();
     for (const tabId of tabIds) {
@@ -1658,16 +1666,13 @@ async function closeWorkspaceTabs(tabIds: readonly string[]): Promise<void> {
                 const current = workspaceTabDrafts.scope();
                 if (current.key !== scope.key || current.db !== scope.db) return;
                 if (isOnlyBlankChat(workspaceTabs.state.value, tabId)) continue;
-                const paneId = [...workspaceTabs.state.value.paneBindings].find(([, id]) => id === tabId)?.[0];
-                if (paneId) getPaneComponentRef(paneId)?.captureDraft?.();
+                captureTabDraft(tabId);
                 const draft = workspaceTabDrafts.read(tabId, scope);
                 // The native editor can contain an edit before its first
                 // input transaction or persisted draft reaches the store.
                 const panel = document.querySelector(`.workspace-pane-cached-view[data-tab-id="${CSS.escape(tabId)}"]`);
                 const liveText = panel?.querySelector('.chat-input-editor [contenteditable="true"]')?.textContent?.trim();
-                const unsent = liveText || getPanePendingPrompt(tabId) || draft?.text.trim() || draft?.attachments.length ||
-                    draft?.attachmentRefs?.length || draft?.missingAttachments?.length || draft?.largeTextBlocks.length ||
-                    draft?.quotes?.length || draft?.composer?.pendingPromptId;
+                const unsent = liveText || getPanePendingPrompt(tabId) || hasUnsentDraft(draft);
                 if (unsent && !window.confirm('Discard the unsent draft in “' + (tab.cachedTitle || 'New chat') + '” and close this tab? Cancel keeps the draft open.')) return;
             } catch {
                 toast.add({ title: 'Could not check the draft', description: 'The tab was kept open to protect your edits.', color: 'warning' });

@@ -440,14 +440,19 @@ export function projectTranscriptForOpenRouter(
     });
 }
 
+/** Projects saved rows for a model request, with each tool call closed by its result. */
+export function projectProviderHistory(rows: StoredTranscriptMessage[]): ChatMessage[] {
+    return projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(rows));
+}
+
 /**
  * Projects saved rows for a chat view. Provider history omits presentation
  * metadata, so keep the saved fields, as a pane's own rows do. Reloading a
  * message must not drop its workflow, delegation, files or project receipt.
  */
-export function projectStoredHistory(rows: Parameters<typeof storedMessagesToCanonicalTranscript>[0]): ChatMessage[] {
+export function projectStoredHistory(rows: StoredTranscriptMessage[]): ChatMessage[] {
     const stored = new Map(rows.map((row) => [row.id, asObject(row.data)]));
-    return projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(rows)).map((message) => {
+    return projectProviderHistory(rows).map((message) => {
         const data = message.id ? stored.get(message.id) : undefined;
         if (!data) return message;
         const saved = new Map((Array.isArray(data.tool_calls) ? data.tool_calls : [])

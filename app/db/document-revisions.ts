@@ -44,6 +44,14 @@ export interface CompleteDocumentRevision {
     snapshot: DocumentRevisionSnapshot;
 }
 
+function revisionChunkId(revisionId: string, index: number): string {
+    return `${revisionId}:chunk:${index}`;
+}
+
+function isManifestInteger(value: unknown, minimum = 0): value is number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
+}
+
 function parseManifest(row: Post): DocumentRevisionManifest | null {
     if (row.deleted || row.postType !== DOCUMENT_REVISION_POST_TYPE) return null;
     try {
@@ -55,12 +63,12 @@ function parseManifest(row: Post): DocumentRevisionManifest | null {
             || value.documentId !== row.title
             || !Array.isArray(value.chunkIds)
             || !value.chunkIds.length || value.chunkIds.length > 4096
-            || !value.chunkIds.every((id, index) => id === `${row.id}:chunk:${index}`)
+            || !value.chunkIds.every((id, index) => id === revisionChunkId(row.id, index))
             || typeof value.titleContentHash !== 'string' || !/^[a-f0-9]{64}$/u.test(value.titleContentHash)
             || (value.encoding !== 'gzip-base64url' && value.encoding !== 'identity-base64url')
-            || !Number.isSafeInteger(value.createdAt) || value.createdAt! < 0 || value.createdAt! > 8_640_000_000_000
-            || !Number.isSafeInteger(value.originalBytes) || value.originalBytes! < 0
-            || !Number.isSafeInteger(value.encodedBytes) || value.encodedBytes! < 0
+            || !isManifestInteger(value.createdAt) || value.createdAt > 8_640_000_000_000
+            || !isManifestInteger(value.originalBytes)
+            || !isManifestInteger(value.encodedBytes)
         ) return null;
         return {
             version: 1,
@@ -69,12 +77,12 @@ function parseManifest(row: Post): DocumentRevisionManifest | null {
             source: value.source === 'manual' || value.source === 'ai' || value.source === 'restore'
                 ? value.source
                 : 'auto',
-            createdAt: value.createdAt as number,
-            sequence: Number.isSafeInteger(value.sequence) && value.sequence! > 0 ? value.sequence : undefined,
+            createdAt: value.createdAt,
+            sequence: isManifestInteger(value.sequence, 1) ? value.sequence : undefined,
             titleContentHash: value.titleContentHash,
             encoding: value.encoding,
-            originalBytes: value.originalBytes as number,
-            encodedBytes: value.encodedBytes as number,
+            originalBytes: value.originalBytes,
+            encodedBytes: value.encodedBytes,
             chunkIds: value.chunkIds,
             fileHashes: Array.isArray(value.fileHashes)
                 ? value.fileHashes.filter((hash): hash is string => typeof hash === 'string')
@@ -126,8 +134,9 @@ export async function readDocumentRevision(
 async function assessDocumentRevision(manifest: DocumentRevisionManifest, db: Or3DB) {
     try {
         const chunks = await db.posts.bulkGet(manifest.chunkIds);
-        if (chunks.some((row, index) => !row || row.deleted || row.postType !== DOCUMENT_REVISION_CHUNK_POST_TYPE
-            || row.title !== manifest.revisionId || row.id !== `${manifest.revisionId}:chunk:${index}`)) {
+        if (!chunks.every((row, index): row is Post => !!row && !row.deleted
+            && row.postType === DOCUMENT_REVISION_CHUNK_POST_TYPE
+            && row.title === manifest.revisionId && row.id === revisionChunkId(manifest.revisionId, index))) {
             return { status: 'incomplete', chunks } as const;
         }
         try {
@@ -135,7 +144,7 @@ async function assessDocumentRevision(manifest: DocumentRevisionManifest, db: Or
                 encoding: manifest.encoding,
                 hash: manifest.titleContentHash,
                 originalBytes: manifest.originalBytes,
-                chunks: chunks.map(row => row!.content),
+                chunks: chunks.map(row => row.content),
             });
             return { status: 'complete', chunks, revision: { manifest, snapshot } } as const;
         } catch (error) {
@@ -196,7 +205,7 @@ export async function prepareDocumentRevision(input: {
     const encoded = await encodeRevisionInWorker(snapshot);
     const revisionId = newId();
     const createdAt = nowSec();
-    const chunkIds = encoded.chunks.map((_, index) => `${revisionId}:chunk:${index}`);
+    const chunkIds = encoded.chunks.map((_, index) => revisionChunkId(revisionId, index));
     // Also supply an ordering hint for callers that embed prepared rows in
     // their own atomic document/receipt write.
     lastSequence = Math.max(lastSequence + 1, Date.now() * 1000);

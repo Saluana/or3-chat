@@ -6,7 +6,7 @@ import { policyNumber } from '../../../../shared/config/operator-policy';
 
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 
-export type PaletteCategoryId =
+type CorePaletteCategoryId =
     | 'command'
     | 'chat'
     | 'document'
@@ -16,8 +16,9 @@ export type PaletteCategoryId =
     | 'setting'
     | 'dashboard'
     | 'tab'
-    | 'plugin'
-    | (string & {});
+    | 'plugin';
+
+export type PaletteCategoryId = CorePaletteCategoryId | (string & {});
 
 export interface PaletteCategory {
     id: PaletteCategoryId;
@@ -313,78 +314,88 @@ export interface PaletteIndexDocument {
     chunkIndex: number;
 }
 
-export const CORE_PALETTE_CATEGORIES: readonly PaletteCategory[] = [
-    {
+const coreCategories: {
+    [Id in CorePaletteCategoryId]: PaletteCategory & { id: Id };
+} = {
+    command: {
         id: 'command',
         label: 'Commands',
         aliases: ['command', 'cmd'],
         icon: 'i-lucide-terminal',
         order: 10,
     },
-    {
+    chat: {
         id: 'chat',
         label: 'Chats',
         aliases: ['chat'],
         icon: 'i-lucide-message-square',
         order: 20,
     },
-    {
+    document: {
         id: 'document',
         label: 'Documents',
         aliases: ['doc', 'document'],
         icon: 'i-lucide-file-text',
         order: 30,
     },
-    {
+    project: {
         id: 'project',
         label: 'Projects',
         aliases: ['project'],
         icon: 'i-lucide-folder',
         order: 40,
     },
-    {
+    prompt: {
         id: 'prompt',
         label: 'Prompts',
         aliases: ['prompt'],
         icon: 'i-lucide-scroll-text',
         order: 45,
     },
-    {
+    image: {
         id: 'image',
         label: 'Images',
         aliases: ['image'],
         icon: 'i-lucide-image',
         order: 60,
     },
-    {
+    setting: {
         id: 'setting',
         label: 'Settings',
         aliases: ['setting'],
         icon: 'i-lucide-settings',
         order: 70,
     },
-    {
+    dashboard: {
         id: 'dashboard',
         label: 'Dashboard',
         aliases: ['dashboard'],
         icon: 'i-lucide-layout-dashboard',
         order: 80,
     },
-    {
+    tab: {
         id: 'tab',
         label: 'Open tabs',
         aliases: ['tab', 'tabs'],
         icon: 'i-lucide-panels-top-left',
         order: 15,
     },
-    {
+    plugin: {
         id: 'plugin',
         label: 'Plugins',
         aliases: ['plugin', 'plugins'],
         icon: 'i-lucide-blocks',
         order: 14,
     },
-] as const;
+};
+
+export const CORE_PALETTE_CATEGORIES: readonly PaletteCategory[] = Object.values(coreCategories);
+
+/** Tabs and sidebar plugins have source IDs distinct from their category IDs. */
+export function coreSourceMetadata(categoryId: CorePaletteCategoryId, id: string = categoryId) {
+    const category = coreCategories[categoryId];
+    return { id, label: category.label, category, order: category.order };
+}
 
 export const PALETTE_QUERY_DEBOUNCE_MS = 120;
 export const PALETTE_MAX_PER_SOURCE = policyNumber('workspaceDefaults.search.paletteResultsPerSource', 8);

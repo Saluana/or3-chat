@@ -18,9 +18,9 @@ import { hydrateExplorerItems, listExplorerKeys, type ExplorerItemMetadata } fro
 import { assertExplorerQueueCapacity } from '~/db/explorer-admission';
 import {
     createExplorerFolder, importPreviewExplorerRecords, explorerRevision, moveExplorerRows, readExplorerOrganization,
-    planExplorerFolderRemoval, removeExplorerFolder, renameExplorerFolder, type ExplorerMoveRow, type ExplorerRevision,
+    planExplorerFolderRemoval, prepareExplorerMoveRow, removeExplorerFolder, renameExplorerFolder, type ExplorerRevision,
 } from '~/db/explorer';
-import { EXPLORER_MAX_WRITES, explorerItemKey, explorerPlacementId } from '~~/shared/explorer/records';
+import { EXPLORER_MAX_WRITES, explorerItemKey } from '~~/shared/explorer/records';
 import type { ExplorerItemRef } from '~~/shared/explorer/records';
 import { explorerRecoveryLabel, type ExplorerFolderRow } from '~~/shared/explorer/tree';
 import AppModal from '~/components/ui/AppModal.vue';
@@ -554,12 +554,11 @@ async function moveSelection(destination: string | null, keys = selectedRows.val
     if (switchingView.value || !selected.length || selected.length !== keys.size) return;
     const records = organization.value?.canonical;
     await runOrganization(async origin => {
-        const targets = await Promise.all(selected.map(async (row): Promise<ExplorerMoveRow> => {
-            if (row.kind === 'folder') return { row: { kind: 'folder', id: row.folder.id },
-                expected: explorerRevision(records?.get(row.folder.id)) };
-            const item = contentRef(row.file);
-            return { row: { kind: 'item', item }, expected: explorerRevision(records?.get(await explorerPlacementId(filesScope, item))) };
-        }));
+        const targets = await Promise.all(selected.map(row => prepareExplorerMoveRow(
+            filesScope, records, row.kind === 'folder'
+                ? { kind: 'folder', id: row.folder.id }
+                : { kind: 'item', item: contentRef(row.file) },
+        )));
         await moveExplorerRows(origin, filesScope, targets, destination, receipt => undo.save(origin, receipt, 'Files locations updated'));
         moveDialog.value = false;
         if (selected.some(row => selectedRows.value.has(row.key))) clearSelection();

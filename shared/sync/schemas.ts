@@ -138,6 +138,19 @@ export const ChangeStampSchema = z.object({
     clock: SyncClockSchema,
 });
 
+const SyncErrorCodeSchema = z.enum([
+    'STORED_RECORD_UNAVAILABLE', // Stored content held for explicit recovery
+    'VALIDATION_ERROR', // Schema validation failed
+    'UNAUTHORIZED', // Auth/permission denied
+    'CONFLICT', // Optimistic lock conflict
+    'NOT_FOUND', // Resource not found
+    'RATE_LIMITED', // Rate limit exceeded
+    'OVERSIZED', // Payload too large
+    'NETWORK_ERROR', // Network/transport failure
+    'SERVER_ERROR', // Internal server error
+    'UNKNOWN', // Unclassified error
+]);
+
 export const PendingOpSchema = z.object({
     id: z.string().min(1).max(MAX_SYNC_IDENTIFIER_LENGTH),
     tableName: z.string().min(1).max(128),
@@ -166,18 +179,7 @@ export const PendingOpSchema = z.object({
         'failed',
     ]),
     lastError: z.string().optional(),
-    lastErrorCode: z.enum([
-        'STORED_RECORD_UNAVAILABLE',
-        'VALIDATION_ERROR',
-        'UNAUTHORIZED',
-        'CONFLICT',
-        'NOT_FOUND',
-        'RATE_LIMITED',
-        'OVERSIZED',
-        'NETWORK_ERROR',
-        'SERVER_ERROR',
-        'UNKNOWN',
-    ]).optional(),
+    lastErrorCode: SyncErrorCodeSchema.optional(),
     failureKind: z.enum(['retry_exhausted', 'permanent']).optional(),
     failedAt: z.number().int().nonnegative().optional(),
     discardedAt: z.number().int().nonnegative().optional(),
@@ -325,19 +327,27 @@ export const HistoryRequestFields = {
     historyIncarnationCapability: z.literal(HISTORY_INCARNATION_CAPABILITY).optional(),
 };
 
+const RecordCapabilityFields = {
+    fileKindCapability: z.literal(FILE_KIND_CAPABILITY).optional(),
+    workspaceItemCapability: z.literal(WORKSPACE_ITEM_CAPABILITY).optional(),
+    explorerCapability: z.literal(EXPLORER_CAPABILITY).optional(),
+};
+
+const ReadPageFields = {
+    tables: z
+        .array(z.string().trim().min(1).max(128))
+        .max(MAX_SYNC_TABLE_FILTERS)
+        .optional(),
+    ...RecordCapabilityFields,
+    unavailableRecordCapability: z.literal(UNAVAILABLE_RECORD_CAPABILITY).optional(),
+};
+
 export const PullRequestSchema = z.object({
     ...HistoryRequestFields,
     scope: SyncScopeSchema,
     cursor: z.number().int().nonnegative(),
     limit: z.number().int().positive().max(1000),
-    tables: z
-        .array(z.string().trim().min(1).max(128))
-        .max(MAX_SYNC_TABLE_FILTERS)
-        .optional(),
-    fileKindCapability: z.literal(FILE_KIND_CAPABILITY).optional(),
-    workspaceItemCapability: z.literal(WORKSPACE_ITEM_CAPABILITY).optional(),
-    explorerCapability: z.literal(EXPLORER_CAPABILITY).optional(),
-    unavailableRecordCapability: z.literal(UNAVAILABLE_RECORD_CAPABILITY).optional(),
+    ...ReadPageFields,
 });
 
 export const PullResponseSchema = z
@@ -397,14 +407,7 @@ export const SnapshotRequestSchema = z.object({
     scope: SyncScopeSchema,
     pageSize: z.number().int().positive().max(1000),
     pageToken: z.string().min(1).max(MAX_SYNC_SNAPSHOT_TOKEN_LENGTH).optional(),
-    tables: z
-        .array(z.string().trim().min(1).max(128))
-        .max(MAX_SYNC_TABLE_FILTERS)
-        .optional(),
-    fileKindCapability: z.literal(FILE_KIND_CAPABILITY).optional(),
-    workspaceItemCapability: z.literal(WORKSPACE_ITEM_CAPABILITY).optional(),
-    explorerCapability: z.literal(EXPLORER_CAPABILITY).optional(),
-    unavailableRecordCapability: z.literal(UNAVAILABLE_RECORD_CAPABILITY).optional(),
+    ...ReadPageFields,
 });
 
 export const SnapshotRevisionSchema = z.object({
@@ -492,9 +495,7 @@ export const PushBatchSchema = z
         storedRecordCapability: z.literal('stored-record-v1').optional(),
         scope: SyncScopeSchema,
         ops: z.array(PendingOpSchema).max(MAX_SYNC_PUSH_BATCH_OPS),
-        fileKindCapability: z.literal(FILE_KIND_CAPABILITY).optional(),
-    workspaceItemCapability: z.literal(WORKSPACE_ITEM_CAPABILITY).optional(),
-    explorerCapability: z.literal(EXPLORER_CAPABILITY).optional(),
+        ...RecordCapabilityFields,
     })
     .superRefine((batch, ctx) => {
         if (syncJsonByteLength(batch) > MAX_SYNC_PUSH_BATCH_BYTES) {
@@ -521,11 +522,11 @@ export const PushWinnerSchema = z.discriminatedUnion('kind', [
     z.object({
         kind: z.literal('put'),
         payload: z.record(z.string(), z.unknown()),
-        revision: z.object({ clock: SyncClockSchema, hlc: z.string().min(1), opId: z.string().min(1) }),
+        revision: SnapshotRevisionSchema,
     }),
     z.object({
         kind: z.literal('delete'),
-        revision: z.object({ clock: SyncClockSchema, hlc: z.string().min(1), opId: z.string().min(1) }),
+        revision: SnapshotRevisionSchema,
         serverDeletedAt: z.number().nonnegative().optional(),
     }),
 ]);
@@ -543,20 +544,7 @@ export const PushResultItemSchema = z.object({
     applied: z.boolean().optional(),
     replayed: z.boolean().optional(),
     winner: PushWinnerSchema.optional(),
-    errorCode: z
-        .enum([
-            'STORED_RECORD_UNAVAILABLE',
-            'VALIDATION_ERROR',
-            'UNAUTHORIZED',
-            'CONFLICT',
-            'NOT_FOUND',
-            'RATE_LIMITED',
-            'OVERSIZED',
-            'NETWORK_ERROR',
-            'SERVER_ERROR',
-            'UNKNOWN',
-        ])
-        .optional(),
+    errorCode: SyncErrorCodeSchema.optional(),
 }).superRefine((result, ctx) => {
     if (result.errorCode === 'STORED_RECORD_UNAVAILABLE' &&
         (result.success || !result.evidenceRef || !result.error || result.error.length > 160 ||
@@ -707,6 +695,7 @@ export const SyncRunSchema = z.object({
 
 export type SyncScopeZ = z.infer<typeof SyncScopeSchema>;
 export type ChangeStampZ = z.infer<typeof ChangeStampSchema>;
+export type SyncErrorCodeZ = z.infer<typeof SyncErrorCodeSchema>;
 export type PendingOpZ = z.infer<typeof PendingOpSchema>;
 export type SyncChangeZ = z.infer<typeof SyncChangeSchema>;
 export type PullRequestZ = z.infer<typeof PullRequestSchema>;

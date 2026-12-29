@@ -235,6 +235,21 @@ function makeBackgroundAdmissionError(
     return error;
 }
 
+/** The server answered, but not whether it kept the job. The caller must look the admission up, not resend it. */
+function makeUncertainAdmissionError(message: string): BackgroundAdmissionError {
+    return Object.assign(makeBackgroundAdmissionError(message, { retryable: false }), { backgroundAdmissionUncertain: true });
+}
+
+/** Cancellation is never a transport failure: pass it on before classifying an error. */
+function rethrowCancellation(error: unknown, signal?: AbortSignal): void {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+}
+
+/** Tell the server how much this client already holds. */
+function setKnownPosition(query: URLSearchParams, name: string, value: number | undefined): void {
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) query.set(name, String(Math.floor(value)));
+}
+
 async function readErrorPayload(
     response: Response,
     signal?: AbortSignal,
@@ -465,10 +480,7 @@ export async function startBackgroundStream(params: {
                 // instead of silently launching another execution mode.
                 const contentType = resp.headers.get('content-type') ?? '';
                 if (!contentType.includes('application/json')) {
-                    throw Object.assign(makeBackgroundAdmissionError(
-                        'Background admission returned a non-JSON response',
-                        { retryable: false }
-                    ), { backgroundAdmissionUncertain: true });
+                    throw makeUncertainAdmissionError('Background admission returned a non-JSON response');
                 }
                 let decoded: unknown;
                 try {
@@ -481,12 +493,9 @@ export async function startBackgroundStream(params: {
                     );
                 } catch (decodeError) {
                     if (params.signal?.aborted) throw decodeError;
-                    throw Object.assign(makeBackgroundAdmissionError(
-                        decodeError instanceof Error
-                            ? decodeError.message
-                            : 'Malformed background admission response',
-                        { retryable: false }
-                    ), { backgroundAdmissionUncertain: true });
+                    throw makeUncertainAdmissionError(decodeError instanceof Error
+                        ? decodeError.message
+                        : 'Malformed background admission response');
                 }
                 const candidate =
                     decoded && typeof decoded === 'object'
@@ -503,10 +512,7 @@ export async function startBackgroundStream(params: {
                     candidate.status !== 'streaming' ||
                     candidate.historyVersion !== 1
                 ) {
-                    throw Object.assign(makeBackgroundAdmissionError(
-                        'Malformed background admission response',
-                        { retryable: false }
-                    ), { backgroundAdmissionUncertain: true });
+                    throw makeUncertainAdmissionError('Malformed background admission response');
                 }
                 result = {
                     jobId: candidate.jobId,
@@ -516,7 +522,7 @@ export async function startBackgroundStream(params: {
                 break;
             }
         } catch (error) {
-            if (params.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+            rethrowCancellation(error, params.signal);
             const admissionError = error as BackgroundAdmissionError | null | undefined;
             if (admissionError?.backgroundAdmissionRetryable === false && !admissionError.backgroundAdmissionUncertain) {
                 if (!hadAmbiguousAttempt) throw error;
@@ -549,7 +555,7 @@ export async function startBackgroundStream(params: {
                 return { jobId: recovered.jobId, status: 'streaming', historyVersion: 1 };
             }
         } catch (error) {
-            if (params.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+            rethrowCancellation(error, params.signal);
             throw new BackgroundAdmissionUncertainError(body._backgroundAdmissionId, params.history.workspaceId, error);
         }
         throw new BackgroundAdmissionUncertainError(
@@ -634,19 +640,9 @@ export async function pollJobStatus(
         signal.throwIfAborted();
     }
     const query = new URLSearchParams();
-    if (typeof offset === 'number' && Number.isFinite(offset) && offset >= 0) {
-        query.set('offset', String(Math.floor(offset)));
-    }
-    if (typeof reasoningOffset === 'number' && Number.isFinite(reasoningOffset) && reasoningOffset >= 0) {
-        query.set('reasoning_offset', String(Math.floor(reasoningOffset)));
-    }
-    if (
-        typeof attempt === 'number' &&
-        Number.isFinite(attempt) &&
-        attempt >= 0
-    ) {
-        query.set('attempt', String(Math.floor(attempt)));
-    }
+    setKnownPosition(query, 'offset', offset);
+    setKnownPosition(query, 'reasoning_offset', reasoningOffset);
+    setKnownPosition(query, 'attempt', attempt);
     const previous = tools?.snapshot;
     const retained = previous && previous.jobId === jobId && previous.attempt === attempt &&
         TOOL_VALIDATOR.test(previous.validator) && previous.calls.length
@@ -661,9 +657,7 @@ export async function pollJobStatus(
     try {
         resp = await fetchWithResponseDeadline(url, { credentials: 'include' }, { signal });
     } catch (error) {
-        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
-            throw error;
-        }
+        rethrowCancellation(error, signal);
         throw new BackgroundJobPollError(
             error instanceof Error ? error.message : 'Job status transport failed',
             'transport',
@@ -706,12 +700,7 @@ export async function pollJobStatus(
             signal,
         });
     } catch (error) {
-        if (
-            signal?.aborted ||
-            (error instanceof Error && error.name === 'AbortError')
-        ) {
-            throw error;
-        }
+        rethrowCancellation(error, signal);
         // Fetch can lose the connection after headers. A broken body read
         // rejects with TypeError, while malformed JSON throws SyntaxError.
         if (error instanceof OpenRouterTimeoutError || error instanceof TypeError) {
@@ -952,7 +941,7 @@ export async function abortBackgroundAdmission(
             body: JSON.stringify({ admissionId, workspaceId }),
         });
     } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') throw error;
+        rethrowCancellation(error);
         throw new BackgroundJobPollError(
             error instanceof Error
                 ? error.message
@@ -1013,13 +1002,7 @@ export function subscribeBackgroundJobStream(params: {
     const query = new URLSearchParams();
     query.set('stateDeltas', '1');
     if (offset !== null) query.set('offset', String(offset));
-    if (
-        typeof params.attempt === 'number' &&
-        Number.isFinite(params.attempt) &&
-        params.attempt >= 0
-    ) {
-        query.set('attempt', String(Math.floor(params.attempt)));
-    }
+    setKnownPosition(query, 'attempt', params.attempt);
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     const url = `/api/jobs/${params.jobId}/stream${suffix}`;
 

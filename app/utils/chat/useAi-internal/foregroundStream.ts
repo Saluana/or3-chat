@@ -35,7 +35,6 @@
 
 import { isRef, triggerRef } from 'vue';
 import { runForegroundTools } from './foregroundTools';
-import { createOrRefFile } from '~/db/files';
 import { showConnectorApproval, type ConnectorReviewContext } from '~/utils/connectors/action-review';
 import { onConnectorReadInterrupted, offerInterruptedConnectorRead, type ConnectorReadContext } from '~/utils/connectors/read-recovery';
 import { connectorUncertainResult } from '~~/shared/chat/cloud-connectors';
@@ -51,8 +50,6 @@ import type { Or3DB } from '~/db/client';
 import type { ChatMessage, ToolCall, ToolDefinition } from '~/utils/chat/types';
 import type { AiCompletionNotice, AiEvent } from '~~/shared/ai/events';
 import type { AiStreamRequest } from '~~/shared/ai/types';
-import { dataUrlToBlob, fetchImageBlob } from '~/utils/chat/files';
-import { TRANSPARENT_PIXEL_GIF_DATA_URI } from '~/utils/chat/imagePlaceholders';
 import {
     ensureUiMessage,
     type UiChatMessage,
@@ -82,6 +79,7 @@ import {
 import { appendForegroundToolResult } from '~/utils/chat/transcript-repository';
 import { reportError } from '~/utils/errors';
 import { AssistantWriteConflict } from '~/utils/chat/generation-lease';
+import { saveGeneratedImage, skippedImagesNote } from './generatedImages';
 import { createStreamWriteCoalescer } from './streamWriteCoalescer';
 import {
     appendNormalizedAssistantText,
@@ -419,6 +417,10 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
             if (isRef(ctx.tailAssistant) && ctx.tailAssistant.value === current)
                 triggerRef(ctx.tailAssistant);
         }
+        function publishToolCalls() {
+            current.toolCalls = Array.from(ctx.activeToolCalls.values());
+            publishMetadata();
+        }
 
         const stream = streamInference({
             model: { routerId, modelId: ctx.modelId },
@@ -505,10 +507,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     });
 
                     // Update UI with loading state
-                    current.toolCalls = Array.from(
-                        ctx.activeToolCalls.values()
-                    );
-                    publishMetadata();
+                    publishToolCalls();
 
                     pendingToolCalls.push(toolCall);
                     writeCoalescer.markDirty(
@@ -557,14 +556,9 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     }
                     if (ctx.assistantFileHashes.length < chatLimits.generatedImages) {
                         imageOwner.assertCurrent();
-                        const blob = ev.url.startsWith('data:image/') ? dataUrlToBlob(ev.url)
-                            : /^https?:/.test(ev.url) ? await fetchImageBlob(ev.url, ctx.abortSignal) : null;
+                        const { hash, placeholder } = await saveGeneratedImage(ev.url, ctx.abortSignal, imageOwner);
                         imageOwner.assertCurrent();
-                        if (!blob) throw new Error('The generated image could not be saved.');
-                        const meta = await createOrRefFile(blob, 'gen-image', imageOwner);
-                        imageOwner.assertCurrent();
-                        ctx.assistantFileHashes.push(meta.hash);
-                        const placeholder = `![file-hash:${meta.hash}](${TRANSPARENT_PIXEL_GIF_DATA_URI})`;
+                        ctx.assistantFileHashes.push(hash);
                         if (!current.text.includes(placeholder)) {
                             const delta = (current.text ? '\n\n' : '') + placeholder;
                             normalizedState = appendNormalizedAssistantText(normalizedState,
@@ -590,7 +584,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
             // A short or non-text-only stream still reaches durable storage.
             ctx.abortSignal.throwIfAborted();
             if (skippedImages) {
-                const note = `\n\n${skippedImages} generated ${skippedImages === 1 ? 'image was' : 'images were'} not saved. This workspace allows ${chatLimits.generatedImages} per reply.`;
+                const note = skippedImagesNote(skippedImages, chatLimits.generatedImages);
                 normalizedState = appendNormalizedAssistantText(normalizedState, note);
                 ctx.streamAcc.append(note, { kind: 'text' });
                 current.text = normalizedState.cumulativeText;
@@ -643,8 +637,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         ...state, text_offset: textOffset, tool_round: toolRound, tool_round_position: position,
                     });
                 }
-                current.toolCalls = Array.from(ctx.activeToolCalls.values());
-                publishMetadata();
+                publishToolCalls();
 
                 const supportsParallel = (call: ToolCall) => {
                     const { name, arguments: json } = call.function;
@@ -679,8 +672,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             tool_round: toolRound,
                             tool_round_position: index,
                         });
-                        current.toolCalls = Array.from(ctx.activeToolCalls.values());
-                        publishMetadata();
+                        publishToolCalls();
                         const projectedError = projectToolResultBounded(error);
                         await appendForegroundToolResult({
                             threadId: ctx.threadId,
@@ -751,8 +743,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                                     readOnly: toolRouting ? toolRouting.isReadOnly(routed) : isReadOnlyTool(admittedDefinition),
                                 },
                             });
-                            current.toolCalls = Array.from(ctx.activeToolCalls.values());
-                            publishMetadata();
+                            publishToolCalls();
                             await ctx.persistAssistant({ content: current.text,
                                 reasoning: current.reasoning_text ?? null, toolCalls: current.toolCalls, requireCurrent: true });
                             ctx.abortSignal.throwIfAborted();
@@ -891,8 +882,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                                 executionReceipt: ctx.activeToolCalls.get(toolCall.id)?.executionReceipt
                                     ? { ...ctx.activeToolCalls.get(toolCall.id)!.executionReceipt!, state: 'unresolved' } : undefined,
                             });
-                            current.toolCalls = Array.from(ctx.activeToolCalls.values());
-                            publishMetadata();
+                            publishToolCalls();
                             toolLedger.set(toolCall.id, { callId: toolCall.id, name: toolCall.function.name,
                                 argumentFingerprint: decision.fingerprint, state: 'running' });
                             throw persistenceError;
@@ -949,8 +939,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         : 'The tool request was interrupted before execution. You can continue chatting.',
                 });
             }
-            current.toolCalls = Array.from(ctx.activeToolCalls.values());
-            publishMetadata();
+            publishToolCalls();
             if (streamError === connectorReadPaused) return normalizedState.completionNotice;
             normalizedState = failNormalizedStream(normalizedState, streamError);
             await streamHooks.flush();

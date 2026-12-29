@@ -1,103 +1,47 @@
-import type { PaletteAction, PaletteLoadContext } from '../types';
+import type { PaletteAction, PaletteActionTarget, PaletteLoadContext } from '../types';
 
-export function chatActions(
-    threadId: string,
+type ActivePaneTarget = Extract<PaletteActionTarget, { destination: string }> & {
+    destination: 'active';
+};
+
+function paneActions(
+    target: ActivePaneTarget,
     context: PaletteLoadContext
 ): { primary: PaletteAction; secondary: PaletteAction[] } {
     const canNew = context.canOpenNewPane();
+    const key = target.kind === 'chat' ? target.threadId
+        : target.kind === 'document' ? target.documentId
+        : `${target.appId}:${target.recordId}`;
     return {
         primary: {
-            id: `chat:open:${threadId}`,
+            id: `${target.kind}:open:${key}`,
             label: 'Open',
-            target: {
-                kind: 'chat',
-                threadId,
-                destination: 'active',
-            },
+            target,
         },
         secondary: [
             {
-                id: `chat:new-pane:${threadId}`,
+                id: `${target.kind}:new-pane:${key}`,
                 label: canNew ? 'Open in New Pane' : 'New pane unavailable',
                 disabled: !canNew,
-                disabledReason: canNew
-                    ? undefined
-                    : 'Pane capacity reached',
-                target: {
-                    kind: 'chat',
-                    threadId,
-                    destination: 'new-pane',
-                },
+                disabledReason: canNew ? undefined : 'Pane capacity reached',
+                target: { ...target, destination: 'new-pane' },
             },
         ],
     };
 }
 
-export function documentActions(
-    documentId: string,
-    context: PaletteLoadContext
-): { primary: PaletteAction; secondary: PaletteAction[] } {
-    const canNew = context.canOpenNewPane();
-    return {
-        primary: {
-            id: `document:open:${documentId}`,
-            label: 'Open',
-            target: {
-                kind: 'document',
-                documentId,
-                destination: 'active',
-            },
-        },
-        secondary: [
-            {
-                id: `document:new-pane:${documentId}`,
-                label: canNew ? 'Open in New Pane' : 'New pane unavailable',
-                disabled: !canNew,
-                disabledReason: canNew
-                    ? undefined
-                    : 'Pane capacity reached',
-                target: {
-                    kind: 'document',
-                    documentId,
-                    destination: 'new-pane',
-                },
-            },
-        ],
-    };
+export function chatActions(threadId: string, context: PaletteLoadContext) {
+    return paneActions({ kind: 'chat', threadId, destination: 'active' }, context);
+}
+
+export function documentActions(documentId: string, context: PaletteLoadContext) {
+    return paneActions({ kind: 'document', documentId, destination: 'active' }, context);
 }
 
 export function paneAppActions(
     appId: string,
     recordId: string,
     context: PaletteLoadContext
-): { primary: PaletteAction; secondary: PaletteAction[] } {
-    const canNew = context.canOpenNewPane();
-    return {
-        primary: {
-            id: `pane-app:open:${appId}:${recordId}`,
-            label: 'Open',
-            target: {
-                kind: 'pane-app',
-                appId,
-                recordId,
-                destination: 'active',
-            },
-        },
-        secondary: [
-            {
-                id: `pane-app:new-pane:${appId}:${recordId}`,
-                label: canNew ? 'Open in New Pane' : 'New pane unavailable',
-                disabled: !canNew,
-                disabledReason: canNew
-                    ? undefined
-                    : 'Pane capacity reached',
-                target: {
-                    kind: 'pane-app',
-                    appId,
-                    recordId,
-                    destination: 'new-pane',
-                },
-            },
-        ],
-    };
+) {
+    return paneActions({ kind: 'pane-app', appId, recordId, destination: 'active' }, context);
 }

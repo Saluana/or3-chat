@@ -566,7 +566,7 @@ import { useContextPreview } from '~/composables/chat/useContextPreview';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
-import { PLAIN_TEXT_STARTER_KIT } from '~/utils/editor/plain-text-starter-kit';
+import { PLAIN_TEXT_STARTER_KIT, plainTextInlineNodes } from '~/utils/editor/plain-text-starter-kit';
 import { hasConnectorGrant } from '~/utils/chat/tool-preferences';
 import { useOpenAiKey } from '~/core/auth/useOpenAiKey';
 import { canAdmitTurnModel, filterTurnTools, turnCredentialSource } from '~/utils/chat/turn-model';
@@ -762,10 +762,7 @@ function plainTextDoc(value: string): JSONContent {
 function literalTextDoc(value: string): JSONContent {
     return { type: 'doc', content: value.replace(/\r\n?/gu, '\n').split('\n\n').map(paragraph => ({
         type: 'paragraph',
-        content: paragraph.split('\n').flatMap((text, index): JSONContent[] => [
-            ...(index ? [{ type: 'hardBreak' }] : []),
-            ...(text ? [{ type: 'text', text }] : []),
-        ]),
+        content: plainTextInlineNodes(paragraph.split('\n')),
     })) };
 }
 
@@ -2881,11 +2878,7 @@ async function showInTextField(id: string) {
     }
     // Paragraphs serialize with two newlines. Inline breaks keep the original
     // spacing and text nodes keep markup literal.
-    const content: JSONContent[] = [];
-    for (const [i, line] of block.text.split(/\r\n?|\n/).entries()) {
-        if (i) content.push({ type: 'hardBreak' });
-        if (line) content.push({ type: 'text', text: line });
-    }
+    const content = plainTextInlineNodes(block.text.split(/\r\n?|\n/));
     const paragraph = current.schema.nodeFromJSON({ type: 'paragraph', content });
     const slice = paragraph.slice(0, paragraph.content.size);
     const chain = current.chain();

@@ -3,6 +3,7 @@ import { subscribeFileMetadata } from '~/db/file-cache-invalidation';
 import { useHooks } from '~/core/hooks/useHooks';
 import type { PaletteCoordinator } from './coordinator';
 import { listPaletteSources } from './registry';
+import { searchIndexEvents } from '../index-events';
 
 const RECONCILE_DEBOUNCE_MS = 250;
 
@@ -16,9 +17,8 @@ export function bindPaletteLifecycle(
     const hooks = useHooks();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const registrations: Array<{ name: string; fn: () => void }> = [];
-    const pendingSourceIds = new Set<string>();
-    const pendingRecordIds = new Map<string, Set<string>>();
-    const fullSourceIds = new Set<string>();
+    // A full source refresh supersedes all earlier and later deltas in this batch.
+    const pending = new Map<string, Set<string> | 'all'>();
     let fullReconcilePending = false;
 
     const scheduleReconcile = (
@@ -27,20 +27,18 @@ export function bindPaletteLifecycle(
     ) => {
         if (!sourceIds) {
             fullReconcilePending = true;
-            pendingSourceIds.clear();
-            pendingRecordIds.clear();
-            fullSourceIds.clear();
+            pending.clear();
         } else if (!fullReconcilePending) {
             for (const sourceId of sourceIds) {
-                pendingSourceIds.add(sourceId);
+                const previous = pending.get(sourceId);
+                if (previous === 'all') continue;
                 const ids = recordIds?.get(sourceId);
                 if (!ids) {
-                    fullSourceIds.add(sourceId);
-                    pendingRecordIds.delete(sourceId);
-                } else if (!fullSourceIds.has(sourceId)) {
-                    const pending = pendingRecordIds.get(sourceId) ?? new Set<string>();
-                    for (const id of ids) pending.add(id);
-                    pendingRecordIds.set(sourceId, pending);
+                    pending.set(sourceId, 'all');
+                } else {
+                    const merged = previous ?? new Set<string>();
+                    for (const id of ids) merged.add(id);
+                    pending.set(sourceId, merged);
                 }
             }
         }
@@ -48,16 +46,15 @@ export function bindPaletteLifecycle(
         const generation = getWorkspaceGeneration();
         timer = setTimeout(() => {
             timer = null;
-            const ids = fullReconcilePending
-                ? undefined
-                : [...pendingSourceIds];
+            const ids = fullReconcilePending ? undefined : [...pending.keys()];
+            let records: Map<string, string[]> | undefined;
+            for (const [sourceId, delta] of pending) {
+                if (delta === 'all') continue;
+                records ??= new Map();
+                records.set(sourceId, [...delta]);
+            }
+            pending.clear();
             fullReconcilePending = false;
-            pendingSourceIds.clear();
-            const records = pendingRecordIds.size
-                ? new Map([...pendingRecordIds].map(([sourceId, ids]) => [sourceId, [...ids]]))
-                : undefined;
-            pendingRecordIds.clear();
-            fullSourceIds.clear();
             if (generation !== getWorkspaceGeneration()) return;
             void (records ? coordinator.refreshSources(ids, records) : coordinator.refreshSources(ids));
         }, RECONCILE_DEBOUNCE_MS);
@@ -67,19 +64,13 @@ export function bindPaletteLifecycle(
         if (db === getDb()) scheduleReconcile(['image'], new Map([['image', [...hashes]]]));
     });
 
-    const syncEvents = [
-        'sync.bootstrap:action:complete',
-        'sync.pull:action:applied',
-        'sync.rescan:action:completed',
-    ] as const;
+    function listen(name: string, fn: () => void) {
+        hooks.addAction(name, fn);
+        registrations.push({ name, fn });
+    }
 
-    for (const event of syncEvents) {
-        // Typed hook catalog may not list every db.* key; cast at the boundary.
-        (hooks.addAction as (name: string, fn: () => void) => void)(
-            event,
-            scheduleFullReconcile
-        );
-        registrations.push({ name: event, fn: scheduleFullReconcile });
+    for (const event of searchIndexEvents.sync) {
+        listen(event, scheduleFullReconcile);
     }
 
     const localMutationGroups: ReadonlyArray<{
@@ -90,13 +81,9 @@ export function bindPaletteLifecycle(
             names: [
                 'ai.chat.answer:action:selected',
                 'ai.chat.job:action:finished',
-                'db.threads.create:action:after',
-                'db.threads.upsert:action:after',
-                'db.threads.fork:action:after',
-                'branch.fork:action:after',
+                ...searchIndexEvents.threadWrites,
                 'db.threads.updateSystemPrompt:action:after',
-                'db.threads.delete:action:soft:after',
-                'db.threads.delete:action:hard:after',
+                ...searchIndexEvents.threadDeletes,
                 'db.messages.create:action:after',
                 'db.messages.upsert:action:after',
                 'db.messages.append:action:after',
@@ -110,12 +97,7 @@ export function bindPaletteLifecycle(
             sourceIds: () => ['chat'],
         },
         {
-            names: [
-                'db.documents.create:action:after',
-                'db.documents.update:action:after',
-                'db.documents.delete:action:soft:after',
-                'db.documents.delete:action:hard:after',
-            ],
+            names: searchIndexEvents.documents,
             sourceIds: () => ['document'],
         },
         {
@@ -138,21 +120,14 @@ export function bindPaletteLifecycle(
         },
         {
             names: [
-                'db.files.create:action:after',
+                searchIndexEvents.fileCreated,
                 'db.files.refchange:action:after',
-                'db.files.restore:action:after',
-                'db.files.delete:action:soft:after',
-                'db.files.delete:action:hard:after',
+                ...searchIndexEvents.fileVisibility,
             ],
             sourceIds: () => ['image', 'file'],
         },
         {
-            names: [
-                'db.posts.create:action:after',
-                'db.posts.upsert:action:after',
-                'db.posts.delete:action:soft:after',
-                'db.posts.delete:action:hard:after',
-            ],
+            names: searchIndexEvents.posts,
             sourceIds: () => [
                 'document',
                 'file',
@@ -181,26 +156,17 @@ export function bindPaletteLifecycle(
                 if (hashes) records.set('image', hashes);
                 scheduleReconcile(group.sourceIds(), records);
             };
-            (hooks.addAction as (name: string, fn: () => void) => void)(
-                name,
-                listener
-            );
-            registrations.push({ name, fn: listener });
+            listen(name, listener);
         }
     }
 
     return () => {
         stopMetadata();
         if (timer) clearTimeout(timer);
-        pendingSourceIds.clear();
-        pendingRecordIds.clear();
-        fullSourceIds.clear();
+        pending.clear();
         fullReconcilePending = false;
         for (const { name, fn } of registrations) {
-            (hooks.removeAction as (name: string, fn: () => void) => void)(
-                name,
-                fn
-            );
+            hooks.removeAction(name, fn);
         }
     };
 }

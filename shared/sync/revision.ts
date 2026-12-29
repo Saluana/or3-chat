@@ -1,4 +1,4 @@
-import type { SnapshotRevision } from './types';
+import type { SnapshotRevision, Tombstone } from './types';
 
 export type SyncRevision = SnapshotRevision;
 
@@ -41,4 +41,18 @@ export function incomingRevisionWins(
     current: SyncRevision
 ): boolean {
     return compareSyncRevision(incoming, current) > 0;
+}
+
+/** A legacy equal-clock tombstone blocks writes until its tie-break fields are known. */
+export function tombstoneBlocksRevision(
+    tombstone: Pick<Tombstone, 'clock' | 'hlc' | 'opId'> | undefined,
+    incoming: SyncRevision
+): boolean {
+    if (!tombstone) return false;
+    if (tombstone.clock !== incoming.clock) return tombstone.clock > incoming.clock;
+    if (!tombstone.hlc || !tombstone.opId) return true;
+    return compareSyncRevision(
+        { clock: tombstone.clock, hlc: tombstone.hlc, opId: tombstone.opId },
+        incoming
+    ) >= 0;
 }

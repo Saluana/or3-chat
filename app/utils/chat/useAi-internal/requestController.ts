@@ -12,11 +12,12 @@ import type {
 import { ensureUiMessage, type UiChatMessage, type ToolCallInfo } from '~/utils/chat/uiMessages';
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
+import { readAiCompletionNotice } from '~~/shared/ai/events';
 import type { ToolLedgerEntry } from '~~/shared/chat/tool-ledger';
-import type { StoredMessage } from './types';
+import type { BackgroundJobCompletion, StoredMessage } from './types';
 import { updateMessageRecord, type RequestPersister } from './persistence';
 import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
-import { isStaleForegroundGeneration } from '~/utils/chat/generation-lease';
+import { isOlderAttempt, isReplacedReply, isStaleForegroundGeneration } from '~/utils/chat/generation-lease';
 import { tryGetHooks } from '~/core/hooks/useHooks';
 import { serializeError } from '~~/shared/errors';
 import { parseHashes } from '~/utils/files/attachments';
@@ -69,6 +70,30 @@ export type RequestTerminal = {
     afterPersist?: () => Promise<void>;
     beforePersist?: () => Promise<void>;
 };
+
+export function trackedOutcome(status: BackgroundJobCompletion['status']): RequestTerminal['outcome'] {
+    return status === 'complete' ? 'completed' : status === 'aborted' ? 'aborted' : 'failed';
+}
+
+/** The terminal claim for a finished background job, whose tracker already saved the reply. */
+export function trackedTerminal(
+    completion: BackgroundJobCompletion,
+    toolCalls: ToolCallInfo[] | undefined,
+    fallbackError: string,
+): RequestTerminal {
+    const outcome = trackedOutcome(completion.status);
+    return {
+        outcome,
+        content: completion.content,
+        reasoning: completion.reasoning_text,
+        toolCalls,
+        messageError: outcome === 'completed' ? readAiCompletionNotice(completion.error)
+            : outcome === 'aborted' ? 'stopped' : completion.error ?? fallbackError,
+        persistence: 'tracker',
+        canonicalFinalized: completion.canonicalFinalized,
+        attempt: completion.attempt,
+    };
+}
 
 export type RequestFinalization = {
     terminal: RequestTerminal;
@@ -369,11 +394,7 @@ export function finalizeRequest(
     request: ChatRequest,
     input: RequestTerminal
 ): Promise<RequestFinalization> {
-    if (
-        typeof input.attempt === 'number' &&
-        typeof request.lastAttempt === 'number' &&
-        input.attempt < request.lastAttempt
-    ) {
+    if (isOlderAttempt(input.attempt, request.lastAttempt)) {
         return Promise.resolve({
             terminal: input,
             deleted: false,
@@ -444,8 +465,7 @@ export function finalizeRequest(
                         if (
                             !row || row.deleted || row.role !== 'assistant' ||
                             row.thread_id !== request.threadId || row.pending !== false ||
-                            data?.generation_state === 'superseded' ||
-                            typeof data?.superseded_by === 'string' ||
+                            isReplacedReply(data) ||
                             (request.streamId && data?.generation_id !== request.streamId) ||
                             (request.jobId && typeof data?.background_job_id === 'string' &&
                                 data.background_job_id !== request.jobId)
@@ -497,8 +517,7 @@ export function finalizeRequest(
                     const generation = data?.generation_id;
                     if (
                         !latest || latest.pending !== true || latest.deleted ||
-                        data?.generation_state === 'superseded' ||
-                        typeof data?.superseded_by === 'string' ||
+                        isReplacedReply(data) ||
                         (typeof data?.background_job_id === 'string' && data.background_job_id !== request.jobId) ||
                         (request.streamId &&
                             typeof generation === 'string' &&

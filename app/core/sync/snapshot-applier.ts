@@ -22,6 +22,12 @@ import { QUARANTINE_SUPPORT_TABLES, archiveUnattributedOp, collectReplayableOps,
 
 const STAGE_BATCH_SIZE = 300;
 
+// Negative sequences are reserved for the active sentinel and temporary local copies.
+function stagedPageRows(table: Or3DB['snapshot_staging'], generation: string, fromSequence = 0) {
+    return table.where('[generation+sequence]')
+        .between([generation, fromSequence], [generation, Number.MAX_SAFE_INTEGER]);
+}
+
 const ACTIVE_STAGE = '__active__';
 interface SnapshotReceipt {
     version: 1;
@@ -244,8 +250,7 @@ export class SnapshotStager {
             if (options && active && validReceipt(previous, scopeId, options.binding, this.expectedHistory, this.initialCursor, Date.now())) {
                 // Read index keys, not payloads. A durable receipt cannot cover
                 // a missing middle row or an extra row from a corrupt prefix.
-                const keys = await this.db.snapshot_staging.where('[generation+sequence]')
-                    .between([active.generation, 0], [active.generation, Number.MAX_SAFE_INTEGER]).primaryKeys();
+                const keys = await stagedPageRows(this.db.snapshot_staging, active.generation).primaryKeys();
                 if (keys.length === previous.sequence && keys.every((id, index) => id === `${active.generation}:${index}`)) {
                     if (!options.isCurrent()) abortSnapshotApply();
                     const receipt = { ...previous, owner: this.owner };
@@ -434,8 +439,7 @@ export class SnapshotStager {
             if (this.receipt) {
                 const current = await tx.table('sync_state').get(getSyncStateId(this.scope)) as SyncState | undefined;
                 if ((current?.cursor ?? 0) !== this.receipt.initialCursor) abortSnapshotApply();
-                const stagedCount = await tx.table('snapshot_staging').where('[generation+sequence]')
-                    .between([this.generation, 0], [this.generation, Number.MAX_SAFE_INTEGER]).count();
+                const stagedCount = await stagedPageRows(tx.table('snapshot_staging'), this.generation).count();
                 if (stagedCount !== this.sequence) throw new Error('Snapshot staging rows are incomplete');
             }
 
@@ -458,9 +462,8 @@ export class SnapshotStager {
             // Staging records every unavailable identity before the page is acknowledged.
             // A healthy snapshot needs only the install pass over its payloads.
             while (this.unavailableKeys.size && evidenceSequence < this.sequence) {
-                const batch = await tx.table('snapshot_staging').where('[generation+sequence]')
-                    .between([this.generation, evidenceSequence], [this.generation, Number.MAX_SAFE_INTEGER])
-                    .limit(STAGE_BATCH_SIZE).toArray() as SnapshotStageRow[];
+                const batch = await stagedPageRows(tx.table('snapshot_staging'), this.generation, evidenceSequence)
+                    .limit(STAGE_BATCH_SIZE).toArray();
                 if (!batch.length) throw new Error('Snapshot staging rows are incomplete');
                 for (const row of batch) {
                     evidenceSequence = row.sequence + 1;
@@ -583,11 +586,8 @@ export class SnapshotStager {
             let nextSequence = 0;
             while (nextSequence < this.sequence) {
                 if (!shouldContinue()) abortSnapshotApply();
-                const batch = await tx.table('snapshot_staging')
-                    .where('[generation+sequence]')
-                    .between([this.generation, nextSequence], [this.generation, Number.MAX_SAFE_INTEGER])
-                    .limit(STAGE_BATCH_SIZE)
-                    .toArray() as SnapshotStageRow[];
+                const batch = await stagedPageRows(tx.table('snapshot_staging'), this.generation, nextSequence)
+                    .limit(STAGE_BATCH_SIZE).toArray();
                 if (!batch.length) throw new Error('Snapshot staging rows are incomplete');
                 const rowsByTable = new Map<string, Record<string, unknown>[]>();
                 const deletesByTable = new Map<string, string[]>();

@@ -1,11 +1,9 @@
 import { hasExplorerSemantics } from '~~/shared/explorer/sync-contract';
 import { requireExplorerCapability, validateExplorerOperation } from '../../utils/sync/explorer-capability';
 import { EXPLORER_CAPABILITY } from '~~/shared/explorer/sync-contract';
-import { HistoryRequestFields } from '~~/shared/sync/schemas';
 import { checkHistory, assertHistoryResponse } from '../../utils/sync/history-incarnation';
 import { prepareSyncWrite, SyncWriteError } from '~~/shared/sync/prepare-sync-write';
 import { defineSyncDataHandler } from '../../sync/gateway/data-handler';
-import { WORKSPACE_ITEM_CAPABILITY } from "~~/shared/posts/workspace-item-capability";
 import { hasWorkspaceItemSemantics } from '~~/shared/posts/workspace-item-capability';
 import { requireWorkspaceItemCapability } from '../../utils/sync/workspace-item-capability';
 /**
@@ -26,7 +24,7 @@ import { z } from 'zod';
 import {
     PendingOpSchema,
     PushResultSchema,
-    SyncScopeSchema,
+    PushBatchSchema,
     MAX_SYNC_PUSH_BATCH_BYTES,
     MAX_SYNC_PUSH_BATCH_OPS,
     getPushResultContractError,
@@ -37,35 +35,23 @@ import {
     isGenericFileMetaPayload,
     requireFileKindCapability,
 } from '../../utils/storage/file-kind-capability';
-import { FILE_KIND_CAPABILITY } from '~~/shared/files/file-capability';
 
 type PendingOp = z.infer<typeof PendingOpSchema>;
 type PushResultItem = z.infer<typeof PushResultSchema>['results'][number];
 
+// Share envelope fields without applying the batch refinements. Each op is
+// validated separately so a bad sibling can still produce a mixed response.
 const PushEnvelopeSchema = z.object({
-    ...HistoryRequestFields,
-    storedRecordCapability: z.literal('stored-record-v1').optional(),
-    scope: SyncScopeSchema,
+    ...PushBatchSchema.shape,
     ops: z.array(z.unknown()).max(MAX_SYNC_PUSH_BATCH_OPS),
-    fileKindCapability: z.literal(FILE_KIND_CAPABILITY).optional(),
-    workspaceItemCapability: z.literal(WORKSPACE_ITEM_CAPABILITY).optional(),
-    explorerCapability: z.literal(EXPLORER_CAPABILITY).optional(),
 });
 
-function opIdFromUnknown(op: unknown, index: number): string {
-    if (
-        op &&
-        typeof op === 'object' &&
-        'stamp' in op &&
-        op.stamp &&
-        typeof op.stamp === 'object' &&
-        'opId' in op.stamp &&
-        typeof op.stamp.opId === 'string' &&
-        op.stamp.opId.length > 0
-    ) {
-        return op.stamp.opId;
+function rawOperationId(op: unknown): string | undefined {
+    if (!op || typeof op !== 'object' || !('stamp' in op)) return;
+    const stamp = op.stamp;
+    if (stamp && typeof stamp === 'object' && 'opId' in stamp && typeof stamp.opId === 'string') {
+        return stamp.opId;
     }
-    return `invalid-op-${index}`;
 }
 
 function validationFailure(opId: string, error: string): PushResultItem {
@@ -80,12 +66,12 @@ function validationFailure(opId: string, error: string): PushResultItem {
 function validateOneOp(
     raw: unknown,
     index: number
-): { op?: PendingOp; result?: PushResultItem } {
+): { op: PendingOp } | { result: PushResultItem } {
     const parsed = PendingOpSchema.safeParse(raw);
     if (!parsed.success) {
         return {
             result: validationFailure(
-                opIdFromUnknown(raw, index),
+                rawOperationId(raw) || `invalid-op-${index}`,
                 parsed.error.message
             ),
         };
@@ -119,13 +105,12 @@ export default defineSyncDataHandler('push', PushEnvelopeSchema, MAX_SYNC_PUSH_B
     // or dispatching any op; correspondence cannot represent duplicates.
     const seenOpIds = new Set<string>();
     for (const raw of request.ops) {
-        if (!raw || typeof raw !== 'object' || !('stamp' in raw)) continue;
-        const stamp = raw.stamp;
-        if (!stamp || typeof stamp !== 'object' || !('opId' in stamp) || typeof stamp.opId !== 'string') continue;
-        if (seenOpIds.has(stamp.opId)) {
+        const opId = rawOperationId(raw);
+        if (opId === undefined) continue;
+        if (seenOpIds.has(opId)) {
             throw createError({ statusCode: 400, statusMessage: 'Duplicate push operation ID' });
         }
-        seenOpIds.add(stamp.opId);
+        seenOpIds.add(opId);
     }
 
     const merged = new Array<PushResultItem>(request.ops.length);
@@ -133,12 +118,12 @@ export default defineSyncDataHandler('push', PushEnvelopeSchema, MAX_SYNC_PUSH_B
     const validIndexes: number[] = [];
 
     for (const [index, raw] of request.ops.entries()) {
-        const { op, result } = validateOneOp(raw, index);
-        if (result) {
-            merged[index] = result;
+        const checked = validateOneOp(raw, index);
+        if ('result' in checked) {
+            merged[index] = checked.result;
             continue;
         }
-        validOps.push(op!);
+        validOps.push(checked.op);
         validIndexes.push(index);
     }
 
@@ -157,13 +142,14 @@ export default defineSyncDataHandler('push', PushEnvelopeSchema, MAX_SYNC_PUSH_B
         requireFileKindCapability(request.fileKindCapability);
     }
 
-    if (validOps.some(op => hasWorkspaceItemSemantics(op.tableName, op.payload))) {
+    const hasWorkspaceItems = validOps.some(op => hasWorkspaceItemSemantics(op.tableName, op.payload));
+    if (hasWorkspaceItems) {
         requireWorkspaceItemCapability(request.workspaceItemCapability);
     }
     if (!adapter) {
         throw createError({ statusCode: 500, statusMessage: 'Sync adapter not configured' });
     }
-    if (validOps.some(op => hasWorkspaceItemSemantics(op.tableName, op.payload)) && adapter.capabilities?.workspaceItems !== 'v1') {
+    if (hasWorkspaceItems && adapter.capabilities?.workspaceItems !== 'v1') {
         throw createError({ statusCode: 503, statusMessage: 'The selected sync provider needs workspace Files support' });
     }
 

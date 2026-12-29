@@ -65,6 +65,7 @@ import type {
     BackgroundJobUpdate,
     EnsureBackgroundJobTrackerParams,
 } from './types';
+import { isOlderAttempt } from '~/utils/chat/generation-lease';
 import { abortableDelay } from '~~/shared/openrouter/deadlines';
 import {
     emitBackgroundComplete,
@@ -253,8 +254,9 @@ async function executePendingClientTool(
         pruneClientToolJournals();
         lastClientToolJournalPruneAt = Date.now();
     }
-    if ((getActiveWorkspaceId() ?? 'local') !== tracker.workspaceId) return;
-    if (getCachedSessionContext()?.user?.id !== tracker.userId) return;
+    const ownsSession = (): boolean => (getActiveWorkspaceId() ?? 'local') === tracker.workspaceId &&
+        getCachedSessionContext()?.user?.id === tracker.userId;
+    if (!ownsSession()) return;
     // Portable tools register after their sandbox activates. Leave the server
     // call unclaimed until its exact browser handler exists so startup order
     // cannot turn a recoverable reconnect into a false tool failure.
@@ -265,11 +267,7 @@ async function executePendingClientTool(
     const canDispatch = (): boolean =>
         tracker.active && !tracker.terminalStatus && !abortController.signal.aborted;
     const canExecute = async (): Promise<boolean> => {
-        if (
-            !canDispatch() ||
-            (getActiveWorkspaceId() ?? 'local') !== tracker.workspaceId ||
-            getCachedSessionContext()?.user?.id !== tracker.userId
-        ) return false;
+        if (!canDispatch() || !ownsSession()) return false;
         const projection = await readCanonicalToolProjection(tracker, status);
         if (projection === 'ended') {
             clearClientToolRetriesForJob(tracker.jobId);
@@ -277,9 +275,7 @@ async function executePendingClientTool(
                 if (key.startsWith(`${tracker.jobId}:`)) active.abortController.abort();
             }
         }
-        return projection === 'eligible' && canDispatch() &&
-            (getActiveWorkspaceId() ?? 'local') === tracker.workspaceId &&
-            getCachedSessionContext()?.user?.id === tracker.userId;
+        return projection === 'eligible' && canDispatch() && ownsSession();
     };
     const dispatch = (async () => {
         if (!(await canExecute())) return;
@@ -347,9 +343,7 @@ async function executePendingClientTool(
             throw new Error('Tool selection does not match its claimed definition.');
         }
         const assertLocalClaim = () => {
-            if (!canDispatch() || Date.now() >= claim.claimExpiresAt ||
-                (getActiveWorkspaceId() ?? 'local') !== tracker.workspaceId ||
-                getCachedSessionContext()?.user?.id !== tracker.userId ||
+            if (!canDispatch() || Date.now() >= claim.claimExpiresAt || !ownsSession() ||
                 backgroundClientToolDigest(reviewedIdentity) !== claimDigest) {
                 throw new Error('Tool approval expired or the originating context changed.');
             }
@@ -361,12 +355,7 @@ async function executePendingClientTool(
         if (expiresAt && Date.parse(expiresAt) <= Date.now()) {
             await refreshCachedSessionContext();
         }
-        if (
-            !canDispatch() ||
-            (getActiveWorkspaceId() ?? 'local') !== tracker.workspaceId ||
-            getCachedSessionContext()?.user?.id !== tracker.userId ||
-            claim.context.workspaceId !== tracker.workspaceId
-        ) return;
+        if (!canDispatch() || !ownsSession() || claim.context.workspaceId !== tracker.workspaceId) return;
         if (!(await canExecute())) return;
         const journalKey = clientToolJournalKey(tracker.jobId, callId);
         assertLocalClaim();
@@ -450,8 +439,7 @@ async function executePendingClientTool(
                 if (validation.failed) throw new Error('Tool approval could not be revalidated; execution remains unconfirmed.');
                 // Logout may have scrubbed the journal while the handler was
                 // finishing. Never put its result back into signed-out storage.
-                if (!canDispatch() || (getActiveWorkspaceId() ?? 'local') !== tracker.workspaceId ||
-                    getCachedSessionContext()?.user?.id !== tracker.userId) return;
+                if (!canDispatch() || !ownsSession()) return;
                 settled = {
                     state: 'settled',
                     claimDigest,
@@ -461,11 +449,7 @@ async function executePendingClientTool(
                 writeClientToolJournal(journalKey, { ...settled, createdAt: Date.now() });
             }
         }
-        if (
-            !canDispatch() ||
-            (getActiveWorkspaceId() ?? 'local') !== tracker.workspaceId ||
-            getCachedSessionContext()?.user?.id !== tracker.userId
-        ) return;
+        if (!canDispatch() || !ownsSession()) return;
         if (!(await canExecute())) return;
         assertLocalClaim();
         await submitBackgroundClientToolResult({
@@ -487,8 +471,7 @@ function dispatchPendingClientTools(
     tracker: BackgroundJobTracker,
     status: BackgroundJobStatus
 ): void {
-    if (typeof status.attempt === 'number' && typeof tracker.lastAttempt === 'number' &&
-        status.attempt < tracker.lastAttempt) return;
+    if (isOlderAttempt(status.attempt, tracker.lastAttempt)) return;
     if (status.status !== 'streaming') {
         clearClientToolRetriesForJob(tracker.jobId);
         clearClientToolJournalsForJob(tracker.jobId);
@@ -623,13 +606,6 @@ function bgStreamWarn(
     console.warn('[bg-stream]', stage, redactDiagnosticDetails(details));
 }
 
-function isClientRuntime(): boolean {
-    const override = (globalThis as { __OR3_TEST_CLIENT?: boolean })
-        .__OR3_TEST_CLIENT;
-    if (typeof override === 'boolean') return override;
-    return Boolean(import.meta.client);
-}
-
 function workflowVersionOf(value: unknown): number {
     if (!value || typeof value !== 'object') return -1;
     const version = (value as { version?: unknown }).version;
@@ -739,9 +715,7 @@ function deriveBackgroundContent(
     const replace =
         typeof status.content === 'string' &&
         (status.content_reset === true ||
-            (typeof tracker.lastAttempt === 'number' &&
-                typeof status.attempt === 'number' &&
-                status.attempt > tracker.lastAttempt));
+            isOlderAttempt(tracker.lastAttempt, status.attempt));
     let nextContent = tracker.lastContent;
     if (replace) {
         nextContent = status.content!;
@@ -787,9 +761,7 @@ function deriveBackgroundReasoning(
     const current = tracker.lastReasoning;
     const replace =
         status.reasoning_reset === true ||
-        (typeof tracker.lastAttempt === 'number' &&
-            typeof status.attempt === 'number' &&
-            status.attempt > tracker.lastAttempt);
+        isOlderAttempt(tracker.lastAttempt, status.attempt);
     let nextReasoning = current;
     if (replace) {
         nextReasoning = status.reasoning_text ?? '';
@@ -928,11 +900,7 @@ async function applyBackgroundStatus(
         });
         return false;
     }
-    if (
-        typeof status.attempt === 'number' &&
-        typeof tracker.lastAttempt === 'number' &&
-        status.attempt < tracker.lastAttempt
-    ) {
+    if (isOlderAttempt(status.attempt, tracker.lastAttempt)) {
         bgStreamLog('status-ignored-stale-attempt', {
             jobId: tracker.jobId,
             incomingAttempt: status.attempt,
@@ -948,12 +916,8 @@ async function applyBackgroundStatus(
         tracker.staleThroughAttempt !== undefined && nextStatus.attempt <= tracker.staleThroughAttempt)) {
         return true;
     }
-    if (
-        typeof nextStatus.attempt === 'number' &&
-        ((typeof tracker.lastAttempt === 'number' &&
-            nextStatus.attempt < tracker.lastAttempt) ||
-            (typeof status.attempt === 'number' && nextStatus.attempt < status.attempt))
-    ) return true;
+    if (isOlderAttempt(nextStatus.attempt, tracker.lastAttempt) ||
+        isOlderAttempt(nextStatus.attempt, status.attempt)) return true;
     if (!isActive()) return false;
     if (nextStatus.status !== 'streaming' || typeof navigator === 'undefined' || navigator.onLine !== false)
         setReconnecting(tracker, false);
@@ -1125,44 +1089,38 @@ async function applyBackgroundStatus(
         tracker.disposeConnectivity?.();
         tracker.terminalStatus = nextStatus;
         tracker.terminalContent = safeContent;
-        tracker.terminalReplace = replace;
-        tracker.terminalReasoning = safeReasoning;
-        tracker.terminalReasoningReplace = replaceReasoning;
-        if (!tracker.terminalNotified) {
-            tracker.terminalNotified = true;
-            notifyBackgroundSubscribers(
-                tracker,
-                nextStatus.status === 'complete'
-                    ? 'onComplete'
-                    : nextStatus.status === 'aborted'
-                        ? 'onAbort'
-                        : 'onError',
-                update
-            );
-            await emitBackgroundComplete(tracker, nextStatus);
-            if (
-                nextStatus.status === 'complete' &&
-                nextStatus.workflow_state &&
-                typeof nextStatus.workflow_state === 'object'
-            ) {
-                const state = nextStatus.workflow_state;
-                const workflowId = state.workflowId;
-                const finalOutput = state.finalOutput || undefined;
-                if (workflowId) {
-                    dispatchWorkflowComplete(
-                        tracker.messageId,
-                        workflowId,
-                        finalOutput, getCachedSessionContext()?.user?.id === tracker.userId ? tracker.workspaceId : undefined
-                    );
-                }
+        notifyBackgroundSubscribers(
+            tracker,
+            nextStatus.status === 'complete'
+                ? 'onComplete'
+                : nextStatus.status === 'aborted'
+                    ? 'onAbort'
+                    : 'onError',
+            update
+        );
+        await emitBackgroundComplete(tracker, nextStatus);
+        if (
+            nextStatus.status === 'complete' &&
+            nextStatus.workflow_state &&
+            typeof nextStatus.workflow_state === 'object'
+        ) {
+            const state = nextStatus.workflow_state;
+            const workflowId = state.workflowId;
+            const finalOutput = state.finalOutput || undefined;
+            if (workflowId) {
+                dispatchWorkflowComplete(
+                    tracker.messageId,
+                    workflowId,
+                    finalOutput, getCachedSessionContext()?.user?.id === tracker.userId ? tracker.workspaceId : undefined
+                );
             }
-            // The generation indicator may stop immediately; local persistence
-            // is allowed to retry independently below.
-            tracker.resolveCompletion({
-                ...nextStatus,
-                canonicalFinalized: canonicalFinalized || undefined,
-            });
         }
+        // The generation indicator may stop immediately; local persistence
+        // is allowed to retry independently below.
+        tracker.resolveCompletion({
+            ...nextStatus,
+            canonicalFinalized: canonicalFinalized || undefined,
+        });
         if (persistence.persisted || canonicalFinalized) {
             bgStreamLog('status-terminal-cleanup', {
                 jobId: tracker.jobId,
@@ -1188,7 +1146,9 @@ async function applyBackgroundStatus(
             jobId: tracker.jobId,
             status: nextStatus.status,
         });
-        scheduleTerminalPersistenceRetry(tracker);
+        scheduleTerminalPersistenceRetry(tracker, [
+            tracker, nextStatus, safeContent, replace, safeReasoning, replaceReasoning,
+        ]);
         return false;
     }
 
@@ -1225,23 +1185,18 @@ function finalizeTrackerCleanup(tracker: BackgroundJobTracker): void {
     });
 }
 
+/** The failed save of a finished job, kept as plain values so a retry repeats it exactly. */
+type TerminalSave = Parameters<typeof persistBackgroundJobUpdate>;
+
 /**
  * Retries the terminal snapshot when the first local write failed.
  */
 async function retryTerminalPersistence(
-    tracker: BackgroundJobTracker
+    tracker: BackgroundJobTracker,
+    save: TerminalSave
 ): Promise<void> {
-    const status = tracker.terminalStatus;
-    if (!status || tracker.transportInterrupted) return;
-    const content = tracker.terminalContent ?? tracker.lastContent;
-    const persistence = await persistBackgroundJobUpdate(
-        tracker,
-        status,
-        content,
-        tracker.terminalReplace === true,
-        tracker.terminalReasoning,
-        tracker.terminalReasoningReplace === true
-    ).catch((error) => {
+    if (tracker.transportInterrupted) return;
+    const persistence = await persistBackgroundJobUpdate(...save).catch((error) => {
         bgStreamWarn('terminal-persist-retry-error', {
             jobId: tracker.jobId,
             error: error instanceof Error ? error.message : String(error),
@@ -1251,7 +1206,7 @@ async function retryTerminalPersistence(
     if (persistence.persisted || ('canonicalFinalized' in persistence && persistence.canonicalFinalized)) {
         bgStreamLog('terminal-persist-retry-succeeded', {
             jobId: tracker.jobId,
-            status: status.status,
+            status: tracker.terminalStatus?.status,
         });
         finishPersistedJob(tracker);
         return;
@@ -1264,13 +1219,16 @@ async function retryTerminalPersistence(
         finalizeTrackerCleanup(tracker);
         return;
     }
-    scheduleTerminalPersistenceRetry(tracker);
+    scheduleTerminalPersistenceRetry(tracker, save);
 }
 
 /**
  * Schedules one bounded-backoff retry of the terminal snapshot.
  */
-function scheduleTerminalPersistenceRetry(tracker: BackgroundJobTracker): void {
+function scheduleTerminalPersistenceRetry(
+    tracker: BackgroundJobTracker,
+    save: TerminalSave
+): void {
     if (tracker.terminalPersistTimer) return;
     const attempt = (tracker.terminalPersistAttempts ?? 0) + 1;
     tracker.terminalPersistAttempts = attempt;
@@ -1278,7 +1236,7 @@ function scheduleTerminalPersistenceRetry(tracker: BackgroundJobTracker): void {
     const delay = Math.floor(base * (0.8 + Math.random() * 0.4));
     const timer = setTimeout(() => {
         tracker.terminalPersistTimer = undefined;
-        void retryTerminalPersistence(tracker);
+        void retryTerminalPersistence(tracker, save);
     }, delay);
     (timer as { unref?: () => void }).unref?.();
     tracker.terminalPersistTimer = timer;
@@ -1681,6 +1639,7 @@ function startBackgroundJobTracking(
         const sseGeneration = (tracker.sseGeneration ?? 0) + 1;
         tracker.sseGeneration = sseGeneration;
         let closed = false;
+        const abandoned = () => closed || tracker.sseGeneration !== sseGeneration;
         let chain: Promise<void> = Promise.resolve();
         tracker.streamChain = chain;
         let unsubscribe: (() => void) | null = null;
@@ -1728,7 +1687,7 @@ function startBackgroundJobTracking(
                 offset: tracker.lastContent.length,
                 attempt: tracker.lastAttempt,
                 onStatus: (status) => {
-                    if (closed || tracker.sseGeneration !== sseGeneration) return;
+                    if (abandoned()) return;
                     const shouldLogSseStatus =
                         status.status !== 'streaming' ||
                         (typeof status.content_delta === 'string' &&
@@ -1749,15 +1708,10 @@ function startBackgroundJobTracking(
                     }
                     chain = chain
                         .then(() => {
-                            if (
-                                closed ||
-                                tracker.sseGeneration !== sseGeneration
-                            ) {
-                                return;
-                            }
+                            if (abandoned()) return;
                             return handleBackgroundStatus(tracker, status).then(
                                 (shouldContinue) => {
-                                    if (!closed && tracker.sseGeneration === sseGeneration)
+                                    if (!abandoned())
                                         resetSseFailures(tracker);
                                     if (!shouldContinue) {
                                         closeStream();
@@ -1766,7 +1720,7 @@ function startBackgroundJobTracking(
                                         // frame. Give the replacement attempt one poll interval
                                         // to become visible before checking its status.
                                         setTimeout(() => {
-                                            if (closed || tracker.sseGeneration !== sseGeneration) return;
+                                            if (abandoned()) return;
                                             closeStream();
                                             fallbackToPolling();
                                         }, BACKGROUND_JOB_POLL_INTERVAL_ACTIVE_MS);
@@ -1775,12 +1729,7 @@ function startBackgroundJobTracking(
                             );
                         })
                         .catch(() => {
-                            if (
-                                closed ||
-                                tracker.sseGeneration !== sseGeneration
-                            ) {
-                                return;
-                            }
+                            if (abandoned()) return;
                             // Fallback to polling on handler error
                             bgStreamWarn('sse-handler-error-fallback-poll', {
                                 jobId: tracker.jobId,
@@ -1793,7 +1742,7 @@ function startBackgroundJobTracking(
                     tracker.streamChain = chain.then(() => tracker.persistenceChain);
                 },
                 onError: (error) => {
-                    if (closed || tracker.sseGeneration !== sseGeneration) return;
+                    if (abandoned()) return;
                     const terminalState =
                         tracker.status !== 'streaming' || !tracker.active;
                     if (terminalState) {
@@ -1903,30 +1852,18 @@ export function ensureBackgroundJobTracker(
             polling: existing.polling,
             streaming: existing.streaming,
         });
-        if (typeof existing.pollRunId !== 'number') {
-            existing.pollRunId = 0;
-        }
-        if (typeof existing.lastWorkflowVersion !== 'number') {
-            existing.lastWorkflowVersion = -1;
-        }
         const incomingAttempt = params.initialAttempt;
         const currentAttempt = existing.lastAttempt;
         const isNewerAttempt =
             typeof incomingAttempt === 'number' &&
             (typeof currentAttempt !== 'number' || incomingAttempt > currentAttempt);
-        const isStaleAttempt =
-            typeof incomingAttempt === 'number' &&
-            typeof currentAttempt === 'number' &&
-            incomingAttempt < currentAttempt;
+        const isStaleAttempt = isOlderAttempt(incomingAttempt, currentAttempt);
         if (isNewerAttempt) {
             existing.lastAttempt = incomingAttempt;
             // The next transport frame already matches this attempt. It cannot
             // detect that the previous attempt's measurement was discarded.
             existing.lastUsage = undefined;
             existing.lastPersistedUsageFingerprint = undefined;
-        }
-        if (typeof existing.preferSse !== 'boolean') {
-            existing.preferSse = false;
         }
         if (params.userId && existing.userId !== params.userId) {
             existing.userId = params.userId;
@@ -1952,13 +1889,6 @@ export function ensureBackgroundJobTracker(
         ) {
             existing.lastContent = params.initialContent;
             existing.lastPersistedLength = params.initialContent.length;
-        }
-        if (typeof existing.lastReasoning !== 'string') {
-            existing.lastReasoning = '';
-        }
-        if (typeof existing.lastPersistedReasoningLength !== 'number') {
-            existing.lastPersistedReasoningLength =
-                existing.lastReasoning.length;
         }
         if (
             !isStaleAttempt &&

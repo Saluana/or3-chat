@@ -131,45 +131,29 @@ interface DexieBackupMeta {
     data: ImportMetadata;
 }
 
+function invalidBackupHeader(message: string) {
+    return err('ERR_VALIDATION', message, { tags: { domain: 'db', action: 'validate' } });
+}
+
+function validateBackupTarget(meta: ImportMetadata, expectedDatabaseName: string, currentVersion: () => number) {
+    if (meta.databaseName !== expectedDatabaseName) {
+        throw invalidBackupHeader(`Backup is for a different database. Expected "${expectedDatabaseName}" but got "${meta.databaseName}".`);
+    }
+    if (meta.databaseVersion > currentVersion()) {
+        throw invalidBackupHeader('Backup is from a newer app version. Please update.');
+    }
+}
+
 function validateBackupMeta(meta: unknown, database = getDb()): ImportMetadata {
     const backupMeta = meta as DexieBackupMeta;
     const expectedDatabaseName = database.name;
     if (backupMeta.formatName !== 'dexie') {
-        throw err(
-            'ERR_VALIDATION',
-            'Invalid backup format. Expected Dexie format.',
-            {
-                tags: { domain: 'db', action: 'validate' },
-            }
-        );
+        throw invalidBackupHeader('Invalid backup format. Expected Dexie format.');
     }
     if (backupMeta.formatVersion !== 1) {
-        throw err(
-            'ERR_VALIDATION',
-            'Unsupported backup version. Please update the app.',
-            {
-                tags: { domain: 'db', action: 'validate' },
-            }
-        );
+        throw invalidBackupHeader('Unsupported backup version. Please update the app.');
     }
-    if (backupMeta.data.databaseName !== expectedDatabaseName) {
-        throw err(
-            'ERR_VALIDATION',
-            `Backup is for a different database. Expected "${expectedDatabaseName}" but got "${backupMeta.data.databaseName}".`,
-            {
-                tags: { domain: 'db', action: 'validate' },
-            }
-        );
-    }
-    if (backupMeta.data.databaseVersion > database.verno) {
-        throw err(
-            'ERR_VALIDATION',
-            'Backup is from a newer app version. Please update.',
-            {
-                tags: { domain: 'db', action: 'validate' },
-            }
-        );
-    }
+    validateBackupTarget(backupMeta.data, expectedDatabaseName, () => database.verno);
     return backupMeta.data;
 }
 
@@ -555,18 +539,15 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
             const format = await detectFormat(file);
             if (cloud && format !== 'cloud') throw new CloudBackupError(notCloudBackupMessage(format));
             if (!cloud && format === 'cloud') throw new CloudBackupError('Restore this backup on a Cloud installation.');
-            let metadata!: ImportMetadata;
-            let resolvedFormat!: 'stream' | 'dexie' | 'cloud';
+            let metadata: ImportMetadata;
 
             if (format === 'cloud') {
                 const meta = await peekCloudBackup(file);
                 metadata = { databaseName: meta.workspaceName, databaseVersion: meta.version, tables: [] };
-                resolvedFormat = 'cloud';
             } else if (format === 'dexie') {
                 const { peakImportFile } = await loadDexieExportImport();
                 const meta = await peakImportFile(file);
                 metadata = validateBackupMeta(meta);
-                resolvedFormat = 'dexie';
             } else if (format === 'stream') {
                 const header = await peekWorkspaceBackupMetadata(file);
                 validateStreamHeader(header);
@@ -578,7 +559,6 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                         rowCount: table.rowCount,
                     })),
                 };
-                resolvedFormat = 'stream';
             } else {
                 throw err('ERR_VALIDATION', 'Unrecognized backup format.', {
                     tags: { domain: 'db', action: 'peek' },
@@ -587,12 +567,12 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
 
             if (generation !== peekGeneration) return;
             state.backupMeta.value = metadata;
-            state.backupFormat.value = resolvedFormat;
+            state.backupFormat.value = format;
             state.currentStep.value = 'confirm';
 
             notifyCompletion('workspace.backup.peek:action:after', {
                 ...peekTelemetryBase,
-                format: resolvedFormat,
+                format,
                 metadata,
                 durationMs: Date.now() - peekStartedAt,
             });
@@ -635,7 +615,9 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
             'Account or workspace changed during import. Please select the backup again.'
         );
         const importMode = state.importMode.value;
-        const overwriteValues = state.overwriteValues.value;
+        const overwritePreference = state.overwriteValues.value;
+        const clearTables = importMode === 'replace';
+        const overwriteValues = clearTables || overwritePreference;
 
         const fileWithName = file as Blob & { name?: string };
         const fileName =
@@ -643,7 +625,7 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
         const baseImportTelemetry = {
             fileName,
             mode: importMode,
-            overwrite: overwriteValues,
+            overwrite: overwritePreference,
         };
         let importTelemetry = {
             ...baseImportTelemetry,
@@ -674,11 +656,8 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                 await importWorkspaceStream({
                     db: importDb,
                     file,
-                    clearTables: importMode === 'replace',
-                    overwriteValues:
-                        importMode === 'replace'
-                            ? true
-                            : overwriteValues,
+                    clearTables,
+                    overwriteValues,
                     assertCurrent: assertImportOrigin,
                     onProgress: (progress: WorkspaceBackupProgress) => {
                         const total = progress.totalTables + progress.totalRows;
@@ -695,7 +674,7 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                 const { importInto } = await loadDexieExportImport();
                 // The streaming Dexie decoder tolerates truncated JSON. Check the
                 // complete envelope, including empty tables, before decoding.
-                const expected = validateDexieEnvelope(await file.text(), importDb, importMode === 'replace');
+                const expected = validateDexieEnvelope(await file.text(), importDb, clearTables);
                 assertImportOrigin();
                 const decoded = new Map<string, Map<string, Record<string, unknown>>>();
                 interface DexieImportProgress {
@@ -753,11 +732,11 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                     for (const [table, rows] of decoded) {
                         await checkBackupDestination(importDb.table(table), [...rows.keys()], portable);
                     }
-                    if (importMode === 'replace') await clearLocalBackupTables(importDb, portable);
+                    if (clearTables) await clearLocalBackupTables(importDb, portable);
                     await invalidateFirstBindEligibility(importDb);
                     for (const [table, rows] of decoded) {
                         const target = importDb.table(table);
-                        if (overwriteValues || importMode === 'replace') await target.bulkPut([...rows.values()]);
+                        if (overwriteValues) await target.bulkPut([...rows.values()]);
                         else await target.bulkAdd([...rows.values()]);
                     }
                     assertImportOrigin();
@@ -854,36 +833,11 @@ function validateStreamHeader(header: WorkspaceBackupHeaderLine) {
     // These comparisons validate external data against known constants
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (header.format !== WORKSPACE_BACKUP_FORMAT) {
-        throw err('ERR_VALIDATION', 'Invalid backup format.', {
-            tags: { domain: 'db', action: 'validate' },
-        });
+        throw invalidBackupHeader('Invalid backup format.');
     }
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (header.version !== WORKSPACE_BACKUP_VERSION) {
-        throw err(
-            'ERR_VALIDATION',
-            'Unsupported backup version. Please update the app.',
-            {
-                tags: { domain: 'db', action: 'validate' },
-            }
-        );
+        throw invalidBackupHeader('Unsupported backup version. Please update the app.');
     }
-    if (header.databaseName !== expectedDatabaseName) {
-        throw err(
-            'ERR_VALIDATION',
-            `Backup is for a different database. Expected "${expectedDatabaseName}" but got "${header.databaseName}".`,
-            {
-                tags: { domain: 'db', action: 'validate' },
-            }
-        );
-    }
-    if (header.databaseVersion > getDb().verno) {
-        throw err(
-            'ERR_VALIDATION',
-            'Backup is from a newer app version. Please update.',
-            {
-                tags: { domain: 'db', action: 'validate' },
-            }
-        );
-    }
+    validateBackupTarget(header, expectedDatabaseName, () => getDb().verno);
 }
