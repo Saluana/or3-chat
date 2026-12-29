@@ -119,12 +119,12 @@ export function withIdleWatchdog(
                     (resolve, reject) => {
                         timer = setTimeout(() => {
                             reject(new OpenRouterTimeoutError('idle', timeoutMs));
-                            void reader.cancel('idle timeout');
+                            void reader.cancel('idle timeout').catch(() => undefined);
                         }, timeoutMs);
                         if (typeof timer.unref === 'function') timer.unref();
                         onAbort = () => {
                             reject(abortError(options.signal));
-                            void reader.cancel(options.signal?.reason);
+                            void reader.cancel(options.signal?.reason).catch(() => undefined);
                         };
                         if (options.signal?.aborted) onAbort();
                         else options.signal?.addEventListener('abort', onAbort, { once: true });

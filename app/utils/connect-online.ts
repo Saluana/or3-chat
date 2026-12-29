@@ -51,8 +51,18 @@ export async function waitForConnectOnline(input: {
             if (!waited || input.signal?.aborted) return 'cancelled';
             if (now() - startedAt >= timeoutMs) return 'timed_out';
         }
+        // A request can stall past the setup deadline or finish after cancellation.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let cancel: () => void;
+        const interrupted = new Promise<null>((resolve) => {
+            cancel = () => resolve(null);
+            timer = setTimeout(cancel, timeoutMs - (now() - startedAt));
+            input.signal?.addEventListener('abort', cancel, { once: true });
+        });
         try {
-            const status = await input.probe();
+            const status = await Promise.race([input.probe(), interrupted]);
+            if (input.signal?.aborted) return 'cancelled';
+            if (!status || now() - startedAt >= timeoutMs) return 'timed_out';
             if (status.stage !== lastStage) {
                 lastStage = status.stage;
                 input.onStage(status.stage);
@@ -60,6 +70,9 @@ export async function waitForConnectOnline(input: {
             if (status.stage === 'online') return 'online';
         } catch {
             // Tunnel and service startup failures are transient during setup.
+        } finally {
+            clearTimeout(timer);
+            input.signal?.removeEventListener('abort', cancel!);
         }
         delayMs =
             delayMs === 0

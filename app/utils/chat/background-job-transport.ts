@@ -77,14 +77,6 @@ async function waitForRevalidatedWorkspace(original: OfflineWorkspace, signal?: 
     }
 }
 
-function parseRetryAfterSeconds(value: string): number {
-    const seconds = Number(value);
-    if (Number.isFinite(seconds) && seconds > 0) return seconds;
-    // Retry-After may also be an HTTP-date string; for our budget we treat
-    // unparseable values as a small default.
-    return 1;
-}
-
 export type BackgroundPollFailureKind =
     | 'transport'
     | 'rate_limit'
@@ -684,12 +676,12 @@ export async function pollJobStatus(
         );
         const retryAfter = resp.headers.get('retry-after');
         const retryAfterMs = retryAfter
-            ? Math.min(30_000, Math.max(0, parseRetryAfterSeconds(retryAfter) * 1_000))
+            ? Math.min(30_000, parseRetryAfter(retryAfter) || 1_000)
             : undefined;
         const kind: BackgroundPollFailureKind =
             resp.status === 429
                 ? 'rate_limit'
-                : resp.status >= 500
+                : resp.status === 408 || resp.status >= 500
                     ? 'server'
                     : resp.status === 404
                         ? 'not_found'
@@ -717,10 +709,9 @@ export async function pollJobStatus(
         ) {
             throw error;
         }
-        // Body timeouts and malformed payloads are transport/provider problems,
-        // not authoritative job states. Classify them so callers retry instead
-        // of fabricating a terminal generation failure.
-        if (error instanceof OpenRouterTimeoutError) {
+        // Fetch can lose the connection after headers. A broken body read
+        // rejects with TypeError, while malformed JSON throws SyntaxError.
+        if (error instanceof OpenRouterTimeoutError || error instanceof TypeError) {
             throw new BackgroundJobPollError(error.message, 'transport', true);
         }
         throw new BackgroundJobPollError(

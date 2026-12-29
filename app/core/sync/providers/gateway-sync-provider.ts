@@ -253,7 +253,16 @@ async function requestJsonRaw<T>(
 
     if (!res.ok) {
         const retryAfterMs = parseRetryAfterHeader(res.headers.get('Retry-After'));
-        const text = await res.text();
+        if (res.status === 429) {
+            // A stalled or interrupted error body must not consume an outbox attempt.
+            void res.body?.cancel().catch(() => {});
+            throw new GatewaySyncRequestError(path, res.status, 'Rate limited', retryAfterMs);
+        }
+        const text = await res.text().catch((error: unknown) => {
+            // Preserve the upstream deferral even if the diagnostic body broke.
+            if (!options.signal?.aborted && [502, 503, 504].includes(res.status)) return '';
+            throw error;
+        });
         const sanitized = sanitizeErrorText(text);
         const error = new GatewaySyncRequestError(
             path,
@@ -470,7 +479,15 @@ export function createGatewaySyncProvider(
             const connectChannel = () => {
                 const EventSourceClass = (globalThis as { EventSource?: new (url: string, options: { withCredentials: boolean }) => VersionChannel }).EventSource;
                 if (!EventSourceClass || channel || !active || !canPoll()) return;
-                const current = new EventSourceClass(`${baseUrl}/api/sync/events?workspaceId=${encodeURIComponent(scope.workspaceId)}&historyIncarnationCapability=incarnation-v1&historyIncarnation=${encodeURIComponent(historyIncarnation ?? '')}`, { withCredentials: true });
+                let current: VersionChannel;
+                try {
+                    current = new EventSourceClass(`${baseUrl}/api/sync/events?workspaceId=${encodeURIComponent(scope.workspaceId)}&historyIncarnationCapability=incarnation-v1&historyIncarnation=${encodeURIComponent(historyIncarnation ?? '')}`, { withCredentials: true });
+                } catch {
+                    // The optional channel may be exposed but unavailable. Retain
+                    // the polling subscription and its normal disposal handle.
+                    schedule(pollIntervalMs);
+                    return;
+                }
                 channel = current;
                 current.onopen = () => {
                     if (channel !== current || !active) return;
@@ -478,7 +495,8 @@ export function createGatewaySyncProvider(
                     reconnectDelay = CHANNEL_RECONNECT_MIN_MS;
                     // Rotating the auth session must not postpone recovery of
                     // a missed notification indefinitely.
-                    schedule(Math.max(0, lastSuccessfulPollAt + Math.max(60_000, pollIntervalMs) - Date.now()));
+                    const deadline = retry.notBefore || lastSuccessfulPollAt + Math.max(60_000, pollIntervalMs);
+                    schedule(Math.max(0, deadline - Date.now()));
                 };
                 current.onmessage = event => {
                     if (channel !== current || !active || !canPoll()) return;
@@ -527,7 +545,10 @@ export function createGatewaySyncProvider(
                 else connectChannel();
                 // Keep the cursor and any in-flight apply. Resuming catches up
                 // immediately, without a snapshot or a longer foreground interval.
-                if (active && canPoll()) void run();
+                if (active && canPoll()) {
+                    if (running) pendingNudge = true;
+                    else void run();
+                }
             };
 
             const poll = async () => {
