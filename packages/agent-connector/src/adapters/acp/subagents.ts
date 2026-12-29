@@ -23,6 +23,12 @@ export class SubagentActivity {
         this.children.clear();
     }
 
+    closeRoot(rootId: string) {
+        for (const [id, child] of this.children) {
+            if (child.rootId === rootId) this.children.delete(id);
+        }
+    }
+
     rootOf(id: string) {
         return this.children.get(id)?.rootId;
     }

@@ -17,7 +17,7 @@ export function collectMedia(files: MediaFile[], block: unknown) {
     const resource = block.type === 'resource' && isRecord(block.resource) ? block.resource : undefined;
     if (!resource && block.type !== 'image' && block.type !== 'audio' && block.type !== 'video') return;
     const source = resource ?? block;
-    const mimeType = typeof source.mimeType === 'string' ? source.mimeType.split(';')[0].toLowerCase() : '';
+    const mimeType = typeof source.mimeType === 'string' ? source.mimeType.split(';')[0].trim().toLowerCase() : '';
     const extension = extensions.get(mimeType);
     if (!extension) return;
     const data = resource ? resource.blob ?? (typeof resource.text === 'string'
