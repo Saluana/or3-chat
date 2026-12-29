@@ -387,9 +387,7 @@ function validateFieldLevel(answers: WizardAnswers): {
         if (!tokenSecret) {
             errors.push('OR3_STORAGE_FS_TOKEN_SECRET is required for fs storage.');
         } else if (tokenSecret.length < 32) {
-            warnings.push(
-                'OR3_STORAGE_FS_TOKEN_SECRET should be at least 32 characters.'
-            );
+            errors.push('OR3_STORAGE_FS_TOKEN_SECRET must be at least 32 characters.');
         }
     }
 

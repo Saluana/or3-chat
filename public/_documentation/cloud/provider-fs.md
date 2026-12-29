@@ -32,6 +32,7 @@ SSR_AUTH_ENABLED=true
 OR3_STORAGE_ENABLED=true
 NUXT_PUBLIC_STORAGE_PROVIDER=fs
 OR3_STORAGE_FS_ROOT=/srv/or3/.data/storage
+# openssl rand -hex 32
 OR3_STORAGE_FS_TOKEN_SECRET=replace-with-32+-char-random-secret
 ```
 
@@ -45,7 +46,11 @@ OR3_STORAGE_WORKSPACE_QUOTA_BYTES=optional-quota-bytes
 
 ## Security and Correctness
 
-- Token secret must be set at startup; missing secret should fail fast.
+- `OR3_STORAGE_FS_TOKEN_SECRET` must be a random value of at least 32 characters.
+  Startup stops if it is missing, too short, repetitive or still a placeholder.
+  Earlier versions only warned, so check the length before upgrading. Keys from
+  the setup wizard or managed Cloud already qualify. Changing the key cancels
+  outstanding upload and download links; stored files are unaffected.
 - Upload endpoints must enforce server-side max file size.
 - Uploaded bytes should pass SHA-256 integrity verification before commit.
 - Delete validates the canonical `workspace_id:hash` storage ID. In
@@ -62,13 +67,19 @@ The host’s [admin file settings](/documentation/cloud/storage-layer#browser-ca
 
 With a sync backend that supplies both upload-intent reservation and consumption,
 FS reserves before returning an upload URL and consumes the matching receipt
-before publishing its commit sidecar. A backend supplying only half the contract
+before the uploaded file becomes final, so finished bytes always count toward the
+quota. Each reservation allows one active transfer; a second one at the same time
+returns 409. After a server crash mid-upload, request a new upload URL. A backend supplying only half the contract
 fails closed. A configured workspace quota requires that complete contract;
 without it, presigning returns 503 rather than promising atomic quota admission.
 Commit validates the canonical storage identity and actual file size. Exact
 consumption replay lets a retry recover from sidecar-write failure within the
 original reservation lifetime. Expired transfers need a new presign/reservation;
 different hash, MIME, size, workspace, or storage identity is rejected.
+
+Restoring an older backup can still upload files named by MD5. An existing
+MD5-named file is never replaced: a retry succeeds only when the stored bytes are
+identical, otherwise it returns 409. This needs a filesystem with hard links.
 
 ## Operational Notes
 

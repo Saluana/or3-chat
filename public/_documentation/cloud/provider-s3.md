@@ -81,7 +81,7 @@ Because uploads/downloads are **direct from browser → S3 host**, your bucket m
 Minimum guidance:
 
 - Methods: `GET`, `PUT`, `HEAD`
-- Allowed headers: `Content-Type`, `Content-MD5`, `x-amz-*` and, for versioned uploads, `If-None-Match`
+- Allowed headers: `Content-Type`, `Content-MD5`, `x-amz-*` and `If-None-Match` (versioned uploads and restores of older backups)
 - Expose headers: `ETag`, `Content-Length`
 - Allowed origins: your OR3 site origin(s)
 
@@ -264,6 +264,8 @@ a caller asks for a verification receipt. They return a signed download link
 without that receipt; commit still verifies legacy bytes. New browser uploads
 use SHA-256. The default adapter accepts MD5 for legacy restores (including an empty target
 workspace); it is not collision resistant and should not be used for new content.
+Those uploads can create a file but never replace one, so the bucket CORS rule must
+allow `If-None-Match` or restoring a backup with legacy files fails.
 
 Browser transfer deadlines scale with file size, up to 50 minutes within the
 one-hour signed-link lifetime. Direct uploads retry transient presign admission

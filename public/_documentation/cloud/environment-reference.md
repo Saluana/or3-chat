@@ -278,7 +278,7 @@ binding and must run in a Workers request context. See
 | Variable | Default | Purpose |
 |---|---:|---|
 | `OR3_STORAGE_FS_ROOT` | unset | Absolute persistent storage root; required when `fs` is selected. |
-| `OR3_STORAGE_FS_TOKEN_SECRET` | unset | Server-only signing secret; required and 32+ characters are recommended. |
+| `OR3_STORAGE_FS_TOKEN_SECRET` | unset | Server-only signing secret; required, random and at least 32 characters. A shorter or placeholder value stops startup. |
 | `OR3_STORAGE_FS_URL_TTL_SECONDS` | `900` | Presigned URL lifetime, from 1 to 3600 seconds. |
 
 ### S3-compatible (`or3-provider-s3`)

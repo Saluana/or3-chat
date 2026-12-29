@@ -665,7 +665,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 8,
-                    "summary": "Configure Basic Auth credentials, first-boot account readiness, desktop and mobile invitation flows, and session recovery. Learn how the server-rendered email form preserves focus, typed text and the first sign-in action while the app loads."
+                    "summary": "Configure Basic Auth credentials, first-boot account readiness, desktop and mobile invitation flows, HTTPS cookies, refresh limits, and session recovery. Learn how the server-rendered email form preserves focus, typed text and the first sign-in action while the app loads."
                 },
                 {
                     "name": "workspace-templates.md",
@@ -699,7 +699,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 10,
-                    "summary": "Configure filesystem storage, UTF-8 downloads, upload MIME types, host-managed cache and upload limits, complete Cloud workspace backups, and safe retained-object cleanup boundaries."
+                    "summary": "Configure filesystem storage, UTF-8 downloads, upload MIME types, signing-key requirements, host-managed cache and upload limits, complete Cloud workspace backups, and safe retained-object cleanup boundaries."
                 },
                 {
                     "name": "provider-clerk.md",
