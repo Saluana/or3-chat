@@ -1,5 +1,6 @@
 import type { RegistrationHandle } from '~~/shared/plugins/registration-handle';
 import {
+    getPaletteSource,
     listPalettePostSourceDefinitions,
     registerPalettePostSourceDefinition,
     registerPaletteSource,
@@ -56,6 +57,9 @@ export function registerCorePaletteSources(options?: {
 
         // Materialize any already-registered plugin post-source definitions.
         for (const definition of listPalettePostSourceDefinitions()) {
+            // A plugin loaded before the palette already owns its live source.
+            // Replacing it here would orphan the plugin's cleanup handle.
+            if (getPaletteSource(definition.id, { includeInaccessible: true })) continue;
             handles.push(
                 registerPaletteSource(
                     createPluginPostPaletteSource({

@@ -72,12 +72,7 @@ export function pickScalarMetadata(
     metaKeys: readonly string[] | undefined
 ): Record<string, string | number | boolean | null> {
     if (!metaKeys?.length || meta == null) return {};
-    const obj =
-        typeof meta === 'string'
-            ? safeParseObject(meta)
-            : typeof meta === 'object'
-              ? (meta as Record<string, unknown>)
-              : null;
+    const obj = metadataObject(meta);
     if (!obj) return {};
 
     const values: Record<string, string | number | boolean | null> = {};
@@ -102,20 +97,36 @@ export function isIndexablePostType(postType: string): boolean {
     return Boolean(postType) && !isInternalPostType(postType);
 }
 
-function safeParseObject(raw: string): Record<string, unknown> | null {
-    try {
-        const parsed = JSON.parse(raw) as unknown;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            return parsed as Record<string, unknown>;
-        }
-        return null;
-    } catch {
-        return null;
+function metadataObject(meta: unknown): Record<string, unknown> | null {
+    let value = meta;
+    if (typeof value === 'string') {
+        try { value = JSON.parse(value) as unknown; }
+        catch { return null; }
     }
+    if (!value || typeof value !== 'object') return null;
+    // PostSchema also accepts a key/value pair or a list of pairs. The posts
+    // writer can serialize either representation before it reaches search.
+    if (Array.isArray(value)) {
+        const entries: Array<[string, unknown]> = [];
+        for (const entry of value as unknown[]) {
+            if (entry && typeof entry === 'object' && 'key' in entry &&
+                typeof entry.key === 'string' && 'value' in entry) {
+                entries.push([entry.key, entry.value]);
+            }
+        }
+        // Keep indexed paths such as "0.value" available to existing definitions.
+        return { ...value, ...Object.fromEntries(entries) };
+    }
+    if ('key' in value && typeof value.key === 'string' && 'value' in value &&
+        Object.keys(value).length === 2) {
+        // A plugin can also explicitly select the original key and value fields.
+        return { ...value, [value.key]: value.value };
+    }
+    return value as Record<string, unknown>;
 }
 
 function getPath(obj: Record<string, unknown>, path: string): unknown {
-    if (!path.includes('.')) return obj[path];
+    if (Object.hasOwn(obj, path) || !path.includes('.')) return obj[path];
     const parts = path.split('.');
     let current: unknown = obj;
     for (const part of parts) {

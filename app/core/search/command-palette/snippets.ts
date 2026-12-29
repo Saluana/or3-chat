@@ -1,5 +1,29 @@
 const DEFAULT_SNIPPET_RADIUS = 80;
 
+function matchOffset(text: string, needle: string): number {
+    if (!needle) return -1;
+    const lower = text.toLowerCase();
+    let index = lower.indexOf(needle);
+    if (index < 0) {
+        // Earlier query words may match a different field, such as the title.
+        for (const token of needle.split(/\s+/)) {
+            index = lower.indexOf(token);
+            if (index >= 0) break;
+        }
+    }
+    if (index < 0 || lower.length === text.length) return index;
+
+    // Lowercasing can expand a character (e.g. İ). Slice the original text
+    // using its own UTF-16 offsets, not the longer search string's offsets.
+    let offset = 0;
+    for (const char of text) {
+        if (index <= 0) break;
+        index -= char.toLowerCase().length;
+        offset += char.length;
+    }
+    return offset;
+}
+
 /**
  * Build a plain-text snippet centered near the first match of `term`.
  * Consumers must render this as text (Vue interpolation/textContent), which
@@ -14,30 +38,14 @@ export function buildEscapedSnippet(
     // Markdown parsing contains patterns that can backtrack on malformed input.
     // Search the raw text first and only parse a bounded window around it.
     const needle = term.trim();
-    const lowerInput = input.toLowerCase();
     const lowerNeedle = needle.toLowerCase();
-    let rawMatch = needle ? lowerInput.indexOf(lowerNeedle) : -1;
-    if (rawMatch < 0 && needle) {
-        const token = lowerNeedle.split(/\s+/).find(Boolean);
-        if (token) rawMatch = lowerInput.indexOf(token);
-    }
+    const rawMatch = matchOffset(input, lowerNeedle);
     const windowSize = 2048;
     const windowStart = rawMatch < 0 ? 0 : Math.max(0, rawMatch - Math.min(radius * 2, windowSize / 2));
     const windowEnd = Math.min(input.length, windowStart + windowSize);
     const source = stripMarkdown(input.slice(windowStart, windowEnd));
     if (!source) return '';
-    if (!needle) {
-        const result = truncate(source, radius * 2);
-        return windowEnd < input.length && !result.endsWith('…') ? `${result}…` : result;
-    }
-
-    const lowerSource = source.toLowerCase();
-    let matchIndex = lowerSource.indexOf(lowerNeedle);
-    if (matchIndex < 0) {
-        // Fallback: first token
-        const token = lowerNeedle.split(/\s+/).find(Boolean);
-        if (token) matchIndex = lowerSource.indexOf(token);
-    }
+    const matchIndex = matchOffset(source, lowerNeedle);
     if (matchIndex < 0) {
         const result = truncate(source, radius * 2);
         return windowEnd < input.length && !result.endsWith('…') ? `${result}…` : result;
