@@ -281,7 +281,7 @@ export function messageToCanonicalTranscript(
     };
 }
 
-function toolResultKey(threadId: string, parentAssistantId: string | undefined, callId: string): string {
+export function toolResultKey(threadId: string, parentAssistantId: string | undefined, callId: string): string {
     return JSON.stringify([threadId, parentAssistantId, callId]);
 }
 
