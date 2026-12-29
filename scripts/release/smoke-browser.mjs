@@ -380,11 +380,19 @@ async function verifySecurityHeaders(page) {
         headers.contentSecurityPolicy?.includes("frame-ancestors 'none'"),
         'Content-Security-Policy does not deny framing',
     );
-    // The shipped Caddy CSP must allow only the OpenRouter origin for the
-    // connection flow; a restrictive connect-src is the negative control.
+    // Nitro sends its own script-free policy on API errors. Check the
+    // connection policy on the actual document served through the proxy.
+    assert(headers.contentSecurityPolicy?.includes("script-src 'none'"), 'API errors must disallow scripts');
+    const root = await page.evaluate(async () => {
+        const response = await fetch('/', { credentials: 'include', cache: 'no-store' });
+        return { status: response.status, policy: response.headers.get('content-security-policy') };
+    });
+    assert(root.status === 200, `application header probe returned ${root.status}`);
+    assert(root.policy?.includes("frame-ancestors 'none'"), 'application policy does not deny framing');
+    const connections = root.policy.split(';').map(value => value.trim()).filter(value => value.startsWith('connect-src '));
     assert(
-        headers.contentSecurityPolicy?.includes("connect-src 'self' https://openrouter.ai"),
-        'Content-Security-Policy does not allow the OpenRouter connection origin',
+        connections.length === 1 && connections[0] === "connect-src 'self' https://openrouter.ai",
+        'unexpected OpenRouter connection policy on the application document',
     );
 }
 
