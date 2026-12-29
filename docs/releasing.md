@@ -235,6 +235,20 @@ artifact retains the full vulnerability report (including modified findings),
 the VEX document, and SBOM even if the gate fails. Remove the package overlay
 and its VEX together once a refreshed base supplies a qualified fixed package.
 
+Each architecture has a separate Trivy cache. For
+[CVE-2026-146838](https://security-tracker.debian.org/tracker/CVE-2026-146838),
+the [upstream fix](https://github.com/bminor/glibc/commit/622b721b2376ca512bcc4e671c26f1de9555d9a8)
+changes the CP1255 and CP1258 locale definitions. The converter libraries alone
+do not install these locales. If this is the sole high finding and no critical
+finding exists, qualification checks the exported filesystem of the exact
+scanned Debian 13.8 image. Any compiled locale, locale archive, affected
+charmap, localedef, missing runtime marker or mismatched image ID blocks the
+assessment. Only libc6 `2.41-12+deb13u6` on the matching architecture is
+eligible. Retain the initial report, `locale-inventory.txt`, generated
+`or3-runtime.openvex.json` and second Trivy report together. The second scan
+must verify the same image and return zero high and critical findings. Remove
+this assessment when the pinned base includes the upstream fix.
+
 The Distroless application runtime ships Debian 13's `libzstd1`
 `1.5.7+dfsg-1+deb13u1` for amd64 and arm64. The packages in
 `scripts/docker/vendor/libzstd/` match the signed Debian security package

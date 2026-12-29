@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { localeAbsent, localeFinding } from '../release/locale-evidence.mjs';
 import { spawnSync } from 'node:child_process';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -31,6 +32,22 @@ describe('digest-bound image scan qualification', () => {
       return { status: result.status, stderr: result.stderr, output: existsSync(out) ? await readFile(out, 'utf8') : null };
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
+
+  it('requires a matching Debian runtime without affected locale data for a scoped advisory', () => {
+    const issue = { VulnerabilityID: 'CVE-2026-146838', Severity: 'HIGH',
+      PkgIdentifier: { PURL: 'pkg:deb/debian/libc6@2.41-12%2Bdeb13u6?arch=amd64&distro=debian-13.8' } };
+    const report = { Metadata: { ImageID: digest, ImageConfig: { architecture: 'amd64' } },
+      Results: [{ Vulnerabilities: [issue] }] };
+    expect(localeFinding(report, 'linux/amd64')?.imageId).toBe(digest);
+    expect(localeFinding(report, 'linux/arm64')).toBeNull();
+    report.Results[0]!.Vulnerabilities.push({ ...issue, VulnerabilityID: 'other' });
+    expect(localeFinding(report, 'linux/amd64')).toBeNull();
+    const paths = 'nodejs/bin/node\nusr/lib/x86_64-linux-gnu/libc.so.6\n';
+    expect(localeAbsent(paths, 'amd64')).toBe(true);
+    expect(localeAbsent(paths, 'arm64')).toBe(false);
+    for (const file of ['locale-archive', 'yi_US/LC_CTYPE', 'localedef', 'CP1255.gz', 'CP1258'])
+      expect(localeAbsent(paths + 'usr/lib/locale/' + file, 'amd64')).toBe(false);
+  });
 
   it('writes the receipt-compatible result only after a passing pinned scan', async () => {
     const result = await run();

@@ -9,8 +9,9 @@
 //   node scripts/release/scan-image.mjs <image> [--out <evidence.json>]
 //     [--syft <path>] [--trivy <path>] [--platform <linux/arch>]
 
+import { localeAbsent, localeFinding } from './locale-evidence.mjs';
 import { spawn } from 'node:child_process';
-import { copyFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -119,14 +120,33 @@ async function runSyft() {
   return { sbomPath, note: null };
 }
 
-async function runTrivy() {
+// Check the actual merged filesystem, without running the candidate. An
+// incomplete export, a different image ID or any installed locale blocks VEX.
+async function checkLocaleData(finding) {
+  const created = await runCommand('docker', ['create', '--pull=always', '--platform', platform, image]);
+  const id = created.stdout.trim();
+  if (!created.ok || !/^[a-f0-9]{64}$/.test(id)) return false;
+  try {
+    const inspected = await runCommand('docker', ['inspect', '--format', '{{.Image}}', id]);
+    if (!inspected.ok || inspected.stdout.trim() !== finding.imageId) return false;
+    const listing = await runCommand('bash', ['-o', 'pipefail', '-c', 'docker export "$1" | tar -tf -', 'inventory', id]);
+    if (!listing.ok || !localeAbsent(listing.stdout, finding.arch)) return false;
+    await writeFile('locale-inventory.txt', listing.stdout);
+    return true;
+  } finally {
+    await runCommand('docker', ['rm', '-v', id]);
+  }
+}
+
+const zlibVex = fileURLToPath(new URL('./zlib.openvex.json', import.meta.url));
+
+async function runTrivy(vexSource = zlibVex, imageId) {
   const trivy = trivyPath ?? 'trivy';
   const versionResult = await runCommand(trivy, ['--version']);
   const versionMatch = versionResult.ok ? versionResult.stdout.match(/Version:\s*([0-9][^\s]*)/) : null;
   const scannerVersion = versionMatch ? versionMatch[1] : null;
 
-  const vexSource = fileURLToPath(new URL('./zlib.openvex.json', import.meta.url));
-  const result = await runCommand(trivy, ['image', '--scanners', 'vuln', '--format', 'json', '--show-suppressed', '--vex', vexSource, ...(platform ? ['--platform', platform] : []), image]);
+  const result = await runCommand(trivy, ['image', ...(qualificationPath ? ['--image-src', 'remote'] : []), '--scanners', 'vuln', '--format', 'json', '--show-suppressed', '--vex', vexSource, ...(platform ? ['--platform', platform] : []), image]);
   if (!result.ok) {
     const detail = result.stderr.trim() || result.stdout.trim();
     return {
@@ -140,6 +160,7 @@ async function runTrivy() {
   let parsed;
   try {
     parsed = JSON.parse(result.stdout);
+    if (imageId && parsed.Metadata?.ImageID !== imageId) throw new Error('Trivy scanned a different image');
     if (qualificationPath && (parsed?.SchemaVersion !== 2 || !Array.isArray(parsed.Results) || !parsed.Results.length || parsed.Results.some((entry) => !entry || typeof entry.Target !== 'string' || !entry.Target || (entry.Vulnerabilities !== undefined && (!Array.isArray(entry.Vulnerabilities) || entry.Vulnerabilities.some((v) => !v || !['VulnerabilityID', 'PkgName', 'InstalledVersion'].every((key) => typeof v[key] === 'string' && v[key]) || !['UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(v.Severity))))))) throw new Error('invalid Trivy report');
   } catch {
     return {
@@ -151,9 +172,29 @@ async function runTrivy() {
     };
   }
   const reportPath = resolve(`or3-vulnerabilities-${Date.now()}.json`);
-  const vexPath = resolve('or3-zlib.openvex.json');
+  const vexPath = vexSource === zlibVex ? resolve('or3-zlib.openvex.json') : vexSource;
   await writeFile(reportPath, result.stdout);
-  await copyFile(vexSource, vexPath);
+  if (vexSource === zlibVex) await copyFile(vexSource, vexPath);
+
+  // Keep the first report. Only Trivy can issue the final counts, and only
+  // the single finding proven inapplicable to this image may be reassessed.
+  const finding = qualificationPath && vexSource === zlibVex && localeFinding(parsed, platform);
+  if (finding && await checkLocaleData(finding)) {
+    const vex = JSON.parse(await readFile(zlibVex, 'utf8'));
+    vex['@id'] = 'urn:or3:locale-check:' + finding.imageId;
+    vex.timestamp = new Date().toISOString();
+    vex.statements.push({
+      vulnerability: { name: 'CVE-2026-146838' },
+      products: [{ '@id': finding.purl }],
+      status: 'not_affected',
+      justification: 'vulnerable_code_not_present',
+      status_notes: `${image} (${platform}, ${finding.imageId}) contains no compiled locales, locale archive, localedef or affected charmaps. See locale-inventory.txt and https://security-tracker.debian.org/tracker/CVE-2026-146838`,
+    });
+    const scopedVex = resolve('or3-runtime.openvex.json');
+    await writeFile(scopedVex, JSON.stringify(vex, null, 2));
+    console.log('Verified missing locale data for', finding.imageId, 'Original report:', reportPath);
+    return runTrivy(scopedVex, finding.imageId);
+  }
   const counts = { high: 0, critical: 0, medium: 0, low: 0 };
   for (const target of parsed.Results ?? []) {
     for (const vulnerability of target.Vulnerabilities ?? []) {

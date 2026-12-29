@@ -446,14 +446,14 @@ jobs:
           mkdir -p release-artifact/amd64 release-artifact/arm64
           log_dir="$(mktemp -d)"
           (
-            cd release-artifact/amd64 && node "$GITHUB_WORKSPACE/scripts/release/scan-image.mjs" "$OR3_IMAGE" \
+            cd release-artifact/amd64 && TRIVY_CACHE_DIR="$RUNNER_TEMP/trivy-amd64" node "$GITHUB_WORKSPACE/scripts/release/scan-image.mjs" "$OR3_IMAGE" \
               --platform linux/amd64 --syft "${{ steps.syft.outputs.cmd }}" --out release-evidence-amd64.json \
               --profile basic-sqlite-fs --source-sha "$SOURCE_SHA" --run-id "$RUN_ID" \
               --candidate-digest "$IMAGE_DIGEST" --qualification-out scanAmd64.json
           ) > "$log_dir/amd64.log" 2>&1 &
           pid_amd64=$!
           (
-            cd release-artifact/arm64 && node "$GITHUB_WORKSPACE/scripts/release/scan-image.mjs" "$OR3_IMAGE" \
+            cd release-artifact/arm64 && TRIVY_CACHE_DIR="$RUNNER_TEMP/trivy-arm64" node "$GITHUB_WORKSPACE/scripts/release/scan-image.mjs" "$OR3_IMAGE" \
               --platform linux/arm64 --syft "${{ steps.syft.outputs.cmd }}" --out release-evidence-arm64.json \
               --profile basic-sqlite-fs --source-sha "$SOURCE_SHA" --run-id "$RUN_ID" \
               --candidate-digest "$IMAGE_DIGEST" --qualification-out scanArm64.json
