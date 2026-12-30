@@ -10,7 +10,7 @@
                 value-key="value" aria-label="Fast model routing" class="w-full" :disabled="!editable || busy" @update:model-value="pickVariant" />
         </template>
         <p class="dashboard-list-footnote">A small, quick model for chat and document titles, editor autocomplete and project memories. Existing titles and memories stay as they are.</p>
-        <p v-if="!editable" class="dashboard-list-footnote">A workspace administrator can change this model.</p>
+        <p v-if="!editable" class="dashboard-list-footnote">Only a workspace owner with deployment admin access can change this model.</p>
         <p v-if="error" class="dashboard-list-footnote text-error" role="alert">{{ error }}</p>
     </section>
 </template>
@@ -38,7 +38,7 @@ const busy = ref(true);
 const resolved = ref(false);
 let revision = 0;
 const error = ref('');
-const editable = computed(() => !cloud || getCachedSessionContext()?.role === 'owner' || getCachedSessionContext()?.deploymentAdmin === true);
+const editable = computed(() => !cloud || (getCachedSessionContext()?.role === 'owner' && getCachedSessionContext()?.deploymentAdmin === true));
 const selection = computed(() => splitOpenRouterVariant(model.value));
 const baseModel = computed(() => selection.value.model);
 const openAi = computed(() => isOpenAiModel(baseModel.value));
@@ -81,13 +81,20 @@ async function save(next: string) {
     error.value = '';
     try {
         if (cloud) {
-            const response = await fetch('/api/admin/title-model', { method: 'POST', credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'x-or3-admin-intent': 'admin' }, body: JSON.stringify({ workspaceId, model: next }) });
-            if (!response.ok) throw new Error();
+            const response = await fetch('/api/openrouter/title-model', { method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': 'mutation' }, body: JSON.stringify({ workspaceId, model: next }) });
+            if (!response.ok) {
+                if (operation !== revision || generation !== getWorkspaceGeneration()) return;
+                error.value = response.status === 409 ? 'Your workspace changed. Reopen AI Settings.'
+                    : response.status === 403 ? 'You no longer have permission to change this model.'
+                    : response.status === 400 ? 'Check that this text model is available with your provider key.'
+                    : 'Could not save the fast model. Try again.';
+                return;
+            }
         } else await settings.set({ titleGenerationModel: next });
         forgetFastModel();
         if (operation === revision && generation === getWorkspaceGeneration()) model.value = next;
-    } catch { if (operation === revision && generation === getWorkspaceGeneration()) error.value = 'Could not save the fast model. Check your access, key and connection, then try again.'; }
+    } catch { if (operation === revision && generation === getWorkspaceGeneration()) error.value = 'Could not save the fast model. Try again.'; }
     finally { if (operation === revision) busy.value = false; }
 }
 function pickModel(value: unknown) { if (typeof value === 'string') void save(appendModelVariant(value, variant.value)); }
@@ -102,7 +109,7 @@ function reset() {
 const stop = subscribeActiveWorkspaceDb(reset);
 watch(() => {
     const session = getCachedSessionContext();
-    return JSON.stringify([session?.user?.id, session?.workspace?.id, session?.role, session?.authorizationRevision]);
+    return JSON.stringify([session?.user?.id, session?.workspace?.id, session?.role, session?.deploymentAdmin, session?.authorizationRevision]);
 }, reset, { flush: 'sync' });
 onBeforeUnmount(() => { revision++; stop(); });
 </script>

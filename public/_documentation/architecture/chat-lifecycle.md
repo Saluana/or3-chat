@@ -683,9 +683,10 @@ autocomplete and project memory. The fast model's router owns the credential:
 OpenRouter models use the OpenRouter policy (server-stored BYOK versus instance
 billing) and `@openai/…` models use the OpenAI key. The default is
 `deepseek/deepseek-v4.1-flash:nitro`; the complete routing ID reaches OpenRouter.
-A deployment admin selects a supported text model, and routing for OpenRouter
-models, in Dashboard → AI Settings → Fast Model; the choice is checked against
-that router's catalog. Managed settings live in the private
+In Cloud, a workspace owner with deployment admin access selects a supported
+text model in Dashboard → AI Settings → Fast Model. The dashboard checks the
+active workspace session and validates the selection against the provider's
+catalog. Routing variants apply only to OpenRouter models. Managed settings live in the private
 `WorkspaceSettingsStore` under `ai.title_generation_model`; ordinary editors
 cannot change them or override the model in requests. Source/local mode uses
 existing AI settings KV persistence (`titleGenerationModel`). A changed model

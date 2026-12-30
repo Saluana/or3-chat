@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useResizeObserver } from '@vueuse/core';
-import { DialogTitle } from 'reka-ui';
 import type { TemplatePluginList } from '~~/shared/shop/view';
 import type { Choice, PublicTemplatePage, TemplatePage } from '~~/shared/workspace-templates/schema';
 import TemplateAccentPicker from './TemplateAccentPicker.vue';
@@ -150,213 +149,213 @@ const fontOptions = [{label:'Modern',value:'modern'},{label:'Editorial',value:'e
         v-model:open="open"
         fullscreen
         title="Edit page"
+        :close="false"
         :ui="{
             content: 'template-preview rounded-none',
-            header: 'block min-h-0 p-0 sm:p-0',
+            header: 'min-h-0 flex-wrap gap-x-1.5 gap-y-2 px-3 py-2 sm:gap-x-2 sm:px-4 lg:flex-nowrap',
+            wrapper: 'order-2 sr-only sm:not-sr-only sm:me-1',
+            title: 'text-base',
             body: 'flex min-h-0 flex-1 p-0 sm:p-0',
         }"
         @keydown="onKey"
     >
         <!-- One bar from 1024px; below that, page settings drop to a second row. -->
-        <template #header>
-            <div class="flex flex-wrap items-center gap-x-1.5 gap-y-2 px-3 pt-2 pb-2 sm:gap-x-2 sm:px-4 lg:flex-nowrap">
+        <!-- Let UModal own its accessible title. Importing a separate Reka
+             DialogTitle here can use a different dialog context. -->
+        <template #actions>
+            <UButton
+                size="sm"
+                color="neutral"
+                variant="ghost"
+                square
+                icon="i-lucide-x"
+                aria-label="Close editor"
+                class="order-1"
+                @click="open = false"
+            />
+            <UTabs
+                v-model="mode"
+                :content="false"
+                size="xs"
+                :items="[
+                    { label: 'Edit', value: 'edit', icon: 'i-lucide-pen-line' },
+                    { label: 'Preview', value: 'preview', icon: 'i-lucide-eye' },
+                ]"
+                :ui="{ leadingIcon: 'hidden sm:inline-flex' }"
+                aria-label="Editor mode"
+                class="order-3 w-auto"
+            />
+            <div
+                class="order-5 -mx-3 flex min-w-0 basis-[calc(100%+1.5rem)] items-center gap-1 border-t border-default px-3 pt-2 sm:-mx-4 sm:basis-[calc(100%+2rem)] sm:px-4 lg:order-4 lg:mx-0 lg:basis-auto lg:flex-1 lg:justify-center lg:border-0 lg:px-0 lg:pt-0"
+                role="toolbar"
+                aria-label="Page settings"
+            >
+                <USelect
+                    v-model="layout"
+                    :items="layoutOptions"
+                    size="xs"
+                    variant="ghost"
+                    icon="i-lucide-panels-top-left"
+                    aria-label="Header style"
+                    class="w-auto border-transparent hover:border-transparent dark:border-transparent dark:hover:border-transparent"
+                    :content="{ align: 'start' }"
+                    :ui="{ content: 'min-w-64' }"
+                >
+                    <!-- Phones drop the word "header"; the icon and menu still say what it is. -->
+                    <template #default="{ item }">
+                        <span class="truncate">
+                            {{ item?.label }}<span class="hidden sm:inline"> header</span>
+                        </span>
+                    </template>
+                    <!-- A tiny sketch of each header, so the names need no explaining. -->
+                    <template #item-leading="{ item }">
+                        <svg viewBox="0 0 32 22" class="h-[22px] w-8 shrink-0 rounded-[3px] text-primary ring-1 ring-(--ui-border-accented)" aria-hidden="true" fill="currentColor">
+                            <template v-if="item.value === 'classic'">
+                                <rect width="32" height="9" opacity=".3" />
+                                <circle cx="7" cy="9" r="3.5" />
+                                <rect x="4" y="15" width="18" height="2" rx="1" opacity=".8" />
+                                <rect x="4" y="18.5" width="12" height="1.5" rx=".75" opacity=".4" />
+                            </template>
+                            <template v-else-if="item.value === 'spotlight'">
+                                <rect width="32" height="22" opacity=".3" />
+                                <rect x="3" y="12" width="18" height="2.5" rx="1" />
+                                <rect x="3" y="16.5" width="12" height="1.5" rx=".75" opacity=".6" />
+                            </template>
+                            <template v-else>
+                                <rect x="3" y="4" width="7" height="7" rx="2" />
+                                <rect x="13" y="5" width="15" height="2" rx="1" opacity=".8" />
+                                <rect x="13" y="8.5" width="10" height="1.5" rx=".75" opacity=".4" />
+                                <rect x="3" y="15" width="22" height="1.5" rx=".75" opacity=".4" />
+                                <rect x="3" y="18" width="16" height="1.5" rx=".75" opacity=".4" />
+                            </template>
+                        </svg>
+                    </template>
+                </USelect>
+                <USeparator orientation="vertical" class="mx-1 hidden h-4 sm:block" />
+                <div class="flex" role="group" aria-label="Preview device">
+                    <UButton
+                        v-for="option in ([
+                            ['desktop', 'Desktop', 'i-lucide-monitor'],
+                            ['mobile', 'Mobile', 'i-lucide-smartphone'],
+                        ] as const)"
+                        :key="option[0]"
+                        size="xs"
+                        color="neutral"
+                        :variant="device === option[0] ? 'soft' : 'ghost'"
+                        square
+                        :icon="option[2]"
+                        :aria-label="option[1]"
+                        :title="option[1]"
+                        :aria-pressed="device === option[0]"
+                        @click="device = option[0]"
+                    />
+                </div>
+                <USeparator orientation="vertical" class="mx-1 hidden h-4 sm:block" />
+                <TemplateAccentPicker v-model="source" :theme-color="themeColor" :theme-name="themeName" />
+                <UPopover :content="{ align: 'center' }">
+                    <UButton
+                        size="xs"
+                        color="neutral"
+                        variant="ghost"
+                        icon="i-lucide-type"
+                        aria-label="Page style"
+                        title="Page style"
+                    />
+                    <template #content>
+                        <div class="grid w-56 gap-3 p-4">
+                            <UFormField label="Page theme">
+                                <USelect
+                                    :model-value="source.theme ?? 'auto'"
+                                    :items="themeOptions"
+                                    class="w-full"
+                                    @update:model-value="source.theme = $event"
+                                />
+                            </UFormField>
+                            <UFormField label="Font preset">
+                                <USelect
+                                    :model-value="source.font ?? 'modern'"
+                                    :items="fontOptions"
+                                    class="w-full"
+                                    @update:model-value="source.font = $event"
+                                />
+                            </UFormField>
+                        </div>
+                    </template>
+                </UPopover>
+                <USeparator orientation="vertical" class="mx-1 hidden h-4 lg:block" />
+                <!-- Phones always fit the page to their width. -->
+                <UDropdownMenu :items="zoomItems" :content="{ align: 'end' }">
+                    <UButton
+                        size="xs"
+                        color="neutral"
+                        variant="ghost"
+                        trailing-icon="i-lucide-chevron-down"
+                        :aria-label="`Zoom, ${percent}%`"
+                        class="ms-auto hidden tabular-nums sm:inline-flex lg:ms-0"
+                        >{{ percent }}%</UButton
+                    >
+                </UDropdownMenu>
+            </div>
+            <div class="order-4 ms-auto flex shrink-0 items-center gap-0.5 lg:order-5 lg:ms-0">
+                <slot name="publish-issues" />
                 <UButton
                     size="sm"
                     color="neutral"
                     variant="ghost"
                     square
-                    icon="i-lucide-x"
-                    aria-label="Close editor"
-                    class="order-1"
-                    @click="open = false"
+                    icon="i-lucide-undo-2"
+                    aria-label="Undo"
+                    title="Undo"
+                    :disabled="!canUndo"
+                    @click="emit('undo')"
                 />
-                <DialogTitle class="order-2 sr-only text-base font-semibold text-highlighted sm:not-sr-only sm:me-1">
-                    Edit page
-                </DialogTitle>
-                <UTabs
-                    v-model="mode"
-                    :content="false"
-                    size="xs"
-                    :items="[
-                        { label: 'Edit', value: 'edit', icon: 'i-lucide-pen-line' },
-                        { label: 'Preview', value: 'preview', icon: 'i-lucide-eye' },
-                    ]"
-                    :ui="{ leadingIcon: 'hidden sm:inline-flex' }"
-                    aria-label="Editor mode"
-                    class="order-3 w-auto"
+                <UButton
+                    size="sm"
+                    color="neutral"
+                    variant="ghost"
+                    square
+                    icon="i-lucide-redo-2"
+                    aria-label="Redo"
+                    title="Redo"
+                    class="max-[379px]:hidden"
+                    :disabled="!canRedo"
+                    @click="emit('redo')"
                 />
-                <div
-                    class="order-5 -mx-3 flex min-w-0 basis-[calc(100%+1.5rem)] items-center gap-1 border-t border-default px-3 pt-2 sm:-mx-4 sm:basis-[calc(100%+2rem)] sm:px-4 lg:order-4 lg:mx-0 lg:basis-auto lg:flex-1 lg:justify-center lg:border-0 lg:px-0 lg:pt-0"
-                    role="toolbar"
-                    aria-label="Page settings"
+                <UButton
+                    v-if="published"
+                    size="sm"
+                    color="neutral"
+                    variant="ghost"
+                    icon="i-lucide-copy"
+                    aria-label="Copy link"
+                    title="Copy link"
+                    @click="emit('copyLink')"
                 >
-                    <USelect
-                        v-model="layout"
-                        :items="layoutOptions"
-                        size="xs"
-                        variant="ghost"
-                        icon="i-lucide-panels-top-left"
-                        aria-label="Header style"
-                        class="w-auto border-transparent hover:border-transparent dark:border-transparent dark:hover:border-transparent"
-                        :content="{ align: 'start' }"
-                        :ui="{ content: 'min-w-64' }"
-                    >
-                        <!-- Phones drop the word "header"; the icon and menu still say what it is. -->
-                        <template #default="{ item }">
-                            <span class="truncate">
-                                {{ item?.label }}<span class="hidden sm:inline"> header</span>
-                            </span>
-                        </template>
-                        <!-- A tiny sketch of each header, so the names need no explaining. -->
-                        <template #item-leading="{ item }">
-                            <svg viewBox="0 0 32 22" class="h-[22px] w-8 shrink-0 rounded-[3px] text-primary ring-1 ring-(--ui-border-accented)" aria-hidden="true" fill="currentColor">
-                                <template v-if="item.value === 'classic'">
-                                    <rect width="32" height="9" opacity=".3" />
-                                    <circle cx="7" cy="9" r="3.5" />
-                                    <rect x="4" y="15" width="18" height="2" rx="1" opacity=".8" />
-                                    <rect x="4" y="18.5" width="12" height="1.5" rx=".75" opacity=".4" />
-                                </template>
-                                <template v-else-if="item.value === 'spotlight'">
-                                    <rect width="32" height="22" opacity=".3" />
-                                    <rect x="3" y="12" width="18" height="2.5" rx="1" />
-                                    <rect x="3" y="16.5" width="12" height="1.5" rx=".75" opacity=".6" />
-                                </template>
-                                <template v-else>
-                                    <rect x="3" y="4" width="7" height="7" rx="2" />
-                                    <rect x="13" y="5" width="15" height="2" rx="1" opacity=".8" />
-                                    <rect x="13" y="8.5" width="10" height="1.5" rx=".75" opacity=".4" />
-                                    <rect x="3" y="15" width="22" height="1.5" rx=".75" opacity=".4" />
-                                    <rect x="3" y="18" width="16" height="1.5" rx=".75" opacity=".4" />
-                                </template>
-                            </svg>
-                        </template>
-                    </USelect>
-                    <USeparator orientation="vertical" class="mx-1 hidden h-4 sm:block" />
-                    <div class="flex" role="group" aria-label="Preview device">
-                        <UButton
-                            v-for="option in ([
-                                ['desktop', 'Desktop', 'i-lucide-monitor'],
-                                ['mobile', 'Mobile', 'i-lucide-smartphone'],
-                            ] as const)"
-                            :key="option[0]"
-                            size="xs"
-                            color="neutral"
-                            :variant="device === option[0] ? 'soft' : 'ghost'"
-                            square
-                            :icon="option[2]"
-                            :aria-label="option[1]"
-                            :title="option[1]"
-                            :aria-pressed="device === option[0]"
-                            @click="device = option[0]"
-                        />
-                    </div>
-                    <USeparator orientation="vertical" class="mx-1 hidden h-4 sm:block" />
-                    <TemplateAccentPicker v-model="source" :theme-color="themeColor" :theme-name="themeName" />
-                    <UPopover :content="{ align: 'center' }">
-                        <UButton
-                            size="xs"
-                            color="neutral"
-                            variant="ghost"
-                            icon="i-lucide-type"
-                            aria-label="Page style"
-                            title="Page style"
-                        />
-                        <template #content>
-                            <div class="grid w-56 gap-3 p-4">
-                                <UFormField label="Page theme">
-                                    <USelect
-                                        :model-value="source.theme ?? 'auto'"
-                                        :items="themeOptions"
-                                        class="w-full"
-                                        @update:model-value="source.theme = $event"
-                                    />
-                                </UFormField>
-                                <UFormField label="Font preset">
-                                    <USelect
-                                        :model-value="source.font ?? 'modern'"
-                                        :items="fontOptions"
-                                        class="w-full"
-                                        @update:model-value="source.font = $event"
-                                    />
-                                </UFormField>
-                            </div>
-                        </template>
-                    </UPopover>
-                    <USeparator orientation="vertical" class="mx-1 hidden h-4 lg:block" />
-                    <!-- Phones always fit the page to their width. -->
-                    <UDropdownMenu :items="zoomItems" :content="{ align: 'end' }">
-                        <UButton
-                            size="xs"
-                            color="neutral"
-                            variant="ghost"
-                            trailing-icon="i-lucide-chevron-down"
-                            :aria-label="`Zoom, ${percent}%`"
-                            class="ms-auto hidden tabular-nums sm:inline-flex lg:ms-0"
-                            >{{ percent }}%</UButton
-                        >
-                    </UDropdownMenu>
-                </div>
-                <div class="order-4 ms-auto flex shrink-0 items-center gap-0.5 lg:order-5 lg:ms-0">
-                    <slot name="publish-issues" />
-                    <UButton
-                        size="sm"
-                        color="neutral"
-                        variant="ghost"
-                        square
-                        icon="i-lucide-undo-2"
-                        aria-label="Undo"
-                        title="Undo"
-                        :disabled="!canUndo"
-                        @click="emit('undo')"
-                    />
-                    <UButton
-                        size="sm"
-                        color="neutral"
-                        variant="ghost"
-                        square
-                        icon="i-lucide-redo-2"
-                        aria-label="Redo"
-                        title="Redo"
-                        class="max-[379px]:hidden"
-                        :disabled="!canRedo"
-                        @click="emit('redo')"
-                    />
-                    <UButton
-                        v-if="published"
-                        size="sm"
-                        color="neutral"
-                        variant="ghost"
-                        icon="i-lucide-copy"
-                        aria-label="Copy link"
-                        title="Copy link"
-                        @click="emit('copyLink')"
-                    >
-                        <span class="hidden md:inline">Copy link</span>
-                    </UButton>
-                    <UButton
-                        v-if="published && !hideUnpublish"
-                        size="sm"
-                        color="error"
-                        variant="ghost"
-                        icon="i-lucide-link-2-off"
-                        aria-label="Unpublish"
-                        title="Unpublish"
-                        :disabled="busy"
-                        @click="emit('unpublish')"
-                    >
-                        <span class="hidden md:inline">Unpublish</span>
-                    </UButton>
-                    <UButton
-                        size="sm"
-                        class="ms-1.5"
-                        :loading="busy"
-                        :disabled="!canPublish"
-                        @click="emit('publish')"
-                    >
-                        <template v-if="published">Update<span class="hidden sm:inline"> page</span></template>
-                        <template v-else>Publish</template>
-                    </UButton>
-                </div>
+                    <span class="hidden md:inline">Copy link</span>
+                </UButton>
+                <UButton
+                    v-if="published && !hideUnpublish"
+                    size="sm"
+                    color="error"
+                    variant="ghost"
+                    icon="i-lucide-link-2-off"
+                    aria-label="Unpublish"
+                    title="Unpublish"
+                    :disabled="busy"
+                    @click="emit('unpublish')"
+                >
+                    <span class="hidden md:inline">Unpublish</span>
+                </UButton>
+                <UButton
+                    size="sm"
+                    class="ms-1.5"
+                    :loading="busy"
+                    :disabled="!canPublish"
+                    @click="emit('publish')"
+                >
+                    <template v-if="published">Update<span class="hidden sm:inline"> page</span></template>
+                    <template v-else>Publish</template>
+                </UButton>
             </div>
         </template>
         <template #body>

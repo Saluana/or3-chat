@@ -1,3 +1,4 @@
+import { getOpenRouterDecisionsUrl } from './url';
 import { decisionsResponseFromJSON } from '@openrouter/sdk/models/decisionsresponse.js';
 import { DEFAULT_HEADERS } from './request-options';
 import type { DecisionsRequest } from '@openrouter/sdk/models';
@@ -13,7 +14,7 @@ export function createOpenRouterDecisions(options: {
         const signal = AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]);
         await options.beforeDispatch?.();
         signal.throwIfAborted();
-        const response = await fetch(options.origin + '/api/alpha/decisions', {
+        const response = await fetch(getOpenRouterDecisionsUrl(options.origin), {
             method: 'POST', redirect: 'error', signal,
             headers: { ...DEFAULT_HEADERS, Authorization: `Bearer ${options.apiKey}`, 'Content-Type': 'application/json' },
             body: JSON.stringify(request),

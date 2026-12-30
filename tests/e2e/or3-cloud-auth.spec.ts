@@ -700,6 +700,19 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await expect(previewSidebar).toHaveCSS('background-color', 'rgb(33, 33, 33)');
         await page.getByRole('tab', { name: 'Light', exact: true }).click();
         await expect(previewSidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+        const themes = page.getByRole('group', { name: 'Theme', exact: true });
+        const preview = page.getByRole('region', { name: 'Appearance preview' });
+        await expect(page.locator('.template-picker footer')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        for (const [label, base] of [['Carbon', 'carbon'], ['Liquid Glass', 'liquid-glass'], ['Material', 'material']] as const) {
+            await themes.getByRole('button', { name: label, exact: true }).click();
+            const frame = preview.locator(`[data-preview-theme="${base}"]`);
+            await expect(frame).toBeVisible();
+            if (base === 'liquid-glass') await expect(frame).toHaveCSS('background-image', /radial-gradient/);
+            if (base === 'carbon') await expect(frame.locator('.preview-composer')).toHaveCSS('border-top-width', '0px');
+            if (base === 'material') await expect(frame.locator('.preview-tab')).toHaveCSS('border-radius', '999px');
+        }
+        await themes.getByRole('button', { name: /Current workspace/ }).click();
+        await expect(previewSidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
         await info.attach('template-appearance-picker', {
             body: await page.screenshot({animations:'disabled'}),
             contentType: 'image/png',
@@ -734,6 +747,11 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         const linkRegion = page.getByRole('region', { name: 'Public link', exact: true });
         await expect(linkRegion.getByText(suffix, { exact: true })).toBeVisible();
         const editor = page.getByRole('dialog', { name: 'Edit page' });
+        // Both entry points must mount the named dialog without losing the dashboard or the draft.
+        await page.locator('.template-preview-stage').click();
+        await expect(editor.getByRole('textbox', { name: 'Page title' })).toBeVisible();
+        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await expect(editor).toBeHidden();
         await page.getByRole('button', { name: 'Edit page' }).click();
         await editor.getByRole('textbox', { name: 'Page title' }).fill('Surfaces and crews');
         await editor.getByRole('button', { name: 'Close editor' }).click();

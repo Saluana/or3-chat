@@ -1,3 +1,4 @@
+import { getOpenRouterDecisionsUrl } from '../openrouter/url';
 import { z } from 'zod';
 import { MEMORY_CONTEXT_MAX_BYTES, inferenceHttpError, memoryInferenceOrigin, type MemoryInference } from './memory-classification';
 import { decisionModelFor, matchesDecisionModel } from '../ai/decision-model';
@@ -146,7 +147,7 @@ export async function analyzeAutomaticMemory(
     };
     const gate = await (openAi
         ? createOpenAiDecisions({ apiKey: key, baseUrl, signal, beforeDispatch })(gateRequest, 10000)
-        : request(origin + '/api/alpha/decisions', gateRequest, 10000)) as {
+        : request(getOpenRouterDecisionsUrl(origin!), gateRequest, 10000)) as {
         model?: unknown;
         answers?: { worth_saving?: { type?: unknown; choice?: unknown; probabilities?: unknown } };
     } | null;

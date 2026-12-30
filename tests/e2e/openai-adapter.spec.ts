@@ -204,13 +204,26 @@ test('a personal OpenAI key chats directly while OpenRouter keeps working', asyn
     // Saving it is a deployment-admin action, checked against the OpenAI catalog with the saved key.
     expect((await page.request.post('/api/admin/auth/login', { headers: { origin, 'x-or3-admin-intent': 'admin' },
         data: { username: 'openai-adapter-admin', password: process.env.OR3_OPENAI_E2E_ADMIN_PASSWORD } })).ok()).toBe(true);
-    await openAiSettings(page, 'fast');
-    await page.getByRole('button', { name: 'Fast Model', exact: true }).click();
-    await page.getByRole('listbox', { name: 'Fast Model' }).getByText('gpt-5.4-mini · OpenAI', { exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Fast Model', exact: true })).toContainText('gpt-5.4-mini · OpenAI');
-    await expect(page.getByRole('combobox', { name: 'Fast model routing' })).toHaveCount(0);
-    await expect.poll(async () => (await page.request.get('/api/openrouter/title-model')).json())
-        .toEqual({ model: '@openai/gpt-5.4-mini' });
+    // Dashboard writes use the active workspace session, never the admin portal cookie.
+    const account = (await (await page.request.get('/api/auth/session')).json()).session;
+    const changeGrant = async (action: 'grant' | 'revoke') => {
+        const response = await page.request.post('/api/admin/admin-users/' + action, {
+            headers: { origin, 'x-or3-admin-intent': 'admin' }, data: { userId: account.user.id },
+        });
+        expect(response.ok()).toBe(true);
+    };
+    if (!account.deploymentAdmin) await changeGrant('grant');
+    try {
+        await openAiSettings(page, 'fast');
+        await page.getByRole('button', { name: 'Fast Model', exact: true }).click();
+        await page.getByRole('listbox', { name: 'Fast Model' }).getByText('gpt-5.4-mini · OpenAI', { exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Fast Model', exact: true })).toContainText('gpt-5.4-mini · OpenAI');
+        await expect(page.getByRole('combobox', { name: 'Fast model routing' })).toHaveCount(0);
+        await expect.poll(async () => (await page.request.get('/api/openrouter/title-model')).json())
+            .toEqual({ model: '@openai/gpt-5.4-mini' });
+    } finally {
+        if (!account.deploymentAdmin) await changeGrant('revoke');
+    }
 
     await page.goto('/chat');
     await chooseModel(page, 'gpt-5.4-mini (OpenAI key)');

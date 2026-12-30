@@ -27,6 +27,8 @@ const options = computed(() => {
     }
     return choices;
 });
+const fixedModel = computed(() => openAi.value ? 'GPT-6 Luna'
+    : options.value.length === 1 ? options.value[0]?.label : undefined);
 const isDefault = computed(() => settings.value.decisionModel === DEFAULT_OPENROUTER_DECISION_MODEL);
 
 const resolved = ref(false);
@@ -48,7 +50,7 @@ async function load() {
         openAi.value = isOpenAiModel(model);
         resolved.value = true;
         if (openAi.value) return;
-        const response = await fetch(DEFAULT_OPENROUTER_BASE_URL + '/models?output_modalities=decisions&endpoints=%2Fapi%2Falpha%2Fdecisions', {
+        const response = await fetch(DEFAULT_OPENROUTER_BASE_URL + '/models?output_modalities=decisions', {
             credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5_000),
         });
         if (!response.ok) throw new Error();
@@ -58,7 +60,7 @@ async function load() {
         const { data } = schema.parse(await response.json());
         if (current()) catalog.value = data.flatMap(model =>
             OpenRouterDecisionModelSchema.safeParse(model.id).success &&
-            (!model.endpoints || model.endpoints.includes('/api/alpha/decisions'))
+            (!model.endpoints || model.endpoints.includes('/api/v1/decisions') || model.endpoints.includes('/api/alpha/decisions'))
                 ? [{ label: model.name, value: model.id }] : []);
     } catch {
         if (current()) error.value = 'Couldn’t load the model list. Your current model still works.';
@@ -92,9 +94,9 @@ async function save(model: unknown) {
 
 <template>
     <section class="dashboard-list-group" :class="{ invisible: !resolved }" :aria-busy="busy" :inert="!resolved">
-        <span v-if="openAi" class="dashboard-list-heading">Model</span>
+        <span v-if="fixedModel" class="dashboard-list-heading">Model</span>
         <label v-else class="dashboard-list-heading" for="dashboard-decision-model">Model</label>
-        <div v-if="openAi" class="decision-fixed">GPT-6 Luna</div>
+        <div v-if="fixedModel" class="decision-fixed">{{ fixedModel }}</div>
         <USelectMenu v-else id="dashboard-decision-model" v-bind="selectProps" :items="options" value-key="value"
             :model-value="settings.decisionModel" :disabled="busy" class="w-full"
             aria-describedby="decision-model-about" @update:model-value="save" />

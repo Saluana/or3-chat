@@ -383,8 +383,7 @@ const total = computed(() => {
     scrollbar-gutter: stable;
 }
 
-.picker-card,
-.picker-footer {
+.picker-card {
     background: var(--md-surface);
 }
 

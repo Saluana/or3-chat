@@ -14,7 +14,7 @@ test('the decision model chooses a saved, default, or disabled system prompt for
     test.setTimeout(120_000);
     page.setDefaultTimeout(12_000);
     const decisions: { request: string; criteria: Record<string, string>; choice: string }[] = [];
-    await page.route('**/api/alpha/decisions', async route => {
+    await page.route('**/api/{alpha,v1}/decisions', async route => {
         const { model, state, questions } = route.request().postDataJSON() as {
             model: string; state: { request: string }; questions: { system_prompt?: { criteria: Record<string, string> } };
         };

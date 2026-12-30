@@ -24,3 +24,7 @@ export function getOpenRouterChatCompletionsUrl(baseUrl: unknown): string {
     return url.toString();
 }
 
+/** Custom gateways may still expose only the original Decisions endpoint. */
+export function getOpenRouterDecisionsUrl(origin: string) {
+    return origin + (origin === 'https://openrouter.ai' ? '/api/v1/decisions' : '/api/alpha/decisions');
+}

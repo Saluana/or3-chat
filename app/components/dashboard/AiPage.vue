@@ -54,7 +54,7 @@
                         id="dashboard-ai-variant-row"
                         icon-token="chat.model.settings"
                         label="Model variant"
-                        description="Default routing for new chats"
+                        description="Default routing for new OpenRouter chats"
                         :value="variantLabel"
                         @click="openView('variant')"
                     />
@@ -293,6 +293,7 @@
                     @click="onPickVariant(option.value)"
                 />
             </div>
+            <p class="dashboard-list-footnote">Applies only to OpenRouter. Direct OpenAI models ignore this setting.</p>
             <AiSaveStatus id="ai-model-status" class="dashboard-list-footnote" :status="modelStatus" />
         </section>
 
@@ -303,7 +304,7 @@
         <OpenAiConnectionSetting v-else-if="view === 'openai'" />
 
         <form v-else-if="view === 'tool-rounds'" class="dashboard-list-group" @submit.prevent="saveToolRoundLimit">
-            <div class="dashboard-list p-4 sm:p-5">
+            <div class="dashboard-list dashboard-list--form p-4 sm:p-5">
                 <label for="ai-tool-round-limit" class="dashboard-list-label">Tool round limit per reply</label>
                 <p id="ai-tool-round-help" class="dashboard-list-description mt-1">
                     A round can include several tool calls. Enter 1–{{ MAX_CONFIGURED_TOOL_ROUNDS }} or leave blank to use your workspace or instance limit.
@@ -336,6 +337,9 @@
                     class="min-w-0 flex-1"
                     type="text"
                     inputmode="numeric"
+                    pattern="[0-9]*"
+                    @beforeinput="onContextBeforeInput"
+                    @input.capture="guardContextInput"
                     placeholder="Use model limit"
                     :aria-invalid="contextError ? 'true' : undefined"
                     :aria-describedby="contextError ? 'ai-max-context-help ai-max-context-error' : 'ai-max-context-help'"
@@ -518,6 +522,23 @@ const contextError = ref('');
 const resetError = ref('');
 const resetting = ref(false);
 const contextAutosave = useAutosave(commitContextMaximum, null);
+const contextValidationMessage = 'Enter a positive whole integer, or leave blank to use the model limit.';
+function onContextBeforeInput(event: InputEvent) {
+    if (event.data && /\D/.test(event.data)) {
+        event.preventDefault();
+        contextError.value = contextValidationMessage;
+    }
+}
+// Some mobile keyboards and paste events cannot be cancelled in beforeinput.
+// Reject the entire edit so that e.g. -1 never silently becomes 1 or blank.
+function guardContextInput(event: Event) {
+    const input = event.target as HTMLInputElement;
+    if (/\D/.test(input.value)) {
+        event.stopImmediatePropagation();
+        input.value = contextInput.value;
+        contextError.value = contextValidationMessage;
+    }
+}
 function onContextInput() {
     contextError.value = '';
     contextAutosave.touch();
@@ -532,7 +553,7 @@ async function commitContextMaximum() {
     const text = contextInput.value.trim();
     const value = text === '' ? null : Number(text);
     if (value !== null && (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value <= 0)) {
-        contextError.value = 'Enter a positive whole integer, or leave blank to use the model limit.';
+        contextError.value = contextValidationMessage;
         return 'invalid';
     }
     const generation = getWorkspaceGeneration();

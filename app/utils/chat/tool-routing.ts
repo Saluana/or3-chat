@@ -17,9 +17,9 @@ import { isOpenAiModel } from '~~/shared/openai/models';
 import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { cloudConnectorBindingEquals } from '~~/shared/chat/cloud-connectors';
 import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
-import { TOOL_ROUTING_TOOL, TOOL_ROUTING_PREFIX, TOOL_DECIDER_TIMEOUT_MS, toolDecisionInput,
+import { TOOL_ROUTING_TOOL, TOOL_ROUTING_PREFIX, TOOL_ROUTING_HINT, TOOL_DECIDER_TIMEOUT_MS, planToolDecision,
     toolDecisionResult, decideToolActions, parseToolRoutingCall, readToolRouting, isRoutableTool, routingCategory,
-    describeRoutingAction, summarizeRoutingAction, rankRoutingActions, routingDescription, routingLookupResult,
+    describeRoutingAction, summarizeRoutingAction, routingLookupResult,
     recentlyCalledRoutingActions, isRoutingDiscovery, directRoutingConnectorTools, readDiscoveredToolNames, unknownRoutedAction,
     invalidRoutingCall, emptyRoutingSearch, type ToolRoutingAdmission, type ToolRoutingRecord } from '~~/shared/chat/tool-routing';
 
@@ -41,16 +41,18 @@ type DecisionOptions = {
     preference: CapturedContextPreference; workspaceId?: string; apiKey: string | null; signal: AbortSignal;
 };
 
-function planDecision(tools: ToolDefinition[], request: string, recent: ReturnType<typeof recentlyCalledRoutingActions>) {
-    const actions = rankRoutingActions(tools.map(describe), request, recent).slice(0, 100);
-    const input = toolDecisionInput.safeParse({
-        request,
-        // History can contain project context and unredacted pasted text.
-        recentRequests: [],
-        actions: actions.map(action => `${action.category} — ${action.label}: ${routingDescription(action.description)}`.slice(0, 320)),
-    });
-    if (input.success) return { actions, state: input.data };
+/** Text of the reply the latest message responds to, without tool results or reasoning. */
+function previousReply(messages: OpenRouterMessage[]) {
+    const latest = messages.findLastIndex(message => message.role === 'user');
+    for (let index = latest - 1; index >= 0 && messages[index]!.role !== 'user'; index--) {
+        const message = messages[index]!;
+        const text = message.role === 'assistant' ? textParts(message.content).join('\n').trim() : '';
+        if (text) return text;
+    }
 }
+
+const planDecision = (tools: ToolDefinition[], request: string, messages: OpenRouterMessage[]) =>
+    planToolDecision(tools.map(describe), request, recentlyCalledRoutingActions(messages), previousReply(messages));
 type DecisionPlan = NonNullable<ReturnType<typeof planDecision>>;
 
 async function requestDecision(plan: DecisionPlan, options: DecisionOptions, assertCurrent: () => void) {
@@ -95,7 +97,7 @@ export function startToolDecision(options: DecisionOptions & {
     const candidates = options.tools.filter(tool => isRoutableTool(tool.function.name));
     // Connector descriptions require verification against the accepted thread.
     if (!candidates.length || candidates.some(isConnector)) return;
-    const plan = planDecision(candidates, options.request, recentlyCalledRoutingActions(options.messages));
+    const plan = planDecision(candidates, options.request, options.messages);
     if (!plan) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([options.signal, controller.signal]);
@@ -212,7 +214,7 @@ export async function prepareToolRouting(options: {
         const actionsByName = new Map(ready.map(tool => [tool.function.name, tool]));
         const direct = new Set(directTools.map(tool => tool.function.name));
         const plan = !saved && options.decisionRequest
-            ? planDecision(ready.filter(tool => !direct.has(tool.function.name)), options.decisionRequest, recent)
+            ? planDecision(ready.filter(tool => !direct.has(tool.function.name)), options.decisionRequest, messages)
             : undefined;
         const forDecision = plan?.actions ?? [];
         let decision: Decision | undefined;
@@ -248,7 +250,7 @@ export async function prepareToolRouting(options: {
             const content = latest.content;
             const parts: ORContentPart[] = Array.isArray(content) ? content as ORContentPart[]
                 : typeof content === 'string' ? [{ type: 'text', text: content }] : [];
-            const hint = TOOL_ROUTING_PREFIX + ' Actions for this turn: ' + JSON.stringify(actions);
+            const hint = TOOL_ROUTING_HINT + JSON.stringify(actions);
             const candidate = messages.map(message => message === latest
                 ? { ...message, content: [...parts, { type: 'text' as const, text: hint }] } : message);
             // Discovery remains available if these optional details cannot fit.
