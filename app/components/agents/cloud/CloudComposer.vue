@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { clipboardDraft } from '~/components/chat/chat-input/attachment-preview';
 import { accept, prepareFile } from '~/composables/agents/cloud/attachments';
 import { attachments, MAX_FILES, type CloudAttachment } from '~~/shared/mcp/attachments';
+import ComposerWarnings from '~/components/chat/ComposerWarnings.vue';
 import ChatComposerLayout from '~/components/chat/ChatComposerLayout.vue';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import { useChatInputTheme } from '~/composables/chat/useChatInputTheme';
@@ -110,10 +111,6 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
         @dragover.prevent="drag = !!$event.dataTransfer?.types.includes('Files')" @dragleave="drag = false" @drop.stop="drop"
         @paste="paste" @click="field?.focus({ preventScroll: true })">
         <ChatComposerLayout>
-            <template #notices>
-                <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
-                <p v-if="preparing" role="status" class="text-sm text-muted">Preparing attachments…</p>
-            </template>
             <template #editor>
                 <div class="chat-input-editor-container w-full overflow-y-auto" :class="editorProps?.class">
                     <textarea ref="field" v-model="text" rows="1" class="cloud-composer__text chat-input-editor" aria-label="Message input"
@@ -123,9 +120,9 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
             <template #tools>
                 <div class="chat-input-attachment-btn relative shrink-0">
                     <input ref="picker" type="file" hidden multiple :accept="accept" @click.stop @change="choose" />
-                    <UButton v-bind="attachButtonProps" type="button" aria-label="Add attachments" :disabled="preparing || sending"
+                    <UButton v-bind="attachButtonProps" type="button" aria-label="Add attachments" :aria-busy="preparing" :disabled="preparing || sending"
                         @click.stop="picker?.click()">
-                        <UIcon :name="icons.attach.value" class="size-4" />
+                        <UIcon :name="preparing ? icons.busy.value : icons.attach.value" class="size-4" :class="{ 'animate-spin': preparing }" />
                     </UButton>
                 </div>
                 <div class="chat-input-settings-btn relative shrink-0">
@@ -134,7 +131,6 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
                         <UIcon :name="settingsIcon" class="size-4" aria-hidden="true" />
                     </UButton>
                 </div>
-                <span v-if="deliveryLabel" class="shrink-0 text-xs text-muted">{{ deliveryLabel }}</span>
                 <div v-if="files.length" class="cloud-compact-files">
                     <button v-for="(file, index) in files" :key="index" type="button" :disabled="preparing"
                         :aria-label="'Remove ' + file.name" :title="file.name" @click.stop="remove(index)">
@@ -144,6 +140,10 @@ defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
                 </div>
             </template>
             <template #send>
+                <ComposerWarnings v-if="error || deliveryLabel">
+                    <p v-if="error" role="alert" class="text-error">{{ error }}</p>
+                    <p v-if="deliveryLabel">{{ deliveryLabel }}</p>
+                </ComposerWarnings>
                 <UButton v-bind="sendButtonProps" type="button" class="chat-input-send-btn" aria-label="Send message"
                     :disabled="!canSend" :aria-busy="sending" @click.stop="emit('send')">
                     <UIcon :name="(sending ? icons.busy : icons.send).value" class="size-4" :class="{ 'animate-spin': sending }" aria-hidden="true" />

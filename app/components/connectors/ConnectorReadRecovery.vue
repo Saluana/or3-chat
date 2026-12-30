@@ -5,7 +5,7 @@ import { canResumeConnectorRead, ownsInterruptedConnectorRead, resumeInterrupted
 import { interruptedConnectorReads, interruptedReadKey, removeInterruptedConnectorRead, restoreInterruptedConnectorReads,
     setInterruptedConnectorRead, type PendingConnectorRead } from '~/utils/connectors/read-recovery';
 
-const props = defineProps<{ threadId?: string; loading: boolean; flushDraft: () => Promise<() => boolean> }>();
+const props = defineProps<{ target: HTMLElement | null; threadId?: string; loading: boolean; flushDraft: () => Promise<() => boolean> }>();
 const emit = defineEmits<{ recovered: [threadId: string] }>();
 const pending = computed(() => [...interruptedConnectorReads.values()]
     .filter(read => ownsInterruptedConnectorRead(read, props.threadId)));
@@ -13,6 +13,7 @@ const visible = computed(() => {
     const active = pending.value.filter(read => read.phase !== 'paused');
     return active.length ? active : pending.value.slice(-1);
 });
+defineExpose({ hasPending: computed(() => visible.value.length > 0) });
 const opening = shallowReactive(new Set<string>());
 const errors = shallowReactive(new Map<string, string>());
 const signal = new AbortController();
@@ -87,21 +88,23 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <section v-for="read in visible" :key="interruptedReadKey(read)" aria-label="Interrupted connector read" class="space-y-2 text-xs">
-        <p role="status">
-            <template v-if="read.phase === 'resuming'">Resuming the submitted read…</template>
-            <template v-else-if="read.phase === 'paused'">The submitted read is paused.</template>
-            <template v-else-if="canResumeConnectorRead(read)">{{ read.connectorName }} is signed in as {{ read.account }}.</template>
-            <template v-else-if="read.phase === 'signing-in'">Waiting for {{ read.connectorName }} sign-in. If it didn’t open, try again.</template>
-            <template v-else>{{ read.connectorName }} sign-in expired. Sign in as {{ read.account }} to finish this read.</template>
-        </p>
-        <p v-if="errors.has(interruptedReadKey(read))" role="alert">{{ errors.get(interruptedReadKey(read)) }}</p>
-        <div v-if="read.phase === 'offered' || read.phase === 'signing-in'" class="flex flex-wrap gap-2">
-            <UButton size="xs" variant="soft" color="primary" :loading="opening.has(interruptedReadKey(read))" :disabled="loading"
-                @click.stop="canResumeConnectorRead(read) ? recover(read) : signIn(read)">
-                {{ canResumeConnectorRead(read) ? 'Resume read' : 'Sign in and resume read' }}
-            </UButton>
-            <UButton size="xs" variant="ghost" color="neutral" @click.stop="pause(read)">Leave read paused</UButton>
-        </div>
-    </section>
+    <Teleport v-if="target" :to="target">
+        <section v-for="read in visible" :key="interruptedReadKey(read)" aria-label="Interrupted connector read" class="space-y-2 text-xs">
+            <p role="status">
+                <template v-if="read.phase === 'resuming'">Resuming the submitted read…</template>
+                <template v-else-if="read.phase === 'paused'">The submitted read is paused.</template>
+                <template v-else-if="canResumeConnectorRead(read)">{{ read.connectorName }} is signed in as {{ read.account }}.</template>
+                <template v-else-if="read.phase === 'signing-in'">Waiting for {{ read.connectorName }} sign-in. If it didn’t open, try again.</template>
+                <template v-else>{{ read.connectorName }} sign-in expired. Sign in as {{ read.account }} to finish this read.</template>
+            </p>
+            <p v-if="errors.has(interruptedReadKey(read))" role="alert">{{ errors.get(interruptedReadKey(read)) }}</p>
+            <div v-if="read.phase === 'offered' || read.phase === 'signing-in'" class="flex flex-wrap gap-2">
+                <UButton size="xs" variant="soft" color="primary" :loading="opening.has(interruptedReadKey(read))" :disabled="loading"
+                    @click.stop="canResumeConnectorRead(read) ? recover(read) : signIn(read)">
+                    {{ canResumeConnectorRead(read) ? 'Resume read' : 'Sign in and resume read' }}
+                </UButton>
+                <UButton size="xs" variant="ghost" color="neutral" @click.stop="pause(read)">Leave read paused</UButton>
+            </div>
+        </section>
+    </Teleport>
 </template>

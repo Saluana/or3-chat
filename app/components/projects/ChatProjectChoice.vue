@@ -2,14 +2,13 @@
 import { computed, ref } from 'vue';
 import { useToast, useRuntimeConfig } from '#imports';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
-import { useAmbiguousChatProjects } from '~/composables/projects/useChatProjectOwner';
+import type { ChatProjectChoice } from '~/composables/projects/useChatProjectOwner';
 import { captureProjectOperation } from '~/utils/projects/operation';
 import { moveChatToProject } from '~/db/project-workspace';
 import { reportError } from '~/utils/errors';
 import { relatedChatsNotice } from '~/utils/projects/related-chats';
 
-const props = defineProps<{ threadId?: string }>();
-const choices = useAmbiguousChatProjects(() => props.threadId);
+const props = defineProps<{ threadId?: string; choices: ChatProjectChoice[] }>();
 const toast = useToast();
 const busy = ref(false);
 const runtime = useRuntimeConfig();

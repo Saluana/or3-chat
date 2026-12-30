@@ -1,3 +1,4 @@
+import { openComposerWarnings } from './fixtures/composer-warnings';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { registerConnectorOwner } from './fixtures/connectors-cloud-owner';
 
@@ -118,6 +119,7 @@ test('mobile reconnect resumes one submitted read and preserves the next draft',
     const submitted = 'Find the Friday project decision';
     const draft = 'A newer unsent draft with its own wording';
     await send(page, submitted);
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     const original = await interruptedMessage(page);
     const inferenceBeforeSignIn = inferenceRequests;
@@ -144,6 +146,7 @@ test('mobile reconnect resumes one submitted read and preserves the next draft',
     await expect(button(page, 'Remove image')).toBeVisible();
     // Allow any legacy unload warning to proceed so it cannot mask data loss.
     page.on('dialog', dialog => dialog.accept());
+    await openComposerWarnings(page);
     await recover(page).click();
     await expect(page.getByText('Wait for draft attachments to finish saving or remove files that could not be saved.')).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(chat);
@@ -178,6 +181,7 @@ test('mobile reconnect resumes one submitted read and preserves the next draft',
 
     await upstream('expire-permanently');
     await send(page, 'Check the architecture notes after a second failure');
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     let refuseResumedRead = true;
     await page.route('**/api/connectors', async route => {
@@ -189,21 +193,26 @@ test('mobile reconnect resumes one submitted read and preserves the next draft',
     });
     await recover(page).click();
     await page.getByRole('link', { name: 'Continue as alice' }).click();
+    await openComposerWarnings(page);
     await expect(paused(page)).toBeVisible();
     expect(refuseResumedRead).toBe(false);
     expect(await upstream()).toHaveLength(initialCalls.length + 2);
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openComposerWarnings(page);
     await expect(paused(page)).toBeVisible();
     await expect(recover(page)).toHaveCount(0);
 
     await send(page, 'Check the planning notes after cancellation');
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     await button(page, 'Leave read paused').click();
+    await openComposerWarnings(page);
     await expect(paused(page)).toBeVisible();
     await expect(recover(page)).toHaveCount(0);
     expect(await upstream()).toHaveLength(initialCalls.length + 2);
 
     await send(page, 'Check the notes after declining sign-in');
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     await recover(page).click();
     await expect(page.getByRole('link', { name: 'Continue as alice' })).toBeVisible();
@@ -211,14 +220,17 @@ test('mobile reconnect resumes one submitted read and preserves the next draft',
     const denied = new URL(authorization.searchParams.get('redirect_uri')!);
     denied.search = new URLSearchParams({ error: 'access_denied', state: authorization.searchParams.get('state')! }).toString();
     await page.goto(denied.href, { waitUntil: 'domcontentloaded' });
+    await openComposerWarnings(page);
     await expect(paused(page)).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(chat);
     expect(await upstream()).toHaveLength(initialCalls.length + 2);
 
     await send(page, 'Check the discussion notes after switching accounts');
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     await recover(page).click();
     await page.getByRole('link', { name: 'Continue as bob' }).click();
+    await openComposerWarnings(page);
     await expect(paused(page)).toBeVisible();
     await expect(recover(page)).toHaveCount(0);
     expect(await upstream()).toHaveLength(initialCalls.length + 2);
@@ -236,6 +248,7 @@ test('a canceled browser navigation leaves read sign-in retryable', async ({ pag
     const initialCalls = await upstream();
     await upstream('expire-permanently');
     await send(page, 'Find the notes after a canceled browser navigation');
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     const original = await interruptedMessage(page);
     const chat = new URL(page.url()).pathname;
@@ -264,13 +277,14 @@ test('a canceled browser navigation leaves read sign-in retryable', async ({ pag
     await button(page, 'Add attachments').click();
     await (await chooser).setFiles({ name: filename, mimeType: 'text/markdown', buffer: Buffer.from('Meeting notes') });
     await expect(page.locator('html')).toHaveAttribute('data-import-held', 'true');
+    await openComposerWarnings(page);
     await recover(page).click();
     await expect(page.getByText('Wait for draft attachments to finish saving or remove files that could not be saved.')).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(chat);
     await page.evaluate(() => window.dispatchEvent(new Event('release-text-import')));
-    await expect(input(page)).toContainText(filename);
-    const reference = input(page).locator('.mention').filter({ hasText: filename });
-    const referenceId = await reference.getAttribute('id');
+    const reference = page.locator('[data-chat-input] [data-file-id]').filter({ hasText: filename });
+    await expect(reference).toBeVisible();
+    const referenceId = await reference.getAttribute('data-file-id');
     expect(referenceId).toBeTruthy();
 
     const dismissed = page.waitForEvent('dialog').then(async dialog => {
@@ -288,7 +302,7 @@ test('a canceled browser navigation leaves read sign-in retryable', async ({ pag
     await finishSignIn(page);
     await expectSourceTitleExpanded(original, 'Friday decision');
     await expect(input(page)).toContainText('Keep this draft through a canceled navigation.');
-    await expect(reference).toHaveAttribute('id', referenceId!);
+    await expect(reference).toHaveAttribute('data-file-id', referenceId!);
     expect(await upstream()).toEqual([...initialCalls, 'alice:search_notes']);
 });
 
@@ -357,24 +371,30 @@ test('two interrupted chats keep independent offers through a callback', async (
     await upstream('expire-permanently');
     await selectFirst();
     await send(page, 'First interrupted chat');
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     const firstMessage = await interruptedMessage(page);
     await selectSecond();
     await send(page, 'Second interrupted chat');
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     const secondMessage = await interruptedMessage(page);
 
     await selectFirst();
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     await selectSecond();
+    await openComposerWarnings(page);
     await recover(page).click();
     await finishSignIn(page);
     await expectSourceTitleExpanded(secondMessage, 'Friday decision');
     expect(new URL(page.url()).pathname).toBe(secondPath);
 
     await selectFirst();
+    await openComposerWarnings(page);
     await expect(button(page, 'Resume read')).toBeVisible();
     await button(page, 'Leave read paused').click();
+    await openComposerWarnings(page);
     await expect(paused(page)).toBeVisible();
     await expect(firstMessage.getByText('Friday decision', { exact: true })).toHaveCount(0);
     expect(await upstream()).toEqual([...initialCalls, 'alice:search_notes']);
@@ -394,6 +414,7 @@ test('an unavailable browser handoff keeps the interrupted read actionable', asy
     });
     await upstream('expire-permanently');
     await send(page, 'Find the notes with handoff storage offline');
+    await openComposerWarnings(page);
     await expect(recover(page)).toBeVisible();
     const original = await interruptedMessage(page);
     const chat = new URL(page.url()).pathname;

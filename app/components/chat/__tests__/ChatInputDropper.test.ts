@@ -439,6 +439,43 @@ describe('ChatInputDropper', () => {
         expect(wrapper.emitted('send')).toBeUndefined();
     });
 
+    it('sends a queued file-only draft as one reference without changing the next draft', async () => {
+        const previous = process.client;
+        process.client = true;
+        const reply = deferred<SendResult>();
+        const importFile = vi.mocked(importChatTextAttachment);
+        importFile.mockResolvedValue({ id: 'notes-id', title: 'notes.md' } as Awaited<ReturnType<typeof importChatTextAttachment>>);
+        const wrapper = mount(ChatInputDropper, {
+            props: { loading: true, streaming: true, threadId: crypto.randomUUID(), queueAfter: reply.promise },
+            attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) =>
+                payload.registerResult(Promise.resolve({ status: 'complete', requestId: 'queued', userMessageId: 'u', assistantMessageId: 'a' })) },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        try {
+            await flushPromises();
+            mockFiles.value = [new NativeFile(['Some notes'], 'notes.md', { type: 'text/markdown' })] as unknown as FileList;
+            await vi.waitFor(() => expect(wrapper.find('[aria-label="Remove notes.md"]').exists()).toBe(true));
+            const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; setText(text: string): void };
+            expect(await vm.triggerSend()).toMatchObject({ status: 'accepted', requestId: 'queued' });
+            vm.setText('Another draft');
+            await wrapper.setProps({ loading: false, streaming: false, queueAfter: undefined });
+            reply.resolve({ status: 'complete', requestId: 'first', userMessageId: 'one', assistantMessageId: 'two' });
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+            const sent = wrapper.emitted('send')![0]![0];
+            expect(sent.text).toBe('@notes.md');
+            expect(sent.largeTexts).toEqual([]);
+            const doc: JSONContent | undefined = sent.editorDoc;
+            expect(doc?.content?.flatMap(row => row.content ?? [])).toEqual([
+                { type: 'mention', attrs: { source: 'file', id: 'notes-id', label: 'notes.md' } },
+            ]);
+            expect(wrapper.get('[aria-label="Message input"]').text()).toContain('Another draft');
+        } finally {
+            wrapper.unmount();
+            importFile.mockReset();
+            process.client = previous;
+        }
+    });
+
     it('waits for every picked CSV before sending the prompt and pasted block', async () => {
         const client = process.client;
         process.client = true;
@@ -478,14 +515,26 @@ describe('ChatInputDropper', () => {
             last.resolve();
             await waitForSendEnabled(wrapper);
             expect(wrapper.emitted('send')).toBeUndefined();
+            expect(editor.getText()).toBe('Compare rows');
+            for (const name of names) expect(wrapper.find(`[aria-label="Remove ${name}"]`).exists()).toBe(true);
             await send.trigger('click');
             await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
             const payload = wrapper.emitted('send')![0]![0];
             expect(payload.text).toContain('Compare rows');
             expect(payload.largeTexts).toHaveLength(1);
             const doc: JSONContent | undefined = payload.editorDoc;
-            const mentions = doc?.content?.[0]?.content?.filter(node => node.type === 'mention');
+            const mentions = doc?.content?.flatMap(row => row.content ?? []).filter(node => node.type === 'mention');
             expect(mentions?.map(node => node.attrs?.label)).toEqual(names);
+            expect(mentions?.every(node => node.attrs?.source === 'file')).toBe(true);
+            await waitForSendEnabled(wrapper);
+            expect(editor.getText()).toBe('Compare rows');
+            await wrapper.get('[aria-label="Remove first.csv"]').trigger('click');
+            await send.trigger('click');
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(2));
+            const retry = wrapper.emitted('send')![1]![0];
+            expect(retry.text).toBe('Compare rows\n\n@second.csv');
+            expect(JSON.stringify(retry.editorDoc)).not.toContain('first.csv');
+            expect(retry.largeTexts).toHaveLength(1);
         } finally {
             last.resolve();
             importFile.mockReset();
@@ -959,7 +1008,9 @@ describe('ChatInputDropper', () => {
         mockProviderConnected.value = false;
         const wrapper = mount(ChatInputDropper, {
             props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() } },
+            global: { mocks: { $theme: createThemeMock() }, stubs: {
+                UPopover: { name: 'UPopover', props: ['open'], template: '<div><slot/><slot v-if="open" name="content"/></div>' },
+            } },
         });
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
@@ -969,13 +1020,13 @@ describe('ChatInputDropper', () => {
             await flushPromises();
             const send = wrapper.get<HTMLButtonElement>('[aria-label="Send message"]');
             expect(send.element.disabled).toBe(false);
+            expect(wrapper.find('[aria-label="Chat warnings"]').exists()).toBe(true);
+            expect(wrapper.text()).not.toContain('Offline.');
             await send.trigger('click');
             await flushPromises();
 
-            expect(mockToastAdd).toHaveBeenCalledWith(expect.objectContaining({
-                title: 'Message not sent',
-                description: 'Reconnect to send your message. Your draft is still here.',
-            }));
+            expect(wrapper.text()).toContain('Offline. Keep drafting here');
+            expect(mockToastAdd).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Message not sent' }));
             expect(mockToastAdd).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Connect to OpenRouter' }));
             expect(wrapper.emitted('send')).toBeUndefined();
             expect(editor.getText()).toBe(draft);
@@ -1475,12 +1526,19 @@ describe('ChatInputDropper', () => {
         }
     });
 
-    it('keeps attachment storage failure visible until the failed file is removed', async () => {
+    it('keeps storage failure details behind the warning icon until removal', async () => {
         vi.mocked(persistAttachment).mockImplementationOnce(async attachment => { attachment.status = 'error'; });
         const wrapper = mount(ChatInputDropper, { props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() } } });
+            global: { mocks: { $theme: createThemeMock() }, stubs: {
+                UPopover: { name: 'UPopover', props: ['open'], template: '<div><slot/><slot v-if="open" name="content"/></div>' },
+            } } });
         try {
             mockFiles.value = [new NativeFile(['synthetic rejected bytes'], 'rejected.png', { type: 'image/png' })] as unknown as FileList;
+            await flushPromises();
+            expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+            expect(wrapper.find('.chat-input-compatibility-btn').exists()).toBe(true);
+            expect(wrapper.get<HTMLButtonElement>('[aria-label="Send message"]').element.disabled).toBe(true);
+            wrapper.getComponent({ name: 'UPopover' }).vm.$emit('update:open', true);
             await flushPromises();
             expect(wrapper.get('[role="alert"]').text()).toContain('Attachments could not be saved: rejected.png');
             await wrapper.get('[aria-label="Remove image"]').trigger('click');

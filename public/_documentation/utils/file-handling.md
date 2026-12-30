@@ -163,11 +163,14 @@ Chat rejects uploads classified as generic files at persistence time instead
 of leaving an invisible image attachment in the draft. Document AI size checks
 count decoded base64 bytes, excluding padding, against the attachment limit.
 
-New regular chat uploads also create a catalog entry. Supported UTF-8 `.txt`,
-`.md`, and `.csv` uploads insert a removable chat reference. While these files import,
-Send stays disabled and pressing Enter keeps the draft in place. Check the
-references when the imports finish, then send the message. Images and PDFs use
-the existing attachment/model compatibility flow. **Ask in chat** checks for the
+Regular chat saves supported UTF-8 `.txt`, `.md`, and `.csv` uploads in Files.
+Use the paperclip or drag a file onto the composer to add a thumbnail. Choose
+**×** to remove it from the draft. The saved file remains in Files. Type **@**
+and choose a document to reference it inline. Both methods send a file reference.
+While files import, Send stays disabled and pressing Enter keeps the draft in place.
+Open the warning icon beside Send for upload errors and model compatibility help.
+
+**Ask in chat** checks for the
 original of a saved image or PDF before opening the chat. If the original is
 missing, Files stays open. It asks you to reconnect when offline or to retry or upload the file again when online. The composer
 adds the selected item to the draft and reuses the verified workspace hash for a

@@ -1,3 +1,4 @@
+import { openComposerWarnings } from './fixtures/composer-warnings';
 import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -96,9 +97,11 @@ test('mobile workspace cold-starts and saves local work offline', async ({ page,
   await launch.goto('/');
   await expect(launch.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 15_000 });
   expect(await launch.evaluate(() => navigator.onLine)).toBe(false);
-  await expect(launch.getByText('Offline. Keep drafting here and reconnect for AI replies.', { exact: true })).toBeVisible();
   const welcome = launch.getByRole('button', { name: 'Dismiss welcome', exact: true });
   await launch.addLocatorHandler(welcome, () => welcome.click());
+  await openComposerWarnings(launch);
+  await expect(launch.getByText('Offline. Keep drafting here and reconnect for AI replies.', { exact: true })).toBeVisible();
+  await launch.keyboard.press('Escape');
   const chat = launch.getByRole('textbox', { name: 'Message input' });
   await chat.fill('Unsent note from airplane mode');
   await chat.press('Tab');

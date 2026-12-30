@@ -1,3 +1,4 @@
+import { openComposerWarnings } from './fixtures/composer-warnings';
 import { connectorScreenshots } from './fixtures/connector-status-screenshots';
 import { registerConnectorOwner } from './fixtures/connectors-cloud-owner';
 import { once } from 'node:events';
@@ -1229,14 +1230,16 @@ test('Model offer · Cloud requires current credentials and an eligible direct m
     const input = page.getByRole('textbox', { name: 'Message input' });
     const draft = 'Keep this draft while the credential check is unavailable.';
     await input.fill(draft);
-    const notice = page.locator('[data-chat-input] [role="status"]').filter({ hasText: 'can’t use plugins' });
+    await openComposerWarnings(page);
+    const notice = page.getByRole('dialog').getByRole('status').filter({ hasText: 'can’t use plugins' });
     const offer = button(page, 'Use Direct fixture in this chat');
-    await expect(notice).toContainText('can’t read these images');
+    await expect(page.getByRole('dialog').getByText('This model can’t read images')).toBeVisible();
     await expect(offer).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect.soft.poll(() => statusRequests, { intervals: [150] }).toBe(beforeImpossible);
 
     await removeImage.click();
+    await openComposerWarnings(page);
     await expect(offer).toBeVisible();
     await expect(notice).toContainText('Uses your OpenAI key.');
     // The settings save starts first. A newer focus request reads pre-save state.
@@ -1279,6 +1282,7 @@ test('Model offer · Cloud requires current credentials and an eligible direct m
     const denied = waitFor429();
     await togglePlugins(true);
     await denied;
+    await openComposerWarnings(page);
     await expect(notice).toBeVisible();
     await expect.soft(offer).toHaveCount(0);
     releaseStatus();

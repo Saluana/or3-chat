@@ -63,11 +63,19 @@
                     />
 
                     <!-- Projects Section -->
+                    <SidebarPageLink
+                        v-else-if="item.type === 'new-project'"
+                        compact
+                        label="New project"
+                        :icon="iconNewProject"
+                        accent="projects"
+                        @select="emit('new-project')"
+                    />
                     <SidebarProjectsSection
                         v-else-if="item.type === 'projects'"
                         class="pb-4"
                         :projects="homeProjects"
-                        :has-more="displayProjects.length > 5"
+                        :has-more="displayProjects.length > homeProjects.length"
                         :collapsed="projectsCollapsed"
                         :expanded-projects="expandedProjects"
                         :active-thread-ids="activeThreadIds"
@@ -420,6 +428,7 @@ type SidebarCombinedItem =
     | { key: string; type: 'page-links'; links: SidebarPageLinkItem[] }
     | { key: string; type: 'loading' }
     | { key: string; type: 'projects' }
+    | { key: string; type: 'new-project' }
     | { key: string; type: 'pinned-header' }
     | { key: string; type: 'pinned-item'; item: UnifiedSidebarItem }
     | { key: string; type: 'empty-state' }
@@ -679,15 +688,13 @@ const combinedItems = computed(() => {
         return result;
     }
 
-    // Projects section (single item that renders the whole section)
-    // Once history has loaded, keep the first-project shortcut available
-    // even when there are no project rows. Avoid flashing it during refresh.
-    const hasHistory = groupedItems.value.size > 0 || visiblePinnedItems.value.length > 0;
-    if (props.activeSections.projects && (homeProjects.value.length > 0 || hasHistory)) {
-        result.push({
-            key: 'projects-section',
-            type: 'projects',
-        });
+    if (props.activeSections.projects) {
+        if (homeProjects.value.length) {
+            result.push({ key: 'projects-section', type: 'projects' });
+        } else if (!viewOnly.value && !sidebarQuery.value && !props.displayProjects.length &&
+            (groupedItems.value.size > 0 || visiblePinnedItems.value.length > 0)) {
+            result.push({ key: 'new-project', type: 'new-project' });
+        }
     }
 
     if (showEmptyState.value) {

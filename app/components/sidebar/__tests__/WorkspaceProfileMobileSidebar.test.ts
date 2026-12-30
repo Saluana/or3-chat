@@ -30,6 +30,11 @@ vi.mock('~/composables/sidebar/usePinnedItems', () => ({
 
 const historyItems = ref<Array<{ type: 'thread'; id: string; title: string; updatedAt: number }>>([]);
 const historyPending = ref(false);
+const viewOnly = ref(false);
+vi.mock('~/composables/auth/useViewOnlyAccess', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('~/composables/auth/useViewOnlyAccess')>()),
+    useViewOnlyAccess: () => viewOnly,
+}));
 vi.mock('~/composables/sidebar/usePaginatedSidebarItems', () => ({
     usePaginatedSidebarItems: () => ({
         items: historyItems,
@@ -169,6 +174,7 @@ describe('workspace profile mobile expanded sidebar', () => {
     afterEach(() => {
         for (const unregister of unregisterPages.reverse()) unregister();
         isMobile.value = false;
+        viewOnly.value = false;
         setResolvedWorkspaceProfile(
             resolveWorkspaceProfile(
                 STANDARD_OR3_PROFILE,
@@ -186,8 +192,25 @@ describe('workspace profile mobile expanded sidebar', () => {
         try {
             await flushPromises();
             expect(wrapper.text()).toContain('Existing chat');
-            expect(wrapper.text()).toContain('Recent projects');
-            expect(wrapper.find('.sidebar-home-page [aria-label="New project"]').exists()).toBe(true);
+            expect(wrapper.text()).not.toContain('Recent projects');
+            const shortcut = wrapper.get('.sidebar-home-page [aria-label="New project"]');
+            expect(shortcut.text()).toContain('New project');
+            await shortcut.trigger('click');
+            expect(wrapper.getComponent(SidebarHomePage).emitted('new-project')).toHaveLength(1);
+        } finally {
+            wrapper.unmount();
+            historyItems.value = [];
+        }
+    });
+
+    it('keeps project creation out of view-only history', async () => {
+        viewOnly.value = true;
+        historyItems.value = [{ type: 'thread', id: 'existing', title: 'Shared chat', updatedAt: Math.floor(Date.now() / 1000) }];
+        const wrapper = mountRealExpandedSidebar();
+        try {
+            await flushPromises();
+            expect(wrapper.text()).toContain('Shared chat');
+            expect(wrapper.find('.sidebar-home-page [aria-label="New project"]').exists()).toBe(false);
         } finally {
             wrapper.unmount();
             historyItems.value = [];

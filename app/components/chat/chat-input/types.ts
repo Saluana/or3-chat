@@ -21,6 +21,8 @@ export interface PassageQuote {
 }
 
 export interface LargeTextBlock {
+    /** A workspace file reference travels with the draft, separately from inline mentions and pasted text. */
+    fileId?: string;
     id: string;
     text: string;
     wordCount: number;
