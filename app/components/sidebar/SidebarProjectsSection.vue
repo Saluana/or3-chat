@@ -3,7 +3,7 @@
         <SidebarGroupHeader
             label="Recent projects"
             :collapsed="collapsed"
-            action-label="+ New"
+            :action-label="viewOnly ? undefined : '+ New'"
             action-aria-label="New project"
             @toggle="emit('toggle-collapse')"
             @action="emit('new-project')"

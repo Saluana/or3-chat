@@ -1625,7 +1625,11 @@ const tabDrafts = useWorkspaceTabDrafts();
 // Whose draft this composer is editing, captured at restore so a late capture
 // after a workspace or account change still lands with its original owner.
 let draftScope = tabDrafts.scope();
-const draftAccountId = computed(() => getLocalWorkspaceSession()?.user?.id ?? 'local');
+// The SSR render has one draft owner. Reuse the setup snapshot so a late
+// watcher never calls useState outside Nuxt context. Track switches on the client.
+const draftAccountId = computed(() => import.meta.server
+    ? draftScope.accountKey
+    : getLocalWorkspaceSession()?.user?.id ?? 'local');
 let draftSaveNoticeId: string | undefined;
 let draftRestoreNoticeId: string | undefined;
 // Bumped by every change to what the user sees in the composer. A send clears

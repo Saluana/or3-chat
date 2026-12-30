@@ -18,6 +18,7 @@ import { modulePackageName, resolveModuleEntry } from './shared/config/module-re
 import { buildApplicationPlan } from './shared/config/application-plan';
 import { applyDeploymentCredentials } from './server/secrets/runtime-environment.mjs';
 import { stripBrokenOpenRouterSourcemapsPlugin } from './plugins/vite-strip-broken-openrouter-sourcemaps';
+import { agentLinkWasmPlugin } from './plugins/vite-agent-link-wasm';
 import { pruneEmptyStyles, unresolved } from './plugins/vite-omit-empty-style-dependencies';
 import { unwrapColorMixPlugin } from './plugins/vite-unwrap-color-mix';
 import { compactClientChunksPlugin } from './plugins/vite-compact-client-chunks';
@@ -907,6 +908,7 @@ export default defineNuxtConfig({
             },
         },
         plugins: [
+            agentLinkWasmPlugin(),
             stripBrokenOpenRouterSourcemapsPlugin(),
             mermaidFramePlugin(),
             unwrapColorMixPlugin(),
