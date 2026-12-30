@@ -343,8 +343,8 @@ OR3 account/workspace.
 
 ### Resume an interrupted Cloud read
 
-When a foreground read stops because the connector sign-in expired, the chat
-offers **Sign in and resume read** if the service confirmed the original
+When a foreground read stops because the connector sign-in expired, open the warning icon beside **Send**.
+Choose **Sign in and resume read** if the service confirmed the original
 account. OR3 saves the current draft, including its attachments, before
 opening sign-in. If files are still saving, wait for them to finish or remove
 any failed files, then retry from the same chat. If the browser cancels the
@@ -615,11 +615,11 @@ exposed through `aria-pressed`. The review uses **Edit invitation**,
   **Use <name> in this chat** and the signed-in account when known. A connector that needs attention (a key,
   a reconnect, or another try) opens its own page instead, with its switch and the fix. **Use plugins in this chat**
   sits in the Plugins section and does not affect connectors.
-- Beside the composer, **<name> needs your key again.** has one **Enter key**
+- Open the warning icon beside **Send** to find **<name> needs your key again.** Use its **Enter key**
   button (accessible name **Enter key for <name>**). It opens that connector's page in Plugins & Connectors
   and focuses its key field, where the key can be entered or the connector turned off for this chat.
-- If the model can’t use the selected tools available to this chat, OR3 warns
-  before sending. The warning and offer account for project policy and exclude
+- If the model can’t use the selected tools available to this chat, open the warning
+  icon beside **Send** to review your options. The warning and offer account for project policy and exclude
   server-only tools in project chats, which run in the foreground. If the model’s
   tool support is absent or unknown, Send waits for the chat’s project policy
   before proceeding. OR3 can offer a model that works with the available tools

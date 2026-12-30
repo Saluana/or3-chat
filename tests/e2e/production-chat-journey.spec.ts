@@ -1,3 +1,4 @@
+import { openComposerWarnings } from './fixtures/composer-warnings';
 import { uploadWorkspaceFiles } from './fixtures/workspace-upload';
 import { expect, test, type Page } from '@playwright/test';
 import { chatPage, openPlainChat, routeModels } from './fixtures/production-chat-models';
@@ -777,6 +778,7 @@ test.describe('chat draft storage recovery faults', () => {
         await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
         // Cross the real eight-second error-toast duration, without virtual-clock interference.
         await page.waitForTimeout(9_000);
+        await openComposerWarnings(page);
         const notice = page.getByRole('alert').filter({ hasText: 'Attachments could not be saved' });
         const path = info.outputPath('persistent-attachment-failure.json');
         await writeFile(path, JSON.stringify({ savedReferences: await savedAttachmentReferences(page),
@@ -817,6 +819,7 @@ test.describe('chat draft storage recovery faults', () => {
         const chooser = page.waitForEvent('filechooser');
         await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
         await (await chooser).setFiles([fixturePng, second]);
+        await openComposerWarnings(page);
         const notice = page.getByRole('alert').filter({ hasText: 'Attachments could not be saved' });
         await expect(notice).toContainText(second.name);
         await expect(page.getByRole('button', { name: 'Remove image', exact: true })).toHaveCount(2);
@@ -1126,7 +1129,7 @@ test('project chat uploads become sources automatically without duplicate bindin
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
     await (await chooser).setFiles({ name: 'automatic-project.txt', mimeType: 'text/plain', buffer: Buffer.from('Automatically reusable project text source.') });
-    await expect(page.getByRole('textbox', { name: 'Message input' })).toContainText('automatic-project.txt');
+    await expect(page.getByRole('button', { name: 'Remove automatic-project.txt', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await expect.poll(async () => (await sources()).length).toBe(original.length + 2);
     await expect.poll(async () => (await sources()).find(source => source.title === 'automatic-project.txt')?.revisions[0]?.status, { timeout: 45_000 }).toBe('ready');
@@ -2423,11 +2426,16 @@ for (const fixture of [
     await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
     await (await chooser).setFiles({ name: fixture.name, mimeType: fixture.mimeType, buffer: Buffer.from(fixture.text) });
     await expect(input).toContainText('Keep my draft');
-    await expect(input).toContainText(fixture.name);
+    const remove = page.getByRole('button', { name: 'Remove ' + fixture.name, exact: true });
+    await expect(remove).toBeVisible();
+    await expect(input).toHaveText('Keep my draft');
     await expect(page.locator('.cm-text-user')).toHaveCount(0);
     const path = info.outputPath('text-upload-reference.png');
     await page.screenshot({ path, animations: 'disabled' });
     await info.attach('text-upload-reference', { path, contentType: 'image/png' });
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await expect(input).toHaveText('Keep my draft');
 });
 
 test('Files opens in a workspace tab and returns a reference to the preserved chat draft', async ({ page }, info) => {
@@ -3246,11 +3254,11 @@ test.describe('production chat journey', () => {
         await input.fill('journey:describe the new image');
         const sendButton = page.getByRole('button', { name: 'Send message', exact: true });
         const warning = page.getByRole('button', { name: 'Attachment compatibility' });
-        await expect(page.getByText('Attachment needs another model', { exact: true })).toBeVisible();
+        await expect(warning).toBeVisible();
+        await expect(page.getByText('Attachment needs another model', { exact: true })).toHaveCount(0);
         await expect(sendButton).toBeDisabled();
-        await expect(page.locator('.chat-composer-notice').filter({ hasText: /can’t read images/ })).toBeVisible();
+        await expect(page.getByText(/This model can’t read images/)).toHaveCount(0);
         await input.press('Enter');
-        await warning.click();
         await expect(page.getByRole('dialog').getByText(/can’t read images/)).toBeVisible();
         await expect(page.getByRole('button', { name: 'Choose model', exact: true })).toBeVisible();
         await page.keyboard.press('Escape');
@@ -4367,13 +4375,14 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     await page.getByRole('button', { name: /^Model catalog/ }).click();
     await catalog.getByRole('button', { name: /^All models/ }).click();
     await catalog.locator('[data-model-id="openai/catalog-old"]').getByRole('button', { name: 'Use model', exact: true }).click();
+    await openComposerWarnings(page);
     await expect(page.getByText(/^Catalog old can’t use plugins\./)).toBeVisible();
     await page.getByRole('button', { name: 'Continue without plugins', exact: true }).click();
     await expect(page.getByText(/^Catalog old can’t use plugins\./)).toHaveCount(0);
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments' }).click();
     await (await chooser).setFiles(fixturePng);
-    const warning = page.locator('.chat-composer-notice').filter({ hasText: 'This model can’t read images. Switch models or remove the attachment to send.' });
+    const warning = page.getByRole('button', { name: 'Attachment compatibility' });
     await expect(warning).toBeVisible();
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
     await expect(input).toHaveText('Keep my draft');

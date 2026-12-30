@@ -129,7 +129,8 @@ export function useChatInputAttachments(
     }
 
     function warnIfAttachmentLimitReached() {
-        const full = attachments.value.length >= options.maxFiles;
+        const full = attachments.value.length + pendingTextImports.value +
+            largeTextBlocks.value.filter(block => block.fileId).length >= options.maxFiles;
         if (full) {
             toast.add({
                 title: 'Attachment limit reached',
@@ -152,6 +153,7 @@ export function useChatInputAttachments(
         } catch {
             return;
         }
+        if (warnIfAttachmentLimitReached()) return;
         const mime = file.type || '';
         if (
             options.onTextFile &&
@@ -189,8 +191,6 @@ export function useChatInputAttachments(
             });
             return;
         }
-
-        if (warnIfAttachmentLimitReached()) return;
 
         // Persistence completes after the initial draft capture; its ready/error
         // updates must reach the same reactive object watched by the composer.
@@ -268,7 +268,7 @@ export function useChatInputAttachments(
             }
             if (warnIfAttachmentLimitReached()) break;
             pending.push(processAttachment(file, undefined, owner, undefined, (run, ordered) => {
-                // Text references modify the same editor. Keep their selection order.
+                // Keep text thumbnails in selection order.
                 const lane = ordered ? 0 : index++ % lanes.length;
                 const next = lanes[lane]!.then(run);
                 lanes[lane] = next.catch(() => {});
@@ -356,7 +356,7 @@ export function useChatInputAttachments(
         },
         checkValidity(items) {
             // Finder may withhold the MIME type during a drag. Agent intake checks the actual files on drop.
-            if (options.privateIntake?.()) return Array.from(items).some(item => item.kind === 'file');
+            if (options.privateIntake?.() || options.onTextFile) return Array.from(items).some(item => item.kind === 'file');
             return Array.from(items).some(({ type }) => type.startsWith('image/') ||
                 type === 'application/pdf' || type.startsWith('audio/') || type.startsWith('video/') || type === 'Files');
         },

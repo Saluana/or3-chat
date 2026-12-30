@@ -48,7 +48,9 @@ and connectors independently or choose individual tools. Your individual choices
 kept when you suspend a group. Change the defaults for future chats in **Dashboard → Settings → AI Settings**.
 The connector default is also available in **Dashboard → Connectors**.
 
-If the selected model cannot use an enabled plugin or connector, the composer warns you, including in saved local chats. You can switch to a compatible model or continue without those tools.
+If the warning icon appears beside **Send**, hover over it or select it to see what needs attention. If your model cannot use an enabled plugin or connector, you can switch models or continue without those tools.
+
+Use the paperclip or drop a file on the composer to attach it. Select **×** on its thumbnail to remove it from the draft. To refer to a document at a specific point in your message, type **@** and select the document.
 
 Choose a model with the capabilities your request needs. For an image or file, use the attachment control and select a compatible model. Wait for **Send message** to become available while OR3 prepares your attachments. A text-only model cannot be assumed to understand an image. If an attachment cannot be prepared, remove it or reattach the original file and try again. Sent attachments keep their selected filenames, even when two selections share the same file contents.
 

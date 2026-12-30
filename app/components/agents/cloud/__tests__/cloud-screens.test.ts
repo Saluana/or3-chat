@@ -555,6 +555,8 @@ describe('the sidebar and details', () => {
             expect(sidebar.text()).toContain('MuseOffline');
             expect(sidebar.text()).toContain('DotOffline');
             expect(sidebar.text()).toContain('ManualConnected');
+            expect(chat.get('.cloud-composer').text()).not.toContain('Offline');
+            await chat.get('[aria-label="Chat warnings"]').trigger('click');
             expect(chat.get('.cloud-composer').text()).toContain('Offline');
             server.setAgent('grok-1', { lastContactAt: Date.now(), delivery: { ...hook, ready: true } });
             server.setAgent('dot', { delivery: { kind: 'events', ready: true } });
@@ -645,6 +647,8 @@ describe('the sidebar and details', () => {
         const sidebar = mount(CloudAgentRows, { global });
         const chat = await pane();
         expect(sidebar.text()).toContain('Backup only');
+        expect(chat.get('.cloud-composer').text()).not.toContain('Backup only');
+        await chat.get('[aria-label="Chat warnings"]').trigger('click');
         expect(chat.get('.cloud-composer').text()).toContain('Backup only');
         await chat.get('textarea').setValue('Hi Muse');
         await chat.get('textarea').trigger('keydown', { key: 'Enter' });

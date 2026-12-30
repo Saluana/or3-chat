@@ -1,3 +1,4 @@
+import { openComposerWarnings } from './fixtures/composer-warnings';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { expect, test as base, type Locator, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
@@ -1050,6 +1051,7 @@ test('C · reload drops the session key and preserves the blocked draft', async 
 
     await page.reload();
     const notice = page.getByText(`${locked} needs your key again.`, { exact: true }).filter({ visible: true });
+    await openComposerWarnings(page);
     await expect(notice).toBeVisible();
     const beforeBlocked = requests.length;
     const requestsWhileBlocked: string[] = [];
@@ -1059,6 +1061,7 @@ test('C · reload drops the session key and preserves the blocked draft', async 
     page.on('request', recordBlocked);
     await send(page, question);
     await expect(input(page)).toHaveText(question);
+    await openComposerWarnings(page);
     await expect(notice).toBeVisible();
     expect(requests).toHaveLength(beforeBlocked);
     expect((await evidence.counts('after blocked send', 'keyed')).call).toBe(0);
@@ -1076,6 +1079,7 @@ test('C · reload drops the session key and preserves the blocked draft', async 
     await keyedTab.click();
     await expect(page).toHaveURL(keyedChat);
     await expect(input(page)).toHaveText(question);
+    await openComposerWarnings(page);
     await button(page, `Enter key for ${locked}`).click();
     await page.getByLabel(`Key for ${locked}`, { exact: true }).fill(key);
     await button(page, `Connect ${locked}`).click();
@@ -1244,6 +1248,7 @@ function calendarLastUse(page: Page, fixture: CalendarFixture) {
 }
 
 async function restoreCalendarKey(page: Page, sessionKey: string) {
+    await openComposerWarnings(page);
     await button(page, `Enter key for ${calendarName}`).click();
     await page.getByLabel(`Key for ${calendarName}`, { exact: true }).fill(sessionKey);
     await button(page, `Connect ${calendarName}`).click();
@@ -1672,7 +1677,7 @@ const quillFavorite = { ...quillMini, canonical_slug: 'acme/quill-mini-stable' }
 const quillPro = catalogModel('acme/quill-pro', 'Quill Pro', true, '0.000003', '0.000015');
 // Closer in price than Quill Pro, but from another maker.
 const wrenLite = catalogModel('wren/wren-lite', 'Wren Lite', true, '0.00000025', '0.0000007');
-const offerNotice = (page: Page) => page.locator('[data-chat-input] [role="status"]').filter({ hasText: 'can’t use' });
+const offerNotice = (page: Page) => page.getByRole('dialog').getByRole('status').filter({ hasText: 'can’t use' });
 
 /** Picks a model the way a person does: the in-panel picker on narrow composers, the full catalog on wide ones. */
 async function pickCatalogModel(page: Page, entry: { id: string; name: string }, favorite = false) {
@@ -1746,6 +1751,7 @@ test('Model offer · switch only this chat, disclose the price, keep the draft',
     const before = requests.length;
     const calls = (await evidence.counts('before model offer')).call;
     await input(page).fill(question);
+    await openComposerWarnings(page);
     const offer = offerNotice(page);
     const use = offer.getByRole('button', { name: 'Use Quill Pro in this chat', exact: true });
     await expect(offer).toHaveAttribute('aria-live', 'polite');
@@ -1821,6 +1827,7 @@ test('Model offer · with no compatible model, only continue without', async ({ 
 
     const calls = (await evidence.counts('before no-offer send')).call;
     await input(page).fill(question);
+    await openComposerWarnings(page);
     const offer = offerNotice(page);
     await expect(offer.locator('p')).toHaveText(['Quill Mini can’t use Team Notes.']);
     await expect(offer.getByRole('button')).toHaveText(['Continue without Team Notes']);
@@ -1860,9 +1867,10 @@ test('Model offer · keep the image and the connector on the same turn', async (
     });
     await expect(page.getByRole('button', { name: 'Remove image' })).toBeVisible();
     await input(page).fill(question);
+    await openComposerWarnings(page);
     const use = button(page, 'Use Wren Lite in this chat');
     await expect(use).toBeVisible();
-    await expect(offerNotice(page)).toContainText('can’t read these images');
+    await expect(page.getByRole('dialog').getByText('This model can’t read images')).toBeVisible();
     await expect(offerNotice(page)).toContainText('can’t use Team Notes');
     await input(page).press('Enter');
     expect(evidence.requests).toHaveLength(0);
@@ -1982,8 +1990,8 @@ for (const first of ['project', 'preferences'] as const) {
         }
         await release(second);
         await expect(submit).toBeEnabled();
-        await expect(offerNotice(page)).toContainText('Quill Mini can’t use Team Notes.');
         await submit.click();
+        await expect(offerNotice(page)).toContainText('Quill Mini can’t use Team Notes.');
         await expect(button(page, 'Use Quill Pro in this chat')).toBeFocused();
         await expect(input(page)).toHaveText(question);
         expect(evidence.requests).toHaveLength(before);

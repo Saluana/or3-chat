@@ -5,7 +5,7 @@ import { useIcon } from '~/composables/useIcon';
 
 /** Before sending, names this chat's connectors that lost their key on reload.
  * Key entry and turning a connector off both live on its picker row, which the button opens.
- * Uses role="status" like the composer's other pre-send notices, which themes pad. */
+ */
 const props = defineProps<{ chat: ReturnType<typeof useChatConnectorsRead> }>();
 const emit = defineEmits<{ open: [id: string] }>();
 
@@ -15,7 +15,7 @@ const missing = computed(() => props.chat.ready.value ? props.chat.missingKeys.v
 
 <template>
     <div v-if="missing.length" role="status" class="grid gap-2">
-        <div v-for="entry in missing" :key="entry.id" class="chat-composer-notice !flex items-center gap-2.5">
+        <div v-for="entry in missing" :key="entry.id" class="flex items-center gap-2.5">
             <UIcon :name="keyIcon" class="size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
             <p class="min-w-0 flex-1 text-(--md-on-surface)">{{ entry.message }}</p>
             <UButton

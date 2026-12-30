@@ -202,6 +202,8 @@ Open **About** with the sliders beside the attachment button. While a message is
 
 ### Automatic delivery and offline birds
 
+Open the warning icon beside **Send** to check file errors or see whether delivery is **Offline** or **Backup only**. A spinner on the paperclip means files are still being prepared.
+
 A sleeping bird marked **Offline** means automatic delivery has stopped checking in. Choose the sliders beside the attachment button to see connection details. The chat and drafts stay in place. OR3 checks delivery status once a minute while visible and when you return. It uses existing check-ins without sending test messages.
 
 - **Muse** shows **Offline** after three minutes without contact from a previously active hook. A new poll wakes the bird. **Backup only** means the primary hook is quiet but a backup checked within 45 minutes. Messages can still wait in the inbox. Manual chats and hooks awaiting their first poll have no inactivity timeout.

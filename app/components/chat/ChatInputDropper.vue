@@ -12,7 +12,7 @@
                 'chat-input-main--multiline': agentMode || editorMultiline,
                 'chat-input-main--agent': agentMode,
                 'chat-input-main--has-attachments': uploadedImages.length > 0 || largeTextBlocks.length > 0 || attachmentTrayCollapsing,
-                'chat-input-main--has-compat': modelCannotReadAttachments && !streaming,
+                'chat-input-main--has-compat': hasWarnings,
                 'chat-input-main--extra-action': showTouchQuote,
             },
             mainContainerProps?.class || '',
@@ -56,80 +56,24 @@
                 </button>
             </template>
         </Teleport>
+        <!-- Sign-in callbacks must run even while the warning popover is closed. -->
+        <ConnectorReadRecovery v-if="!agentMode && props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
+            ref="recovery" :target="recoveryTarget" :thread-id="props.threadId" :loading="loading"
+            :flush-draft="flushConnectorRecoveryDraft" @recovered="emit('connector-read-recovered', $event)" />
+        <Teleport v-if="agentMode && noticesTarget" :to="noticesTarget">
+            <div v-if="agentComposer.working.value && hasSendableDraft && !agentBlocked &&
+                agentComposer.binding.value?.capabilities.steering && !agentComposer.queue.value.length &&
+                !promptText.trimStart().startsWith('/') && !agentComposer.approvals.value.length"
+                class="agent-notice flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]" @click.stop>
+                <span class="text-(--md-on-surface-variant)">Send after this reply</span>
+                <UButton type="button" size="sm" color="neutral" variant="soft"
+                    @click="sendToAgent(undefined, false, true)">Add to current reply</UButton>
+            </div>
+            <AgentComposerNotices :controller="agentComposer" @confirm="sendToAgent(undefined, true)" />
+        </Teleport>
+        <input v-if="agentMode" ref="agentFileInput" type="file" multiple class="hidden" tabindex="-1" aria-hidden="true"
+            :accept="agentComposer.fileTypes.value" data-agent-file-input @change="onAgentFiles" />
         <ChatComposerLayout>
-            <template #notices v-if="agentMode">
-                <!-- The pane shows these above the box, so it only ever holds the draft. -->
-                <Teleport :to="noticesTarget" :disabled="!noticesTarget">
-                <div v-if="agentComposer.working.value && hasSendableDraft && !agentBlocked &&
-                    agentComposer.binding.value?.capabilities.steering && !agentComposer.queue.value.length &&
-                    !promptText.trimStart().startsWith('/') && !agentComposer.approvals.value.length"
-                    class="agent-notice flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]" @click.stop>
-                    <span class="text-(--md-on-surface-variant)">Send after this reply</span>
-                    <UButton type="button" size="sm" color="neutral" variant="soft"
-                        @click="sendToAgent(undefined, false, true)">Add to current reply</UButton>
-                </div>
-                <AgentComposerNotices :controller="agentComposer" @confirm="sendToAgent(undefined, true)" />
-                </Teleport>
-                <input ref="agentFileInput" type="file" multiple class="hidden" tabindex="-1" aria-hidden="true"
-                    :accept="agentComposer.fileTypes.value" data-agent-file-input @change="onAgentFiles" />
-            </template>
-            <template #notices v-else>
-                <p v-if="!online" role="status" class="text-xs text-(--md-on-surface-variant)">
-                    Offline. Keep drafting here and reconnect for AI replies.
-                </p>
-                <p v-if="unavailableModelMessage" role="status" class="text-xs text-muted">{{ unavailableModelMessage }}
-                    <UButton size="xs" color="neutral" variant="link" @click="showModelCatalog = true">Choose model</UButton>
-                </p>
-                <p v-if="failedAttachmentNames.length" role="alert" class="text-sm text-(--md-error)">
-                    Attachments could not be saved: {{ failedAttachmentNames.join(', ') }}.
-                    Remove and attach those files again.
-                </p>
-                <p v-if="toolPolicyError" role="alert" class="text-xs text-(--md-error)">{{ toolPolicyError }}</p>
-                <div v-if="sendBlock && !(sendBlock.reason === 'unsupported_input' && modelCannotReadAttachments)" role="status" aria-live="polite" class="space-y-2 text-xs">
-                    <p>{{ sendBlock.error || 'Edit the request or choose a larger model.' }}</p>
-                    <div class="flex flex-wrap gap-2">
-                        <UButton v-if="sendBlock.reason !== 'unsupported_input'" size="xs" variant="soft" color="neutral" @click.stop="chatSettingsOpen = true">Chat memory</UButton>
-                        <UButton size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
-                        <UButton v-if="sendBlock.reason === 'context_full' && !('userMessageId' in sendBlock && sendBlock.userMessageId)" size="xs" variant="ghost" color="neutral" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ inspectLossyRequest: true })">Review messages to leave out</UButton>
-                    </div>
-                    <details v-if="lossyPreview" open>
-                        <summary class="cursor-pointer py-2">Leave out {{ lossyPreview.omitted_message_count }} earlier messages for this reply</summary>
-                        <p>Estimated memory use after leaving out messages: {{ lossyPreview.input_tokens.toLocaleString() }} / {{ lossyPreview.effective_context_tokens.toLocaleString() }} · tokens available for the reply: {{ lossyPreview.reply_tokens.toLocaleString() }}</p>
-                        <p>The original history stays saved. This request excludes only the entries below.</p>
-                        <ul class="max-h-40 overflow-y-auto space-y-1 py-2" aria-label="Messages omitted from this request">
-                            <li v-for="row in lossyPreview.omitted_messages" :key="row.position">{{ row.position + 1 }} · {{ row.role === 'user' ? 'You' : row.role === 'assistant' ? 'Assistant' : 'Instructions' }} · {{ row.excerpt }}</li>
-                        </ul>
-                        <div class="flex gap-2">
-                            <UButton size="xs" variant="soft" color="warning" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ lossyConfirmation: lossyPreview })">Send with these omissions</UButton>
-                            <UButton size="xs" variant="ghost" color="neutral" @click.stop="lossyPreview = undefined">Cancel</UButton>
-                        </div>
-                    </details>
-                </div>
-                <!-- A notice sits in its own panel above the draft, so it never reads as part of the message. -->
-                <div v-if="modelCannotReadAttachments && !streaming" role="status" class="chat-composer-notice text-sm">
-                    {{ attachmentWarningMessage }}
-                </div>
-                <div v-if="!modelCannotReadAttachments && toolCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="chat-composer-notice">
-                    <div class="flex items-start gap-2.5">
-                        <UIcon :name="iconNotice" class="mt-px size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
-                        <div class="min-w-0 flex-1 space-y-0.5">
-                            <p class="text-(--md-on-surface)">{{ toolCompatibilityMessage }}</p>
-                            <p v-if="toolModelPriceChange" class="text-(--md-on-surface-variant)">{{ toolModelPriceChange }}</p>
-                            <p v-if="toolModelBillingChange" class="text-(--md-on-surface-variant)">{{ toolModelBillingChange }}</p>
-                        </div>
-                    </div>
-                    <div class="flex flex-wrap gap-2 ps-6.5">
-                        <UButton v-if="toolModelOffer" size="xs" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
-                        <UButton size="xs" variant="outline" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
-                        <UButton v-if="toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
-                    </div>
-                </div>
-                <ChatConnectorKeyNotice :chat="compatibilityConnectors" @open="openConnectorSettings" />
-                <ConnectorReadRecovery v-if="props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
-                    :thread-id="props.threadId" :loading="loading" :flush-draft="flushConnectorRecoveryDraft"
-                    @recovered="emit('connector-read-recovered', $event)" />
-                <ChatProjectChoice :thread-id="props.threadId" />
-            </template>
             <template #editor>
                 <div class="relative">
                     <div
@@ -347,8 +291,59 @@
             <template #send>
                 <AgentContextUsage v-if="agentMode && agentComposer.thread.value?.usage"
                     :usage="agentComposer.thread.value.usage" />
-                <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
-                    ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
+                <ComposerWarnings v-if="hasWarnings" ref="warningButton"
+                    :title="modelCannotReadAttachments ? attachmentWarningTitle : undefined"
+                    @choose-model="openWarningModels">
+                    <p v-if="!online" role="status" class="text-xs text-(--md-on-surface-variant)">
+                        Offline. Keep drafting here and reconnect for AI replies.
+                    </p>
+                    <p v-if="unavailableModelMessage && !modelCannotReadAttachments" role="status" class="text-sm text-muted">{{ unavailableModelMessage }}
+                        <UButton size="xs" color="neutral" variant="link" @click="openWarningModels()">Choose model</UButton>
+                    </p>
+                    <p v-if="failedAttachmentNames.length" role="alert" class="text-sm text-(--md-error)">
+                        Attachments could not be saved: {{ failedAttachmentNames.join(', ') }}.
+                        Remove and attach those files again.
+                    </p>
+                    <p v-if="toolPolicyError" role="alert" class="text-xs text-(--md-error)">{{ toolPolicyError }}</p>
+                    <div v-if="sendBlock && !modelCannotReadAttachments" role="status" aria-live="polite" class="space-y-2 text-xs">
+                        <p>{{ sendBlock.error || 'Edit the request or choose a larger model.' }}</p>
+                        <div class="flex flex-wrap gap-2">
+                            <UButton v-if="sendBlock.reason !== 'unsupported_input'" size="xs" variant="soft" color="neutral" @click.stop="warningButton?.close(); chatSettingsOpen = true">Chat memory</UButton>
+                            <UButton size="xs" variant="ghost" color="neutral" @click.stop="openWarningModels()">Choose model</UButton>
+                            <UButton v-if="sendBlock.reason === 'context_full' && !('userMessageId' in sendBlock && sendBlock.userMessageId)" size="xs" variant="ghost" color="neutral" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ inspectLossyRequest: true })">Review messages to leave out</UButton>
+                        </div>
+                        <details v-if="lossyPreview" open>
+                            <summary class="cursor-pointer py-2">Leave out {{ lossyPreview.omitted_message_count }} earlier messages for this reply</summary>
+                            <p>Estimated memory use after leaving out messages: {{ lossyPreview.input_tokens.toLocaleString() }} / {{ lossyPreview.effective_context_tokens.toLocaleString() }} · tokens available for the reply: {{ lossyPreview.reply_tokens.toLocaleString() }}</p>
+                            <p>The original history stays saved. This request excludes only the entries below.</p>
+                            <ul class="max-h-40 overflow-y-auto space-y-1 py-2" aria-label="Messages omitted from this request">
+                                <li v-for="row in lossyPreview.omitted_messages" :key="row.position">{{ row.position + 1 }} · {{ row.role === 'user' ? 'You' : row.role === 'assistant' ? 'Assistant' : 'Instructions' }} · {{ row.excerpt }}</li>
+                            </ul>
+                            <div class="flex gap-2">
+                                <UButton size="xs" variant="soft" color="warning" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ lossyConfirmation: lossyPreview })">Send with these omissions</UButton>
+                                <UButton size="xs" variant="ghost" color="neutral" @click.stop="lossyPreview = undefined">Cancel</UButton>
+                            </div>
+                        </details>
+                    </div>
+                    <div v-if="toolCompatibilityMessage" role="status" aria-live="polite" class="grid gap-2.5">
+                        <div class="flex items-start gap-2.5">
+                            <UIcon :name="iconNotice" class="mt-px size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
+                            <div class="min-w-0 flex-1 space-y-0.5">
+                                <p class="text-(--md-on-surface)">{{ toolCompatibilityMessage }}</p>
+                                <p v-if="toolModelPriceChange" class="text-(--md-on-surface-variant)">{{ toolModelPriceChange }}</p>
+                                <p v-if="toolModelBillingChange" class="text-(--md-on-surface-variant)">{{ toolModelBillingChange }}</p>
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap gap-2 ps-6.5">
+                            <UButton v-if="toolModelOffer" size="xs" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
+                            <UButton size="xs" variant="outline" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
+                            <UButton v-if="toolModelOffer && !modelCannotReadAttachments" size="xs" variant="ghost" color="neutral" @click.stop="openWarningModels()">Choose model</UButton>
+                        </div>
+                    </div>
+                    <ChatConnectorKeyNotice :chat="compatibilityConnectors" @open="openConnectorSettings" />
+                    <ChatProjectChoice v-if="projectChoices.length" :thread-id="props.threadId" :choices="projectChoices" />
+                    <div v-if="recovery?.hasPending" ref="recoveryTarget" />
+                </ComposerWarnings>
                 <UButton v-if="showTouchQuote" key="quote" data-quote-control
                         type="button" color="primary" class="passage-quote-button"
                         :icon="iconQuote"
@@ -374,7 +369,7 @@
                         :disabled="
                             agentMode
                                 ? agentBlocked || !hasSendableDraft
-                                : !!unavailableModelMessage || modelCannotReadAttachments ||
+                                : !!unavailableModelMessage || modelCannotReadAttachments || failedAttachmentNames.length > 0 ||
                                     sendBusy ||
                                     !!toolPolicyError ||
                                     viewOnly ||
@@ -443,8 +438,9 @@
             </div>
             <!-- Document and audio attachments -->
             <div
-                v-for="file in fileAttachments"
+                v-for="file in fileTiles"
                 :key="file.key"
+                :data-file-id="file.fileId"
                 :class="[
                     'chat-input-attachment-pdf-container relative group aspect-square overflow-hidden rounded-[var(--md-border-radius-small,var(--md-border-radius))] flex items-center justify-center border-[length:var(--md-border-width)] border-default bg-(--md-surface) p-2 text-center',
                     attachmentPdfContainerProps?.class || '',
@@ -457,31 +453,31 @@
                 "
             >
                 <div
-                    class="chat-input-attachment-pdf-inner flex flex-col items-center justify-center w-full h-full"
+                    class="chat-input-attachment-pdf-inner flex flex-col items-start justify-center gap-1 min-w-0 w-full h-full text-left"
                     @click.stop
                 >
                     <span
-                        class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase text-(--md-on-surface-variant) mb-0.5"
-                        >{{ FILE_LABELS[file.kind] }}</span
+                        class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase text-(--md-on-surface-variant)"
+                        >{{ file.label }}</span
                     >
                     <span
                         :id="`${attachmentNameId}-${file.index}`"
-                        class="chat-input-attachment-pdf-inner-name text-[11px] leading-snug line-clamp-2 px-1 wrap-break-word"
+                        class="chat-input-attachment-pdf-inner-name text-[11px] leading-snug line-clamp-2 w-full wrap-anywhere"
                         :title="file.name"
                         >{{ file.name }}</span
                     >
                 </div>
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
-                    @click.stop="removeImage(file.index)"
+                    @click.stop="file.remove()"
                     :disabled="loading && !canQueue"
-                    :aria-label="`Remove ${file.kind === 'pdf' ? 'PDF' : FILE_LABELS[file.kind].toLowerCase()}`"
+                    :aria-label="file.removeLabel"
                     :aria-describedby="`${attachmentNameId}-${file.index}`"
                 />
             </div>
             <!-- Large Text Blocks -->
             <div
-                v-for="(block, tIndex) in largeTextBlocks"
+                v-for="{ block, index: tIndex } in pastedBlocks"
                 :key="'txt-' + block.id"
                 :class="[
                     'chat-input-attachment-text-container relative group col-span-2 rounded-xl overflow-hidden flex items-center justify-center bg-(--md-surface-container-low) p-2 text-center',
@@ -623,11 +619,12 @@ import {
     unregisterPaneInput,
 } from '~/composables/chat/useChatInputBridge';
 import type { UploadedImage } from '~/components/chat/chat-input/types';
+import { textBlock } from './chat-input/attachment-preview';
 import type { ChatInputSendPayload } from './chat-input/send-payload';
 import { releaseAttachment, useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
 import { importChatTextAttachment, type StoredAttachmentSource } from '~/components/chat/file-upload-utils';
 import { FileOriginalUnavailableError } from '~/db/files-util';
-import AttachmentCompatibilityPopover from './AttachmentCompatibilityPopover.vue';
+import ComposerWarnings from './ComposerWarnings.vue';
 import ChatComposerLayout from './ChatComposerLayout.vue';
 import AgentComposerNotices from '~/components/agents/AgentComposerNotices.vue';
 import AgentComposerControls from '~/components/agents/AgentComposerControls.vue';
@@ -640,7 +637,7 @@ import { SIGN_IN_PROMPT, useSignInGate } from '~/composables/auth/useSignInGate'
 import { VIEW_ONLY_NOTICE, useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
 import { isBackgroundStreamingEnabled } from '~/utils/chat/background-job-transport';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
-import { useChatProjectOwner, useChatProjectToolSettings } from '~/composables/projects/useChatProjectOwner';
+import { useAmbiguousChatProjects, useChatProjectOwner, useChatProjectToolSettings } from '~/composables/projects/useChatProjectOwner';
 import { useChatAttachmentDisplay } from '~/composables/chat/useChatAttachmentDisplay';
 import { useChatInputTheme } from '~/composables/chat/useChatInputTheme';
 import {
@@ -884,7 +881,7 @@ const props = defineProps<{
     compactThread?: () => Promise<void>;
     compactionBlockedReason?: string;
     compactionState?: import('~/composables/chat/useThreadCompaction').ThreadCompactionState;
-    /** Where an agent chat's notices go. Without it they stay in the composer. */
+    /** The pane owns queued messages and agent decisions outside the composer. */
     noticesTarget?: HTMLElement;
     /** Whether the owner can see this request. If not, brings it into view. */
     showRequest?: (approvalId: string) => boolean;
@@ -1342,6 +1339,7 @@ async function openChatSettings() {
 // The connector key notice opens settings on that connector's row.
 const settingsConnectorId = ref<string | null>(null);
 function openConnectorSettings(id: string) {
+    warningButton.value?.close();
     settingsConnectorId.value = id;
     chatSettingsOpen.value = true;
 }
@@ -1506,21 +1504,16 @@ const {
     maxFiles: MAX_IMAGES,
     privateIntake: () => agentMode.value ? agentComposer.addFiles : undefined,
     ownerKey: () => props.tabId ?? props.threadId,
-    onImageAdd: (attachment) => {
-        emit('image-add', attachment);
-        if (unsupportedAttachment(attachment)) {
-            toast.add({ id: 'attachment-compatibility', title: 'Attachment needs another model', description: attachmentWarningMessage.value, color: 'warning' });
-        }
-    },
+    onImageAdd: (attachment) => emit('image-add', attachment),
     onImageRemove: (index) => { if (!agentMode.value) emit('image-remove', index); },
     onTextFile: async (file: File, owner) => {
         owner.assertCurrent();
         const initiatingTab = props.tabId;
         const post = await importChatTextAttachment(file, owner);
         if (componentDisposed || props.tabId !== initiatingTab) throw new Error('File saved in Files; the originating chat is no longer open.');
-        if (!await insertReference({ id: post.id, source: 'file', label: post.title })) {
-            throw new Error('File saved in Files. Enable mentions to insert a chat reference.');
-        }
+        owner.assertCurrent();
+        if (!isMentionSourceEnabled('documents')) throw new Error('File saved in Files. Enable mentions to insert a chat reference.');
+        largeTextBlocks.value.push({ ...textBlock(`@${post.title}`), preview: post.title, fileId: post.id });
     },
 });
 const agentComposer = useAgentComposer({
@@ -2204,6 +2197,21 @@ const FILE_LABELS = { image: 'Image', pdf: 'PDF', audio: 'Audio', video: 'Video'
 const { imageAttachments, fileAttachments } =
     useChatAttachmentDisplay(uploadedImages);
 
+const indexedBlocks = computed(() => largeTextBlocks.value.map((block, index) => ({ block, index })));
+const pastedBlocks = computed(() => indexedBlocks.value.filter(({ block }) => !block.fileId));
+const fileTiles = computed(() => [
+    ...fileAttachments.value.map(file => ({
+        key: file.key, fileId: undefined, name: file.name, index: file.index, label: FILE_LABELS[file.kind],
+        removeLabel: `Remove ${file.kind === 'pdf' ? 'PDF' : FILE_LABELS[file.kind].toLowerCase()}`,
+        remove: () => removeImage(file.index),
+    })),
+    ...indexedBlocks.value.filter(({ block }) => block.fileId).map(({ block, index }) => ({
+        key: block.id, fileId: block.fileId, name: block.preview, index: block.id,
+        label: block.preview.match(/\.(txt|md|csv)$/i)?.[1] ?? 'Text',
+        removeLabel: `Remove ${block.preview}`, remove: () => removeTextBlock(index),
+    })),
+]);
+
 const attachmentGroup = shallowRef<{ $el: HTMLElement } | null>(null);
 const attachmentTray = computed(() => attachmentGroup.value?.$el);
 const canScrollLeft = ref(false);
@@ -2404,7 +2412,14 @@ const attachmentWarningTitle = computed(() => {
     return `This model can’t read ${media}`;
 });
 const attachmentWarningMessage = computed(() => `${attachmentWarningTitle.value}. Switch models or remove the attachment to send.`);
-const attachmentWarningButton = ref<InstanceType<typeof AttachmentCompatibilityPopover> | null>(null);
+const warningButton = ref<InstanceType<typeof ComposerWarnings> | null>(null);
+const recovery = ref<{ hasPending: boolean } | null>(null);
+const recoveryTarget = ref<HTMLElement | null>(null);
+const projectChoices = useAmbiguousChatProjects(ordinaryThreadId);
+function openWarningModels() {
+    warningButton.value?.close();
+    showModelCatalog.value = true;
+}
 const compatibilityConnectors = useChatConnectorsRead(toolScope, composerTools);
 const projectToolSettings = useChatProjectToolSettings(ordinaryThreadId);
 const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
@@ -2517,7 +2532,7 @@ const toolModelBillingChange = computed(() => {
         ? `Uses this workspace’s ${provider} key.`
         : `Uses your ${provider} key.`;
 });
-const compatibilityNotice = ref<HTMLElement | null>(null);
+const missingConnectorKey = computed(() => compatibilityConnectors.ready.value && compatibilityConnectors.missingKeys.value.length > 0);
 // Either choice removes the notice, so the draft takes focus back.
 function resolveToolBlock(modelId?: string) {
     if (modelId) {
@@ -2526,6 +2541,7 @@ function resolveToolBlock(modelId?: string) {
     } else {
         toolsAcknowledged.value = true;
     }
+    warningButton.value?.close();
     editor.value?.commands.focus('end');
 }
 const toolCompatibilityMessage = computed(() => {
@@ -2534,6 +2550,11 @@ const toolCompatibilityMessage = computed(() => {
     return `${name} can’t use ${blockedToolsLabel.value}.${toolModelOffer.value ? ` ${toolModelOfferName.value} can.` : ''}`;
 });
 const modelCompatibilityMessage = computed(() => modelCannotReadAttachments.value ? attachmentWarningMessage.value : toolCompatibilityMessage.value);
+const hasWarnings = computed(() => !agentMode.value && Boolean(
+    !online.value || unavailableModelMessage.value || failedAttachmentNames.value.length || toolPolicyError.value ||
+    sendBlock.value || modelCompatibilityMessage.value || missingConnectorKey.value ||
+    projectChoices.value.length || recovery.value?.hasPending
+));
 watch([selectedModel, () => props.threadId], () => { toolsAcknowledged.value = false; });
 watch([() => props.threadId, () => props.contextRevision, selectedModel, modelVariant,
     thinkingEnabled, reasoningEffort, promptText, stagedPromptId, promptSelectionRevision, aiSettings,
@@ -2597,12 +2618,16 @@ async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfir
     if (agentMode.value) return sendToAgent(explicitText);
     const result = await performSend(decision, explicitText);
     if (explicitText !== undefined) return result;
-    // A blocked send moves keyboard focus to the notice's first way forward.
-    if (result.status === 'rejected' && result.reason === 'client_limit' && modelCompatibilityMessage.value)
-        void nextTick(() => modelCannotReadAttachments.value ? attachmentWarningButton.value?.focus() : compatibilityNotice.value?.querySelector('button')?.focus());
     if ((result.status === 'rejected' || result.status === 'failed') && ['context_full', 'model_metadata_unavailable', 'invalid_context_limit', 'invalid_output_limit', 'unsupported_input'].includes(result.reason)) {
         sendBlock.value = result;
         if (result.status === 'rejected') lossyPreview.value = result.lossyPreview;
+        await nextTick();
+        warningButton.value?.show();
+    } else if (result.status === 'rejected' && (
+        (result.reason === 'client_limit' && (modelCompatibilityMessage.value || failedAttachmentNames.value.length)) ||
+        (result.reason === 'unavailable' && (unavailableModelMessage.value || toolPolicyError.value || !online.value || missingConnectorKey.value))
+    )) {
+        warningButton.value?.show();
     } else if (result.status === 'rejected' && result.reason === 'unavailable' && result.error) {
         // The draft is kept; say why it did not send instead of ignoring the Enter.
         toast.add({ title: 'Message not sent', description: result.error, color: 'warning', duration: 3500 });
@@ -2642,7 +2667,7 @@ const performSend = async (
         return { status: 'rejected', reason: 'missing_credentials' };
     }
     if (
-        !independent && !queued && !guardPendingAttachmentSend(attachments.value, toast, {
+        !independent && !queued && !guardPendingAttachmentSend(attachments.value, failedAttachmentNames.value.length ? null : toast, {
             pendingTextImports: pendingTextImports.value,
             description: 'Please wait for attachments to finish before sending.',
             duration: 2600,
@@ -2693,9 +2718,8 @@ const performSend = async (
         // Programmatic text is literal text, never editor HTML or the user's mentions.
         const submittedText = queued?.draft.text ?? (independent ? explicitText : promptText.value);
         const editorJson = queued ? queued.draft.editorJson : independent ? undefined : editor.value?.getJSON() ?? pendingRestoredEditorJson;
-        const submittedEditorDoc = structuredClone(editorJson ?? plainTextDoc(submittedText));
+        const draftDoc: JSONContent = structuredClone(editorJson ?? plainTextDoc(submittedText));
         const submittedQuotes = queued ? queued.draft.quotes ?? [] : independent ? [] : quotes.value.slice();
-        const messageText = independent ? explicitText : [formatQuotes(submittedQuotes), submittedText].filter(Boolean).join('\n\n');
         const submittedAttachments = queued?.attachments ?? (independent ? [] : attachments.value.slice());
         const submittedLargeTexts = queued?.draft.largeTextBlocks ?? (independent ? [] : largeTextBlocks.value.slice());
         const submittedTabId = props.tabId; const submittedThreadId = props.threadId;
@@ -2710,7 +2734,7 @@ const performSend = async (
         if (after) {
             if (submittedScope.key !== tabDrafts.scope().key || restoringDraft.value ||
                 !chatQueue.enqueue({
-                    version: 1, text: submittedText, editorJson: submittedEditorDoc, quotes: submittedQuotes,
+                    version: 1, text: submittedText, editorJson: draftDoc, quotes: submittedQuotes,
                     attachments: submittedAttachments, largeTextBlocks: submittedLargeTexts,
                     composer: { ...submittedSettings, reasoningEffort: submittedSettings.reasoningEffort ?? undefined },
                     updatedAt: Date.now(),
@@ -2721,6 +2745,21 @@ const performSend = async (
             if (steer) emit('stop-stream');
             return { status: 'accepted', requestId: 'queued' };
         }
+        // Materialize file references only on the outgoing copy. Drafts and queued
+        // edits keep the original editor document and independently removable tiles.
+        const submittedEditorDoc = { ...draftDoc, content: [...(draftDoc.content ?? [])] };
+        const files = submittedLargeTexts.filter(block => block.fileId);
+        const fileLabels = files.map(block => block.text).join(' ');
+        if (files.length) {
+            const content: JSONContent[] = [];
+            for (const file of files) {
+                if (content.length) content.push({ type: 'text', text: ' ' });
+                content.push({ type: 'mention', attrs: { id: file.fileId, source: 'file', label: file.preview } });
+            }
+            submittedEditorDoc.content.push({ type: 'paragraph', content });
+        }
+        const messageText = independent ? explicitText :
+            [formatQuotes(submittedQuotes), submittedText, fileLabels].filter(Boolean).join('\n\n');
         // Programmatic sends, queued follow-ups and previews never own the live draft.
         const ownsDraft = !independent && !queued && !decision.inspectLossyRequest;
         if (ownsDraft) {
@@ -2757,7 +2796,7 @@ const performSend = async (
                 text: messageText,
                 images: submittedAttachments, // backward compatibility
                 attachments: submittedAttachments,
-                largeTexts: submittedLargeTexts,
+                largeTexts: submittedLargeTexts.filter(block => !block.fileId),
                 registerResult: (result, acceptance = result) => {
                     submission.result = result;
                     submission.acceptance = acceptance;
@@ -2795,9 +2834,9 @@ const performSend = async (
             if (!accepted && untouched && (!saved || current === saved)) {
                 quotes.value = submittedQuotes;
                 promptText.value = submittedText;
-                if (editor.value) editor.value.commands.setContent(submittedEditorDoc, { emitUpdate: false });
+                if (editor.value) editor.value.commands.setContent(draftDoc, { emitUpdate: false });
                 else {
-                    pendingRestoredEditorJson = submittedEditorDoc;
+                    pendingRestoredEditorJson = draftDoc;
                     syncFallbackElementText(submittedText);
                 }
                 replaceDraft(submittedAttachments, submittedLargeTexts);
@@ -2824,14 +2863,15 @@ const performSend = async (
         const clearedThread = props.threadId;
         try {
             const result = await sendResult;
-            if (result.status === 'failed' && result.recoverPrompt && submittedText &&
+            if (result.status === 'failed' && result.recoverPrompt && (submittedText || files.length) &&
                 !componentDisposed && submittedWorkspaceGeneration === getWorkspaceGeneration() &&
                 submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
                 props.threadId === clearedThread && composerRevision === clearedRevision &&
                 !promptText.value && !attachments.value.length && !largeTextBlocks.value.length) {
                 // Keep a recoverable draft, never a second persisted turn.
-                if (editor.value) editor.value.commands.setContent(contentForEditor(submittedEditorDoc, editor.value as Editor), { emitUpdate: true });
+                if (editor.value) editor.value.commands.setContent(contentForEditor(draftDoc, editor.value as Editor), { emitUpdate: true });
                 else setText(submittedText);
+                largeTextBlocks.value = files;
             }
             return result;
         } catch (error) {
