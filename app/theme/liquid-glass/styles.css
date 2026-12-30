@@ -2843,7 +2843,7 @@ html[data-theme='liquid-glass'] #sidebar .sb-group-header-action {
 /* Dashboard list rows: hover is a rounded lens inset in the card, concentric
    with its 22px corners (6px gap, 16px radius). A press deepens the fill instead
    of scaling, so the row's content never shifts. */
-html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list {
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list:not(.dashboard-list--form) {
     padding: 6px;
 }
 html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-row {

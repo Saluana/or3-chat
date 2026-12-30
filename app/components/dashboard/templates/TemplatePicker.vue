@@ -43,20 +43,30 @@ const single = computed({
         draft.value = id ? [id] : [];
     },
 });
-const previewStyle = ref<Record<string, string>>({});
+const appearance = computed(() => single.value ? props.appearances[single.value] : undefined);
+const preview = ref<{ base: string; mode: 'light' | 'dark'; style: Record<string, string> }>();
+const previewFailed = ref(false);
 const theme = useNuxtApp().$theme as ThemePlugin;
 watch(
-    [single, mode],
-    async ([id, m], _, onCleanup) => {
-        const palette = id && props.appearances[id];
-        if (!palette) return;
+    [appearance, mode],
+    async ([palette, m], _, onCleanup) => {
+        previewFailed.value = false;
+        if (!palette) {
+            preview.value = undefined;
+            return;
+        }
         let current = true;
         onCleanup(() => {
             current = false;
         });
-        const style = await appearanceStyle(theme, palette, m);
-        if (!current) return;
-        previewStyle.value = style;
+        try {
+            const style = await appearanceStyle(theme, palette, m);
+            if (current) preview.value = { base: palette.base, mode: m, style };
+        } catch {
+            if (!current) return;
+            preview.value = undefined;
+            previewFailed.value = true;
+        }
     },
     { immediate: true },
 );
@@ -73,109 +83,115 @@ const noun = computed(() => labels[props.category].toLowerCase());
 const filtered = computed(() => search.value.trim() !== '' || filter.value !== 'all');
 </script>
 <template>
-    <div class="template-picker flex flex-col gap-5">
-        <div
-            v-if="category === 'appearance'"
-            class="grid gap-5 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]"
-        >
-            <section class="dashboard-list-group" aria-labelledby="template-theme-heading">
-                <h3 id="template-theme-heading" class="dashboard-list-heading">Theme</h3>
-                <div class="dashboard-list" role="group" aria-labelledby="template-theme-heading">
-                    <DashboardListRow
-                        v-for="item in items"
-                        :key="item.id"
-                        :label="item.label"
-                        :description="item.description ? 'Based on ' + item.description : undefined"
-                        :selected="single === item.id"
-                        @click="single = item.id"
+    <div class="template-picker flex min-h-0 flex-1 flex-col">
+        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain -mx-1 px-1 pb-5 space-y-5">
+            <div
+                v-if="category === 'appearance'"
+                class="grid gap-5 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]"
+            >
+                <section class="dashboard-list-group" aria-labelledby="template-theme-heading">
+                    <h3 id="template-theme-heading" class="dashboard-list-heading">Theme</h3>
+                    <div class="dashboard-list" role="group" aria-labelledby="template-theme-heading">
+                        <DashboardListRow
+                            v-for="item in items"
+                            :key="item.id"
+                            :label="item.label"
+                            :description="item.description ? 'Based on ' + item.description : undefined"
+                            :selected="single === item.id"
+                            @click="single = item.id"
+                        />
+                    </div>
+                </section>
+                <section class="dashboard-list-group min-w-0" aria-label="Appearance preview">
+                    <div class="flex justify-end">
+                        <UTabs
+                            v-model="mode"
+                            :content="false"
+                            size="xs"
+                            :items="[
+                                { label: 'Light', value: 'light', icon: 'i-lucide-sun' },
+                                { label: 'Dark', value: 'dark', icon: 'i-lucide-moon' },
+                            ]"
+                            aria-label="Preview color mode"
+                        />
+                    </div>
+                    <ColorPalettePreview
+                        v-if="preview"
+                        :preview-theme="preview.base"
+                        :preview-style="preview.style"
+                        :preview-mode="preview.mode"
                     />
-                </div>
-            </section>
-            <section class="dashboard-list-group min-w-0" aria-label="Appearance preview">
-                <div class="flex justify-end">
-                    <UTabs
-                        v-model="mode"
-                        :content="false"
-                        size="xs"
-                        :items="[
-                            { label: 'Light', value: 'light', icon: 'i-lucide-sun' },
-                            { label: 'Dark', value: 'dark', icon: 'i-lucide-moon' },
-                        ]"
-                        aria-label="Preview color mode"
+                    <p v-else-if="previewFailed" role="status" class="text-sm text-muted">Couldn’t load this preview.</p>
+                </section>
+            </div>
+            <template v-else>
+                <div class="flex flex-col gap-3">
+                    <TemplatePickerSearch
+                        v-model:search="search"
+                        v-model:order="order"
+                        :label="'Search ' + noun"
                     />
-                </div>
-                <div :class="mode" :style="previewStyle"><ColorPalettePreview /></div>
-            </section>
-        </div>
-        <template v-else>
-            <div class="flex flex-col gap-3">
-                <TemplatePickerSearch
-                    v-model:search="search"
-                    v-model:order="order"
-                    :label="'Search ' + noun"
-                />
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <UTabs
-                        v-model="filter"
-                        :content="false"
-                        size="xs"
-                        :items="[
-                            { label: 'All', value: 'all' },
-                            { label: 'Selected', value: 'selected' },
-                        ]"
-                        aria-label="Filter items"
-                    />
-                    <div v-if="visible.length" class="flex gap-1">
-                        <UButton v-if="filter === 'all'" size="xs" color="neutral" variant="ghost" @click="selectVisible(true)"
-                            >{{ filtered ? 'Select results' : 'Select all' }}</UButton
-                        >
-                        <UButton size="xs" color="neutral" variant="ghost" @click="selectVisible(false)"
-                            >{{ filtered ? 'Clear results' : 'Clear all' }}</UButton
-                        >
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <UTabs
+                            v-model="filter"
+                            :content="false"
+                            size="xs"
+                            :items="[
+                                { label: 'All', value: 'all' },
+                                { label: 'Selected', value: 'selected' },
+                            ]"
+                            aria-label="Filter items"
+                        />
+                        <div v-if="visible.length" class="flex gap-1">
+                            <UButton v-if="filter === 'all'" size="xs" color="neutral" variant="ghost" @click="selectVisible(true)"
+                                >{{ filtered ? 'Select results' : 'Select all' }}</UButton
+                            >
+                            <UButton size="xs" color="neutral" variant="ghost" @click="selectVisible(false)"
+                                >{{ filtered ? 'Clear results' : 'Clear all' }}</UButton
+                            >
+                        </div>
                     </div>
                 </div>
-            </div>
-            <div class="dashboard-list" role="group" :aria-label="labels[category]">
-                <label
-                    v-for="item in visible"
-                    :key="item.id"
-                    class="dashboard-list-row template-option"
-                    :class="{
-                        'template-option--checked': draft.includes(item.id),
-                        'template-option--name-only': category === 'connectors' && !item.description,
-                    }"
-                >
-                    <UCheckbox
-                        :ui="{ base: 'app-modal-row-target' }"
-                        :model-value="draft.includes(item.id)"
-                        class="template-option-checkbox mt-0.5 self-start"
-                        @update:model-value="toggle(item.id)"
-                    />
-                    <span class="dashboard-list-text">
-                        <span class="dashboard-list-label">{{ item.label }}</span>
-                        <span v-if="item.description" class="dashboard-list-description">{{
-                            item.description
-                        }}</span>
-                    </span>
-                </label>
-                <div v-if="!visible.length" class="flex flex-col items-center gap-1 px-6 py-10 text-center">
-                    <UIcon name="i-lucide-search-x" class="size-6 text-muted" aria-hidden="true" />
-                    <p class="text-sm font-medium">
-                        {{
-                            search
-                                ? 'No matching items.'
-                                : filter === 'selected'
-                                  ? 'Nothing selected.'
-                                  : 'No ' + noun + ' in this workspace yet.'
-                        }}
-                    </p>
-                    <p v-if="search" class="text-[13px] text-muted">Try a different search term.</p>
+                <div class="dashboard-list" role="group" :aria-label="labels[category]">
+                    <label
+                        v-for="item in visible"
+                        :key="item.id"
+                        class="dashboard-list-row template-option"
+                        :class="{
+                            'template-option--checked': draft.includes(item.id),
+                            'template-option--name-only': category === 'connectors' && !item.description,
+                        }"
+                    >
+                        <UCheckbox
+                            :ui="{ base: 'app-modal-row-target' }"
+                            :model-value="draft.includes(item.id)"
+                            class="template-option-checkbox mt-0.5 self-start"
+                            @update:model-value="toggle(item.id)"
+                        />
+                        <span class="dashboard-list-text">
+                            <span class="dashboard-list-label">{{ item.label }}</span>
+                            <span v-if="item.description" class="dashboard-list-description">{{
+                                item.description
+                            }}</span>
+                        </span>
+                    </label>
+                    <div v-if="!visible.length" class="flex flex-col items-center gap-1 px-6 py-10 text-center">
+                        <UIcon name="i-lucide-search-x" class="size-6 text-muted" aria-hidden="true" />
+                        <p class="text-sm font-medium">
+                            {{
+                                search
+                                    ? 'No matching items.'
+                                    : filter === 'selected'
+                                      ? 'Nothing selected.'
+                                      : 'No ' + noun + ' in this workspace yet.'
+                            }}
+                        </p>
+                        <p v-if="search" class="text-[13px] text-muted">Try a different search term.</p>
+                    </div>
                 </div>
-            </div>
-        </template>
-        <footer
-            class="sticky bottom-0 z-10 -mx-1 flex items-center justify-between gap-3 border-t border-default bg-(--md-surface) px-1 py-4"
-        >
+            </template>
+        </div>
+        <footer class="flex shrink-0 items-center justify-between gap-3 border-t border-default py-4">
             <span class="text-sm text-muted" aria-live="polite">{{
                 category === 'appearance' ? '' : draft.length + ' of ' + items.length + ' selected'
             }}</span>

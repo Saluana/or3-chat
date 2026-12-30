@@ -2672,3 +2672,31 @@ test('theme color preview keeps the sample rename dialog open during color edits
     await expect(chatTitle).toBeHidden();
     await expect(preview.getByRole('button', { name: 'Actions for Trip notes' })).toBeFocused();
 });
+
+test('Liquid Glass keeps tool controls inset and rejects invalid context edits', async ({ page }) => {
+    await openResponsiveChat(page, 'liquid-glass', 'dark');
+    await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+    await page.locator('#dashboard-sidebar, #dashboard-plugin-grid').getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: /^AI Settings/ }).click();
+    await page.getByRole('button', { name: /Tool round limit/ }).click();
+    const card = page.locator('.dashboard-list--form');
+    await expect(card).toBeVisible();
+    for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 800 });
+        await expect.poll(() => card.evaluate(el => {
+            const css = getComputedStyle(el);
+            return Math.min(...[css.paddingLeft, css.paddingRight, css.paddingTop, css.paddingBottom].map(v => parseFloat(v)));
+        })).toBeGreaterThanOrEqual(14);
+        await expect(card.getByRole('button', { name: 'Save limit' })).toBeInViewport();
+    }
+    await page.getByRole('button', { name: 'Back to AI Settings' }).click();
+    await page.getByRole('button', { name: /Context limit/ }).click();
+    const input = page.getByLabel('Maximum context tokens');
+    await input.fill('4096');
+    await input.pressSequentially('abc');
+    await expect(input).toHaveValue('4096');
+    await input.fill('-1');
+    await expect(input).toHaveValue('4096');
+    await input.clear();
+    await expect(input).toHaveValue('');
+});

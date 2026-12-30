@@ -5,6 +5,13 @@ import { createSidebarModalProps } from '~/components/sidebar/modalProps';
 import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 
+// A publisher can preview another theme without changing the dashboard theme.
+defineProps<{
+    previewTheme?: string;
+    previewStyle?: Record<string, string>;
+    previewMode?: 'light' | 'dark';
+}>();
+
 type SampleKind = 'chat' | 'document';
 
 const selected = ref<SampleKind>('chat');
@@ -66,7 +73,13 @@ function saveRename() {
 <template>
     <section class="palette-preview" :aria-labelledby="`${id}-heading`">
         <h3 :id="`${id}-heading`" class="preview-heading">Live preview</h3>
-        <div ref="frame" class="preview-frame">
+        <div
+            ref="frame"
+            class="preview-frame"
+            :data-preview-theme="previewTheme"
+            :class="previewMode"
+            :style="previewStyle"
+        >
             <div class="preview-workspace" :inert="Boolean(rename)">
                 <div class="preview-sidebar" role="group" aria-label="Sample items">
                     <div class="preview-brand">
@@ -128,7 +141,9 @@ function saveRename() {
                     </div>
                     <template v-if="selected === 'chat'">
                         <div class="preview-conversation">
-                            <p class="preview-bubble cm-user bg-primary text-(--md-on-primary)" :class="bubbleOverrides?.class">What should I pack?</p>
+                            <p class="preview-bubble"
+                                :class="previewTheme ? undefined : ['cm-user bg-primary text-(--md-on-primary)', bubbleOverrides?.class]"
+                            >What should I pack?</p>
                             <p class="preview-assistant">A rain jacket and a small daypack.</p>
                         </div>
                         <div class="preview-composer" aria-hidden="true">
@@ -140,7 +155,7 @@ function saveRename() {
                         </div>
                     </template>
                     <template v-else>
-                        <div class="preview-toolbar document-toolbar-surface" aria-hidden="true">
+                        <div class="preview-toolbar" :class="{ 'document-toolbar-surface': !previewTheme }" aria-hidden="true">
                             <span>Text</span>
                             <UIcon :name="boldIcon" class="size-4" />
                             <UIcon :name="listIcon" class="size-4" />
@@ -179,14 +194,13 @@ function saveRename() {
     -webkit-backdrop-filter: var(--app-assistant-message-backdrop, none);
     backdrop-filter: var(--app-assistant-message-backdrop, none);
 }
-:global(html[data-assistant-surface] .preview-assistant) {
+:global(html[data-assistant-surface] .preview-frame:not([data-preview-theme]) .preview-assistant) {
     padding: 0.5rem 0.75rem;
     background: var(--app-assistant-message-bg);
     border-radius: var(--md-border-radius-large, var(--md-border-radius));
 }
 
 .palette-preview {
-    --preview-divider: var(--md-border-width) solid var(--md-border-color);
     container-type: inline-size;
     min-width: 0;
     color: var(--md-on-surface);
@@ -198,6 +212,7 @@ function saveRename() {
     font-weight: 650;
 }
 .preview-frame {
+    --preview-divider: var(--md-border-width) solid var(--md-border-color);
     position: relative;
     display: grid;
     isolation: isolate;
@@ -223,7 +238,8 @@ function saveRename() {
     border-start-start-radius: inherit;
     border-start-end-radius: inherit;
 }
-.dark .preview-sidebar {
+.dark .preview-frame:not([data-preview-theme]) .preview-sidebar,
+:where(.preview-frame.dark) .preview-sidebar {
     background: var(--app-sidebar-bg-color, var(--md-surface-container-low));
 }
 .preview-brand {
@@ -347,6 +363,86 @@ function saveRename() {
     padding: 0.45rem clamp(0.45rem, 8cqi, 2.5rem);
     background: var(--md-dialog-backdrop);
     border-radius: inherit;
+}
+
+/* Use the selected palette inside the frame. The surrounding labels and controls
+   stay in the dashboard's own mode. */
+[data-preview-theme] {
+    aspect-ratio: 4 / 3;
+    min-height: 17rem;
+    color: var(--md-on-surface);
+    font-family: var(--font-sans);
+    box-shadow: inset 0 0 0 1px var(--md-border-color);
+
+    .preview-bubble {
+        background: var(--md-surface-container-high);
+        color: var(--md-on-surface);
+    }
+    .preview-assistant { backdrop-filter: none; }
+    .preview-tab { margin-bottom: 0.65rem; }
+    .preview-composer { padding-block: 0.35rem; }
+    .preview-item:hover, .preview-more:hover { background: var(--md-surface-hover); }
+}
+[data-preview-theme='blank'] {
+    .preview-composer {
+        border-radius: 999px;
+        border: 1px solid var(--md-border-color);
+        box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+    }
+    .preview-send { border-radius: 50%; }
+}
+[data-preview-theme='carbon'] {
+    .preview-tab { background: var(--md-on-surface); color: var(--md-surface); }
+    .preview-row.is-selected { box-shadow: inset 3px 0 var(--md-primary); }
+    .preview-composer {
+        padding: 0 0 0 0.6rem;
+        border: 0;
+        border-bottom: 1px solid var(--md-outline);
+        background: var(--md-surface-container);
+    }
+    .preview-send { width: 2.25rem; height: 2.25rem; }
+}
+[data-preview-theme='material'] {
+    .preview-tab, .preview-row.is-selected, .preview-bubble {
+        background: var(--md-secondary-container);
+        color: var(--md-on-secondary-container);
+        border-radius: 999px;
+    }
+    .preview-tab { border: 0; margin: 0.4rem 0.6rem; width: fit-content; max-width: calc(100% - 1.2rem); }
+    .preview-composer { border: 0; background: var(--md-surface-container-high); border-radius: 999px; }
+    .preview-send { border-radius: 50%; }
+}
+[data-preview-theme='liquid-glass'] {
+    --preview-glass: color-mix(in srgb, var(--md-surface) 64%, transparent);
+    --preview-rim: inset 0 1px 0 rgb(255 255 255 / 30%), 0 0 0 1px var(--md-border-color), 0 3px 10px rgb(0 0 0 / 9%);
+    background:
+        radial-gradient(ellipse at 90% 0%, color-mix(in srgb, var(--md-primary) 30%, transparent), transparent 55%),
+        radial-gradient(ellipse at 5% 95%, color-mix(in srgb, var(--md-tertiary) 27%, transparent), transparent 60%),
+        var(--md-surface);
+    padding: 0.45rem;
+    .preview-workspace { gap: 0.4rem; }
+    .preview-sidebar, .preview-tab, .preview-composer {
+        border: 0;
+        border-radius: var(--md-border-radius);
+        background: var(--preview-glass);
+        box-shadow: var(--preview-rim);
+    }
+    .preview-tab {
+        margin: 0 0 0.5rem;
+        width: fit-content;
+        max-width: 100%;
+    }
+    .preview-tab, .preview-composer { border-radius: 999px; }
+    .preview-composer { margin: 0.25rem 0.15rem; }
+    .preview-bubble { background: color-mix(in srgb, var(--md-primary) 12%, var(--preview-glass)); }
+    .preview-send { border-radius: 50%; box-shadow: var(--preview-rim); }
+}
+[data-preview-theme='retro'] {
+    .preview-composer, .preview-bubble { box-shadow: 2px 2px 0 var(--md-border-color); border: var(--preview-divider); }
+}
+[data-preview-theme='cyberpunk'] {
+    .preview-tab { color: var(--md-primary); }
+    .preview-composer { border-color: var(--md-primary); box-shadow: 0 0 6px color-mix(in srgb, var(--md-primary) 30%, transparent); }
 }
 
 @container (min-width: 21rem) {

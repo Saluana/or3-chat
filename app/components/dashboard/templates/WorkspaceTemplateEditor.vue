@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, toRaw, watch } from 'vue';
 import { createReusableTemplate, useDebouncedRefHistory, useElementSize } from '@vueuse/core';
-import { DialogDescription, DialogTitle } from 'reka-ui';
 import { DASHBOARD_SUBPAGE_KEY, DASHBOARD_TEMPLATE_HEADER_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import {
     maxPublishBytes,
@@ -89,8 +88,8 @@ watch(picker, (category, previous) => {
               title: rowLabel(category),
               ...(category === 'plugins' && {
                   description: 'Choose which plugins and built-in tools are included in this template.',
-                  scrollInside: true,
               }),
+              scrollInside: !props.chatDraftId,
               back: () => {
                   picker.value = null;
               },
@@ -834,7 +833,7 @@ async function unpublish() {
     <div
         :class="[
             chatDraftId ? 'flex flex-col gap-2' : 'dashboard-page-frame flex flex-col gap-6',
-            { 'min-h-0 flex-1': picker === 'plugins' && !chatDraftId },
+            { 'min-h-0 flex-1': picker && !chatDraftId },
         ]"
         :style="ready && !chatDraftId ? { paddingBottom: 0 } : undefined"
     >
@@ -1226,32 +1225,30 @@ async function unpublish() {
                 v-model:open="previewingPublish"
                 fullscreen
                 title="This is what people will see"
-                :description="'Check the page, then publish it at ' + linkPrefix + finalSlug + '.'"
                 :dismissible="!busy"
+                :close="false"
                 :ui="{
                     content: 'rounded-none',
-                    header: 'block min-h-0 p-0 sm:p-0',
+                    header: 'min-h-0 flex-wrap gap-x-4 gap-y-3 px-4 py-3 sm:px-5',
+                    wrapper: 'min-w-0 flex-1 basis-64',
+                    title: 'text-base',
+                    description: 'mt-0.5',
                     body: 'flex min-h-0 flex-1 p-0 sm:p-0',
                 }"
             >
-                <template #header>
-                    <div class="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-5">
-                        <div class="min-w-0 flex-1 basis-64">
-                            <DialogTitle class="text-base font-semibold text-highlighted">This is what people will see</DialogTitle>
-                            <DialogDescription class="mt-0.5 text-sm text-muted">
-                                Check the page, then publish it at
-                                <span class="font-medium break-all text-toned">{{ linkPrefix + finalSlug }}</span>.
-                            </DialogDescription>
-                            <p v-if="chatDraftId" class="mt-1 text-xs text-muted">
-                                Includes {{ includedRows.map(c => rowLabel(c) + ': ' + summary(c)).join(' · ') }}
-                            </p>
-                        </div>
-                        <div class="flex shrink-0 gap-2 max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center">
-                            <UButton color="neutral" variant="outline" icon="i-lucide-pen-line" :disabled="busy" @click="editFromPreview">
-                                Edit page
-                            </UButton>
-                            <UButton icon="i-lucide-globe" :loading="busy" :disabled="uploads > 0" @click="publish">Publish</UButton>
-                        </div>
+                <template #description>
+                    Check the page, then publish it at
+                    <span class="font-medium break-all text-toned">{{ linkPrefix + finalSlug }}</span>.
+                    <span v-if="chatDraftId" class="mt-1 block text-xs text-muted">
+                        Includes {{ includedRows.map(c => rowLabel(c) + ': ' + summary(c)).join(' · ') }}
+                    </span>
+                </template>
+                <template #actions>
+                    <div class="flex shrink-0 gap-2 max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center">
+                        <UButton color="neutral" variant="outline" icon="i-lucide-pen-line" :disabled="busy" @click="editFromPreview">
+                            Edit page
+                        </UButton>
+                        <UButton icon="i-lucide-globe" :loading="busy" :disabled="uploads > 0" @click="publish">Publish</UButton>
                     </div>
                 </template>
                 <template #body>
@@ -1419,8 +1416,19 @@ async function unpublish() {
  * The publisher: the real page preview beside what's included, the public link and
  * the one publishing action. It follows the dashboard's own width, not the window's.
  */
-.dashboard-page-frame:has(> .template-publisher),
-.dashboard-page-frame:has(> .model-picker) {
+/* Keep the action row outside the scroll area so content never slides behind it. */
+.dashboard-page-frame > .model-picker {
+    min-height: 0;
+}
+.dashboard-page-frame > .model-picker :deep(.model-content) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.dashboard-page-frame > .model-picker :deep(.model-footer) {
+    position: static;
+    background: transparent;
+}
+.dashboard-page-frame:has(> .template-publisher) {
     min-height: 100%;
 }
 

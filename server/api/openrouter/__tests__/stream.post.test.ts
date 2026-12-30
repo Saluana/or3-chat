@@ -987,7 +987,7 @@ describe('project memory classification proxy admission', () => {
     it('uses a fixed classifier and hides provider failures and keys', async () => {
         expect(await classify(requestEvent())).toMatchObject({ kind: 'decision' });
         const fetcher = vi.mocked(fetch); const req = new Request(...fetcher.mock.calls[0]!);
-        expect(req.url).toBe('https://openrouter.ai/api/alpha/decisions');
+        expect(req.url).toBe('https://openrouter.ai/api/v1/decisions');
         expect((await req.json()).model).toBe('~typesafe/jev-latest');
         fetcher.mockRejectedValueOnce(new Error('secret upstream failure'));
         expect(await classify(requestEvent())).toMatchObject({ kind: 'fact' });

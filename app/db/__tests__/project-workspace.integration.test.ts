@@ -1320,7 +1320,7 @@ describe('nonblocking project memory classification', () => {
         const request = new Promise<Record<string, any>>(resolve => { requested = resolve; });
         const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const req = input instanceof Request ? input : new Request(input, init);
-            expect(req.url).toBe('https://openrouter.ai/api/alpha/decisions');
+            expect(req.url).toBe('https://openrouter.ai/api/v1/decisions');
             dispatchedRequest = req;
             requested(await req.json());
             return await new Promise<Response>(resolve => { reply = resolve; });
@@ -1582,7 +1582,7 @@ describe('automatic project memory capture', () => {
         vi.stubGlobal('fetch', fetcher);
         await captureAutomaticMemories(scope(), 'a', 'auto-chat', 'auto-assistant');
         const gateBody = JSON.parse(fetcher.mock.calls[0]![1].body);
-        expect(fetcher.mock.calls[0]![0]).toBe('https://openrouter.ai/api/alpha/decisions');
+        expect(fetcher.mock.calls[0]![0]).toBe('https://openrouter.ai/api/v1/decisions');
         expect(gateBody.model).toBe('~typesafe/jev-latest');
         expect(gateBody.state.project).toEqual({ name: 'Atlas', brief: 'Build an accessible team planning app.' });
         expect(gateBody.state.messages.map((message: { text: string }) => message.text)).toEqual([userText, assistantText]);

@@ -53,7 +53,7 @@ async function openPage() {
     return wrapper;
 }
 // Each setting opens from its row on the AI Settings list.
-async function show(view: 'model' | 'prompt' | 'variant' | 'fast' | 'context') {
+async function show(view: 'model' | 'prompt' | 'variant' | 'fast' | 'decision' | 'context') {
     await wrapper!.get(`#dashboard-ai-${view}-row`).trigger('click');
 }
 async function back() {
@@ -185,6 +185,30 @@ describe('Dashboard context maximum through real KV', () => {
             expect(wrapper!.get('#ai-max-context-error').text()).toMatch(/positive.*integer/i);
             expect(await savedMaximum()).toBe(175_000);
         }
+    });
+
+    it('rejects mixed text without clearing or reinterpreting the limit', async () => {
+        await useAiSettings().set({ maxContextTokens: 175_000 });
+        await openPage();
+        await show('context');
+        await input().setValue('12xyz34');
+        expect((input().element as HTMLInputElement).value).toBe('175000');
+        await input().trigger('blur');
+        expect(await savedMaximum()).toBe(175_000);
+    });
+
+    it('lists current OpenRouter decision models and filters chat-only models', async () => {
+        await openPage();
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ data: [
+            { id: 'test/decision', name: 'Decision', endpoints: ['/api/v1/decisions'] },
+            { id: 'test/chat', name: 'Chat', endpoints: ['/api/v1/chat/completions'] },
+        ] }));
+        await show('decision');
+        await vi.waitFor(() => {
+            const items = wrapper!.getComponent<typeof FastSelect>('#dashboard-decision-model').props('items');
+            expect(items).toContainEqual({ value: 'test/decision', label: 'Decision' });
+            expect(items).not.toContainEqual({ value: 'test/chat', label: 'Chat' });
+        });
     });
 
     it('keeps legacy preferences unset', async () => {

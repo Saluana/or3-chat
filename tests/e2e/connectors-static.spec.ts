@@ -110,7 +110,7 @@ function observe(page: Page) {
                 if (path === '/api/v1/models') {
                     if (new URL(route.request().url()).searchParams.get('output_modalities') === 'decisions') {
                         await route.fulfill({ json: { data: [{ id: 'perplexity/pplx-decider-v1.3:free', name: 'Perplexity Decider V1.3 Free',
-                            endpoints: ['/api/alpha/decisions'] }] } });
+                            endpoints: ['/api/v1/decisions'] }] } });
                         return;
                     }
                     await route.fulfill({ json: { data: catalog ?? [{
@@ -128,7 +128,7 @@ function observe(page: Page) {
                     await route.fulfill({ json: { data: { label: 'Disposable fixture', limit: null, usage: 0, is_free_tier: false } } });
                     return;
                 }
-                if (path === '/api/alpha/decisions') {
+                if (path === '/api/v1/decisions') {
                     const body = route.request().postDataJSON() as Omit<(typeof decisions)[number], 'authorization'>;
                     decisions.push({ ...body, authorization: route.request().headers().authorization });
                     const criteria = body.questions.connector!.criteria;
