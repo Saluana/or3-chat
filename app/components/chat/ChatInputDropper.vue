@@ -60,7 +60,7 @@
         <ConnectorReadRecovery v-if="!agentMode && props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
             ref="recovery" :target="recoveryTarget" :thread-id="props.threadId" :loading="loading"
             :flush-draft="flushConnectorRecoveryDraft" @recovered="emit('connector-read-recovered', $event)" />
-        <Teleport v-if="agentMode && noticesTarget" :to="noticesTarget">
+        <Teleport v-if="agentMode" :to="noticesTarget" :disabled="!noticesTarget">
             <div v-if="agentComposer.working.value && hasSendableDraft && !agentBlocked &&
                 agentComposer.binding.value?.capabilities.steering && !agentComposer.queue.value.length &&
                 !promptText.trimStart().startsWith('/') && !agentComposer.approvals.value.length"
@@ -881,7 +881,7 @@ const props = defineProps<{
     compactThread?: () => Promise<void>;
     compactionBlockedReason?: string;
     compactionState?: import('~/composables/chat/useThreadCompaction').ThreadCompactionState;
-    /** The pane owns queued messages and agent decisions outside the composer. */
+    /** Optional pane for queued messages and agent decisions. Agent notices fall back to the composer. */
     noticesTarget?: HTMLElement;
     /** Whether the owner can see this request. If not, brings it into view. */
     showRequest?: (approvalId: string) => boolean;
