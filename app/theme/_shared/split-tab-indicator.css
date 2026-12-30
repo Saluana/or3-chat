@@ -1,0 +1,53 @@
+@keyframes or3-split-stream {
+    to { transform: translateX(12px); }
+}
+
+/* Keep the tab bar's underline and status symbols in forced colors. */
+@media (forced-colors: none) {
+    html:is([data-theme='blank'], [data-theme='liquid-glass'], [data-theme='material'],
+        [data-theme='retro'], [data-theme='cyberpunk'])
+    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
+        position: relative;
+        box-shadow: var(--or3-tab-shadow, none);
+
+        /* Use the status element itself for replies, keeping its tooltip
+           and the full title width. Other statuses keep their own icons. */
+        &:has(.workspace-tab-status:is(.is-streaming, .is-unread)) {
+            padding-right: 30px;
+        }
+        &:not(:has(.workspace-tab-status:is(.is-streaming, .is-unread)))::before {
+            content: '';
+            background: color-mix(in srgb, var(--or3-tab-split-idle, var(--md-on-surface)) 58%, transparent);
+            pointer-events: none;
+        }
+        &::before,
+        .workspace-tab-status:is(.is-streaming, .is-unread) {
+            position: absolute;
+            inset: auto 0 2px;
+            margin-inline: auto;
+            width: 21px;
+            height: 2px;
+            border-radius: var(--or3-tab-split-radius, 999px);
+        }
+        .workspace-tab-status.is-unread {
+            height: 3px;
+            background: var(--or3-tab-split-accent, var(--md-primary));
+        }
+        .workspace-tab-status.is-streaming {
+            animation: none;
+            background: color-mix(in srgb, var(--or3-tab-split-accent, var(--md-primary)) 30%, transparent);
+        }
+        .workspace-tab-status.is-streaming::after {
+            content: '';
+            display: block;
+            width: 9px;
+            height: 100%;
+            border-radius: inherit;
+            background: var(--or3-tab-split-accent, var(--md-primary));
+
+            @media (prefers-reduced-motion: no-preference) {
+                animation: or3-split-stream 900ms ease-in-out infinite alternate;
+            }
+        }
+    }
+}

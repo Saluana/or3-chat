@@ -76,7 +76,7 @@ If the agent offers no choices, the composer shows its current model or **Agent 
 
 Open tabs share chat and agent changes, replies and approval requests. Reloading mid-reply restores the text received so far. In split view, replies in the other pane stay unread until you focus it. Switching back to the browser only marks the focused chat read.
 
-In the Blank theme, a gray dash marks an idle chat in another pane. A blue segment moves while a local agent works or a cloud agent is replying. Cloud messages still queued for pickup leave the dash gray. A solid blue dash marks an unread reply. With reduced motion, the blue segment stays still.
+In Blank, Liquid Glass, Material, Retro and Cyberpunk, a muted dash marks an idle chat in another pane. A colored segment moves while a local agent works or a cloud agent replies. With reduced motion, the segment stays still. Queued messages keep the idle dash until pickup. A solid dash marks an unread reply. Carbon uses a top edge and a status dot.
 
 Scroll up to read earlier messages while the agent works. New text and images won’t pull you back down. Select the down arrow above the composer to jump to the latest reply and follow it again.
 

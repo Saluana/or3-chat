@@ -2253,7 +2253,7 @@ for (const theme of ['retro', 'cyberpunk'] as const) test('empty chat: ' + theme
     expect(assets).toEqual([]);
 });
 
-test('blank split dash follows streaming, unread and pane focus', async ({ page }, info) => {
+for (const theme of chatThemes) test(theme + ' split indicator follows streaming, unread and pane focus', async ({ page }, info) => {
     let finish!: () => void;
     const reply = new Promise<void>(resolve => { finish = resolve; });
     await page.route('**/api/__or3-e2e/chat/completions', async route => {
@@ -2264,14 +2264,16 @@ test('blank split dash follows streaming, unread and pane focus', async ({ page 
         });
     });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openResponsiveChat(page, 'blank', 'light');
+    const carbon = theme === 'carbon';
+    await openResponsiveChat(page, theme, theme === 'cyberpunk' || theme === 'liquid-glass' ? 'dark' : 'light');
     await page.goto('/__or3-chat-journey-test?workspace=1');
     await expect(page.getByTestId('production-chat-journey')).toBeVisible();
-    await expect(page.locator('.chat-empty-state')).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Message input' }).first()).toBeVisible();
     await page.goto('/chat');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     const first = page.locator('.workspace-tab').first();
     const status = first.locator('.workspace-tab-status');
-    // Blank uses 90% UI zoom, so computed CSS widths can be fractional.
+    // Theme zoom can make computed CSS widths fractional.
     const size = () => status.evaluate((el: HTMLElement) => [el.offsetWidth, el.offsetHeight]);
     const idleDash = (tab: Locator) => tab.evaluate(el => getComputedStyle(el, '::before').content);
     const captureStrip = async (name: string) => {
@@ -2286,10 +2288,14 @@ test('blank split dash follows streaming, unread and pane focus', async ({ page 
         await expect.poll(size).toEqual([7, 7]);
         await page.getByRole('button', { name: 'New split', exact: true }).click();
         await expect(first).toHaveAttribute('aria-selected', 'false');
-        await expect.poll(size).toEqual([21, 2]);
-        expect(await first.evaluate(el => parseFloat(getComputedStyle(el).paddingRight))).toBeCloseTo(30, 1);
+        await expect.poll(size).toEqual(carbon ? [7, 7] : [21, 2]);
+        if (carbon) {
+            await expect(first).toHaveCSS('box-shadow', /inset/);
+        } else {
+            expect(await first.evaluate(el => parseFloat(getComputedStyle(el).paddingRight))).toBeCloseTo(30, 1);
+        }
         await expect.poll(() => status.evaluate(el => getComputedStyle(el, '::after').animationName))
-            .toBe('blank-split-stream');
+            .toBe(carbon ? 'none' : 'or3-split-stream');
         await captureStrip('split-streaming');
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await expect.poll(() => status.evaluate(el => getComputedStyle(el, '::after').animationName))
@@ -2298,12 +2304,16 @@ test('blank split dash follows streaming, unread and pane focus', async ({ page 
         finish();
     }
     await expect(status).toHaveClass(/is-unread/);
-    await expect.poll(size).toEqual([21, 3]);
+    await expect.poll(size).toEqual(carbon ? [7, 7] : [21, 3]);
     await captureStrip('split-unread');
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect.poll(size).toEqual([7, 7]);
+    await expect(first).toHaveCSS('text-decoration-line', 'underline');
+    await page.emulateMedia({ forcedColors: 'none' });
     await first.click();
     await expect(status).toHaveCount(0);
     await expect.poll(() => idleDash(first)).toBe('none');
-    await expect.poll(() => idleDash(page.locator('.workspace-tab').nth(1))).toBe('""');
+    await expect.poll(() => idleDash(page.locator('.workspace-tab').nth(1))).toBe(carbon ? 'none' : '""');
     await captureStrip('split-idle');
 });
 

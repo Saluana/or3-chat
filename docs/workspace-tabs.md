@@ -47,7 +47,7 @@ Theme overrides use the `shell` context. Workspace identifiers are `shell.worksp
 
 - **New tab** (click) opens an ephemeral blank chat in the active pane. **Right-click** the `+` control for New chat, New document (when enabled), New workflow (when the editor is enabled), and New agent session (when an external agent host is connected with a ready runner).
 - **New split** adds a viewport and a blank tab; **Close split** hides its tab but keeps it open.
-- In Blank, a centered gray dash marks an idle tab in another pane. A blue segment moves while a reply streams, a local agent works or a cloud agent has picked up a message. Reduced motion keeps the segment still. A solid blue dash marks an unread reply until the conversation gains focus.
+- Blank, Liquid Glass, Material, Retro and Cyberpunk mark an idle tab in another pane with a muted dash. A colored segment moves while a reply streams or an agent works. Reduced motion keeps it still. A solid dash marks an unread reply until the conversation gains focus. Carbon uses a top edge and a status dot.
 - **Close tab** removes the tab and offers Undo. The recently-closed stack is capped at ten tabs.
 - Keyboard controls on the desktop strip: Left/Right, Home/End, Delete, and the keyboard context-menu key (or Shift+F10).
 - Mobile keeps a single visible pane and a safe-area-aware one-row chrome: active title, new-tab, and a tab-count control that opens the fullscreen tab switcher (search, sort, switch, close, reopen closed). Edge-swipe adjacent switching is deferred.

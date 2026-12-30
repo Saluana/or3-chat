@@ -1,4 +1,5 @@
 @import '../_shared/composer-shell-base.css';
+@import '../_shared/split-tab-indicator.css';
 @reference '../../assets/css/main.css';
 
 /*
@@ -325,11 +326,6 @@ html[data-theme="material"] {
     .workspace-tab-wrap.is-active .workspace-tab,
     .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
         box-shadow: none;
-    }
-
-    /* A tab visible in another pane keeps a quiet primary underline. */
-    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
-        box-shadow: inset 0 -2px 0 var(--md-sys-color-primary);
     }
 
     .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions

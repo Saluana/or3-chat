@@ -1,3 +1,4 @@
+@import '../_shared/split-tab-indicator.css';
 @reference '../../assets/css/main.css';
 
 /**
@@ -30,6 +31,7 @@
 
 	.workspace-chrome {
 		--or3-workspace-chrome-bg: var(--md-surface);
+		--or3-tab-split-radius: 0;
 		--or3-tab-radius: var(--md-border-radius);
 		--or3-tab-close-radius: var(--md-border-radius);
 		--or3-tab-border: var(--md-border-color);
@@ -64,6 +66,7 @@
 			transform 80ms ease;
 	}
 
+	.workspace-chrome .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab:hover,
 	.workspace-chrome .workspace-tab:hover,
 	.workspace-chrome .workspace-tab-new:hover {
 		box-shadow: var(--or3-tab-shadow-hover);
@@ -73,13 +76,6 @@
 	.workspace-chrome .workspace-tab-wrap.is-active .workspace-tab:hover {
 		/* Opaque hard fill — not the hollow outline look. */
 		box-shadow: 2px 2px 0 0 var(--md-border-color);
-	}
-
-	.workspace-chrome .workspace-tab-wrap.is-visible:not(.is-active)
-		.workspace-tab:hover {
-		box-shadow:
-			var(--or3-tab-shadow-hover),
-			inset 0 -2px 0 color-mix(in srgb, var(--md-primary) 58%, transparent);
 	}
 
 	/*

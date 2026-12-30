@@ -1,3 +1,4 @@
+@import '../_shared/split-tab-indicator.css';
 @reference '~/assets/css/main.css';
 
 /**
@@ -54,6 +55,10 @@
 		backdrop-filter: blur(8px);
 		-webkit-backdrop-filter: blur(8px);
 		transition: box-shadow 150ms ease, transform 80ms ease;
+	}
+
+	.workspace-chrome {
+		--or3-tab-split-radius: 0;
 	}
 
 	.workspace-chrome,
