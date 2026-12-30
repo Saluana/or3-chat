@@ -505,6 +505,17 @@ export default defineNuxtConfig({
     // production builds cannot block on external font services.
     fonts: {
         provider: 'local',
+        // These faces already ship with their stylesheets. Looking them up
+        // again by family name in public/ produces a warning per CSS module.
+        families: [
+            // app/assets/css/fonts.css
+            { name: 'IBM Plex Sans', provider: 'none' },
+            { name: 'Press Start 2P', provider: 'none' },
+            { name: 'VT323', provider: 'none' },
+            { name: 'OR3 Lock Hand', provider: 'none' },
+            // Fontless reads the KaTeX font shorthand as a single family name.
+            { name: 'normal 1.21em KaTeX_Main', provider: 'none' },
+        ],
     },
     nitro: {
         handlers: isStaticGenerateBuild ? [] : [

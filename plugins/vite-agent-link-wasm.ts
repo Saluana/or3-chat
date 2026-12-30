@@ -1,8 +1,9 @@
 import type { Plugin } from 'vite';
 
-// wasm-bindgen's web loaders provide their imports in memory. In dev, Vite
-// adds new URL() assets to the module graph and Nuxt warms them as modules,
-// generating imports of nonexistent *_bg.js files. Keep the URL explicit.
+// wasm-bindgen's web loaders provide their imports in memory. In dev,
+// even a ?url import puts the raw binary in Vite's module graph. Nuxt's
+// warmup then tries to import nonexistent *_bg.js files. Let the browser
+// resolve these two sibling files directly while Vite serves the sources.
 export function agentLinkWasmPlugin(): Plugin {
     const loader = /\/packages\/agent-link\/iroh-web\/dist\/(iroh|noise)\.js$/;
     return {
@@ -19,7 +20,7 @@ export function agentLinkWasmPlugin(): Plugin {
                 const source = `new URL('${file}', import.meta.url)`;
                 if (!code.includes(source)) return;
                 return {
-                    code: code.replace(source, 'wasmUrl') + `\nimport wasmUrl from './${file}?url';\n`,
+                    code: code.replace(source, `new URL(/* @vite-ignore */ '${file}', import.meta.url)`),
                     map: null,
                 };
             },

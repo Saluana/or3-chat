@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { runWithNuxtContext } from '@nuxt/kit';
@@ -31,7 +31,7 @@ it('keeps source custody and the effective Nitro bearer private inside the devel
         vi.stubEnv('NUXT_SECRETS_TOKEN_FILE', resolve(fixture, 'other-bearer'));
         vi.stubEnv('NITRO_SECRETS_TOKEN_FILE', resolve(aliasDir, 'machine-credential'));
         const { default: nuxtConfig } = await import('../../nuxt.config');
-        const vite: UserConfig = { root, configFile: false, envFile: false,
+        const vite: UserConfig = { root, configFile: false, envDir: false,
             server: { fs: { ...nuxtConfig.vite?.server?.fs, allow: [fixture, root] } } };
         const extend = nuxtConfig.hooks?.['vite:extendConfig'] as NuxtHooks['vite:extendConfig'];
         await withRuntimeConfig('', () => extend(vite, { isClient: true, isServer: false }));
@@ -94,6 +94,21 @@ it.skipIf(process.getuid?.() === 0)('allows a separate build user to lack search
         chmodSync(custody, 0o700);
         vi.unstubAllEnvs();
         rmSync(root, { recursive: true, force: true });
+    }
+});
+
+it('uses bundled font files without asking Nuxt to rediscover them in public/', async () => {
+    const { default: config } = await import('../../nuxt.config');
+    const cssDir = resolve(import.meta.dirname, '../../app/assets/css');
+    const css = readFileSync(resolve(cssDir, 'fonts.css'), 'utf8');
+    const faces = [...css.matchAll(/@font-face\s*\{([^}]+)\}/g)];
+    expect(faces.length).toBeGreaterThan(0);
+    for (const [, face] of faces) {
+        const name = face?.match(/font-family:\s*['"]([^'"]+)['"]/)?.[1];
+        const url = face?.match(/url\(['"]([^'"]+)['"]\)/)?.[1];
+        expect(config.fonts?.families).toContainEqual({ name, provider: 'none' });
+        expect(url).toBeDefined();
+        expect(readFileSync(resolve(cssDir, url!)).toString('ascii', 0, 4)).toBe('wOF2');
     }
 });
 
