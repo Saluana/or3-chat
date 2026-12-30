@@ -159,14 +159,15 @@ const modalUi = computed<ModalProps['ui']>(() => ({
 }
 
 @media (max-width: 767px), (pointer: coarse) {
+    .app-modal { --app-modal-touch-size: calc(44px / var(--app-ui-zoom, 1)); }
     /* Switches, radio buttons, and controls whose full label row is the touch target, keep their painted size. */
     .app-modal[role=dialog] button:not([role='switch'], [role='radio'], .app-modal-row-target) {
-        min-height: calc(44px / var(--app-ui-zoom, 1)) !important;
+        min-height: var(--app-modal-touch-size) !important;
     }
     .app-modal [data-slot='close'] {
-        width: calc(44px / var(--app-ui-zoom, 1)) !important;
-        height: calc(44px / var(--app-ui-zoom, 1)) !important;
-        min-width: calc(44px / var(--app-ui-zoom, 1)) !important;
+        width: var(--app-modal-touch-size) !important;
+        height: var(--app-modal-touch-size) !important;
+        min-width: var(--app-modal-touch-size) !important;
         padding: 0 !important;
     }
     .app-modal [data-slot='footer'] button {

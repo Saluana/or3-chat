@@ -638,9 +638,7 @@ const landingPageButtonProps = computed(() => {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    /* Reserve the back row (32px + gap) on every page and keep the title at
-       the bottom, so moving between top-level and sub-pages does not move
-       the header or the content below it. */
+    /* Keep desktop titles aligned when the sidebar replaces the home link. */
     justify-content: flex-end;
     min-height: calc(32px + 6px + 30px * 1.15);
     gap: 6px;
@@ -828,6 +826,46 @@ const landingPageButtonProps = computed(() => {
     .dashboard-back-button--home {
         display: none;
     }
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+    /* Reserve the same zoom-adjusted touch row on the home and detail screens.
+       Let the title size its own row, including wrapped or themed headings. */
+    .dashboard-header-text {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(var(--app-modal-touch-size), auto) auto;
+        justify-items: start;
+        min-height: 0;
+    }
+
+    .dashboard-title-row {
+        grid-row: 2;
+    }
+
+    /* Keep the header and scroll surface still. Only the incoming content
+       fades in, so two lists of text never overlap on slow frames. */
+    .or3-view-stack > .or3-reveal-leave-active {
+        visibility: hidden;
+        transition: none;
+    }
+
+    .or3-view-stack > .or3-reveal-enter-active {
+        transition: none;
+        translate: none;
+        opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        html:not([data-motion-resolved='reduced']) .or3-view-stack > .or3-reveal-enter-active {
+            animation: dashboard-arrive clamp(140ms, var(--app-motion-duration-fast, 150ms), 180ms) ease-out both;
+        }
+    }
+}
+
+@keyframes dashboard-arrive {
+    from { opacity: 0.3; }
+    to { opacity: 1; }
 }
 
 @media (max-width: 639px), (max-height: 500px) {
