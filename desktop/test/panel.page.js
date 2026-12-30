@@ -120,6 +120,16 @@ for (const button of ['back', 'workspace', 'cancel-sign-in']) {
     };
 }
 Object.assign(tests, {
+    'choose a local server at login': async () => {
+        await click('forget-server');
+        await click('own-server');
+        await until(() => find('local-server'), 'local servers');
+        const rows = [...document.querySelectorAll('[data-local-server]')];
+        same(rows.map(row => row.textContent.trim()), [B, C].sort().map(url => new URL(url).host), 'only OR3 servers');
+        same((await state()).saved, '', 'no automatic choice');
+        rows[1].click();
+        await reaches([B, C].sort()[1]);
+    },
     'account: Back stops the browser sign-in started by this screen': async () => {
         const url = await inBrowser();
         await click('back');

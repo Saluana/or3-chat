@@ -114,6 +114,8 @@ export interface DesktopBridge {
     settings(change?: DesktopSettingsChange): Promise<DesktopSettings>;
     /** 6. The OR3 server behind the workspace window. The shell asks it, signs in and shows it. */
     server(request?: ServerRequest): Promise<ServerStatus>;
+    /** OR3 origins on this Mac. The shell chooses the ports. Older shells only support typing an address. */
+    localServers?(): Promise<string[]>;
     /**
      * 7. Connect OpenRouter in the normal browser. The page keeps the PKCE secret. Resolves with the code to
      * exchange, or nothing when the person gave up or started again.

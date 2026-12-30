@@ -85,6 +85,17 @@ async function run(name = '') {
         return origin;
     };
     const [A, B, C] = [await pretend(), await pretend(), await pretend()];
+    const ports = [];
+    if (name === 'choose a local server at login') {
+        ports.push(new URL(B).port, new URL(C).port);
+        const invalid = await listen((req, res) => res.end(JSON.stringify({ or3: 1, status: 'ok', timestamp: 'today', uptime: 1 })));
+        const redirect = await listen((req, res) => res.writeHead(302, { location: B + '/api/server-info' }).end());
+        const silent = await listen(() => {});
+        for (const { server } of [invalid, redirect, silent]) {
+            servers.push(server);
+            ports.push(server.address().port);
+        }
+    }
     const control = await listen((request, response) => {
         const [what, origin] = request.url.slice(1).split('?');
         const state = states.get(origin);
@@ -103,7 +114,7 @@ async function run(name = '') {
             timeout: 40_000,
             env: {
                 HOME: work, PATH: '/usr/bin:/bin', OR3_AGENT_DATA_DIR: data, OR3_CHECK_OFF_SCREEN: '1', OR3_CHECK_SITE: '1',
-                SITE: A, PAGE: join(work, 'page.js'), BRIDGE: join(src, 'bridge.js'), TEST: JSON.stringify({ name, A, B, C, control: control.origin }),
+                SITE: A, PORTS: JSON.stringify(ports.map(Number)), PAGE: join(work, 'page.js'), BRIDGE: join(src, 'bridge.js'), TEST: JSON.stringify({ name, A, B, C, control: control.origin }),
             },
         });
         return stdout.trim().replaceAll(A, 'A').replaceAll(B, 'B').replaceAll(C, 'C');

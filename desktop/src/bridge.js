@@ -62,6 +62,9 @@
             server(request = { action: 'status' }) {
                 return send({ cmd: 'server', action: request.action, address: request.address, threadId: request.threadId });
             },
+            localServers() {
+                return send({ cmd: 'localServers' });
+            },
             openRouter({ challenge, state }) {
                 return send({ cmd: 'openRouter', challenge, state });
             },

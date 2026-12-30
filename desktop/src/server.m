@@ -92,12 +92,12 @@ NSString *problemOf(NSError *error) {
 @property NSURL *moved;
 @end
 @implementation Question
-+ (void)ask:(NSString *)address then:(void (^)(NSInteger, NSData *, NSURL *, NSError *))then {
++ (void)ask:(NSString *)address timeout:(NSTimeInterval)timeout then:(void (^)(NSInteger, NSData *, NSURL *, NSError *))then {
     Question *question = [Question new];
     question.then = then;
     question.body = [NSMutableData new];
     NSURLSessionConfiguration *settings = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-    settings.timeoutIntervalForRequest = settings.timeoutIntervalForResource = patience;
+    settings.timeoutIntervalForRequest = settings.timeoutIntervalForResource = timeout;
     settings.HTTPCookieStorage = nil;
     settings.URLCredentialStorage = nil;
     settings.HTTPAdditionalHeaders = @{@"Accept" : @"application/json"};
@@ -143,11 +143,33 @@ static BOOL yes(id value) {
 static BOOL text(id value, NSUInteger most) {
     return [value isKindOfClass:NSString.class] && [value length] && [value length] <= most;
 }
+// Only advertise an explicit OR3 reply. A generic health check can match unrelated local apps.
+void findLocalServers(NSArray<NSNumber *> *ports, void (^then)(NSArray *)) {
+    NSMutableArray *found = [NSMutableArray new];
+    __block NSUInteger pending = ports.count;
+    if (!pending) {
+        then(@[]);
+        return;
+    }
+    for (NSNumber *port in ports) {
+        NSString *origin = [NSString stringWithFormat:@"http://127.0.0.1:%@", port];
+        [Question ask:[origin stringByAppendingString:@"/api/server-info"]
+              timeout:1.5
+                 then:^(NSInteger status, NSData *body, NSURL *moved, NSError *error) {
+                     if (!error && !moved && status == 200 && json(body)[@"or3"] == (__bridge id)kCFBooleanTrue)
+                         [found addObject:origin];
+                     // Question always finishes on the main queue. Keep the default port first.
+                     if (--pending == 0)
+                         then([found sortedArrayUsingSelector:@selector(compare:)]);
+                 }];
+    }
+}
 void checkServer(NSString *origin, void (^then)(NSDictionary *)) {
     void (^problem)(NSString *) = ^(NSString *name) {
         then(@{@"origin" : origin, @"problem" : name});
     };
     [Question ask:[origin stringByAppendingString:@"/api/server-info"]
+          timeout:patience
              then:^(NSInteger status, NSData *body, NSURL *moved, NSError *error) {
                  if (error) {
                      problem(problemOf(error));
@@ -179,6 +201,7 @@ void checkServer(NSString *origin, void (^then)(NSDictionary *)) {
                  }
                  // Versions before the Mac app have only this. They still work as an ordinary website.
                  [Question ask:[origin stringByAppendingString:@"/api/health"]
+                       timeout:patience
                           then:^(NSInteger status, NSData *body, NSURL *moved, NSError *error) {
                               NSDictionary *health = status == 200 ? json(body) : nil;
                               if (error)

@@ -827,6 +827,59 @@ describe('the first screen and the server', () => {
         await see(() => expect(document.activeElement).toBe(wrapper.get('[data-own-server]').element));
     });
 
+    it('looks only after Use your own server and checks the chosen local address before signing in', async () => {
+        const origins = ['http://127.0.0.1:3000', 'http://127.0.0.1:3100'];
+        const discover = vi.fn(async () => origins);
+        const { bridge, wrapper } = await open('', bridge => {
+            bridge.localServers = discover;
+            for (const origin of origins) bridge.servers.set(origin, { old: false });
+        });
+        await see(() => expect(wrapper.find('[data-own-server]').exists()).toBe(true));
+        expect(discover).not.toHaveBeenCalled();
+        await wrapper.get('[data-own-server]').trigger('click');
+        await see(() => expect(wrapper.findAll('[data-local-server]').map(row => row.text())).toEqual(['127.0.0.1:3000', '127.0.0.1:3100']));
+        expect(bridge.asked.every(request => request.action === 'status')).toBe(true);
+        await wrapper.findAll('[data-local-server]')[1]!.trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Agents'));
+        expect(bridge.asked.filter(request => request.action !== 'status')).toEqual([
+            { action: 'check', address: origins[1] }, { action: 'signIn', address: origins[1] },
+        ]);
+    });
+
+    it('keeps a typed address through refresh and a local server disappearing', async () => {
+        const discover = vi.fn(async () => ['http://127.0.0.1:3000']).mockResolvedValueOnce([]);
+        const { bridge, wrapper } = await open('#or3-mac=server', bridge => { bridge.localServers = discover; });
+        await see(() => expect(wrapper.text()).toContain('No OR3 server found'));
+        await wrapper.get('input').setValue('or3.example');
+        await wrapper.get('[data-refresh-local]').trigger('click');
+        await see(() => expect(wrapper.find('[data-local-server]').exists()).toBe(true));
+        await wrapper.get('[data-local-server]').trigger('click');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toContain('Can’t reach 127.0.0.1:3000'));
+        expect(wrapper.get('input').element.value).toBe('or3.example');
+        expect(bridge.asked.some(request => request.action === 'signIn')).toBe(false);
+        await wrapper.get('form').trigger('submit');
+        await see(() => expect(title(wrapper)).toBe('Agents'));
+    });
+
+    it('ignores discovery after Back and allows manual sign-in if the next lookup fails', async () => {
+        let finish!: (origins: string[]) => void;
+        const discover = vi.fn<() => Promise<string[]>>()
+            .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+            .mockRejectedValueOnce(new Error('Unavailable'));
+        const { wrapper } = await open('#or3-mac=server', bridge => { bridge.localServers = discover; });
+        await see(() => expect(wrapper.text()).toContain('Looking for OR3'));
+        await wrapper.get('[data-back]').trigger('click');
+        await see(() => expect(wrapper.find('[data-own-server]').exists()).toBe(true));
+        await wrapper.get('[data-own-server]').trigger('click');
+        await see(() => expect(wrapper.text()).toContain('Couldn’t check this Mac'));
+        finish(['http://127.0.0.1:3000']);
+        await flushPromises();
+        expect(wrapper.find('[data-local-server]').exists()).toBe(false);
+        await wrapper.get('input').setValue('or3.example');
+        await wrapper.get('form').trigger('submit');
+        await see(() => expect(title(wrapper)).toBe('Agents'));
+    });
+
     it('offers signing in from the account menu of the chats, then the way to the workspace', async () => {
         const { bridge } = await mac();
         const item = mountIn(DesktopAccountItem);

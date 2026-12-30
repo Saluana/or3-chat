@@ -2,8 +2,16 @@
 // settings and anything that isn't on this Mac are made up. Off screen, and nothing is kept.
 #include <stdbool.h>
 #define checkServer checkHere
+#define findLocalServers findHere
 #import "../src/native.m"
+#undef findLocalServers
 #undef checkServer
+void findLocalServers(NSArray<NSNumber *> *ports, void (^then)(NSArray *));
+void findHere(NSArray<NSNumber *> *ports, void (^then)(NSArray *)) {
+    // Only ask this test's own servers, even if somebody is running OR3 on a default port.
+    NSData *data = [NSProcessInfo.processInfo.environment[@"PORTS"] dataUsingEncoding:NSUTF8StringEncoding];
+    findLocalServers([NSJSONSerialization JSONObjectWithData:data options:0 error:nil], then);
+}
 void checkServer(NSString *origin, void (^then)(NSDictionary *));
 void checkHere(NSString *origin, void (^then)(NSDictionary *)) {
     if ([origin hasPrefix:@"http://127.0.0.1:"])

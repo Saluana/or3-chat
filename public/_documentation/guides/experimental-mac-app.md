@@ -44,10 +44,13 @@ This works the same way to start with, whether you are signed in or not. Choose 
 
 ## Use your own server
 
-1. Choose **Use your own server** and type its address, such as `chat.example.com`.
-2. The app checks that OR3 answers there, then opens it in your browser to sign in.
+1. Choose **Use your own server** on the login page.
+2. If your server appears under **On this Mac**, select its address to sign in. If you just started it, use **Refresh local servers**. You can also type an address such as `chat.example.com` and choose **Continue**.
+3. The app checks that OR3 answers at the address you chose, then opens it in your browser to sign in.
 
-The address must use HTTPS with a certificate your Mac trusts. Only `localhost` may do without. If the address leads to another one, the app shows where and asks before it uses it.
+The app looks for OR3 on `127.0.0.1` at ports 3000, 3001, 3002 and 3100. For a different port or an older server, enter the address yourself, including the port, for example `127.0.0.1:3200`.
+
+The address must use HTTPS with a certificate your Mac trusts. Only `localhost` and `127.0.0.1` may do without. If the address leads to another one, the app shows where and asks before it uses it.
 
 Whoever runs the server can see everything in your workspace there, the same as in a browser. **Only use a server you trust.** What it could learn about your agents is on [What linked devices protect](/documentation/guides/experimental-linked-devices-privacy).
 

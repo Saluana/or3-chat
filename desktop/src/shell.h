@@ -50,6 +50,8 @@ NSString *originOf(NSURL *url);
 NSString *hostOf(NSString *origin);
 /// {origin} or {problem} from what a person typed.
 NSDictionary *cleanAddress(NSString *text);
+/// Loopback origins that identify themselves as OR3, without changing the workspace.
+void findLocalServers(NSArray<NSNumber *> *ports, void (^then)(NSArray *));
 /// {origin, name, accounts, appSignIn, agents, old, relayUrl} or {origin, problem, movedTo}.
 void checkServer(NSString *origin, void (^then)(NSDictionary *));
 NSString *problemOf(NSError *error);

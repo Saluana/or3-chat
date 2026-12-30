@@ -1318,6 +1318,11 @@ static const CGFloat dimmed = .4;
             browser();
     } else if ([cmd isEqual:@"server"]) {
         [self server:m reply:reply];
+    } else if ([cmd isEqual:@"localServers"]) {
+        // OR3 Cloud, the next two dev ports and the development Compose default.
+        findLocalServers(@[ @3000, @3001, @3002, @3100 ], ^(NSArray *origins) {
+            reply(origins, nil);
+        });
     } else if ([cmd isEqual:@"openRouter"]) {
         if (!matches(m[@"challenge"], @"^[A-Za-z0-9_-]{43}$") || !matches(m[@"state"], @"^[a-f0-9]{32}$")) {
             reply(nil, error);
