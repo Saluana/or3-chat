@@ -2461,6 +2461,15 @@ html[data-theme='liquid-glass'] button[role='switch']:active [data-slot='thumb']
         & [role='dialog'].fixed[data-state='closed'] {
             animation: lg-sink 0.15s var(--lg-out) both;
         }
+        /* A full-screen dashboard should be stationary before the first tap. */
+        @media (max-width: 639px) {
+            & .app-modal--dashboard[role='dialog'].fixed[data-state='open'] {
+                animation: lg-fade-in 0.15s ease-out both;
+            }
+            & .app-modal--dashboard[role='dialog'].fixed[data-state='closed'] {
+                animation: lg-fade-out 0.15s ease-out both;
+            }
+        }
         & .fixed.inset-0[data-state='open']:not([role='dialog']) {
             animation: lg-fade-in 0.2s ease-out both;
         }
