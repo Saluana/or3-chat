@@ -348,6 +348,14 @@ describe('native context admission at the actual durable boundary', () => {
             const messages = JSON.stringify(external.bodies[0]?.messages);
             expect(messages.includes('private-customer-id')).toBe(paste);
             expect(messages.includes('Confidential brief')).toBe(project);
+            if (scenario === 'redacted draft') {
+                const owner = chat(threadId);
+                await owner.sendMessage('Read the record again.', { model: 'fixture/model', maxCompletionTokens: 100 });
+                await owner.sendMessage('Read the record once more.', { model: 'fixture/model', maxCompletionTokens: 100 });
+                // The reply is sent as text only. Earlier user messages stay out.
+                expect((decisions.at(-1) as { body: { state: unknown } }).body.state).toEqual({ request: 'Read the record once more.',
+                    previousReply: 'Scripted answer', recentRequests: [], actions: [expect.stringContaining('Read a record.')] });
+            }
             if (tight || noMatch) {
                 const continuation = external.bodies.at(-1)?.messages as { role: string; content: unknown }[];
                 const lastResult = JSON.stringify(continuation.findLast(message => message.role === 'tool')?.content);

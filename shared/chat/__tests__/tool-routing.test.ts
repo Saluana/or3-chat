@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { decideToolActions, rankRoutingActions, routingLookupResult, summarizeRoutingAction } from '../tool-routing';
+import { decideToolActions, planToolDecision, rankRoutingActions, routingLookupResult, summarizeRoutingAction } from '../tool-routing';
 import { images } from '../../or-media/__tests__/fixtures';
 import { videos } from '../../or-media/__tests__/fixtures';
 import { decideSystemPrompt } from '../prompt-routing';
@@ -27,6 +27,22 @@ it('ignores conversational work while retaining workspace and connector matches'
     expect(rankRoutingActions(actions, 'Explain how TCP congestion control works.')).toEqual([]);
     for (const action of actions)
         expect(rankRoutingActions(actions, 'How does ' + action.name + ' work?')).toEqual([action]);
+});
+
+it('uses the previous reply to plan short follow-ups', () => {
+    const actions = [['save_document', 'Save a new document.'], ['set_theme', 'Switch the app to dark mode.']].map(([name, description]) =>
+        ({ name: name!, label: name!, category: 'Tools', description: description!, parameters: { type: 'object' as const, properties: {} } }));
+    const offer = 'Dark mode is mentioned here. ' + 'Filler sentence. '.repeat(60) + 'Want me to save this as a new document?';
+    expect(planToolDecision(actions, 'Yes please.')).toBeUndefined();
+    const plan = planToolDecision(actions, 'Yes please.', [], offer)!;
+    // Only the closing offer picks actions, and the excerpt stays bounded.
+    expect(plan.actions.map(action => action.name)).toEqual(['save_document']);
+    expect(plan.state.previousReply).toHaveLength(603);
+    expect(plan.state.previousReply).toMatch(/^Dark mode.*new document\?$/s);
+    // A request that matches by itself is ranked by itself.
+    expect(planToolDecision(actions, 'Switch to dark mode.', [], offer)!.actions.map(action => action.name)).toEqual(['set_theme']);
+    expect(planToolDecision(actions, 'Switch to dark mode.', [], ' ')!.state).not.toHaveProperty('previousReply');
+    expect(planToolDecision(actions, '', [], offer)).toBeUndefined();
 });
 
 const options = { fastModel: 'vendor/model', decisionModel: '~typesafe/jev-latest', apiKey: 'fixture',
