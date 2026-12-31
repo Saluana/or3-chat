@@ -14,6 +14,7 @@ import type { ToolDefinition, ToolExecutionContext } from '~/utils/chat/types';
 import type { useToolRegistry } from '~/utils/chat/tool-registry';
 import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { isOpenAiModel } from '~~/shared/openai/models';
+import { toolResultHasText } from '~~/shared/chat/tool-result-artifact';
 import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { cloudConnectorBindingEquals } from '~~/shared/chat/cloud-connectors';
 import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
@@ -328,6 +329,13 @@ export async function prepareToolRouting(options: {
 export function toolCallForDisplay(call: ToolCallInfo): ToolCallInfo | undefined {
     if (call.name !== TOOL_ROUTING_TOOL) return call;
     const routed = parseToolRoutingCall(call.args);
-    if (routed?.action !== 'call' || call.result === unknownRoutedAction) return;
-    return { ...call, name: routed.name, args: JSON.stringify(routed.arguments) };
+    if (routed?.action !== 'call') return;
+    const display = { ...call, name: routed.name, args: JSON.stringify(routed.arguments) };
+    // The router completed, but the requested action never ran. Keep the
+    // provider diagnostic in history without presenting it as a tool success.
+    if (call.status === 'complete' && call.result && toolResultHasText(call.result, unknownRoutedAction)) {
+        return { ...display, status: 'error', outcome: 'failed', result: undefined,
+            error: 'This tool was unavailable. Check that it’s enabled, then ask again.' };
+    }
+    return display;
 }

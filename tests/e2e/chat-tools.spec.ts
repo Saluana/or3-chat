@@ -50,6 +50,7 @@ async function recovered(page: Page) {
     await expect(page.getByRole('textbox', { name: 'Message input' })).toBeEditable();
     await send(page, 'Recovery message');
     await expect(page.locator('[data-msg-id]').filter({ hasText: 'Recovery completed.' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Stop generation', exact: true })).toHaveCount(0);
     expect(exceptions.get(page)).toEqual([]);
 }
 async function expectToolDiagnostic(page: Page, message: string | RegExp) {
@@ -96,6 +97,16 @@ for (const fixture of priorityCases) test(fixture.name, async ({ page }) => {
     }
     if (fixture.pattern) {
         await expectToolDiagnostic(page, fixture.pattern);
+    }
+    if (fixture.name === '1 successful tool') {
+        const summary = page.locator('summary.tool-call-indicator-summary');
+        const details = page.locator('.tool-call-expanded-content');
+        await expect(details).toBeHidden();
+        await summary.click();
+        await expect(details).toContainText('echo');
+        await expect(details).not.toContainText(/Result saved separately|or3-tool-result:v1/);
+        await summary.click();
+        await expect(details).toBeHidden();
     }
     if (fixture.name.startsWith('3 ')) expect(stored.calls[0]?.outcome).toBe('timed_out');
     if (fixture.name.startsWith('8 ') || fixture.name.startsWith('9 ')) {
@@ -354,7 +365,31 @@ test('15 reload restores success and failure without executing again', async ({ 
     expect(after.executions).toEqual(before.executions);
     expect(after.results).toEqual(before.results);
     await expectToolDiagnostic(page, 'deliberate fixture failure');
+    await expect(page.locator('.tool-call-indicator')).not.toContainText(/Result saved separately|or3-tool-result:v1/);
     await recovered(page);
+});
+
+test('an unanswered tool instruction stays visible after reload but is absent from the next send', async ({ page }) => {
+    await open(page, [], 'normal', 'data: {broken}\n\n');
+    const instruction = 'Run test_write_once with the value apricot';
+    await send(page, instruction);
+    const interruption = page.getByRole('alert', { name: 'Response failed', exact: true });
+    await expect(interruption).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+    await expect(interruption).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(interruption).toHaveCSS('border-top-width', '0px');
+    await expect(page.getByText('Could not get a reply', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Retry message' })).toBeEnabled();
+    await page.screenshot({ path: `${evidence}/interruption-${page.viewportSize()?.width}.png`, animations: 'disabled' });
+    await reloadFixture(page);
+    await expect(page.locator('[data-msg-id]').filter({ hasText: instruction })).toBeVisible();
+    await expect(page.getByRole('alert', { name: 'Response failed' })).toContainText('Choose Retry');
+    await recovered(page);
+    await expect(page.getByRole('alert', { name: 'Response failed' })).toHaveText('Response interrupted.');
+    const messages = JSON.stringify(requests.get(page)!.at(-1)!.messages);
+    expect(messages).toContain('Recovery message');
+    expect(messages).not.toContain('apricot');
+    expect((await snapshot(page)).executions).toHaveLength(0);
 });
 
 test('nine ordinary reads survive reload and replay without spending the answer budget', async ({ page }) => {
@@ -416,6 +451,7 @@ for (const [name, brokenStream] of [
     await send(page);
     await expect(page.locator('[data-msg-id]').filter({ hasText: 'Preserved partial text.' })).toBeVisible();
     await recovered(page);
+    expect(JSON.stringify(requests.get(page)!.at(-1)!.messages)).toContain('Preserved partial text.');
     expect((await snapshot(page)).executions).toHaveLength(0);
     expect((await snapshot(page)).results).toHaveLength(0);
 });

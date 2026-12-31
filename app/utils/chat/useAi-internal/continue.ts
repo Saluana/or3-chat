@@ -41,7 +41,7 @@ import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput } from '~/utils
 
 import { toRaw, triggerRef, type Ref } from 'vue';
 import { compareMessageOrder, patchMessageInDb } from '~/db/messages';
-import { projectProviderHistory } from '~/utils/chat/transcript';
+import { projectProviderHistory, requestHistoryRows } from '~/utils/chat/transcript';
 import type { ChatMessage, ContentPart } from '~/utils/chat/types';
 import type { UiChatMessage } from '~/utils/chat/uiMessages';
 import { getDb } from '~/db/client';
@@ -331,7 +331,7 @@ export async function continueMessageImpl(
         // reject a tool result without its call, or a call without a result.
         // The recovery instruction below supplies the selected answer's text
         // tail. Keep the anchor's tools and media, not a second copy of its text.
-        const baseMessages: ChatMessage[] = projectProviderHistory(all).map((message) => message.id === target.id ? {
+        const baseMessages: ChatMessage[] = projectProviderHistory(requestHistoryRows(all)).map((message) => message.id === target.id ? {
             ...message,
             content: Array.isArray(message.content) ? message.content.filter(part => part.type !== 'text') : '',
         } : message);
@@ -894,7 +894,7 @@ export async function continueMessageImpl(
                         modelId,
                         stage: 'continue',
                     },
-                    toast: true,
+                    toast: !finalization.interruptionShown || e.code !== 'ERR_STREAM_FAILURE',
                 });
         } finally {
             continuationAbortController.signal.removeEventListener('abort', drainStoppedText);

@@ -43,6 +43,12 @@ export function parseToolResultArtifact(value: string) {
     try { return { threadId: decodeURIComponent(match[1]!), id: match[2]!, sha256: match[3]!, parts }; }
     catch { return null; }
 }
+/** Display hint only. Never use a reference alone as proof of execution or storage. */
+export function toolResultHasText(value: string, text: string): boolean {
+    if (value === text) return true;
+    const manifest = parseToolResultArtifact(value);
+    return !!manifest && manifest.sha256 === digest(text);
+}
 export function matchesToolResultStorage(reference: string, result: string,
     identity: { threadId: string; parentAssistantId: string; callId: string }): boolean {
     const manifest = parseToolResultArtifact(reference);

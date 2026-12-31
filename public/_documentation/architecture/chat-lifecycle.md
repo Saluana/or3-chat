@@ -127,6 +127,13 @@ runs on cancellation. An older activation cannot clear a newer activation's inte
 
 ### Retry and continuation
 
+If a response fails or you stop it before any answer or tool call arrives,
+the question stays in the chat. Sending a new message leaves that unanswered
+turn out of the model's context. Use Retry on the latest turn to ask again.
+Partial answers and tool calls stay in context, including evidence of an
+uncertain outcome. Older chats can contain consecutive questions with no
+record of a stopped reply. Those questions stay in context.
+
 Retry appears once for the latest user turn, on its final assistant reply or on
 the prompt if it has no reply. Turn relationships and stored order determine
 which rows belong to it. Use Branch to explore a different answer from an earlier
@@ -197,7 +204,11 @@ download action in the expanded message gallery.
 When a page is hidden or closes during a foreground reply, the browser tries
 to save the latest text and reasoning immediately. A temporary local snapshot
 can preserve output that has not reached IndexedDB yet. If the response was
-interrupted, review what was saved before choosing **Continue**.
+interrupted, review what was saved before choosing **Continue**. An ordinary
+interruption appears in the conversation once, beside the affected reply.
+If the reply is unavailable, a notification still explains the interruption.
+Specific issues such as sign-in or missing credits can offer recovery actions
+in a notification.
 
 Closing a retry stream closes its provider iterator. Caller cancellation remains
 attached to the response body even when prefetch has filled the wrapper queue.

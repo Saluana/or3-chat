@@ -215,11 +215,11 @@
                     v-if="responseError"
                     role="alert"
                     aria-label="Response failed"
-                    class="mb-3 flex items-start gap-2 rounded-[var(--md-border-radius-small,var(--md-border-radius))] border border-(--md-error)/30 bg-(--md-error-container)/40 px-3 py-2 text-sm text-(--md-on-error-container)"
+                    class="mb-2 flex items-start gap-2 text-sm leading-5 text-(--md-on-surface-variant)"
                 >
                     <UIcon
                         :name="warningIcon"
-                        class="mt-0.5 size-4 shrink-0 text-(--md-error)"
+                        class="mt-0.5 size-4 shrink-0"
                         aria-hidden="true"
                     />
                     <p class="m-0! min-w-0 whitespace-pre-wrap wrap-anywhere">
@@ -764,7 +764,7 @@ const responseNotice = computed(() => {
         case 'provider_refused': return 'The provider refused or filtered this response.';
         case 'provider_incomplete': return 'The provider ended this response early.';
         default: return ['stopped', 'Background response aborted', 'aborted'].includes(props.message.error ?? '')
-            ? 'Response stopped. You can retry or continue the conversation.' : null;
+            ? 'Response stopped.' : null;
     }
 });
 const animatingVersion = ref(false);
@@ -791,6 +791,11 @@ const responseError = computed(() => {
         const failure = normalizeError(errorEnvelope);
         if (failure.code === 'ERR_STREAM_FAILURE') return null;
         return presentError(failure).message;
+    }
+    if (error === 'stream_interrupted' && (!errorEnvelope || normalizeError(errorEnvelope).code === 'ERR_STREAM_FAILURE')) {
+        if (props.message.toolCalls?.length) return 'Response interrupted. Check the tool activity before trying again.';
+        return props.canRetry && !props.retryDisabled && props.interactive
+            ? 'Response interrupted. Choose Retry.' : 'Response interrupted.';
     }
     return presentError(errorEnvelope ?? error, { code: 'ERR_STREAM_FAILURE' }).message;
 });
