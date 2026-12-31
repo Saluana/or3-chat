@@ -36,7 +36,10 @@ async function claimTab(signal: AbortSignal) {
 }
 
 export async function openOwner(info: RemoteDevice, ui: OwnerUi, signal: AbortSignal) {
-    if (!info.account || !info.revision || !info.hostKey || info.expiresAt <= Date.now()) throw new LinkError('removed');
+    if (!info.account || !info.revision || !info.hostKey) throw new LinkError('removed');
+    // expiresAt belongs to the Mac's route lease. A delayed reply needs a
+    // fresh directory lookup, even when the device is still paired.
+    if (!Number.isFinite(info.expiresAt) || info.expiresAt <= Date.now()) throw new LinkError('host_unreachable');
     await claimTab(signal);
     const account = JSON.stringify([location.origin, info.account, info.revision]);
     let grant: string | undefined;

@@ -285,6 +285,27 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
     }
 });
 
+it('refreshes an expired Mac route without asking the owner to forget a paired device', async () => {
+    const actual = await vi.importActual<typeof import('~/features/remote-access/owner')>('~/features/remote-access/owner');
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(host))
+        .mockResolvedValueOnce(Response.json({ ...host, account: 'owner', expiresAt: Date.now() - 1 }))
+        .mockResolvedValueOnce(Response.json(host))
+        .mockResolvedValueOnce(Response.json({ ...host, account: 'owner', expiresAt: Date.now() + 60_000 }));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openOwner).mockImplementationOnce(actual.openOwner).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const { gate, ready, cleanup } = await startGate();
+    expect(gate.page.value).toBe('unavailable');
+    expect(gate.needsPairing.value).toBe(false);
+    expect(remoteRequest).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(openOwner).toHaveBeenCalledTimes(2);
+    expect(ready).toHaveBeenCalledOnce();
+    expect(forgetOwner).not.toHaveBeenCalled();
+    expect(cleanup).not.toHaveBeenCalled();
+});
+
 it.each([false, true])('stops retrying a denied Mac session and offers the right recovery (pair again %s)', async pairingRequired => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
     vi.mocked(openOwner).mockImplementation(async () => pipe());
