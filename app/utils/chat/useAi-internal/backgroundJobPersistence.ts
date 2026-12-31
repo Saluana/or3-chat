@@ -459,6 +459,14 @@ export async function persistBackgroundJobUpdate(
             const replacesStoredAttempt = isOlderAttempt(baseData.background_job_attempt, status.attempt);
             if (!persistedToolCalls && replacesStoredAttempt)
                 delete preservedData.tool_calls;
+            // A second tab may already have saved more of this attempt. A
+            // delayed streaming prefix must not truncate its recovery copy.
+            const sameStream = status.status === 'streaming' && !resetUsage &&
+                baseData.background_job_id === tracker.jobId &&
+                typeof status.attempt === 'number' && baseData.background_job_attempt === status.attempt;
+            const checkpoint = (stored: unknown, incoming: string, replace: boolean) =>
+                sameStream && !replace && typeof stored === 'string' &&
+                stored.length > incoming.length && stored.startsWith(incoming) ? stored : incoming;
             const incomingWorkflowState =
                 status.workflow_state &&
                 typeof status.workflow_state === 'object'
@@ -486,11 +494,11 @@ export async function persistBackgroundJobUpdate(
                     ...(includeWorkflowState ? workflowState : {}),
                     content:
                         replacesStoredAttempt || replaceContent || content.length > 0
-                            ? content
+                            ? checkpoint(baseData.content, content, replaceContent)
                             : ((baseData.content as string | undefined) ?? ''),
                     ...(replacesStoredAttempt || (reasoning !== undefined &&
                         (replaceReasoning || reasoning.length > 0))
-                        ? { reasoning_text: reasoning ?? '' }
+                        ? { reasoning_text: checkpoint(baseData.reasoning_text, reasoning ?? '', replaceReasoning) }
                         : {}),
                     background_job_id: tracker.jobId,
                     background_job_status: status.status,

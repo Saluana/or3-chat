@@ -287,6 +287,31 @@ describe('background projection ownership across tabs', () => {
         expect((await db.messages.get('assistant'))?.data).toMatchObject({ tool_calls: [{ result: 'new' }] });
     });
 
+    it.each([true, false])('keeps the longer checkpoint when a delayed tab saves a prefix then loses the job (canonical=%s)', async canonicalHistory => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: '', background_job_attempt: 1, generation_id: 'generation', background_job_id: 'job' } });
+        const fast = { ...trackerFor(db), canonicalHistory, lastPersistAt: 0 };
+        const slow = { ...trackerFor(db), canonicalHistory, lastPersistAt: 0,
+            lastContent: 'part', lastReasoning: 'why' };
+        await persistBackgroundJobUpdate(fast, statusFor(), 'partial reply', false, 'why this works');
+        await persistBackgroundJobUpdate(slow, statusFor(), slow.lastContent, false, slow.lastReasoning);
+        await persistBackgroundTrackingInterruption(slow, { interrupt: true });
+        const saved = await db.messages.get('assistant');
+        expect(saved).toMatchObject({ pending: false, error: 'stream_interrupted',
+            data: { content: 'partial reply', reasoning_text: 'why this works' } });
+    });
+
+    it('still accepts an explicit same-attempt reset to shorter prefixes', async () => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'partial reply', reasoning_text: 'why this works',
+                background_job_attempt: 1, generation_id: 'generation', background_job_id: 'job' } });
+        await persistBackgroundJobUpdate(trackerFor(db), { ...statusFor(), content_reset: true, reasoning_reset: true },
+            'part', true, 'why', true);
+        expect((await db.messages.get('assistant'))?.data).toMatchObject({ content: 'part', reasoning_text: 'why' });
+    });
+
     it('preserves a shorter server reset when a stale tab pauses tracking', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
