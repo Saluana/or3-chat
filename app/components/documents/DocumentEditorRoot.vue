@@ -533,8 +533,20 @@ const tableDialogOpen = ref(false);
 const tableRows = ref(3);
 const tableColumns = ref(3);
 const tableHeaderRow = ref(true);
-const restoring = ref(false);
+const restoreOwner = ref<symbol>();
+const restoring = computed(() => restoreOwner.value !== undefined);
 const restoreError = ref('');
+watch([documentId, editorDb], () => {
+    restoreOwner.value = undefined;
+    restoreError.value = '';
+}, { flush: 'sync' });
+function beginRestore() {
+    const owner = Symbol();
+    restoreOwner.value = owner;
+    return () => {
+        if (restoreOwner.value === owner) restoreOwner.value = undefined;
+    };
+}
 const recoveryMessage = ref('');
 const recoveredId = ref<string>();
 const loadError = ref('');
@@ -694,7 +706,7 @@ async function recoverLocalCopy() {
     const title = titleDraft.value;
     const owner = paneConflict.value ? conflictKey() : undefined;
     const isCurrent = () => origin.isCurrent() && current.state.doc === document && titleDraft.value === title;
-    restoring.value = true;
+    const finishRestore = beginRestore();
     // A retry can invalidate a previously committed copy. An uncommitted
     // write failure leaves this undefined.
     let committed: { id: string; title: string } | 'unverified' | null | undefined;
@@ -734,7 +746,7 @@ async function recoverLocalCopy() {
                 : presentError(caught, { fallbackMessage: 'The copy could not be saved. Your draft is still retained.' }).message;
         }
     } finally {
-        restoring.value = false;
+        finishRestore();
     }
 }
 
@@ -2192,11 +2204,13 @@ async function onInspectorClosed() {
 }
 
 async function onInspectorRestore(revision: CompleteDocumentRevision) {
+    const origin = revisionOrigin();
     restoreError.value = '';
     try {
         await restoreRevision(revision);
-        if (isCompactToolbar.value) inspectorOpen.value = false;
+        if (origin.isCurrent() && isCompactToolbar.value) inspectorOpen.value = false;
     } catch (caught) {
+        if (!origin.isCurrent()) throw caught;
         restoreError.value = 'This version could not be restored. Your current document is retained. Review it and try again.';
         console.error('[DocumentEditor] Restore failed', caught);
         throw new Error(restoreError.value);
@@ -2310,7 +2324,7 @@ async function restoreRevision(revision: CompleteDocumentRevision) {
             throw new Error('The document changed while preparing the restore.');
         }
     };
-    restoring.value = true;
+    const finishRestore = beginRestore();
     try {
         const replacement = await validateDocumentContent(current.schema, withoutDisallowedLinks(revision.snapshot.content), db);
         assertCurrent();
@@ -2329,7 +2343,7 @@ async function restoreRevision(revision: CompleteDocumentRevision) {
         setDocumentTitle(id, titleDraft.value, db);
         await ensureLocalDurability(id, db);
     } finally {
-        restoring.value = false;
+        finishRestore();
     }
 }
 

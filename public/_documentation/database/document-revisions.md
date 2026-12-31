@@ -84,6 +84,8 @@ ownership and never overwrite the body. Restoring a version locks editing while
 preparing the pre-restore checkpoint and refuses intervening changes.
 If another pane edits the same text while your draft is still open, restore
 stops before changing the title or body. Resolve the draft conflict first.
+Switching documents or workspaces leaves the new editor available. A late
+restore result cannot unlock another restore or show an error there.
 
 Pruning verifies complete, checksummed checkpoints before selecting retention.
 It validates canonical chunk IDs, row types and parent ownership; a manifest

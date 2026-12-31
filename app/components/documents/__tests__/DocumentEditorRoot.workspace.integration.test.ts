@@ -294,6 +294,44 @@ describe('mounted document editor workspace lifecycle', () => {
         expect((await dbA.posts.get(documentId))!.content).toContain('Remote 2');
     });
 
+    it('isolates pending restores, editing locks and late errors between same-ID workspaces', async () => {
+        const { dbB, idB, currentEditor } = await mountedWorkspaces();
+        const history = await import('~/db/document-revisions');
+        let releaseA!: () => void;
+        let releaseB!: () => void;
+        const a = new Promise<void>(resolve => { releaseA = resolve; });
+        const b = new Promise<void>(resolve => { releaseB = resolve; });
+        const checkpoint = vi.spyOn(history, 'createDocumentRevision')
+            .mockImplementationOnce(async () => { await a; return null; })
+            .mockImplementationOnce(async () => { await b; return null; });
+        const vm = wrapper!.vm as unknown as { onInspectorRestore(revision: unknown): Promise<void> };
+        const restore = (title: string) => vm.onInspectorRestore({
+            manifest: { documentId }, snapshot: { title, content: content(title) },
+        }).then(() => true, () => false);
+        const first = restore('A historical content');
+        try {
+            await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledTimes(1));
+            expect(currentEditor().isEditable).toBe(false);
+            setActiveWorkspaceDb(idB);
+            await vi.waitFor(() => expect(currentEditor().getText()).toBe('B original body'));
+            await vi.waitFor(() => expect(currentEditor().isEditable).toBe(true));
+            const second = restore('B historical content');
+            await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledTimes(2));
+            releaseA();
+            expect(await first).toBe(false);
+            expect(currentEditor().isEditable).toBe(false);
+            expect(wrapper!.text()).not.toContain('could not be restored');
+            releaseB();
+            expect(await second).toBe(true);
+            expect(currentEditor().isEditable).toBe(true);
+            expect((await dbB.posts.get(documentId))?.title).toBe('B historical content');
+        } finally {
+            releaseA();
+            releaseB();
+            await first;
+        }
+    });
+
     it('releases a closed document only after its last split pane saves', async () => {
         const { dbA, currentEditor } = await mountedWorkspaces();
         const peer = shallowMount(DocumentEditorRoot, {
