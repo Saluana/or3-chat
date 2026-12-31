@@ -298,3 +298,27 @@ it('discards a failed draft only after confirmation and reloads the current save
     expect(wrapper.getComponent(Title).props('modelValue')).toBe('Remote winner');
     expect(wrapper.text()).not.toContain('Discard local edits');
 });
+
+it.each([
+    { name: 'empty body', body: { type: 'doc', content: [] } },
+    { name: 'final heading', body: { type: 'doc', content: [
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Original heading' }] },
+    ] } },
+])('recovers a title-only conflict with a normalized $name', async ({ body }) => {
+    await mountEditor(JSON.stringify(body));
+    await vi.waitFor(() => expect(editor.isEditable).toBe(true));
+    const visibleBody = editor.getJSON();
+    await wrapper.get('textarea').setValue('My renamed draft');
+    expect(useDocumentState(id, db).pendingContent).toBeUndefined();
+    await db.posts.update(id, { title: 'Peer title', content: JSON.stringify(content('Peer edit')), clock: 10 });
+    await expect(getActiveDocumentEditorSession(id, 'audit-tab')!.ensureLocalDurability()).rejects.toThrow();
+    await nextTick();
+    await wrapper.findAll('button').find(button => button.text() === 'Save local copy and reload')!.trigger('click');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('The original has been reloaded'));
+    expect(editor.getText()).toBe('Peer edit');
+    expect(wrapper.getComponent(Title).props('modelValue')).toBe('Peer title');
+    const copies = await db.posts.where('postType').equals('doc').and(row => row.id !== id).toArray();
+    expect(copies).toHaveLength(1);
+    expect(copies[0]!.title).toBe('My renamed draft (recovered copy)');
+    expect(JSON.parse(copies[0]!.content)).toEqual(visibleBody);
+});

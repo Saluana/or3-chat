@@ -32,7 +32,9 @@ The original stored content is preserved, with **Download original document** an
 
 When a save conflicts, **Save local copy and reload** first saves the local draft
 as a separate document in Files, then reloads the original with the other tab
-or pane’s saved edits. Use **Open recovered copy** to review your local edits.
+or pane’s saved edits. This also works when you only changed the title of a
+blank document or one ending in a heading, list, or image. Use **Open recovered
+copy** to review your local edits.
 If the original cannot reload, the link stays available and your draft stays open.
 Retrying in the same session reuses the saved copy if both the draft and the copy
 are unchanged. If verification fails, the editor hides the link and keeps your

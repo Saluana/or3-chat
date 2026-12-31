@@ -19,6 +19,9 @@ import { reportError } from '~/utils/errors';
 import { getDb, type Or3DB } from '~/db/client';
 import { captureProjectOperation } from '~/utils/projects/operation';
 
+import type { Schema } from '@tiptap/pm/model';
+import { normalizedContent } from '~/utils/documents/document-content';
+import { parseNativeDocumentContent } from '~/utils/documents/validate-document-content';
 import type { TipTapDocument } from '~/types/database';
 
 interface EditorConflictDraft {
@@ -615,7 +618,12 @@ const recoveryCopies = new WeakMap<DocState, Map<string | undefined, {
 export async function saveDocumentRecoveryCopy(
     id: string,
     draft: { title: string; content: TipTapDocument },
-    options: { conflictOwner?: string; isCurrent: () => boolean; onRecoveryCopy?: (copy: Document | 'unverified' | null) => void },
+    options: {
+        conflictOwner?: string;
+        schema?: Schema;
+        isCurrent: () => boolean;
+        onRecoveryCopy?: (copy: Document | 'unverified' | null) => void;
+    },
     db = getDb(),
 ): Promise<Document> {
     const st = ensure(id, db);
@@ -626,7 +634,12 @@ export async function saveDocumentRecoveryCopy(
     const owner = options.conflictOwner;
     const conflict = owner ? st.editorConflicts?.get(owner) : undefined;
     const title = st.pendingTitle ?? record?.title ?? '';
-    const content = st.pendingContent !== undefined ? st.pendingContent : record?.content;
+    // A rename leaves the stored body untouched. Compare it as the editor
+    // loaded it, including schema defaults and the trailing paragraph.
+    const content = st.pendingContent !== undefined ? st.pendingContent
+        : !owner && record && options.schema
+            ? parseNativeDocumentContent(options.schema, normalizedContent(record.content))
+            : record?.content;
     if (owner ? !conflict : title !== draft.title || JSON.stringify(content) !== JSON.stringify(draft.content)) {
         throw new Error('The draft changed. Your edits are still retained.');
     }

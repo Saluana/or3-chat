@@ -695,7 +695,7 @@ async function recoverLocalCopy() {
     let committed: { id: string; title: string } | 'unverified' | null | undefined;
     try {
         const copy = await saveDocumentRecoveryCopy(origin.id, { title, content: document.toJSON() }, {
-            conflictOwner: owner, isCurrent,
+            conflictOwner: owner, schema: current.schema, isCurrent,
             onRecoveryCopy(saved) { committed = saved; },
         }, origin.db);
         if (!origin.isCurrent()) return;
