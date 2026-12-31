@@ -323,7 +323,10 @@ async function gateComponent() {
     return RemoteGate;
 }
 
-it.each([false, true])('can sign in after losing an invitation confirmation (returning %s)', async returning => {
+it.each([
+    { returning: false, enrolled: true }, { returning: true, enrolled: true },
+    { returning: false, enrolled: false }, { returning: true, enrolled: false },
+])('recovers a lost invitation confirmation (returning $returning, enrolled $enrolled)', async ({ returning, enrolled }) => {
     const RemoteGate = await gateComponent();
     const reply = Promise.withResolvers<Response>();
     const email = 'invited@example.com';
@@ -333,7 +336,8 @@ it.each([false, true])('can sign in after losing an invitation confirmation (ret
     vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null, registrationMode: 'invite_only' }))
         .mockResolvedValueOnce(Response.json({ email, returning }))
         .mockReturnValueOnce(reply.promise)
-        .mockResolvedValueOnce(Response.json(session));
+        .mockResolvedValueOnce(enrolled ? Response.json(session)
+            : Response.json({ clientDiscarded: true, invitationRequired: true }, { status: 403 }));
     const gate = mount(RemoteGate, { attachTo: document.body, props: {
         fragment: { invite: 'ABCD2345', device: null }, ready, cleanup: vi.fn(),
     } });
@@ -361,7 +365,13 @@ it.each([false, true])('can sign in after losing an invitation confirmation (ret
     await gate.get('form').trigger('submit');
     await flushPromises();
     expect(remoteRequest).toHaveBeenLastCalledWith('auth.signin', { email, password: 'current password' }, expect.anything());
-    expect(ready).toHaveBeenCalledOnce();
+    if (enrolled) expect(ready).toHaveBeenCalledOnce();
+    else {
+        expect(ready).not.toHaveBeenCalled();
+        expect(gate.text()).toContain('new invitation');
+        expect(gate.text()).toContain('current password');
+        expect(gate.get<HTMLInputElement>('#password').element.value).toBe('');
+    }
 });
 
 it.each([false, true])('keeps unsent restore input while the Mac sleeps and rechecks sharing (changed %s)', async changed => {

@@ -4,7 +4,7 @@ import { MAX_BODY_BYTES, MAX_RESPONSE_BYTES } from '../../packages/agent-link/sr
 import { workspaceChannel, type Dispatch } from '../../shared/remote-access/workspace';
 import { hasSharingSpace, remoteAdmin } from '../admin/remote-registration';
 import { localSession } from './loopback';
-import { allowed, canRegisterMember, checkIdentity, invitation, startOwner, type Identity, type WorkspaceAccess } from './identity';
+import { allowed, canRegisterMember, checkIdentity, invitation, MemberInvitationRequired, startOwner, type Identity, type WorkspaceAccess } from './identity';
 import { fileHandles, jsonOperation } from './operations';
 
 type Client = {
@@ -61,16 +61,27 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             if (!started.ok) return problem(502);
         }
         let checked: Identity | undefined;
+        const recovery: { invitationRequired?: boolean } = {};
         const response = await local.call({ method: 'GET', path: '/api/auth/session' }, async event => {
             await guard();
-            checked = await checkIdentity(event, access, expected, enroll);
+            try { checked = await checkIdentity(event, access, expected, enroll); }
+            catch (error) {
+                if (error instanceof MemberInvitationRequired) recovery.invitationRequired = true;
+                throw error;
+            }
         }, signal);
         if (!response.ok || !checked || !active()) {
             await response.body?.cancel();
             if (active() && [401, 403].includes(response.status)) {
                 forget(key, client);
                 // The reply can still travel on this pipe, but its dispatcher is now retired.
-                return Response.json({ clientDiscarded: true, statusMessage: 'Sign in again to continue.' }, { status: response.status });
+                return Response.json({
+                    clientDiscarded: true,
+                    ...recovery,
+                    statusMessage: recovery.invitationRequired
+                        ? 'Ask the host for a new invitation and use your current password.'
+                        : 'Sign in again to continue.',
+                }, { status: response.status });
             }
             return problem(response.ok ? 401 : response.status, 'Sign in again to continue.');
         }

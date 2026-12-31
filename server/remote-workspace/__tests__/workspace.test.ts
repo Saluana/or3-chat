@@ -20,7 +20,17 @@ import { serveWorkspace } from '../host';
 import * as identity from '../identity';
 import { jsonOperation } from '../operations';
 
-vi.mock('#imports', () => ({ useRuntimeConfig: () => ({}) }));
+vi.mock('#imports', () => ({ useRuntimeConfig: () => ({
+    public: { sync: { provider: 'sqlite' } }, auth: { invite: { tokenSecret: 'fixture' } },
+}) }));
+const consume = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+vi.mock('../../auth/registration', () => ({ resolveInviteToken: async () => ({
+    ok: true, payload: { invite_id: 'restore', email: 'guest@example.test' },
+}) }));
+vi.mock('../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => ({
+    listSignupInvites: async () => ({ invites: [{ id: 'restore', created_at: Date.now(), revoked_at: consume.mock.calls.length }] }),
+    revokeSignupInvite: consume,
+}) }));
 const version = vi.hoisted(() => vi.fn(async () => '1'));
 vi.mock('../../auth/registry', () => ({ getAuthProvider: () => ({
     appSessionVersion: version,
@@ -130,11 +140,17 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         '-days', '1', '-config', 'desktop/local-server.cnf'], { input: key });
     const etag = '"' + 'a'.repeat(64) + '"';
     const downloads: Array<[string | undefined, string | undefined]> = [];
+    let afterChange: (() => void) | undefined;
     const app = createApp().use(middleware).use(defineEventHandler(async event => {
         if (!event.context.remoteWorkspace) return { error: true };
         if (event.path === '/api/basic-auth/register' || event.path === '/api/basic-auth/sign-in') {
             const { email } = await readBody(event);
             setCookie(event, 'sid', email.split('@')[0]);
+            return { ok: true };
+        }
+        if (event.path === '/api/basic-auth/change-password') {
+            await readBody(event);
+            afterChange?.();
             return { ok: true };
         }
         if (event.path === '/api/storage/presign-download') {
@@ -165,7 +181,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
     const origin = 'https://m-mac.example.test';
     const sharedSince = Date.now();
     const controllers: AbortController[] = [];
-    async function connect(role: 'owner' | 'member', generation = 1, browser = false) {
+    async function connect(role: 'owner' | 'member', generation = 1, browser = false, revision = 1) {
         const { server, pipe } = await openPipe();
         const confirm = browser ? setRemoteTransport(pipe) : undefined;
         const client = browser ? { request: remoteRequest } : workspaceChannel(pipe);
@@ -175,7 +191,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
             messages: server.messages, closed: server.closed, send: bytes => server.send(bytes),
             close: () => { controller.abort(); server.close(); },
         }, {
-            role, deviceId: role, revision: 1, sharingGeneration: generation, sharedSince,
+            role, deviceId: role, revision, sharingGeneration: generation, sharedSince,
             origin, storageDirectory, signal: controller.signal, authenticated: vi.fn(),
             loopbackOrigin: 'https://127.0.0.1:' + (listener.address() as AddressInfo).port,
             certificate: cert, ownerEmail: 'owner@example.test',
@@ -271,6 +287,26 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         const repaired = await connect('member', 2);
         const accepted = await repaired.client.request('auth.signin', credentials);
         expect(await accepted.json()).toMatchObject({ session: { user: { id: 'guest' } } });
+        // A restore invalidates the pin. Lose the connection after the grant was
+        // consumed and the password changed, before session enrollment can run.
+        db.exec("INSERT INTO basic_auth_accounts VALUES ('guest','guest@example.test')");
+        const restored = await connect('member', 3, false, 2);
+        afterChange = () => restored.controller.abort('disconnected');
+        const password = 'updated password';
+        await expect(restored.client.request('auth.signin', {
+            ...credentials, code: 'ABCD2345', newPassword: password,
+        })).rejects.toThrow('interrupted');
+        await restored.done;
+        expect(consume).toHaveBeenCalledOnce();
+        for (let retry = 0; retry < 2; retry++) {
+            const fresh = await connect('member', 3, false, 2);
+            const result = await fresh.client.request('auth.signin', { email: credentials.email, password });
+            expect(result.status).toBe(403);
+            expect(await result.json()).toMatchObject({ clientDiscarded: true, invitationRequired: true });
+            fresh.controller.abort('disconnected');
+            await fresh.done;
+        }
+        expect(consume).toHaveBeenCalledOnce();
         sync.exec("INSERT INTO workspace_members VALUES ('workspace-owner','guest','member')");
         const denied = await owner.client.request('session.read', {});
         expect(denied.status).toBe(403);
