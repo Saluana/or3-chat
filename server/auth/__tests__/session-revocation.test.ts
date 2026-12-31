@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, createRouter, toWebHandler } from 'h3';
+import { createApp, createRouter, defineEventHandler, toWebHandler } from 'h3';
 
 type Role = 'owner' | 'editor' | 'viewer';
 const HISTORY = 'history-1';
@@ -12,6 +12,9 @@ const WORKSPACE = 'team';
 const shared = vi.hoisted(() => ({
     role: 'owner' as string | null,
     storeError: false,
+    adminError: false,
+    admin: false,
+    adminChecks: 0,
     provision: vi.fn(),
     effects: [] as string[],
     settings: new Map<string, string>(),
@@ -25,6 +28,7 @@ const shared = vi.hoisted(() => ({
     },
     config: {
         auth: { enabled: true, provider: 'fixture', registrationMode: 'closed' },
+        admin: { auth: { username: 'admin', password: 'fixture-password' } },
         sync: { enabled: true, provider: 'fixture-store' },
         storage: { enabled: false }, security: { proxy: {} }, limits: {},
         public: { sync: { provider: 'fixture-store' } },
@@ -35,7 +39,14 @@ vi.mock('#imports', () => ({ useRuntimeConfig: () => shared.config }));
 vi.mock('../registry', () => ({ getAuthProvider: () => ({ getSession: async () => ({
     provider: 'fixture', user: { id: 'subject' }, expiresAt: new Date(Date.now() + 3_600_000),
 }) }) }));
-vi.mock('../deployment-admin', () => ({ getDeploymentAdminChecker: () => ({ checkDeploymentAdmin: async () => false }) }));
+// A dedicated checker, like Convex's, which does not ask to be rechecked on cached sessions.
+vi.mock('../deployment-admin', () => ({ getDeploymentAdminChecker: () => ({
+    checkDeploymentAdmin: async () => {
+        shared.adminChecks += 1;
+        if (shared.adminError) throw new Error('private provider detail');
+        return shared.admin;
+    },
+}) }));
 vi.mock('../store/registry', () => ({ getAuthWorkspaceStore: () => ({
     getUser: async () => ({ userId: 'member' }),
     // Like the real stores, fall back to a remaining workspace after removal.
@@ -80,6 +91,7 @@ vi.mock('../../admin/stores/registry', () => ({
         set: async (workspace: string, key: string) => { shared.effects.push(`set ${workspace}:${key}`); },
         compareAndSet: async (workspace: string, key: string) => { shared.effects.push(`set ${workspace}:${key}`); return true; },
     }),
+    getAdminUserStore: () => ({ revokeAdmin: async () => { shared.admin = false; } }),
     getWorkspaceAccessStore: () => ({
         removeMember: async () => { shared.role = null; },
         setMemberRole: async ({ role }: { role: string }) => { shared.role = role; },
@@ -128,7 +140,14 @@ async function startWorker() {
         .get('/models', (await import('../../api/workspaces/models.get')).default)
         .post('/models', (await import('../../api/workspaces/models.post')).default)
         .post('/members/remove', (await import('../../api/admin/workspace/members/remove.post')).default)
-        .post('/members/set-role', (await import('../../api/admin/workspace/members/set-role.post')).default);
+        .post('/members/set-role', (await import('../../api/admin/workspace/members/set-role.post')).default)
+        .post('/admin-users/revoke', (await import('../../api/admin/admin-users/revoke.post')).default);
+    const { resolveSessionContext } = await import('../session');
+    const { requireAdminAccess } = await import('../admin');
+    router.get('/admin', defineEventHandler(async event => {
+        requireAdminAccess(await resolveSessionContext(event));
+        return { ok: true };
+    }));
     const handle = toWebHandler(createApp().use(router));
     const send = (path: string, body: unknown) => handle(new Request(`http://or3.test${path}`, body === null ? {} : {
         method: 'POST',
@@ -145,6 +164,10 @@ async function startWorker() {
     } as RequestInit));
     return {
         run: (name: Operation) => send(operations[name].path, operations[name].body),
+        openAdmin: () => send('/admin', null),
+        async revokeAdmin() {
+            expect((await send('/admin-users/revoke', { userId: 'member' })).status).toBe(200);
+        },
         async changeMember(role: Role | 'removed') {
             const target = { workspaceId: WORKSPACE, userId: 'member' };
             const response = role === 'removed'
@@ -159,6 +182,9 @@ describe('membership changes made by another worker', () => {
     beforeEach(() => {
         shared.role = 'owner';
         shared.storeError = false;
+        shared.adminError = false;
+        shared.admin = false;
+        shared.adminChecks = 0;
         shared.hold = null;
         shared.effects.length = 0;
         shared.settings.clear();
@@ -220,6 +246,38 @@ describe('membership changes made by another worker', () => {
         expect((await workerA.run('push')).status).toBe(403);
         await workerB.changeMember('editor');
         expect((await workerA.run('push')).status).toBe(200);
+    });
+
+    it('drops a deployment-admin grant revoked by another worker', async () => {
+        shared.admin = true;
+        const workerA = await startWorker();
+        const workerB = await startWorker();
+        expect((await workerA.openAdmin()).status).toBe(200);
+        expect((await workerA.openAdmin()).status).toBe(200);
+        expect(shared.provision).toHaveBeenCalledOnce(); // worker A is serving its cached session
+
+        await workerB.revokeAdmin();
+        expect((await workerA.openAdmin()).status).toBe(403);
+    });
+
+    it('fails closed with a retryable error while an admin grant cannot be read, then recovers', async () => {
+        shared.admin = true;
+        const worker = await startWorker();
+        expect((await worker.openAdmin()).status).toBe(200);
+        shared.adminError = true;
+        const response = await worker.openAdmin();
+        expect(response.status).toBe(503);
+        expect(await response.text()).not.toContain('private provider detail');
+        shared.adminError = false;
+        expect((await worker.openAdmin()).status).toBe(200);
+        expect(shared.provision).toHaveBeenCalledOnce();
+    });
+
+    it('adds no admin grant lookup to a cached session without one', async () => {
+        const worker = await startWorker();
+        expect((await worker.run('pull')).status).toBe(200);
+        expect((await worker.run('pull')).status).toBe(200);
+        expect(shared.adminChecks).toBe(1);
     });
 
     it('fails closed with a retryable error while membership cannot be read, then recovers', async () => {
