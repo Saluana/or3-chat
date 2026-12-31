@@ -175,7 +175,7 @@ Preset management:
 
 Named presets reuse provider settings in the project folder and settings file you select. The wizard ignores paths to the source settings file saved by older versions. If a preset changes the Supabase API origin, enter the new project’s service role key before using Supabase Storage.
 
-Secrets are excluded from preset storage by default. Wizard directories use owner-only permissions and persisted files use mode `0600`. Session and preset replacements use a private temporary file and atomic rename; preset mutations hold a cross-process filesystem lock. Local development redirects occur only after the wizard server receives a successful OR3 health response. The readiness deadline aborts pending HTTP requests, and an early launcher exit cancels the readiness wait.
+Secrets are excluded from preset storage by default. Wizard directories use owner-only permissions and persisted files use mode `0600`. The wizard locks each session during updates and uses a separate lock for presets. It replaces files by atomic rename and reuses in-memory credentials only for the matching session revision and settings file. Local development redirects occur only after the wizard server receives a successful OR3 health response. The readiness deadline aborts pending HTTP requests, and an early launcher exit cancels the readiness wait.
 
 ### `or3-cloud deploy`
 

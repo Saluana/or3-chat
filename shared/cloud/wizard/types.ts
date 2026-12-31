@@ -534,6 +534,8 @@ export interface WizardSession {
     answers: Partial<WizardAnswers>;
     /** Session-level flags. */
     metadata: {
+        /** Unique per disk replacement. Absent on older session files. */
+        revision?: string;
         /** When true, secrets are persisted to disk (opt-in). */
         includeSecrets: boolean;
     };
