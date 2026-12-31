@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generateProviderHostContract } from '../generate-provider-host-contracts';
 import { resolveQualificationProvider } from '../test/workspace-cloud-providers';
-import { generateProviderHostContract } from '../generate-provider-host-contracts';
 
 // Qualification must not substitute a sibling for installed bytes, accept a
 // linked checkout or a mismatched pin, or label development overlays installed.
