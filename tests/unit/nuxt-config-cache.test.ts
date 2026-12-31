@@ -30,6 +30,7 @@ it('keeps source custody and the effective Nitro bearer private inside the devel
         symlinkSync(privateDir, aliasDir, 'dir');
         vi.stubEnv('NUXT_SECRETS_TOKEN_FILE', resolve(fixture, 'other-bearer'));
         vi.stubEnv('NITRO_SECRETS_TOKEN_FILE', resolve(aliasDir, 'machine-credential'));
+        vi.stubEnv('OR3_EMBEDDED_SECRETS_PATH', resolve(aliasDir, 'secrets.sqlite'));
         const { default: nuxtConfig } = await import('../../nuxt.config');
         const vite: UserConfig = { root, configFile: false, envDir: false,
             server: { fs: { ...nuxtConfig.vite?.server?.fs, allow: [fixture, root] } } };
@@ -39,6 +40,9 @@ it('keeps source custody and the effective Nitro bearer private inside the devel
         expect(isFileLoadingAllowed(config, resolve(fixture, 'public-control'))).toBe(true);
         expect(isFileLoadingAllowed(config, resolve(aliasDir, 'machine-credential'))).toBe(false);
         expect(isFileLoadingAllowed(config, resolve(privateDir, 'machine-credential'))).toBe(false);
+        for (const suffix of ['', '-journal', '-wal', '-shm']) {
+            expect(isFileLoadingAllowed(config, resolve(privateDir, 'secrets.sqlite' + suffix))).toBe(false);
+        }
         expect(isFileLoadingAllowed(config, resolve(root, 'app/app.vue'))).toBe(true);
         expect(isFileLoadingAllowed(config, resolve(root, '.or3-initial-credentials'))).toBe(false);
         for (const directory of ['.or3/secrets', '.or3-plugin-dev/projects/demo/.or3/secrets']) {
@@ -69,6 +73,9 @@ it('refuses a configured bearer inside Nitro public sources or output before ser
             expect(() => start(resolve(dir, 'nested/machine.token'))).toThrow(/token file.*public assets/i);
         }
         expect(() => start(resolve(outside, 'machine.token'))).not.toThrow();
+        vi.stubEnv('OR3_EMBEDDED_SECRETS_PATH', resolve(root, 'alias/secrets.sqlite'));
+        expect(() => start('')).toThrow(/credential database.*public assets/i);
+        vi.stubEnv('OR3_EMBEDDED_SECRETS_PATH', undefined);
         vi.stubEnv('NITRO_SECRETS_TOKEN_FILE', resolve(source, 'override.token'));
         expect(() => start(resolve(outside, 'machine.token'))).toThrow(/token file.*public assets/i);
     } finally {

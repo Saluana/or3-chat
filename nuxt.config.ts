@@ -52,11 +52,14 @@ function canonicalAssetPath(path: string): string {
     }
 }
 
-function configuredBearerPaths(): string[] {
+function credentialPaths(): string[] {
     const token: unknown = useBuildRuntimeConfig().secrets?.tokenFile;
-    if (typeof token !== 'string' || !token) return [];
-    const path = resolve(token);
-    return [...new Set([path, canonicalAssetPath(path)])];
+    const paths = typeof token === 'string' && token ? [resolve(token)] : [];
+    const sqlite = process.env.OR3_EMBEDDED_SECRETS_PATH;
+    if (sqlite) {
+        for (const suffix of ['', '-journal', '-shm', '-wal']) paths.push(resolve(sqlite + suffix));
+    }
+    return [...new Set([...paths, ...paths.map(canonicalAssetPath)])];
 }
 
 // SSR auth is gated by environment variable to preserve static builds
@@ -66,6 +69,7 @@ const isScrollTestHarnessEnabled =
 const isProductionJourneyTestHarnessEnabled =
     process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true';
 const isStaticGenerateBuild = process.argv.includes('generate');
+const macServerBuild = process.env.OR3_MAC_SERVER_BUILD === 'true' && !isStaticGenerateBuild;
 const shouldLoadCloudProviderModules =
     isSsrAuthEnabled && !isStaticGenerateBuild;
 if (process.env.OR3_HOSTED_BILLING_ENABLED === 'true' && !isStaticGenerateBuild && !isSsrAuthEnabled) {
@@ -305,6 +309,7 @@ export default defineNuxtConfig({
                 : process.env.OR3_TOOL_CARDS_TEST_HARNESS === 'true'
                     ? { buildDir: resolve(__dirname, '.nuxt-e2e-tool-cards') }
                     : {}),
+    ...(macServerBuild ? { buildDir: resolve(__dirname, 'desktop/stage/nuxt') } : {}),
     app: {
         head: {
             // Establish Tailwind's cascade before theme utilities or icon CSS
@@ -525,6 +530,9 @@ export default defineNuxtConfig({
         replace: { __OR3_BUILD_POLICY__: JSON.stringify({ ...operator.publicPolicy, ...operator.privatePolicy }) },
         hooks: {
             'build:before'(nitro) {
+                // The Mac launcher owns its TLS listener, port reservation and shutdown.
+                if (macServerBuild && nitro.options.preset === 'node-server')
+                    nitro.options.entry = resolve(__dirname, 'desktop/local-server-entry.mjs');
                 const worker = nitro.options.exportConditions?.includes('workerd') === true;
                 if (worker) {
                     // Nitro sets this binding on fetch. Its startup plugins also read config before the first request.
@@ -1009,19 +1017,19 @@ export default defineNuxtConfig({
             }
         },
         'nitro:init'(nitro) {
-            const paths = configuredBearerPaths();
+            const paths = credentialPaths();
             if (!paths.length) return;
             // Public assets are copied and served independently of Vite's fs.deny.
             const roots = [resolve(__dirname, 'public'), nitro.options.output.publicDir, ...nitro.options.publicAssets.map(asset => asset.dir)];
             for (const root of roots) {
                 for (const dir of [resolve(root), canonicalAssetPath(resolve(root))]) {
                     if (paths.some(path => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep)))
-                        throw new Error('[or3-config] Keep the vault token file outside public assets and their output directory.');
+                        throw new Error('[or3-config] Keep the vault token file and credential database outside public assets and their output directory.');
                 }
             }
         },
         'vite:extendConfig'(config, { isClient }) {
-            const paths = configuredBearerPaths();
+            const paths = credentialPaths();
             if (paths.length) {
                 const fs = config.server?.fs;
                 const deny = [...(fs?.deny ?? []), ...paths.map(path => path.replace(/[\\*?[\]{}()|]/g, '\\$&'))];
