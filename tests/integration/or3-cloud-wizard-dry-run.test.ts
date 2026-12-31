@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -35,6 +35,78 @@ describe('or3 cloud wizard dry-run flows', () => {
         expect((await stat(credentialsPath)).mode & 0o777).toBe(0o600);
         const persisted = await readFile(resolve(wizardHome, '.or3-cloud/sessions', `${session.id}.json`), 'utf8');
         expect(persisted).not.toContain(hydrated.answers.basicAuthBootstrapPassword);
+    });
+
+    it('blocks carrying a prefilled Supabase service key or changing Auth across origins when transitioning from S3', async () => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'or3-wizard-supabase-origin-'));
+        const envPath = resolve(dir, '.env');
+        const initialEnv = [
+            'SSR_AUTH_ENABLED=true',
+            'OR3_AUTH_PROVIDER=supabase',
+            'OR3_SYNC_ENABLED=true',
+            'OR3_SYNC_PROVIDER=sqlite',
+            'NUXT_PUBLIC_STORAGE_ENABLED=true',
+            'NUXT_PUBLIC_STORAGE_PROVIDER=s3',
+            'OR3_STORAGE_S3_REGION=us-west-2',
+            'OR3_STORAGE_S3_BUCKET=fixture-files',
+            'OR3_STORAGE_S3_ACCESS_KEY_ID=fixture-access',
+            'OR3_STORAGE_S3_SECRET_ACCESS_KEY=fixture-secret',
+            'OR3_SUPABASE_URL=http://127.0.0.1:58371',
+            'OR3_SUPABASE_ANON_KEY=project-a-anon',
+            'OR3_ACCOUNT_DELETION_DEDICATED_SUPABASE=true',
+            'OR3_SUPABASE_SERVICE_ROLE_KEY=project-a-service-key',
+            'OR3_ADMIN_USERNAME=admin',
+            'OR3_ADMIN_PASSWORD=fixture-admin-password-123',
+            '',
+        ].join('\n');
+        try {
+            await writeFile(envPath, initialEnv);
+            const api = new Or3CloudWizardApi();
+            const session = await api.createSession({ instanceDir: dir, prefillFromEnv: true });
+            // Change both Storage and the shared API origin in a single patch.
+            await api.submitAnswers(session.id, {
+                wizardMode: 'custom',
+                storageProvider: 'supabase',
+                supabaseUrl: 'http://127.0.0.1:58372',
+                supabaseBucket: 'project-b-bucket',
+            });
+            await api.resumeSession(session.id);
+            await expect(api.apply(session.id, { dryRun: false, createBackup: false }))
+                .rejects.toThrow(/OR3_SUPABASE_SERVICE_ROLE_KEY/);
+            await api.submitAnswers(session.id, { supabaseServiceRoleKey: 'project-b-service-key' });
+            await expect(api.apply(session.id, { dryRun: false, createBackup: false }))
+                .rejects.toThrow(/dedicated Supabase/);
+            expect(await readFile(envPath, 'utf8')).toBe(initialEnv);
+
+            // Also reject removing/switching Supabase Auth while dedicated erasure is still enabled.
+            const authSwitch = await api.createSession({ instanceDir: dir, prefillFromEnv: true });
+            await api.submitAnswers(authSwitch.id, {
+                wizardMode: 'custom',
+                authProvider: 'basic-auth',
+                basicAuthJwtSecret: 'b'.repeat(48),
+                basicAuthRefreshSecret: 'c'.repeat(48),
+                basicAuthBootstrapEmail: 'admin@example.com',
+                basicAuthBootstrapPassword: 'ExamplePassword123',
+            });
+            await expect(api.apply(authSwitch.id, { dryRun: false, createBackup: false }))
+                .rejects.toThrow(/dedicated Supabase/);
+            expect(await readFile(envPath, 'utf8')).toBe(initialEnv);
+
+            // A stale form may resubmit the old key after the URL was saved.
+            await api.submitAnswers(session.id, { supabaseServiceRoleKey: 'project-a-service-key' });
+            await writeFile(envPath, initialEnv.replace('DEDICATED_SUPABASE=true', 'DEDICATED_SUPABASE=false'));
+            await expect(api.apply(session.id, { dryRun: false, createBackup: false }))
+                .rejects.toThrow(/new project/);
+            expect(await readFile(envPath, 'utf8')).not.toContain('58372');
+
+            // Providing project B's own service key allows switching once dedicated deletion is off.
+            await api.submitAnswers(session.id, { supabaseServiceRoleKey: 'project-b-service-key' });
+            await api.apply(session.id, { dryRun: false, createBackup: false });
+            const migrated = await readFile(envPath, 'utf8');
+            expect(migrated).toContain('OR3_SUPABASE_URL=http://127.0.0.1:58372');
+            expect(migrated).toContain('OR3_SUPABASE_SERVICE_ROLE_KEY=project-b-service-key');
+            expect(migrated).not.toContain('project-a-service-key');
+        } finally { await rm(dir, { recursive: true, force: true }); }
     });
 
     it.each(['basic-auth', 'supabase'] as const)(

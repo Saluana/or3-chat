@@ -491,6 +491,16 @@ function completeAnswers(partial: Partial<WizardAnswers>): WizardAnswers {
     return applySkippedAdvancedDefaults(normalized);
 }
 
+// A session can outlive the source file or be resumed with a different
+// project selected. Never attach an imported key to a different API origin.
+function dropMismatchedServiceKey(source: Partial<WizardAnswers>, target: WizardAnswers) {
+    if (source.supabaseServiceRoleKey?.trim() &&
+        source.supabaseServiceRoleKey.trim() === target.supabaseServiceRoleKey?.trim() &&
+        URL.parse(source.supabaseUrl ?? '')?.origin !== URL.parse(target.supabaseUrl ?? '')?.origin) {
+        delete target.supabaseServiceRoleKey;
+    }
+}
+
 function ensurePresetLocalSecrets(answers: WizardAnswers): WizardAnswers {
     if (!isRecommendedSelfHostMode(answers.wizardMode)) return answers;
 
@@ -734,15 +744,14 @@ export class Or3CloudWizardApi implements WizardApi {
                 existingEnvMap = undefined;
             }
         }
-        const envPrefill = existingEnvMap
-            ? pickSecretAnswers(
-                  createDefaultAnswers({
-                      instanceDir: session.answers.instanceDir ?? process.cwd(),
-                      envFile: session.answers.envFile,
-                      existingEnv: existingEnvMap,
-                  })
-              )
+        const source = existingEnvMap
+            ? createDefaultAnswers({
+                  instanceDir: session.answers.instanceDir ?? process.cwd(),
+                  envFile: session.answers.envFile,
+                  existingEnv: existingEnvMap,
+              })
             : {};
+        const envPrefill = pickSecretAnswers(source);
         const livingSecrets = transientSessionSecrets.get(id) ?? {};
         const answers = ensurePresetLocalSecrets(
             completeAnswers({
@@ -751,6 +760,7 @@ export class Or3CloudWizardApi implements WizardApi {
                 ...livingSecrets,
             })
         );
+        dropMismatchedServiceKey(source, answers);
         await persistSession({
             ...session,
             answers,
@@ -778,7 +788,8 @@ export class Or3CloudWizardApi implements WizardApi {
         patch: Partial<WizardAnswers>
     ): Promise<WizardSession> {
         const session = await readSession(id);
-        let nextAnswers: WizardAnswers = getFullAnswersForSession(session);
+        const previous = getFullAnswersForSession(session);
+        let nextAnswers = previous;
 
         if (patch.presetName && patch.presetName !== session.answers.presetName) {
             const preset = await resolvePreset(patch.presetName);
@@ -816,6 +827,7 @@ export class Or3CloudWizardApi implements WizardApi {
                     : {}),
             });
         }
+        dropMismatchedServiceKey(previous, nextAnswers);
         nextAnswers = ensurePresetLocalSecrets(nextAnswers);
 
         const nextSession: WizardSession = {
