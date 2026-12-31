@@ -143,8 +143,8 @@
                                                                 <strong>{{ action.label || 'Untitled action' }}</strong>
                                                             </div>
                                                             <div class="action-buttons">
-                                                                <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(index)" />
-                                                                <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(index)" />
+                                                                <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(action.id)" />
+                                                                <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(action.id)" />
                                                             </div>
                                                         </div>
 
@@ -173,8 +173,8 @@
                                                         <div class="action-buttons">
                                                             <UButton label="Use" color="primary" variant="soft" size="xs" @click="runAction(action)" />
                                                             <UButton :icon="icons.edit" color="neutral" variant="ghost" size="xs" square :aria-label="`Edit ${action.label}`" @click="editingActionId = action.id" />
-                                                            <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(index)" />
-                                                            <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(index)" />
+                                                            <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(action.id)" />
+                                                            <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(action.id)" />
                                                         </div>
                                                     </div>
                                                 </template>
@@ -778,11 +778,11 @@ function addQuickAction() {
     ] }));
     editingActionId.value = id;
 }
-async function duplicateQuickAction(index: number) {
+// Saving a draft can refresh the list from another tab. Keep the identity
+// selected by the user even if its position changes during that write.
+async function duplicateQuickAction(sourceId: string) {
     await saveSettingsDrafts();
     if (settings.value.quickActions.length >= maxQuickActions) return;
-    const sourceId = settings.value.quickActions[index]?.id;
-    if (!sourceId) return;
     const id = createRuntimeUuid();
     void update(current => {
         const sourceIndex = current.quickActions.findIndex(action => action.id === sourceId);
@@ -794,10 +794,8 @@ async function duplicateQuickAction(index: number) {
     });
     editingActionId.value = id;
 }
-async function removeQuickAction(index: number) {
+async function removeQuickAction(id: string) {
     await saveSettingsDrafts();
-    const id = settings.value.quickActions[index]?.id;
-    if (!id) return;
     if (id === editingActionId.value) editingActionId.value = null;
     void update(current => ({ quickActions: current.quickActions.filter(action => action.id !== id) }));
 }

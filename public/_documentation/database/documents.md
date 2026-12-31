@@ -249,6 +249,9 @@ unlocks the editor; late results cannot replace a newer request. Reconnecting
 enables Send again, but does not replay requests automatically. Send the retained
 request again to retry. Saved/plugin quick actions use this same submission path.
 
+In **Document AI settings → Quick actions**, **Duplicate** and **Remove**
+apply to the action you chose even if another tab has rearranged the list.
+
 Existing suggestions can still be accepted or rejected offline, including their
 local revision checkpoints and saves. Offline revision reads/writes use the
 already-loaded codec instead of fetching a cold worker. Online checkpoints also use
