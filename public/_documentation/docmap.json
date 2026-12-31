@@ -32,7 +32,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Search available agent chats by name and title. Open Search below the mobile composer, filter sidebar titles and linked project items, search workspace records and saved-file excerpts during startup, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
+                    "summary": "Search available agent chats by name and title. Open Search below the mobile composer, filter sidebar titles and linked project items, search workspace records and saved-file excerpts during startup, launch plugins visible in the workspace profile, open the first available match with Enter, avoid repeated commands during slow actions, and preview results with workspace-scoped action feedback."
                 },
                 {
                     "name": "projects.md",

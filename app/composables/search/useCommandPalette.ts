@@ -119,6 +119,7 @@ const hoverLock = ref<'keyboard' | 'pointer' | null>('keyboard');
 const pointerArmedKey = ref<string | null>(null);
 const COORDINATOR_IDLE_DISPOSE_MS = 2 * 60 * 1000;
 
+let pendingActions = new Set<string>();
 let coordinator: PaletteCoordinator | null = null;
 let coordinatorPromise: Promise<PaletteCoordinator> | null = null;
 let coordinatorIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -237,6 +238,7 @@ export function disposeCommandPalette(): void {
     coordinator = null;
     coordinatorPromise = null;
     isOpen.value = false;
+    pendingActions = new Set();
     query.value = '';
     loading.value = false;
     results.value = [];
@@ -529,6 +531,7 @@ function clearClosedQuery(): void {
 function close(): void {
     if (!isOpen.value) return;
     isOpen.value = false;
+    pendingActions = new Set();
     clearQueryOnOpen = true;
     actionTrayOpen.value = false;
     hoverLock.value = 'keyboard';
@@ -606,12 +609,18 @@ async function runAction(
         if (!liveChats.value.some(row => row.primaryAction === action)) return;
         sourceId = undefined;
     }
+    // Search refreshes can replace the row object while Enter repeats or a
+    // second tap arrives. Reserve only this action in this palette session.
+    const pending = pendingActions;
+    const key = JSON.stringify([workspaceGeneration, sourceId, expectedPluginGeneration, action.id, action.target]);
+    if (pending.has(key)) return;
+    pending.add(key);
     const result = await executePaletteAction({
         host: hostContext,
         action,
         sourceId,
         expectedPluginGeneration,
-    });
+    }).finally(() => pending.delete(key));
     // Navigation owns its work; only its originating workspace may consume feedback.
     if (workspaceGeneration !== getWorkspaceGeneration()) return;
     if (result.ok && result.superseded) return;

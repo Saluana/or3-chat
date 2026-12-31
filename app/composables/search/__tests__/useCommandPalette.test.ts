@@ -461,6 +461,31 @@ describe('useCommandPalette', () => {
         expect(palette.announcement.value).toBe(announcement);
     });
 
+    it('dispatches a slow command once across repeated activations and refreshed rows, then allows retry', async () => {
+        const palette = useCommandPalette();
+        palette.open();
+        await Promise.resolve();
+        const command = () => result({ key: 'command:new-chat', sourceId: 'command', categoryId: 'command',
+            primaryAction: action({ id: 'command:run:new-chat', target: { kind: 'command', commandId: 'new-chat' } }) });
+        emitSnapshot({ results: [command()] });
+        await nextTick();
+        let settle!: (value: PaletteActionResult) => void;
+        executePaletteAction.mockReturnValueOnce(new Promise<PaletteActionResult>(resolve => { settle = resolve; }));
+        const first = palette.runPrimary();
+        emitSnapshot({ results: [command()] });
+        await nextTick();
+        const repeat = palette.runPrimary();
+        const tap = palette.runAction(palette.activeResult.value!.primaryAction, 'command');
+        settle({ ok: false, error: { code: 'execution-failed', message: 'Try again' } });
+        await Promise.all([first, repeat, tap]);
+        expect(executePaletteAction).toHaveBeenCalledTimes(1);
+        expect(palette.isOpen.value).toBe(true);
+        expect(palette.errorMessage.value).toBe('Try again');
+        await palette.runPrimary();
+        expect(executePaletteAction).toHaveBeenCalledTimes(2);
+        expect(palette.isOpen.value).toBe(false);
+    });
+
     it('respects closeOnSuccess: false', async () => {
         const palette = useCommandPalette();
         palette.open();
