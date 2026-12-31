@@ -209,6 +209,10 @@ async function readBoundedBytes(
     options: ResponseBodyOptions
 ): Promise<Uint8Array<ArrayBuffer>> {
     const { maxBytes, totalTimeoutMs } = bodyLimits(response, options);
+    if (options.signal?.aborted) {
+        void body.cancel().catch(() => undefined);
+        throw abortError(options.signal);
+    }
     // A declared length only refuses early; the count below is what enforces.
     if (Number(response.headers.get('content-length')) > maxBytes) {
         void body.cancel().catch(() => undefined);
@@ -270,6 +274,14 @@ export async function readResponseJsonWithIdleDeadline<T>(
     return JSON.parse(new TextDecoder().decode(await readBoundedBytes(response, response.body, options))) as T;
 }
 
+/** Media types ignore case, and `;q=0` in Accept marks a type as refused. */
+function namesEventStream(header: string | null | undefined): boolean {
+    return header?.toLowerCase().split(',').some((entry) => {
+        const [type, ...params] = entry.split(';').map((part) => part.trim());
+        return type === 'text/event-stream' && !params.some((param) => /^q=0(?:\.0*)?$/.test(param));
+    }) ?? false;
+}
+
 /**
  * `fetch` for SDK clients, which buffer bodies themselves. Every body is bounded
  * except a successful event stream the request asked for. The read happens when
@@ -281,13 +293,15 @@ export async function fetchBoundedProviderResponse(input: RequestInfo | URL, ini
     const body = response.body;
     if (!body) return response;
     const accept = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get('accept');
-    if (response.ok && accept?.includes('text/event-stream')
-        && response.headers.get('content-type')?.includes('text/event-stream')) return response;
-    const limits = response.ok
-        ? { maxBytes: MAX_SDK_BODY_BYTES, timeoutMs: SDK_BODY_TIMEOUT_MS, totalTimeoutMs: SDK_BODY_TIMEOUT_MS }
-        : {};
+    if (response.ok && namesEventStream(accept) && namesEventStream(response.headers.get('content-type'))) return response;
+    // The read below locks `body`, so only this signal can stop it once it starts.
+    const cancelled = new AbortController();
+    const limits = { signal: cancelled.signal, ...(response.ok
+        && { maxBytes: MAX_SDK_BODY_BYTES, timeoutMs: SDK_BODY_TIMEOUT_MS, totalTimeoutMs: SDK_BODY_TIMEOUT_MS }) };
+    // These describe the bytes on the wire, not the decoded ones passed on.
     const headers = new Headers(response.headers);
     headers.delete('content-length');
+    headers.delete('content-encoding');
     return new Response(new ReadableStream<Uint8Array>({
         async pull(controller) {
             try {
@@ -302,7 +316,8 @@ export async function fetchBoundedProviderResponse(input: RequestInfo | URL, ini
             controller.close();
         },
         async cancel(reason) {
-            await body.cancel(reason).catch(() => undefined);
+            cancelled.abort(reason);
+            if (!body.locked) await body.cancel(reason).catch(() => undefined);
         },
     }, { highWaterMark: 0 }), { status: response.status, statusText: response.statusText, headers });
 }

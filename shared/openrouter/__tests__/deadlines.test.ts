@@ -189,4 +189,64 @@ describe('buffered provider body limits', () => {
         // Unasked-for event streams are buffered by the SDK, so they stay bounded.
         await expect(fetchBoundedProviderResponse('https://openrouter.test/models')).resolves.not.toBe(events);
     });
+
+    it('bounds an event stream the SDK marked as not acceptable', async () => {
+        const { body, seen } = flood(spaces, 40 * MIB);
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } })));
+        // The SDK sends `text/event-stream;q=0` here, yet still buffers one that arrives.
+        const embeddings = createOpenRouterClient({ apiKey: 'fixture' }).embeddings
+            .generate({ requestBody: { model: 'test/model', input: 'hi' } });
+        await expect(embeddings).rejects.toThrow();
+        expect(seen.cancelled).toBe(true);
+        expect(seen.pulled).toBeLessThanOrEqual(32 * MIB + 3 * spaces.byteLength);
+    });
+
+    it.each(['text/event-stream', 'Text/Event-Stream; charset=utf-8'])('streams an SDK chat reply sent as %s before it ends', async (type) => {
+        let end!: () => void;
+        const chunk = { id: 'gen-1', object: 'chat.completion.chunk', created: 1, model: 'test/model',
+            choices: [{ index: 0, delta: { content: 'first' }, finish_reason: null }] };
+        const body = new ReadableStream<Uint8Array>({ start(controller) {
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`));
+            end = () => controller.close();
+        } });
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { headers: { 'content-type': type } })));
+        const stream = await Promise.race([
+            createOpenRouterClient({ apiKey: 'fixture' }).chat.send({ chatRequest: {
+                model: 'test/model', messages: [{ role: 'user', content: 'hi' }], stream: true } }),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('reply was held until it ended')), 1_000)),
+        ]);
+        const first = await (stream as AsyncIterable<unknown>)[Symbol.asyncIterator]().next();
+        expect(first).toMatchObject({ done: false, value: { choices: [{ delta: { content: 'first' } }] } });
+        end();
+    });
+
+    it('stops the download when a bounded body is cancelled part-way through', async () => {
+        vi.useFakeTimers();
+        let cancelled = false;
+        const body = new ReadableStream<Uint8Array>({
+            start(controller) { controller.enqueue(new Uint8Array([32])); },
+            cancel() { cancelled = true; },
+        });
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { headers: { 'content-encoding': 'gzip' } })));
+        const response = await fetchBoundedProviderResponse('https://openrouter.test/models');
+        // fetch has already decompressed the body.
+        expect(response.headers.has('content-encoding')).toBe(false);
+        const reader = response.body!.getReader();
+        const read = reader.read();
+        await vi.advanceTimersByTimeAsync(10);
+        await reader.cancel('no longer needed');
+        await expect(read).resolves.toMatchObject({ done: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(cancelled).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('reports a cancelled request as cancelled even when the body is also too large', async () => {
+        const controller = new AbortController();
+        controller.abort();
+        const { body, seen } = flood(spaces, 8 * MIB);
+        await expect(readResponseTextWithIdleDeadline(new Response(body, { headers: { 'content-length': '2000' } }),
+            { maxBytes: 1000, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+        expect(seen).toEqual({ pulled: 0, cancelled: true });
+    });
 });
