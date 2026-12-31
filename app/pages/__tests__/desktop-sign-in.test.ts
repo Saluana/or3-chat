@@ -315,13 +315,14 @@ it.each([false, true])('can sign in after losing an invitation confirmation (ret
         onTestFinished(() => { Reflect.deleteProperty(dialog, method); });
     }
     const { default: RemoteGate } = await import('~/features/remote-access/RemoteGate.vue');
+    const reply = Promise.withResolvers<Response>();
     const email = 'invited@example.com';
     const ready = vi.fn();
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
     vi.mocked(openGuest).mockImplementation(async () => pipe());
     vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null, registrationMode: 'invite_only' }))
         .mockResolvedValueOnce(Response.json({ email, returning }))
-        .mockRejectedValueOnce(new Error('Lost confirmation'))
+        .mockReturnValueOnce(reply.promise)
         .mockResolvedValueOnce(Response.json(session));
     const gate = mount(RemoteGate, { attachTo: document.body, props: {
         fragment: { invite: 'ABCD2345', device: null }, ready, cleanup: vi.fn(),
@@ -330,7 +331,11 @@ it.each([false, true])('can sign in after losing an invitation confirmation (ret
     await gate.get('#password').setValue('first password');
     if (returning) await gate.get('#new-password').setValue('updated password');
     await gate.get('form').trigger('submit');
+    expect(gate.get<HTMLInputElement>('#password').element.readOnly).toBe(true);
+    if (returning) expect(gate.get<HTMLInputElement>('#new-password').element.readOnly).toBe(true);
+    reply.reject(new Error('Lost confirmation'));
     await flushPromises();
+    expect(gate.get<HTMLInputElement>('#password').element.readOnly).toBe(false);
     expect(remoteRequest).toHaveBeenCalledTimes(3);
     const button = (label: string) => gate.findAll('button').find(item => item.text() === label);
     expect(button('Sign in instead')).toBeDefined();
@@ -419,4 +424,36 @@ it.each([false, true])('does not restart a slow reconnect on repeated taps (auto
     expect(gate.page.value).toBe('workspace');
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(gate.connecting.value).toBe(false);
+});
+
+it('never submits a later password edit under an earlier sign-in click', async () => {
+    const first = Promise.withResolvers<'lost'>();
+    const reconnect = Promise.withResolvers<ReturnType<typeof pipe>>();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe(first.promise)).mockReturnValueOnce(reconnect.promise);
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ email: 'member@example.com', returning: true }))
+        .mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate('ABCD2345');
+    first.resolve('lost');
+    await flushPromises();
+    gate.password.value = 'previous password';
+    gate.newPassword.value = 'first choice';
+    const pending = gate.submit();
+    await flushPromises();
+    expect(openGuest).toHaveBeenCalledTimes(2);
+    gate.newPassword.value = 'partial edit';
+    reconnect.resolve(pipe());
+    await pending;
+    expect(remoteRequest).toHaveBeenCalledTimes(2);
+    expect(ready).not.toHaveBeenCalled();
+    expect(gate.newPassword.value).toBe('partial edit');
+    expect(gate.problem.value).toContain('Review');
+    expect(gate.busy.value).toBe(false);
+    gate.newPassword.value = 'completed edit';
+    await gate.submit();
+    expect(remoteRequest).toHaveBeenLastCalledWith('auth.signin', {
+        email: 'member@example.com', code: 'ABCD2345', password: 'previous password', newPassword: 'completed edit',
+    }, expect.anything());
+    expect(ready).toHaveBeenCalledOnce();
 });

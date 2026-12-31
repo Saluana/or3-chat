@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { RemoteBootstrap, RemoteDevice } from '~~/shared/remote-access/hosted';
 import { LinkError, RECONNECT_MS, SILENCE_MS, type ChallengeAnswer, type MessagePipe } from '~~/packages/agent-link/src/contract';
 import { askPasskey, canUsePasskey } from '~~/packages/agent-link/src/secure/passkey';
@@ -39,6 +39,8 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     const creating = computed(() => signup.value && inviteRecovery.value !== 'signin');
     const returning = computed(() => invited.value && !signup.value && inviteRecovery.value !== 'signin');
     const allowRegistration = ref(false);
+    let formRevision = 0;
+    watch([email, password, newPassword], () => { ++formRevision; }, { flush: 'sync' });
     let answer: ((value: ChallengeAnswer) => void) | undefined;
     let controller: AbortController | undefined;
     let cloudOrigin = '';
@@ -248,6 +250,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             problem.value = 'Choose a different password.';
             return;
         }
+        const revision = formRevision;
         const { signal } = controller ??= new AbortController();
         busy.value = true;
         problem.value = '';
@@ -267,6 +270,11 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
                 if (signal.aborted) return pipe.close();
                 attach(pipe, signal);
                 connected = true;
+                // A slow reconnect can outlive the form the user actually submitted.
+                if (revision !== formRevision) {
+                    problem.value = 'Your details changed. Review them and try again.';
+                    return;
+                }
             }
             submitted = true;
             const result = await remoteRequest(creating.value ? 'auth.signup' : 'auth.signin', {

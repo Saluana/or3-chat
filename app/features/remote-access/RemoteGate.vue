@@ -51,12 +51,12 @@ watchEffect(() => {
                     <h1>{{ returning ? 'Restore access' : creating ? 'Create your account' : 'Sign in' }}</h1>
                     <p>Only continue if you trust the Mac hosting this workspace. It processes your chats and API keys.</p>
                     <label for="email">Email</label>
-                    <input id="email" v-model="email" :readonly="invited" required type="email" autocomplete="username" />
+                    <input id="email" v-model="email" :readonly="invited || busy" required type="email" autocomplete="username" />
                     <label for="password">{{ returning ? 'Previous password' : 'Password' }}</label>
-                    <input id="password" v-model="password" required type="password" :autocomplete="creating ? 'new-password' : 'current-password'" />
+                    <input id="password" v-model="password" :readonly="busy" required type="password" :autocomplete="creating ? 'new-password' : 'current-password'" />
                     <template v-if="returning">
                         <label for="new-password">New password (at least 8 characters)</label>
-                        <input id="new-password" v-model="newPassword" required minlength="8" type="password" autocomplete="new-password" />
+                        <input id="new-password" v-model="newPassword" :readonly="busy" required minlength="8" type="password" autocomplete="new-password" />
                     </template>
                     <button :disabled="busy">{{ returning ? 'Change password and sign in' : creating ? 'Create account' : 'Sign in' }}</button>
                     <button v-if="inviteRecovery" class="secondary" type="button" :disabled="busy" @click="switchInvitationMode">
