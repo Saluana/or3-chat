@@ -239,10 +239,20 @@ export function useChatQueue(options: {
     function finishEdit(text?: string) {
         const q = queue.value;
         if (!q || q.editing?.pane !== owner) return;
-        if (text !== undefined && !save(q, q.items.map(item => {
-            if (item.id !== q.editing?.id || item.draft.text === text) return item;
-            return { ...item, draft: { ...item.draft, text, editorJson: undefined } };
-        }))) return;
+        const entry = q.items.find(item => item.id === q.editing?.id);
+        if (entry && text !== undefined && text !== entry.draft.text) {
+            // Apply the same size limit as enqueue and recovery before
+            // replacing the only saved copy of this follow-up.
+            const draft = serializeWorkspaceDraft({
+                ...entry.draft, text, editorJson: undefined,
+                attachments: [], attachmentRefs: entry.draft.attachments,
+            });
+            if (!draft) {
+                options.warn('Couldn’t save the queued edit. Try a shorter message.');
+                return;
+            }
+            if (!save(q, q.items.map(item => item === entry ? { ...item, draft } : item))) return;
+        }
         q.editing = undefined;
     }
     function remove(id: string) {

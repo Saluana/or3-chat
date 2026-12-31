@@ -196,6 +196,27 @@ describe('ordinary chat follow-ups', () => {
         expect(q.send).toHaveBeenCalledTimes(outcome === 'saved' ? 1 : 2);
     });
 
+    it('keeps an oversized queue edit open and the original recoverable across remounts', async () => {
+        const q = mountQueue();
+        const first = pending();
+        q.enqueue(draft('original'), first.promise);
+        const id = q.items.value[0]!.id;
+        first.resolve(stopped);
+        await flushPromises();
+        q.edit(id);
+        q.finishEdit('x'.repeat(500_000));
+        const openEditor = q.editing.value?.id;
+        q.close();
+        const restored = mountQueue(q.thread);
+        expect(restored.items.value).toMatchObject([{ id, text: 'original', state: 'held' }]);
+        expect(openEditor).toBe(id);
+        expect(q.warn).toHaveBeenCalledOnce();
+        restored.edit(id);
+        restored.finishEdit('shorter');
+        restored.close();
+        expect(mountQueue(q.thread).items.value).toMatchObject([{ id, text: 'shorter' }]);
+    });
+
     it('fails closed if the queue cannot be saved', async () => {
         const q = mountQueue();
         const fail = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Full'); });
