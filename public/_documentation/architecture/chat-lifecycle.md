@@ -347,6 +347,8 @@ that claimed outcome. Tool-result insertion validates the captured thread, paren
 assistant and generation under the same write transaction as its append, so a
 hard deletion cannot leave a later orphan result.
 
+A delayed background notification cannot hold up a finished reply indefinitely. After one active polling interval, completion and any local save retry proceed while notification delivery finishes separately.
+
 Each terminal write must retain request/generation identity so late results from an older retry or workspace cannot overwrite current work. Preparation hooks run before final persistence; a callback or notification finishing is not proof that the database write succeeded. Use the existing tracker and persister recovery paths.
 
 ## Context and tools

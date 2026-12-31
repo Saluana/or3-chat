@@ -1328,6 +1328,41 @@ describe('backgroundJobs reattach + notifications', () => {
         }
     });
 
+    it.each(['mute', 'store'] as const)('releases completion and retries a failed save during a stalled notification %s', async stage => {
+        const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+        const { NotificationService } = await import('~/core/notifications/notification-service');
+        vi.useFakeTimers();
+        let release!: () => void;
+        const blocked = new Promise<null>(resolve => { release = () => resolve(null); });
+        const create = vi.spyOn(NotificationService.prototype, 'create');
+        if (stage === 'mute') dbMock.kv.get.mockReturnValueOnce(blocked);
+        else create.mockReturnValueOnce(blocked);
+        dbMock.messages.put.mockRejectedValueOnce(new Error('disk busy'));
+        pollJobStatusMock.mockResolvedValue(makeStatus('complete', { content: 'finished', content_length: 8 }));
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ useSse: false }));
+        const complete = vi.fn();
+        void tracker.completion.then(complete);
+        try {
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(stage === 'mute' ? dbMock.kv.get : create).toHaveBeenCalledOnce();
+            expect(complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'complete' }));
+            expect(dbMock.messages.put).toHaveBeenCalledTimes(2);
+            expect(dbMock.messages.put.mock.lastCall?.[0]).toMatchObject({ pending: false, data: { content: 'finished' } });
+            expect(mod.backgroundJobTrackers.has(tracker.jobId)).toBe(false);
+            release();
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(create).toHaveBeenCalledOnce();
+            expect(complete).toHaveBeenCalledOnce();
+            expect(pollJobStatusMock).toHaveBeenCalledOnce();
+        } finally {
+            release();
+            await vi.advanceTimersByTimeAsync(2_000);
+            create.mockRestore();
+            mod.stopBackgroundJobTracking(tracker);
+            vi.useRealTimers();
+        }
+    });
+
     it('uses tracker user scope for fallback completion notifications when session is unavailable', async () => {
         pollJobStatusMock.mockResolvedValue(
             makeStatus('complete', { content: 'done', content_length: 4 })
