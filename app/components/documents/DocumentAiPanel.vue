@@ -334,7 +334,7 @@ import { makeLeavingInert } from '~/utils/motion';
 import { policyNumber } from '~~/shared/config/operator-policy';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useToast } from '#imports';
-import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { useOnline } from '@vueuse/core';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
@@ -527,27 +527,44 @@ function draftQuickAction(id: string, field: 'label' | 'prompt', value: string |
     draftOrigin ??= settingsOrigin();
     quickActionDrafts.set(id, { ...quickActionDrafts.get(id), [field]: String(value) });
 }
-async function saveSettingsDrafts() {
+let panelAlive = true;
+function clearSettingsDrafts() {
+    instructionDraft.value = null;
+    quickActionDrafts.clear();
+    draftOrigin = undefined;
+    editingActionId.value = null;
+}
+const stopSettingsScope = subscribeActiveWorkspaceDb(clearSettingsDrafts);
+function currentSettingsOrigin(origin: ReturnType<typeof settingsOrigin>) {
+    const current = settingsOrigin();
+    return panelAlive && origin.db === current.db && origin.generation === current.generation && origin.account === current.account;
+}
+type QuickActionChange = (items: DocumentAiQuickActionSetting[]) => DocumentAiQuickActionSetting[];
+async function saveSettingsDrafts(change?: QuickActionChange) {
     const instruction = instructionDraft.value;
     const actions = new Map(quickActionDrafts);
-    const origin = draftOrigin;
-    if (!origin) return true;
-    const current = settingsOrigin();
-    if (props.readOnly || origin.db !== current.db || origin.generation !== current.generation || origin.account !== current.account) {
-        instructionDraft.value = null;
-        quickActionDrafts.clear();
-        draftOrigin = undefined;
+    if (!draftOrigin && !change) return true;
+    const origin = draftOrigin ?? settingsOrigin();
+    if (!currentSettingsOrigin(origin)) {
+        clearSettingsDrafts();
         return false;
     }
+    if (props.readOnly) return false;
     try {
-        await update(previous => ({
-            ...(instruction !== null ? { systemInstruction: instruction } : {}),
-            ...(actions.size ? { quickActions: previous.quickActions.map(item => mergeQuickAction(item, actions.get(item.id))) } : {}),
-        }));
+        // One guarded write owns both the drafts and the clicked operation.
+        // A post-commit hook can outlive the panel or switch workspaces.
+        await update(previous => {
+            const items = previous.quickActions.map(item => mergeQuickAction(item, actions.get(item.id)));
+            return {
+                ...(instruction !== null ? { systemInstruction: instruction } : {}),
+                ...(actions.size || change ? { quickActions: change ? change(items) : items } : {}),
+            };
+        });
     } catch {
-        useSettingsSaveError();
+        if (currentSettingsOrigin(origin)) useSettingsSaveError();
         return false;
     }
+    if (!currentSettingsOrigin(origin)) return false;
     if (instructionDraft.value === instruction) instructionDraft.value = null;
     for (const [id, draft] of actions) {
         if (quickActionDrafts.get(id) === draft) quickActionDrafts.delete(id);
@@ -710,6 +727,8 @@ watch(online, (connected) => {
     if (connected) void fetchModels().catch(() => []);
 });
 onBeforeUnmount(() => {
+    panelAlive = false;
+    stopSettingsScope();
     if (estimateTimer) clearTimeout(estimateTimer);
 });
 
@@ -802,26 +821,24 @@ function addQuickAction() {
     ] }));
     editingActionId.value = id;
 }
-// Saving a draft can refresh the list from another tab. Keep the identity
-// selected by the user even if its position changes during that write.
 async function duplicateQuickAction(sourceId: string) {
-    if (!(await saveSettingsDrafts())) return;
-    if (settings.value.quickActions.length >= maxQuickActions) return;
     const id = createRuntimeUuid();
-    void update(current => {
-        const sourceIndex = current.quickActions.findIndex(action => action.id === sourceId);
-        const source = current.quickActions[sourceIndex];
-        if (!source || current.quickActions.length >= maxQuickActions) return {};
-        const quickActions = [...current.quickActions];
-        quickActions.splice(sourceIndex + 1, 0, { ...source, id, label: `${source.label} copy`.slice(0, 60) });
-        return { quickActions };
+    const editing = editingActionId.value;
+    const saved = await saveSettingsDrafts(items => {
+        const sourceIndex = items.findIndex(action => action.id === sourceId);
+        const source = items[sourceIndex];
+        if (source && items.length < maxQuickActions) {
+            items.splice(sourceIndex + 1, 0, { ...source, id, label: `${source.label} copy`.slice(0, 60) });
+        }
+        return items;
     });
-    editingActionId.value = id;
+    if (saved && editingActionId.value === editing && settings.value.quickActions.some(action => action.id === id)) {
+        editingActionId.value = id;
+    }
 }
 async function removeQuickAction(id: string) {
-    if (!(await saveSettingsDrafts())) return;
-    if (id === editingActionId.value) editingActionId.value = null;
-    void update(current => ({ quickActions: current.quickActions.filter(action => action.id !== id) }));
+    const saved = await saveSettingsDrafts(items => items.filter(action => action.id !== id));
+    if (saved && id === editingActionId.value) editingActionId.value = null;
 }
 
 function fileToDataUrl(file: File) {

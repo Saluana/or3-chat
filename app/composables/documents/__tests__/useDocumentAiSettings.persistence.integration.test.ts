@@ -189,3 +189,44 @@ it('leaves the next quick action open when an earlier Done finishes', async () =
         panel.unmount();
     }
 });
+
+it.each(['Remove', 'Duplicate'])('%s commits once in A even if its post-commit hook finishes in B', async operation => {
+    const { panel, prompt } = await openQuickActions();
+    const dbA = getDb();
+    const second = workspace + '-second';
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let commits = 0;
+    useHooks().addAction('db.kv.upsertByName:action:after', async row => {
+        if (row.name === key && ++commits === 1) await gate;
+    });
+    try {
+        await prompt().setValue('Private prompt in A');
+        await panel.get('[aria-label="' + operation + ' Make concise"]').trigger('click');
+        await vi.waitFor(() => expect(commits).toBe(1));
+        const dbB = setActiveWorkspaceDb(second);
+        const settingsB = useDocumentAiSettings();
+        await settingsB.ensureLoaded();
+        if (operation === 'Remove') panel.unmount();
+        release();
+        await flushPromises();
+        // Drain any follow-up mutation enqueued by the old handler without writing B.
+        await expect(settingsB.update(() => { throw new Error('queue drained'); })).rejects.toThrow('queue drained');
+        expect((await getKvRecordByName(key, dbB)).row).toBeFalsy();
+        expect(commits).toBe(1);
+        const { row } = await getKvRecordByName(key, dbA);
+        const saved = JSON.parse(row!.value!) as { quickActions: { label: string; prompt: string }[] };
+        expect(saved.quickActions[0]!.prompt).toBe('Private prompt in A');
+        expect(saved.quickActions.map(item => item.label)).toEqual(operation === 'Remove'
+            ? ['Improve writing', 'Summarize', 'Extract actions']
+            : ['Improve writing', 'Make concise', 'Make concise copy', 'Summarize', 'Extract actions']);
+        if (operation === 'Duplicate') expect(panel.text()).not.toContain('Private prompt in A');
+    } finally {
+        release();
+        if (panel.exists()) panel.unmount();
+        const name = setActiveWorkspaceDb(second).name;
+        setActiveWorkspaceDb(workspace);
+        evictWorkspaceDb(second);
+        await Dexie.delete(name);
+    }
+});

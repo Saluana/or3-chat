@@ -254,6 +254,8 @@ request again to retry. Saved/plugin quick actions use this same submission path
 
 In **Document AI settings → Quick actions**, **Duplicate** and **Remove**
 apply to the action you chose even if another tab has rearranged the list.
+Each operation saves together with your edits in the original workspace.
+Switching workspaces cannot repeat it in the next workspace.
 You can edit several actions before choosing **Done**. Each action keeps its
 draft, and saving a prompt preserves a label changed in another tab.
 Blank fields keep their saved values. To delete an action, use **Remove**.
