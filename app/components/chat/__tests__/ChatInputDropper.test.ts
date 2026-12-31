@@ -15,7 +15,7 @@ import Mention from '@tiptap/extension-mention';
 import type { SendResult } from '~/utils/chat/types';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { clearPanePendingPrompt, getPanePendingPrompt, setPanePendingPrompt } from '~/composables/core/usePanePrompt';
-import { programmaticAttachStoredFile, programmaticInsertReference, programmaticSend } from '~/composables/chat/useChatInputBridge';
+import { programmaticAttachFile, programmaticAttachStoredFile, programmaticInsertReference, programmaticSend } from '~/composables/chat/useChatInputBridge';
 
 const mockEnsureAiSettingsLoaded = vi.fn().mockResolvedValue(undefined);
 vi.mock('~/composables/chat/useAiSettings', () => ({
@@ -1136,6 +1136,44 @@ describe('ChatInputDropper', () => {
             }
         }
     );
+
+    it.each(['stored', 'local'] as const)('merges a fast %s image after the older draft blob finishes', async kind => {
+        const previous = process.client; process.client = true;
+        const tabId = crypto.randomUUID(), paneId = crypto.randomUUID();
+        const drafts = useWorkspaceTabDrafts();
+        const blobRead = deferred<{ hash: string; blob: Blob }>();
+        const reading = vi.spyOn(getDb().file_blobs, 'get').mockImplementation(() => blobRead.promise as never);
+        const file = new File(['selected'], 'selected.png', { type: 'image/png' });
+        const selected = { file, meta: { name: file.name } } as StoredAttachment;
+        if (kind === 'stored') vi.mocked(loadStoredAttachment).mockResolvedValueOnce(selected);
+        vi.mocked(persistAttachment).mockImplementationOnce(async attachment => {
+            attachment.hash = 'selected'; attachment.status = 'ready';
+        });
+        drafts.write(tabId, {
+            version: 1, text: 'Original notes', attachments: [], largeTextBlocks: [], updatedAt: Date.now(),
+            attachmentRefs: [{ hash: 'original', name: 'original.png', mime: 'image/png', kind: 'image' }],
+        });
+        const wrapper = mountComposer({ props: { loading: false, tabId, paneId } });
+        const release = () => blobRead.resolve({ hash: 'original', blob: new Blob(['original'], { type: 'image/png' }) });
+        try {
+            await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const adding = kind === 'stored' ? programmaticAttachStoredFile(paneId, selected) : programmaticAttachFile(paneId, file);
+            await flushPromises();
+            release();
+            expect((await adding).status).toBe('ready');
+            await waitForSendEnabled(wrapper);
+            expect(drafts.read(tabId)).toMatchObject({
+                text: 'Original notes', attachments: [{ hash: 'original' }, { hash: 'selected' }],
+            });
+            await (wrapper.vm as unknown as { triggerSend(): Promise<SendResult> }).triggerSend();
+            expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({
+                text: 'Original notes', attachments: [{ hash: 'original' }, { hash: 'selected' }],
+            });
+        } finally {
+            release(); reading.mockRestore(); wrapper.unmount(); drafts.discard(tabId); process.client = previous;
+        }
+    });
 
     it.each(['same tab', 'switched tab'])('waits for the saved draft before adding a Files reference (%s)', async scenario => {
         const previous = process.client; process.client = true;

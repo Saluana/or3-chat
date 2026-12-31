@@ -1498,8 +1498,7 @@ const {
     replaceDraft,
     handlePaste: handleWorkspacePaste,
     openFileDialog,
-    processAttachment,
-    processStoredAttachment,
+    processProgrammaticAttachment,
 } = useChatInputAttachments({
     maxFiles: MAX_IMAGES,
     privateIntake: () => agentMode.value ? agentComposer.addFiles : undefined,
@@ -3004,21 +3003,22 @@ async function insertReference(reference: { id: string; source: 'document' | 'ch
         ]).run();
     });
 }
-async function attachFile(file: File): Promise<boolean> {
+async function attachToRestoredDraft(source: { file: File } | { reference: StoredAttachmentSource }): Promise<boolean> {
     if (agentMode.value) return false;
-    const initiatingTab = props.tabId;
-    const attachment = await processAttachment(file);
-    if (componentDisposed || props.tabId !== initiatingTab || attachment?.status !== 'ready') return false;
+    const current = captureDraftOwner();
+    const attachment = await processProgrammaticAttachment(source, async () => {
+        await draftRestoration;
+        return current();
+    });
+    if (!current() || attachment?.status !== 'ready') return false;
     captureDraft();
     return true;
 }
-async function attachStoredFile(reference: StoredAttachmentSource): Promise<boolean> {
-    if (agentMode.value) return false;
-    const initiatingTab = props.tabId;
-    const attachment = await processStoredAttachment(reference);
-    if (componentDisposed || props.tabId !== initiatingTab || attachment?.status !== 'ready') return false;
-    captureDraft();
-    return true;
+function attachFile(file: File) {
+    return attachToRestoredDraft({ file });
+}
+function attachStoredFile(reference: StoredAttachmentSource) {
+    return attachToRestoredDraft({ reference });
 }
 async function attachMentionImage(id: string): Promise<void> {
     const initiatingTab = props.tabId;
@@ -3037,21 +3037,28 @@ async function attachMentionImage(id: string): Promise<void> {
         }
     }
 }
-async function insertIntoRestoredDraft(insert: (editor: Editor) => boolean): Promise<boolean> {
-    if (agentMode.value) return false;
+function captureDraftOwner() {
     const owner = registeredInput;
+    const tab = props.tabId;
     const generation = getWorkspaceGeneration();
     const revision = draftRestoreRevision;
     const scope = tabDrafts.scope();
     function current() {
         const active = tabDrafts.scope();
-        return !componentDisposed && inputActive.value && owner && owner === registeredInput &&
-            owner.paneId === props.paneId && owner.tabId === props.tabId && getPaneInputTabId(owner.paneId) === owner.tabId &&
+        return !componentDisposed && inputActive.value && !agentMode.value && tab === props.tabId &&
+            owner === registeredInput && (owner
+                ? owner.paneId === props.paneId && owner.tabId === tab && getPaneInputTabId(owner.paneId) === tab
+                : !props.paneId) &&
             generation === getWorkspaceGeneration() && revision === draftRestoreRevision &&
             draftHydrated && !draftRestoreFailed && !restoringDraft.value &&
             scope.key === draftScope.key && scope.db === draftScope.db &&
             scope.key === active.key && scope.db === active.db;
     }
+    return current;
+}
+async function insertIntoRestoredDraft(insert: (editor: Editor) => boolean): Promise<boolean> {
+    if (agentMode.value || !registeredInput) return false;
+    const current = captureDraftOwner();
     // An insert counts as typing and would otherwise supersede the unread draft.
     await draftRestoration;
     if (!current()) return false;
