@@ -82,6 +82,9 @@ The editor retries after 5, 30 and 60 seconds, then waits for an explicit **Retr
 saved version** or a later edit. Retries keep document, workspace and account
 ownership and never overwrite the body. Restoring a version locks editing while
 preparing the pre-restore checkpoint and refuses intervening changes.
+The pre-restore checkpoint protects the selected version from its own pruning
+pass, even if that version is the oldest of the twenty recent entries. You can
+retry a refused restore. Later checkpoints follow normal retention rules.
 If another pane edits the same text while your draft is still open, restore
 stops before changing the title or body. Resolve the draft conflict first.
 Switching documents or workspaces leaves the new editor available. A late

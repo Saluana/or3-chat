@@ -2328,7 +2328,10 @@ async function restoreRevision(revision: CompleteDocumentRevision) {
     try {
         const replacement = await validateDocumentContent(current.schema, withoutDisallowedLinks(revision.snapshot.content), db);
         assertCurrent();
-        await createDocumentRevision({ documentId: id, title, content: before.toJSON(), source: 'restore' }, db);
+        await createDocumentRevision({
+            documentId: id, title, content: before.toJSON(), source: 'restore',
+            preserveRevisionId: revision.manifest.revisionId,
+        }, db);
         const row = await db.posts.get(id);
         assertCurrent();
         if (!row || row.postType !== 'doc' || !isVisibleWorkspaceItem(row)) throw new Error('This document is unavailable.');

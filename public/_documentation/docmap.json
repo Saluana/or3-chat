@@ -233,7 +233,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 7,
-                    "summary": "Workspace-scoped live history, clone-safe worker checkpoints with an offline local codec, bounded retries, manual save and restore retries, restore isolation across workspaces and conflict checks across split panes, complete-checkpoint retention, chunk ownership validation, and receipt-aware chat Undo pins."
+                    "summary": "Workspace-scoped live history, clone-safe worker checkpoints with an offline local codec, bounded retries, manual save and restore retries, retention of the selected version during restore, restore isolation across workspaces and conflict checks across split panes, complete-checkpoint retention, chunk ownership validation, and receipt-aware chat Undo pins."
                 },
                 {
                     "name": "kv.md",

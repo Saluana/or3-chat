@@ -294,6 +294,38 @@ describe('mounted document editor workspace lifecycle', () => {
         expect((await dbA.posts.get(documentId))!.content).toContain('Remote 2');
     });
 
+    it('keeps the oldest of twenty complete versions available after a refused restore', async () => {
+        vi.stubGlobal('Blob', NodeBlob);
+        const { dbA, editor } = await mountedWorkspaces();
+        const history = await import('~/db/document-revisions');
+        const store = await import('~/composables/documents/useDocumentsStore');
+        for (let index = 0; index < 20; index++) {
+            await history.createDocumentRevision({
+                documentId, source: 'manual', title: 'Past', content: content('Version ' + index),
+            }, dbA);
+        }
+        const versions = await history.listCompleteDocumentRevisions(documentId, dbA);
+        expect(versions).toHaveLength(20);
+        const oldest = versions.at(-1)!;
+        const write = history.createDocumentRevision;
+        vi.spyOn(history, 'createDocumentRevision').mockImplementationOnce(async (...args) => {
+            store.setDocumentContent(documentId, content('Concurrent draft'), dbA);
+            return write(...args);
+        });
+        editor.commands.setContent(content('Unsaved edit'));
+        const vm = wrapper!.vm as unknown as { onInspectorRestore(revision: unknown): Promise<void> };
+        await expect(vm.onInspectorRestore(oldest)).rejects.toThrow();
+        expect(editor.getText()).toBe('Unsaved edit');
+        const after = await history.listCompleteDocumentRevisions(documentId, dbA);
+        expect(after.some(item => item.snapshot.title === 'A private title')).toBe(true);
+        expect(after.find(item => item.manifest.revisionId === oldest.manifest.revisionId)?.snapshot).toEqual(oldest.snapshot);
+        expect((await dbA.posts.get(documentId))?.title).toBe('A private title');
+        // Reconcile the test pane before cleanup. Normal future pruning still applies.
+        editor.commands.setContent(content('Concurrent draft'));
+        await history.pruneDocumentRevisions(documentId, dbA);
+        expect(await history.listCompleteDocumentRevisions(documentId, dbA)).toHaveLength(20);
+    }, 20_000);
+
     it('isolates pending restores, editing locks and late errors between same-ID workspaces', async () => {
         const { dbB, idB, currentEditor } = await mountedWorkspaces();
         const history = await import('~/db/document-revisions');
