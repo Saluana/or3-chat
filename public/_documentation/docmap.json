@@ -251,7 +251,7 @@
                     "category": "Files",
                     "categoryOrder": 2,
                     "order": 0,
-                    "summary": "Hash-addressed originals, bounded offline previews, workspace ownership, cache lifetime, provisional reference cleanup and transaction-safe delete and restore hooks."
+                    "summary": "Hash-addressed originals, bounded offline previews, workspace ownership, image retention for unsaved document titles, cache lifetime, provisional reference cleanup and transaction-safe delete and restore hooks."
                 },
                 {
                     "name": "message-files.md",

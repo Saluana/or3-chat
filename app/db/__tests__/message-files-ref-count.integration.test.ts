@@ -116,6 +116,30 @@ describe('message file ref_count integrity', () => {
         } finally { localStorage.removeItem(key); }
     });
 
+    it('keeps the original image for a title-only draft until its body is explicitly cleared', async () => {
+        const db = getDb();
+        const { documentDraftKey, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+        const { hardDeleteMany } = await import('../files');
+        const key = documentDraftKey(documentRecoveryScope(db.name), 'doc', 'writer');
+        const content = { type: 'doc', content: [{ type: 'or3Image', attrs: { hash: TEST_HASH } }] };
+        const journal = {
+            writer: 'writer', baseline: { id: 'doc', title: 'Old', content },
+            title: 'Renamed', conflicts: [],
+        };
+        // A peer has removed the image from the persisted document.
+        await db.file_meta.put(fileMeta());
+        await db.file_blobs.put({ hash: TEST_HASH, blob: new Blob(['original']) });
+        localStorage.setItem(key, JSON.stringify(journal));
+        try {
+            await expect(hardDeleteMany([TEST_HASH])).rejects.toThrow(/document draft/);
+            await expect(softDeleteFile(TEST_HASH)).rejects.toThrow(/document draft/);
+            expect(await db.file_blobs.get(TEST_HASH)).toBeDefined();
+            localStorage.setItem(key, JSON.stringify({ ...journal, content: null }));
+            await expect(hardDeleteMany([TEST_HASH])).resolves.toEqual([TEST_HASH]);
+            expect(await db.file_blobs.get(TEST_HASH)).toBeUndefined();
+        } finally { localStorage.removeItem(key); }
+    });
+
     it.each(['intake', 'concurrent', 'attach', 'import', 'restore'])('revives deleted metadata past its tombstone on %s', async path => {
         const db = getDb();
         const deleted = { ...fileMeta(), deleted: true, deleted_at: 1 };
