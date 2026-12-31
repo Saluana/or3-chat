@@ -732,8 +732,8 @@ export function useWorkspaceTabDrafts() {
     }
     /** Keep a rejected submission separate from the newer draft in this tab. */
     async function archiveUnsent(tabId: string, submitted: WorkspaceChatTabDraft, scope: WorkspaceDraftScope) {
-        const active = currentWorkspaceDraftScope();
-        if (active.key !== scope.key || active.db !== scope.db) return;
+        // Admission can finish while another workspace is active. This local-only
+        // alternative belongs exclusively to the captured account and DB handle.
         const draft = toPersisted(submitted);
         const current = peek(tabId, scope);
         if (draft === null) return;

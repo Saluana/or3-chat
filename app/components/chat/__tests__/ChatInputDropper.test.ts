@@ -2023,6 +2023,45 @@ describe('ChatInputDropper', () => {
         }
     );
 
+    it.each(['filtered', 'accepted'] as const)('keeps an overlapping send with its original workspace during admission (%s)', async outcome => {
+        const previous = process.client; process.client = true;
+        const workspace = crypto.randomUUID(); const other = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const drafts = useWorkspaceTabDrafts();
+        const tabId = crypto.randomUUID();
+        const gate = deferred<void>(); const entered = deferred<void>();
+        if (outcome === 'filtered') beforeSendAction.apply = async () => { entered.resolve(); await gate.promise; };
+        const wrapper = mountComposer({
+            props: { loading: false, tabId, threadId: 'source' },
+            attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) => {
+                entered.resolve();
+                payload.registerResult(gate.promise.then(() => ({ status: 'accepted', requestId: 'sent', userMessageId: 'turn' })));
+            } },
+        });
+        let destination: typeof db | undefined;
+        try {
+            await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
+            const vm = wrapper.vm as unknown as { setText(text: string): void; triggerSend(): Promise<SendResult>; captureDraft(): void };
+            vm.setText('Original unsent message');
+            await waitForSendEnabled(wrapper);
+            const send = vm.triggerSend(); await entered.promise;
+            vm.setText('Next draft'); vm.captureDraft(); await drafts.flush();
+            destination = setActiveWorkspaceDb(other); await destination.open();
+            gate.resolve(); await send;
+            expect(await drafts.listVersions()).toHaveLength(0);
+            setActiveWorkspaceDb(workspace);
+            expect(drafts.read(tabId)?.text).toBe('Next draft');
+            const versions = (await drafts.listVersions()).filter(row => row.tab_id === tabId);
+            expect(versions.filter(row => drafts.isComposerVersion(row)).map(row => row.draft?.text)).toContain('Next draft');
+            expect(versions.filter(row => !drafts.isComposerVersion(row)).map(row => row.draft?.text))
+                .toEqual(outcome === 'filtered' ? ['Original unsent message'] : []);
+        } finally {
+            gate.resolve(); beforeSendAction.apply = undefined; wrapper.unmount(); await clearDraftFixtures();
+            setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); evictWorkspaceDb(other);
+            await Dexie.delete(db.name); if (destination) await Dexie.delete(destination.name); process.client = previous;
+        }
+    });
+
     it.each(['rejected', 'accepted', 'retry'] as const)('preserves the next draft and archives only unsent work when typing overlaps admission (%s)', async outcome => {
         const previous = process.client; process.client = true;
         const workspace = crypto.randomUUID();

@@ -2761,13 +2761,17 @@ const performSend = async (
             [formatQuotes(submittedQuotes), submittedText, fileLabels].filter(Boolean).join('\n\n');
         // Programmatic sends, queued follow-ups and previews never own the live draft.
         const ownsDraft = !independent && !queued && !decision.inspectLossyRequest;
-        if (ownsDraft) {
-            captureDraft();
-            clearSubmittedDraft();
-        }
+        if (ownsDraft) captureDraft();
+        const saved = ownsDraft ? tabDrafts.peek(submittedTabId, submittedScope) : undefined;
+        // The live slot can be replaced while a hook is awaiting admission.
+        // Keep this send's document and trays with its captured account and database.
+        const pendingDraft = saved && {
+            ...saved, editorJson: draftDoc, attachments: submittedAttachments,
+            largeTextBlocks: submittedLargeTexts, quotes: submittedQuotes,
+        };
+        if (ownsDraft) clearSubmittedDraft();
         const cleared = { tabId: submittedTabId, revision: composerRevision };
         if (ownsDraft) pendingClear = cleared;
-        const saved = ownsDraft ? tabDrafts.peek(submittedTabId, submittedScope) : undefined;
         const tabRevision = submittedTabId && tabContentRevisions.get(submittedTabId);
         const submission: { result?: Promise<SendResult>; acceptance?: Promise<SendResult> } = {};
         const admit = async (): Promise<SendResult> => {
@@ -2825,8 +2829,8 @@ const performSend = async (
             (!submittedThreadId || props.threadId === submittedThreadId);
         const untouched = sameView && composerRevision === cleared.revision;
         const archive = async () => {
-            if (!submittedTabId || !saved) return;
-            try { await tabDrafts.archiveUnsent(submittedTabId, saved, submittedScope); }
+            if (!submittedTabId || !pendingDraft) return;
+            try { await tabDrafts.archiveUnsent(submittedTabId, pendingDraft, submittedScope); }
             catch {
                 if (componentDisposed || submittedWorkspaceGeneration !== getWorkspaceGeneration() ||
                     submittedScope.key !== tabDrafts.scope().key) return;
@@ -2839,6 +2843,10 @@ const performSend = async (
             }
         };
         if (pendingClear === cleared) pendingClear = undefined;
+        if (ownsDraft && !sameScope && submittedTabId && saved &&
+            !hasDurableSendAcceptance(acceptance) && tabDrafts.peek(submittedTabId, submittedScope) !== saved) {
+            await archive();
+        }
         if (ownsDraft && (sameScope || !submittedTabId)) {
             // Save intervening edits before releasing previews from the submitted draft.
             if (sameView && !untouched && submittedTabId && tabContentRevisions.get(submittedTabId) !== tabRevision)
