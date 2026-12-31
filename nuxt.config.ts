@@ -503,7 +503,7 @@ export default defineNuxtConfig({
     },
     nitro: {
         experimental: {
-            websocket: shouldLoadCloudProviderModules && !macServerBuild &&
+            websocket: shouldLoadCloudProviderModules && !profile.macServerBuild &&
                 process.env.OR3_HOSTED_BILLING_ENABLED === 'true' && process.env.OR3_REMOTE_ACCESS_SHARED_STAGING === 'true',
         },
         handlers: isStaticGenerateBuild ? [] : [
