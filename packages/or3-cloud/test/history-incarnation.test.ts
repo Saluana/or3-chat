@@ -7,10 +7,13 @@ import { inspectLegacyHistory } from '../../../scripts/docker/backup-inspect.mjs
 import { QUALIFIED_MIGRATIONS } from '../../../scripts/docker/backup-inspect.mjs';
 import { resetHistory, assertHistoryResetProfile } from '../../../scripts/docker/sync-history-reset.mjs';
 import { serializeEnv } from '../src/deployment/env';
-import { createSandbox, type Sandbox } from './process-harness';
+import { createBackup, createSandboxScope } from './process-harness';
 setDefaultTimeout(30_000);
-const roots: string[] = []; const sandboxes: Sandbox[] = [];
-afterEach(async () => { await Promise.all([...roots.splice(0).map(path => rm(path, { recursive: true, force: true })), ...sandboxes.splice(0).map(s => s.cleanup())]); });
+const roots: string[] = [];
+const { sandbox, cleanup } = createSandboxScope();
+afterEach(async () => {
+    await Promise.all([...roots.splice(0).map(path => rm(path, { recursive: true, force: true })), cleanup()]);
+});
 class OfflineDatabase {
     private db: Database;
     constructor(path: string, options?: { readonly?: boolean }) { this.db = new Database(path, options?.readonly ? { readonly: true } : { readwrite: true }); }
@@ -65,8 +68,8 @@ test('a restored database disconnects every cloud agent, in the same step or not
 });
 
 test('P0-5.7 repeated managed restore journals a fresh token per extraction and retains terminal proof', async () => {
-    const s = await createSandbox(); sandboxes.push(s);
-    expect((await s.cli(['backup'])).exitCode).toBe(0); const [backup] = await s.backupIds();
+    const s = await sandbox();
+    const backup = await createBackup(s);
     const tokens = new Set<string>();
     for (let i = 0; i < 2; i++) {
         const result = await s.cli(['restore', backup!, '--yes']); expect(result.exitCode, result.output).toBe(0);
@@ -78,8 +81,8 @@ test('P0-5.7 repeated managed restore journals a fresh token per extraction and 
 });
 
 test('P0-5.9 incapable exact target is rejected before any replacement', async () => {
-    const s = await createSandbox(); sandboxes.push(s);
-    expect((await s.cli(['backup'])).exitCode).toBe(0); const [backup] = await s.backupIds();
+    const s = await sandbox();
+    const backup = await createBackup(s);
     await s.configure({ historyResetSupported: false }); await s.reset();
     const result = await s.cli(['restore', backup!, '--yes']); expect(result.exitCode).toBe(1);
     expect(result.output).toContain('normal restore/rollback refused');
@@ -87,9 +90,8 @@ test('P0-5.9 incapable exact target is rejected before any replacement', async (
 });
 
 test('P0-5.9 incapable safety recovery preserves bytes but stays stopped and durably degraded', async () => {
-    const s = await createSandbox(); sandboxes.push(s);
-    expect((await s.cli(['backup'])).exitCode).toBe(0);
-    const [backupId] = await s.backupIds();
+    const s = await sandbox();
+    const backupId = await createBackup(s);
     const source = await s.readState();
     await s.writeState({ ...source, incompleteOperation: { id: 'interrupted-old-update', operation: 'update', startedAt: source.updatedAt, message: 'legacy ambiguous journal', phase: 'target-mutating', backupId } });
     await s.configure({ historyResetSupported: false }); await s.reset();
@@ -104,8 +106,8 @@ test('P0-5.9 incapable safety recovery preserves bytes but stays stopped and dur
 });
 
 test('P0-5.7 interrupted reset never starts the extracted candidate and safety gets a different attempt', async () => {
-    const s = await createSandbox(); sandboxes.push(s);
-    expect((await s.cli(['backup'])).exitCode).toBe(0); const [backup] = await s.backupIds(); await s.reset();
+    const s = await sandbox();
+    const backup = await createBackup(s); await s.reset();
     await s.configure({ failures: [{ match: 'sync-history-reset.mjs reset', times: 2, message: 'reset interrupted' }] });
     const result = await s.cli(['restore', backup!, '--yes']); expect(result.exitCode).toBe(1);
     const state = await s.readState(); expect(state.incompleteOperation?.historyReset?.progress).toBe('prepared');
@@ -120,8 +122,8 @@ test('P0-5.7 interrupted reset never starts the extracted candidate and safety g
 });
 
 test('P0-5.7 ordinary update/restart retain identity, and data rollback rotates despite semantic bypass', async () => {
-    const s = await createSandbox(); sandboxes.push(s);
-    expect((await s.cli(['backup'])).exitCode).toBe(0); const [backup] = await s.backupIds();
+    const s = await sandbox();
+    const backup = await createBackup(s);
     expect((await s.cli(['restore', backup!, '--yes'])).exitCode).toBe(0);
     const original = (await s.readState()).syncHistory!.historyIncarnation;
     expect((await s.cli(['update'])).exitCode).toBe(0);
@@ -164,7 +166,7 @@ test('RB-1 legacy offline inspection is read-only and rejects 034-036 residue', 
 
 // Transport-policy proof only: the native/image/browser lanes own source fidelity.
 test('RB-4 qualified immediate legacy rollback consumes once, warns after restart and pins both histories', async () => {
-    const s = await createSandbox({ version: '0.1.116' }); sandboxes.push(s);
+    const s = await sandbox({ version: '0.1.116' });
     const digest = 'sha256:f7e6c507f2fb944c91f285e976b69b578ff9a24cdb8ceeaf22db7e22c79de692';
     const image = 'ghcr.io/saluana/or3-chat@' + digest;
     const env = { ...s.env, OR3_IMAGE: image };
@@ -172,7 +174,7 @@ test('RB-4 qualified immediate legacy rollback consumes once, warns after restar
     await writeFile(join(s.directory,'.env'), serializeEnv(env), { mode: 0o600 });
     await s.writeState(state);
     await s.configure({ runningImage: image }); await s.reset();
-    expect((await s.cli(['backup'])).exitCode).toBe(0); const [backupId] = await s.backupIds();
+    const backupId = await createBackup(s);
     const currentImage = 'ghcr.io/saluana/or3-chat@sha256:' + 'b'.repeat(64);
     await writeFile(join(s.directory,'.env'), serializeEnv({ ...env, OR3_IMAGE: currentImage }), { mode: 0o600 });
     await s.writeState({ ...state, image: currentImage, imageDigest: 'sha256:'+'b'.repeat(64), syncHistory: { historyIncarnation:'abandoned-I', certification:'certified' },

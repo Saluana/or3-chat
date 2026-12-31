@@ -5,42 +5,22 @@ vi.mock('../../../utils/storage/file-policy', async () => {
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import {
-    resetStorageSession,
+    checkStorageControl,
+    makeEvent,
+    readBodyMock,
+    resetStorageControl,
+    setResponseHeaderMock,
     resolveSessionContextMock,
     requireCanMock,
-    isSsrAuthEnabledMock,
-    isStorageEnabledMock,
     getActiveStorageGatewayAdapterMock,
 } from './control-fixture';
 import { checkPresignBodyBounds } from './presign-bounds';
 
-const { readBodyMock, setResponseHeaderMock, setHeaderMock } = vi.hoisted(() => ({
-    readBodyMock: vi.fn(),
-    setResponseHeaderMock: vi.fn(),
-    setHeaderMock: vi.fn(),
-}));
 const useRuntimeConfigMock = vi.fn();
-
 vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
 
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: readBodyMock,
-    getHeader: (event: { node?: { req?: { headers?: Record<string, string | undefined> } } }, name: string) =>
-        event.node?.req?.headers?.[name.toLowerCase()],
-    setResponseHeader: setResponseHeaderMock,
-    setHeader: setHeaderMock,
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
-
 vi.mock('#imports', () => ({
-    useRuntimeConfig: useRuntimeConfigMock as any,
+    useRuntimeConfig: useRuntimeConfigMock,
 }));
 
 vi.mock('../../../utils/storage/workspace-access', () => ({ requireStorageWorkspaceAccess: vi.fn() }));
@@ -48,24 +28,21 @@ vi.mock('../../../utils/storage/workspace-access', () => ({ requireStorageWorksp
 const checkAndRecordSyncRateLimitMock = vi.fn();
 const recordSyncRequestMock = vi.fn();
 vi.mock('../../../utils/sync/rate-limiter', () => ({
-    checkAndRecordSyncRateLimit: checkAndRecordSyncRateLimitMock as any,
-    recordSyncRequest: recordSyncRequestMock as any,
+    checkAndRecordSyncRateLimit: checkAndRecordSyncRateLimitMock,
+    recordSyncRequest: recordSyncRequestMock,
 }));
 
 const recordUploadStartMock = vi.fn();
 vi.mock('../../../utils/storage/metrics', () => ({
-    recordUploadStart: recordUploadStartMock as any,
+    recordUploadStart: recordUploadStartMock,
 }));
 
 const getWorkspaceStorageUsageSnapshotMock = vi.fn();
 vi.mock('../../../utils/storage/quota', () => ({
-    getWorkspaceStorageUsageSnapshot: getWorkspaceStorageUsageSnapshotMock as any,
+    getWorkspaceStorageUsageSnapshot: getWorkspaceStorageUsageSnapshotMock,
 }));
 
 const presignUploadMock = vi.fn();
-function makeEvent(): H3Event {
-    return { context: {}, node: { req: { headers: {} } } } as H3Event;
-}
 
 function makeValidBody() {
     return {
@@ -79,11 +56,12 @@ function makeValidBody() {
 }
 
 describe('POST /api/storage/presign-upload', () => {
-    beforeEach(() => {
-        readBodyMock.mockReset();
-        setResponseHeaderMock.mockReset();
-        setHeaderMock.mockReset();
-        resetStorageSession();
+    let handler: (event: H3Event) => Promise<unknown>;
+
+    checkStorageControl(event => handler(event), makeValidBody);
+
+    beforeEach(async () => {
+        resetStorageControl();
         checkAndRecordSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true, remaining: 10 });
         recordSyncRequestMock.mockReset();
         recordUploadStartMock.mockReset();
@@ -103,19 +81,11 @@ describe('POST /api/storage/presign-upload', () => {
             url: 'https://upload.example',
             expiresAt: 123,
         });
-        getActiveStorageGatewayAdapterMock.mockReset().mockReturnValue({
+        getActiveStorageGatewayAdapterMock.mockReturnValue({
             id: 'adapter-1',
-            presignUpload: presignUploadMock as any,
+            presignUpload: presignUploadMock,
         });
-    });
-
-    it('rejects a grant captured by another editor before dispatch', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
-        const event = makeEvent();
-        event.node.req.headers['x-or3-account-id'] = 'previous-editor';
-        readBodyMock.mockResolvedValue(makeValidBody());
-        await expect(handler(event)).rejects.toMatchObject({ statusCode: 401 });
-        expect(getActiveStorageGatewayAdapterMock).not.toHaveBeenCalled();
+        handler = (await import('../presign-upload.post')).default;
     });
 
     it('reserves the final upload slot across concurrent policy reads', async () => {
@@ -124,25 +94,16 @@ describe('POST /api/storage/presign-upload', () => {
         useRuntimeConfigMock.mockReturnValue({ limits: { operationRateLimits: { 'storage:upload': { maxRequests: 1 } } } });
         checkAndRecordSyncRateLimitMock.mockImplementation(limiter.checkAndRecordSyncRateLimit);
         readBodyMock.mockResolvedValue(makeValidBody());
-        const handler = (await import('../presign-upload.post')).default;
-        const results = await Promise.allSettled([handler(makeEvent()), handler(makeEvent())]);
-        expect(results.filter(result => result.status === 'rejected')).toMatchObject([{ reason: { statusCode: 429 } }]);
-        expect(presignUploadMock).toHaveBeenCalledTimes(1);
-    });
-
-    it('returns 404 when auth or storage is disabled', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
-
-        isSsrAuthEnabledMock.mockReturnValue(false);
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
-
-        isSsrAuthEnabledMock.mockReturnValue(true);
-        isStorageEnabledMock.mockReturnValue(false);
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
+        try {
+            const results = await Promise.allSettled([handler(makeEvent()), handler(makeEvent())]);
+            expect(results.filter(result => result.status === 'rejected')).toMatchObject([{ reason: { statusCode: 429 } }]);
+            expect(presignUploadMock).toHaveBeenCalledTimes(1);
+        } finally {
+            limiter.resetSyncRateLimits();
+        }
     });
 
     it('returns 400 for body schema failures', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ workspace_id: 'ws-1', hash: 'h' });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
@@ -157,9 +118,6 @@ describe('POST /api/storage/presign-upload', () => {
         { field: 'size_bytes', value: 1.5 },
         { field: 'size_bytes', value: Number.POSITIVE_INFINITY },
     ])('returns 400 for hostile $field input', async ({ field, value }) => {
-        const handler = (await import('../presign-upload.post')).default as (
-            event: H3Event
-        ) => Promise<unknown>;
         readBodyMock.mockResolvedValue({
             ...makeValidBody(),
             [field]: value,
@@ -172,8 +130,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('returns 400 for invalid expires_in_ms bounds/type', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
-
         readBodyMock.mockResolvedValue({ ...makeValidBody(), expires_in_ms: 0 });
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
 
@@ -185,14 +141,12 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('returns 400 for invalid disposition values', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ ...makeValidBody(), disposition: 'attachment; filename="x"' });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
     });
 
     it('returns 401 for unauthenticated session', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         resolveSessionContextMock.mockResolvedValue({ authenticated: false });
 
@@ -200,7 +154,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('returns 403 on workspace.write denial', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         requireCanMock.mockImplementation(() => {
             const err = new Error('Forbidden') as Error & { statusCode: number };
@@ -212,7 +165,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('returns 429 with Retry-After when rate limited', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         checkAndRecordSyncRateLimitMock.mockReturnValue({ allowed: false, retryAfterMs: 2001 });
 
@@ -221,21 +173,18 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('returns 413 when file size exceeds configured max', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ ...makeValidBody(), size_bytes: Number.MAX_SAFE_INTEGER });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 413 });
     });
 
     it('returns 415 when MIME type is not allowlisted', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ ...makeValidBody(), mime_type: 'application/zip' });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 415 });
     });
 
     it('accepts a zero-byte upload', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ ...makeValidBody(), size_bytes: 0 });
 
         await expect(handler(makeEvent())).resolves.toMatchObject({
@@ -248,7 +197,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('admits arbitrary MIME types only with the explicit capability setting', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ ...makeValidBody(), mime_type: 'application/zip', file_kind_capability: 'v1' });
 
         useRuntimeConfigMock.mockReturnValue({
@@ -264,7 +212,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('returns 426 for an allowlisted generic MIME without file-kind capability', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         useRuntimeConfigMock.mockReturnValue({
             storage: {
                 allowedMimeTypes: ['text/plain'],
@@ -281,7 +228,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('uses runtime-config MIME allowlist when provided', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         useRuntimeConfigMock.mockReturnValue({
             storage: {
                 allowedMimeTypes: ['application/json'],
@@ -301,7 +247,6 @@ describe('POST /api/storage/presign-upload', () => {
     // An atomic provider owns the quota decision in its reservation mutation.
     // A second host scan is both redundant and stale before concurrent uploads.
     it('delegates quota atomically without enumerating the catalog and preserves rejection', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         useRuntimeConfigMock.mockReturnValue({ storage: { workspaceQuotaBytes: 1_500 } });
         readBodyMock.mockResolvedValue({ ...makeValidBody(), size_bytes: 600 });
         getActiveStorageGatewayAdapterMock.mockReturnValue({ id: 'atomic', atomicUploadQuota: 'retained-v1', presignUpload: presignUploadMock });
@@ -312,7 +257,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('returns 413 when workspace quota would be exceeded', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         useRuntimeConfigMock.mockReturnValue({
             storage: {
                 allowedMimeTypes: ['image/png'],
@@ -335,7 +279,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('includes active reservations in projected workspace quota', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         useRuntimeConfigMock.mockReturnValue({
             storage: {
                 allowedMimeTypes: ['image/png'],
@@ -354,7 +297,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('returns 500 when adapter is missing', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         getActiveStorageGatewayAdapterMock.mockReturnValue(null);
 
@@ -362,7 +304,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('maps payload to adapter, records metrics/rate limit, and preserves disposition', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         const body = makeValidBody();
         readBodyMock.mockResolvedValue(body);
 
@@ -385,7 +326,6 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     it('passes through upload method/headers/storageId from adapter response', async () => {
-        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         presignUploadMock.mockResolvedValue({
             url: '/api/storage/fs/upload?token=abc',
@@ -406,8 +346,7 @@ describe('POST /api/storage/presign-upload', () => {
     });
 
     checkPresignBodyBounds({
-        load: async () => (await import('../presign-upload.post')).default,
-        readBodyMock,
+        handler: event => handler(event),
         makeValidBody,
         presignMock: presignUploadMock,
     });

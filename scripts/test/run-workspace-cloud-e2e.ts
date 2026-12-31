@@ -1,5 +1,8 @@
 #!/usr/bin/env bun
-import { realpath, mkdtemp, readdir, readFile, writeFile, symlink, mkdir, rm, cp, lstat, chmod } from 'node:fs/promises';
+import { reservePort } from './e2e-launch';
+import { fixtureSecret, installedProviders, openRouterKey } from './e2e-profile';
+import { removeFixture } from './e2e-cleanup';
+import { realpath, mkdtemp, readdir, readFile, writeFile, symlink, mkdir, cp, lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { constants, tmpdir } from 'node:os';
 import { parseEnv } from 'node:util';
@@ -115,26 +118,13 @@ await writeFile(join(root, '.owner-pid'), String(process.pid));
 // Delete output/workspace-cloud-dev to start over. Test runs stay disposable.
 const watch = process.argv.includes('--watch');
 const state = watch ? join(sourceRoot, 'output', 'workspace-cloud-dev') : root;
-const secret = () => crypto.randomUUID() + crypto.randomUUID();
-let kept: { port?: number; jwt: string; refresh: string; storage: string } = { jwt: secret(), refresh: secret(), storage: secret() };
+let kept: { port?: number; jwt: string; refresh: string; storage: string } = { jwt: fixtureSecret(), refresh: fixtureSecret(), storage: fixtureSecret() };
 if (watch) {
     await mkdir(state, { recursive: true });
     try { kept = { ...kept, ...JSON.parse(await readFile(join(state, 'dev-state.json'), 'utf8')) }; }
     catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
 }
-async function removeOverlay(directory = root) {
-    // Installed extension copies have read-only directories. Never follow the
-    // overlay's dependency/source symlinks when restoring deletion permissions.
-    async function writableDirectories(path: string): Promise<void> {
-        const stat = await lstat(path);
-        if (stat.isSymbolicLink() || !stat.isDirectory()) return;
-        await chmod(path, stat.mode | 0o700);
-        for (const name of await readdir(path)) await writableDirectories(join(path, name));
-    }
-    try { await writableDirectories(directory); }
-    catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
-    await rm(directory, { recursive: true, force: true });
-}
+const removeOverlay = (directory = root) => removeFixture(directory, 'ignore-missing');
 /** Reclaim copies left by runs that were killed before they could clean up. */
 async function sweepStaleOverlays() {
     const temporary = tmpdir();
@@ -231,9 +221,7 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
     // the existing loopback proxy, which replaces untrusted forwarding headers.
     let billingHttpsPort: number | undefined;
     if (billing && !process.argv.includes('--build')) {
-        const httpsProbe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('port probe') });
-        billingHttpsPort = httpsProbe.port!;
-        await httpsProbe.stop(true);
+        billingHttpsPort = await reservePort();
         const certificate = track(Bun.spawn(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
             '-keyout', join(root, 'dev.key'), '-out', join(root, 'dev.crt'), '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost'],
         { stdout: 'ignore', stderr: 'ignore' }));
@@ -318,7 +306,7 @@ ${adapter}`);
         console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
         if (calendarCandidate) console.log(`Workspace calendar candidate: ${calendarCandidate}`);
     }
-    const linkSecret = secret();
+    const linkSecret = fixtureSecret();
     const spawnInOverlay = (command: string[], hostedBilling = billing, extra: Record<string, string> = {}) => Bun.spawn(command, {
         cwd: root, stdout: 'inherit', stderr: 'inherit', env: {
             ...process.env,
@@ -329,7 +317,7 @@ ${adapter}`);
                 ? { OR3_RATE_LIMIT_OVERRIDES_JSON: JSON.stringify({ 'auth:session': { maxRequests: 120 } }) } : {}),
             SSR_AUTH_ENABLED: 'true', AUTH_PROVIDER: 'basic-auth', OR3_AUTH_PROVIDER: 'basic-auth',
             OR3_GUEST_ACCESS_ENABLED: 'false', OR3_AUTH_REGISTRATION_MODE: 'open', OR3_AUTH_AUTO_PROVISION: 'true',
-            OR3_LOCAL_PROVIDERS: 'false', OR3_USE_LOCAL_PACKAGES: 'false',
+            ...installedProviders,
             OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: convex ? 'convex' : 'sqlite',
             VITE_CONVEX_URL: convex?.url ?? '', CONVEX_SELF_HOSTED_ADMIN_KEY: convex?.adminKey ?? '',
             OR3_CONVEX_ALLOW_INSECURE_HTTP: convex ? 'true' : 'false',
@@ -347,7 +335,7 @@ ${adapter}`);
             OR3_PUBLIC_DOMAIN: 'workspace.example.test',
             OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_WORKSPACE_CLOUD_E2E: 'true', OR3_WORKSPACE_CLOUD_E2E_DIR: root,
             OR3_WORKSPACE_CHAT_HOME_E2E: chatHome ? 'true' : 'false',
-            ...(generatedWidgets ? { OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID() } : {}),
+            ...(generatedWidgets ? { OR3_ADMIN_JWT_SECRET: fixtureSecret() } : {}),
             ...(calendarCandidate ? {
                 OR3_WORKSPACE_CHAT_HOME_CALENDAR_CANDIDATE: calendarCandidate,
                 OR3_PLUGIN_DEVELOPMENT: '1', OR3_PLUGIN_DEV_PROFILE: root,
@@ -355,7 +343,7 @@ ${adapter}`);
                 OR3_PLUGIN_MODULE_LOADER_V2_ENABLED: 'true',
                 OR3_PLUGIN_RUNTIME_V2_ENABLED: 'true',
                 OR3_PLUGIN_ISOLATION_ENABLED: 'true',
-                OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+                OR3_ADMIN_JWT_SECRET: fixtureSecret(),
             } : {}),
             // This disposable profile does not persist personal model credentials.
             NUXT_SECRETS_PROVIDER: '',
@@ -388,9 +376,7 @@ ${adapter}`);
             } : {}),
             // Lets the server reach this one loopback service, which its address checks otherwise refuse.
             ...(connectorService ? { TEST: 'true', OR3_CONNECTORS_E2E_ORIGIN: connectorService.url.origin } : {}),
-            OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
-            OR3_OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
-            NUXT_OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
+            ...openRouterKey(chatHome ? 'disposable-chat-home-model-key' : ''),
             ...(chatHome ? { OR3_OPENROUTER_BASE_URL: `http://127.0.0.1:${port}/api/__or3-e2e` } : {}),
             ...extra,
         },
@@ -400,7 +386,7 @@ ${adapter}`);
         return track(spawnInOverlay(...args));
     };
     const server = compiled && await finished(run(['bun', 'run', 'build'], billing, { NODE_OPTIONS: '--max-old-space-size=2200' })) === 0
-        ? run(['node', '--max-old-space-size=768', ...(writingDesk ? ['--import', './scripts/test/writing-desk-loopback.mjs'] : []), '.output/server/index.mjs'], billing, { NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID() }) : null;
+        ? run(['node', '--max-old-space-size=768', ...(writingDesk ? ['--import', './scripts/test/writing-desk-loopback.mjs'] : []), '.output/server/index.mjs'], billing, { NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), OR3_ADMIN_JWT_SECRET: fixtureSecret() }) : null;
     if (compiled && !server) throw new Error('The compiled test site could not be built.');
     for (let attempt = 0; server && attempt < 60; attempt++) {
         throwIfStopped();
@@ -413,9 +399,7 @@ ${adapter}`);
     if (pro && !writingDesk && registry && process.exitCode === 0) {
         const { restoreProSnapshot } = await import('./shop-pro-rebuild');
         const restored = await restoreProSnapshot(root, registry.origin, registry.releaseKeys);
-        const next = serveProbe(0);
-        const replacementPort = next.port!;
-        await next.stop(true);
+        const replacementPort = await reservePort();
         if (replacementPort === port) throw new Error('Rebuild requires a distinct loopback port.');
         const url = 'http://127.0.0.1:' + replacementPort;
         const environment = {
@@ -427,7 +411,7 @@ ${adapter}`);
         };
         const replacement = run(['node', '--max-old-space-size=768', '.output/server/index.mjs'], true, {
             ...environment, NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(replacementPort),
-            OR3_ADMIN_JWT_SECRET: secret(),
+            OR3_ADMIN_JWT_SECRET: fixtureSecret(),
         });
         try {
             for (let attempt = 0; attempt < 60; attempt++) {

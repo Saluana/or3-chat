@@ -142,25 +142,38 @@ describe('mounted document editor workspace lifecycle', () => {
             if (field === 'body') editor.commands.setContent(content(text), { emitUpdate: true });
             else wrapper!.getComponent(Title).vm.$emit('update:model-value', text);
         };
-        edit();
-        // Every edit arrives before the ordinary 750 ms trailing save can run.
-        const typing = setInterval(edit, 100);
-        try {
-            await vi.waitFor(async () => {
-                const row = await dbA.posts.get(documentId);
-                expect(field === 'body' ? row?.content : row?.title).toContain('Continuous edit');
-            }, { timeout: 6_000 });
-        } finally {
-            clearInterval(typing);
-        }
-
-        const finalText = 'Last edit before a pause';
-        if (field === 'body') editor.commands.setContent(content(finalText), { emitUpdate: true });
-        else await wrapper!.getComponent(Title).get('textarea').setValue(finalText);
-        await vi.waitFor(async () => {
+        const persisted = async () => {
             const row = await dbA.posts.get(documentId);
-            expect(field === 'body' ? row?.content : row?.title).toContain(finalText);
-        }, { timeout: 1_500 });
+            return field === 'body' ? row?.content : row?.title;
+        };
+        // Leave IndexedDB's setImmediate tasks real. A zero polling interval keeps
+        // vi.waitFor from advancing the debounce clock while a write commits.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldClearNativeTimers: true });
+        try {
+            edit();
+            for (let elapsed = 100; elapsed < 5_000; elapsed += 100) {
+                await vi.advanceTimersByTimeAsync(100);
+                edit();
+            }
+            await vi.advanceTimersByTimeAsync(99);
+            expect(await persisted()).not.toContain('Continuous edit');
+            await vi.advanceTimersByTimeAsync(1);
+            await vi.waitFor(async () => {
+                expect(await persisted()).toContain('Continuous edit');
+            }, { interval: 0, timeout: 6_000 });
+
+            const finalText = 'Last edit before a pause';
+            if (field === 'body') editor.commands.setContent(content(finalText), { emitUpdate: true });
+            else await wrapper!.getComponent(Title).get('textarea').setValue(finalText);
+            await vi.advanceTimersByTimeAsync(749);
+            expect(await persisted()).not.toContain(finalText);
+            await vi.advanceTimersByTimeAsync(1);
+            await vi.waitFor(async () => {
+                expect(await persisted()).toContain(finalText);
+            }, { interval: 0, timeout: 1_500 });
+        } finally {
+            vi.useRealTimers();
+        }
     }, 10_000);
 
     // A locally durable offline edit can lose sync's LWW comparison before the

@@ -320,7 +320,46 @@ Development can also alias the adjacent Scroll checkout when valid. Use `OR3_USE
 
 ## Verify a change
 
-Run the narrowest affected existing test files, or `bun run test:changed`. `bun run test` runs the fast core lane; integration, scripts, release policy, and plugin compatibility have separate lanes. Use the named E2E harness for browser journeys rather than a broad command that also runs credential or paid-network suites.
+For a known regression, run the affected file directly. Preview a larger
+change before starting a potentially long run.
+
+```bash
+bun run test:scripts --maxWorkers=1 scripts/__tests__/test-selection.test.ts
+bun run test:changed --list
+bun run test:changed --list --files app/utils/chat/cloud-attachments.ts
+bun run test:changed --maxWorkers=1
+```
+
+`test:changed` considers staged, unstaged and untracked files. Add
+`--changed=main` to include the branch diff from the merge base. The preview
+prints the reason and matching projects and files. Use `--files` only with
+`--list` to simulate a change without editing your checkout.
+
+- Test-only edits run discovered files directly. For local source edits
+  in one directory under `server`, `shared`, `scripts` or the app’s components,
+  composables, core and utilities, Vitest follows imports across projects and
+  includes changed tests. The preview shows which dependencies matched.
+- Shared configuration, integration changes, deletions, sources spanning
+  directories and paths without a reliable match widen to the full non-live set.
+  A clean checkout or live-only change has no non-live work.
+- `bun run test` covers core Node, core app and app integration. Use
+  `test:integration`, `test:scripts`, `test:release-policy` or
+  `test:plugin-compatibility` for individual lanes. Server and billing Node tests
+  share a runtime config fixture. Only the app and opt-in live projects load
+  the Vue and IndexedDB setup. Scripts and release policy use plain Node.
+- `bun run check:test-projects` checks host and billing Vitest discovery,
+  verifies the workspace packages’ Node and Bun test selectors, and detects
+  missing or overlapping assignments without executing tests.
+- Even a full `test:changed` run covers only host Vitest. It flags affected
+  packages and browser journeys separately. Use `bun run test:hosted-billing`
+  for billing and `npm test --prefix packages/agent-link` for device linking.
+  External plugin builds and Bun SQLite diagnostics also run separately.
+
+Use named browser commands to avoid unrelated credential or paid-network
+journeys. With Playwright Chromium installed, run
+`bun run test:e2e:home-widget-containment` to check saved progress, opaque
+frame isolation and content security policy enforcement. The test serves its
+own fixture inside Chromium and needs no server or account.
 
 Run `bun run test:e2e:ui-audit` for the focused UI audit browser regressions.
 It starts an isolated local server on port 3131, blocks AI generation, and saves
@@ -350,7 +389,7 @@ review the diff. Declaration line changes can alter ledger hashes while public
 signatures remain stable. Review any public API or Nuxt import snapshot change
 before regenerating snapshots, then run `bun run test:plugin-compatibility`.
 
-For docs, update `docmap.json`, use `/documentation/...` links, and run `bun scripts/release/check-docs.mjs`. Open changed pages to check navigation and readability.
+For docs, update `docmap.json`, use `/documentation/...` links, and run `bun run check:docs`. Open changed pages to check navigation and readability.
 
 ## Troubleshoot without losing data
 

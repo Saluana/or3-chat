@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
     HOST_ACTIONS,
     MAX_HOST_ACTION_CONTENT_CHARS,
+    MAX_HOST_ACTION_TITLE_CHARS,
     chatTitleFrom,
     planHostAction,
     readHostActionRpcPayload,
@@ -18,46 +19,50 @@ describe('portable host actions', () => {
             action: HOST_ACTIONS.createDocument,
             payload: { title: '  Summary  ', content: '# Heading\n\nBody' },
         })
-        expect(result.ok).toBe(true)
-        if (!result.ok) return
-        expect(result.plan).toEqual({
-            kind: 'create-document',
-            title: 'Summary',
-            content: '# Heading\n\nBody',
-            requiresConfirmation: false,
+        expect(result).toEqual({
+            ok: true,
+            plan: {
+                kind: 'create-document',
+                title: 'Summary',
+                content: '# Heading\n\nBody',
+                requiresConfirmation: false,
+            },
         })
     })
 
     it('requires the selection the host opened with for a replace, never a plugin-named target', () => {
+        const payload = { title: 'Suggested rename', content: '  new text  ', documentId: 'other-doc' }
         const refused = planHostAction({
             action: HOST_ACTIONS.replaceDocument,
-            payload: { content: 'new text' },
+            payload,
             selectedDocumentId: null,
         })
         expect(refused).toMatchObject({ ok: false, code: 'selection-required' })
 
         const planned = planHostAction({
             action: HOST_ACTIONS.replaceDocument,
-            payload: { content: 'new text' },
+            payload,
             selectedDocumentId: 'doc_1',
         })
-        expect(planned.ok).toBe(true)
-        if (!planned.ok) return
-        expect(planned.plan).toMatchObject({
-            kind: 'replace-document',
-            documentId: 'doc_1',
-            title: null,
-            requiresConfirmation: true,
+        expect(planned).toEqual({
+            ok: true,
+            plan: {
+                kind: 'replace-document',
+                documentId: 'doc_1',
+                title: null,
+                content: 'new text',
+                requiresConfirmation: true,
+            },
         })
-        // A plugin-suggested title never renames the user's document.
-        expect(planned.plan.title).toBeNull()
-        // A plugin-supplied target is ignored entirely.
-        const ignoredTarget = planHostAction({
-            action: HOST_ACTIONS.replaceDocument,
-            payload: { content: 'new text', documentId: 'doc_attack' },
-            selectedDocumentId: 'doc_1',
+    })
+
+    it('keeps the full title and content at the inclusive document limits', () => {
+        const title = 't'.repeat(MAX_HOST_ACTION_TITLE_CHARS)
+        const content = 'x'.repeat(MAX_HOST_ACTION_CONTENT_CHARS)
+        expect(planHostAction({ action: HOST_ACTIONS.createDocument, payload: { title, content } })).toEqual({
+            ok: true,
+            plan: { kind: 'create-document', title, content, requiresConfirmation: false },
         })
-        expect(ignoredTarget.ok && ignoredTarget.plan).toMatchObject({ documentId: 'doc_1' })
     })
 
     it('refuses empty, oversized or non-object payloads with actionable codes', () => {
@@ -81,16 +86,19 @@ describe('portable host actions', () => {
     })
 
     it('plans a chat continuation with a bounded title', () => {
+        const content = `## ${'x'.repeat(61)}\n\nDetails here`
         const result = planHostAction({
             action: HOST_ACTIONS.continueInChat,
-            payload: { content: '## Chosen answer\n\nDetails here' },
+            payload: { title: 't'.repeat(MAX_HOST_ACTION_TITLE_CHARS + 1), content },
         })
-        expect(result.ok).toBe(true)
-        if (!result.ok) return
-        expect(result.plan).toMatchObject({
-            kind: 'continue-in-chat',
-            title: 'Chosen answer',
-            content: '## Chosen answer\n\nDetails here',
+        expect(result).toEqual({
+            ok: true,
+            plan: {
+                kind: 'continue-in-chat',
+                title: `${'x'.repeat(57)}…`,
+                content,
+                requiresConfirmation: false,
+            },
         })
     })
 
@@ -155,7 +163,7 @@ describe('portable host actions', () => {
     it('derives a compact single-line chat title', () => {
         expect(chatTitleFrom('\n\n# Title\nbody')).toBe('Title')
         expect(chatTitleFrom('   ')).toBe('Continued result')
-        expect(chatTitleFrom('x'.repeat(80)).endsWith('…')).toBe(true)
+        expect(chatTitleFrom('x'.repeat(60))).toBe('x'.repeat(60))
     })
 
     it('unwraps the RPC envelope a host action call actually resolves to', () => {

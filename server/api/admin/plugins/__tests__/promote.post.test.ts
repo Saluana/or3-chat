@@ -1,3 +1,4 @@
+import { samplePackageEvent } from './admin-route.fixture';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 /**
@@ -13,30 +14,8 @@ const setEnabledMock = vi.fn();
 const signedReleaseMock = vi.fn();
 const adminUploadAdmissionMock = vi.fn();
 
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    createError: (options: {
-        statusCode: number;
-        statusMessage?: string;
-        data?: unknown;
-    }) => Object.assign(new Error(options.statusMessage ?? 'error'), options),
-    readBody: async () => ({ candidateDigest: `sha256-${'a'.repeat(64)}` }),
-    getRouterParam: () => 'or3.sample-utility',
-}));
-
-vi.mock('../../../../admin/api', () => ({
-    requireAdminApiContext: async () => ({
-        principal: { kind: 'super_admin', username: 'admin' },
-        session: { workspace: { id: 'ws-1' }, user: { id: 'admin' } },
-    }),
-}));
-
 vi.mock('../../../../admin/workspace-target', () => ({
     resolveAdminWorkspaceTarget: () => 'ws-1',
-}));
-
-vi.mock('../../../../admin/stores/registry', () => ({
-    getWorkspaceSettingsStore: () => ({}),
 }));
 
 vi.mock('../../../../admin/plugins/workspace-plugin-store', () => ({
@@ -113,9 +92,7 @@ describe('promote route guard', () => {
         const handler = (
             await import('../packages/[pluginId]/promote.post')
         ).default;
-        return await handler({
-            context: { adminHooks: { doAction: async () => undefined } },
-        } as never);
+        return handler(samplePackageEvent({ candidateDigest: `sha256-${'a'.repeat(64)}` }));
     }
 
     it('refuses a candidate an unfinished install operation owns', async () => {

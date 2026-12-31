@@ -44,7 +44,7 @@ Read the existing category first. Prefer updating its task guide over creating a
 
 Use `/documentation/...` Markdown links inside public pages. Verify headings and anchors against the viewer, especially when adding code or punctuation to a heading. Avoid copying complete TypeScript declarations that will drift separately from their implementation.
 
-Run `bun scripts/release/check-docs.mjs` and open changed pages. Check sidebar labels, previous/next navigation, links, tables, syntax highlighting, and the TOC. A successful Markdown parse alone does not prove usable rendering.
+Run `bun run check:docs` and open changed pages. Check sidebar labels, previous/next navigation, links, tables, syntax highlighting, and the TOC. A successful Markdown parse alone does not prove usable rendering.
 
 ## Embed the viewer
 

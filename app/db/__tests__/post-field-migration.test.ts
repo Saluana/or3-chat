@@ -1,21 +1,11 @@
-import Dexie from 'dexie';
-import { afterEach, describe, expect, it } from 'vitest';
-import { Or3DB } from '../client';
-
-const databaseNames: string[] = [];
-
-afterEach(async () => {
-    await Promise.all(
-        databaseNames.splice(0).map((name) => Dexie.delete(name))
-    );
-});
+import { describe, expect, it } from 'vitest';
+import { isolatedDatabase } from './fixtures/workspace';
 
 describe('posts wire-field migration', () => {
     it('repairs snapshot rows that used post_type before the client mapping fix', async () => {
-        const name = `post-field-migration-${crypto.randomUUID()}`;
-        databaseNames.push(name);
+        const database = isolatedDatabase('post-field-migration');
 
-        const legacy = new Dexie(name);
+        const legacy = database.legacy();
         legacy.version(14).stores({
             posts: 'id, title, postType, [postType+title], deleted, created_at, updated_at',
         });
@@ -34,8 +24,7 @@ describe('posts wire-field migration', () => {
         });
         legacy.close();
 
-        const upgraded = new Or3DB(name);
-        await upgraded.open();
+        const upgraded = await database.open();
 
         expect(await upgraded.posts.get('document-1')).toMatchObject({
             postType: 'doc',
@@ -46,7 +35,5 @@ describe('posts wire-field migration', () => {
         expect(
             await upgraded.posts.where('postType').equals('doc').count()
         ).toBe(1);
-
-        upgraded.close();
     });
 });

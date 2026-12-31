@@ -583,12 +583,29 @@ describe('checkV2PackageConformance portable wiring', () => {
         writeFileSync(resolve(root, PACKAGE_POLICY_FILE), profile.files[PACKAGE_POLICY_FILE]);
         writeFileSync(resolve(root, PACKAGE_SETUP_FILE), profile.files[PACKAGE_SETUP_FILE]);
         const result = await checkV2PackageConformance(root, { repoRoot });
-        expect(result.status).toBe('nonconformant');
-        if (result.status !== 'nonconformant') return;
-        const portableIssues = result.issues.filter((issue) =>
-            issue.code.startsWith('portable-')
-        );
-        expect(portableIssues.length).toBeGreaterThan(0);
+        expect(result).toMatchObject({
+            status: 'nonconformant',
+            issues: expect.arrayContaining([
+                expect.objectContaining({
+                    code: 'portable-host-isolation-unsupported',
+                    file: 'or3.manifest.json',
+                    subject: 'runtime.client.isolation',
+                    severity: 'error',
+                }),
+                expect.objectContaining({
+                    code: 'portable-policy-grant-mismatch',
+                    file: PACKAGE_POLICY_FILE,
+                    subject: 'documents.write',
+                    severity: 'error',
+                }),
+                expect.objectContaining({
+                    code: 'portable-settings-schema-mismatch',
+                    file: PACKAGE_SETUP_FILE,
+                    subject: 'settings.schema',
+                    severity: 'error',
+                }),
+            ]),
+        });
         expect(result.issues.every((issue) => issue.file.length > 0)).toBe(true);
     });
 

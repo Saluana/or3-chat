@@ -1,3 +1,4 @@
+import '~/components/__tests__/mock-icon-tokens';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { getCurrentInstance, nextTick, ref } from 'vue';
@@ -22,10 +23,6 @@ vi.mock('#imports', () => ({
         return { add: toastAdd };
     },
     useRuntimeConfig: () => runtimeConfig.value,
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    useIcon: (name: string) => ref(name),
 }));
 
 vi.mock('~/core/auth/useOpenrouter', () => ({

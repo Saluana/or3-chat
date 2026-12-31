@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { H3Event } from 'h3';
 
 const getMethodMock = vi.fn(() => 'GET');
@@ -35,22 +35,22 @@ vi.mock('#imports', () => ({
 
 const isSsrAuthEnabledMock = vi.fn(() => true);
 vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock as any,
+    isSsrAuthEnabled: isSsrAuthEnabledMock,
 }));
 
 const listInstalledExtensionsMock = vi.fn();
 vi.mock('../../../admin/extensions/extension-manager', () => ({
-    listInstalledExtensions: listInstalledExtensionsMock as any,
+    listInstalledExtensions: listInstalledExtensionsMock,
 }));
 
 const requirePluginAccessMock = vi.fn();
 vi.mock('../../../utils/plugins/access/require-plugin-access', () => ({
-    requirePluginAccess: requirePluginAccessMock as any,
+    requirePluginAccess: requirePluginAccessMock,
 }));
 
 const requireCanMock = vi.fn();
 vi.mock('../../../auth/can', () => ({
-    requireCan: requireCanMock as any,
+    requireCan: requireCanMock,
 }));
 
 const readSelectedPackageMock = vi.fn();
@@ -64,8 +64,7 @@ vi.mock('../../../admin/plugins/package-route-catalog', () => ({
 
 const evaluateSelectedPackageRuntimeEligibilityMock = vi.fn();
 vi.mock('../../../admin/plugins/package-runtime-eligibility', () => ({
-    evaluateSelectedPackageRuntimeEligibility:
-        evaluateSelectedPackageRuntimeEligibilityMock as any,
+    evaluateSelectedPackageRuntimeEligibility: evaluateSelectedPackageRuntimeEligibilityMock,
 }));
 
 const resolvePluginPackageMock = vi.fn();
@@ -75,7 +74,7 @@ vi.mock('../../../utils/plugins/setup/discovery', () => ({
 
 const getEnabledPluginsMock = vi.fn();
 vi.mock('../../../admin/plugins/workspace-plugin-store', () => ({
-    getEnabledPlugins: getEnabledPluginsMock as any,
+    getEnabledPlugins: getEnabledPluginsMock,
 }));
 
 vi.mock('../../../admin/stores/registry', () => ({
@@ -95,8 +94,49 @@ function makeEvent(): H3Event {
     return { context: {}, node: { req: { headers: { host: 'chat.example.com', origin: 'http://chat.example.com' } } } } as H3Event;
 }
 
+const handler = (await import('../[pluginId]/[...path]')).default;
+
+function selectedPackage() {
+    return {
+        status: 'ready',
+        pluginId: 'plugin.a',
+        packageDigest: 'sha256-' + 'a'.repeat(64),
+        manifest: { access: null },
+        routes: [{ method: 'GET', path: 'health', handler: 'server/health.mjs' }],
+    };
+}
+
+function enableModuleLoader() {
+    const admin = {
+        pluginRouteDispatcherEnabled: true,
+        pluginModuleLoaderV2Enabled: true,
+        pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
+        disableNonCorePlugins: false,
+    };
+    useRuntimeConfigMock.mockReturnValue({ admin });
+}
+
 describe('plugin route dispatcher', () => {
     let pluginDir = '';
+
+    function installLegacyPlugin({
+        routes = [{ method: 'GET', path: 'health', handler: 'server/health.get.mjs' }],
+        manifestVersion,
+    }: {
+        routes?: Array<{ method: string; path: string; handler: string }>;
+        manifestVersion?: 2;
+    } = {}) {
+        listInstalledExtensionsMock.mockResolvedValue([{
+            kind: 'plugin',
+            id: 'plugin.a',
+            name: 'Plugin A',
+            ...(manifestVersion && { manifestVersion }),
+            version: manifestVersion === 2 ? '2.0.0' : '1.0.0',
+            capabilities: [],
+            path: pluginDir,
+            runtime: { server: { routes } },
+        }]);
+    }
 
     beforeEach(() => {
         pluginDir = mkdtempSync(join(process.cwd(), '.tmp-plugin-'));
@@ -145,7 +185,6 @@ describe('plugin route dispatcher', () => {
     });
 
     it('blocks sibling origins before either route loader', async () => {
-        const handler = (await import('../[pluginId]/[...path]')).default;
         getMethodMock.mockReturnValue('POST');
         const event = makeEvent();
         event.node.req.headers.origin = 'http://sibling.example.com';
@@ -156,7 +195,6 @@ describe('plugin route dispatcher', () => {
     it('hides the original loader failure', async () => {
         listInstalledExtensionsMock.mockResolvedValue([{ kind: 'plugin', id: 'plugin.a', path: pluginDir,
             runtime: { server: { routes: [{ method: 'GET', path: 'health', handler: 'missing.mjs' }] } } }]);
-        const handler = (await import('../[pluginId]/[...path]')).default;
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 500, data: undefined });
     });
 
@@ -168,31 +206,7 @@ describe('plugin route dispatcher', () => {
             'utf8'
         );
 
-        listInstalledExtensionsMock.mockResolvedValue([
-            {
-                kind: 'plugin',
-                id: 'plugin.a',
-                name: 'Plugin A',
-                version: '1.0.0',
-                capabilities: [],
-                path: pluginDir,
-                runtime: {
-                    server: {
-                        routes: [
-                            {
-                                method: 'GET',
-                                path: 'health',
-                                handler: 'server/health.get.mjs',
-                            },
-                        ],
-                    },
-                },
-            },
-        ]);
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
+        installLegacyPlugin();
 
         await expect(handler(makeEvent())).resolves.toEqual({ ok: true, source: 'plugin' });
         expect(requirePluginAccessMock).toHaveBeenCalledWith(
@@ -231,31 +245,7 @@ describe('plugin route dispatcher', () => {
                 'utf8'
             );
 
-            listInstalledExtensionsMock.mockResolvedValue([
-                {
-                    kind: 'plugin',
-                    id: 'plugin.a',
-                    name: 'Plugin A',
-                    version: '1.0.0',
-                    capabilities: [],
-                    path: pluginDir,
-                    runtime: {
-                        server: {
-                            routes: [
-                                {
-                                    method: declaredMethod,
-                                    path: 'resource',
-                                    handler: `server/${file}`,
-                                },
-                            ],
-                        },
-                    },
-                },
-            ]);
-
-            const handler = (await import('../[pluginId]/[...path]')).default as (
-                event: H3Event
-            ) => Promise<any>;
+            installLegacyPlugin({ routes: [{ method: declaredMethod, path: 'resource', handler: `server/${file}` }] });
 
             await expect(handler(makeEvent())).resolves.toEqual({
                 ok: true,
@@ -270,21 +260,7 @@ describe('plugin route dispatcher', () => {
     );
 
     it('returns 404 for undeclared routes', async () => {
-        listInstalledExtensionsMock.mockResolvedValue([
-            {
-                kind: 'plugin',
-                id: 'plugin.a',
-                name: 'Plugin A',
-                version: '1.0.0',
-                capabilities: [],
-                path: pluginDir,
-                runtime: { server: { routes: [] } },
-            },
-        ]);
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
+        installLegacyPlugin({ routes: [] });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
     });
@@ -302,27 +278,7 @@ describe('plugin route dispatcher', () => {
             stateCompatibility: null,
             issues: [],
         });
-        listInstalledExtensionsMock.mockResolvedValue([
-            {
-                kind: 'plugin',
-                id: 'plugin.a',
-                name: 'Plugin A',
-                version: '1.0.0',
-                capabilities: [],
-                path: pluginDir,
-                runtime: {
-                    server: {
-                        routes: [
-                            { method: 'GET', path: 'health', handler: 'server/health.get.mjs' },
-                        ],
-                    },
-                },
-            },
-        ]);
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
+        installLegacyPlugin();
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
         expect(listInstalledExtensionsMock).not.toHaveBeenCalled();
@@ -336,62 +292,15 @@ describe('plugin route dispatcher', () => {
                 disableNonCorePlugins: false,
             },
         } as any);
-        readSelectedPackageMock.mockResolvedValue({
-            status: 'ready',
-            pluginId: 'plugin.a',
-            packageDigest: `sha256-${'a'.repeat(64)}`,
-            manifest: { access: null },
-            routes: [{ method: 'GET', path: 'health', handler: 'server/health.mjs' }],
-        });
-        listInstalledExtensionsMock.mockResolvedValue([
-            {
-                kind: 'plugin',
-                id: 'plugin.a',
-                name: 'Plugin A',
-                version: '1.0.0',
-                capabilities: [],
-                path: pluginDir,
-                runtime: {
-                    server: {
-                        routes: [
-                            { method: 'GET', path: 'health', handler: 'server/health.get.mjs' },
-                        ],
-                    },
-                },
-            },
-        ]);
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
+        readSelectedPackageMock.mockResolvedValue(selectedPackage());
+        installLegacyPlugin();
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
         expect(resolvePackageHandlerMock).not.toHaveBeenCalled();
     });
 
     it('never falls back to the V1 dispatcher for a legacy V2 archive', async () => {
-        listInstalledExtensionsMock.mockResolvedValue([
-            {
-                manifestVersion: 2,
-                kind: 'plugin',
-                id: 'plugin.a',
-                name: 'Plugin A',
-                version: '2.0.0',
-                capabilities: [],
-                path: pluginDir,
-                runtime: {
-                    server: {
-                        routes: [
-                            { method: 'GET', path: 'health', handler: 'server/health.get.mjs' },
-                        ],
-                    },
-                },
-            },
-        ]);
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
+        installLegacyPlugin({ manifestVersion: 2 });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
         expect(requirePluginAccessMock).not.toHaveBeenCalled();
@@ -404,35 +313,12 @@ describe('plugin route dispatcher', () => {
                 disableNonCorePlugins: false,
             },
         });
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
-
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
     });
 
     it('dispatches a selected V2 server route only when enabled in the request workspace', async () => {
-        useRuntimeConfigMock.mockReturnValue({
-            admin: {
-                pluginRouteDispatcherEnabled: true,
-                pluginModuleLoaderV2Enabled: true,
-                pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
-                disableNonCorePlugins: false,
-            },
-        } as any);
-        const selected = {
-            status: 'ready',
-            pluginId: 'plugin.a',
-            packageDigest: `sha256-${'a'.repeat(64)}`,
-            manifest: { access: null },
-            routes: [
-                {
-                    method: 'GET',
-                    path: 'health',
-                    handler: 'server/health.mjs',
-                },
-            ],
-        };
+        enableModuleLoader();
+        const selected = selectedPackage();
         readSelectedPackageMock.mockResolvedValue(selected);
         listSelectedPackagesMock.mockResolvedValue([selected]);
         evaluateSelectedPackageRuntimeEligibilityMock.mockResolvedValue([
@@ -446,10 +332,6 @@ describe('plugin route dispatcher', () => {
         resolvePackageHandlerMock.mockResolvedValue({
             handler: async () => ({ ok: true, source: 'package-v2' }),
         });
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
 
         await expect(handler(makeEvent())).resolves.toEqual({
             ok: true,
@@ -465,53 +347,17 @@ describe('plugin route dispatcher', () => {
     });
 
     it('does not resolve a selected V2 server handler while disabled in the workspace', async () => {
-        useRuntimeConfigMock.mockReturnValue({
-            admin: {
-                pluginRouteDispatcherEnabled: true,
-                pluginModuleLoaderV2Enabled: true,
-                pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
-                disableNonCorePlugins: false,
-            },
-        } as any);
-        readSelectedPackageMock.mockResolvedValue({
-            status: 'ready',
-            pluginId: 'plugin.a',
-            packageDigest: `sha256-${'a'.repeat(64)}`,
-            manifest: { access: null },
-            routes: [
-                {
-                    method: 'GET',
-                    path: 'health',
-                    handler: 'server/health.mjs',
-                },
-            ],
-        });
+        enableModuleLoader();
+        readSelectedPackageMock.mockResolvedValue(selectedPackage());
         getEnabledPluginsMock.mockResolvedValue([]);
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
         expect(resolvePackageHandlerMock).not.toHaveBeenCalled();
     });
 
     it('does not resolve a selected V2 route when package readiness is blocked', async () => {
-        useRuntimeConfigMock.mockReturnValue({
-            admin: {
-                pluginRouteDispatcherEnabled: true,
-                pluginModuleLoaderV2Enabled: true,
-                pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
-                disableNonCorePlugins: false,
-            },
-        } as any);
-        const selected = {
-            status: 'ready' as const,
-            pluginId: 'plugin.a',
-            packageDigest: `sha256-${'a'.repeat(64)}`,
-            manifest: { access: null },
-            routes: [{ method: 'GET' as const, path: 'health', handler: 'server/health.mjs' }],
-        };
+        enableModuleLoader();
+        const selected = selectedPackage();
         readSelectedPackageMock.mockResolvedValue(selected);
         listSelectedPackagesMock.mockResolvedValue([selected]);
         getEnabledPluginsMock.mockResolvedValue(['plugin.a']);
@@ -522,10 +368,6 @@ describe('plugin route dispatcher', () => {
                 blockCode: 'package-grants-unreviewed',
             },
         ]);
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
         expect(resolvePackageHandlerMock).not.toHaveBeenCalled();
@@ -538,54 +380,27 @@ describe('plugin route dispatcher', () => {
                 disableNonCorePlugins: true,
             },
         });
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
-
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
         expect(getRouterParamMock).not.toHaveBeenCalled();
         expect(listInstalledExtensionsMock).not.toHaveBeenCalled();
         expect(requirePluginAccessMock).not.toHaveBeenCalled();
     });
 
-    it('rejects route handlers that escape plugin root', async () => {
+    it('rejects route handlers that escape plugin root', async ({ onTestFinished }) => {
         const siblingDir = `${pluginDir}-evil`;
         mkdirSync(join(siblingDir, 'server'), { recursive: true });
+        onTestFinished(() => rmSync(siblingDir, { recursive: true, force: true }));
         writeFileSync(
             join(siblingDir, 'server', 'health.get.mjs'),
             'export default async () => ({ ok: true, source: "escaped" });',
             'utf8'
         );
 
-        listInstalledExtensionsMock.mockResolvedValue([
-            {
-                kind: 'plugin',
-                id: 'plugin.a',
-                name: 'Plugin A',
-                version: '1.0.0',
-                capabilities: [],
-                path: pluginDir,
-                runtime: {
-                    server: {
-                        routes: [
-                            {
-                                method: 'GET',
-                                path: 'health',
-                                handler: '../.tmp-plugin-evil/server/health.get.mjs',
-                            },
-                        ],
-                    },
-                },
-            },
-        ]);
-
-        const handler = (await import('../[pluginId]/[...path]')).default as (
-            event: H3Event
-        ) => Promise<any>;
+        installLegacyPlugin({ routes: [
+            { method: 'GET', path: 'health', handler: `../${basename(siblingDir)}/server/health.get.mjs` },
+        ] });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
-
-        rmSync(siblingDir, { recursive: true, force: true });
     });
 
     afterEach(() => {

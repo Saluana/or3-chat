@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { defineEventHandler } from 'h3';
 import type { BackgroundJob } from '../../../utils/background-jobs/types';
 
 let streamModule: typeof import('../[id]/stream.get');
@@ -38,17 +39,10 @@ const baseJob: BackgroundJob = {
 };
 
 beforeAll(async () => {
-    const globalAny = globalThis as typeof globalThis & {
-        defineEventHandler?: (handler: unknown) => unknown;
-    };
-
-    if (!globalAny.defineEventHandler) {
-        globalAny.defineEventHandler = (handler) => handler;
-    }
-
-    const mod = await import('../[id]/stream.get');
-    streamModule = mod;
+    vi.stubGlobal('defineEventHandler', defineEventHandler);
+    streamModule = await import('../[id]/stream.get');
 });
+afterAll(() => vi.unstubAllGlobals());
 
 describe('serializeJobStatus', () => {
     it('includes content by default', () => {

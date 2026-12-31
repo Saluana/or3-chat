@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createHookEngine } from '~/core/hooks/hooks';
@@ -116,10 +116,22 @@ it('requires personal consent, clears on revocation and never executes preview a
     await view.get('button').trigger('click');
     expect(localStorage.getItem(consentKey)).toBeNull();
     expect(view.emitted('values')?.at(-1)).toEqual([undefined]);
+    const changeMode = vi.spyOn(target(action.tool), 'handler');
+    const modeButton = () => view.findAllComponents({ name: 'HostButton' })
+        .find(button => button.text().includes('mode: dark'))!;
     await view.setProps({ preview: true });
-    expect(view.findAll('button').at(-1)?.attributes('disabled')).toBeDefined();
-    await view.findAll('button').at(-1)?.trigger('click');
+    expect(modeButton().attributes('disabled')).toBeDefined();
+    // A DOM click on a disabled button never reaches the preview guard.
+    // Deliver the same host event in both modes to exercise that guard.
+    modeButton().vm.$emit('click', trusted);
+    await flushPromises();
+    expect(changeMode).not.toHaveBeenCalled();
     expect(theme.activeMode.value).toBe('light');
+    await view.setProps({ preview: false });
+    expect(modeButton().attributes('disabled')).toBeUndefined();
+    modeButton().vm.$emit('click', trusted);
+    await vi.waitFor(() => expect(theme.activeMode.value).toBe('dark'));
+    expect(changeMode).toHaveBeenCalledTimes(1);
 });
 
 it('projects declared plugin fields, derives row IDs, and fences disposed or changed registrations', async () => {

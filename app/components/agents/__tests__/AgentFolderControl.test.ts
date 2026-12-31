@@ -1,4 +1,5 @@
 /** Choosing the working folder before a chat's first message. */
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import AgentFolderControl from '../AgentFolderControl.vue';
@@ -10,10 +11,6 @@ import { createAgentSession, setAgentSession } from '~/composables/agents/useAge
 import { agentBinding, agentThread, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
 import type { AgentBinding } from '~~/shared/agents/types';
 
-vi.mock('~/composables/useIcon', async () => {
-    const { ref } = await import('vue');
-    return { useIcon: (name: string) => ref(name) };
-});
 enableAutoUnmount(afterEach);
 afterEach(() => setAgentSession(null));
 

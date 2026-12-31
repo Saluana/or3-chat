@@ -215,7 +215,8 @@ test('a device sees and hears only the agents shared with it', async (t) => {
     assert.ok(events.every((id) => id === f.thread.id));
     const state = await f.ask('GET', '/api/state');
     assert.deepEqual([state.bindings.length, state.threads.length, state.catalog], [1, 1, []]);
-    assert.equal((await f.ask('GET', connectorApi.search('private'))).results.every((r: any) => r.thread.id === f.thread.id), true);
+    const search = await f.ask('GET', connectorApi.search('private'));
+    assert.deepEqual(search.results.map((r: any) => r.thread.id), [f.thread.id]);
     assert.equal((await f.ask('GET', connectorApi.messages(hidden.id))).code, 'agent_not_shared');
     assert.equal((await f.ask('POST', '/api/threads', { bindingId: 'private' }, { signed: true })).code, 'agent_not_shared');
 });

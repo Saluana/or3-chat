@@ -89,9 +89,16 @@ describe('document workspace isolation through the real Dexie store', () => {
         await dbB.posts.bulkPut(copied);
         const pruning = pruneDocumentRevisions('copied-document');
         setActiveWorkspaceDb(idB);
-        expect((await pruning).removed).toBe(1);
-        expect(await dbA.posts.where('postType').equals(DOCUMENT_REVISION_POST_TYPE).count()).toBe(20);
+        expect(await pruning).toEqual({ removed: 1, overBudget: false });
+        const retained = await dbA.posts.where('postType').equals(DOCUMENT_REVISION_POST_TYPE).primaryKeys();
+        expect(retained).toHaveLength(20);
+        // A manifest count alone misses orphaned chunks and broken retained checkpoints.
+        const chunks = await dbA.posts.where('postType').equals(DOCUMENT_REVISION_CHUNK_POST_TYPE).primaryKeys();
+        expect(chunks.sort()).toEqual(retained.map(id => `${id}:chunk:0`).sort());
         expect(await dbB.posts.where('postType').equals(DOCUMENT_REVISION_POST_TYPE).count()).toBe(21);
+        expect(await dbB.posts.where('postType').equals(DOCUMENT_REVISION_CHUNK_POST_TYPE).count()).toBe(21);
+        expect(await dbB.posts.bulkGet(copied.map(row => row.id))).toEqual(copied);
+        expect(getDb()).toBe(dbB);
     });
 
     it('keeps an in-flight document checkpoint in its originating workspace', async () => {
@@ -190,6 +197,7 @@ describe('document workspace isolation through the real Dexie store', () => {
         expect(useDocumentState('copied-document').pendingTitle).toBe('Workspace A retry edit');
         expect(useDocumentState('copied-document').status).toBe('error');
         dbA.posts.hook('updating').unsubscribe(failure);
+        expect((await getDocumentInDb(dbA, 'copied-document'))?.title).toBe('Workspace A owner');
         for (let index = 0; index < 4; index++) {
             setActiveWorkspaceDb(idB);
             await loadDocument('copied-document');
@@ -197,6 +205,8 @@ describe('document workspace isolation through the real Dexie store', () => {
             setActiveWorkspaceDb(idA);
         }
         await flush('copied-document');
+        expect(useDocumentState('copied-document').status).toBe('saved');
+        expect(useDocumentState('copied-document').pendingTitle).toBeUndefined();
         expect((await getDocumentInDb(dbA, 'copied-document'))?.title).toBe('Workspace A retry edit');
         expect((await getDocumentInDb(dbB, 'copied-document'))?.title).toBe('Workspace B owner');
     });
@@ -263,19 +273,26 @@ describe('workspace switch runtime integration', () => {
             events.push(event);
         });
 
+        const initialGeneration = getWorkspaceGeneration();
         const dbA = setActiveWorkspaceDb(TEST_WORKSPACES[0]);
         const generationA = getWorkspaceGeneration();
+        const sameDb = setActiveWorkspaceDb(TEST_WORKSPACES[0]);
         const dbB = setActiveWorkspaceDb(TEST_WORKSPACES[1]);
         const generationB = getWorkspaceGeneration();
         unsubscribe();
 
+        expect(sameDb).toBe(dbA);
         expect(dbA).not.toBe(dbB);
         expect(dbA.name).toBe(`or3-db-${TEST_WORKSPACES[0]}`);
         expect(dbB.name).toBe(`or3-db-${TEST_WORKSPACES[1]}`);
         expect(getDb()).toBe(dbB);
         expect(getActiveWorkspaceId()).toBe(TEST_WORKSPACES[1]);
+        expect(generationA).toBe(initialGeneration + 1);
         expect(generationB).toBe(generationA + 1);
-        expect(events.slice(-2)).toEqual([
+        setActiveWorkspaceDb(null);
+        expect(getWorkspaceGeneration()).toBe(generationB + 1);
+        expect(getActiveWorkspaceId()).toBeNull();
+        expect(events).toEqual([
             {
                 oldWorkspaceId: null,
                 newWorkspaceId: TEST_WORKSPACES[0],

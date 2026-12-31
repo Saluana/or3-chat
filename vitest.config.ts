@@ -16,6 +16,12 @@ const isAgentEnv = Boolean(
 );
 const localMaxWorkers = isAgentEnv ? 4 : '50%';
 
+// Only jsdom and the opt-in live lane use the full Nuxt/Vue browser mocks.
+// Scripts and release policy tests run without global setup.
+export const appSetup = ['tests/setup-app.ts'];
+export const nodeSetup = ['tests/setup-node.ts'];
+const liveTests = '**/*.live.test.ts';
+
 const pluginCompatibilityTests = [
     'app/composables/__tests__/action-surface-adapters.test.ts',
     'app/composables/__tests__/admin-extensions-surface-adapter.test.ts',
@@ -131,6 +137,7 @@ export default defineConfig({
     },
     test: {
         globals: true,
+        allowOnly: false,
         server: {
             deps: {
                 inline: [
@@ -156,6 +163,7 @@ export default defineConfig({
                 extends: true,
                 test: {
                     name: 'core-node',
+                    setupFiles: nodeSetup,
                     environment: 'node',
                     include: [
                         'server/**/__tests__/**/*.test.ts',
@@ -163,6 +171,7 @@ export default defineConfig({
                         'packages/plugin-sdk/src/__tests__/**/*.test.ts',
                     ],
                     exclude: [
+                        liveTests,
                         'shared/plugins/isolation/__tests__/**/*.test.ts',
                     ],
                 },
@@ -171,6 +180,7 @@ export default defineConfig({
                 extends: true,
                 test: {
                     name: 'core-app',
+                    setupFiles: appSetup,
                     environment: 'jsdom',
                     include: [
                         'app/**/__tests__/**/*.test.ts',
@@ -178,7 +188,7 @@ export default defineConfig({
                     ],
                     exclude: [
                         '**/*.integration.test.ts',
-                        '**/*.live.test.ts',
+                        liveTests,
                         ...pluginCompatibilityTests,
                         ...releasePolicyTests,
                     ],
@@ -188,6 +198,7 @@ export default defineConfig({
                 extends: true,
                 test: {
                     name: 'app-integration',
+                    setupFiles: appSetup,
                     environment: 'jsdom',
                     include: ['app/**/*.integration.test.ts'],
                 },
@@ -196,6 +207,8 @@ export default defineConfig({
                 extends: true,
                 test: {
                     name: 'integration',
+                    exclude: [liveTests],
+                    setupFiles: appSetup,
                     environment: 'jsdom',
                     include: ['tests/integration/**/*.test.ts'],
                 },
@@ -204,6 +217,7 @@ export default defineConfig({
                 extends: true,
                 test: {
                     name: 'scripts',
+                    exclude: [liveTests],
                     environment: 'node',
                     include: ['scripts/__tests__/**/*.test.ts'],
                 },
@@ -212,6 +226,8 @@ export default defineConfig({
                 extends: true,
                 test: {
                     name: 'plugin-compatibility',
+                    exclude: [liveTests],
+                    setupFiles: appSetup,
                     environment: 'jsdom',
                     include: [
                         ...pluginCompatibilityTests,
@@ -231,6 +247,7 @@ export default defineConfig({
                 extends: true,
                 test: {
                     name: 'live',
+                    setupFiles: appSetup,
                     environment: 'node',
                     // Named folders keep discovery out of the rest of the checkout.
                     include: ['{app,server,shared,scripts,tests,packages}/**/*.live.test.ts'],
@@ -239,7 +256,6 @@ export default defineConfig({
         ],
         exclude: ['**/node_modules/**', '**/dist/**', '**/.nuxt/**', '**/.claude/**'],
         maxWorkers: process.env.CI ? undefined : localMaxWorkers,
-        setupFiles: ['tests/setup.ts'],
         testTimeout: 10000,
         hookTimeout: 10000,
         bail: 1,

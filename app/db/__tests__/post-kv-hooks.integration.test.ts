@@ -1,28 +1,17 @@
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { setActiveWorkspaceDb, evictWorkspaceDb, type Or3DB } from '../client';
+import { beforeEach, expect, it } from 'vitest';
+import type { Or3DB } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
+import { installTestHooksWithActionMock } from './fixtures/hooks';
 import { upsertPost, softDeletePost, hardDeletePost } from '../posts';
 import { upsertKv, setKvByName, hardDeleteKv, hardDeleteKvByName, tombstoneKvByName } from '../kv';
 
-const hooks = vi.hoisted(() => ({
-    applyFilters: async (_name: string, entity: unknown) => entity,
-    doAction: vi.fn(async (_name: string) => {}),
-}));
-vi.mock('~/core/hooks/useHooks', () => ({ useHooks: () => hooks }));
-
+let hooks: ReturnType<typeof installTestHooksWithActionMock>;
 let db: Or3DB;
-let workspace: string;
 beforeEach(async () => {
-    workspace = crypto.randomUUID();
-    db = setActiveWorkspaceDb(workspace);
-    await db.open();
-    hooks.doAction.mockReset();
-});
-afterEach(async () => {
-    setActiveWorkspaceDb(null);
-    evictWorkspaceDb(workspace);
-    await Dexie.delete(db.name);
+    ({ db } = await openTestWorkspace());
+    hooks = installTestHooksWithActionMock();
 });
 
 const post = { id: 'p', title: 'Post', postType: 'markdown', content: '', meta: '', created_at: 1, updated_at: 1, deleted: false, clock: 1 };

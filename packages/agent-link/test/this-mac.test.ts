@@ -57,6 +57,7 @@ test('the this-mac pipe passes the provider test set', async () => {
     const again = await runHostChecks(() => host, device);
     assert.deepEqual([...results, ...again].filter(({ ok, skipped }) => !ok || skipped), []);
     assert.equal(results.length, 13);
+    assert.equal(again.length, 1);
 });
 
 test('the host learns the address from the shell, and nobody can open too many', async () => {

@@ -2,50 +2,34 @@
 // Qualify the existing Basic/filesystem browser journey on a disposable local
 // deployment. The release workflow supplies the separate loopback Caddy proxy.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBrowserProcess } from './browser-process.mjs';
+import { candidateIdentity, qualificationFlags, qualificationResult, writeQualification } from './qualification.mjs';
+import {
+  assertBasicHealth, assertPackedCandidate, command, deploymentState, disposableDeployment,
+  hashTarball, inspectContainer, inspectServices, managedFlags,
+} from './managed-qualification.mjs';
 
-const args = process.argv.slice(2);
-const names = new Set(['--deployment', '--image', '--operator', '--profile', '--source-sha', '--run-id', '--candidate-digest', '--operator-digest', '--tarball', '--qualification-out']);
-const flags = {};
-for (let i = 0; i < args.length; i += 2) {
-  const name = args[i];
-  if (!names.has(name) || Object.hasOwn(flags, name) || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Invalid browser qualification arguments.');
-  flags[name] = args[i + 1];
+const flags = qualificationFlags(process.argv.slice(2), [...managedFlags, '--profile']);
+if (!flags) throw new Error('Invalid browser qualification arguments.');
+const image = flags['--image'], operator = flags['--operator'];
+const tarball = flags['--tarball'], output = flags['--qualification-out'];
+const identity = candidateIdentity(image, flags, { requireOperator: true });
+if (identity?.profile !== 'basic-sqlite-fs' || !flags['--deployment'] || !tarball) {
+  throw new Error('Browser qualification requires the pinned Basic candidate, operator, package and identity.');
 }
-const deployment = resolve(flags['--deployment'] ?? '');
-const image = flags['--image']; const operator = flags['--operator'];
-const sourceSha = flags['--source-sha']; const runId = flags['--run-id'];
-const digest = flags['--candidate-digest']; const operatorDigest = flags['--operator-digest'];
-const tarball = flags['--tarball']; const output = flags['--qualification-out'];
+const { version, sourceSha, candidateDigest: digest, operatorCandidateDigest: operatorDigest } = identity;
 const repo = 'ghcr.io/saluana/or3-chat';
-const candidate = /^[0-9a-f]{40}$/.test(sourceSha ?? '') && /^sha256:[0-9a-f]{64}$/.test(digest ?? '') && /^sha256:[0-9a-f]{64}$/.test(operatorDigest ?? '');
-// The actual tag is source-qualified and both images must share its version.
-const prefix = `${repo}:candidate-`;
-const suffix = `-${sourceSha}@${digest}`;
-const version = image?.startsWith(prefix) && image.endsWith(suffix) ? image.slice(prefix.length, -suffix.length) : '';
-if (!candidate || !/^\d+\.\d+\.\d+$/.test(version) || operator !== `${repo}:candidate-operator-${version}-${sourceSha}@${operatorDigest}` || flags['--profile'] !== 'basic-sqlite-fs' || !/^\d+$/.test(runId ?? '') || !flags['--deployment'] || !tarball || !output) throw new Error('Browser qualification requires the pinned Basic candidate, operator, package and identity.');
-// This journey creates and modifies user data. Limit it to the candidate path
-// on an ephemeral Actions runner; do not use it against an existing install.
-if (process.env.GITHUB_ACTIONS !== 'true' || !process.env.RUNNER_TEMP || await realpath(deployment) !== resolve(await realpath(process.env.RUNNER_TEMP), 'or3-cloud-candidate')) throw new Error('Browser qualification requires the disposable Actions candidate deployment.');
-
-function command(executable, commandArgs) {
-  return execFileSync(executable, commandArgs, { encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024 }).trim();
-}
-const sha = async () => createHash('sha256').update(await readFile(tarball)).digest('hex');
-const tarballSha256 = await sha();
-const packed = JSON.parse(command('tar', ['-xOf', tarball, 'package/package.json']));
-if (packed.name !== '@or3/cloud' || packed.version !== version || packed.or3Cloud?.sourceRevision !== sourceSha || packed.or3Cloud?.imageDigest !== digest || packed.or3Cloud?.operatorImageDigest !== operatorDigest) throw new Error('Browser qualification package identity mismatch.');
+const deployment = await disposableDeployment(flags['--deployment'], 'Browser qualification');
+const tarballSha256 = await hashTarball(tarball);
+assertPackedCandidate(tarball, identity, 'Browser qualification');
 const caddyCompose = command('tar', ['-xOf', tarball, 'package/assets/compose.public.yaml']);
 const caddyImage = caddyCompose.match(/^\s*image:\s*(caddy:\S+@sha256:[0-9a-f]{64})\s*$/m)?.[1];
 const caddyBytes = execFileSync('tar', ['-xOf', tarball, 'package/assets/Caddyfile'], { timeout: 60_000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024 });
 if (!caddyImage || !process.env.OR3_SMOKE_CADDYFILE) throw new Error('Browser qualification requires the packaged proxy configuration.');
 
-const compose = ['compose', '--project-directory', deployment, '--env-file', resolve(deployment, '.env'), '-f', resolve(deployment, 'compose.yaml'), '-f', resolve(deployment, 'compose.operator.yaml')];
-const inspect = (id) => JSON.parse(command('docker', ['inspect', '--format', '{{json .}}', id]));
 const imageMatches = (reference, expected) => reference === `${repo}@${expected}` || reference === (expected === digest ? image : operator);
 const onlyPort = (service, target, port) => {
   const entries = service.NetworkSettings?.Ports?.[`${target}/tcp`];
@@ -77,14 +61,18 @@ function basicProfile(container) {
     (env.OR3_CLOUD_STORAGE_ENABLED || env.OR3_STORAGE_ENABLED) === 'true' && (env.OR3_STORAGE_PROVIDER || env.NUXT_PUBLIC_STORAGE_PROVIDER) === 'fs';
 }
 async function observe() {
-  const state = JSON.parse(await readFile(resolve(deployment, '.or3-cloud/state.json'), 'utf8'));
-  if (![1, 2].includes(state.schemaVersion) || state.mode !== 'local' || state.appVersion !== version || state.imageDigest !== digest || !imageMatches(state.image, digest) || state.port !== 3017 || !state.deploymentId || !state.composeProject || state.incompleteOperation) throw new Error('Browser qualification deployment state mismatch.');
-  const ids = ['or3', 'or3-operator'].map((service) => command('docker', [...compose, 'ps', '-q', service]));
-  if (ids.some((id) => !id || /\s/.test(id)) || ids[0] === ids[1]) throw new Error('Browser qualification cannot identify both running services.');
-  const app = inspect(ids[0]); const sidecar = inspect(ids[1]); const proxy = inspect('or3-candidate-caddy');
+  const state = await deploymentState(deployment, 'Browser qualification');
+  if (state.appVersion !== version || state.imageDigest !== digest || !imageMatches(state.image, digest)) {
+    throw new Error('Browser qualification deployment state mismatch.');
+  }
+  const mismatch = 'Browser qualification running image identity mismatch.';
+  const { ids, containers: [app, sidecar] } = inspectServices(deployment, state, {
+    missing: 'Browser qualification cannot identify both running services.', mismatch,
+  });
+  const proxy = inspectContainer('or3-candidate-caddy');
   if (!basicProfile(app)) throw new Error('Browser qualification effective provider profile mismatch.');
-  for (const [container, expected] of [[app, digest], [sidecar, operatorDigest]]) {
-    if (!container.State?.Running || !imageMatches(container.Config?.Image, expected) || container.Config?.Labels?.['io.or3.cloud.deployment-id'] !== state.deploymentId || container.Config?.Labels?.['com.docker.compose.project'] !== state.composeProject) throw new Error('Browser qualification running image identity mismatch.');
+  if (!imageMatches(app.Config.Image, digest) || !imageMatches(sidecar.Config.Image, operatorDigest)) {
+    throw new Error(mismatch);
   }
   const appNetworks = new Set(Object.values(app.NetworkSettings?.Networks ?? {}).map((n) => n.NetworkID));
   const proxyNetworks = Object.values(proxy.NetworkSettings?.Networks ?? {}).map((n) => n.NetworkID);
@@ -96,8 +84,7 @@ async function observe() {
     const labels = inspected.Config?.Labels;
     if (ref !== caddyImage && (labels?.['org.opencontainers.image.revision'] !== sourceSha || labels?.['org.opencontainers.image.version'] !== version)) throw new Error('Browser qualification image labels mismatch.');
   }
-  const health = JSON.parse(command('docker', ['exec', ids[0], '/nodejs/bin/node', '-e', `fetch('http://127.0.0.1:3000/api/health?deep=true',{signal:AbortSignal.timeout(15000)}).then(async r => { if (!r.ok) process.exit(1); const h=await r.json(); console.log(JSON.stringify({status:h.status,providers:h.providers})); }).catch(()=>process.exit(1))`]));
-  if (health.status !== 'ok' || health.providers?.auth?.provider !== 'basic-auth' || health.providers?.sync?.provider !== 'sqlite' || health.providers?.storage?.provider !== 'fs') throw new Error('Browser qualification deep-health provider mismatch.');
+  assertBasicHealth(ids[0], 'Browser qualification deep-health provider mismatch.');
   if (!proxy.Id) throw new Error('Browser qualification proxy identity is missing.');
   return [...ids, proxy.Id];
 }
@@ -115,6 +102,6 @@ async function browser(url, hydrationOnly) {
 await browser('https://localhost:3018', true);
 await browser('http://127.0.0.1:3017', false);
 const after = await observe();
-if (before.some((id, index) => id !== after[index]) || await sha() !== tarballSha256) throw new Error('Browser qualification deployment or package changed during the journey.');
-await writeFile(resolve(output), `${JSON.stringify({ schemaVersion: 1, profile: 'basic-sqlite-fs', check: 'browser', result: 'passed', sourceSha, workflowRunId: runId, candidateDigest: digest, operatorCandidateDigest: operatorDigest, tarballSha256 }, null, 2)}\n`, { flag: 'wx' });
+if (before.some((id, index) => id !== after[index]) || await hashTarball(tarball) !== tarballSha256) throw new Error('Browser qualification deployment or package changed during the journey.');
+await writeQualification(output, qualificationResult('browser', identity, tarballSha256));
 console.log(`Wrote Basic browser qualification to ${output}`);

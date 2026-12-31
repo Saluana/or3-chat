@@ -14,6 +14,6 @@
     },
     "scripts": {
         "typecheck": "tsc -p tsconfig.json",
-        "test": "node --experimental-strip-types --test test/*.test.ts"
+        "test": "node --experimental-strip-types --test test/*.test.ts iroh-web/test/*.test.mjs && node --experimental-test-module-mocks --test iroh-web/test/host-route.mjs"
     }
 }
