@@ -13,7 +13,8 @@
  * - **Isolation**: Uses a generated `requestId` for cache isolation.
  * - **Live Authorization**: The cross-request cache only saves identity and
  *   provisioning work. Its workspace and role are checked against the store on
- *   every reuse, because another worker may have changed the membership.
+ *   every reuse, as is a deployment-admin grant, because another worker may
+ *   have changed either.
  * - **Provider-Agnostic**: Delegates to registered `AuthProvider` implementations.
  *
  * Flow:
@@ -362,7 +363,8 @@ async function resolveSessionContextAttempt(
             const checker = getDeploymentAdminChecker(event, sharedCached.session.user?.id);
             const revision = getAuthorizationRevision(providerSession.provider, providerSession.user.id, storeId);
             const [currentAdmin, membershipCurrent] = await Promise.all([
-                checker.revalidateCachedSession
+                // A cached grant may have been revoked on another worker.
+                sharedCached.session.deploymentAdmin || checker.revalidateCachedSession
                     ? checker.checkDeploymentAdmin(providerSession.user.id, providerSession.provider)
                     : sharedCached.session.deploymentAdmin,
                 isMembershipCurrent(sharedCached.session, storeId),
