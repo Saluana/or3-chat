@@ -4,6 +4,8 @@ import { ref } from 'vue';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
+import { TOOL_ROUTING_TOOL, unknownRoutedAction } from '~~/shared/chat/tool-routing';
+import { toolCallForDisplay } from '~/utils/chat/tool-routing';
 import ToolCallIndicator from '../ToolCallIndicator.vue';
 
 const session = ref<SessionContext | null>(null);
@@ -40,6 +42,28 @@ const global = {
 };
 
 describe('ToolCallIndicator', () => {
+    it('offers only meaningful details for a retained result', async () => {
+        const { result } = await prepareToolResultStorage('private result', { threadId: 't', parentAssistantId: 'a', callId: 'c' });
+        const call = { name: 'calculate', status: 'complete' as const, args: '{}', result };
+        const wrapper = mount(ToolCallIndicator, { props: { toolCalls: [call] }, global });
+        expect(wrapper.find('details').exists()).toBe(false);
+        await wrapper.setProps({ toolCalls: [{ ...call, args: '{"input":"3+4"}' }] });
+        expect(wrapper.find('details').text()).toContain('3+4');
+        expect(wrapper.text()).not.toMatch(/saved separately|or3-tool-result|private result/i);
+    });
+
+    it.each(['inline', 'retained'])('reports an unavailable routed action without changing its transcript (%s)', async mode => {
+        const { result } = await prepareToolResultStorage(unknownRoutedAction, { threadId: 't', parentAssistantId: 'a', callId: 'c' });
+        const call = { name: TOOL_ROUTING_TOOL, args: JSON.stringify({ action: 'call', name: 'word_counter', arguments: {} }),
+            status: 'complete' as const, result: mode === 'inline' ? unknownRoutedAction : result };
+        const display = toolCallForDisplay(call)!;
+        const wrapper = mount(ToolCallIndicator, { props: { toolCalls: [display] }, global });
+        expect(wrapper.find('summary').text()).toBe('Word counter failed');
+        expect(wrapper.text()).toContain('Check that it’s enabled');
+        expect(call.status).toBe('complete');
+        expect(toolCallForDisplay({ ...call, result: '6 words' })).toMatchObject({ name: 'word_counter', status: 'complete', result: '6 words' });
+    });
+
     it.each(['pending', 'loading'] as const)('explains a %s browser tool waiting on another device', async status => {
         const call = { name: 'browser_tool', runtime: 'client' as const, status, waitingOtherDevice: true };
         const wrapper = mount(ToolCallIndicator, { props: { toolCalls: [call] }, global });

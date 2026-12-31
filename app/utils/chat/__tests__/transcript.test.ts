@@ -3,6 +3,8 @@ import type { Message } from '~/db/schema';
 import {
     projectTranscriptForOpenRouter,
     projectTranscriptForUi,
+    requestHistoryRows,
+    userTranscriptData,
     storedMessagesToCanonicalTranscript,
 } from '../transcript';
 
@@ -23,6 +25,34 @@ const row = (input: Partial<Message> & Pick<Message, 'id' | 'role' | 'index'>): 
 });
 
 describe('canonical transcript projections', () => {
+    it('keeps stopped and failed questions visible without sending them as fresh instructions', () => {
+        const rows = [
+            row({ id: 'legacy', role: 'user', index: 1, data: { content: 'Imported context' } }),
+            row({ id: 'stop', role: 'user', index: 2, data: { ...userTranscriptData('stop-turn'), content: 'Stopped' } }),
+            row({ id: 'aborted', role: 'assistant', index: 2.5, data: { parent_turn_id: 'stop-turn', generation_state: 'aborted', content: '' } }),
+            row({ id: 'failed', role: 'user', index: 3, data: { content: 'Failed' } }),
+            row({ id: 'empty', role: 'assistant', index: 4, error: 'stream_interrupted', data: { content: '', reasoning_text: 'thinking' } }),
+            row({ id: 'next', role: 'user', index: 5, data: { ...userTranscriptData('next'), content: 'Next question' } }),
+            row({ id: 'partial', role: 'assistant', index: 6, error: 'stopped', data: { content: 'Partial reply' } }),
+        ];
+        expect(requestHistoryRows(rows).map(item => item.id)).toEqual(['legacy', 'next', 'partial']);
+        expect(projectTranscriptForUi(storedMessagesToCanonicalTranscript(rows))).toHaveLength(7);
+        const sibling = row({ id: 'sibling', role: 'assistant', index: 7, data: { parent_turn_id: 'stop-turn', content: 'Answer' } });
+        expect(requestHistoryRows([...rows, sibling])).toContain(rows[1]);
+        expect(requestHistoryRows([...rows, { ...sibling, thread_id: 'other' }])).not.toContain(rows[1]);
+    });
+
+    it('keeps uncertain tool evidence and its question even without assistant prose', () => {
+        const rows = [
+            row({ id: 'u', role: 'user', index: 0, data: { ...userTranscriptData('u'), content: 'Write once' } }),
+            row({ id: 'a', role: 'assistant', index: 1, error: 'stopped', data: { parent_turn_id: 'u',
+                content: '', tool_calls: [{ id: 'call', name: 'write', status: 'error', args: '{}', outcome: 'unresolved' }] } }),
+        ];
+        const wire = projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(requestHistoryRows(rows)));
+        expect(wire.map(item => item.role)).toEqual(['user', 'assistant', 'tool']);
+        expect(wire[2]?.content).toContain('TOOL_OUTCOME_UNRESOLVED');
+    });
+
     it('carries stored multipart text into the next request without serializing media as text', () => {
         const records = storedMessagesToCanonicalTranscript([row({ id: 'question', role: 'user', index: 1,
             data: { content: [

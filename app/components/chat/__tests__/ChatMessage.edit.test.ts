@@ -41,6 +41,22 @@ it.each(['beforeunload', 'unmount'])('recovers the final debounced inline input 
 
 vi.mock('~/utils/stream-markdown', () => ({ StreamMarkdown: {}, streamMarkdownComponents: {} }));
 
+it('offers Retry only while the empty interrupted reply is eligible', async () => {
+    const message = { id: 'empty', role: 'assistant' as const, text: '', error: 'stream_interrupted' };
+    const wrapper = mount(ChatMessage, {
+        props: { message, canRetry: true },
+        global: { stubs: { ThreadChildLinks: true, ProjectMessageContext: true } },
+    });
+    try {
+        expect(wrapper.get('[role="alert"]').text()).toContain('Choose Retry');
+        await wrapper.setProps({ canRetry: false });
+        expect(wrapper.get('[role="alert"]').text()).toBe('Response interrupted.');
+        await wrapper.setProps({ message: { ...message, error: 'stopped' } });
+        expect(wrapper.text()).toContain('Response stopped.');
+        expect(wrapper.text()).not.toContain('Retry');
+    } finally { wrapper.unmount(); }
+});
+
 it.each([undefined, 'ERR_RATE_LIMIT', 'ERR_STREAM_FAILURE'] as const)(
     'keeps interruption guidance accurate for %s', async code => {
         const wrapper = mount(ChatMessage, {

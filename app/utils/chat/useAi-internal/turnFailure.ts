@@ -81,7 +81,7 @@ export async function finalizeTurnFailure(
             userMessageId, assistantMessageId: scope.assistantMessageId,
         };
         reportFinalization(await finalizeRequest(scope, {
-            outcome: 'aborted', messageError: 'stopped', deleteEmpty: true,
+            outcome: 'aborted', messageError: 'stopped',
             persistence: scope.backgroundAdmissionId ? 'tracker' : 'request',
             beforePersist: async () => {
                 await hooks.doAction('ai.chat.send:action:after', { threadId, aborted: true });
@@ -98,27 +98,29 @@ export async function finalizeTurnFailure(
         userMessageId, assistantMessageId: scope.assistantMessageId,
     };
     if (grantWarning && scope.ownsView()) grantWarning.show();
-    reportError(visible, {
-        code: 'ERR_STREAM_FAILURE',
-        diagnostic: { checkpoint: scope.diagnosticCheckpoint, localRequestId: requestId },
-        tags: { domain: 'chat', threadId, streamId: scope.streamId || '', modelId: ctx.modelId || '', stage: 'stream' },
-        toast: !grantWarning,
-    });
-    reportFinalization(await finalizeRequest(scope, {
+    const finalization = await finalizeRequest(scope, {
         outcome: 'failed',
         persistence: conflict ? 'superseded' : 'request',
         error: visible,
         messageError: ctx.phase === 'native' && reason === 'context_full' ? 'context_full' : 'stream_interrupted',
         generationState: 'interrupted',
         // Keep even an empty failed turn visible and retryable after a reload.
-        deleteEmpty: false,
         beforePersist: async () => {
             if (scope.ownsView()) scope.accumulator.finalize({ error: visible });
             await hooks.doAction('ai.chat.stream:action:error', {
                 threadId, streamId: scope.streamId, error: visible, aborted: false,
             });
         },
-    }));
+    });
+    reportFinalization(finalization);
+    // Preserve recovery actions and diagnostics for specific provider failures.
+    const inlineOnly = finalization.interruptionShown && visible.code === 'ERR_STREAM_FAILURE' && !fallbackMessage;
+    reportError(visible, {
+        code: 'ERR_STREAM_FAILURE',
+        diagnostic: { checkpoint: scope.diagnosticCheckpoint, localRequestId: requestId },
+        tags: { domain: 'chat', threadId, streamId: scope.streamId || '', modelId: ctx.modelId || '', stage: 'stream' },
+        toast: !grantWarning && !inlineOnly,
+    });
     return result;
 }
 
