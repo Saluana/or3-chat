@@ -303,6 +303,7 @@ export function useWizardSession() {
     const validationErrors = ref<string[]>([]);
     const validationWarnings = ref<string[]>([]);
     const statusMessage = ref('');
+    const stepSaveMessage = ref('');
     const deployResponse = ref<DeployResponse | null>(null);
     const connectionResult = ref<WizardConnectionTestResult | null>(null);
     const initState = ref<'pending' | 'ready' | 'failed'>('pending');
@@ -479,6 +480,7 @@ export function useWizardSession() {
         if (isSaving.value) return false;
         if (!session.value || Object.keys(patch).length === 0) return true;
         const submitted = session.value;
+        stepSaveMessage.value = '';
 
         isSaving.value = true;
         try {
@@ -500,7 +502,7 @@ export function useWizardSession() {
                 if (changed.length) {
                     for (const key of changed) response.session.answers[key] = current[key] as never;
                     session.value = response.session;
-                    statusMessage.value = 'You edited this step while it was saving. Continue again to save your changes.';
+                    stepSaveMessage.value = 'You edited this step while it was saving. Select Continue to save your changes.';
                     return false;
                 }
             }
@@ -508,7 +510,11 @@ export function useWizardSession() {
             setSessionStorageItem(SESSION_STORAGE_KEY, response.session.id);
             return true;
         } catch (error) {
-            statusMessage.value = normalizeErrorMessage(error);
+            const message = error instanceof TypeError
+                ? 'Couldn’t confirm the save. Check your connection and try again.'
+                : `Couldn’t save this step. ${normalizeErrorMessage(error)}`;
+            if (currentStepId.value === 'review') statusMessage.value = message;
+            else stepSaveMessage.value = message;
             return false;
         } finally {
             isSaving.value = false;
@@ -863,6 +869,7 @@ export function useWizardSession() {
         validationErrors,
         validationWarnings,
         statusMessage,
+        stepSaveMessage,
         deployResponse,
         connectionResult,
         initState,

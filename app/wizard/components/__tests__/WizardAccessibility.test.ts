@@ -1,6 +1,7 @@
 import { defineComponent, h } from "vue";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
+import WizardApp from "../../WizardApp.vue";
 import WizardStepGeneric from "../WizardStepGeneric.vue";
 import WizardStepTarget from "../WizardStepTarget.vue";
 import WizardStepReview from "../WizardStepReview.vue";
@@ -148,4 +149,46 @@ describe("wizard accessibility", () => {
     expect(status.attributes("aria-atomic")).toBe("true");
     expect(status.text()).toContain("Connection failed");
   });
+});
+
+it("announces a failed step save once and clears the notice on retry", async () => {
+  const session = {
+    id: "wizard-test",
+    currentStepId: "target",
+    answers: createDefaultAnswers({ instanceDir: "/opt/or3" }),
+  };
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ session }))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(Response.json({ session }));
+  vi.stubGlobal("fetch", fetchMock);
+  const wrapper = mount(WizardApp, {
+    global: {
+      stubs: {
+        UApp: { template: "<div><slot /></div>" },
+        USkeleton: true,
+        UButton: ButtonStub,
+        WizardStepTarget: true,
+        WizardStepGeneric: true,
+        WizardStepBranding: true,
+      },
+    },
+  });
+  try {
+    await flushPromises();
+    const next = wrapper.get('button[label="Continue"]');
+    await next.trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1);
+    expect(wrapper.get('[role="alert"]').text()).toContain("save");
+    expect(wrapper.text()).toContain("Step 1 of");
+    await next.trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("Step 2 of");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  } finally {
+    wrapper.unmount();
+    vi.unstubAllGlobals();
+  }
 });

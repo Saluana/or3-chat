@@ -132,6 +132,14 @@
                             @deploy="onDeploy"
                         />
 
+                        <p
+                            v-if="!isReviewStep && stepSaveMessage"
+                            role="alert"
+                            class="text-sm text-[var(--md-error)]"
+                        >
+                            {{ stepSaveMessage }}
+                        </p>
+
                         <div
                             v-if="!isReviewStep"
                             class="flex items-center justify-between gap-3 border-t border-[color:var(--md-border-color)] pt-5"
@@ -197,6 +205,7 @@ const {
     validationErrors,
     validationWarnings,
     statusMessage,
+    stepSaveMessage,
     deployResponse,
     connectionResult,
     session,
