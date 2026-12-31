@@ -63,6 +63,16 @@ async function macFixture(t: TestContext, sharedAvailable = false) {
     return { host, options, calls, resume, lease };
 }
 
+test('copy and QR follow the paid name on renewal without changing the enrolled origin', async t => {
+    const { host, resume, lease } = await macFixture(t);
+    t.mock.timers.tick(120_000);
+    resume(Response.json({ ...lease, addressName: 'my-mac' }));
+    await new Promise(resolve => setImmediate(resolve));
+    const ready = await host.request('copy');
+    assert.equal(ready.origin, 'https://my-mac.or3.example');
+    assert.equal(ready.manageUrl, 'https://or3.example/remote-access/manage');
+});
+
 test('Mac never publishes before admission, ends a stale lease, and cannot restore a previous binding', async t => {
     const { host, options, calls, resume, lease } = await macFixture(t);
     t.mock.timers.tick(297_000);

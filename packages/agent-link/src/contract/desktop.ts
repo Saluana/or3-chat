@@ -103,6 +103,7 @@ export type RemoteAccessAction =
 
 /** Only display-safe state is available to the bundled settings window. */
 export interface RemoteAccessStatus {
+    manageUrl?: string;
     mode: 'off' | 'private' | 'shared';
     state: 'off' | 'authorizing' | 'connecting' | 'ready' | 'unavailable' | 'expired';
     origin?: string;

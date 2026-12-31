@@ -1,16 +1,21 @@
-import { defineEventHandler, getCookie, setResponseHeader, getHeader, type H3Event } from 'h3';
+import { defineEventHandler, getCookie, sendRedirect, setResponseHeader, getHeader, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import { remoteSlug } from '../../shared/remote-access/hosted';
 import { getProxyRequestHost, getProxyRequestProtocol, normalizeProxyTrustConfig } from '../utils/net/request-identity';
 import { remoteDirectory } from './runtime';
 import { missing } from './directory';
 
-export function remoteHost(event: H3Event, cloudOrigin: string) {
+function checkedHost(event: H3Event) {
     const proxy = normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy);
     const host = getProxyRequestHost(event, proxy);
     // The dedicated edge preserves Host and overwrites forwarded headers.
     if (!host || getHeader(event, 'host')?.toLowerCase() !== host ||
         getProxyRequestProtocol(event, proxy) !== 'https') throw missing();
+    return host;
+}
+
+export function remoteHost(event: H3Event, cloudOrigin: string) {
+    const host = checkedHost(event);
     if ('https://' + host === cloudOrigin) return null;
     const slug = remoteSlug(host, cloudOrigin);
     if (!slug) throw missing();
@@ -36,7 +41,8 @@ export function guardTenant(origin: string) {
         const host = getHeader(event, 'host')?.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
         const forwarded = getHeader(event, 'x-forwarded-host')?.split(',')[0]?.trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
         if (!host?.endsWith(suffix) && !forwarded?.endsWith(suffix)) return;
-        const purpose = tenantPath(event.node.req.url?.split('?')[0] ?? '', event.method);
+        const path = event.node.req.url?.split('?')[0] ?? '';
+        const purpose = tenantPath(path, event.method);
         // The remote profile has no ambient cloud session, including on its error page.
         const cookie = getCookie(event, '__Host-or3-remote');
         delete event.node.req.headers.cookie;
@@ -45,8 +51,17 @@ export function guardTenant(origin: string) {
         setResponseHeader(event, 'Referrer-Policy', 'no-referrer');
         setResponseHeader(event, 'X-Content-Type-Options', 'nosniff');
         if (purpose !== 'asset') setResponseHeader(event, 'Cache-Control', 'private, no-store');
-        const slug = remoteHost(event, origin);
-        if (!slug || !purpose || !remoteDirectory()?.reserved(slug)) throw missing();
+        const hostname = checkedHost(event);
+        const directory = remoteDirectory();
+        if (!purpose || !hostname.endsWith(suffix) || !directory || directory.cloudOrigin !== origin) throw missing();
+        const slug = remoteSlug(hostname, origin);
+        if (!slug) {
+            // Aliases only forward safe page navigations. Sessions, APIs and pairing stay on one origin.
+            const target = purpose === 'shell' && directory.addressTarget(hostname.slice(0, -suffix.length), Date.now());
+            if (!target) throw missing();
+            return sendRedirect(event, target + path, 302);
+        }
+        if (!directory.reserved(slug)) throw missing();
         if (purpose === 'api') event.context.remoteAccessCookie = cookie;
         if (purpose === 'shell') event.context.remoteAccessShell = 'https://' + slug + suffix;
     });

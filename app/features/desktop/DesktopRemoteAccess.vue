@@ -32,6 +32,9 @@ async function share() {
             <h3 class="text-sm font-medium">Remote access</h3>
         </div>
         <p v-if="error || status?.problem" role="alert" class="text-error text-sm">{{ summary }}</p>
+        <DashboardListRow v-if="status?.manageUrl && status.state !== 'authorizing' && !approval"
+            label="Custom address" description="Manage in your OR3 account in the browser"
+            :disabled="busy" @click="remote.manageAddress()" />
         <template v-if="status?.state === 'authorizing'">
             <p role="status" class="dashboard-list-footnote">Finish connecting your OR3 account in the browser.</p>
             <UButton color="neutral" variant="outline" :disabled="busy" @click="act('disable')">Cancel</UButton>

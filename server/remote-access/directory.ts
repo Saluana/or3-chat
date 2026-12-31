@@ -4,7 +4,7 @@ import { createError } from 'h3';
 import { withdrawStoredMac } from './runtime';
 import type { LinkOffer } from '../../packages/agent-link/src/contract/linking';
 import { makeRoute, readRoute } from '../../packages/agent-link/src/providers/iroh/route';
-import type { EnrollmentRequest, RenewRequest } from '../../shared/remote-access/hosted';
+import { validRemoteName, type EnrollmentRequest, type RemoteSettings, type RenewRequest } from '../../shared/remote-access/hosted';
 
 export const secret = () => randomBytes(32).toString('base64url');
 export const digest = (value: string) => createHash('sha256').update(value).digest('base64url');
@@ -64,6 +64,10 @@ export class RemoteDirectory {
             mode TEXT NOT NULL DEFAULT 'private' CHECK (mode IN ('private','shared')),
             sharingGeneration INTEGER NOT NULL DEFAULT 0, expiresAt INTEGER NOT NULL DEFAULT 0,
             planEnd INTEGER NOT NULL DEFAULT 0, endpoint TEXT UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS remote_mac_addresses (
+            name TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE REFERENCES remote_mac_bindings(slug),
+            enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
         )`);
     }
 
@@ -78,6 +82,66 @@ export class RemoteDirectory {
     }
     reserved(slug: string) {
         return !!this.db.prepare('SELECT 1 FROM remote_mac_bindings WHERE slug = ? AND owner IS NOT NULL').get(slug);
+    }
+    // Also used when the owner reserves a name before connecting their first Mac.
+    // Only a successful enrollment can populate the credential or activate this binding.
+    private reserveBinding(owner: string) {
+        for (let i = 0; i < 8; i++) {
+            const slug = this.nextSlug();
+            if (/^m-[0-9a-f]{12}$/.test(slug) &&
+                this.db.prepare('INSERT OR IGNORE INTO remote_mac_bindings(slug, owner, revision) VALUES (?, ?, 0)').run(slug, owner).changes)
+                return slug;
+        }
+        throw conflict();
+    }
+    private address(slug: string) {
+        const row = this.db.prepare('SELECT name, enabled FROM remote_mac_addresses WHERE slug=?').get(slug) as
+            { name: string; enabled: number } | undefined;
+        return row ? { name: row.name, enabled: !!row.enabled } : null;
+    }
+    settings(owner: string, now: number): RemoteSettings {
+        const row = this.byOwner(owner);
+        const end = this.paidUntil(owner, now);
+        return {
+            origin: row?.installationId ? this.origin(row.slug) : null,
+            revision: row?.installationId ? row.revision : null,
+            paid: Number.isSafeInteger(end) && end > now,
+            address: row ? this.address(row.slug) : null,
+        };
+    }
+    private checkName(owner: string, name: string) {
+        if (!validRemoteName(name)) throw createError({ statusCode: 400, statusMessage: 'Choose another name.' });
+        const row = this.byOwner(owner);
+        const mine = row && this.address(row.slug);
+        if (mine ? mine.name !== name : this.db.prepare('SELECT 1 FROM remote_mac_addresses WHERE name=?').get(name))
+            throw createError({ statusCode: 409, statusMessage: 'Address unavailable.' });
+        return row;
+    }
+    nameAvailable(owner: string, name: string, now: number) {
+        this.requirePaid(owner, now);
+        this.checkName(owner, name);
+        return { available: true };
+    }
+    setAddress(owner: string, name: string, enabled: boolean, now: number) {
+        this.requirePaid(owner, now);
+        // Recheck under the write lock. Disabled or retired links must never point to someone else.
+        return this.db.transaction(() => {
+            const row = this.checkName(owner, name);
+            if (!enabled && (!row || !this.address(row.slug))) throw conflict();
+            const slug = row?.slug ?? this.reserveBinding(owner);
+            this.db.prepare(`INSERT INTO remote_mac_addresses(name, slug, enabled) VALUES (?, ?, ?)
+                ON CONFLICT(slug) DO UPDATE SET enabled=excluded.enabled`).run(name, slug, Number(enabled));
+            return this.settings(owner, now);
+        }).immediate();
+    }
+    addressTarget(name: string, now: number) {
+        if (!validRemoteName(name)) return;
+        const row = this.db.prepare(`SELECT b.slug, b.owner FROM remote_mac_addresses a JOIN remote_mac_bindings b USING(slug)
+            WHERE a.name=? AND a.enabled=1 AND b.credentialHash IS NOT NULL AND b.owner IS NOT NULL AND b.planEnd>?`)
+            .get(name, now) as Pick<Binding, 'slug' | 'owner'> | undefined;
+        if (!row) return;
+        const end = this.paidUntil(row.owner, now);
+        if (Number.isSafeInteger(end) && end > now) return this.origin(row.slug);
     }
     private requirePaid(owner: string, now: number) {
         const end = this.paidUntil(owner, now);
@@ -148,13 +212,7 @@ export class RemoteDirectory {
             const collision = this.db.prepare('SELECT 1 FROM remote_mac_bindings WHERE owner <> ? AND (installationId = ? OR hostKey = ?)')
                 .get(owner, item.installationId, item.hostKey);
             if (collision) throw conflict();
-            if (!old) {
-                for (let i = 0; i < 8; i++) {
-                    const name = this.nextSlug();
-                    if (/^m-[0-9a-f]{12}$/.test(name) &&
-                        this.db.prepare('INSERT OR IGNORE INTO remote_mac_bindings(slug, owner, revision) VALUES (?, ?, 0)').run(name, owner).changes) break;
-                }
-            }
+            if (!old) this.reserveBinding(owner);
             this.db.prepare(`UPDATE remote_mac_bindings SET installationId=?, hostKey=?, credentialHash=?,
                 mode='private', revision=revision+1, sharingGeneration=0, endpoint=NULL, expiresAt=0, planEnd=? WHERE owner=?`)
                 .run(item.installationId, item.hostKey, digest(credential), planEnd, owner);
@@ -264,7 +322,9 @@ export class RemoteDirectory {
         if (request.offer && request.offer.endsAt > now) this.offers.set(row.slug, request.offer);
         else this.offers.delete(row.slug);
         const expiredSessions = (request.sessions ?? []).filter(key => !this.activeSession(key, row, now));
-        return { origin: this.origin(row.slug), revision: row.revision, relayUrl, expiresAt, sharedAvailable: this.shared, expiredSessions };
+        const address = this.address(row.slug);
+        return { origin: this.origin(row.slug), addressName: address?.enabled ? address.name : undefined,
+            revision: row.revision, relayUrl, expiresAt, sharedAvailable: this.shared, expiredSessions };
     }
     device(cookie: string, slug: string, now: number) {
         const session = this.sessions.get(digest(cookie));

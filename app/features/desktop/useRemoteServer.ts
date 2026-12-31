@@ -10,10 +10,12 @@ export function useRemoteServer(active: Ref<boolean>) {
     const failed = ref<RemoteAccessAction>();
     const copyFailed = ref(false);
     function clearCopyFailure() { copyFailed.value = false; }
+    const manageError = ref('');
     const statusFailed = ref(false);
     const error = computed(() => {
         if (statusFailed.value) return 'Couldn’t reach OR3 on this Mac. Try again.';
         if (copyFailed.value) return 'Couldn’t copy the remote link. Try again.';
+        if (manageError.value) return manageError.value;
         if (!failed.value) return '';
         return 'Couldn’t confirm that change. Check the setting and try again.';
     });
@@ -41,6 +43,7 @@ export function useRemoteServer(active: Ref<boolean>) {
         clearTimeout(refresh);
         pending.value = failed.value = undefined;
         clearCopyFailure();
+        manageError.value = '';
         statusFailed.value = false;
     }
     async function act(action: RemoteAccessAction = 'status', id?: string) {
@@ -50,6 +53,7 @@ export function useRemoteServer(active: Ref<boolean>) {
         if (action !== 'status') {
             pending.value = action;
             clearCopyFailure();
+            manageError.value = '';
             if (action !== 'copy') failed.value = undefined;
             statusFailed.value = false;
         }
@@ -60,6 +64,7 @@ export function useRemoteServer(active: Ref<boolean>) {
             statusFailed.value = false;
             if (next.problem || next.state !== status.value?.state || next.mode !== status.value.mode) {
                 failed.value = undefined;
+                manageError.value = '';
                 clearCopyFailure();
             }
             status.value = next;
@@ -81,6 +86,12 @@ export function useRemoteServer(active: Ref<boolean>) {
         open.value = false;
         clearTimeout(refresh);
     }
+    async function manageAddress() {
+        if (!bridge || !status.value?.manageUrl) return;
+        manageError.value = '';
+        try { await bridge.openLink(status.value.manageUrl); }
+        catch { manageError.value = 'Open Settings → Account → Remote access in OR3 on the web.'; }
+    }
     onPanelDismissed(close);
     onScopeDispose(clear);
     watch(supported, available => {
@@ -97,6 +108,6 @@ export function useRemoteServer(active: Ref<boolean>) {
             await act('pair');
         }
     }
-    return { status, supported, pending, open, enabled, ready, summary, act, show, close, error, statusFailed, clearCopyFailure };
+    return { status, supported, pending, open, enabled, ready, summary, act, manageAddress, show, close, error, statusFailed, clearCopyFailure };
 }
 export type RemoteServer = ReturnType<typeof useRemoteServer>;

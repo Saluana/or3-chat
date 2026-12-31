@@ -3,6 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import DesktopSignIn from '../desktop/sign-in.vue';
 import Authorize from '../remote-access/authorize.vue';
+import Manage from '../remote-access/manage.vue';
 import { forgetOwner, openOwner } from '~/features/remote-access/owner';
 import { useRemoteGate } from '~/features/remote-access/useRemoteGate';
 import { remoteRequest, setRemoteTransport } from '~/utils/remote-access';
@@ -68,6 +69,35 @@ it('lets the person retry when OR3 could not start the handoff', async () => {
     await page.get('button').trigger('click');
     await flushPromises();
     expect(page.get('[role=status]').text()).toContain('Open OR3 to finish signing in.');
+});
+
+it('checks the current address before claiming it from a phone without a connected Mac', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+        const binding = { origin: null, revision: null, paid: true, address: null };
+        const fetch = vi.fn().mockResolvedValueOnce(Response.json(binding))
+            .mockResolvedValueOnce(Response.json({ available: true }))
+            .mockResolvedValueOnce(Response.json({ ...binding, address: { name: 'my-mac', enabled: true } }));
+        vi.stubGlobal('fetch', fetch);
+        const page = mount(Manage, { global: { stubs: {
+            UIcon: true, UButton: { template: '<button><slot /></button>' },
+            UInput: { template: '<input @input="$emit(\'update:modelValue\', $event.target.value)" />' },
+        } } });
+        await flushPromises();
+        await page.get('input').setValue('relay');
+        await vi.advanceTimersByTimeAsync(400);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        await page.get('input').setValue('My-Mac');
+        await vi.advanceTimersByTimeAsync(400);
+        expect(fetch.mock.calls.at(-1)?.[0]).toBe('/api/remote-access/address/check');
+        await page.get('form').trigger('submit');
+        await flushPromises();
+        expect(fetch).toHaveBeenLastCalledWith('/api/remote-access/address', expect.objectContaining({
+            headers: expect.objectContaining({ 'x-or3-account-id': 'u' }),
+            body: JSON.stringify({ name: 'my-mac', enabled: true }),
+        }));
+        expect(page.text()).toContain('Reserved for you');
+    } finally { vi.useRealTimers(); }
 });
 
 it('keeps the request through mandatory sign-in and billing recovery', async () => {
