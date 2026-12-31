@@ -73,6 +73,10 @@ refresh after automatic, AI, manual and external saves. An existing preview stay
 open while its revision remains available. Subscriptions are disposed on scope
 change and unmount.
 
+A failed manual checkpoint offers **Retry save**. If a restore fails, the
+preview stays open with **Retry restore** for that version. A history refresh
+does not erase either error. **Retry history** reloads a list that failed to load.
+
 Automatic history failures are shown separately from local body-save failures.
 The editor retries after 5, 30 and 60 seconds, then waits for an explicit **Retry
 saved version** or a later edit. Retries keep document, workspace and account

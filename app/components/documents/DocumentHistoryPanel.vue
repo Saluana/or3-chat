@@ -10,12 +10,13 @@
                 size="sm"
                 block
                 class="checkpoint-button"
-                label="Save version"
+                :label="checkpointFailed ? 'Retry save' : 'Save version'"
                 :loading="busy"
                 @click="checkpoint"
             />
         </div>
 
+        <p v-if="checkpointFailed" class="history-error" role="alert">This version could not be saved. Try saving it again.</p>
         <div v-if="loading && !revisions.length" role="status" class="or3-loading-delay space-y-2">
             <span class="sr-only">Loading revision history…</span>
             <USkeleton v-for="i in 4" :key="i" class="h-[4.5rem]" />
@@ -56,6 +57,7 @@
             :description="previewDescription"
         >
             <template #default>
+                <p v-if="restoreFailed" class="history-error" role="alert">This version could not be restored. Review the current document or try again.</p>
                 <div v-if="selected" class="preview-body">
                     <p v-for="(line, index) in selectedPreviewLines" :key="index">{{ line }}</p>
                     <p v-if="!selectedPreviewLines.length" class="preview-empty">This version has no readable text preview.</p>
@@ -64,7 +66,7 @@
             <template #footer>
                 <div class="preview-actions">
                     <UButton color="neutral" variant="ghost" size="modal" label="Cancel" @click="closePreview" />
-                    <UButton v-if="!readOnly" color="primary" size="modal" label="Restore this version" :disabled="busy || !selected" @click="restoreSelected" />
+                    <UButton v-if="!readOnly" color="primary" size="modal" :label="restoreFailed ? 'Retry restore' : 'Restore this version'" :disabled="busy || !selected" @click="restoreSelected" />
                 </div>
             </template>
         </AppModal>
@@ -103,6 +105,9 @@ const previewOpen = ref(false);
 const loading = ref(true);
 const busy = ref(false);
 const error = ref('');
+// A subscription refresh only acknowledges a read, never a failed write.
+const checkpointFailed = ref(false);
+const restoreFailed = ref(false);
 let generation = 0;
 let scopeGeneration = 0;
 let didUnmount = false;
@@ -150,27 +155,22 @@ function load() {
 }
 
 async function checkpoint() {
+    if (busy.value || props.readOnly || !props.createCheckpoint) return;
     const requestScope = scopeGeneration;
     const isCurrent = () => !didUnmount && scopeGeneration === requestScope;
     busy.value = true;
-    error.value = '';
+    checkpointFailed.value = false;
     try {
-        if (props.readOnly || !props.createCheckpoint) return;
         await props.createCheckpoint();
-        if (!isCurrent()) return;
-        // The workspace-owned subscription observes the committed checkpoint.
-    } catch (caught) {
-        if (isCurrent()) {
-            error.value = caught instanceof Error ? caught.message : String(caught);
-        }
+    } catch {
+        if (isCurrent()) checkpointFailed.value = true;
     } finally {
-        if (isCurrent()) {
-            busy.value = false;
-        }
+        if (isCurrent()) busy.value = false;
     }
 }
 
 function openPreview(revision: CompleteDocumentRevision) {
+    restoreFailed.value = false;
     selected.value = revision;
     previewOpen.value = true;
 }
@@ -184,13 +184,13 @@ async function restoreSelected() {
     const revision = selected.value;
     const scope = scopeGeneration;
     busy.value = true;
-    error.value = '';
+    restoreFailed.value = false;
     try {
         if (props.restoreRevision) await props.restoreRevision(revision);
         else emit('restore', revision);
         if (scope === scopeGeneration && selected.value === revision) closePreview();
     } catch {
-        if (scope === scopeGeneration) error.value = 'This version could not be restored. Review your current document and try again.';
+        if (scope === scopeGeneration && previewOpen.value && selected.value === revision) restoreFailed.value = true;
     } finally {
         if (scope === scopeGeneration) busy.value = false;
     }
@@ -225,6 +225,8 @@ function invalidateScope() {
     scopeGeneration += 1;
     generation += 1;
     revisions.value = [];
+    checkpointFailed.value = false;
+    restoreFailed.value = false;
     busy.value = false;
     closePreview();
     selected.value = null;
