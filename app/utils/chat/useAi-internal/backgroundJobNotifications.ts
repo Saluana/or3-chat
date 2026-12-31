@@ -12,6 +12,7 @@ import { resolveNotificationUserId } from '~/core/notifications/notification-use
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { getDb, getActiveWorkspaceId } from '~/db/client';
 import { newId } from '~/db/util';
+import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import type { BackgroundJobStatus } from '~/utils/chat/openrouterStream';
 import type { BackgroundJobTracker } from './types';
 
@@ -82,8 +83,18 @@ export async function emitBackgroundComplete(
     // current viewer. Check the same policy again just before insertion.
     const shouldNotify = () => {
         if (!belongsToCurrentAccount()) return false;
-        if (!tracker.subscribers.size) return !tracker.preferServerNotifications;
-        return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        if (tracker.subscribers.size) return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        if (tracker.preferServerNotifications) return false;
+        // A finished row no longer reattaches. Its pane may already have
+        // marked this thread read while the notification filter was pending.
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            const sameWorkspace = tracker.workspaceId
+                ? tracker.workspaceId === (getActiveWorkspaceId() ?? 'local')
+                : originDb === getDb();
+            const panes = getGlobalMultiPaneApi()?.panes;
+            if (sameWorkspace && panes?.value.some(pane => pane.mode === 'chat' && pane.threadId === tracker.threadId)) return false;
+        }
+        return true;
     };
     if (!shouldNotify()) return;
     if (await isThreadMuted(tracker.threadId, tracker.userId, originDb)) return;
