@@ -63,3 +63,65 @@ it('can leave a failed folder creation and move to the chosen destination', asyn
     await button('Move').trigger('click');
     expect(wrapper.emitted('move')).toEqual([['research']]);
 });
+
+function moveDialog(createFolder = async (_name: string, _parent: string | null) => 'created') {
+    const folders = [{ id: 'notes', path: 'Notes' }, { id: 'art', path: 'Art' }];
+    const dialog = wrapper = mount(ExplorerMoveDialog, {
+        props: { modelValue: true, label: 'Files', folders, busy: false, createFolder },
+        global: { stubs: {
+            AppModal: { template: '<div><slot /><slot name="footer" /></div>' },
+            UButton: Button, UInput: Input, UAlert: true,
+        } },
+    });
+    const button = (label: string) => dialog.findAll('button').find(item => item.text() === label)!;
+    const search = dialog.get('input[aria-label="Find destination folder"]');
+    return { dialog, folders, button, search };
+}
+
+it('blocks a filtered-out destination without silently moving to root', async () => {
+    const { dialog, search, button } = moveDialog();
+    await dialog.get('input[value="notes"]').setValue();
+    await search.setValue('Art');
+    expect(dialog.find('input[value="notes"]').exists()).toBe(false);
+    await button('Move').trigger('click');
+    expect(dialog.emitted('move')).toBeUndefined();
+    expect(button('Move').attributes('disabled')).toBeDefined();
+    await search.setValue('');
+    expect((dialog.get('input[value="notes"]').element as HTMLInputElement).checked).toBe(true);
+    await button('Move').trigger('click');
+    expect(dialog.emitted('move')).toEqual([['notes']]);
+});
+
+it('blocks both operations when a peer removes the chosen parent during folder creation', async () => {
+    const parents: (string | null)[] = [];
+    const { dialog, folders, button } = moveDialog(async (_name, parent) => { parents.push(parent); return 'created'; });
+    await dialog.get('input[value="notes"]').setValue();
+    await button('New folder in Notes').trigger('click');
+    await dialog.get('input[aria-label="Folder name"]').setValue('Reports');
+    await dialog.setProps({ folders: folders.slice(1) });
+    await dialog.get('form').trigger('submit');
+    expect(parents).toEqual([]);
+    await button('Cancel folder creation').trigger('click');
+    expect(button('Move').attributes('disabled')).toBeDefined();
+    await dialog.get('input[value="art"]').setValue();
+    await button('Move').trigger('click');
+    expect(dialog.emitted('move')).toEqual([['art']]);
+});
+
+it('shows the newly created destination before refresh and retires it on deletion', async () => {
+    const { dialog, folders, button } = moveDialog();
+    await dialog.get('input[value="notes"]').setValue();
+    await button('New folder in Notes').trigger('click');
+    await dialog.get('input[aria-label="Folder name"]').setValue('Reports');
+    await dialog.get('form').trigger('submit');
+    await flushPromises();
+    expect(dialog.text()).toContain('Notes / Reports');
+    expect((dialog.get('input[value="created"]').element as HTMLInputElement).checked).toBe(true);
+    await button('Move').trigger('click');
+    expect(dialog.emitted('move')).toEqual([['created']]);
+    await dialog.setProps({ folders: [...folders, { id: 'created', path: 'Reports renamed' }] });
+    expect(dialog.findAll('input[value="created"]')).toHaveLength(1);
+    await dialog.setProps({ folders });
+    expect(button('Move').attributes('disabled')).toBeDefined();
+    expect(dialog.text()).not.toContain('Notes / Reports');
+});
