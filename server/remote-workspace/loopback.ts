@@ -2,6 +2,7 @@ import { request } from 'node:https';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { issuePermit, type Check } from './permit';
+import { workspaceResponseHeaders } from '../../shared/remote-access/workspace';
 import { CLOUD_MUTATION_INTENT } from '../../shared/sync/types';
 
 export interface Listener { loopbackOrigin: string; certificate: string | Buffer }
@@ -10,6 +11,7 @@ export interface LocalOperation {
     method: 'GET' | 'POST' | 'PUT';
     body?: Buffer | ReadableStream<Uint8Array>;
     mime?: string;
+    downloadRanges?: boolean;
     headers?: Record<string, string>;
 }
 
@@ -57,7 +59,7 @@ export function localSession({ loopbackOrigin, certificate }: Listener) {
                             else cookies.set(name, pair);
                         }
                         const headers = new Headers();
-                        for (const name of ['content-type', 'retry-after', 'x-or3-credential-source', 'x-or3-request-id']) {
+                        for (const name of workspaceResponseHeaders(operation.downloadRanges === true)) {
                             const value = res.headers[name];
                             if (typeof value === 'string') headers.set(name, value);
                         }

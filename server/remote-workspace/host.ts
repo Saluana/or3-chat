@@ -182,7 +182,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             const identity = client.identity;
             if (!identity) return problem(401);
             const operation = op === 'file.upload' || op === 'file.download'
-                ? files.take(hints.file ?? '', op === 'file.upload', body)
+                ? files.take(hints.file ?? '', op === 'file.upload', body, data)
                 : jsonOperation(op, data, hints, identity);
             if (!operation) return problem(403, 'This action is unavailable remotely.');
             const res = await local.call(operation, async event => {

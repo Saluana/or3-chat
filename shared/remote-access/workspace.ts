@@ -30,7 +30,9 @@ function decode(bytes: Uint8Array) {
     return decoded as Record<string, unknown>;
 }
 const failure = () => new Error('The Mac connection was interrupted.');
-const allowedHeaders = ['content-type', 'retry-after', 'x-or3-credential-source', 'x-or3-request-id'];
+const commonHeaders = ['content-type', 'retry-after', 'x-or3-credential-source', 'x-or3-request-id'];
+const downloadHeaders = [...commonHeaders, 'accept-ranges', 'etag', 'content-length', 'content-range'];
+export const workspaceResponseHeaders = (download: boolean): readonly string[] => download ? downloadHeaders : commonHeaders;
 type Transfer = {
     op: WorkspaceOp;
     stop: AbortController;
@@ -134,7 +136,7 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
         const res = await dispatch!(op, stream(id, item), hints, item.stop.signal);
         if (item.stop.signal.aborted) { await res.body?.cancel(); return; }
         const headers: Record<string, string> = {};
-        for (const key of allowedHeaders) {
+        for (const key of workspaceResponseHeaders(op === 'file.download')) {
             const value = res.headers.get(key);
             if (value && value.length < 256) headers[key] = value;
         }
@@ -171,7 +173,7 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
             const { status, headers } = decode(bytes);
             if (typeof status !== 'number' || !Number.isInteger(status) || status < 200 || status > 599
                 || !headers || typeof headers !== 'object' || Array.isArray(headers) ||
-                Object.entries(headers).some(([k, v]) => !allowedHeaders.includes(k) || typeof v !== 'string')) throw failure();
+                Object.entries(headers).some(([k, v]) => !workspaceResponseHeaders(item.op === 'file.download').includes(k) || typeof v !== 'string')) throw failure();
             const body = stream(id, item);
             item.resolve(new Response(status === 204 || status === 205 || status === 304 ? null : body, { status, headers: headers as Record<string, string> }));
             item.resolve = undefined;

@@ -9,8 +9,9 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createApp, createError, defineEventHandler, getCookie, readBody, setCookie, toNodeListener } from 'h3';
+import { createApp, createError, defineEventHandler, getCookie, getHeader, readBody, setCookie, setResponseHeader, setResponseStatus, toNodeListener } from 'h3';
 import { afterEach, expect, it, vi } from 'vitest';
+import { remoteRequest, setRemoteTransport, workspaceFetch } from '../../../app/utils/remote-access';
 import { MemoryNetwork } from '../../../packages/agent-link/test-kit/memory';
 import { workspaceChannel } from '../../../shared/remote-access/workspace';
 import { configureRemoteAdmin } from '../../admin/remote-registration';
@@ -35,11 +36,16 @@ vi.mock('../../auth/session', () => ({ resolveSessionContext: async (event: Para
 vi.mock('../../auth/can', () => ({ requireCan: vi.fn() }));
 vi.mock('../../utils/account-deletion/registry', () => ({ assertAccountOpen: vi.fn() }));
 
-async function pair() {
+async function openPipe() {
     const network = new MemoryNetwork();
     const host = await network.host().start();
     const pipe = await network.device.connect(host.route, new AbortController().signal);
     const server = (await host.pipes[Symbol.asyncIterator]().next()).value;
+    return { server, pipe, network };
+}
+
+async function pair() {
+    const { server, pipe, network } = await openPipe();
     return { server, client: workspaceChannel(pipe), network };
 }
 
@@ -121,12 +127,31 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
     const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' });
     const cert = execFileSync('openssl', ['req', '-new', '-x509', '-key', '/dev/stdin', '-sha256',
         '-days', '1', '-config', 'desktop/local-server.cnf'], { input: key });
+    const etag = '"' + 'a'.repeat(64) + '"';
+    const downloads: Array<[string | undefined, string | undefined]> = [];
     const app = createApp().use(middleware).use(defineEventHandler(async event => {
         if (!event.context.remoteWorkspace) return { error: true };
         if (event.path === '/api/basic-auth/register') {
             const { email } = await readBody(event);
             setCookie(event, 'sid', email.split('@')[0]);
             return { ok: true };
+        }
+        if (event.path === '/api/storage/presign-download') {
+            await readBody(event);
+            return { url: '/api/storage/fs/download?token=test', expiresAt: Date.now() + 60_000 };
+        }
+        if (event.path === '/api/storage/fs/download?token=test') {
+            const range = getHeader(event, 'range');
+            const validator = getHeader(event, 'if-range');
+            downloads.push([range, validator]);
+            setResponseHeader(event, 'ETag', etag);
+            setResponseHeader(event, 'Accept-Ranges', 'bytes');
+            if (range === 'bytes=2-' && validator === etag) {
+                setResponseHeader(event, 'Content-Range', 'bytes 2-4/5');
+                setResponseStatus(event, 206);
+                return 'llo';
+            }
+            return 'hello';
         }
         const id = getCookie(event, 'sid');
         return { session: { authenticated: true, user: { id }, workspace: { id: 'workspace-' + id }, deploymentAdmin: true }, appAccessAllowed: true };
@@ -139,8 +164,10 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
     const origin = 'https://m-mac.example.test';
     const sharedSince = Date.now();
     const controllers: AbortController[] = [];
-    async function connect(role: 'owner' | 'member', generation = 1) {
-        const { server, client } = await pair();
+    async function connect(role: 'owner' | 'member', generation = 1, browser = false) {
+        const { server, pipe } = await openPipe();
+        const confirm = browser ? setRemoteTransport(pipe) : undefined;
+        const client = browser ? { request: remoteRequest } : workspaceChannel(pipe);
         const controller = new AbortController();
         controllers.push(controller);
         const done = serveWorkspace({
@@ -152,7 +179,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
             loopbackOrigin: 'https://127.0.0.1:' + (listener.address() as AddressInfo).port,
             certificate: cert, ownerEmail: 'owner@example.test',
         });
-        return { client, controller, done, read: async () => (await client.request('session.read', {})).json() };
+        return { client, controller, done, confirm, read: async () => (await client.request('session.read', {})).json() };
     }
     try {
         mkdirSync(join(storageDirectory, 'admin'));
@@ -164,9 +191,41 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
             INSERT INTO workspaces VALUES ('workspace-owner','owner',1,0), ('workspace-guest','guest',2,0);
             INSERT INTO workspace_members VALUES ('workspace-owner','owner','owner'), ('workspace-guest','guest','owner');`);
         configureRemoteAdmin({ origin, sharedSince, mode: 'open' });
-        const owner = await connect('owner');
+        vi.stubGlobal('window', { location: { origin } });
+        vi.stubGlobal('location', { origin });
+        const owner = await connect('owner', 1, true);
         const member = await connect('member');
         expect(await owner.read()).toMatchObject({ session: { user: { id: 'owner' }, deploymentAdmin: false } });
+        owner.confirm?.();
+        const grant = async () => {
+            const response = await owner.client.request('file.presignDownload', { workspace_id: 'workspace-owner' });
+            const { url } = await response.json() as { url: string };
+            expect(url).toContain('?handle=');
+            return url;
+        };
+        const first = await workspaceFetch(await grant());
+        expect(first.headers.get('accept-ranges')).toBe('bytes');
+        expect(first.headers.get('etag')).toBe(etag);
+        expect(first.headers.get('content-length')).toBe('5');
+        await first.body?.cancel();
+        const second = await grant();
+        const resumed = await workspaceFetch(second, { headers: { Range: 'bytes=2-', 'If-Range': etag } });
+        expect(resumed.status).toBe(206);
+        expect(resumed.headers.get('content-range')).toBe('bytes 2-4/5');
+        expect(resumed.headers.get('content-length')).toBe('3');
+        expect(resumed.headers.get('etag')).toBe(etag);
+        expect(await resumed.text()).toBe('llo');
+        expect((await workspaceFetch(second)).status).toBe(403);
+        expect((await workspaceFetch(await grant(), { headers: { Range: 'bytes=1-2,4-', 'If-Range': etag } })).status).toBe(403);
+        const changed = '"' + 'b'.repeat(64) + '"';
+        const replacement = await workspaceFetch(await grant(), { headers: { Range: 'bytes=2-', 'If-Range': changed } });
+        expect(replacement.status).toBe(200);
+        expect(await replacement.text()).toBe('hello');
+        const file = new URL(await grant(), origin).searchParams.get('handle')!;
+        const legacy = await owner.client.request('file.download', {}, undefined, { file });
+        expect(legacy.headers.has('etag')).toBe(false);
+        expect(await legacy.text()).toBe('hello');
+        expect(downloads).toEqual([[undefined, undefined], ['bytes=2-', etag], ['bytes=2-', changed], [undefined, undefined]]);
         expect(await member.read()).toMatchObject({ session: null });
         const lookup = vi.spyOn(identity, 'invitation');
         try {
@@ -202,6 +261,8 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         sync.exec("INSERT INTO workspace_members VALUES ('workspace-owner','guest','member')");
         expect((await owner.client.request('session.read', {})).status).toBe(403);
     } finally {
+        setRemoteTransport(null);
+        vi.unstubAllGlobals();
         controllers.forEach(controller => controller.abort());
         listener.close();
         listener.closeAllConnections();

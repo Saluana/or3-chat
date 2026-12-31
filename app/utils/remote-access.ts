@@ -80,7 +80,9 @@ export async function workspaceFetch(input: RequestInfo | URL, init: RequestInit
         installation: headers.get('x-or3-sync-installation') ?? undefined,
     };
     if (op === 'file.upload' || op === 'file.download') hints.file = url.searchParams.get('handle') ?? '';
-    const payload: unknown = op === 'file.policy' ? { workspaceId: url.searchParams.get('workspaceId') }
+    const payload: unknown = op === 'file.download'
+        ? { ranges: true, range: headers.get('range'), validator: headers.get('if-range') }
+        : op === 'file.policy' ? { workspaceId: url.searchParams.get('workspaceId') }
         : typeof init.body === 'string' ? JSON.parse(init.body) : init.body ?? {};
     if (op === 'file.upload' && !(payload instanceof Blob)) throw new TypeError('Invalid file.');
     return remoteRequest(op, payload, init.signal ?? undefined, hints);
