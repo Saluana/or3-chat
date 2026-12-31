@@ -28,6 +28,8 @@ The source wizard is not the managed Cloud operator and does not perform image
 based upgrades. It remains available through the application repository's
 `or3-cloud` scripts.
 
+When the terminal wizard detects existing settings, choose **Update this existing setup** to keep the current provider selection. An explicit `--preset` or a switch to a different template overrides that selection.
+
 ## What the Wizard Does
 
 1. Creates a wizard session with defaults (recommended stack: `basic-auth + sqlite + fs`).
