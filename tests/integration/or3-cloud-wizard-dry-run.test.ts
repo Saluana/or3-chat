@@ -37,6 +37,32 @@ describe('or3 cloud wizard dry-run flows', () => {
         expect(persisted).not.toContain(hydrated.answers.basicAuthBootstrapPassword);
     });
 
+    it.each(['basic-auth', 'supabase'] as const)(
+        'keeps the existing invitation key through %s setup and resume', async provider => {
+            const api = new Or3CloudWizardApi();
+            const secret = 'existing-invitation-key-'.repeat(2);
+            const existingEnvMap = {
+                OR3_AUTH_PROVIDER: provider,
+                OR3_AUTH_INVITE_TOKEN_SECRET: secret,
+                OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: 'owner@example.test',
+                OR3_SUPABASE_URL: 'http://localhost:54321',
+                OR3_SUPABASE_ANON_KEY: 'fixture-anon',
+                OR3_STORAGE_FS_TOKEN_SECRET: 'fixture-files-'.repeat(3),
+                OR3_ADMIN_USERNAME: 'owner',
+                OR3_ADMIN_PASSWORD: 'FixturePassword123!',
+            };
+            const session = await api.createSession({ instanceDir: wizardHome, existingEnvMap });
+            expect(session.answers.basicAuthInviteTokenSecret).toBeUndefined();
+            await api.submitAnswers(session.id, { or3SiteName: 'Renamed' });
+            await api.resumeSession(session.id, { existingEnvMap });
+            const applied = await api.apply(session.id, { dryRun: true });
+            expect(applied.envUpdates.OR3_AUTH_INVITE_TOKEN_SECRET).toBe(secret);
+            expect((await api.review(session.id)).summary).not.toContain(secret);
+            const path = resolve(wizardHome, '.or3-cloud/sessions', session.id + '.json');
+            expect(await readFile(path, 'utf8')).not.toContain(secret);
+        }
+    );
+
     it('validates and applies dry-run for recommended preset', async () => {
         const instanceDir = await mkdtemp(resolve(tmpdir(), 'or3-instance-recommended-'));
         const api = new Or3CloudWizardApi();

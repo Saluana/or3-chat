@@ -30,7 +30,7 @@ based upgrades. It remains available through the application repository's
 
 When the terminal wizard detects existing settings, choose **Update this existing setup** to keep the current provider selection. An explicit `--preset` or a switch to a different template overrides that selection.
 
-Source updates leave your registration mode, automatic account provisioning, plugin ZIP installation and admin rebuild policies in the settings file. The managed Docker profile still sets its own closed defaults.
+Updating or resuming an existing setup reuses the instance invitation key across sign-in providers so pending codes and links stay valid. Source updates leave your registration mode, automatic account provisioning, plugin ZIP installation and admin rebuild policies in the settings file. The managed Docker profile still sets its own closed defaults.
 
 ## What the Wizard Does
 

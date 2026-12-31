@@ -15,6 +15,8 @@ const fields = {
     auth: [
         ['ssrAuthEnabled', 'SSR_AUTH_ENABLED', 'boolean'],
         ['authProvider', ENV_ALIASES.authProvider],
+        // Invitations belong to the instance across authentication providers.
+        ['basicAuthInviteTokenSecret', 'OR3_AUTH_INVITE_TOKEN_SECRET'],
         ['guestAccessEnabled', 'OR3_GUEST_ACCESS_ENABLED', 'boolean'],
     ],
     sync: [

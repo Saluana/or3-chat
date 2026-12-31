@@ -169,7 +169,6 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
         writeWizardEnvGroup(env, 'basicAuth', answers, {
             basicAuthRefreshSecret: answers.basicAuthRefreshSecret || answers.basicAuthJwtSecret,
         });
-        setEnv(env, 'OR3_AUTH_INVITE_TOKEN_SECRET', answers.basicAuthInviteTokenSecret);
     }
     if (answers.authProvider === 'clerk') writeWizardEnvGroup(env, 'clerk', answers);
 
