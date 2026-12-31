@@ -1,4 +1,6 @@
-import { createHookDispatch, DEFAULT_PRIORITY, isThenable, normalizeAcceptedArgs } from './hook-dispatch';
+import { createHookDispatch, DEFAULT_PRIORITY, normalizeAcceptedArgs } from './hook-dispatch';
+import { createHookFacade } from './hook-facade';
+import { globToRegExp, HookIndex, type IndexedHook } from './hook-index';
 import {
     HOOK_DIAGNOSTIC_SAMPLE_CAPACITY,
     HOOK_DIAGNOSTIC_SERIES_CAPACITY,
@@ -15,19 +17,6 @@ export interface RegisterOptions {
 
 export interface OnOptions extends RegisterOptions {
     kind?: HookKind;
-}
-
-interface CallbackEntry<F extends HookFn = HookFn> {
-    fn: F;
-    priority: number;
-    acceptedArgs?: number;
-    id: number;
-    name: string;
-}
-
-interface CompiledPattern {
-    pattern: string;
-    regex: RegExp;
 }
 
 /** Internal opt-in delivery used by sync observations, never filters. */
@@ -100,13 +89,6 @@ export interface HookEngineOptions {
     onOffError?: (error: unknown) => void;
 }
 
-function globToRegExp(glob: string): RegExp {
-    const escaped = glob
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '.*');
-    return new RegExp(`^${escaped}$`);
-}
-
 const regexCache = new Map<string, RegExp>();
 const REGEX_CACHE_CAPACITY = 512;
 
@@ -127,203 +109,26 @@ function getRegex(glob: string): RegExp {
     return regex;
 }
 
-function sortCallbacks<T extends CallbackEntry>(arr: T[]): T[] {
-    return arr.sort((a, b) => a.priority - b.priority || a.id - b.id);
-}
-
 export function createHookEngine(options: HookEngineOptions = {}): HookEngine {
-    const resolveOnKind =
-        options.resolveOnKind ??
-        ((_name: string, explicitKind: HookKind | undefined) =>
-            explicitKind ?? 'action');
-    let counter = 0;
-    const actions = new Map<string, CallbackEntry[]>();
-    const filters = new Map<string, CallbackEntry[]>();
-    const actionWildcards: {
-        pattern: CompiledPattern;
-        entry: CallbackEntry;
-    }[] = [];
-    const filterWildcards: {
-        pattern: CompiledPattern;
-        entry: CallbackEntry;
-    }[] = [];
+    // V1 has no activation table or dispatch-plan cache. Keep insertion-order
+    // storage and the original writable diagnostics objects for rollback.
+    let sequence = 0;
+    const indexes = {
+        action: new HookIndex<IndexedHook>(),
+        filter: new HookIndex<IndexedHook>(),
+    };
 
-    function getMatching(
-        map: Map<string, CallbackEntry[]>,
-        wildcards: { pattern: CompiledPattern; entry: CallbackEntry }[],
-        name: string
-    ): CallbackEntry[] {
-        const list = map.get(name)
-            ? [...(map.get(name) as CallbackEntry[])]
-            : [];
-        if (wildcards.length) {
-            for (const { pattern, entry } of wildcards) {
-                if (pattern.regex.test(name)) {
-                    list.push(entry);
-                }
-            }
-        }
-        return sortCallbacks(list);
-    }
-
-    function add(
-        map: Map<string, CallbackEntry[]>,
-        wildcards: { pattern: CompiledPattern; entry: CallbackEntry }[],
-        name: string,
-        fn: HookFn,
-        priority?: number,
-        acceptedArgs?: number
-    ) {
-        const nextPriority =
-            typeof priority === 'number' ? priority : DEFAULT_PRIORITY;
-        const entry: CallbackEntry = {
-            fn,
-            priority: nextPriority,
-            acceptedArgs: normalizeAcceptedArgs(acceptedArgs),
-            id: ++counter,
-            name,
-        };
-        if (name.includes('*')) {
-            wildcards.push({
-                pattern: { pattern: name, regex: getRegex(name) },
-                entry,
-            });
-            return;
-        }
-
-        const list = map.get(name) || [];
-        list.push(entry);
-        map.set(name, list);
-    }
-
-    function remove(
-        map: Map<string, CallbackEntry[]>,
-        wildcards: { pattern: CompiledPattern; entry: CallbackEntry }[],
-        name: string,
-        fn: HookFn,
-        priority?: number
-    ) {
-        const expectedPriority =
-            typeof priority === 'number' ? priority : undefined;
-
-        if (name.includes('*')) {
-            const index = wildcards.findIndex(
-                (entry) =>
-                    entry.pattern.pattern === name &&
-                    entry.entry.fn === fn &&
-                    (expectedPriority === undefined ||
-                        entry.entry.priority === expectedPriority)
-            );
-            if (index >= 0) {
-                wildcards.splice(index, 1);
-            }
-            return;
-        }
-
-        const list = map.get(name);
-        if (!list) {
-            return;
-        }
-
-        const filtered = list.filter(
-            (entry) =>
-                !(
-                    entry.fn === fn &&
-                    (expectedPriority === undefined ||
-                        entry.priority === expectedPriority)
-                )
-        );
-
-        if (filtered.length > 0) {
-            map.set(name, filtered);
-        } else {
-            map.delete(name);
-        }
-    }
-
-    function has(
-        map: Map<string, CallbackEntry[]>,
-        wildcards: { pattern: CompiledPattern; entry: CallbackEntry }[],
-        name?: string,
-        fn?: HookFn
-    ): boolean | number {
-        if (!name) {
-            return (
-                Array.from(map.values()).some((entries) => entries.length > 0) ||
-                wildcards.length > 0
-            );
-        }
-
-        if (fn) {
-            const existing = (map.get(name) || []).find((entry) => entry.fn === fn);
-            if (existing) {
-                return existing.priority;
-            }
-
-            const wildcard = wildcards.find(
-                (entry) =>
-                    entry.pattern.pattern === name && entry.entry.fn === fn
-            );
-            return wildcard ? wildcard.entry.priority : false;
-        }
-
-        return (
-            (map.get(name) || []).length > 0 ||
-            wildcards.some((entry) => entry.pattern.regex.test(name))
-        );
-    }
-
-    function removeAll(
-        map: Map<string, CallbackEntry[]>,
-        wildcards: { pattern: CompiledPattern; entry: CallbackEntry }[],
-        priority?: number
-    ) {
-        if (priority === undefined) {
-            map.clear();
-            wildcards.length = 0;
-            return;
-        }
-
-        for (const [name, entries] of map) {
-            const filtered = entries.filter((entry) => entry.priority !== priority);
-            if (filtered.length > 0) {
-                map.set(name, filtered);
-            } else {
-                map.delete(name);
-            }
-        }
-
-        for (let index = wildcards.length - 1; index >= 0; index--) {
-            const entry = wildcards[index];
-            if (entry && entry.entry.priority === priority) {
-                wildcards.splice(index, 1);
-            }
-        }
+    function count(index: HookIndex<IndexedHook>): number {
+        let total = index.wildcards.length;
+        for (const entries of index.exact.values()) total += entries.length;
+        return total;
     }
 
     const diagnostics = {
         timings: {} as Record<string, number[]>,
         errors: {} as Record<string, number>,
         callbacks(kind?: HookKind) {
-            const count = (
-                map: Map<string, CallbackEntry[]>,
-                wildcards: { pattern: CompiledPattern; entry: CallbackEntry }[]
-            ) =>
-                Array.from(map.values()).reduce(
-                    (total, entries) => total + entries.length,
-                    0
-                ) + wildcards.length;
-
-            if (!kind) {
-                return (
-                    count(actions, actionWildcards) +
-                    count(filters, filterWildcards)
-                );
-            }
-
-            return kind === 'action'
-                ? count(actions, actionWildcards)
-                : count(filters, filterWildcards);
+            return kind ? count(indexes[kind]) : count(indexes.action) + count(indexes.filter);
         },
     };
 
@@ -359,133 +164,56 @@ export function createHookEngine(options: HookEngineOptions = {}): HookEngine {
         diagnostics.errors[name] = 1;
     }
 
-    const { callAsync, callSync, dispatchObservers, readCurrentPriority, logCallbackError } =
-        createHookDispatch(options, recordError, recordTiming);
-
-    const engine: HookEngine = {
-        addFilter(name, fn, priority, acceptedArgs?) {
-            add(filters, filterWildcards, name, fn, priority, acceptedArgs);
-        },
-        removeFilter(name, fn, priority) {
-            remove(filters, filterWildcards, name, fn, priority);
-        },
-        async applyFilters(name, value, ...args) {
-            const callbacks = getMatching(filters, filterWildcards, name);
-            if (callbacks.length === 0) {
-                return value;
-            }
-
-            return (await callAsync(
-                callbacks,
-                name,
-                args,
-                true,
-                value
-            )) as typeof value;
-        },
-        applyFiltersSync(name, value, ...args) {
-            const callbacks = getMatching(filters, filterWildcards, name);
-            if (callbacks.length === 0) {
-                return value;
-            }
-
-            return callSync(callbacks, name, args, true, value) as typeof value;
-        },
-        addAction(name, fn, priority, acceptedArgs?) {
-            add(actions, actionWildcards, name, fn, priority, acceptedArgs);
-        },
-        removeAction(name, fn, priority) {
-            remove(actions, actionWildcards, name, fn, priority);
-        },
-        async doAction(name, ...args) {
-            const callbacks = getMatching(actions, actionWildcards, name);
-            if (callbacks.length === 0) {
-                return;
-            }
-
-            await callAsync(callbacks, name, args, false);
-        },
-        doActionSync(name, ...args) {
-            const callbacks = getMatching(actions, actionWildcards, name);
-            if (callbacks.length === 0) {
-                return;
-            }
-
-            callSync(callbacks, name, args, false);
-        },
-        _dispatchActionObservers(name, args) {
-            return dispatchObservers(getMatching(actions, actionWildcards, name), name, args);
-        },
-        hasFilter(name?: string, fn?: HookFn) {
-            return has(filters, filterWildcards, name, fn);
-        },
-        hasOnlyFilter(name, fn) {
-            const entries = getMatching(filters, filterWildcards, name);
-            return entries.length === 1 && entries[0]!.fn === fn;
-        },
-        captureFilterChain(names) {
-            const captured = names.map((name) => ({ name, entries: [...getMatching(filters, filterWildcards, name)] }));
-            return () => captured.every(({ name, entries }) => {
-                const current = getMatching(filters, filterWildcards, name);
-                return current.length === entries.length && current.every((entry, index) => entry === entries[index]);
-            });
-        },
-        hasAction(name?: string, fn?: HookFn) {
-            return has(actions, actionWildcards, name, fn);
-        },
-        removeAllCallbacks(priority?: number) {
-            removeAll(actions, actionWildcards, priority);
-            removeAll(filters, filterWildcards, priority);
-        },
-        currentPriority: readCurrentPriority,
-        onceAction(name, fn, priority) {
-            let settled = false;
-            const wrapper = (...args: unknown[]) => {
-                if (settled) return;
-                settled = true;
-                engine.removeAction(name, wrapper, priority);
-                const result = fn(...args);
-                if (isThenable(result)) {
-                    // Ensure async onceAction participates in doAction awaiting
-                    // and records failures instead of leaving unhandled rejections.
-                    return Promise.resolve(result).catch((error) => {
-                        recordError(name);
-                        logCallbackError(error, name, false);
-                    });
-                }
-                return result;
+    return createHookFacade(options, {
+        registerLegacy({ kind, name, fn, priority, acceptedArgs }) {
+            const index = indexes[kind];
+            const entry = {
+                name, fn,
+                priority: typeof priority === 'number' ? priority : DEFAULT_PRIORITY,
+                acceptedArgs: normalizeAcceptedArgs(acceptedArgs),
+                sequence: ++sequence,
             };
-
-            engine.addAction(name, wrapper, priority);
-            return () => engine.removeAction(name, wrapper, priority);
-        },
-        on(name, fn, opts) {
-            const kind = resolveOnKind(name, opts?.kind);
-            const priority = opts?.priority;
-            const acceptedArgs = opts?.acceptedArgs;
-
-            if (kind === 'filter') {
-                engine.addFilter(name, fn, priority, acceptedArgs);
-                return () => engine.removeFilter(name, fn, priority);
+            if (name.includes('*')) {
+                index.wildcards.push({ ...entry, matcher: getRegex(name) });
+            } else {
+                const entries = index.exact.get(name) ?? [];
+                entries.push(entry);
+                index.exact.set(name, entries);
             }
-
-            engine.addAction(name, fn, priority, acceptedArgs);
-            return () => engine.removeAction(name, fn, priority);
         },
-        off(disposer) {
-            if (!options.onOffError) {
-                disposer();
+        removeLegacy({ kind, name, fn, priority }) {
+            const index = indexes[kind];
+            const removing = index.forRemoval(name, fn, typeof priority === 'number' ? priority : undefined);
+            if (!removing.length) return;
+            if (name.includes('*')) {
+                index.wildcards.splice(index.wildcards.indexOf(removing[0]!), 1);
                 return;
             }
-
-            try {
-                disposer();
-            } catch (error) {
-                options.onOffError(error);
+            const removed = new Set(removing);
+            const remaining = index.exact.get(name)!.filter(entry => !removed.has(entry));
+            if (remaining.length) index.exact.set(name, remaining);
+            else index.exact.delete(name);
+        },
+        removeAllLegacy(priority) {
+            for (const { exact, wildcards } of Object.values(indexes)) {
+                if (priority === undefined) {
+                    exact.clear();
+                    wildcards.length = 0;
+                    continue;
+                }
+                for (const [name, entries] of exact) {
+                    const remaining = entries.filter(entry => entry.priority !== priority);
+                    if (remaining.length) exact.set(name, remaining);
+                    else exact.delete(name);
+                }
+                for (let i = wildcards.length - 1; i >= 0; i--) {
+                    if (wildcards[i]!.priority === priority) wildcards.splice(i, 1);
+                }
             }
         },
-        _diagnostics: diagnostics,
-    };
-
-    return engine;
+        matching: (kind, name) => indexes[kind].matching(name),
+        has(kind, name, fn) {
+            return name ? indexes[kind].has(name, fn) : count(indexes[kind]) > 0;
+        },
+    }, diagnostics, createHookDispatch(options, recordError, recordTiming));
 }

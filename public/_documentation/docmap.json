@@ -68,7 +68,7 @@
                     "category": "Development",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Register trusted source UI, check pending sidebar navigation, and release registrations on teardown."
+                    "summary": "Register trusted source UI, use the legacy pane header, check sidebar navigation, and release registrations on teardown."
                 },
                 {
                     "name": "source-map.md",

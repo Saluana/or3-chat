@@ -116,6 +116,50 @@ describe('ContributionRegistry', () => {
         expect(contributions.snapshot(undefined).map((value) => value.id)).toEqual(['second', 'third', 'first']);
     });
 
+    it('keeps a failed first registration invisible but preserves its order on retry', () => {
+        const now = vi.fn(() => 1).mockImplementationOnce(() => { throw new Error('clock failed'); });
+        const contributions = new ContributionRegistry<string>({
+            activationTable: new ActivationTable(),
+            getId: value => value,
+            now,
+        });
+        expect(() => contributions.registerLegacy({ value: 'a' })).toThrow('clock failed');
+        expect(contributions.listLegacyIds()).toEqual([]);
+        expect(contributions.projectionRevision).toBe(0);
+        contributions.registerLegacy({ value: 'b' });
+        contributions.registerLegacy({ value: 'a' });
+        expect(contributions.listLegacyIds()).toEqual(['b', 'a']);
+        expect(contributions.snapshot(undefined)).toEqual(['a', 'b']);
+    });
+
+    it.each(['handle', 'owner', 'batch'])('releases legacy order on %s cleanup without disturbing managed records', (mode) => {
+        const table = new ActivationTable();
+        const contributions = new ContributionRegistry<{ id: string; label: string }>({
+            activationTable: table,
+            getId: (value) => value.id,
+        });
+        const register = (id: string, label = id) => contributions.registerLegacy({ value: { id, label } });
+        const labels = () => contributions.snapshot(undefined).map(item => item.label);
+        register('a');
+        register('b');
+        const managed = Symbol('managed');
+        contributions.stage({
+            owner: managed,
+            pluginId: 'plugin',
+            generation: 1,
+            values: [{ value: { id: 'a', label: 'managed' } }],
+        });
+        table.publish({ pluginId: 'plugin', expected: undefined, next: managed });
+        const current = register('a', 'replacement');
+        expect(labels()).toEqual(['replacement', 'b']);
+        if (mode === 'handle') expect(current.dispose()).toBe(true);
+        if (mode === 'owner') expect(contributions.removeOwner(current.owner)).toBe(1);
+        if (mode === 'batch') expect(contributions.unregisterLegacyBatch(['a', 'a', 'missing'])).toBe(1);
+        expect(labels()).toEqual(['b', 'managed']);
+        register('a', 'new');
+        expect(labels()).toEqual(['b', 'new']);
+    });
+
     it('removing an old owner cannot remove the current same-id generation', () => {
         const table = new ActivationTable();
         const contributions = registry(table);
