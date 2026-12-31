@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
-const props = withDefaults(defineProps<{ item: { text: string; fileNames: string[]; quotes?: unknown[] }; busy?: boolean; focus?: boolean }>(), { focus: true });
-const emit = defineEmits<{ finish: [text?: string] }>();
+const props = withDefaults(defineProps<{ item: { id?: string; text: string; fileNames: string[]; quotes?: unknown[] }; busy?: boolean; focus?: boolean }>(), { focus: true });
+const emit = defineEmits<{ finish: [text?: string]; draft: [id: string, text: string] }>();
 const text = ref(props.item.text);
+watch(text, value => {
+    if (props.item.id) emit('draft', props.item.id, value);
+}, { flush: 'sync' });
 const editor = ref<HTMLTextAreaElement>();
 const canSave = computed(() => !props.busy && Boolean(
     text.value.trim() || props.item.fileNames.length || props.item.quotes?.length

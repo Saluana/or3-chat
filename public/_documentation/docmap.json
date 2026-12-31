@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, switch between Stop and Send while typing, queue and edit follow-ups with keyboard shortcuts, recover after a queue storage failure, steer a reply, enable decision-model system prompt selection, use the warning icon beside Send, attach removable file thumbnails, reference documents inline, configure per-chat plugin and connector switches, pin chats and documents, recover drafts and saved work, and review or restore older copies in Saved drafts and reuse reasoning settings. Confirm IME text before choosing mentions, tags or widgets."
+                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, switch between Stop and Send while typing, queue and edit follow-ups with keyboard shortcuts, resume an unfinished queue edit after switching chats, recover after a queue storage failure, steer a reply, enable decision-model system prompt selection, use the warning icon beside Send, attach removable file thumbnails, reference documents inline, configure per-chat plugin and connector switches, pin chats and documents, recover drafts and saved work, and review or restore older copies in Saved drafts and reuse reasoning settings. Confirm IME text before choosing mentions, tags or widgets."
                 },
                 {
                     "name": "command-palette.md",

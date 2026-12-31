@@ -394,6 +394,42 @@ describe('ChatInputDropper', () => {
         useWorkspaceTabDrafts().clear();
     });
 
+    it('recovers unfinished queue typing after switching chats without sending or changing the saved message', async () => {
+        const previous = process.client; process.client = true;
+        const reply = deferred<SendResult>();
+        const threadId = crypto.randomUUID();
+        const noticesTarget = document.createElement('div');
+        const wrapper = mountComposer({
+            props: { noticesTarget, loading: true, streaming: true, threadId, queueAfter: reply.promise },
+        });
+        const field = () => noticesTarget.querySelector<HTMLTextAreaElement>('[aria-label="Queued message"]');
+        try {
+            await flushPromises();
+            (wrapper.vm as unknown as { setText(text: string): void }).setText('Original follow-up');
+            await vi.waitFor(() => expect(wrapper.get<HTMLButtonElement>('[aria-label="Send after this reply"]').element.disabled).toBe(false));
+            await wrapper.get('[aria-label="Send after this reply"]').trigger('click');
+            await vi.waitFor(() => expect(noticesTarget.textContent).toContain('Original follow-up'));
+            noticesTarget.querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click();
+            await flushPromises();
+            field()!.value = 'Long correction in progress';
+            field()!.dispatchEvent(new Event('input', { bubbles: true }));
+            await wrapper.setProps({ threadId: 'different', streaming: false, loading: false, queueAfter: undefined });
+            expect(field()).toBeNull();
+            reply.resolve({ status: 'complete', requestId: 'first', userMessageId: 'u', assistantMessageId: 'a' });
+            await flushPromises();
+            await wrapper.setProps({ threadId });
+            expect(field()?.value).toBe('Long correction in progress');
+            expect(wrapper.emitted('send')).toBeUndefined();
+            field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            await flushPromises();
+            expect(noticesTarget.textContent).toContain('Original follow-up');
+            expect(noticesTarget.querySelector('[data-status="held"]')).not.toBeNull();
+            noticesTarget.querySelector<HTMLButtonElement>('[aria-label="Remove queued message"]')!.click();
+        } finally {
+            wrapper.unmount(); process.client = previous;
+        }
+    });
+
     it('never injects a queued follow-up into a new conversation during an asynchronous send hook', async () => {
         const client = process.client;
         process.client = true;

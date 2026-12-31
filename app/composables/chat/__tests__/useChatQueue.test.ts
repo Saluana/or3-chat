@@ -128,6 +128,40 @@ describe('ordinary chat follow-ups', () => {
             expect(q.items.value[0]?.state).toBe('held');
         });
 
+    it('transfers a dirty queue edit once, preserving the original until Save and clearing it on sign-out', async () => {
+        const a = mountQueue();
+        const reply = pending();
+        a.enqueue(draft('original'), reply.promise);
+        const id = a.items.value[0]!.id;
+        a.edit(id);
+        a.updateEdit(id, 'unfinished');
+        const peer = mountQueue(a.thread);
+        expect(peer.editing.value).toBeUndefined();
+        a.account.value = 'B';
+        expect(a.editing.value).toBeUndefined();
+        expect(peer.editing.value?.text).toBe('unfinished');
+        expect(peer.items.value[0]?.text).toBe('original');
+        reply.resolve(complete); await flushPromises();
+        expect(a.send).not.toHaveBeenCalled();
+        expect(peer.send).not.toHaveBeenCalled();
+        peer.finishEdit('revised');
+        expect(peer.items.value[0]?.text).toBe('revised');
+        peer.edit(id);
+        peer.updateEdit(id, 'only while signed in');
+        peer.close();
+        const restored = mountQueue(a.thread);
+        expect(restored.editing.value?.text).toBe('only while signed in');
+        const key = CHAT_QUEUE_PREFIX + JSON.stringify(['workspace-A', a.thread]);
+        const saved = sessionStorage.getItem(key)!;
+        expect(saved).not.toContain('only while signed in');
+        restored.close();
+        clearChatQueueSession();
+        sessionStorage.setItem(key, saved);
+        const login = mountQueue(a.thread);
+        expect(login.editing.value).toBeUndefined();
+        expect(login.items.value[0]?.text).toBe('revised');
+    });
+
     it('requires manual send after remount, preserves quoted text and prevents duplicate consumers', async () => {
         const q = mountQueue();
         const first = pending();

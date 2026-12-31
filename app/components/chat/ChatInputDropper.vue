@@ -32,7 +32,7 @@
                 @send="sendQueuedMessage" @edit="chatQueue.edit" @remove="removeQueued">
                 <template #editor>
                     <ChatQueuedEditor v-if="queueEditor" :key="queueEditor.id" :item="queueEditor"
-                        @finish="chatQueue.finishEdit" />
+                        :focus="!queueEditor.resumed" @draft="chatQueue.updateEdit" @finish="chatQueue.finishEdit" />
                 </template>
             </ChatQueuedMessages>
         </Teleport>

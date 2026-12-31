@@ -5,7 +5,7 @@ import {
     deserializeWorkspaceDraft, resolveDraftAttachment, serializeWorkspaceDraft,
     type WorkspaceChatTabDraft, type WorkspaceDraftScope,
 } from '~/composables/core/useWorkspaceTabDrafts';
-import { CHAT_QUEUE_PREFIX, chatQueueEpoch } from '~/utils/chat/queue-session';
+import { CHAT_QUEUE_PREFIX, chatQueueEdits, chatQueueEpoch } from '~/utils/chat/queue-session';
 import { newId } from '~/db/util';
 import { getWorkspaceGeneration } from '~/db/client';
 import { hasDurableSendAcceptance, type SendResult } from '~/utils/chat/types';
@@ -28,7 +28,7 @@ interface Queue {
     items: Entry[];
     epoch: number;
     panes: number;
-    editing?: { id: string; pane: symbol };
+    editing?: { id: string; pane: symbol; resumed?: boolean };
     owner?: symbol;
     steer?: string;
 }
@@ -81,7 +81,9 @@ export function useChatQueue(options: {
         const q = queue.value;
         if (q?.editing?.pane !== owner) return;
         const entry = q.items.find(item => item.id === q.editing?.id);
-        return entry && { ...describe(entry), text: entry.draft.text, quotes: entry.draft.quotes };
+        const edit = chatQueueEdits.get(q.key);
+        return entry && { ...describe(entry), text: edit?.id === entry.id ? edit.text : entry.draft.text,
+            quotes: entry.draft.quotes, resumed: q.editing.resumed };
     });
     // Persist before clearing the composer or making a request. A failed write
     // must leave the draft in its original location.
@@ -117,11 +119,11 @@ export function useChatQueue(options: {
     function release() {
         const q = queue.value;
         if (!q) return;
-        if (q.owner === owner) hold(q);
+        queue.value = undefined;
+        if (q.owner === owner || (q.editing?.pane === owner && chatQueueEdits.has(q.key))) hold(q);
         if (q.editing?.pane === owner) q.editing = undefined;
         q.panes--;
         forgetUnused(q);
-        queue.value = undefined;
     }
     watch([key, chatQueueEpoch], ([id, epoch]) => {
         release();
@@ -135,6 +137,16 @@ export function useChatQueue(options: {
     watch(options.active, active => {
         if (!active && queue.value?.owner === owner) hold();
     }, { flush: 'sync' });
+    // Only an active pane may reclaim the unfinished editor. Never turn the
+    // buffer into a queued send until the user explicitly saves it.
+    watch([queue, options.active, () => queue.value?.editing], () => {
+        const q = queue.value;
+        if (!q || q.editing || !options.active()) return;
+        const edit = chatQueueEdits.get(q.key);
+        if (edit && q.items.some(row => row.id === edit.id && row.state !== 'sending')) {
+            q.editing = { id: edit.id, pane: owner, resumed: true };
+        }
+    }, { immediate: true, flush: 'sync' });
     onScopeDispose(release);
 
     // A resolved send promise, never a change in the loading flag, advances
@@ -236,6 +248,14 @@ export function useChatQueue(options: {
         if (q && !q.editing && q.items.some(item => item.id === id && item.state !== 'sending'))
             q.editing = { id, pane: owner };
     }
+    function updateEdit(id: string, text: string) {
+        const q = queue.value;
+        if (!q || q.editing?.pane !== owner || q.editing.id !== id || q.epoch !== chatQueueEpoch.value) return;
+        const entry = q.items.find(row => row.id === id);
+        if (!entry) return;
+        if (text === entry.draft.text) chatQueueEdits.delete(q.key);
+        else chatQueueEdits.set(q.key, { id, text });
+    }
     function finishEdit(text?: string) {
         const q = queue.value;
         if (!q || q.editing?.pane !== owner) return;
@@ -253,6 +273,7 @@ export function useChatQueue(options: {
             }
             if (!save(q, q.items.map(item => item === entry ? { ...item, draft } : item))) return;
         }
+        chatQueueEdits.delete(q.key);
         q.editing = undefined;
     }
     function remove(id: string) {
@@ -269,7 +290,7 @@ export function useChatQueue(options: {
             save(q, copy);
         };
     }
-    return { items, editing, enqueue, prioritize, send, edit, finishEdit, remove, stop: () => hold(),
+    return { items, editing, enqueue, prioritize, send, edit, updateEdit, finishEdit, remove, stop: () => hold(),
         editingElsewhere: computed(() => !!queue.value?.editing && queue.value.editing.pane !== owner),
         steering: computed(() => !!queue.value?.steer) };
 }
