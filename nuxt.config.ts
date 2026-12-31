@@ -272,6 +272,11 @@ const pwaOpenRouterCallbackFallback = isStaticGenerateBuild
     ? '/openrouter-callback/index.html'
     : pwaOfflineShell;
 
+// A leading dot in allowedHosts would also allow every subdomain.
+const trialHost = process.env.OR3_MCP_ORIGIN?.match(
+    /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)*)$/
+)?.[1];
+
 export default defineNuxtConfig({
     // The Clerk instance may be shared with Marketplace. Change only this
     // host's in-app sign-in heading, not the identity provider's branding.
@@ -295,7 +300,13 @@ export default defineNuxtConfig({
         ? { plugins: [resolve(__dirname, 'tests/e2e/fixtures/connector-routing-plugin.client.ts')] }
         : {}),
     ...(process.env.OR3_DOT_TRIAL === 'true' && process.env.NODE_ENV !== 'production'
-        ? { buildDir: resolve(__dirname, '.nuxt-dot-trial') }
+        ? {
+            buildDir: resolve(__dirname, '.nuxt-dot-trial'),
+            // The isolated gateway preserves its HTTPS host during dev server reloads.
+            ...(trialHost && {
+                devServer: { allowedHosts: [trialHost] },
+            }),
+        }
         : process.env.OR3_PLUGIN_WATCH_ROOT && process.env.OR3_PLUGIN_DEV_PROFILE
         ? { buildDir: resolve(__dirname, '.nuxt-plugin-dev', basename(process.env.OR3_PLUGIN_DEV_PROFILE)) }
         : process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true'

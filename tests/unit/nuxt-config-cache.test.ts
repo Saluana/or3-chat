@@ -195,3 +195,21 @@ describe('Nuxt config cache headers', () => {
         }
     });
 });
+
+it.each([
+    ['https://trial.example.org', ['trial.example.org']],
+    ['https://.example.org', undefined],
+    ['invalid', undefined],
+    ['http://trial.example.org', undefined],
+] as const)('limits the Dot trial gateway to an exact HTTPS host for %s', async (origin, hosts) => {
+    vi.resetModules();
+    vi.stubEnv('OR3_DOT_TRIAL', 'true');
+    vi.stubEnv('OR3_MCP_ORIGIN', origin);
+    try {
+        const { default: config } = await import('../../nuxt.config');
+        expect(config.devServer?.allowedHosts).toEqual(hosts);
+    } finally {
+        vi.unstubAllEnvs();
+        vi.resetModules();
+    }
+});
