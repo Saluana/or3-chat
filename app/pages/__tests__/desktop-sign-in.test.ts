@@ -503,3 +503,33 @@ it.each(['setup', 'unsupported', 'locked'])('keeps remote PIN setup reversible o
     }
     expect(forgetOwner).not.toHaveBeenCalled();
 });
+
+it.each([false, true])('waits for the network instead of polling an offline phone (already offline %s)', async offline => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(!offline);
+    onTestFinished(() => { online.mockRestore(); vi.useRealTimers(); });
+    const fetch = vi.fn(async () => {
+        if (!navigator.onLine) throw new TypeError('Offline');
+        return Response.json(host);
+    }).mockRejectedValueOnce(new TypeError('Connection lost'));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openOwner).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate();
+    expect(gate.page.value).toBe('unavailable');
+    online.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(120_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
+    // A manual retry remains possible when the browser misreports connectivity.
+    await gate.connect();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(ready).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(gate.page.value).toBe('workspace');
+});

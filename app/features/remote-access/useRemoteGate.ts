@@ -77,9 +77,10 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     function retry() {
         shouldRetry = true;
         clearTimeout(timer);
-        if (document.hidden || ending) return;
+        if (document.hidden || ending || navigator.onLine === false) return;
         const delay = RECONNECT_MS[Math.min(++attempts, RECONNECT_MS.length - 1)];
-        timer = setTimeout(connect, delay);
+        // The network can drop during backoff. Use the same checks as a foreground wake.
+        timer = setTimeout(resume, delay);
     }
 
     function failed(error: unknown, signal: AbortSignal) {
@@ -405,7 +406,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             if (page.value === 'workspace') page.value = 'connecting';
             clearTimeout(timer);
         } else if (liveAccount && controller) void check();
-        else if (!controller && shouldRetry) void connect();
+        else if (!controller && shouldRetry && navigator.onLine !== false) void connect();
     }
     onMounted(() => {
         if (location.hash === '#owner') role = 'owner';
