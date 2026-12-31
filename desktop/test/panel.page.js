@@ -11,7 +11,7 @@ const server = async (what, origin) => (await fetch(`${control}/${what}?${origin
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const find = (name) => document.querySelector(`[data-${name}]`);
 async function until(check, what) {
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < (name.startsWith('packaged: ') ? 850 : 300); i++) {
         const found = await check();
         if (found) return found;
         await wait(20);
@@ -28,10 +28,10 @@ async function click(name) {
     await wait(50);
 }
 async function type(origin) {
-    const input = await until(() => document.querySelector('input'), 'the address');
+    const input = await until(() => document.querySelector('input[type="url"]:enabled'), 'the address');
     input.value = origin;
     input.dispatchEvent(new Event('input'));
-    await wait(50);
+    await until(() => find('continue')?.disabled === false, 'Continue to accept the address');
     await click('continue');
 }
 const asked = (origin) => until(() => server('waiting', origin), 'the question');
@@ -85,9 +85,19 @@ async function ready() {
     same([input.disabled, find('cancel-sign-in'), document.querySelector('[role=alert]')], [false, null, null], 'the form');
 }
 async function reaches(origin) {
-    await until(async () => (await state()).origin === origin, origin);
-    const now = await state();
-    same([now.saved, now.front], [origin, 'workspace'], 'the new server');
+    // During recovery the origin already matches while the offline screen is still up.
+    const now = await until(async () => {
+        const current = await state();
+        return current.origin === origin && current.front === 'workspace' && current;
+    }, `the workspace at ${origin}`);
+    same(now.saved, origin, 'the saved server');
+}
+
+async function createLocal() {
+    await click('forget-server');
+    await click('own-server');
+    same(await window.__OR3_DESKTOP__.localServer(), 'absent', 'fresh installation');
+    await click('start-local-server');
 }
 
 const tests = {};
@@ -120,6 +130,78 @@ for (const button of ['back', 'workspace', 'cancel-sign-in']) {
     };
 }
 Object.assign(tests, {
+    'packaged: sign in to the staged SQLite server': async () => {
+        // An existing selection opens the server’s own login screen, bypassing the first-run picker.
+        await click('switch-server');
+        await until(() => find('start-local-server'), 'local setup on Switch server');
+        same((await state()).saved, A, 'previous workspace retained until the switch');
+        await click('start-local-server');
+        await until(() => act('access-cookie'), 'the Basic Auth session');
+        const loaded = async () => (await state()).loaded && (await state()).path === '/';
+        await until(loaded, 'the workspace');
+        same(await act('sign-out'), 200, 'sign out');
+        await until(async () => !(await act('access-cookie')), 'cleared cookies');
+        await act('crash-local');
+        await click('try-server');
+        await until(loaded, 'the signed-out workspace');
+        same(await act('access-cookie'), false, 'resume leaves the person signed out');
+        await act('page-sign-in');
+        await until(() => act('access-cookie'), 'the requested new session');
+        await until(loaded, 'the signed-in workspace');
+        await act('screen settings');
+        await click('server-actions');
+        await click('forget-server');
+        await until(async () => !(await state()).saved, 'workspace removal');
+    },
+    'local: open the picker from View with a workspace already selected': async () => {
+        same(await act('switch-menu'), true, 'View menu action');
+        await until(() => find('start-local-server'), 'local setup from the menu');
+        same((await state()).saved, A, 'saved workspace');
+        await click('start-local-server');
+        await until(async () => (await state()).signedIn, 'signed-in cookie');
+        same((await window.__OR3_DESKTOP__.server()).managedLocal, true, 'managed local workspace');
+        same((await window.__OR3_DESKTOP__.server()).workspaceAgents, true, 'managed server enables workspace chats');
+        same(await window.__OR3_DESKTOP__.manageLocalServer('stop'), 'cancelled', 'hidden settings cannot stop the server');
+    },
+    'local: sign in, recover from a crash and keep data on Remove': async () => {
+        await createLocal();
+        await until(async () => (await state()).signedIn, 'signed-in cookie');
+        const saved = (await state()).saved;
+        same(saved.startsWith('https://127.0.0.1:'), true, 'managed address');
+        same((await window.__OR3_DESKTOP__.server()).managedLocal, true, 'on this Mac');
+        same(await window.__OR3_DESKTOP__.localServer(), 'running', 'process started');
+        await act('crash-local');
+        await click('try-server');
+        await reaches(saved);
+        await until(async () => (await state()).path === '/', 'resume without automatic owner sign-in');
+        await act('screen settings');
+        await click('server-actions');
+        await click('forget-server');
+        await until(async () => (await state()).stopped, 'EOF');
+        same((await state()).manifest, true, 'retained installation');
+        const stale = await window.__OR3_DESKTOP__.server({ action: 'signIn', address: saved });
+        same(stale.problem, 'unreachable', 'a typed address cannot reuse trust after shutdown');
+        await click('own-server');
+        await until(() => find('start-local-server')?.textContent.trim() === 'Start local server', 'restart button');
+    },
+    'local: wrong certificate cannot open the workspace': async () => {
+        await createLocal();
+        await until(async () => (await state()).stopped, 'rejected and stopped');
+        same((await state()).saved, '', 'no saved workspace');
+        same((await state()).signedIn, false, 'no credentials');
+    },
+    'local: replaced certificate after preflight never receives the handoff': async () => {
+        await createLocal();
+        await until(() => find('try-server'), 'offline after certificate replacement');
+        same((await state()).signedIn, false, 'no credentials');
+    },
+    'local: cancel stops the pending child': async () => {
+        await createLocal();
+        await until(async () => (await state()).manifest, 'process startup');
+        await click('cancel-sign-in');
+        await until(async () => (await state()).stopped, 'cancelled process');
+        same((await state()).saved, '', 'no saved workspace');
+    },
     'choose a local server at login': async () => {
         await click('forget-server');
         await click('own-server');

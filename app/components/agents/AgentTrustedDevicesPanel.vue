@@ -14,13 +14,14 @@ import { desktopBridge, linkPageUrl } from '~/features/desktop/shell';
 import { useServer } from '~/features/desktop/useServer';
 import './agent-rows.css';
 import DeviceSyncArt from '~/components/ui/DeviceSyncArt.vue';
+import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 import { refocus } from './link/refocus';
 import { relativeTime } from '~~/shared/agents/copy';
 import { agentNames } from '~~/shared/agents/names';
 import { linkErrorText, UNLOCK_MINUTES, type LinkedDevice, type LinkedDeviceChange, type LinkOffer } from '../../../packages/agent-link/src/contract';
 
 defineOptions({ inheritAttrs: false });
-const props = defineProps<{ computerName?: string; linkingDisabled?: boolean; standalone?: boolean }>();
+const props = defineProps<{ computerName?: string; linkingDisabled?: boolean; standalone?: boolean; dashboard?: boolean }>();
 
 const session = useAgentSession();
 const onHost = isHostClient();
@@ -150,6 +151,9 @@ const ended = computed(() => {
 const firstLink = computed(() => props.standalone && !devices.value.length &&
     link.value.phase !== 'waiting' && link.value.phase !== 'code');
 const retryLabel = computed(() => link.value.phase === 'ended' && link.value.reason !== 'cancelled' ? 'Try again' : 'Link your device');
+const linkRow = computed(() => props.dashboard && signedIn.value && !devices.value.length &&
+    link.value.phase === 'off' && !error.value && !notice.value);
+const trustMessage = 'Only link devices on an OR3 site you trust.';
 
 function askRemove(deviceId: string) {
     confirmingRemove.value = deviceId;
@@ -230,7 +234,7 @@ const linked = computed(() => {
 </script>
 
 <template>
-    <div ref="root" class="devices">
+    <div ref="root" class="devices" :class="{ 'dashboard-list-body': dashboard && !linkRow }">
         <p v-if="!onHost" class="devices__muted">Do this on {{ host }}.</p>
         <template v-else>
             <p v-if="error" role="alert" class="devices__error">{{ error }}</p>
@@ -369,16 +373,19 @@ const linked = computed(() => {
                     <p v-if="bridge && !signedIn" class="devices__muted">
                         This opens <strong>{{ site }}</strong> in your browser.
                     </p>
-                    <div class="devices__actions">
+                    <DashboardListRow v-if="linkRow" data-link-device icon-token="glyph.smartphone" label="Link device"
+                        :description="trustNotice ? trustMessage : 'Use your agents on another device'"
+                        :disabled="busy !== '' || session.state.status !== 'ready'" @click="startLinking" />
+                    <div v-else class="devices__actions">
                         <UButton :size="firstLink ? 'lg' : 'sm'" color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
                             :loading="busy === 'start'" :disabled="busy !== '' || session.state.status !== 'ready'"
                             @click="startLinking">{{ retryLabel }}</UButton>
                     </div>
                 </template>
 
-                <p v-if="trustNotice && !devices.length" class="devices__trust">
+                <p v-if="trustNotice && !devices.length && !linkRow" class="devices__trust">
                     <UIcon :name="iconShield" class="devices__trust-icon" aria-hidden="true" />
-                    Only link devices on an OR3 site you trust.
+                    {{ trustMessage }}
                 </p>
             </section>
 

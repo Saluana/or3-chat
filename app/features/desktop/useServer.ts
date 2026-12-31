@@ -56,7 +56,7 @@ export function useServer() {
     /** What the last try ran into. It may be about another address than the server in use. */
     const failed = ref<ServerStatus>();
     const typed = ref(false);
-    const doing = ref<'' | 'checking' | 'signing-in' | 'busy'>('');
+    const doing = ref<'' | 'checking' | 'signing-in' | 'starting' | 'busy'>('');
     let tries = 0;
 
     /** Checks the address, then opens the browser. True once the workspace is on screen. */
@@ -73,6 +73,20 @@ export function useServer() {
             result = await ask({ action: 'signIn', address: found.origin });
             if (mine !== tries) return false;
         }
+        return complete(result);
+    }
+    async function startLocal() {
+        if (doing.value) return false;
+        const mine = ++tries;
+        failed.value = undefined;
+        typed.value = false;
+        doing.value = 'starting';
+        const result = await desktopBridge()?.startLocalServer?.().catch(() => undefined);
+        if (mine !== tries) return false;
+        if (!result?.inUse && !result?.problem) return complete(undefined);
+        return complete(result);
+    }
+    async function complete(result: ServerStatus | undefined) {
         doing.value = '';
         if (!result || result.problem) {
             failed.value = result ?? { origin: '', inUse: false, old: false, problem: 'sign_in' };
@@ -92,11 +106,12 @@ export function useServer() {
     }
     /** Going elsewhere drops the try, so a late answer can't change servers behind the person's back. */
     function leave() {
-        if (doing.value === 'signing-in') cancel();
+        if (doing.value === 'signing-in' || doing.value === 'starting') cancel();
         else if (doing.value === 'checking') abandonCheck();
     }
     // Closing Settings lets a sign-in already in the browser finish.
     onScopeDispose(() => {
+        if (doing.value === 'starting') cancel();
         if (doing.value === 'checking') abandonCheck();
     });
     /** Opens the workspace. After a problem it looks first, so a failure stays on this screen. */
@@ -142,7 +157,7 @@ export function useServer() {
     onMounted(readServer);
 
     return {
-        status, failed, doing, refresh: readServer, signIn, cancel, abandonCheck, leave, open, openChat, forget,
+        status, failed, doing, refresh: readServer, signIn, startLocal, cancel, abandonCheck, leave, open, openChat, forget,
         host: computed(() => hostOf(status.value?.origin ?? USUAL_ORIGIN)),
         inUse: computed(() => status.value?.inUse === true),
         /** Most people never need to see an address. */

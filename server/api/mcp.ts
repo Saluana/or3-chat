@@ -1,3 +1,4 @@
+import { isPull } from '../mcp/clients';
 import { pollMuse } from '../mcp/muse';
 import { defineEventHandler, createError, getHeader, setResponseHeader } from 'h3';
 import { readLimitedJsonBody } from '../utils/security/limited-json-body';
@@ -43,7 +44,7 @@ const handleMcp = mcpHandler(async event => {
     return { body, register: server => {
         // ChatGPT scans tools at install time. Their calls still require owner confirmation.
         if (app.dot || grant.status !== 'confirm') registerInbox(server, access, audit, app, isMuse(grant.binding) ? event.node.res : undefined);
-        if (app.dot && !isMuse(grant.binding)) registerDot(server, app, access);
+        if (app.dot && !isPull(grant.binding)) registerDot(server, app, access);
     } };
 });
 

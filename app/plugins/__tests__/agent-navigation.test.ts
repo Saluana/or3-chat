@@ -260,3 +260,31 @@ it('detects logout even when the workspace callback sees the account change firs
     expect(disconnect).toHaveBeenLastCalledWith('logout');
     disconnect.mockRestore();
 });
+
+
+it('opens the native chooser without enabling a managed workspace that opted out', async () => {
+    const showAgents = vi.fn();
+    vi.stubGlobal('defineNuxtPlugin', (plugin: unknown) => plugin);
+    vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+    vi.stubGlobal('__OR3_THIS_MAC__', { version: 1, managedLocal: true, showAgents, openPipe: vi.fn() });
+    const { default: navigation } = await import('../agent-navigation.client');
+    const scope = effectScope();
+    try {
+        saved = { deviceId: 'saved' };
+        trustedClient = visible.value = userEnabled.value = cloudOffered.value = false;
+        instanceEnabled.value = true;
+        clientKind = 'linked';
+        pages.length = 0;
+        scope.run(() => navigation({} as never));
+        expect(await pages[0]!.canActivate!({} as never)).toBe('handled');
+        expect(showAgents).toHaveBeenCalledOnce();
+        expect(userEnabled.value).toBe(false);
+    } finally {
+        scope.stop();
+        saved = undefined;
+        trustedClient = true;
+        clientKind = 'none';
+        instanceEnabled.value = false;
+        vi.unstubAllGlobals();
+    }
+});

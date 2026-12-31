@@ -4,6 +4,18 @@ Authenticated Cloud selects `@or3/secrets@0.1.3` by default. The managed single-
 
 The vault uses Bun 1.3.14, encrypted SQLite and a local Unix socket. It has no replication. Automatic provisioning supports one persistent Docker host, including multiple Node workers sharing that host's socket. Stateless serverless instances and independent hosts cannot share this vault. Use an appropriate replacement provider or explicitly disable it; a platform's Node preset alone does not establish persistent custody. The published `@or3/secrets` CLI requires exactly Bun 1.3.14. Docker bundles it separately. For source development, keep optional dependencies enabled during `bun install` so the launcher can use the matching platform binary alongside Bun 1.5.0. Source launches offer local development provisioning, attachment to an existing service, or an explicit opt-out before Nuxt starts.
 
+## Embedded SQLite on one host
+
+The [Mac app](/documentation/guides/experimental-mac-app#use-your-own-server) configures this mode for its local server. The authenticated Node server implements the existing secret store directly. It stores encrypted values in the `secrets` table of a private `secrets.sqlite` file, separate from auth, workspace sync and user exports. It requires no extra provider package or process.
+
+For a directly supervised authenticated Node 24 build, select `NUXT_SECRETS_PROVIDER=embedded` at runtime. Set `OR3_EMBEDDED_SECRETS_PATH` to an absolute private path outside the web root. Supply `OR3_SECRET_KEY` from a separate secret manager as 32 random bytes encoded as 64 lowercase hexadecimal characters. Keep the namespace stable. Leave external vault settings and the account deletion vault catalog unset.
+
+Set `OR3_EMBEDDED_SECRETS_INIT=true` **only for first creation**, then remove it. The containing directory must be owned by the server user with mode `0700` and the database uses mode `0600`. Startup checks an encrypted test record. Deep health checks it again. A missing database after initialization, wrong key or failed integrity check requires recovery. Switching providers does not migrate credentials.
+
+Stop the server for a consistent backup of all databases and files. Keep the matching key separately. Restore them together and verify deep health before serving requests. Older backups can restore deleted credentials and account state. The embedded store cannot detect a full rollback. Reconcile deletions before reconnecting users. There is no automatic key rotation. The filesystem configuration does not enable self-service account deletion.
+
+The following setup and CLI instructions apply to the separate vault service.
+
 ## Source launch setup and upgrades
 
 After updating a source checkout, run `bun install`, then `bun run dev`. With authentication enabled and vault settings missing, an interactive launch prompts before Nuxt starts:

@@ -1,6 +1,6 @@
 (() => {
     'use strict';
-    // OPTIONS is written by the shell: {origin, agents, signIn}.
+    // OPTIONS is written by the shell: {origin, agents, signIn, managedLocal}.
     const options = OPTIONS;
     if (window !== window.top || location.origin !== options.origin) return;
     const port = window.webkit.messageHandlers.or3mac;
@@ -19,6 +19,7 @@
     Object.defineProperty(window, '__OR3_THIS_MAC__', {
         value: Object.freeze({
             version: 1,
+            ...(options.managedLocal && { managedLocal: true }),
             ...(options.agents && {
                 showBird: (bindingId) => quietly({ cmd: 'showBird', bindingId }),
                 showRename: (bindingId) => quietly({ cmd: 'showRename', bindingId }),

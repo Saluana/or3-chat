@@ -454,7 +454,7 @@ describe('ChatInputDropper', () => {
         try {
             await flushPromises();
             mockFiles.value = [new NativeFile(['Some notes'], 'notes.md', { type: 'text/markdown' })] as unknown as FileList;
-            await vi.waitFor(() => expect(wrapper.find('[aria-label="Remove notes.md"]').exists()).toBe(true));
+            await vi.waitFor(() => expect(wrapper.get<HTMLButtonElement>('[aria-label="Send after this reply"]').element.disabled).toBe(false));
             const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; setText(text: string): void };
             expect(await vm.triggerSend()).toMatchObject({ status: 'accepted', requestId: 'queued' });
             vm.setText('Another draft');

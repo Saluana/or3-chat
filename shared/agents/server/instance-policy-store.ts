@@ -2,6 +2,7 @@
  * Server only. The instance "Agents" switch, stored beside other admin data.
  * It holds a boolean and a generation; never agent data or credentials.
  */
+import { env } from 'node:process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -27,7 +28,10 @@ export function createInstanceAgentsPolicyStore(directory: string) {
         try {
             content = await readFile(path, 'utf8');
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ...DEFAULT };
+            // The app starts a private loopback server. An existing administrator decision always wins.
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                return { ...DEFAULT, experimentalAgentsEnabled: env.OR3_MAC_MANAGED_LOCAL === 'true' };
+            }
             throw error;
         }
         try {

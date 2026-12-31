@@ -1,5 +1,5 @@
 import { accountScopes, forgetScope, verifyVaultInventory } from '../../secrets/account-catalog';
-import { accountVaultInventory, getActiveSecretStore, type SecretMeta, type SecretScope, type ServerSecretStore } from '../../secrets/registry';
+import { accountVaultInventory, embeddedInventory, getActiveSecretStore, type SecretMeta, type SecretScope, type ServerSecretStore } from '../../secrets/registry';
 import { isAccountClosed } from './registry';
 import type { ClosurePrincipal, ClosureScope } from './sqlite';
 
@@ -8,6 +8,7 @@ function proof(ok: unknown): asserts ok {
 }
 
 export function requireVaultClosureReady(): void {
+    if (embeddedInventory()) return;
     const binding = accountVaultInventory();
     if (!binding) return;
     proof(getActiveSecretStore());
@@ -51,6 +52,11 @@ async function sweep(store: ServerSecretStore, scope: SecretScope, remove: boole
 export async function eraseAccountSecrets(subject: ClosurePrincipal, _scope: ClosureScope): Promise<void> {
     const ownerUserId = subject.userId;
     proof(ownerUserId && isAccountClosed(ownerUserId));
+    const embedded = embeddedInventory();
+    if (embedded) {
+        embedded.eraseOwner(ownerUserId);
+        return;
+    }
     const binding = accountVaultInventory();
     if (!binding) return;
     const store = getActiveSecretStore();

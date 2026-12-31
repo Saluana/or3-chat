@@ -1,4 +1,5 @@
 import { beginVaultWrite, type VaultInventory } from './account-catalog';
+import type { EmbeddedSecretStore } from './embedded';
 import { accountFencingActive, assertUserOpen } from '../utils/account-deletion/registry';
 import { createError } from 'h3';
 import { useRuntimeConfig } from '#imports';
@@ -29,7 +30,17 @@ export function getActiveSecretStore(): ServerSecretStore | null {
     const config = useRuntimeConfig();
     const secrets = config.secrets as typeof config.secrets | undefined;
     if (!store && secrets?.provider) throw createError({ statusCode: 503, statusMessage: 'Secret provider unavailable' });
-    return store ? guardSecrets(store) : null;
+    return store ? guardSecrets(store, secrets?.provider === 'embedded') : null;
+}
+
+/** Privileged maintenance only. Ordinary credential consumers get the scoped API below. */
+export function embeddedInventory(): Pick<EmbeddedSecretStore, 'databaseId' | 'eraseOwner' | 'ownerScopes'> | undefined {
+    const config: Partial<ReturnType<typeof useRuntimeConfig>> = useRuntimeConfig();
+    if (config.secrets?.provider !== 'embedded') return;
+    const store = registry.getActive() as Partial<EmbeddedSecretStore> | null;
+    if (!store?.databaseId || !store.eraseOwner || !store.ownerScopes)
+        throw createError({ statusCode: 503, statusMessage: 'Account credential inventory unavailable' });
+    return { databaseId: store.databaseId, eraseOwner: store.eraseOwner, ownerScopes: store.ownerScopes };
 }
 
 /** Existing deployments without an enrolled vault continue using the provider directly. */
@@ -37,23 +48,30 @@ export function accountVaultInventory(): VaultInventory | undefined {
     const config: Partial<ReturnType<typeof useRuntimeConfig>> = useRuntimeConfig();
     const settings = config.secrets;
     const path = process.env.OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH;
-    if (!settings?.provider && !path) return;
+    if ((!settings?.provider || settings.provider === 'embedded') && !path) return;
     if (!path || settings?.provider !== 'or3-secrets' || !settings.namespace || !settings.vaultId)
         throw createError({ statusCode: 503, statusMessage: 'Account credential inventory unavailable' });
     return { path, namespace: settings.namespace, vaultId: settings.vaultId };
 }
 
-function guardSecrets(store: ServerSecretStore): ServerSecretStore {
-    if (!process.env.OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH && !accountFencingActive()) return store;
+function guardSecrets(store: ServerSecretStore, embedded: boolean): ServerSecretStore {
+    if (!embedded && !process.env.OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH && !accountFencingActive()) return store;
     return {
         available: context => store.available(context),
         inspect: (input, context) => store.inspect(input, context),
         list: (input, context) => store.list(input, context),
         delete: (input, context) => store.delete(input, context),
         async put(input, context) {
+            const check = () => assertUserOpen(input.scope.ownerUserId);
+            if (embedded) {
+                // Writes and owner erasure serialize in the same database.
+                check();
+                const saved = await store.put(input, context);
+                check();
+                return saved;
+            }
             const binding = accountVaultInventory();
             if (!binding) throw createError({ statusCode: 503, statusMessage: 'Account credential inventory unavailable' });
-            const check = () => assertUserOpen(input.scope.ownerUserId);
             const settle = beginVaultWrite(binding, input.scope, check);
             let saved;
             try { saved = await store.put(input, context); }

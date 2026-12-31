@@ -13,6 +13,7 @@ import { getActiveStorageGatewayAdapter, registerStorageGatewayPairing } from '.
 import { readVersionedStorageMode, requireUnenrolledStorage, versionedStorageScopeId } from '../../../../server/utils/storage/versioned-runtime-config';
 import { guardedPush, installVersionedWriteGuards } from '../../../../server/utils/storage/versioned-runtime-guards';
 import { hasAccountTable, deletionDigest } from '../../../../server/utils/account-deletion/journal';
+import { embeddedInventory } from '../../../../server/secrets/registry';
 import { registerWebhookStore } from '../../../../server/utils/webhooks/store/registry';
 import { durableWebhookStore } from '../../../../server/utils/account-deletion/webhooks';
 import { installDurableConnectionStore } from '../../../../server/utils/plugins/connections/store/sqlite-closure';
@@ -36,6 +37,11 @@ type Runtime = Parameters<typeof validateS3StorageConfig>[0];
 type Prepared = Omit<VersionedStorageDependencies, 'legacy' | 'sync' | 'gateway'>;
 
 function vaultBinding(vault?: Partial<Runtime['secrets']>) {
+    if (vault?.provider === 'embedded') {
+        const inventory = embeddedInventory();
+        if (!inventory) throw new Error('Missing embedded credential inventory.');
+        return deletionDigest(JSON.stringify(['embedded', vault.namespace, inventory.databaseId]));
+    }
     return deletionDigest(JSON.stringify([vault?.provider ?? '', vault?.namespace,
         vault?.vaultId, process.env.OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH]));
 }

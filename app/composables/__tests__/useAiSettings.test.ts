@@ -29,6 +29,7 @@ describe('useAiSettings', () => {
     });
 
     afterEach(async () => {
+        vi.unstubAllGlobals();
         dispose?.(); dispose = undefined;
         const name = getDb().name;
         setActiveWorkspaceDb(null);
@@ -50,6 +51,40 @@ describe('useAiSettings', () => {
         expect(typeof s.masterSystemPrompt).toBe('string');
         expect(s.defaultModelMode).toBe('lastSelected');
         expect(s.fixedModelId).toBeNull();
+    });
+
+    it.each([
+        ['127.0.0.1', true, true, true],
+        ['127.0.0.1', true, false, false],
+        ['127.0.0.1', false, true, false],
+        ['chat.example.org', true, true, false],
+    ] as const)('defaults Agents for %s with managed=%s and pipe=%s', async (hostname, managedLocal, pipe, enabled) => {
+        vi.stubGlobal('location', { protocol: 'https:', hostname });
+        vi.stubGlobal('__OR3_THIS_MAC__', { version: 1, showAgents: vi.fn(), managedLocal, openPipe: pipe ? vi.fn() : undefined });
+        const api = useAiSettings();
+        await api.ensureLoaded();
+        expect(api.settings.value.experimentalAgents).toBe(enabled);
+        await api.set({ masterSystemPrompt: 'unrelated' });
+        expect(api.settings.value.experimentalAgents).toBe(enabled);
+        const stored = JSON.parse((await getKvByName('ai_settings'))!.value!);
+        expect(stored.experimentalAgents).not.toBe(true);
+    });
+
+    it.each([false, undefined])('keeps managed window settings across loads with a stored choice of %s', async experimentalAgents => {
+        vi.stubGlobal('location', { protocol: 'https:', hostname: '127.0.0.1' });
+        vi.stubGlobal('__OR3_THIS_MAC__', { version: 1, showAgents: vi.fn(), managedLocal: true, openPipe: vi.fn() });
+        await setKvByName('ai_settings', JSON.stringify({ masterSystemPrompt: 'old', experimentalAgents }));
+        setActiveWorkspaceDb(null);
+        setActiveWorkspaceDb(workspace);
+        const api = useAiSettings();
+        await api.ensureLoaded();
+        expect(api.settings.value.experimentalAgents).toBe(experimentalAgents ?? true);
+        await api.set({ experimentalAgents: false });
+        await api.set({ masterSystemPrompt: 'new' });
+        setActiveWorkspaceDb(null);
+        setActiveWorkspaceDb(workspace);
+        await api.ensureLoaded();
+        expect(api.settings.value.experimentalAgents).toBe(false);
     });
 
     it('starts explicitly defaulted media tools in new chats and keeps saved chats, template exclusions and grants independent', async () => {

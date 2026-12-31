@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, provide, ref, watch } from 'vue';
 import { until } from '@vueuse/core';
 import AppModal from '~/components/ui/AppModal.vue';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { inAddAgent } from './AgentProviderLogo.vue';
 import AgentConnectList from './AgentConnectList.vue';
 import AgentCommand from './AgentCommand.vue';
 import AgentListSkeleton from './AgentListSkeleton.vue';
@@ -17,6 +18,7 @@ import { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ 'update:open': [open: boolean]; 'open-thread': [threadId: string] }>();
 
+provide(inAddAgent, true);
 const session = useAgentSession();
 const access = useAgentAccess();
 /** The Mac app's own rows: they can install, and there is nothing to switch on first. */
@@ -32,6 +34,18 @@ const cloudOffered = useCloudOffered();
 /** The agents of this computer, which only it can add. */
 const showLocal = computed(() => !cloudSetup.value && !linked &&
     (!cloudOffered.value || access.trustedClient || access.visible.value));
+const macPicker = inApp || !!linked?.showAgents;
+const pickerTitle = ref<HTMLElement>();
+function focusPicker(event: Event) {
+    if (!pickerTitle.value) return;
+    event.preventDefault();
+    pickerTitle.value.focus();
+}
+const cloudList = ref<InstanceType<typeof CloudAgentAdd>>();
+const filters = { all: 'All', mac: 'On this Mac', cloud: 'Cloud' } as const;
+const filter = ref<keyof typeof filters>('all');
+const canFilter = computed(() => macPicker && (showLocal.value || !!linked?.showAgents) && cloudList.value?.hasChoices);
+const source = computed(() => canFilter.value ? filter.value : 'all');
 const scan = ref<'opening' | 'checking'>();
 // A signed-in workspace cannot inspect this Mac's installation list. Keep
 // that choice visible beside hosted agents and let the native panel own it.
@@ -46,6 +60,7 @@ const { errors } = actions;
 watch(() => props.open, (open) => {
     if (open) {
         cloudSetup.value = false;
+        filter.value = 'all';
         errors.value = {};
         actions.closeList();
         if (access.visible.value) void look();
@@ -90,53 +105,65 @@ async function enable() {
 </script>
 
 <template>
-    <AppModal :open="open" title="Add agent" @update:open="emit('update:open', $event)">
-        <button v-if="!cloudSetup && linked?.showAgents" type="button" class="mac-agents" data-add-on-mac @click="openMac">
-            <UIcon name="i-lucide-laptop" class="size-5" aria-hidden="true" />
-            <span>Agents on this Mac</span>
-            <UIcon name="i-lucide-chevron-right" class="ms-auto size-4" aria-hidden="true" />
-        </button>
-        <h3 v-if="showLocal && cloudOffered" class="text-sm font-medium text-muted">{{ inApp ? 'On this Mac' : 'On this computer' }}</h3>
-        <DesktopAgentList v-if="inApp && showLocal" @open-thread="openThread" />
-        <div v-else-if="showLocal" class="agent-connect">
-            <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
-            <template v-if="!access.visible.value">
-                <p class="agent-connect__lead">Chat with the AI agents on this computer</p>
-                <UButton color="primary" class="self-start" :loading="enabling" @click="enable">Turn on Agents</UButton>
-            </template>
-            <AgentListSkeleton v-else-if="session.state.status === 'connecting' || (scan === 'opening' && !found)" label="Looking for agents on this computer…" />
-            <template v-else-if="session.state.status === 'unavailable'">
-                <p class="agent-connect__muted">To link this browser, run this command on this computer.</p>
-                <AgentCommand command="or3-agent-connector open" />
-            </template>
-            <template v-else-if="unreachable">
-                <p class="agent-connect__lead">The connector isn’t answering.</p>
-                <p class="agent-connect__muted">Make sure it’s still running on this computer, then try again.</p>
-                <UButton color="primary" class="self-start" @click="session.connect()">Try again</UButton>
-            </template>
-
-            <template v-else>
-                <p v-if="session.state.detection === 'unavailable'" role="alert" class="agent-connect__muted">
-                    The connector couldn’t check which agents are installed.
-                </p>
-                <p v-else-if="!found" class="agent-connect__muted">
-                    No agents here yet. Install one, such as Hermes or Codex.
-                </p>
-                <label v-if="found && !userEnabled" class="agent-connect__optin">
-                    <span class="min-w-0 flex-1">
-                        <span class="block font-medium">Turn on Agents</span>
-                    </span>
-                    <USwitch aria-label="Turn on Agents (Experimental)" :model-value="false" :disabled="enabling" :loading="enabling"
-                        @update:model-value="enable" />
-                </label>
-                <AgentConnectList v-if="found" :actions="actions" :user-enabled="userEnabled" :busy="enabling" @sign-in="actions.signIn" />
-                <UButton color="neutral" variant="ghost" size="sm" class="self-start -ms-2.5"
-                    data-rescan :disabled="!!scan" :loading="scan === 'checking'" @click="look('checking')">Check again</UButton>
-            </template>
+    <AppModal :open="open" title="Add agent"
+        :content="macPicker ? { onOpenAutoFocus: focusPicker } : undefined"
+        :ui="macPicker ? { content: 'agent-picker-modal' } : undefined" @update:open="emit('update:open', $event)">
+        <template v-if="macPicker" #title><span ref="pickerTitle" tabindex="-1" class="outline-none">Add agent</span></template>
+        <div v-if="canFilter && !cloudSetup" class="agent-filters" role="group" aria-label="Filter agents">
+            <button v-for="(label, key) in filters" :key="key" type="button" :aria-pressed="source === key"
+                :data-filter="key" @click="filter = key">{{ label }}</button>
         </div>
-        <CloudAgentAdd v-model:active="cloudSetup" :local-mac="inApp && !linked && !cloudOffered" @close="emit('update:open', false)" />
+        <div :class="{ 'dashboard-list agent-picker': macPicker && !cloudSetup }" :data-source="source">
+            <button v-if="!cloudSetup && linked?.showAgents && source !== 'cloud'" type="button" class="mac-agents" data-add-on-mac @click="openMac">
+                <UIcon name="i-lucide-laptop" class="size-5" aria-hidden="true" />
+                <span>Agents on this Mac</span>
+                <UIcon name="i-lucide-chevron-right" class="ms-auto size-4" aria-hidden="true" />
+            </button>
+            <h3 v-if="!macPicker && showLocal && cloudOffered" class="text-sm font-medium text-muted">On this computer</h3>
+            <DesktopAgentList v-if="inApp && showLocal" v-show="source !== 'cloud'" @open-thread="openThread" />
+            <div v-else-if="showLocal" class="agent-connect">
+                <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
+                <template v-if="!access.visible.value">
+                    <p class="agent-connect__lead">Chat with the AI agents on this computer</p>
+                    <UButton color="primary" class="self-start" :loading="enabling" @click="enable">Turn on Agents</UButton>
+                </template>
+                <AgentListSkeleton v-else-if="session.state.status === 'connecting' || (scan === 'opening' && !found)" label="Looking for agents on this computer…" />
+                <template v-else-if="session.state.status === 'unavailable'">
+                    <p class="agent-connect__muted">To link this browser, run this command on this computer.</p>
+                    <AgentCommand command="or3-agent-connector open" />
+                </template>
+                <template v-else-if="unreachable">
+                    <p class="agent-connect__lead">The connector isn’t answering.</p>
+                    <p class="agent-connect__muted">Make sure it’s still running on this computer, then try again.</p>
+                    <UButton color="primary" class="self-start" @click="session.connect()">Try again</UButton>
+                </template>
+
+                <template v-else>
+                    <p v-if="session.state.detection === 'unavailable'" role="alert" class="agent-connect__muted">
+                        The connector couldn’t check which agents are installed.
+                    </p>
+                    <p v-else-if="!found" class="agent-connect__muted">
+                        No agents here yet. Install one, such as Hermes or Codex.
+                    </p>
+                    <label v-if="found && !userEnabled" class="agent-connect__optin">
+                        <span class="min-w-0 flex-1">
+                            <span class="block font-medium">Turn on Agents</span>
+                        </span>
+                        <USwitch aria-label="Turn on Agents (Experimental)" :model-value="false" :disabled="enabling" :loading="enabling"
+                            @update:model-value="enable" />
+                    </label>
+                    <AgentConnectList v-if="found" :actions="actions" :user-enabled="userEnabled" :busy="enabling" @sign-in="actions.signIn" />
+                    <UButton color="neutral" variant="ghost" size="sm" class="self-start -ms-2.5"
+                        data-rescan :disabled="!!scan" :loading="scan === 'checking'" @click="look('checking')">Check again</UButton>
+                </template>
+            </div>
+            <CloudAgentAdd ref="cloudList" v-model:active="cloudSetup" :local-mac="inApp && !linked && !cloudOffered"
+                :picker="macPicker" :hide-choices="source === 'mac'" @close="emit('update:open', false)" />
+        </div>
     </AppModal>
 </template>
+
+<style src="./agent-picker.css"></style>
 
 <style scoped>
 .mac-agents { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 3rem; padding-inline: 0.5rem; border-radius: var(--md-border-radius); font-weight: 500; }

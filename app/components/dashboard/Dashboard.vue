@@ -486,6 +486,7 @@ const landingPageButtonProps = computed(() => {
 });
 </script>
 
+<style scoped src="./dashboard-header.css"></style>
 <style scoped>
 @layer utilities {
     /* A settings-sized sheet; phones get the full screen from AppModal's workspace size. */
@@ -634,17 +635,6 @@ const landingPageButtonProps = computed(() => {
     }
 }
 
-.dashboard-header-text {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    /* Keep desktop titles aligned when the sidebar replaces the home link. */
-    justify-content: flex-end;
-    min-height: calc(32px + 6px + 30px * 1.15);
-    gap: 6px;
-    min-width: 0;
-}
-
 /* Let the title row span the header beneath the close button. */
 #dashboard-page-header.dashboard-page-header--template {
     display: grid;
@@ -682,54 +672,9 @@ const landingPageButtonProps = computed(() => {
     display: none;
 }
 
-/* A plain button: themes style every UButton with borders and fills. The
-   negative margin puts the chevron on the title's edge, and the cap gives that
-   back so the label never clips. */
-.dashboard-back-button {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    max-width: calc(100% + 4px);
-    min-height: 32px;
-    margin-inline-start: -4px;
-    padding: 4px;
-    border-radius: var(--md-border-radius-small, var(--md-border-radius));
-    color: var(--md-on-surface-variant, var(--md-on-surface));
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, var(--ease-out)),
-        color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, var(--ease-out));
-}
-
-.dashboard-back-button:hover {
-    background: var(--md-surface-hover);
-    color: var(--md-on-surface);
-}
-
-.dashboard-back-button:focus-visible {
-    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
-    outline-offset: 1px;
-}
-
-.dashboard-shell-title {
-    color: var(--md-on-surface);
-    font-size: 30px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    line-height: 1.15;
-    overflow-wrap: anywhere;
-    outline: none;
-}
-
 .dashboard-shell-title--template {
     color: color-mix(in srgb, var(--md-on-surface) 94%, var(--md-surface));
     letter-spacing: -0.025em;
-}
-
-.dashboard-close-button {
-    flex-shrink: 0;
-    margin-inline-end: -8px;
 }
 
 .dashboard-page-header--compact .dashboard-header-text {

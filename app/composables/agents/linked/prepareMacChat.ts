@@ -23,6 +23,8 @@ export interface MacChatOptions {
     undecided: ComputedRef<boolean>;
     instanceOff: ComputedRef<boolean>;
     userEnabled: ComputedRef<boolean>;
+    managedLocal?: boolean;
+    confirmEnable?(): Promise<boolean>;
     setUserEnabled(enabled: boolean): Promise<void>;
     refreshPolicy(): Promise<void>;
     connection(): LinkedConnection | undefined;
@@ -85,7 +87,16 @@ export function createMacChatPreparer(options: MacChatOptions) {
         if (!same()) return no('');
         if (options.undecided.value) return no('Agents isn’t available here yet. Check your connection and try again.');
         if (options.instanceOff.value) return no('Agents is turned off on this server. Ask its owner to turn it on.');
-        // Asking for a chat is asking for Agents, the same as choosing it in the sidebar.
+        // Older versions saved false even for unrelated preferences. It could
+        // also be a deliberate opt-out, so only change it with explicit consent.
+        if (options.managedLocal && !options.userEnabled.value) {
+            if (!await options.confirmEnable?.()) return false;
+            if (!same()) return no('');
+            await options.refreshPolicy();
+            if (!same()) return no('');
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- refreshPolicy can change this ref while consent is pending.
+            if (options.instanceOff.value) return no('Agents is turned off on this server. Ask its owner to turn it on.');
+        }
         if (!options.userEnabled.value) await options.setUserEnabled(true);
         await nextTick();
         const allowed = () => same() && visible.value;

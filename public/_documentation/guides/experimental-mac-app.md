@@ -44,9 +44,36 @@ This works the same way to start with, whether you are signed in or not. Choose 
 
 ## Use your own server
 
-1. Choose **Use your own server** on the login page.
-2. If your server appears under **On this Mac**, select its address to sign in. If you just started it, use **Refresh local servers**. You can also type an address such as `chat.example.com` and choose **Continue**.
-3. The app checks that OR3 answers at the address you chose, then opens it in your browser to sign in.
+Choose **Use your own server** on the Mac app’s login page. If OR3 opens a saved server such as or3.chat, choose **Settings → Switch server** or press **⌘3** (**View → Switch Server**). Both paths show the local options, even when the saved server is asking you to sign in. You can leave that server in place while you choose.
+
+### Create a server on this Mac
+
+Under **On this Mac**, choose **Create local server**. If macOS asks, allow OR3 to use Keychain. The app creates an owner account and opens your workspace. It includes everything you need to run the server, including SQLite and Basic Auth. You don't need Docker or a terminal.
+
+This server accepts connections only on this Mac. Closing the window leaves it running in the menu bar. **Quit OR3** stops it. When you reopen OR3, the app restarts the selected server. If you signed out, choose **Sign in as owner** and confirm. If you changed the owner password, choose **Sign in with password** and enter the owner email and your current password. OR3 also shows this form if automatic sign-in fails because the original password changed.
+
+**Remove** signs you out and keeps the local server. To return after switching away, press **⌘3** and choose **Start local server**. Your data lives in `~/Library/Application Support/OR3/Server`. Keep the matching **OR3 local server** key in Keychain. Losing the key can lock you out of your data. If startup fails, check Keychain access and quit any other copy of OR3 before trying again.
+
+### Manage your local server
+
+Press **⌘,** while using the server you created on this Mac. The **Local server** section shows its status and address. **Copy URL** sits beside **Switch server** and briefly shows **Copied** after it copies the local HTTPS address. Other browsers may show a certificate warning because OR3 verifies the certificate inside the app.
+
+Expand **Server and backups** to see the controls directly below the server. Press **Escape** from those controls to collapse the list. The **Preferences** group below it controls startup, agent shortcuts, updates and notifications.
+
+- Choose **Account credentials** and authenticate with macOS to see or copy the original owner email and password, plus the separate admin username and password. Later password changes won’t appear here. The sheet closes after a minute or when you leave OR3. OR3 clears a copied credential after a minute if the clipboard hasn’t changed.
+- Choose **Admin dashboard** and authenticate with macOS. The dashboard opens in a separate window with its own admin session.
+- Choose **Restart** or **Stop server**. Start it again in Settings or relaunch OR3.
+- Choose **Remove** at the bottom to sign out and keep the server files.
+
+**Back up** briefly stops the server and saves its files, databases and settings in an encrypted `.or3backup` file. Choose a new filename. Keep the original installation and its Keychain key. This backup excludes unsynced changes and the separate agent connector.
+
+**Restore** can recover a missing or damaged database if the original server folder, `server.json` and Keychain key are intact. If the server won’t start, open **Mac Settings** with **⌘,** and expand **Server and backups**.
+
+Let changes sync before restoring. OR3 checks the replacement and keeps the previous server folder. Once the restore succeeds, OR3 clears the local workspace cache, including unsynced changes. If prompted, sign in with the password you used when you made the backup. After an interruption, OR3 rolls back an unfinished replacement or finishes clearing the cache for a completed restore before reopening the workspace.
+
+### Connect to an existing server
+
+If your server appears under **On this Mac**, select its address to sign in. If you just started it, use **Refresh local servers**. You can also type an address such as `chat.example.com` and choose **Continue**. The app checks that OR3 answers at the address you chose, then opens it in your browser to sign in.
 
 The app looks for OR3 on `127.0.0.1` at ports 3000, 3001, 3002 and 3100. For a different port or an older server, enter the address yourself, including the port, for example `127.0.0.1:3200`.
 
@@ -67,41 +94,45 @@ Open **Agents** in the sidebar.
 
 Without an account, that page is in the dashboard, over your chats. Signed in, it opens over your chats too. It uses the same dark or light mode and theme as the workspace behind it. Close it, press Esc or click beside it to go back. **Agents on this Mac** in the **View** menu (**⌘2**) and in the menu bar item open it too. While using agents inside your server's pages is off, which is the default, **Agents** in the sidebar opens it. With it on, see [Chat in your workspace](#chat-in-your-workspace).
 
-In the Mac app without an account, choose **Add agent** and select **ChatGPT Dot** or **Muse** for setup steps. Connecting either requires signing in to a server that supports it.
+When both sources are available, **Add agent** lists local and cloud agents together. Choose **On this Mac** or **Cloud** to filter the list, or **All** to see both. Select a new local agent to review its access and folder before choosing **Install** or **Connect**. In a signed-in workspace, **Agents on this Mac** opens the Mac panel for local setup.
+
+Without an account, select **ChatGPT Dot**, **Muse** or **Grok Bot** for setup steps. Connecting one requires signing in to a server that supports it.
 
 When you open OR3, it tries to reconnect your offline agents. You can also choose **Reconnect** to start a stopped Hermes or Codex process or a local OpenClaw gateway with the OR3 plugin. Paused agents stay paused until you resume them.
 
-If OpenClaw shows **Plugin update available**, expand its row and choose **Update plugin**. If you haven’t connected it yet, choose **Update**. OR3 backs up your OpenClaw settings before updating the plugin.
+If OpenClaw shows **Plugin update available**, choose **… → Update plugin** on its row. If you haven’t connected it yet, choose **Update**. OR3 backs up your OpenClaw settings before updating the plugin.
 
-Expand a connected agent’s row or open its chat settings to choose **Open Hermes**, **Open Codex** or **Open OpenClaw** when available. OR3 opens the app or its dashboard on the Mac. If you use the Hermes command-line version, **Open Hermes** opens its settings dashboard in your browser. A dashboard started by OR3 closes when you quit OR3.
+Open a connected agent’s **…** menu or open its chat settings to choose **Open Hermes**, **Open Codex** or **Open OpenClaw** when available. OR3 opens the app or its dashboard on the Mac. If you use the Hermes command-line version, **Open Hermes** opens its settings dashboard in your browser. A dashboard started by OR3 closes when you quit OR3.
 
-The page has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row. A badge at the bottom right of the larger picture identifies the program. If you rename OpenClaw to **strawbz**, the line below says **OpenClaw · Connected** while it’s online. With the default name it just says **Connected**.
+Codex, Hermes and OpenClaw each have a row. Each agent you connect gets its own row. A badge at the bottom right of the larger picture identifies the program. If you rename OpenClaw to **strawbz**, the line below says **OpenClaw · Connected** while it’s online. With the default name it just says **Connected**.
 
-- **Connect** links the agent and opens a chat with it. Later, **Open chat** goes back to it. Signed in, see [where the chat opens](#chat-in-your-workspace).
+- **Connect** links the agent and opens a chat with it. Later, click the connected agent’s row to return to its chat. Signed in, see [where the chat opens](#chat-in-your-workspace).
 - **Sign in** opens the agent's own sign-in, or shows a command to run. If **Copy command** fails, select the command and press **⌘C**. OR3 never sees your password.
 - **Set up** shows steps to do yourself.
 
 If a row says **3 agents**, **Connect** opens a list. Tap the agent you want to connect and open its chat. Choose **Select multiple** to pick a few, or **Add all** for the whole list. Agents you make later are not added for you. A line such as **2 more in OpenClaw** offers them, with **Add** beside it.
 
-An agent keeps its own account and the same access to files, commands and the network that it already has. Select the arrow on a row to see them before you connect. For a connected agent, the row also offers **Rename agent**, **Change bird** and **Disconnect**.
+To link another device, choose **Your devices → Link device** in the **Agents** panel.
 
-To rename an agent, select the arrow on its row, choose **Rename agent**, type a name and choose **Save**. The new name is used in all of its chats and on your linked devices. The chats keep their own titles. In your workspace, you can also select the pencil at the top of the agent’s chat settings. When you’re signed in, it opens the name here, and the app brings you back when you’re done.
+An agent keeps its own account and the same access to files, commands and the network that it already has. Choose **… → Agent details** to review that access before connecting. For a connected agent, the menu also offers **Rename agent**, **Change bird** and **Disconnect**.
+
+To rename an agent, choose **… → Rename agent** on its row, type a name and choose **Save**. The new name is used in all of its chats and on your linked devices. The chats keep their own titles. In your workspace, you can also select the pencil at the top of the agent’s chat settings. When you’re signed in, it opens the name here, and the app brings you back when you’re done.
 
 You can also choose **Change bird** in chat settings while signed in. Pick a preset, choose **Hatch** to preview a new bird, or select **Default** to restore the original. [How hatching works](/documentation/guides/experimental-agent-chat#change-an-agents-bird).
 
 ## Chat in your workspace
 
-This part is still in development. It is off unless the development setting `workspaceAgents` is turned on, as in a test build set up for it. The file `desktop/README.md` in the source folder says how.
+Servers created by OR3 for Mac enable workspace Agents by default. Open **Agents** and click a connected agent to chat in your workspace. On wider panels, hovering over the row or focusing it with the keyboard shows a chat hint. If your workspace has Agents off, select **Turn on Agents** when prompted to continue into the chat. **Cancel** leaves the setting unchanged. If the server administrator disabled Agents, enable them in the admin dashboard first. Other servers still require the development setting `workspaceAgents` described in `desktop/README.md`.
 
 With it on and signed in:
 
 1. Choose **Agents** in the sidebar. Before anything is linked, the Mac app shows the agents it found on this Mac, on its own screen that your server can't read. If your server also offers hosted agents, you can choose the Mac's agents there.
-2. If asked, choose **Turn on Agents**. Connect an agent or choose **Open chat** for one you already connected. The first time, macOS asks whether your server may use the agents on this Mac. It names the server's address.
+2. If asked, choose **Turn on Agents**. Connect an agent or click the row of one you already connected. The first time, macOS asks whether your server may use the agents on this Mac. It names the server's address.
 3. The chat opens in the workspace you were in. With workspace tabs on, your document and other tabs stay open. Opening the same chat again goes back to its tab.
 
 Saying yes covers **all connected agents** on this Mac, not only the one you opened. The pages from that server, including their plugins, can then read your chats with those agents and send to them while unlocked. Approvals are still asked by the Mac app, never by the web page. Only say yes to a server you trust.
 
-When the setting is off, the Agents panel tells you before you choose a chat. After **Open chat**, choose **Open chat without an account** to use the Mac app outside your workspace. If you decline workspace access or a connection fails, OR3 never switches to local chats automatically.
+When the setting is off, the Agents panel tells you before you choose a chat. After you select an agent, choose **Open chat without an account** to use the Mac app outside your workspace. If you decline workspace access or a connection fails, OR3 never switches to local chats automatically.
 
 ## Install an agent
 
@@ -144,7 +175,7 @@ Press **⌘,**. Without an account you can also open the dashboard and choose **
 - **Stay awake while an agent works.** The screen can still turn off. Closing the lid still puts the Mac to sleep.
 - **Update automatically.** There are no published updates yet, so a build you make yourself does not update.
 
-At the top is the server you use, with **Switch server** and **Remove**. Without an account it has **Sign in** and **Use your own server**. After **Remove** you are back on the login page. [Linked devices](/documentation/guides/experimental-linked-devices) use that same server.
+At the top, choose **Switch server** to connect elsewhere. For a server created by OR3 on this Mac, find **Remove** under **Server and backups**. For other servers, **Remove** is beside **Switch server**. Without an account it has **Sign in** and **Use your own server**. After **Remove** you are back on the login page. [Linked devices](/documentation/guides/experimental-linked-devices) use that same server.
 
 ## What stays on the Mac
 

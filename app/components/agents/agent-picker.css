@@ -1,0 +1,87 @@
+/* Mac Add agent. Keep the setup pages wide enough for connection URLs. */
+.app-modal.agent-picker-modal:not(:has(.cloud-flow)) { max-width: 25rem; }
+@layer utilities {
+    .app-modal.agent-picker-modal > [data-slot="header"] {
+        padding: 14px 8px 14px 20px !important;
+        border-bottom: 0 !important;
+    }
+    .app-modal.agent-picker-modal [data-slot="title"] {
+        font-size: 24px !important;
+        letter-spacing: -0.035em;
+    }
+    .app-modal.agent-picker-modal:not(.app-modal--workspace) > [data-slot="body"] {
+        padding: 0 18px 20px !important;
+    }
+}
+.agent-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    background: var(--md-surface-container-low, var(--md-surface-hover));
+    padding: 3px;
+    margin-block-end: 14px;
+    border-radius: var(--md-border-radius);
+}
+.agent-filters > button {
+    border-radius: var(--md-border-radius-small);
+    min-height: 30px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+    cursor: pointer;
+}
+.agent-filters > button:hover { color: var(--md-on-surface); }
+.agent-filters > button[aria-pressed=true] {
+    color: var(--md-on-surface);
+    background: var(--md-surface);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 15%);
+}
+.agent-filters > button:focus-visible { outline: 2px solid var(--md-focus-ring); }
+.agent-picker.dashboard-list .dashboard-list-row,
+.agent-picker .mac-agents {
+    --dashboard-row-inset: 62px;
+    padding: 10px 14px;
+    min-height: 67px;
+}
+.agent-picker .dashboard-list-row > .connect-row__header { min-height: 47px; }
+.agent-picker .connect-row__header .connect-row__avatar { margin-inline-end: 4px; }
+.agent-picker :is(.dashboard-list-row, .connect-row__header) > .provider-logo { width: 36px; height: 36px; }
+.agent-picker .connect-row__header .connect-row__hit { inset: -10px -14px; }
+.agent-picker .picker-status { grid-area: action; align-self: center; pointer-events: none; }
+.agent-picker .picker-chevron { grid-area: details; place-self: center; pointer-events: none; }
+.agent-picker .dashboard-list-chevron { width: 16px; height: 16px; margin-inline: 8px; }
+.agent-picker .cloud-add > button { gap: 8px; }
+.agent-picker .connect-group__foot { flex-wrap: wrap; gap: 4px; }
+.agent-picker .connect-group__foot button { white-space: nowrap; flex-shrink: 0; }
+.agent-picker .connect-group__foot .connect-group__add { flex: 0 1 auto; max-width: 100%; margin-inline-start: auto; }
+.agent-picker .agent-skeleton .dashboard-list { border: 0; }
+.agent-picker .cloud-add .provider-logo { margin-inline-end: 4px; }
+.agent-picker[data-source="all"] :is(.desktop-agents, .mac-agents) + .cloud-add > button:first-child::before {
+    content: '';
+    position: absolute;
+    inset: 0 18px auto var(--dashboard-row-inset);
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+.agent-picker[data-source="all"] .picker-source + span::before { content: ' · '; }
+.agent-picker:not([data-source="all"]) .picker-source,
+.agent-picker:not([data-source="all"]) .dashboard-list-description:has(> .picker-source:only-child) { display: none; }
+.agent-picker[data-source="mac"] .connect-row__header:has(.picker-source) .connect-row__title {
+    grid-row: 1 / -1;
+    align-self: center;
+}
+.agent-picker :is(.desktop-agents__notice, .desktop-agents__error, .desktop-agents__line, .cloud-add__reason) {
+    padding: 12px 14px;
+}
+
+.agent-picker .connect-group__open:has(.picker-group-chevron) {
+    background: transparent;
+    color: var(--md-on-surface-variant);
+    padding-inline: 0;
+    font-size: 13px;
+    font-weight: 400;
+    max-width: none;
+}
+.agent-picker .connect-group:not(.connect-group--more) .connect-row__title {
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 22px;
+}
