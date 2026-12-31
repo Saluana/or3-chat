@@ -10,7 +10,7 @@ import { publicErrorEnvelope, parseRetryAfter } from '~~/shared/errors';
  * a JSON acknowledgement. Foreground requests stream SSE until disconnect.
  * Only the selected provider credential is forwarded upstream.
  */
-import { getRequestIP, setResponseHeader, type H3Event } from 'h3';
+import { setResponseHeader, type H3Event } from 'h3';
 import {
     ANONYMOUS_UPLOAD_DEADLINE,
     anonymousModelBodies,
@@ -31,7 +31,7 @@ import {
 } from '../../utils/llm/rate-limiter';
 import { getRateLimitProvider } from '../../utils/rate-limit/store';
 import {
-    getClientIp,
+    getClientKey,
     getProxyRequestProtocol,
     normalizeProxyTrustConfig,
 } from '../../utils/net/request-identity';
@@ -89,11 +89,8 @@ async function streamChat(event: H3Event, bodyClaim: ReturnType<typeof anonymous
     // server's key requires it. Background mode is only known from the body.
     if (cloud || !hasCallerKey(event)) requireCloudMutation(event);
     const config = useRuntimeConfig(event);
-    let cachedSession: Awaited<ReturnType<typeof resolveSessionContext>> | null = null;
-    const getSession = async () => {
-        if (!cloud) return null;
-        return cachedSession ??= await resolveSessionContext(event);
-    };
+    // Cached on the event. Asking again after the upload also rechecks that the account is still open.
+    const getSession = async () => cloud ? resolveSessionContext(event) : null;
     // With accounts on, every model needs a signed-in writer's credential.
     if (cloud) requireAccount(await getSession());
 
@@ -122,12 +119,7 @@ async function streamChat(event: H3Event, bodyClaim: ReturnType<typeof anonymous
             rateKey = `user:${session.user.id}`;
         }
         if (rateKey === 'anonymous') {
-            const proxyConfig = normalizeProxyTrustConfig(config.security.proxy);
-            const ip =
-                getClientIp(event, proxyConfig) ||
-                getRequestIP(event) ||
-                'unknown';
-            rateKey = `ip:${ip}`;
+            rateKey = `ip:${getClientKey(event, normalizeProxyTrustConfig(config.security.proxy))}`;
         }
     }
 
@@ -565,7 +557,8 @@ async function streamChat(event: H3Event, bodyClaim: ReturnType<typeof anonymous
 export default defineEventHandler(async (event) => {
     // Bytes held for a caller without an account are given back when the request
     // ends, however it ends: reply, refusal, error or disconnect.
-    const bodyClaim = isSsrAuthEnabled(event) ? null : anonymousModelBodies.claim(event);
+    const bodyClaim = isSsrAuthEnabled(event) ? null : anonymousModelBodies.claim(event,
+        getClientKey(event, normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy)));
     try {
         return await streamChat(event, bodyClaim);
     } finally {

@@ -9,6 +9,7 @@ import { pendingRead } from '../../utils/or-media/parallel';
 import { mediaUploadBlock } from '../../utils/or-media/preflight';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { ANONYMOUS_UPLOAD_DEADLINE, anonymousModelBodies, readLimitedJsonBody, MODEL_REQUEST_BODY_LIMIT_BYTES } from '../../utils/security/limited-json-body';
+import { getClientKey, normalizeProxyTrustConfig } from '../../utils/net/request-identity';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import { readWorkspaceModels, requireWorkspaceModel } from '../../utils/chat/workspace-models';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
@@ -40,11 +41,10 @@ async function generateMedia(event: H3Event, bodyClaim: ReturnType<typeof anonym
     const session = await resolveSessionContext(event);
     const cloud = isSsrAuthEnabled(event);
     if (cloud) requireCan(session, 'workspace.write', session.workspace ? { kind: 'workspace', id: session.workspace.id } : undefined);
-    // Read only once the caller may write here; a refused upload is never buffered.
-    const input = pendingRead(readLimitedJsonBody(event, Math.min(MODEL_REQUEST_BODY_LIMIT_BYTES, 29 * 1024 * 1024),
-        bodyClaim ? { onBytes: bodyClaim.add, deadline: ANONYMOUS_UPLOAD_DEADLINE } : {}));
     if (cloud) await requireCloudAccess(event, session);
-    const parsed = schema.safeParse(await input);
+    // Read only once the caller may generate here; a refused upload is never buffered.
+    const parsed = schema.safeParse(await readLimitedJsonBody(event, Math.min(MODEL_REQUEST_BODY_LIMIT_BYTES, 29 * 1024 * 1024),
+        bodyClaim ? { onBytes: bodyClaim.add, deadline: ANONYMOUS_UPLOAD_DEADLINE } : {}));
     if (!parsed.success) throw createError({ statusCode: 400 });
     const { workspaceId, kind, args, refs, recovery, tool } = parsed.data;
     if (parsed.data.catalog && parsed.data.receipt) throw createError({ statusCode: 400 });
@@ -172,7 +172,8 @@ async function generateMedia(event: H3Event, bodyClaim: ReturnType<typeof anonym
 }
 
 export default defineEventHandler(async event => {
-    const bodyClaim = isSsrAuthEnabled(event) ? null : anonymousModelBodies.claim(event);
+    const bodyClaim = isSsrAuthEnabled(event) ? null : anonymousModelBodies.claim(event,
+        getClientKey(event, normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy)));
     try {
         return await generateMedia(event, bodyClaim);
     } finally {

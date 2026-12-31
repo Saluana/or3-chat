@@ -1,14 +1,14 @@
 /**
  * Request bodies over a real Node socket. Regressions caught: a refusal made
- * part-way through an upload hanging the connection, and a stalled or
- * abandoned upload keeping its share of the body budget. The
+ * part-way through an upload hanging the connection or being received for ever,
+ * and a stalled or abandoned upload keeping its share of the body budget. The
  * sibling suite replaces h3 and feeds plain iterables, so it cannot see either.
  */
 import { Agent, createServer, request, type ClientRequest, type IncomingMessage } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { createApp, eventHandler, toNodeListener } from 'h3';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createBodyBudget, readLimitedJsonBody } from '../limited-json-body';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBodyBudget, readLimitedJsonBody, REFUSED_UPLOAD_LINGER_MS } from '../limited-json-body';
 
 const LIMIT = 256 * 1024;
 const budget = createBodyBudget(300 * 1024);
@@ -17,7 +17,7 @@ let accepted = 0;
 
 const app = createApp();
 app.use(eventHandler(async (event) => {
-    const claim = budget.claim(event);
+    const claim = budget.claim(event, 'client');
     try {
         await readLimitedJsonBody(event, LIMIT, {
             onBytes: (bytes) => { claim.add(bytes); accepted += bytes; },
@@ -73,6 +73,42 @@ describe('request body refusals over a real socket', () => {
             req.end();
             await expect(send(json(16), agent)).resolves.toMatchObject({ status: 200 });
         } finally { agent.destroy(); }
+    });
+
+    describe('after the refusal', () => {
+        const sockets: Socket[] = [];
+        const track = (socket: Socket) => sockets.push(socket);
+        let agent: Agent;
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+            sockets.length = 0;
+            server.on('connection', track);
+            agent = new Agent({ keepAlive: true, maxSockets: 1 });
+        });
+        afterEach(() => {
+            server.off('connection', track);
+            agent.destroy();
+            vi.useRealTimers();
+        });
+
+        it.each([['oversized', LIMIT + 1, 413], ['stalled', 1024, 408]])('hangs up on an %s upload that never ends', async (_label, bytes, status) => {
+            const { req, response } = upload(agent);
+            let answered = 0;
+            response.then((reply) => { answered = reply.status; }, () => undefined);
+            req.write('a'.repeat(bytes));
+            await vi.waitFor(() => expect(answered).toBe(status));
+            expect(sockets[0]!.destroyed).toBe(false);
+            await vi.advanceTimersByTimeAsync(REFUSED_UPLOAD_LINGER_MS);
+            await vi.waitFor(() => expect(sockets[0]!.destroyed).toBe(true));
+        });
+
+        it('keeps the connection once the client has finished sending', async () => {
+            await expect(send('a'.repeat(LIMIT + 1), agent)).resolves.toMatchObject({ status: 413 });
+            await expect(send(json(16), agent)).resolves.toMatchObject({ status: 200 });
+            await vi.advanceTimersByTimeAsync(REFUSED_UPLOAD_LINGER_MS);
+            await expect(send(json(16), agent)).resolves.toMatchObject({ status: 200 });
+            expect(sockets).toHaveLength(1);
+        });
     });
 
     it('refuses uploads over the shared budget and frees it when a client disconnects', async () => {

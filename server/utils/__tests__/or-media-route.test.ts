@@ -4,7 +4,7 @@ import { setResponseStatus, type H3Event } from 'h3';
 
 const state = vi.hoisted(() => ({
     body: {} as Record<string, unknown>, key: 'personal' as string | undefined, allowed: true,
-    narrow: false, user: 'alice', access: vi.fn(), read: vi.fn(), model: vi.fn(), mutation: vi.fn(), fetch: vi.fn(), rate: vi.fn(),
+    narrow: false, user: 'alice', access: vi.fn(), plan: vi.fn(), read: vi.fn(), model: vi.fn(), mutation: vi.fn(), fetch: vi.fn(), rate: vi.fn(),
 }));
 vi.mock('../or-media/packages', () => ({ selectedMedia: async (_event: unknown, _workspace: string, kind?: string) => {
     const { fixtures } = await import('~~/shared/or-media/__tests__/fixtures');
@@ -34,7 +34,7 @@ vi.mock('../../auth/session', () => ({ resolveSessionContext: async () => ({
     authenticated: true, user: { id: state.user }, workspace: { id: 'space' },
 }) }));
 vi.mock('../../auth/can', () => ({ requireCan: state.access }));
-vi.mock('../../cloud/access', () => ({ requireCloudAccess: vi.fn() }));
+vi.mock('../../cloud/access', () => ({ requireCloudAccess: state.plan }));
 vi.mock('../../secrets/openrouter', () => ({ resolveOpenRouterCredential: async () => ({ apiKey: state.key }) }));
 vi.mock('../chat/workspace-models', () => ({
     requireWorkspaceModel: state.model,
@@ -63,6 +63,15 @@ afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 it('never reads the upload of a caller who may not write in the workspace', async () => {
     state.access.mockImplementationOnce(() => { throw Object.assign(new Error('Unauthorized'), { statusCode: 401 }); });
     await expect(route(event)).rejects.toMatchObject({ statusCode: 401 });
+    expect(state.read).not.toHaveBeenCalled();
+});
+
+it('never reads the upload of a caller whose plan does not allow it', async () => {
+    state.plan.mockImplementationOnce(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        throw Object.assign(new Error('Payment required'), { statusCode: 402 });
+    });
+    await expect(route(event)).rejects.toMatchObject({ statusCode: 402 });
     expect(state.read).not.toHaveBeenCalled();
 });
 

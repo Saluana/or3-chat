@@ -982,12 +982,16 @@ describe('POST /api/openrouter/stream credential authorization', () => {
             return { event, read };
         }
 
-        /** Everything anonymous callers can hold, minus `spare` bytes. */
+        /** Everything anonymous callers can hold, minus `spare` bytes, held by two other clients. */
         async function fillBudget(spare = 0) {
             const { anonymousModelBodies, MODEL_REQUEST_BODY_LIMIT_BYTES } = await import('../../../utils/security/limited-json-body');
-            const others = anonymousModelBodies.claim(makeEvent());
-            others.add(2 * MODEL_REQUEST_BODY_LIMIT_BYTES - spare);
-            return others;
+            const others = ['198.51.100.1', '198.51.100.2'].map(client => anonymousModelBodies.claim(makeEvent(), client));
+            const release = () => others.forEach(claim => claim.release());
+            try {
+                others[0]!.add(2 * MODEL_REQUEST_BODY_LIMIT_BYTES);
+                others[1]!.add(MODEL_REQUEST_BODY_LIMIT_BYTES - spare);
+            } catch (error) { release(); throw error; }
+            return { release };
         }
         /** Succeeds only when no request still holds any bytes. */
         const expectBudgetFree = async () => (await fillBudget()).release();
@@ -1075,6 +1079,26 @@ describe('POST /api/openrouter/stream credential authorization', () => {
                 await handler(makeStreamedEvent([Buffer.from(body.padEnd(1000))]));
                 expect(fetch).toHaveBeenCalledTimes(1);
             } finally { others.release(); }
+        });
+
+        it('keeps serving other clients while one holds all it can', async () => {
+            noAccounts();
+            const { anonymousModelBodies, MODEL_REQUEST_BODY_LIMIT_BYTES } = await import('../../../utils/security/limited-json-body');
+            const from = (address: string, payload: string) => {
+                const event = makeStreamedEvent([Buffer.from(payload)]);
+                (event.node.req.socket as { remoteAddress: string }).remoteAddress = address;
+                return event;
+            };
+            const greedy = anonymousModelBodies.claim(makeEvent(), '198.51.100.7');
+            try {
+                greedy.add(2 * MODEL_REQUEST_BODY_LIMIT_BYTES);
+                await expect(handler(from('198.51.100.7', body))).rejects.toMatchObject({ statusCode: 503 });
+                expect(fetch).not.toHaveBeenCalled();
+                await handler(from('198.51.100.8', JSON.stringify({ model: 'test/model',
+                    messages: [{ role: 'user', content: 'x'.repeat(28 * 1024 * 1024) }] })));
+                expect(fetch).toHaveBeenCalledTimes(1);
+            } finally { greedy.release(); }
+            await expectBudgetFree();
         });
 
         it('holds a share while the reply streams and frees it on disconnect, errors and success', async () => {

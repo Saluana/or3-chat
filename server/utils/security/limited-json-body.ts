@@ -24,18 +24,20 @@ export const STORAGE_CONTROL_BODY_LIMIT_BYTES = 16 * 1024;
  */
 export const MODEL_REQUEST_BODY_LIMIT_BYTES = policyNumber('chat.generation.maxRequestBodyMiB', 128) * 1024 * 1024;
 
-/** A process-wide ceiling on the request bytes held for callers without an account. */
-export function createBodyBudget(totalBytes: number) {
+/** A process-wide ceiling on the request bytes held for callers without an account, and on any one client's part of it. */
+export function createBodyBudget(totalBytes: number, clientBytes = totalBytes) {
     let held = 0;
+    const heldBy = new Map<string, number>();
     return {
         /** One request's share. Release it when the request ends, however it ends. */
-        claim(event: H3Event) {
+        claim(event: H3Event, client: string) {
             let own = 0;
             let released = false;
             return {
                 add(bytes: number): void {
                     // A read still running after release must not hold bytes again.
-                    if (released || held + bytes > totalBytes) {
+                    const ofClient = (heldBy.get(client) ?? 0) + bytes;
+                    if (released || held + bytes > totalBytes || ofClient > clientBytes) {
                         setResponseHeader(event, 'Retry-After', 5);
                         throw createError({
                             statusCode: 503,
@@ -44,10 +46,14 @@ export function createBodyBudget(totalBytes: number) {
                     }
                     held += bytes;
                     own += bytes;
+                    heldBy.set(client, ofClient);
                 },
                 release(): void {
                     released = true;
                     held -= own;
+                    const ofClient = (heldBy.get(client) ?? 0) - own;
+                    if (ofClient > 0) heldBy.set(client, ofClient);
+                    else heldBy.delete(client);
                     own = 0;
                 },
             };
@@ -58,12 +64,37 @@ export function createBodyBudget(totalBytes: number) {
 /**
  * Without accounts nobody can be refused before their body arrives, so their
  * model and media bodies share this much memory. Twice the request limit fits
- * one largest gzip request: its compressed and decoded bytes both count.
+ * one largest gzip request: its compressed and decoded bytes both count. That
+ * is the most one client may hold, so the last third is always left for others.
+ * A share is held until the reply ends, because `fetch` keeps the request body
+ * for as long as the provider is answering.
  */
-export const anonymousModelBodies = createBodyBudget(2 * MODEL_REQUEST_BODY_LIMIT_BYTES);
+export const anonymousModelBodies = createBodyBudget(3 * MODEL_REQUEST_BODY_LIMIT_BYTES, 2 * MODEL_REQUEST_BODY_LIMIT_BYTES);
 
 /** A stalled upload must give its bytes back. The total matches Node's default request timeout. */
 export const ANONYMOUS_UPLOAD_DEADLINE = { idleMs: 30_000, totalMs: 5 * 60_000 };
+
+/** How long a refused client may keep sending before the connection is closed. */
+export const REFUSED_UPLOAD_LINGER_MS = 30_000;
+
+type NodeBody = AsyncIterable<Uint8Array | Buffer | string> & {
+    iterator?: (options: { destroyOnReturn: boolean }) => AsyncIterator<Uint8Array | Buffer | string>;
+    resume?: () => void;
+    once?: (event: 'close', listener: () => void) => unknown;
+    destroy?: () => void;
+};
+
+/**
+ * Drops the rest of a refused upload. Hanging up at once could cost the client
+ * the refusal itself, so a slow one gets time to finish; one that never does is cut off.
+ */
+function discardUpload(request: NodeBody, source: AsyncIterator<unknown>): void {
+    const timer = setTimeout(() => request.destroy?.(), REFUSED_UPLOAD_LINGER_MS);
+    timer.unref();
+    request.once?.('close', () => clearTimeout(timer));
+    // Not awaited: a stalled read would hold `return` until the next chunk.
+    void Promise.resolve(source.return?.()).then(() => request.resume?.()).catch(() => undefined);
+}
 
 /**
  * Reads a small anonymous JSON request without allowing the framework's
@@ -98,10 +129,13 @@ export async function readLimitedJsonBody<T>(
                     const { done, value } = await reader.read();
                     if (done) break;
                     length += value.byteLength;
-                    if (length > maxBytes) { await reader.cancel(); throw payloadTooLarge(); }
+                    if (length > maxBytes) throw payloadTooLarge();
                     options.onBytes?.(value.byteLength);
                     text += decoder.decode(value, { stream: true });
                 }
+            } catch (error) {
+                void reader.cancel().catch(() => undefined);
+                throw error;
             } finally { reader.releaseLock(); }
         } catch (error) {
             // A refusal keeps its status; anything else is a broken gzip stream.
@@ -135,10 +169,7 @@ export async function readLimitedJsonBody<T>(
     const nodeRequest = (
         event as unknown as {
             node?: {
-                req?: AsyncIterable<Uint8Array | Buffer | string> & {
-                    iterator?: (options: { destroyOnReturn: boolean }) => AsyncIterator<Uint8Array | Buffer | string>;
-                    resume?: () => void;
-                };
+                req?: NodeBody;
             };
         }
     ).node?.req;
@@ -178,9 +209,7 @@ export async function readLimitedJsonBody<T>(
                 chunks.push(bytes);
             }
         } catch (error) {
-            // Discard the rest of the upload without keeping it. Not awaited:
-            // a stalled read would hold `return` until the next chunk.
-            void Promise.resolve(source.return?.()).then(() => nodeRequest.resume?.()).catch(() => undefined);
+            discardUpload(nodeRequest, source);
             throw error;
         }
         return decode(Buffer.concat(chunks, length));
