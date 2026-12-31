@@ -335,7 +335,7 @@ reducing that work remains part of performance qualification.
 
 ### Cancellation and terminal writes
 
-`abort()` requests cancellation. `dispose()` releases view listeners/subscriptions and can leave admitted generation tracking detached. It does not delete saved messages. `clearConversation({ persistence: 'preserve' })` clears in-memory projections and preserves durable rows. Do not use teardown as a destructive conversation operation or report it as a completed cancellation.
+`abort()` requests cancellation. For background replies, Stop uses the configured admission timeout for response headers and again for the confirmation body. A timeout leaves cancellation unconfirmed. Check the saved reply before trying again. `dispose()` releases view listeners/subscriptions and can leave admitted generation tracking detached. It does not delete saved messages. `clearConversation({ persistence: 'preserve' })` clears in-memory projections and preserves durable rows. Do not use teardown as a destructive conversation operation or report it as a completed cancellation.
 
 Foreground intake checks cancellation before buffered events and after awaited
 processing. Cancellation during the final incoming filter preserves accepted

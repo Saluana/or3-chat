@@ -764,18 +764,34 @@ export async function pollJobStatus(
  */
 export type BackgroundAbortState = 'aborted' | 'not_found' | 'already_terminal' | 'abort_rejected' | 'abort_error' | 'cancel_requested';
 
+// Stop waits for confirmation before releasing the active request. Bound both
+// waits so a stalled connection takes the existing unconfirmed-stop path.
+async function readStopConfirmation(response: Response) {
+    try {
+        return await readResponseJsonWithIdleDeadline<{
+            aborted?: boolean;
+            pending?: boolean;
+            jobId?: string;
+            state?: BackgroundAbortState;
+        } | null>(response, { totalTimeoutMs: DEFAULT_BACKGROUND_START_TIMEOUT_MS });
+    } catch (error) {
+        if (error instanceof OpenRouterTimeoutError) throw new BackgroundJobPollError(error.message, 'transport', true);
+        return null;
+    }
+}
+
 export async function abortBackgroundJob(
     jobId: string,
     onOutcome?: (state: BackgroundAbortState) => void
 ): Promise<boolean> {
-    const resp = await fetch(`/api/jobs/${jobId}/abort`, {
+    const resp = await fetchWithResponseDeadline(`/api/jobs/${jobId}/abort`, {
         credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
         body: '{}',
-    });
+    }, { timeoutMs: DEFAULT_BACKGROUND_START_TIMEOUT_MS });
 
-    const result = await resp.json().catch(() => null) as { aborted?: boolean; state?: BackgroundAbortState } | null;
+    const result = await readStopConfirmation(resp);
     const state = result?.state ?? (resp.ok && result?.aborted === true ? 'aborted' : 'abort_error');
     onOutcome?.(state);
     return resp.ok && result?.aborted === true && state === 'aborted';
@@ -934,12 +950,12 @@ export async function abortBackgroundAdmission(
 ): Promise<{ aborted: boolean; pending: boolean; jobId?: string; state?: BackgroundAbortState }> {
     let resp: Response;
     try {
-        resp = await fetch('/api/jobs/admission-abort', {
+        resp = await fetchWithResponseDeadline('/api/jobs/admission-abort', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             credentials: 'include',
             body: JSON.stringify({ admissionId, workspaceId }),
-        });
+        }, { timeoutMs: DEFAULT_BACKGROUND_START_TIMEOUT_MS });
     } catch (error) {
         rethrowCancellation(error);
         throw new BackgroundJobPollError(
@@ -957,12 +973,7 @@ export async function abortBackgroundAdmission(
             resp.status >= 500 || resp.status === 429
         );
     }
-    const result = (await resp.json().catch(() => null)) as {
-        aborted?: boolean;
-        pending?: boolean;
-        jobId?: string;
-        state?: BackgroundAbortState;
-    } | null;
+    const result = await readStopConfirmation(resp);
     if (!result || typeof result !== 'object') {
         throw new BackgroundJobPollError(
             'Malformed admission cancellation response',

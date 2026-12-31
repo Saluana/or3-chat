@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { abortBackgroundJob, claimBackgroundClientTool, pollJobStatus } from '../background-job-transport';
+import { DEFAULT_BACKGROUND_START_TIMEOUT_MS } from '~~/shared/openrouter/deadlines';
+import { abortBackgroundAdmission, abortBackgroundJob, claimBackgroundClientTool, pollJobStatus } from '../background-job-transport';
 
 vi.mock('~/core/sync/hlc', () => ({ getDeviceId: () => 'browser' }));
 
@@ -187,6 +188,31 @@ describe('background job transport', () => {
         for (let i = 0; i < 2; i++) expect((await poll()).tool_calls).toEqual(calls);
         expect(request.mock.calls.map(([url]) => validator(String(url))))
             .toEqual(['1', '1', '1', token]);
+    });
+
+    it.each([
+        ['admission', 'headers'], ['admission', 'body'], ['job', 'headers'], ['job', 'body'],
+    ] as const)('releases a pending %s stop with stalled %s without confirming cancellation', async (target, phase) => {
+        vi.useFakeTimers();
+        const cancel = vi.fn();
+        const request = vi.fn((_url: string, _init: RequestInit) => phase === 'headers'
+            ? new Promise<Response>(() => {})
+            : Promise.resolve(new Response(new ReadableStream({ cancel }))));
+        vi.stubGlobal('fetch', request);
+        const outcome = vi.fn();
+        const failed = vi.fn();
+        try {
+            const stopping = target === 'job' ? abortBackgroundJob('job', outcome) : abortBackgroundAdmission('start', 'workspace');
+            void stopping.then(outcome, failed);
+            await vi.advanceTimersByTimeAsync(DEFAULT_BACKGROUND_START_TIMEOUT_MS + 1);
+            expect(failed).toHaveBeenCalledOnce();
+            expect(outcome).not.toHaveBeenCalled();
+            expect(request).toHaveBeenCalledOnce();
+            if (phase === 'headers') expect(request.mock.calls[0]![1].signal?.aborted).toBe(true);
+            else expect(cancel).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('includes session credentials on status and abort', async () => {
