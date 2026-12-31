@@ -1,0 +1,20 @@
+diff --git a/node_modules/or3-provider-clerk/dist/runtime/components/ClerkLockPage.client.vue b/node_modules/or3-provider-clerk/dist/runtime/components/ClerkLockPage.client.vue
+--- a/node_modules/or3-provider-clerk/dist/runtime/components/ClerkLockPage.client.vue
++++ b/node_modules/or3-provider-clerk/dist/runtime/components/ClerkLockPage.client.vue
+@@ -1,5 +1,5 @@
+ <template>
+-    <div class="space-y-3">
++    <div>
+         <Show when="signed-out">
+             <SignInButton mode="modal">
+                 <UButton
+@@ -25,9 +25,5 @@
+                 Continue
+             </UButton>
+         </Show>
+-
+-        <p class="text-sm text-[var(--md-on-surface-variant)] text-center">
+-            Sign in with your configured identity provider to continue.
+-        </p>
+     </div>
+ </template>

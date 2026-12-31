@@ -19,6 +19,7 @@
                     <div class="dashboard-sidebar-brand">
                         <img
                             :src="logoUrl"
+                            :class="{ 'dashboard-default-logo': !runtimeConfig.public?.branding?.logoUrl }"
                             :alt="appName"
                             class="h-7 w-auto max-w-full"
                         />
@@ -529,6 +530,10 @@ const landingPageButtonProps = computed(() => {
     align-items: center;
     min-height: 36px;
     padding-inline: 10px;
+}
+
+:root:is(.dark, .dark-high-contrast, .dark-medium-contrast) .dashboard-default-logo {
+    content: url('/logos/logo-svg-dark.svg');
 }
 
 .dashboard-sidebar-nav {
