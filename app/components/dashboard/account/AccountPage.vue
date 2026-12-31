@@ -31,7 +31,7 @@
                     v-if="canManageMac"
                     icon-token="glyph.laptop"
                     label="Remote access"
-                    description="Manage the Mac connected to this account"
+                    description="Manage your Mac and its web address"
                     @click="manageMac"
                 />
                 <DashboardListRow

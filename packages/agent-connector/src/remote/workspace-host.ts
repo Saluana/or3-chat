@@ -6,7 +6,7 @@ import type {
     MessagePipe, RemoteAccessAction, RemoteAccessStatus, RunningHost,
 } from '../../../agent-link/src/contract/index.ts';
 import {
-    REMOTE_API, remoteSlug, type ApprovalRequest, type EnrollmentResult, type HostLease, type RenewRequest,
+    REMOTE_API, remoteSlug, validRemoteName, type ApprovalRequest, type EnrollmentResult, type HostLease, type RenewRequest,
 } from '../../../agent-link/src/contract/hosted.ts';
 import { createIrohHostProvider } from '../../../agent-link/src/providers/iroh/host.ts';
 import { relayAddress } from '../../../agent-link/src/providers/iroh/route.ts';
@@ -453,10 +453,15 @@ export class WorkspaceHost {
         }
         const { binding, sharedSince, keepAwake } = this.#state;
         const ready = this.active() && (!sharedSince || this.#gateway?.online);
+        // Use the friendly address for display, QR and copy only. The link store keeps its original origin.
+        const name = this.#lease?.addressName;
+        const origin = name && validRemoteName(name)
+            ? 'https://' + name + '.' + new URL(this.#options.directory).hostname : binding?.origin;
         return {
+            manageUrl: this.#options.directory + '/remote-access/manage',
             mode: !binding ? 'off' : sharedSince ? 'shared' : 'private',
             state: this.#status === 'ready' && !ready ? 'connecting' : this.#status,
-            ...(ready && { origin: binding?.origin }),
+            ...(ready && { origin }),
             ...(authorizeUrl && { authorizeUrl }),
             devices: this.#store.linkedDevices().map(device => ({ id: device.deviceId, name: device.name })),
             pairing: !!this.#links?.pending || !!this.#links?.approval,

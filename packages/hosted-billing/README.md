@@ -50,8 +50,18 @@ Leave `NUXT_PUBLIC_REMOTE_ACCESS_ORIGIN` empty to disable the directory. For a
 staging host it must match the HTTPS origin in `OR3_BILLING_BASE_URL`, without
 a port or trailing slash. Use a single Node process, authenticated OR3 relay
 and a trusted HTTPS edge. Preserve Host and overwrite forwarded host, protocol
-and client address. Serve the generated subdomains only through this edge and
-keep all cloud cookies host-only. Reserve other first-party names separately.
+and client address. Serve generated and custom subdomains only through this edge. Route
+the relay and existing service names first and keep cloud cookies host-only.
+Use wildcard TLS and DNS. Reserve any new service names in `validRemoteName`
+before routing them. The directory rejects unknown names and only redirects
+GET and HEAD workspace pages to the generated origin. APIs and WebSockets
+stay on the generated origin.
+
+A paid account can reserve one name in Account settings, even before enrollment.
+The billing database stores it in `remote_mac_addresses` against the permanent
+binding slug. Claims never issue credentials. Switching to the automatic address
+disables the redirect and keeps the name reserved. Disconnects and expired
+plans stop forwarding. Retired links are never assigned to a different account.
 
 The directory uses the billing database and checks for paid access or renewal
 grace. Pending approvals, device sessions and relay admissions are in memory.

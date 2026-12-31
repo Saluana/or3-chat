@@ -79,6 +79,12 @@ Remote access is an opt-in preview. It appears in builds connected to an OR3 rem
 2. Wait for **Private**. Scan the QR code on your phone and sign in with the same OR3 account. If the code expires, choose **Pair a device**.
 3. Check that the digits match on both screens before choosing **Allow** on the Mac. Create a passkey or choose a six-digit PIN on your device.
 
+OR3 generates your address automatically. To choose a name, open **Settings → Account → Remote access** on the web, or choose **Custom address** in the Mac’s remote access settings. Sign in with the paid account you’ll use on the Mac. You can reserve a name from your phone before connecting the Mac.
+
+Enter 3–32 letters or digits, with optional single hyphens between them. Check the full address and choose **Claim address**. Each account gets one name. **Use automatic address** turns the custom link off and keeps the name reserved for you. You can turn it back on later. Staging and production have separate names.
+
+The custom link opens your generated address in the browser. Your existing links, paired devices and privacy settings stay the same. Once connected, you can copy the new link immediately on the web. The Mac’s QR code and **Copy remote link** update within two minutes while connected.
+
 **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. If a reply stops, let the workspace reconnect and check the chat before sending again.
 
 Remote access opens your original personal workspace. If another workspace is active or someone else belongs to that workspace, remote access is unavailable. Preferences and plugin permissions stay on each device.

@@ -21,6 +21,7 @@ import { remoteHost } from '../../remote-access/origin';
 
 const secret = z.string().refine(isAppSecret);
 const revision = z.number().int().positive().safe();
+const addressName = z.string().trim().min(3).max(32).regex(/^[A-Za-z0-9-]+$/).toLowerCase();
 const id = relayIdSchema.shape.id;
 const exchange = z.object({ requestId: secret, verifier: secret }).strict();
 const renew = z.object({
@@ -156,15 +157,20 @@ export default defineEventHandler(async event => {
     const owner = (await requireWorkspaceSession(event)).user?.id;
     if (!owner) throw denied();
     assertUserOpen(owner);
-    if ((call === 'GET request' || call === 'POST approve') && getHeader(event, 'x-or3-account-id') !== owner) throw denied();
+    if (['GET request', 'POST approve', 'POST address/check', 'POST address'].includes(call) &&
+        getHeader(event, 'x-or3-account-id') !== owner) throw denied();
     switch (call) {
         case 'GET request':
             return directory.preview(parse(secret, getQuery(event).id), owner, Date.now());
         case 'POST approve':
             return directory.approve(parse(z.object({ requestId: secret }).strict()).requestId, owner, Date.now());
-        case 'GET binding': {
-            const row = directory.byOwner(owner);
-            return row?.installationId ? { origin: directory.origin(row.slug), revision: row.revision } : { origin: null, revision: null };
+        case 'GET binding':
+            return directory.settings(owner, Date.now());
+        case 'POST address/check':
+            return directory.nameAvailable(owner, parse(z.object({ name: addressName }).strict()).name, Date.now());
+        case 'POST address': {
+            const input = parse(z.object({ name: addressName, enabled: z.boolean() }).strict());
+            return directory.setAddress(owner, input.name, input.enabled, Date.now());
         }
         case 'POST revoke': {
             const row = directory.byOwner(owner);

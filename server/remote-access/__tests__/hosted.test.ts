@@ -59,6 +59,35 @@ function fixture(shared = false) {
 }
 
 describe('hosted remote access', () => {
+    it('reserves one paid address before pairing and never transfers an old link to another account', () => {
+        const { directory, paid, enroll } = fixture(true);
+        const set = (owner: string, name = 'my-mac', enabled = true) => directory.setAddress(owner, name, enabled, now);
+        expect(() => set('unpaid')).toThrow();
+        for (const name of ['relay', 'accounts', 'm-000000000000', 'xn--foo', 'a.b', 'foo-', 'a'.repeat(33)])
+            expect(() => set('alice', name)).toThrow();
+        directory.nameAvailable('bob', 'my-mac', now);
+        expect(set('alice')).toMatchObject({ origin: null, address: { name: 'my-mac', enabled: true } });
+        expect(directory.addressTarget('my-mac', now)).toBeUndefined();
+        expect(() => set('bob')).toThrow();
+        expect(() => set('alice', 'second')).toThrow();
+        const mac = enroll('alice');
+        const target = directory.origin(mac.slug);
+        expect(mac.renew('shared')).toMatchObject({ origin: target, addressName: 'my-mac' });
+        expect(directory.addressTarget('my-mac', now + 600_000)).toBe(target);
+        set('alice', 'my-mac', false);
+        expect(mac.renew('private', 2).addressName).toBeUndefined();
+        expect(directory.addressTarget('my-mac', now)).toBeUndefined();
+        expect(() => set('bob')).toThrow();
+        set('alice');
+        paid.delete('alice');
+        expect(directory.addressTarget('my-mac', now)).toBeUndefined();
+        expect(() => set('alice')).toThrow();
+        paid.add('alice');
+        expect(directory.addressTarget('my-mac', now)).toBeUndefined();
+        directory.withdraw(directory.byOwner('alice')!, true);
+        expect(() => set('bob')).toThrow();
+    });
+
     it('requires paid approval, binds each grant to its verifier and origin and withdraws on lost entitlement', () => {
         const { enroll, directory, paid } = fixture();
         expect(() => enroll('unpaid')).toThrow();
@@ -215,11 +244,31 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
         revision, sharingGeneration: 1, mode: 'private', route: makeRoute(mac.endpoint, relay), sessions: [session],
     }, native)).json();
     expect((await renew()).expiredSessions).toEqual([]);
+    const alias = 'https://my-mac.or3.test';
+    const account = { 'x-or3-account-id': 'alice' };
+    const claim = { name: 'My-Mac', enabled: true };
+    expect((await call(origin, api + 'address', claim)).status).toBe(403);
+    expect((await call(origin, api + 'address', claim, { ...account, origin: tenant })).status).toBe(403);
+    expect((await call(origin, api + 'address/check', { name: claim.name }, account)).status).toBe(200);
+    expect((await call(alias, '/')).status).toBe(404);
+    expect(await (await call(origin, api + 'address', claim, account)).json()).toMatchObject({
+        origin: tenant, revision, address: { name: 'my-mac', enabled: true },
+    });
+    const redirect = await call(alias, '/chat/hello?extra=drop', undefined, headers);
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get('location')).toBe(tenant + '/chat/hello');
+    expect(redirect.headers.get('cache-control')).toContain('no-store');
+    expect(redirect.headers.has('set-cookie')).toBe(false);
+    expect((await call(alias, '/', {})).status).toBe(404);
+    expect((await call(alias, api + 'device', undefined, headers)).status).toBe(404);
+    expect((await call(alias, '/', undefined, { 'x-forwarded-host': 'or3.test' })).status).toBe(404);
+    expect((await renew()).expiredSessions).toEqual([]);
     expect((await call(tenant, api + 'device/logout', {}, headers)).status).toBe(200);
     expect(directory.admits(id, Date.now())).toBe(false);
     expect((await renew()).expiredSessions).toEqual([session]);
     expect((await call(origin, api + 'revoke', { revision, origin: 'https://other.test' })).status).toBe(403);
     expect((await call(origin, api + 'revoke', { revision, origin: tenant })).status).toBe(200);
+    expect((await call(alias, '/')).status).toBe(404);
     expect(() => mac.renew('private')).toThrow();
 });
 

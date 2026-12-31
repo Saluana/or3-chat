@@ -6,6 +6,25 @@ export const REMOTE_INTENT = { 'x-or3-remote-intent': 'approve' } as const;
 export const REMOTE_API = '/api/remote-access';
 export const REMOTE_GUEST_PATH = '/remote-access/guest';
 
+// A single DNS label. The generated namespace and infrastructure names are never assignable.
+const reserved = new Set((
+    'account accounts admin api app assets auth billing cdn chat clerk clkmail cloud dashboard dev docs ' +
+    'download downloads email help home internal login logout mail marketplace media or3 preview production ' +
+    'proxy register relay remote security settings shop signin signup stage staging static status support ' +
+    'test updates vault web webhook webhooks websocket www'
+).split(' '));
+export function validRemoteName(name: string) {
+    return /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/.test(name) && !name.includes('--') &&
+        !name.startsWith('m-') && !reserved.has(name);
+}
+
+export interface RemoteSettings {
+    origin: string | null;
+    revision: number | null;
+    paid: boolean;
+    address: { name: string; enabled: boolean } | null;
+}
+
 export function remoteSlug(hostname: string, origin: string): string | null {
     if (!origin || !hostname) return null;
     try {
@@ -25,6 +44,7 @@ export interface ApprovalRequest { requestId: string; authorizeUrl: string; expi
 export type ApprovalPreview = { kind: 'mac'; installationId: string } | { kind: 'device'; origin: string };
 export interface ApprovalResult { approved: true; returnUrl?: string }
 export interface HostLease {
+    addressName?: string;
     expiredSessions?: string[];
     origin: string;
     revision: number;
