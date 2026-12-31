@@ -139,7 +139,12 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         if (liveAccount && liveAccount !== id) return void end();
         const recovering = page.value !== 'workspace';
         liveAccount = id;
-        confirmTransport?.();
+        if (confirmTransport) {
+            confirmTransport();
+            confirmTransport = undefined;
+            // A replacement can become usable well after the browser's online event.
+            if (started && !document.hidden) window.dispatchEvent(new Event('or3:remote-workspace-reconnected'));
+        }
         page.value = document.hidden ? 'connecting' : 'workspace';
         busy.value = false;
         attempts = 0;

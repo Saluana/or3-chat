@@ -244,6 +244,8 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
     const resume = Promise.withResolvers<void>();
     const calls: string[] = [];
     let reads = 0;
+    const restored = vi.fn();
+    window.addEventListener('or3:remote-workspace-reconnected', restored);
     vi.mocked(openOwner).mockImplementation(async () => {
         const device = await network.device.connect(mac.route, new AbortController().signal);
         const server = (await mac.pipes[Symbol.asyncIterator]().next()).value;
@@ -271,14 +273,21 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
         const pull = () => transport.workspaceFetch('/api/sync/pull', { body: JSON.stringify({ scope: { workspaceId: 'w' } }) });
         await expect(pull()).rejects.toThrow(TypeError);
         expect(calls).toEqual(['session.read', 'session.read']);
+        expect(restored).not.toHaveBeenCalled();
         resume.resolve();
         await reconnect;
+        expect(restored).toHaveBeenCalledOnce();
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(() => expect(reads).toBe(3));
+        await flushPromises();
+        expect(restored).toHaveBeenCalledOnce();
         expect((await pull()).status).toBe(200);
         expect(calls.at(-1)).toBe('sync.pull');
         expect(ready).toHaveBeenCalledOnce();
         wrapper.unmount();
     } finally {
         resume.resolve();
+        window.removeEventListener('or3:remote-workspace-reconnected', restored);
         transport.setRemoteTransport(null);
         vi.mocked(setRemoteTransport).mockReset();
         await mac.stop();
