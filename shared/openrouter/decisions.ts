@@ -1,7 +1,11 @@
 import { getOpenRouterDecisionsUrl } from './url';
 import { decisionsResponseFromJSON } from '@openrouter/sdk/models/decisionsresponse.js';
 import { DEFAULT_HEADERS } from './request-options';
+import { readResponseTextWithIdleDeadline } from './deadlines';
 import type { DecisionsRequest } from '@openrouter/sdk/models';
+
+/** A few probabilities per question. */
+const MAX_DECISIONS_BODY_BYTES = 1024 * 1024;
 
 /** Optional OpenRouter Decisions operation; callers retain their own policy and deadline. */
 export function createOpenRouterDecisions(options: {
@@ -20,7 +24,8 @@ export function createOpenRouterDecisions(options: {
             body: JSON.stringify(request),
         });
         if (!response.ok) throw Object.assign(new Error('OpenRouter Decisions unavailable.'), { status: response.status });
-        const result = decisionsResponseFromJSON(await response.text());
+        const result = decisionsResponseFromJSON(
+            await readResponseTextWithIdleDeadline(response, { maxBytes: MAX_DECISIONS_BODY_BYTES }));
         if (!result.ok) throw new Error('Invalid OpenRouter Decisions response.');
         return result.value;
     };

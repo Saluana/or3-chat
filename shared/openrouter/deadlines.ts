@@ -5,7 +5,20 @@ export const DEFAULT_UPSTREAM_RESPONSE_TIMEOUT_MS = policyNumber('ai.providers.o
 export const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = policyNumber('ai.providers.openRouter.streamIdleTimeoutMs', 45000);
 export const DEFAULT_BACKGROUND_START_TIMEOUT_MS = policyNumber('backgroundJobs.admissionTimeoutMs', 15000);
 
-export type UpstreamTimeoutPhase = 'response' | 'idle';
+/**
+ * Ceilings for buffered provider bodies. The idle watchdog restarts on every
+ * chunk, so it alone never stops a body that keeps arriving.
+ */
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+const ERROR_BODY_TIMEOUT_MS = 15_000;
+/** Default for successful reads; callers that know the shape pass less. */
+const MAX_RESPONSE_BODY_BYTES = 64 * 1024 * 1024;
+const RESPONSE_BODY_TIMEOUT_MS = 120_000;
+/** SDK clients: model catalogs are a few MiB, and a whole completion can take minutes. */
+const MAX_SDK_BODY_BYTES = 32 * 1024 * 1024;
+const SDK_BODY_TIMEOUT_MS = 10 * 60_000;
+
+export type UpstreamTimeoutPhase = 'response' | 'idle' | 'body';
 
 /** Typed distinction between an upstream deadline and a caller cancellation. */
 export class OpenRouterTimeoutError extends OpenRouterStreamError {
@@ -16,12 +29,25 @@ export class OpenRouterTimeoutError extends OpenRouterStreamError {
         super(
             phase === 'response'
                 ? `OpenRouter response headers timed out after ${timeoutMs}ms`
-                : `OpenRouter stream was idle for ${timeoutMs}ms`,
+                : phase === 'body'
+                  ? `OpenRouter response body was not complete after ${timeoutMs}ms`
+                  : `OpenRouter stream was idle for ${timeoutMs}ms`,
             { status: 408, retryable: true, kind: 'transport' }
         );
         this.name = 'OpenRouterTimeoutError';
         this.phase = phase;
         this.timeoutMs = timeoutMs;
+    }
+}
+
+/** A buffered provider body crossed its byte ceiling and was cancelled. */
+export class OpenRouterResponseSizeError extends OpenRouterStreamError {
+    readonly maxBytes: number;
+
+    constructor(maxBytes: number) {
+        super(`Provider response exceeds ${maxBytes} bytes`, { status: 0, retryable: false, kind: 'protocol' });
+        this.name = 'OpenRouterResponseSizeError';
+        this.maxBytes = maxBytes;
     }
 }
 
@@ -158,28 +184,142 @@ export function withIdleWatchdog(
     });
 }
 
+export interface ResponseBodyOptions {
+    signal?: AbortSignal;
+    /** Longest silence between chunks. */
+    timeoutMs?: number;
+    /** A larger body is cancelled and fails; it is never truncated. */
+    maxBytes?: number;
+    /** Longest the whole body may take, however steadily it arrives. */
+    totalTimeoutMs?: number;
+}
+
+/** A refusal (4xx, 5xx) gets the small limits unless the caller says otherwise. */
+function bodyLimits(response: Response, options: ResponseBodyOptions) {
+    const refused = response.status >= 400;
+    return {
+        maxBytes: options.maxBytes ?? (refused ? MAX_ERROR_BODY_BYTES : MAX_RESPONSE_BODY_BYTES),
+        totalTimeoutMs: options.totalTimeoutMs ?? (refused ? ERROR_BODY_TIMEOUT_MS : RESPONSE_BODY_TIMEOUT_MS),
+    };
+}
+
+async function readBoundedBytes(
+    response: Response,
+    body: ReadableStream<Uint8Array>,
+    options: ResponseBodyOptions
+): Promise<Uint8Array<ArrayBuffer>> {
+    const { maxBytes, totalTimeoutMs } = bodyLimits(response, options);
+    if (options.signal?.aborted) {
+        void body.cancel().catch(() => undefined);
+        throw abortError(options.signal);
+    }
+    // A declared length only refuses early; the count below is what enforces.
+    if (Number(response.headers.get('content-length')) > maxBytes) {
+        void body.cancel().catch(() => undefined);
+        throw new OpenRouterResponseSizeError(maxBytes);
+    }
+    const reader = withIdleWatchdog(body, options).getReader();
+    let expired: OpenRouterTimeoutError | undefined;
+    const timer = setTimeout(() => {
+        expired = new OpenRouterTimeoutError('body', totalTimeoutMs);
+        void reader.cancel(expired).catch(() => undefined);
+    }, totalTimeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+
+    // One growing buffer: a flood of tiny chunks costs no more than its bytes.
+    let buffer = new Uint8Array(Math.min(maxBytes, 16 * 1024));
+    let size = 0;
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            // Cancelling on expiry ends the read as if the body were complete.
+            if (expired) throw expired;
+            if (done) return buffer.subarray(0, size);
+            const end = size + value.byteLength;
+            if (end > maxBytes) {
+                void reader.cancel('response too large').catch(() => undefined);
+                throw new OpenRouterResponseSizeError(maxBytes);
+            }
+            if (end > buffer.byteLength) {
+                const grown = new Uint8Array(Math.min(maxBytes, Math.max(end, buffer.byteLength * 2)));
+                grown.set(buffer.subarray(0, size));
+                buffer = grown;
+            }
+            buffer.set(value, size);
+            size = end;
+        }
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 export async function readResponseTextWithIdleDeadline(
     response: Response,
-    options: { signal?: AbortSignal; timeoutMs?: number } = {}
+    options: ResponseBodyOptions = {}
 ): Promise<string> {
-    if (!response.body) return response.text();
-    return new Response(withIdleWatchdog(response.body, options), {
-        headers: response.headers,
-        status: response.status,
-        statusText: response.statusText,
-    }).text();
+    if (!response.body) {
+        const text = await response.text();
+        const { maxBytes } = bodyLimits(response, options);
+        if (new TextEncoder().encode(text).byteLength > maxBytes) throw new OpenRouterResponseSizeError(maxBytes);
+        return text;
+    }
+    return new TextDecoder().decode(await readBoundedBytes(response, response.body, options));
 }
 
 export async function readResponseJsonWithIdleDeadline<T>(
     response: Response,
-    options: { signal?: AbortSignal; timeoutMs?: number } = {}
+    options: ResponseBodyOptions = {}
 ): Promise<T> {
     if (!response.body) return response.json() as Promise<T>;
-    return new Response(withIdleWatchdog(response.body, options), {
-        headers: response.headers,
-        status: response.status,
-        statusText: response.statusText,
-    }).json() as Promise<T>;
+    return JSON.parse(new TextDecoder().decode(await readBoundedBytes(response, response.body, options))) as T;
+}
+
+/** Media types ignore case, and `;q=0` in Accept marks a type as refused. */
+function namesEventStream(header: string | null | undefined): boolean {
+    return header?.toLowerCase().split(',').some((entry) => {
+        const [type, ...params] = entry.split(';').map((part) => part.trim());
+        return type === 'text/event-stream' && !params.some((param) => /^q=0(?:\.0*)?$/.test(param));
+    }) ?? false;
+}
+
+/**
+ * `fetch` for SDK clients, which buffer bodies themselves. Every body is bounded
+ * except a successful event stream the request asked for. The read happens when
+ * the SDK consumes the body, outside its retry loop. An oversized or stalled
+ * refusal keeps its status with a fixed body, so the SDK raises its usual error.
+ */
+export async function fetchBoundedProviderResponse(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const response = await fetch(input, init);
+    const body = response.body;
+    if (!body) return response;
+    const accept = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get('accept');
+    if (response.ok && namesEventStream(accept) && namesEventStream(response.headers.get('content-type'))) return response;
+    // The read below locks `body`, so only this signal can stop it once it starts.
+    const cancelled = new AbortController();
+    const limits = { signal: cancelled.signal, ...(response.ok
+        && { maxBytes: MAX_SDK_BODY_BYTES, timeoutMs: SDK_BODY_TIMEOUT_MS, totalTimeoutMs: SDK_BODY_TIMEOUT_MS }) };
+    // These describe the bytes on the wire, not the decoded ones passed on.
+    const headers = new Headers(response.headers);
+    headers.delete('content-length');
+    headers.delete('content-encoding');
+    return new Response(new ReadableStream<Uint8Array>({
+        async pull(controller) {
+            try {
+                controller.enqueue(await readBoundedBytes(response, body, limits));
+            } catch (error) {
+                if (response.ok || !(error instanceof OpenRouterResponseSizeError || error instanceof OpenRouterTimeoutError))
+                    throw error;
+                controller.enqueue(new TextEncoder().encode(JSON.stringify({
+                    error: { code: response.status, message: 'The provider error response could not be read.' },
+                })));
+            }
+            controller.close();
+        },
+        async cancel(reason) {
+            cancelled.abort(reason);
+            if (!body.locked) await body.cancel(reason).catch(() => undefined);
+        },
+    }, { highWaterMark: 0 }), { status: response.status, statusText: response.statusText, headers });
 }
 
 export function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {

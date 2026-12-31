@@ -385,6 +385,32 @@ describe('POST /api/openrouter/stream credential authorization', () => {
         expect(sendStreamMock).not.toHaveBeenCalled();
     });
 
+    // Arrives steadily, so no idle timer fires. It stops at 8 MiB only to end an unbounded read.
+    it.each([402, 500])('bounds an endless %i refusal without resending', async (status) => {
+        // The affordable size is up front: reading it from an abusive body must not resend.
+        const head = new TextEncoder().encode('fewer max_tokens, can only afford 2048. ');
+        const filler = new Uint8Array(16 * 1024).fill(32);
+        let pulled = 0; let cancelled = false;
+        const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                if (pulled >= 8 * 1024 * 1024) return controller.close();
+                const chunk = pulled ? filler : head;
+                pulled += chunk.byteLength;
+                controller.enqueue(chunk);
+            },
+            cancel() { cancelled = true; },
+        }, { highWaterMark: 0 });
+        readBodyMock.mockResolvedValue({ model: 'test/model', stream: true, messages: [{ role: 'user', content: 'Draft' }],
+            _context: { version: 1, user_max_context_tokens: null, requested_completion_tokens: null } });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status })));
+        expect(await handler(makeEvent())).toMatchObject({ error: { status, source: 'provider',
+            ...(status === 402 ? { code: 'ERR_CREDITS' } : {}) } });
+        expect(setResponseStatusMock).toHaveBeenLastCalledWith(expect.anything(), status);
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(cancelled).toBe(true);
+        expect(pulled).toBeLessThanOrEqual(128 * 1024);
+    });
+
     it('rejects background context overflow before durable job admission', async () => {
         readBodyMock.mockResolvedValue({ model: 'test/model', messages: [{ role: 'user', content: 'full source '.repeat(100) }],
             _background: true, _threadId: 'thread-1', _messageId: 'message-1',

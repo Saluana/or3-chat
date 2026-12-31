@@ -637,6 +637,16 @@ deadline. Streaming bodies also have a per-read idle watchdog. Caller aborts,
 response timeouts, and idle timeouts remain distinct typed outcomes so retry and
 terminal persistence cannot mistake a timeout for successful completion.
 
+Buffered (non-streaming) provider bodies also have a byte ceiling and a total
+deadline, because an idle watchdog never stops a body that keeps arriving. A
+rejection body is limited to 64 KiB and 15 seconds; past either, the body is
+discarded and the error is reported from the HTTP status alone, without a resend.
+Successful bodies have per-operation ceilings (1 MiB for decisions and memory,
+8 to 32 MiB for catalogs and completions). Legitimate streaming replies are not
+capped by these limits. Use `readResponseTextWithIdleDeadline` or
+`readResponseJsonWithIdleDeadline` (`shared/openrouter/deadlines.ts`) instead of
+`response.text()` or `response.json()` when reading a provider response.
+
 ## Canonical transcript
 
 Foreground and background writers persist the same versioned transcript model:

@@ -1,4 +1,5 @@
 import type { MediaKind } from './types';
+import { readResponseJsonWithIdleDeadline } from '../openrouter/deadlines';
 
 type Parameter = { type: string; values?: (string | number)[]; min?: number; max?: number; min_edge?: number; max_pixels?: number };
 type Parameters = Record<string, Parameter>;
@@ -116,7 +117,7 @@ export function publicCatalog(kind: MediaKind, base: string) {
     return cached(url, async () => {
         const response = await fetch(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(8000) });
         if (!response.ok) throw new Error('OpenRouter catalog HTTP ' + response.status);
-        const data = await response.json() as { data: CatalogRow[] };
+        const data = await readResponseJsonWithIdleDeadline<{ data: CatalogRow[] }>(response, { maxBytes: 16 * 1024 * 1024 });
         return normalizeCatalog(kind, data.data);
     });
 }

@@ -1891,6 +1891,32 @@ describe('background usage through terminal history', () => {
         expect(fetch).toHaveBeenCalledOnce();
     });
 
+    // A job retries unattended, so a refusal that never ends must stay bounded here too.
+    it.each([[402, false], [402, true], [500, false], [500, true]])(
+        'bounds an endless %i refusal without resending (tools: %s)', async (status, withTools) => {
+            const { jobId, context } = await admitted(withTools, { version: 1, user_max_context_tokens: null, requested_completion_tokens: null });
+            const head = new TextEncoder().encode('fewer max_tokens, can only afford 2048. ');
+            const filler = new Uint8Array(16 * 1024).fill(32);
+            let pulled = 0; let cancelled = false;
+            const body = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    // Stops only to end an unbounded read.
+                    if (pulled >= 8 * 1024 * 1024) return controller.close();
+                    const chunk = pulled ? filler : head;
+                    pulled += chunk.byteLength;
+                    controller.enqueue(chunk);
+                },
+                cancel() { cancelled = true; },
+            }, { highWaterMark: 0 });
+            vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(body, { status }))
+                .mockImplementation(async () => response(100)));
+            await expect(executeBackgroundJob(jobId, context, memoryJobProvider)).rejects.toMatchObject({ status,
+                ...(status === 402 ? { code: 'ERR_CREDITS' } : {}) });
+            expect(fetch).toHaveBeenCalledOnce();
+            expect(cancelled).toBe(true);
+            expect(pulled).toBeLessThanOrEqual(128 * 1024);
+        });
+
     it('retains separate tool rounds even when their results share a text offset', async () => {
         const { jobId, context } = await admitted(true);
         const replies = [
