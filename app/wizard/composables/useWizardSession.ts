@@ -465,7 +465,9 @@ export function useWizardSession() {
     async function persistAnswerPatch(
         patch: Partial<WizardAnswers>
     ): Promise<boolean> {
+        if (isSaving.value) return false;
         if (!session.value || Object.keys(patch).length === 0) return true;
+        const submitted = session.value;
 
         isSaving.value = true;
         try {
@@ -477,6 +479,20 @@ export function useWizardSession() {
                     patch,
                 },
             });
+            // Inputs remain editable on slow connections. Keep the server's
+            // computed defaults, but never advance past a newer local edit.
+            if (session.value.id !== submitted.id) return false;
+            if (session.value !== submitted) {
+                const current = session.value.answers;
+                const keys = Object.keys(current) as (keyof WizardAnswers)[];
+                const changed = keys.filter(key => !Object.is(current[key], submitted.answers[key]));
+                if (changed.length) {
+                    for (const key of changed) response.session.answers[key] = current[key] as never;
+                    session.value = response.session;
+                    statusMessage.value = 'You edited this step while it was saving. Continue again to save your changes.';
+                    return false;
+                }
+            }
             session.value = response.session;
             setSessionStorageItem(SESSION_STORAGE_KEY, response.session.id);
             return true;
@@ -489,6 +505,7 @@ export function useWizardSession() {
     }
 
     async function saveStep(step = currentStep.value): Promise<boolean> {
+        if (isSaving.value) return false;
         if (!session.value || !step) return true;
         const generated = fillEmptyRequiredSecrets([step]);
         return persistAnswerPatch({
@@ -525,6 +542,7 @@ export function useWizardSession() {
     }
 
     function canNavigateToStep(stepId: string): boolean {
+        if (isSaving.value || isDeploying.value) return false;
         const targetIndex = stepIndexMap.value.get(stepId);
         if (targetIndex === undefined) return false;
         if (visitedStepIds.value.includes(stepId)) return true;

@@ -28,6 +28,8 @@ The source wizard is not the managed Cloud operator and does not perform image
 based upgrades. It remains available through the application repository's
 `or3-cloud` scripts.
 
+If you edit a field while the browser wizard is saving, it keeps your changes on the current step. Choose **Continue** again to save the revised values.
+
 When the terminal wizard detects existing settings, choose **Update this existing setup** to keep the current provider selection. An explicit `--preset` or a switch to a different template overrides that selection.
 
 Updating or resuming an existing setup reuses the instance invitation key across sign-in providers so pending codes and links stay valid. Source updates leave your registration mode, automatic account provisioning, plugin ZIP installation and admin rebuild policies in the settings file. The managed Docker profile still sets its own closed defaults.

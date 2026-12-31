@@ -825,7 +825,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 22,
-                    "summary": "Choose providers, update an existing stack from the terminal, preserve database paths, storage locations, invitation keys and registration policies, and review redacted settings in the source setup wizard."
+                    "summary": "Choose providers, keep edits during slow saves, update an existing stack from the terminal, preserve database paths, storage locations, invitation keys and registration policies, and review redacted settings in the source setup wizard."
                 },
                 {
                     "name": "or3-connect.md",
