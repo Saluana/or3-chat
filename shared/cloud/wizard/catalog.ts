@@ -959,6 +959,14 @@ export function createDefaultAnswers(
         ...envOverrides,
     };
 
+    // Skipped sections are reset on the first session normalization, before
+    // anyone can open them. Keep non-default provider settings editable.
+    for (const section of ['auth', 'sync', 'storage'] as const) {
+        merged[`${section}AdvancedEnabled`] = ADVANCED_SECTION_KEYS[section].some(
+            key => envOverrides[key] !== undefined && envOverrides[key] !== withModeDefaults[key]
+        );
+    }
+
     const hasProviderOverride =
         envOverrides.ssrAuthEnabled !== undefined ||
         envOverrides.authProvider !== undefined ||

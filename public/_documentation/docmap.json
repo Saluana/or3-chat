@@ -825,7 +825,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 22,
-                    "summary": "Covers custom local roles and credential redaction. Use the source setup wizard to select providers and configure a deployment."
+                    "summary": "Choose providers, preserve existing database and storage locations, and review redacted settings in the source setup wizard."
                 },
                 {
                     "name": "or3-connect.md",

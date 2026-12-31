@@ -40,7 +40,7 @@ based upgrades. It remains available through the application repository's
 3. Collects provider-specific answers only for selected providers, including a
    SQLite runtime selector: existing local `better-sqlite3`, Bun, Turso/libSQL,
    or a preconfigured Cloudflare D1 binding.
-4. Supports per-section advanced toggles with a global expert mode switch.
+4. Supports per-section advanced toggles with a global expert mode switch. When you update an existing setup, the wizard keeps non-default account, database and storage settings active. Review custom database paths, file roots and S3 endpoints before applying. Switching off a section’s advanced options restores its defaults.
 5. Prompts only visible fields (conditional prompts respect prior answers).
    - Auto-generated secrets (JWT, bootstrap password, FS token, admin password) stay behind advanced options
    - Safe path defaults (`./.data/...` and `<instance>/.data/or3-storage`) stay behind advanced options

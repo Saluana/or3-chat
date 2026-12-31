@@ -669,6 +669,38 @@ describe('or3 cloud wizard validation', () => {
         expect(stepIds).not.toContain('advanced-gates');
     });
 
+    it('keeps existing provider locations through prefill and apply without requiring re-entry', async () => {
+        const existing = {
+            OR3_BASIC_AUTH_DB_PATH: '/data/people.sqlite',
+            OR3_SQLITE_DB_PATH: '/data/workspace.sqlite',
+            OR3_STORAGE_FS_ROOT: '/data/originals',
+        };
+        const defaults = validRecommendedAnswers();
+        const env = { ...deriveEnvFromAnswers(defaults).env, ...existing };
+        for (const locations of [existing, {
+            NUXT_PUBLIC_STORAGE_PROVIDER: 's3',
+            OR3_STORAGE_S3_ENDPOINT: 'https://objects.example.test',
+            OR3_STORAGE_S3_BUCKET: 'originals',
+            OR3_STORAGE_S3_KEY_PREFIX: 'tenant/files',
+            OR3_STORAGE_S3_FORCE_PATH_STYLE: 'true',
+            OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id',
+            OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret',
+        }]) {
+            const answers = createDefaultAnswers({
+                instanceDir: defaults.instanceDir, existingEnv: { ...env, ...locations },
+            });
+            const result = await applyAnswers(answers, { dryRun: true });
+            expect(result.envUpdates).toMatchObject(locations);
+        }
+        const fresh = createDefaultAnswers({ instanceDir: defaults.instanceDir });
+        const unchanged = createDefaultAnswers({
+            instanceDir: fresh.instanceDir, existingEnv: deriveEnvFromAnswers(fresh).env,
+        });
+        expect(unchanged).toMatchObject({
+            authAdvancedEnabled: false, syncAdvancedEnabled: false, storageAdvancedEnabled: false,
+        });
+    });
+
     it('shows effective defaults in review output when advanced fields are skipped', () => {
         const summary = buildRedactedSummary({
             ...validRecommendedAnswers(),
