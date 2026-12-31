@@ -312,6 +312,26 @@ describe('background projection ownership across tabs', () => {
         expect((await db.messages.get('assistant'))?.data).toMatchObject({ content: 'part', reasoning_text: 'why' });
     });
 
+    it.each([true, false])('saves the current attempt when tracking ends before the reset reaches storage (missing=%s)', async interrupt => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'long discarded response', reasoning_text: 'discarded reasoning',
+                generation_id: 'generation', background_job_id: 'job', background_job_status: 'streaming',
+                background_job_attempt: 1, usage: measurement(),
+                tool_calls: [{ name: 'old', status: 'complete', result: 'discarded' }] } });
+        const tracker = { ...trackerFor(db), canonicalHistory: true, lastAttempt: 2,
+            lastContent: 'fresh', lastReasoning: '' };
+        await persistBackgroundTrackingInterruption(tracker, { interrupt, message: 'Sign in again' });
+        db.close();
+        await db.open();
+        const saved = await db.messages.get('assistant') as StoredMessage | undefined;
+        expect(saved).toMatchObject({ clock: 7, pending: !interrupt,
+            data: { background_job_attempt: 2, content: 'fresh', reasoning_text: '',
+                background_job_status: interrupt ? 'error' : 'streaming' } });
+        expect(saved?.data?.tool_calls ?? []).toEqual([]);
+        expect(saved?.data?.usage).toBeUndefined();
+    });
+
     it('preserves a shorter server reset when a stale tab pauses tracking', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,

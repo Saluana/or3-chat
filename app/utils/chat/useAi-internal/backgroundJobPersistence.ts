@@ -273,6 +273,7 @@ export async function persistBackgroundTrackingInterruption(
     const tools = durableTools(options.tools);
     const storedContent = data.content ?? (typeof existing.content === 'string' ? existing.content : '');
     const storedReasoning = data.reasoning_text ?? existing.reasoning_text ?? '';
+    const replacesAttempt = isOlderAttempt(data.background_job_attempt, tracker.lastAttempt);
     const storedTools = Array.isArray(data.tool_calls) ? data.tool_calls : [];
     const newerTools = tools && tools.length >= storedTools.length && storedTools.every((old, i) => {
         const next = tools[i];
@@ -287,13 +288,17 @@ export async function persistBackgroundTrackingInterruption(
             ...(options.interrupt ? { background_job_status: 'error' as const, generation_state: 'interrupted' } : {}),
             background_job_error: error,
             error,
-            // A different tab may have accepted a shorter server reset. A paused
-            // tracker can extend a checkpoint but cannot replace divergent text.
-            ...(tracker.lastContent.length > storedContent.length && tracker.lastContent.startsWith(storedContent)
+            // If the reset never reached storage, this may be the last copy
+            // of the new attempt. Within one attempt, only extend a prefix.
+            ...(replacesAttempt ? {
+                background_job_attempt: tracker.lastAttempt,
+                usage: tracker.lastUsage,
+                tool_calls: tools ?? [],
+            } : newerTools ? { tool_calls: tools } : {}),
+            ...(replacesAttempt || (tracker.lastContent.length > storedContent.length && tracker.lastContent.startsWith(storedContent))
                 ? { content: tracker.lastContent } : {}),
-            ...(tracker.lastReasoning.length > storedReasoning.length && tracker.lastReasoning.startsWith(storedReasoning)
+            ...(replacesAttempt || (tracker.lastReasoning.length > storedReasoning.length && tracker.lastReasoning.startsWith(storedReasoning))
                 ? { reasoning_text: tracker.lastReasoning } : {}),
-            ...(newerTools ? { tool_calls: tools } : {}),
         },
     };
     const current = (latest: StoredMessage | undefined) => {
@@ -302,6 +307,7 @@ export async function persistBackgroundTrackingInterruption(
             next.background_job_id === tracker.jobId && !isReplacedReply(next) &&
             (!tracker.generationId || next.generation_id === tracker.generationId) &&
             !(typeof next.background_job_attempt === 'number' && next.background_job_attempt > (tracker.lastAttempt ?? 0)) &&
+            next.background_job_attempt === data.background_job_attempt &&
             next.content === data.content && next.reasoning_text === data.reasoning_text &&
             JSON.stringify(next.tool_calls) === JSON.stringify(data.tool_calls);
     };
