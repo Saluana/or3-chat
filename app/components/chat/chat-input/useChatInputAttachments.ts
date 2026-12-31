@@ -55,10 +55,13 @@ export function useChatInputAttachments(
     let disposed = false;
     let intakeController = new AbortController();
     const pendingTextImports = ref(0);
+    const pendingStoredReads = ref(0);
+    const pendingImports = computed(() => pendingTextImports.value + pendingStoredReads.value);
     const attachmentControllers = new WeakMap<UploadedImage, AbortController>();
     function invalidateIntake() {
         intakeController.abort();
         pendingTextImports.value = 0;
+        pendingStoredReads.value = 0;
         intakeController = new AbortController();
     }
     // Removed thumbnails keep their image while they fade out, so their blob
@@ -129,7 +132,7 @@ export function useChatInputAttachments(
     }
 
     function warnIfAttachmentLimitReached() {
-        const full = attachments.value.length + pendingTextImports.value +
+        const full = attachments.value.length + pendingImports.value +
             largeTextBlocks.value.filter(block => block.fileId).length >= options.maxFiles;
         if (full) {
             toast.add({
@@ -245,8 +248,17 @@ export function useChatInputAttachments(
 
     async function processStoredAttachment(reference: StoredAttachmentSource) {
         const owner = captureIntake();
-        const stored = await loadStoredAttachment(reference, owner);
-        owner.assertCurrent();
+        if (warnIfAttachmentLimitReached()) return;
+        // There is no thumbnail until the original is available. Reserve
+        // intake now so Send and draft hydration see the in-flight file.
+        pendingStoredReads.value++;
+        let stored: StoredAttachment;
+        try {
+            stored = await loadStoredAttachment(reference, owner);
+            owner.assertCurrent();
+        } finally {
+            if (!owner.signal.aborted) pendingStoredReads.value--;
+        }
         return processAttachment(stored.file, stored.meta.name, owner, stored);
     }
 
@@ -372,6 +384,7 @@ export function useChatInputAttachments(
 
     return {
         pendingTextImports,
+        pendingImports,
         attachments,
         uploadedImages,
         largeTextBlocks,

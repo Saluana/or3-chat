@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
-import { importChatTextAttachment, persistAttachment } from '../file-upload-utils';
+import { importChatTextAttachment, loadStoredAttachment, persistAttachment, type StoredAttachment } from '../file-upload-utils';
 import { config, mount, enableAutoUnmount, flushPromises, type ComponentMountingOptions, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
@@ -15,7 +15,7 @@ import Mention from '@tiptap/extension-mention';
 import type { SendResult } from '~/utils/chat/types';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { clearPanePendingPrompt, getPanePendingPrompt, setPanePendingPrompt } from '~/composables/core/usePanePrompt';
-import { programmaticInsertReference, programmaticSend } from '~/composables/chat/useChatInputBridge';
+import { programmaticAttachStoredFile, programmaticInsertReference, programmaticSend } from '~/composables/chat/useChatInputBridge';
 
 const mockEnsureAiSettingsLoaded = vi.fn().mockResolvedValue(undefined);
 vi.mock('~/composables/chat/useAiSettings', () => ({
@@ -122,6 +122,7 @@ vi.mock('~/core/hooks/useHooks', () => ({
 
 vi.mock('../file-upload-utils', () => ({
     importChatTextAttachment: vi.fn(),
+    loadStoredAttachment: vi.fn(),
     getMaxFileBytes: () => 1024,
     validateFile: () => ({ ok: true, kind: 'image' }),
     persistAttachment: vi.fn().mockResolvedValue({ hash: 'test-hash' })
@@ -1070,6 +1071,71 @@ describe('ChatInputDropper', () => {
             process.client = client;
         }
     });
+
+    it.each(['loading draft', 'ready draft', 'switched tab', 'read failed'] as const)(
+        'reserves a saved image while the original is being read (%s)', async scenario => {
+            const previous = process.client; process.client = true;
+            const tabId = crypto.randomUUID(), paneId = crypto.randomUUID();
+            const drafts = useWorkspaceTabDrafts();
+            const blobRead = deferred<undefined>();
+            const reading = vi.spyOn(getDb().file_blobs, 'get').mockImplementation(() => blobRead.promise as never);
+            const image = deferred<StoredAttachment>();
+            vi.mocked(loadStoredAttachment).mockReturnValueOnce(image.promise);
+            vi.mocked(persistAttachment).mockImplementation(async file => {
+                file.hash = 'selected'; file.status = 'ready';
+            });
+            drafts.write(tabId, {
+                version: 1, text: 'Describe this', attachments: [], largeTextBlocks: [], updatedAt: Date.now(),
+                attachmentRefs: [{ hash: 'held', name: 'held.png', mime: 'image/png', kind: 'image' }],
+            });
+            const wrapper = mountComposer({ props: { loading: false, tabId, paneId } });
+            const selected = { file: new File(['photo'], 'selected.png', { type: 'image/png' }),
+                meta: { name: 'selected.png' } } as StoredAttachment;
+            try {
+                await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+                const ready = async () => {
+                    blobRead.resolve(undefined);
+                    await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).props('editor')?.getText()).toBe('Describe this'));
+                    await waitForSendEnabled(wrapper);
+                };
+                if (scenario !== 'loading draft') await ready();
+                const adding = programmaticAttachStoredFile(paneId, { id: 'selected', workspaceId: 'local', generation: 0 });
+                await vi.waitFor(() => expect(loadStoredAttachment).toHaveBeenCalledOnce());
+                if (scenario === 'loading draft') {
+                    blobRead.resolve(undefined);
+                    await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).props('editor')?.getText()).toBe('Describe this'));
+                }
+                const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; setText(text: string): void };
+                if (scenario === 'read failed') {
+                    image.reject(new Error('Original unavailable'));
+                    expect((await adding).status).toBe('unavailable');
+                    await waitForSendEnabled(wrapper);
+                    expect(drafts.read(tabId)?.text).toBe('Describe this');
+                    return;
+                }
+                if (scenario === 'ready draft') {
+                    await vm.triggerSend();
+                    expect(wrapper.emitted('send')).toBeUndefined();
+                } else if (scenario === 'switched tab') {
+                    await wrapper.setProps({ tabId: 'other' });
+                    vm.setText('Other draft');
+                    await waitForSendEnabled(wrapper);
+                }
+                image.resolve(selected);
+                if (scenario === 'switched tab') {
+                    expect((await adding).status).toBe('unavailable');
+                    expect(persistAttachment).not.toHaveBeenCalled();
+                    return;
+                }
+                expect((await adding).status).toBe('ready');
+                await waitForSendEnabled(wrapper);
+                expect(drafts.read(tabId)).toMatchObject({ text: 'Describe this', attachments: [{ hash: 'selected' }] });
+            } finally {
+                blobRead.resolve(undefined); image.resolve(selected); reading.mockRestore(); wrapper.unmount();
+                drafts.discard(tabId); drafts.discard('other'); process.client = previous;
+            }
+        }
+    );
 
     it.each(['same tab', 'switched tab'])('waits for the saved draft before adding a Files reference (%s)', async scenario => {
         const previous = process.client; process.client = true;

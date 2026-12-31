@@ -1484,7 +1484,7 @@ const MAX_IMAGES = or3Config.limits.maxFilesPerMessage;
 const composerShell = ref<{ rootElement: HTMLElement | null } | null>(null);
 
 const {
-    pendingTextImports,
+    pendingImports,
     attachments,
     uploadedImages,
     largeTextBlocks,
@@ -1709,7 +1709,7 @@ function requestConnectorStarter(text?: string) {
         pendingStarter = text;
         return;
     }
-    if (editor.value.isEmpty && !promptText.value && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !pendingTextImports.value)
+    if (editor.value.isEmpty && !promptText.value && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !pendingImports.value)
         setText(text);
 }
 watch([() => props.paneId, () => props.tabId, () => props.threadId, draftAccountId, inputActive],
@@ -1794,7 +1794,7 @@ async function restoreSavedVersion(row: import('~/db/client').WorkspaceDraftVers
 
 async function flushConnectorRecoveryDraft(): Promise<() => boolean> {
     if (agentMode.value) throw new Error('Open an ordinary chat to do this.');
-    const readyAttachments = () => pendingTextImports.value === 0 && attachments.value.every(attachment => attachment.status === 'ready' && !!attachment.hash);
+    const readyAttachments = () => pendingImports.value === 0 && attachments.value.every(attachment => attachment.status === 'ready' && !!attachment.hash);
     if (!readyAttachments()) throw new Error('Wait for draft attachments to finish saving or remove files that could not be saved.');
     const tabId = props.tabId;
     if (!tabId || !draftScope.db || draftContentLoading || restoringDraft.value || draftRestoreFailed)
@@ -1932,7 +1932,7 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
         } else if (draft && draft.text !== promptText.value) {
             tabDrafts.preserveUnreadVersion(tabId, scope);
         }
-        if (!editedDuringRestore && !pendingTextImports.value) {
+        if (!editedDuringRestore && !pendingImports.value) {
             replaceDraft(draft?.attachments ?? [], draft?.largeTextBlocks ?? []);
         } else {
             // Keep the intake controller and pending uploads owned by this composer.
@@ -2446,7 +2446,7 @@ const sendBusy = computed(() => agentMode.value
     ? agentComposer.sending.value || agentComposer.readingFiles.value
     : composerMounted.value && (
         props.historyLoading || (loading.value && !canQueue.value) || toolPolicyPending.value ||
-        pendingTextImports.value > 0 || getPendingAttachmentCount(attachments.value) > 0
+        pendingImports.value > 0 || getPendingAttachmentCount(attachments.value) > 0
     ));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
@@ -2668,7 +2668,7 @@ const performSend = async (
     }
     if (
         !independent && !queued && !guardPendingAttachmentSend(attachments.value, failedAttachmentNames.value.length ? null : toast, {
-            pendingTextImports: pendingTextImports.value,
+            pendingTextImports: pendingImports.value,
             description: 'Please wait for attachments to finish before sending.',
             duration: 2600,
         })
