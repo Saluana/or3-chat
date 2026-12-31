@@ -73,6 +73,8 @@ export type BackgroundJobTracker = {
     lastPersistedUsageFingerprint?: string;
     /** Recovery discarded the measured attempt; retry its local removal if needed. */
     usageResetPending?: boolean;
+    /** A failed transition may be retried after the live cursor already advanced. */
+    pendingCatchUpAttempt?: number;
     lastPersistedLength: number;
     /** Last accepted reasoning snapshot. */
     lastReasoning: string;

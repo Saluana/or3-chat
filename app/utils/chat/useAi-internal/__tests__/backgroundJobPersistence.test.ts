@@ -322,6 +322,33 @@ describe('background projection ownership across tabs', () => {
         });
     });
 
+    it.each([false, true])('protects peer progress on retry of a failed catch-up unless explicitly reset again (%s)', async explicit => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'old', background_job_attempt: 1, generation_id: 'generation', background_job_id: 'job' } });
+        const fast = { ...trackerFor(db), canonicalHistory: true };
+        const slow = { ...trackerFor(db), canonicalHistory: true, lastAttempt: 2, usageResetPending: true };
+        const reset = { ...statusFor(), attempt: 2, content_reset: true, reasoning_reset: true };
+        await persistBackgroundJobUpdate(fast, { ...reset, usage: measurement(2) },
+            'partial reply', true, 'why this works', true, { previousAttempt: 1 });
+        const quota = () => { throw new DOMException('quota', 'QuotaExceededError'); };
+        db.messages.hook('updating', quota);
+        await expect(persistBackgroundJobUpdate(slow, reset, 'part', true, 'why', true, { previousAttempt: 1 }))
+            .rejects.toMatchObject({ name: 'QuotaExceededError' });
+        db.messages.hook('updating').unsubscribe(quota);
+        expect(slow.usageResetPending).toBe(true);
+        slow.lastContent = 'parti'; slow.lastReasoning = 'why t';
+        await persistBackgroundJobUpdate(slow, explicit ? reset : { ...statusFor(), attempt: 2 },
+            slow.lastContent, explicit, slow.lastReasoning, explicit, { previousAttempt: 2 });
+        expect(slow.usageResetPending).toBe(false);
+        await persistBackgroundTrackingInterruption(slow, { interrupt: true });
+        const row = await db.messages.get('assistant');
+        expect(row).toMatchObject({ pending: false, data: { background_job_attempt: 2,
+            content: explicit ? 'parti' : 'partial reply', reasoning_text: explicit ? 'why t' : 'why this works' } });
+        if (explicit) expect(row?.data).not.toHaveProperty('usage');
+        else expect(row?.data).toMatchObject({ usage: measurement(2) });
+    });
+
     it('still accepts an explicit same-attempt reset to shorter prefixes', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,

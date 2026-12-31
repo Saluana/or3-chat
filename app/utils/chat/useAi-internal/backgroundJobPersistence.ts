@@ -371,8 +371,13 @@ export async function persistBackgroundJobUpdate(
     const usageFingerprint = usage ? JSON.stringify(usage) : undefined;
     const usageChanged = usageFingerprint !== undefined &&
         usageFingerprint !== tracker.lastPersistedUsageFingerprint;
-    const resetUsage = isBackgroundUsageReset(status, previousAttempt) ||
-        tracker.usageResetPending === true;
+    if (isBackgroundUsageReset(status, previousAttempt)) {
+        // A fresh same-attempt reset supersedes an earlier failed transition.
+        tracker.pendingCatchUpAttempt = isOlderAttempt(previousAttempt, status.attempt)
+            ? status.attempt : undefined;
+        tracker.usageResetPending = true;
+    }
+    const resetUsage = tracker.usageResetPending === true;
     const statusChanged = status.status !== tracker.status;
     const attemptChanged =
         typeof status.attempt === 'number' &&
@@ -473,8 +478,8 @@ export async function persistBackgroundJobUpdate(
                     : {};
             // A poll from attempt 1 receives reset flags on its first frame
             // of attempt 2, even when a peer has already saved attempt 2.
-            const catchingUp = baseData.background_job_attempt === status.attempt &&
-                isOlderAttempt(previousAttempt, status.attempt);
+            const catchingUp = tracker.pendingCatchUpAttempt !== undefined &&
+                tracker.pendingCatchUpAttempt === status.attempt && baseData.background_job_attempt === status.attempt;
             const resetsStoredUsage = !catchingUp && (resetUsage || isBackgroundUsageReset(
                 status,
                 typeof baseData.background_job_attempt === 'number'
@@ -579,6 +584,7 @@ export async function persistBackgroundJobUpdate(
             ? JSON.stringify(persistedResult.usage) : undefined;
     }
     tracker.usageResetPending = false;
+    tracker.pendingCatchUpAttempt = undefined;
     if (workflowChanged) tracker.persistedWorkflow = structuredClone(persistedResult.workflowState);
     if (persistedResult.workflowVersion >= tracker.lastWorkflowVersion) {
         tracker.lastWorkflowVersion = persistedResult.workflowVersion;
