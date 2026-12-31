@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import 'fake-indexeddb/auto';
+import { MemoryNetwork } from '~~/packages/agent-link/test-kit/memory';
+import { workspaceChannel } from '~~/shared/remote-access/workspace';
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Or3DB, setActiveWorkspaceDb, type FileBlobRow } from '~/db/client';
@@ -776,6 +778,36 @@ describe('durable storage recovery contracts', () => {
         expect(await db.file_transfers.get(transfer!.id)).toMatchObject({ state: 'queued', attempts: 0 });
         online.mockReturnValue(true); window.dispatchEvent(new Event('online'));
         await until(async () => (await db.file_transfers.get(transfer!.id))?.state === 'done');
+    });
+
+    it('preserves the upload retry budget when the Mac pipe drops while the browser is online', async () => {
+        const db = await database(); await original(db);
+        const storage = provider();
+        const network = new MemoryNetwork();
+        const host = await network.host().start();
+        const device = await network.device.connect(host.route, new AbortController().signal);
+        const server = (await host.pipes[Symbol.asyncIterator]().next()).value;
+        const channel = workspaceChannel(device);
+        const remote = workspaceChannel(server, async (_op, body) => {
+            await new Response(body).arrayBuffer();
+            network.cut();
+            return new Response(null);
+        });
+        const upload = vi.fn()
+            .mockImplementationOnce((_url: string, init: RequestInit) => channel.request('file.upload', init.body, init.signal ?? undefined))
+            .mockResolvedValue(new Response(null));
+        vi.stubGlobal('fetch', upload);
+        const executor = queue(db, storage, { maxAttempts: 1, backoffBaseMs: 1 });
+        executor.setWorkspaceId('ws');
+        const transfer = await executor.enqueue(hash, 'upload');
+        const readTransfer = () => db.file_transfers.get(transfer!.id);
+        await until(async () => ['done', 'failed'].includes((await readTransfer())?.state ?? ''));
+        await remote.done;
+        expect(await readTransfer()).toMatchObject({ state: 'done', attempts: 0 });
+        expect(upload).toHaveBeenCalledTimes(2);
+        expect(storage.getPresignedUploadUrl).toHaveBeenCalledTimes(2);
+        expect(storage.commitUpload).toHaveBeenCalledOnce();
+        expect(await db.file_meta.get(hash)).toMatchObject({ storage_id: 'verified-original' });
     });
 
     it('retries a storage upload aborted outside the queue and commits the original', async () => {

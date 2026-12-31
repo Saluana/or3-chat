@@ -81,7 +81,12 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
     function close() {
         if (closed) return;
         closed = true;
-        for (const id of active.keys()) finish(id, failure());
+        for (const [id, item] of active) {
+            // A lost pipe can leave the browser online. Let durable file transfers
+            // defer like a failed fetch instead of spending their retry budget.
+            const error = failure();
+            finish(id, item.op.startsWith('file.') ? new DOMException(error.message, 'NetworkError') : error);
+        }
         pipe.close();
     }
     function stream(id: number, item: Transfer): ReadableStream<Uint8Array> {
