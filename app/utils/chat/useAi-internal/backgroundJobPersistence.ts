@@ -270,16 +270,25 @@ export async function persistBackgroundTrackingInterruption(
 ): Promise<void> {
     if (!isClientRuntime()) return;
     const db = tracker.originDb ?? getDb();
-    const build = (row: StoredMessage) => interruptionPatch(row, tracker, options);
+    // Reattachment can advance the shared tracker while a legacy hook awaits.
+    // Keep this interruption bound to the attempt that actually stopped.
+    const checkpoint = { ...tracker };
+    const build = (row: StoredMessage) => interruptionPatch(row, checkpoint, options);
     if (tracker.canonicalHistory) {
         // The current row can advance between a preliminary read and the
         // final write. Derive the checkpoint inside the projection transaction.
         await projectCanonicalBackgroundMessage(db, tracker.messageId, build);
         return;
     }
-    // Legacy writes prepare plugin filters outside the transaction. Retry a
-    // moving checkpoint, but never a replaced or already-settled generation.
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Legacy writes prepare plugin filters outside the transaction. Keep
+    // ownership of the unsaved checkpoint while a peer advances the same
+    // pending row. Back off after the immediate retries, then recheck both
+    // before preparation and under the write lock on every subsequent pass.
+    for (let attempt = 0; ; attempt++) {
+        if (attempt >= 3) {
+            const delay = Math.min(1000, 50 * 2 ** Math.min(attempt - 3, 5));
+            await new Promise<void>(resolve => setTimeout(resolve, delay));
+        }
         const existing = await db.messages.get(tracker.messageId) as StoredMessage | undefined;
         if (!existing) return;
         const patch = build(existing);
@@ -295,7 +304,6 @@ export async function persistBackgroundTrackingInterruption(
         });
         if (!state.changed) return;
     }
-    throw new Error('Background checkpoint kept changing during interruption.');
 }
 
 function interruptionPatch(

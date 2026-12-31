@@ -420,18 +420,37 @@ describe('background projection ownership across tabs', () => {
             data: { content: 'new', reasoning_text: 'reset' } });
     });
 
-    it('retries a legacy interruption when peer progress wins during the preparation hook', async () => {
+    it.each([1, 3, 4])('retries a legacy interruption when peer progress wins during the preparation hook %i times', async conflicts => {
         const old = { id: 'assistant', thread_id: 'thread', role: 'assistant' as const, index: 1,
             created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
             data: { content: 'part', generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1 } };
         await db.messages.put(old);
-        beforePatch.mockImplementationOnce(async () => {
-            await db.messages.put({ ...old, data: { ...old.data, content: 'partial from peer' } });
-        });
+        for (let i = 0; i < conflicts; i++) {
+            beforePatch.mockImplementationOnce(async () => {
+                await db.messages.put({ ...old, data: { ...old.data, content: 'partial from peer' + '.'.repeat(i) } });
+            });
+        }
         await persistBackgroundTrackingInterruption({ ...trackerFor(db), lastAttempt: 2, lastContent: 'new' }, { interrupt: true });
         expect(await db.messages.get('assistant')).toMatchObject({
             pending: false, error: 'stream_interrupted', data: { content: 'new', background_job_attempt: 2 },
         });
+    });
+
+    it('does not transfer a delayed legacy interruption to a newer reattached attempt', async () => {
+        const tracker = { ...trackerFor(db), lastAttempt: 2, lastContent: 'second' };
+        const old = { id: 'assistant', thread_id: 'thread', role: 'assistant' as const, index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'first', generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1 } };
+        await db.messages.put(old);
+        const newer = { ...old, data: { ...old.data, content: 'third', background_job_attempt: 3 } };
+        beforePatch.mockImplementationOnce(async () => {
+            await db.messages.put(newer);
+            // Reopening a pending chat can advance the reused tracker's cursor.
+            tracker.lastAttempt = 3;
+            tracker.lastContent = 'third';
+        });
+        await persistBackgroundTrackingInterruption(tracker, { interrupt: true });
+        expect(await db.messages.get('assistant')).toEqual(newer);
     });
 
     it('does not interrupt a replacement job committed while the old lost-job patch awaits a hook', async () => {
