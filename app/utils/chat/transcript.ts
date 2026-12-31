@@ -544,6 +544,17 @@ export function associateUiToolResultMessages(messages: UiChatMessage[], input: 
     });
 }
 
+/** Older adjacent results can point to the turn or have no parent at all.
+ * Match raw call IDs because the result itself may supply a missing tool name. */
+export function matchesAdjacentLegacyResult(assistant: StoredTranscriptMessage, result: StoredTranscriptMessage): boolean {
+    if (result.thread_id !== assistant.thread_id) return false;
+    const { parent_assistant_id, parent_turn_id, tool_call_id } = asObject(result.data);
+    if (parent_assistant_id || typeof tool_call_id !== 'string' || !tool_call_id) return false;
+    const data = asObject(assistant.data);
+    if (parent_turn_id && parent_turn_id !== data.parent_turn_id && parent_turn_id !== data.turn_id) return false;
+    return Array.isArray(data.tool_calls) && data.tool_calls.some((call: unknown) => asObject(call).id === tool_call_id);
+}
+
 export function storedMessagesToCanonicalTranscript(
     messages: StoredTranscriptMessage[]
 ): CanonicalTranscriptRecord[] {
@@ -560,9 +571,7 @@ export function storedMessagesToCanonicalTranscript(
             const result = records[i]!;
             if (result.threadId !== assistant.threadId || !result.callId) continue;
             // Some legacy results link to the user turn, rather than the reply.
-            if (result.parentTurnId && !asObject(messages[i]!.data).parent_assistant_id
-                && (result.parentTurnId === assistant.parentTurnId || result.parentTurnId === assistant.turnId)
-                && calls.some((call: unknown) => asObject(call).id === result.callId)) {
+            if (result.parentTurnId && matchesAdjacentLegacyResult(messages[index]!, messages[i]!)) {
                 result.parentAssistantId = assistant.id;
             }
             if (result.toolName && (!result.parentAssistantId || result.parentAssistantId === assistant.id))
