@@ -5,7 +5,7 @@ import { publicLinkImage } from '~/utils/agents-pair-page';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 import type { RemoteServer } from './useRemoteServer';
 
-const props = defineProps<{ remote: RemoteServer; busy: boolean }>();
+const props = defineProps<{ remote: RemoteServer; busy: boolean; localCopied: boolean }>();
 defineEmits<{ back: []; copyLocal: [] }>();
 const { status, summary, ready, enabled, act, pending, error } = props.remote;
 const backIcon = useIcon('ui.arrow.left');
@@ -89,7 +89,9 @@ async function share() {
                         <USwitch aria-label="Keep awake on power" :model-value="status?.keepAwake" :disabled="busy" @update:model-value="act($event ? 'keepAwake' : 'allowSleep')" />
                     </template>
                 </DashboardListRow>
-                <DashboardListRow label="Copy local URL" :disabled="busy" @click="$emit('copyLocal')"><template #trailing><span /></template></DashboardListRow>
+                <DashboardListRow label="Copy local URL" :disabled="busy" @click="$emit('copyLocal')">
+                    <template #trailing><span aria-hidden="true" class="dashboard-list-value">{{ localCopied ? 'Copied' : '' }}</span></template>
+                </DashboardListRow>
                 <DashboardListRow danger label="Turn off remote access" description="Disconnect all remote devices" :disabled="busy" @click="act('disable')"><template #trailing><span /></template></DashboardListRow>
             </template>
         </template>

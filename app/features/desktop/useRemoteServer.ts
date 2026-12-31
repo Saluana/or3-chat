@@ -9,9 +9,7 @@ export function useRemoteServer(active: Ref<boolean>) {
     const pending = ref<RemoteAccessAction>();
     const error = ref('');
     const open = ref(false);
-    const copied = ref(false);
     let refresh: ReturnType<typeof setTimeout> | undefined;
-    let reset: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
     const supported = computed(() => active.value && !!bridge?.remoteAccess);
     const enabled = computed(() => !!status.value && status.value.mode !== 'off');
@@ -32,9 +30,7 @@ export function useRemoteServer(active: Ref<boolean>) {
     function clear() {
         ++generation;
         clearTimeout(refresh);
-        clearTimeout(reset);
         pending.value = undefined;
-        copied.value = false;
     }
     async function act(action: RemoteAccessAction = 'status', id?: string) {
         if (!supported.value || !bridge?.remoteAccess || pending.value) return;
@@ -46,11 +42,6 @@ export function useRemoteServer(active: Ref<boolean>) {
             const next = await bridge.remoteAccess(action, id);
             if (generation !== mine) return;
             status.value = next;
-            if (action === 'copy' && !next.problem && ready.value) {
-                copied.value = true;
-                clearTimeout(reset);
-                reset = setTimeout(() => { copied.value = false; }, 2000);
-            }
             return next;
         } catch {
             // The invitation prompt must also explain that sharing remains on.
@@ -82,6 +73,6 @@ export function useRemoteServer(active: Ref<boolean>) {
             await act('pair');
         }
     }
-    return { status, supported, pending, open, enabled, ready, summary, act, show, close, copied, error };
+    return { status, supported, pending, open, enabled, ready, summary, act, show, close, error };
 }
 export type RemoteServer = ReturnType<typeof useRemoteServer>;

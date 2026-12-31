@@ -836,6 +836,56 @@ describe('Mac app settings', () => {
         expect(mode).toBe('private');
     });
 
+    it.each(['ok', 'failed'] as const)('only confirms the most recent clipboard action in Remote access (%s)', async outcome => {
+        const { bridge } = await mac();
+        const origin = 'https://127.0.0.1:48123';
+        bridge.servers.set(origin, { old: false, managedLocal: true, workspaceAgents: true });
+        await bridge.server({ action: 'signIn', address: origin });
+        const local = vi.fn(async () => outcome);
+        bridge.manageLocalServer = local;
+        const remote = vi.fn(async () => ({
+            mode: 'private', state: 'ready', devices: [], pairing: true, keepAwake: false,
+            origin: 'https://m-0123456789ab.or3.chat',
+        }));
+        Object.assign(bridge, { remoteAccess: remote });
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-copy-remote]').exists()).toBe(true));
+        await wrapper.get('[data-remote-access]').trigger('click');
+        await flushPromises();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        cleanups.push(() => vi.useRealTimers());
+        const copyRemote = wrapper.get('[data-copy-remote]');
+        const copyLocal = wrapper.findAll('button').find(item => item.text().includes('Copy local URL'))!;
+        await copyRemote.trigger('click');
+        await flushPromises();
+        expect(copyRemote.text()).toBe('Copied');
+        expect(wrapper.text()).toContain('Remote link copied.');
+        await vi.advanceTimersByTimeAsync(500);
+        await copyLocal.trigger('click');
+        await flushPromises();
+        expect(local).toHaveBeenCalledWith('copy');
+        expect(copyRemote.text()).toBe('Copy remote link');
+        expect(wrapper.text()).not.toContain('Remote link copied.');
+        if (outcome === 'ok') {
+            expect(copyLocal.text()).toContain('Copied');
+            expect(wrapper.text()).toContain('Server address copied.');
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(copyLocal.text()).toContain('Copied');
+            await copyRemote.trigger('click');
+            await flushPromises();
+            expect(wrapper.text()).not.toContain('Server address copied.');
+            expect(copyLocal.text()).toContain('Copy local URL');
+            remote.mockRejectedValueOnce(new Error('Clipboard busy'));
+            await copyRemote.trigger('click');
+            await flushPromises();
+            expect(copyRemote.text()).toBe('Copy remote link');
+            expect(wrapper.text()).not.toContain('Remote link copied.');
+        } else {
+            expect(wrapper.text()).not.toContain('Server address copied.');
+            expect(wrapper.get('[role=alert]').text()).toContain('Try again');
+        }
+    });
+
     it('shows native controls only for a managed server and serializes the actions', async () => {
         const { bridge } = await mac();
         const origin = 'https://127.0.0.1:48123';

@@ -23,13 +23,30 @@ const managed = computed(() => inUse.value && status.value?.managedLocal && !!br
 const running = computed(() => !status.value?.localStopped && !status.value?.problem);
 const remote = useRemoteServer(computed(() => !!managed.value && running.value));
 const { open: remoteOpen, supported: remoteSupported, summary: remoteSummary, ready: remoteReady,
-    copied: remoteCopied, pending: remotePending } = remote;
+    pending: remotePending } = remote;
 const copyIcon = useIcon('ui.copy');
 const checkIcon = useIcon('ui.check');
 const externalIcon = useIcon('ui.open-external');
-const copied = ref(false);
+const copied = ref<'local' | 'remote'>();
+const remoteCopied = computed(() => copied.value === 'remote');
+const localCopied = computed(() => copied.value === 'local');
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => clearTimeout(copyTimer));
+function clearCopy() {
+    clearTimeout(copyTimer);
+    copied.value = undefined;
+}
+function confirmCopy(address: 'local' | 'remote') {
+    copied.value = address;
+    copyTimer = setTimeout(clearCopy, 2000);
+}
+async function copyRemote() {
+    if (busy.value) return;
+    clearCopy();
+    const next = await remote.act('copy');
+    if (next && !next.problem && remoteReady.value) confirmCopy('remote');
+}
+onBeforeUnmount(clearCopy);
+watch(remoteSupported, clearCopy);
 const disclosureIcon = useIcon('ui.chevron.right');
 const expanded = ref(false);
 function collapse(event: KeyboardEvent) {
@@ -55,8 +72,7 @@ const notice = ref('');
 const failure = ref('');
 async function manage(action: LocalServerAction) {
     if (!managed.value || !bridge?.manageLocalServer || busy.value) return;
-    clearTimeout(copyTimer);
-    copied.value = false;
+    clearCopy();
     pending.value = action;
     notice.value = failure.value = '';
     try {
@@ -67,10 +83,7 @@ async function manage(action: LocalServerAction) {
         else if (result !== 'ok') failure.value = action === 'backup' ? 'Couldn’t save the backup. Choose a new filename and try again.'
             : action === 'restore' ? 'Couldn’t restore this backup. Check that it belongs to this installation.'
             : 'Couldn’t complete that action. Try again.';
-        else if (action === 'copy') {
-            copied.value = true;
-            copyTimer = setTimeout(() => { copied.value = false; }, 2000);
-        }
+        else if (action === 'copy') confirmCopy('local');
         else if (action === 'backup') notice.value = 'Backup saved.';
         else if (action === 'restore') notice.value = 'Backup restored.';
     } catch {
@@ -167,12 +180,12 @@ const switches = computed(() => [
                                 <UButton v-if="doing === 'signing-in'" color="neutral" variant="ghost" data-cancel-sign-in @click="server.cancel()">Cancel</UButton>
                                 <template v-else-if="inUse">
                                     <UButton v-if="managed && remoteReady" color="neutral" variant="ghost" :icon="remoteCopied ? checkIcon : copyIcon"
-                                        data-copy-remote :disabled="busy" aria-label="Copy remote link" @click="remote.act('copy')">
+                                        data-copy-remote :disabled="busy" aria-label="Copy remote link" @click="copyRemote">
                                         {{ remoteCopied ? 'Copied' : 'Copy remote link' }}
                                     </UButton>
-                                    <UButton v-else-if="managed" color="neutral" variant="ghost" :icon="copied ? checkIcon : copyIcon"
+                                    <UButton v-else-if="managed" color="neutral" variant="ghost" :icon="localCopied ? checkIcon : copyIcon"
                                         data-local="copy" :disabled="busy" aria-label="Copy URL" @click="manage('copy')">
-                                        {{ copied ? 'Copied' : 'Copy URL' }}
+                                        {{ localCopied ? 'Copied' : 'Copy URL' }}
                                     </UButton>
                                     <UButton v-else color="neutral" variant="ghost" data-forget-server :disabled="busy" @click="forget">Remove</UButton>
                                     <UButton color="neutral" variant="outline" data-switch-server :disabled="busy" @click="switchServer">Switch server</UButton>
@@ -187,7 +200,7 @@ const switches = computed(() => [
                     <DashboardListRow v-if="managed && !running" icon-token="glyph.power" label="Start server" description="Start the server and reopen your workspace." data-local="start" :disabled="busy" @click="manage('start')">
                         <template #trailing><span /></template>
                     </DashboardListRow>
-                    <DesktopRemoteAccess v-if="remoteOpen && remoteSupported" :remote="remote" :busy="busy"
+                    <DesktopRemoteAccess v-if="remoteOpen && remoteSupported" :remote="remote" :busy="busy" :local-copied="localCopied"
                         @back="backToActions" @copy-local="manage('copy')" />
                     <DashboardListRow v-else-if="remoteSupported" data-remote-access icon-token="glyph.smartphone"
                         label="Remote access" :description="remoteSummary" :disabled="busy" @click="remote.show" />
@@ -218,7 +231,7 @@ const switches = computed(() => [
                         </DashboardListRow>
                     </div>
                 </div>
-                <span class="sr-only" role="status">{{ remoteCopied ? 'Remote link copied.' : copied ? 'Server address copied.' : '' }}</span>
+                <span class="sr-only" role="status">{{ remoteCopied ? 'Remote link copied.' : localCopied ? 'Server address copied.' : '' }}</span>
                 <p v-if="doing === 'signing-in'" class="dashboard-list-footnote" role="status">Continue in your browser.</p>
                 <p v-if="problem || failure" role="alert" class="dashboard-list-footnote text-error">{{ problem || failure }}</p>
                 <p v-else-if="notice" class="dashboard-list-footnote" role="status">{{ notice }}</p>
