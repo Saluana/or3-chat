@@ -91,16 +91,22 @@ static NSMutableArray *sent;
             @"sent" : sent.copy,
             @"browser" : [NSString stringWithContentsOfFile:signIn encoding:NSUTF8StringEncoding error:nil] ?: @"",
             @"returnWaits" : @([NSFileManager.defaultManager fileExistsAtPath:signedIn]),
+            @"loaded" : @(shell.workspace.inFront && ![(WKWebView *)[shell.workspace valueForKey:@"web"] isLoading]),
             @"path" : [[shell.workspace valueForKey:@"web"] URL].path ?: @"",
             @"devicesWait" : @(devicesAnswer != nil),
-            @"questions" : @(questions)
+            @"questions" : @(questions),
+            @"manifest" : @([NSFileManager.defaultManager fileExistsAtPath:[directory stringByAppendingString:@".local-server/server.json"]]),
+            @"signedIn" : @([NSFileManager.defaultManager fileExistsAtPath:[env(@"RESOURCES") stringByAppendingPathComponent:@"signed-in-cookie"]]),
+            @"stopped" : @([NSFileManager.defaultManager fileExistsAtPath:[env(@"RESOURCES") stringByAppendingPathComponent:@"stopped"]])
         };
-    if ([name isEqual:@"beside"])
+    if ([name isEqual:@"crash-local"])
+        [(NSTask *)[shell.localServer valueForKey:@"task"] terminate];
+    else if ([name isEqual:@"beside"])
         [shell.backdrop mouseDown:NSApp.currentEvent];
-    else if ([name isEqual:@"view"]) {
+    else if ([name isEqual:@"view"] || [name isEqual:@"switch-menu"]) {
         NSMenu *menu = [NSApp.mainMenu itemWithTitle:@"View"].submenu;
         [menu update];
-        NSInteger index = [menu indexOfItemWithTitle:hostOf(shell.origin)];
+        NSInteger index = [menu indexOfItemWithTitle:[name isEqual:@"switch-menu"] ? @"Switch Server…" : hostOf(shell.origin)];
         if (index < 0 || ![menu itemAtIndex:index].enabled)
             return @NO;
         [menu performActionForItemAtIndex:index];
@@ -135,6 +141,26 @@ static NSMutableArray *sent;
         return;
     }
     NSString *step = message.body;
+    if ([step isEqual:@"sign-out"]) {
+        WKWebView *web = [shell.workspace valueForKey:@"web"];
+        [web callAsyncJavaScript:@"return (await fetch('/api/basic-auth/sign-out',{ method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status"
+                       arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+               completionHandler:^(id value, NSError *error) { reply(value ?: @(-error.code), nil); }];
+        return;
+    }
+    if ([step isEqual:@"access-cookie"]) {
+        WKWebView *web = [shell.workspace valueForKey:@"web"];
+        if (!web)
+            return reply(@NO, nil);
+        [web.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+            for (NSHTTPCookie *cookie in cookies)
+                if ([cookie.name hasPrefix:@"__Host-or3_access"] && cookie.secure && cookie.HTTPOnly &&
+                    [cookie.domain isEqual:@"127.0.0.1"])
+                    return reply(@YES, nil);
+            reply(@NO, nil);
+        }];
+        return;
+    }
     if ([step hasPrefix:@"done "]) {
         reply(nil, nil);
         printf("%s\n", [step substringFromIndex:5].UTF8String);
@@ -191,7 +217,8 @@ int main(void) {
         shell.view = view;
         shell.connector = [Connector new];
         shell.connector.ui = shell;
-        shell.workspaceScript = @"";
+        shell.workspaceScript = [NSString stringWithContentsOfFile:env(@"WORKSPACE") encoding:NSUTF8StringEncoding error:nil];
+        [shell configureLocalServer:env(@"RESOURCES")];
         shell.origin = env(@"SITE");
         [view addObserver:shell forKeyPath:@"URL" options:0 context:nil];
         NSApp.mainMenu = [NSMenu new];

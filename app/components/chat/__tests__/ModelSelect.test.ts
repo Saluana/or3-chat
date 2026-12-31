@@ -1,3 +1,4 @@
+import './mock-chat-theme';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { mount, shallowMount } from '@vue/test-utils';
 import { ref } from 'vue';
@@ -14,15 +15,6 @@ vi.mock('~/composables/chat/useModelStore', () => ({
         fetchModels: vi.fn().mockResolvedValue([]),
         getFavoriteModels: vi.fn().mockResolvedValue([]),
     }),
-}));
-
-vi.mock('~/composables/useThemeResolver', () => ({
-    useThemeOverrides: () => ref({}),
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    // Echo the token so assertions can verify per-variant wiring.
-    useIcon: (name: string) => ref(name),
 }));
 
 function model(id: string): OpenRouterModel {

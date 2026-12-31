@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import type { WorkspaceSettingsStore } from '../../../../admin/stores/types';
 import {
     MAX_PERSISTENT_AI_RESERVATIONS,
+    type PersistentBudgetResult,
     readPersistentPluginAiBudget,
     reservePersistentPluginAiSpend,
     settlePersistentPluginAiSpend,
@@ -17,6 +18,8 @@ function memoryStore(options: {
     let casFailures = options.casFailures ?? 0;
     return {
         async get(workspaceId, key) {
+            // Let concurrent reservations read the same snapshot before CAS.
+            await Promise.resolve();
             if (forcedRaw !== undefined) return forcedRaw;
             return values.get(`${workspaceId}:${key}`) ?? null;
         },
@@ -26,6 +29,7 @@ function memoryStore(options: {
         ...(options.withCas !== false
             ? {
                   async compareAndSet(workspaceId: string, key: string, expected: string | null, next: string) {
+                      await Promise.resolve();
                       const fullKey = `${workspaceId}:${key}`;
                       const current = forcedRaw ?? values.get(fullKey) ?? null;
                       if (current !== expected) return false;
@@ -48,6 +52,15 @@ const identity = {
     pluginId: 'example.plugin',
 };
 
+function settlementKeys(result: PersistentBudgetResult) {
+    assert(result.ok, 'Expected an admitted reservation');
+    const { reservationId, reservationWindowId } = result;
+    assert(reservationId, 'Missing reservation ID');
+    assert(reservationWindowId !== undefined, 'Missing reservation window');
+    expect(reservationWindowId).toBe(result.budget.windowId);
+    return { reservationId, reservationWindowId };
+}
+
 describe('persistent plugin AI budget ledger', () => {
     it('persists reservations and settlements across activations', async () => {
         const store = memoryStore();
@@ -64,18 +77,13 @@ describe('persistent plugin AI budget ledger', () => {
             limitUsd: 1,
             now,
         });
-        expect(reservation).toMatchObject({
-            ok: true,
-            budget: { reservedUsd: 0.75 },
-        });
-        if (!reservation.ok || !reservation.reservationId || reservation.reservationWindowId === undefined) return;
+        expect(reservation).toMatchObject({ budget: { reservedUsd: 0.75 } });
 
         await expect(
             settlePersistentPluginAiSpend({
                 store,
                 ...identity,
-                reservationId: reservation.reservationId,
-                reservationWindowId: reservation.reservationWindowId,
+                ...settlementKeys(reservation),
                 actualSpendUsd: 0.5,
                 limitUsd: 1,
                 now,
@@ -117,24 +125,7 @@ describe('persistent plugin AI budget ledger', () => {
     });
 
     it('never overspends when reservations race on one window', async () => {
-        const values = new Map<string, string>();
-        const store: WorkspaceSettingsStore = {
-            async get(workspaceId, key) {
-                await Promise.resolve();
-                return values.get(`${workspaceId}:${key}`) ?? null;
-            },
-            async set(workspaceId, key, value) {
-                values.set(`${workspaceId}:${key}`, value);
-            },
-            async compareAndSet(workspaceId, key, expected, next) {
-                await Promise.resolve();
-                const scoped = `${workspaceId}:${key}`;
-                const current = values.get(scoped) ?? null;
-                if (current !== expected) return false;
-                values.set(scoped, next);
-                return true;
-            },
-        };
+        const store = memoryStore();
         const now = 1_700_000_000_000;
 
         const results = await Promise.all(
@@ -161,8 +152,7 @@ describe('persistent plugin AI budget ledger', () => {
             limitUsd: 1,
             now,
         });
-        expect(final.ok).toBe(true);
-        if (!final.ok) return;
+        assert(final.ok, 'Expected to read the budget after concurrent reservations');
         expect(final.budget.reservedUsd).toBeCloseTo(0.9, 10);
         expect(final.budget.spendUsd + final.budget.reservedUsd).toBeLessThanOrEqual(1);
     });
@@ -189,7 +179,7 @@ describe('persistent plugin AI budget ledger', () => {
             limitUsd: 1,
             now: start,
         });
-        expect(reservation.ok).toBe(true);
+        const keys = settlementKeys(reservation);
         const recovered = await readPersistentPluginAiBudget({
             store,
             ...identity,
@@ -200,23 +190,16 @@ describe('persistent plugin AI budget ledger', () => {
             ok: true,
             budget: { spendUsd: 0.4, reservedUsd: 0 },
         });
-        if (
-            reservation.ok &&
-            reservation.reservationId &&
-            reservation.reservationWindowId !== undefined
-        ) {
-            await expect(
-                settlePersistentPluginAiSpend({
-                    store,
-                    ...identity,
-                    reservationId: reservation.reservationId,
-                    reservationWindowId: reservation.reservationWindowId,
-                    actualSpendUsd: 0.1,
-                    limitUsd: 1,
-                    now: start + 3 * 60 * 1000,
-                })
-            ).resolves.toMatchObject({ ok: false, code: 'unavailable' });
-        }
+        await expect(
+            settlePersistentPluginAiSpend({
+                store,
+                ...identity,
+                ...keys,
+                actualSpendUsd: 0.1,
+                limitUsd: 1,
+                now: start + 3 * 60 * 1000,
+            })
+        ).resolves.toMatchObject({ ok: false, code: 'unavailable' });
     });
 
     it('keeps the same budget window across activation generations and changes it at rollover', async () => {
@@ -261,14 +244,11 @@ describe('persistent plugin AI budget ledger', () => {
             limitUsd: 1,
             now: start,
         });
-        expect(reservation.ok).toBe(true);
-        if (!reservation.ok || !reservation.reservationId || reservation.reservationWindowId === undefined) return;
         await expect(
             settlePersistentPluginAiSpend({
                 store,
                 ...identity,
-                reservationId: reservation.reservationId,
-                reservationWindowId: reservation.reservationWindowId,
+                ...settlementKeys(reservation),
                 actualSpendUsd: 0.1,
                 limitUsd: 1,
                 now: start + 2_000,
@@ -309,8 +289,7 @@ describe('persistent plugin AI budget ledger', () => {
             limitUsd,
             now,
         });
-        expect(reread.ok).toBe(true);
-        if (!reread.ok) return;
+        assert(reread.ok, 'Expected a readable budget after refusing the 65th reservation');
         expect(reread.budget.reservedUsd).toBeCloseTo(
             MAX_PERSISTENT_AI_RESERVATIONS * 0.01,
             10
@@ -333,14 +312,15 @@ describe('persistent plugin AI budget ledger', () => {
         }
         // After the reservation TTL the expired slots are recovered as
         // worst-case spend, so a new reservation is admitted again.
-        await expect(
-            reservePersistentPluginAiSpend({
-                store,
-                ...identity,
-                amountUsd: 0.01,
-                limitUsd,
-                now: start + 3 * 60 * 1000,
-            })
-        ).resolves.toMatchObject({ ok: true });
+        const next = await reservePersistentPluginAiSpend({
+            store,
+            ...identity,
+            amountUsd: 0.01,
+            limitUsd,
+            now: start + 3 * 60 * 1000,
+        });
+        assert(next.ok, 'Expected an available slot after recovery');
+        expect(next.budget.spendUsd).toBeCloseTo(MAX_PERSISTENT_AI_RESERVATIONS * 0.01, 10);
+        expect(next.budget.reservedUsd).toBe(0.01);
     });
 });

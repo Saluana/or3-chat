@@ -33,6 +33,7 @@ This example allows 40 MiB local originals, seeds a 200 MiB Cloud workspace uplo
 | A file is refused when attaching it | `files.uploads.localMaxMiB` defaults to 20 and supports up to 50. Cloud defaults to 100 and supports up to 1024. A saved workspace upload policy takes precedence for that workspace. |
 | Files attach successfully but only some images reach the model | `chat.attachments.maxModelImagesPerRequest` defaults to 5 across the request. `maxFilesPerMessage` defaults to 10 for a single message. |
 | A request with a long history or inline files gets HTTP 413 | `chat.generation.maxRequestBodyMiB` defaults to 128 for the model proxy. Base64 expands file bytes by roughly a third. Upstream proxies and model providers can enforce their own limits. |
+| A server without accounts answers a chat or media request with HTTP 503 or 408 | In-flight request bodies share three times `chat.generation.maxRequestBodyMiB` (384 MiB by default) until each reply finishes. One IP address can hold at most two thirds of that, so a single client cannot shut out the rest. Gzip requests count both their compressed and expanded bytes. A request that does not fit gets 503 with `Retry-After`. An upload that stalls for 30 seconds or takes more than 5 minutes gets 408. |
 | A project document uploads but indexing is partial | `files.indexing` controls input size, extraction timeout, extracted text size and PDF pages. |
 | A model runs out of context or truncates a reply | `chat.generation.defaultReplyMaxTokens` sets the requested allowance when unspecified. The selected model and route still govern available context and output. |
 | A single saved reply reaches the storage limit | The sync format allows 224 KiB for canonical message output before metadata. This limit applies independently of the request body and token allowance. |
@@ -663,6 +664,8 @@ These are instance-level usage limits (mostly for SSR / hosted deployments).
 - Default: `20`
 - Env: `OR3_REQUESTS_PER_MINUTE`
 - Purpose: Per-user request limit for LLM calls.
+- Requests are counted by signed-in user or, without accounts, by IP. The model proxy refuses a caller who has used up the limit before reading their upload. A request rejected as invalid does not count towards the limit, but each caller may make at most three times this many upload attempts a minute.
+- With accounts on, a signed-out caller gets HTTP 401 before the upload is read.
 
 #### `limits.maxConversations`
 

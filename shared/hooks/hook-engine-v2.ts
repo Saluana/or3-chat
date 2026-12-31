@@ -1,16 +1,16 @@
 import { ActivationTable } from '../plugins/activation-table';
 import type { HookDiagnostics } from './hook-diagnostics';
 import { createV1HookDiagnosticsAdapter } from './hook-diagnostics-compat';
-import { HookRecordStore, type HookRecord } from './hook-record-store';
+import { createHookFacade } from './hook-facade';
+import { HookRecordStore } from './hook-record-store';
 import type {
     HookEngine,
     HookEngineOptions,
-    HookFn,
     HookKind,
 } from './hook-engine-core';
 import {
     consumeThenableRejection, createHookDispatch, DEFAULT_PRIORITY, isThenable,
-    limitHookArgs,
+    type DispatchEntry, limitHookArgs,
 } from './hook-dispatch';
 
 export const LEGACY_HOOK_POLICY = Object.freeze({
@@ -86,30 +86,14 @@ export function createHookEngineV2(
     const activationTable = options.activationTable ?? new ActivationTable();
     const records =
         options.recordStore ?? new HookRecordStore({ activationTable });
-    const resolveOnKind =
-        options.resolveOnKind ??
-        ((_name: string, explicitKind: HookKind | undefined) =>
-            explicitKind ?? 'action');
     const definitions = new Map<string, HookDefinition>();
 
     const diagnosticsAdapter = createV1HookDiagnosticsAdapter({
         callbacks: (kind) => records.visibleCount(kind),
     });
-    const runtimeDiagnostics = diagnosticsAdapter.diagnostics;
-    const diagnostics = diagnosticsAdapter.facade;
-
-    function recordTiming(name: string, ms: number): void {
-        diagnosticsAdapter.recordTiming(name, ms);
-    }
-
-    function recordError(name: string): void {
-        diagnosticsAdapter.recordError(name);
-    }
-
-    const {
-        callAsync, callSync, dispatchObservers, readCurrentPriority, logCallbackError,
-        withAsyncFrame, withSyncFrame, invokeWithFallbackPriority, setRunningPriority,
-    } = createHookDispatch(options, recordError, recordTiming);
+    const { diagnostics: runtimeDiagnostics, facade: diagnostics, recordTiming, recordError } = diagnosticsAdapter;
+    const dispatch = createHookDispatch(options, recordError, recordTiming);
+    const { withAsyncFrame, withSyncFrame, invokeWithFallbackPriority, setRunningPriority, logCallbackError } = dispatch;
 
     function definitionKey(kind: HookKind, name: string): string {
         return `${kind === 'action' ? 'a' : 'f'}${name}`;
@@ -152,7 +136,7 @@ export function createHookEngineV2(
         kind: HookKind,
         name: string,
     ): HookDefinition | undefined {
-        return definitions.get(definitionKey(kind, name));
+        return definitions.size ? definitions.get(definitionKey(kind, name)) : undefined;
     }
 
     function invokeWithTimeout<T>(
@@ -174,7 +158,7 @@ export function createHookEngineV2(
     }
 
     async function runPolicySerialBody(
-        callbacks: readonly HookRecord[],
+        callbacks: readonly DispatchEntry[],
         name: string,
         args: unknown[],
         isFilter: boolean,
@@ -217,7 +201,7 @@ export function createHookEngineV2(
     }
 
     async function callPolicySerial(
-        callbacks: readonly HookRecord[],
+        callbacks: readonly DispatchEntry[],
         name: string,
         args: unknown[],
         isFilter: boolean,
@@ -230,7 +214,7 @@ export function createHookEngineV2(
     }
 
     async function callPolicyParallelAction(
-        callbacks: readonly HookRecord[],
+        callbacks: readonly DispatchEntry[],
         name: string,
         args: unknown[],
         definition: HookDefinition,
@@ -277,7 +261,7 @@ export function createHookEngineV2(
     }
 
     function runPolicySyncBody(
-        callbacks: readonly HookRecord[],
+        callbacks: readonly DispatchEntry[],
         name: string,
         args: unknown[],
         isFilter: boolean,
@@ -324,7 +308,7 @@ export function createHookEngineV2(
     }
 
     function callPolicySync(
-        callbacks: readonly HookRecord[],
+        callbacks: readonly DispatchEntry[],
         name: string,
         args: unknown[],
         isFilter: boolean,
@@ -341,184 +325,24 @@ export function createHookEngineV2(
         );
     }
 
-    const engine: HookEngineV2 = {
-        addFilter(name, fn, priority, acceptedArgs) {
-            records.registerLegacy({
-                kind: 'filter',
-                name,
-                fn,
-                priority,
-                acceptedArgs,
-            });
-        },
-        removeFilter(name, fn, priority) {
-            records.removeLegacy({ kind: 'filter', name, fn, priority });
-        },
-        async applyFilters(name, value, ...args) {
-            const callbacks = records.matching('filter', name);
-            if (callbacks.length === 0) return value;
-            const definition = definitions.size
-                ? getDefinition('filter', name)
-                : undefined;
-            if (definition) {
-                return (await callPolicySerial(
-                    callbacks,
-                    name,
-                    args,
-                    true,
-                    value,
-                    definition,
-                )) as typeof value;
+    const engine = createHookFacade(options, records, diagnostics, {
+        ...dispatch,
+        callAsync(callbacks, name, args, isFilter, value) {
+            const definition = getDefinition(isFilter ? 'filter' : 'action', name);
+            if (!definition) return dispatch.callAsync(callbacks, name, args, isFilter, value);
+            if (!isFilter && definition.policy.actionMode === 'parallel') {
+                return callPolicyParallelAction(callbacks, name, args, definition);
             }
-            return (await callAsync(
-                callbacks,
-                name,
-                args,
-                true,
-                value,
-            )) as typeof value;
+            return callPolicySerial(callbacks, name, args, isFilter, value, definition);
         },
-        applyFiltersSync(name, value, ...args) {
-            const callbacks = records.matching('filter', name);
-            if (callbacks.length === 0) return value;
-            const definition = definitions.size
-                ? getDefinition('filter', name)
-                : undefined;
-            if (definition) {
-                return callPolicySync(
-                    callbacks,
-                    name,
-                    args,
-                    true,
-                    value,
-                    definition,
-                ) as typeof value;
-            }
-            return callSync(callbacks, name, args, true, value) as typeof value;
+        callSync(callbacks, name, args, isFilter, value) {
+            const definition = getDefinition(isFilter ? 'filter' : 'action', name);
+            if (!definition) return dispatch.callSync(callbacks, name, args, isFilter, value);
+            return callPolicySync(callbacks, name, args, isFilter, value, definition);
         },
-        addAction(name, fn, priority, acceptedArgs) {
-            records.registerLegacy({
-                kind: 'action',
-                name,
-                fn,
-                priority,
-                acceptedArgs,
-            });
-        },
-        removeAction(name, fn, priority) {
-            records.removeLegacy({ kind: 'action', name, fn, priority });
-        },
-        async doAction(name, ...args) {
-            const callbacks = records.matching('action', name);
-            if (callbacks.length === 0) return;
-            const definition = definitions.size
-                ? getDefinition('action', name)
-                : undefined;
-            if (definition) {
-                if (definition.policy.actionMode === 'parallel') {
-                    await callPolicyParallelAction(
-                        callbacks,
-                        name,
-                        args,
-                        definition,
-                    );
-                } else {
-                    await callPolicySerial(
-                        callbacks,
-                        name,
-                        args,
-                        false,
-                        undefined,
-                        definition,
-                    );
-                }
-                return;
-            }
-            await callAsync(callbacks, name, args, false);
-        },
-        doActionSync(name, ...args) {
-            const callbacks = records.matching('action', name);
-            if (callbacks.length === 0) return;
-            const definition = definitions.size
-                ? getDefinition('action', name)
-                : undefined;
-            if (definition) {
-                callPolicySync(
-                    callbacks,
-                    name,
-                    args,
-                    false,
-                    undefined,
-                    definition,
-                );
-                return;
-            }
-            callSync(callbacks, name, args, false);
-        },
-        _dispatchActionObservers(name, args) {
-            return dispatchObservers(records.matching('action', name), name, args);
-        },
-        hasFilter(name?: string, fn?: HookFn) {
-            return records.has('filter', name, fn);
-        },
-        hasOnlyFilter(name, fn) {
-            const entries = records.matching('filter', name);
-            return entries.length === 1 && entries[0]!.fn === fn;
-        },
-        captureFilterChain(names) {
-            const captured = names.map((name) => ({ name, entries: records.matching('filter', name).map((entry) => entry.sequence) }));
-            return () => captured.every(({ name, entries }) => {
-                const current = records.matching('filter', name);
-                return current.length === entries.length && current.every((entry, index) => entry.sequence === entries[index]);
-            });
-        },
-        hasAction(name?: string, fn?: HookFn) {
-            return records.has('action', name, fn);
-        },
-        removeAllCallbacks(priority?: number) {
-            records.removeAllLegacy(priority);
-        },
-        currentPriority: readCurrentPriority,
-        onceAction(name, fn, priority) {
-            let settled = false;
-            const wrapper = (...args: unknown[]) => {
-                if (settled) return;
-                settled = true;
-                engine.removeAction(name, wrapper, priority);
-                const result = fn(...args);
-                if (isThenable(result)) {
-                    return Promise.resolve(result).catch((error) => {
-                        recordError(name);
-                        logCallbackError(error, name, false);
-                    });
-                }
-                return result;
-            };
-            engine.addAction(name, wrapper, priority);
-            return () => engine.removeAction(name, wrapper, priority);
-        },
-        on(name, fn, onOptions) {
-            const kind = resolveOnKind(name, onOptions?.kind);
-            const priority = onOptions?.priority;
-            if (kind === 'filter') {
-                engine.addFilter(name, fn, priority, onOptions?.acceptedArgs);
-                return () => engine.removeFilter(name, fn, priority);
-            }
-            engine.addAction(name, fn, priority, onOptions?.acceptedArgs);
-            return () => engine.removeAction(name, fn, priority);
-        },
-        off(disposer) {
-            if (!options.onOffError) {
-                disposer();
-                return;
-            }
-            try {
-                disposer();
-            } catch (error) {
-                options.onOffError(error);
-            }
-        },
-        _diagnostics: diagnostics,
+    });
+
+    return Object.assign(engine, {
         _runtimeV2: Object.freeze({
             activationTable,
             diagnostics: runtimeDiagnostics,
@@ -531,7 +355,5 @@ export function createHookEngineV2(
                 diagnostics.errors = {};
             },
         }),
-    };
-
-    return engine;
+    });
 }

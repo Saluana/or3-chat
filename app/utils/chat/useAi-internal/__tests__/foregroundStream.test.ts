@@ -789,6 +789,7 @@ describe('runForegroundStreamLoop', () => {
         openRouterStreamMock.mockImplementation(async function* () {
             iteration += 1;
             if (iteration <= 2) {
+                if (iteration === 1) yield { type: 'provider_state', items: [{ type: 'reasoning', encrypted_content: 'synthetic' }] };
                 yield { type: 'text', text: iteration === 1 ? 'first' : 'second' };
                 yield {
                     type: 'tool_call',
@@ -830,6 +831,13 @@ describe('runForegroundStreamLoop', () => {
         await runForegroundStreamLoop(ctx);
 
         expect(liveOffsets).toEqual([5, 11]);
+        expect(orMessages[1]).toEqual({
+            role: 'assistant', content: [{ type: 'text', text: 'first' }],
+            _openai_reasoning: [{ type: 'reasoning', encrypted_content: 'synthetic' }],
+            tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'echo', arguments: '{}' } }],
+        });
+        expect(orMessages[2]).toEqual({ role: 'tool', tool_call_id: 'call-1', name: 'echo', content: [{ type: 'text', text: 'ok' }] });
+        expect(orMessages[3]).not.toHaveProperty('_openai_reasoning');
         expect(ctx.tailAssistant.value.text).toBe('firstsecondfinal');
         expect(
             orMessages

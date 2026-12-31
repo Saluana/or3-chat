@@ -150,20 +150,19 @@ onBeforeUnmount(() => {
         </div>
         <DesktopAgentList :quick="quickChatAsked" @open-thread="openThread" />
         <!-- Not before the agents, so it never jumps down as they load. -->
-        <section v-if="!quickChatAsked && settled && (canLink || devices.length)" ref="section" tabindex="-1" class="desktop-agents-page__devices" :aria-labelledby="`${ids}-devices`">
-            <h3 :id="`${ids}-devices`">Your devices</h3>
-            <AgentTrustedDevicesPanel ref="devicesPanel" :linking-disabled="!enabled" />
+        <section v-if="!quickChatAsked && settled && (canLink || devices.length)" ref="section" tabindex="-1" class="dashboard-list-group" :aria-labelledby="`${ids}-devices`">
+            <h3 :id="`${ids}-devices`" class="dashboard-list-heading">Your devices</h3>
+            <div class="dashboard-list">
+                <AgentTrustedDevicesPanel ref="devicesPanel" dashboard :linking-disabled="!enabled" />
+            </div>
         </section>
     </div>
 </template>
 
 <style scoped>
 .desktop-bird { width: 100%; max-width: 29rem; margin-inline: auto; }
-.desktop-agents-page { display: flex; flex-direction: column; gap: 2.5rem; color: var(--md-on-surface); }
-.desktop-agents-page__choice { display: grid; justify-items: start; gap: 0.75rem; margin-bottom: -1.5rem; font-size: 0.875rem; color: var(--md-on-surface-variant); }
-.desktop-agents-page__unopened { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: -1.5rem; font-size: 0.875rem; color: var(--md-error); }
+.desktop-agents-page { display: flex; flex-direction: column; gap: 1.25rem; color: var(--md-on-surface); }
+.desktop-agents-page__choice { display: grid; justify-items: start; gap: 0.75rem; margin-bottom: -0.5rem; font-size: 0.875rem; color: var(--md-on-surface-variant); }
+.desktop-agents-page__unopened { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: -0.5rem; font-size: 0.875rem; color: var(--md-error); }
 .desktop-agents-page__unopened p { flex: 1 1 14rem; margin: 0; overflow-wrap: anywhere; }
-.desktop-agents-page__devices { display: flex; flex-direction: column; gap: 0.75rem; }
-/* Below the page's title in size, also where a theme's headings are wide. */
-.desktop-agents-page__devices h3 { --app-font-heading-current: var(--app-font-sans-current, var(--font-sans)); margin: 0; font-size: 1.125rem; font-weight: 600; line-height: 1.35; }
 </style>

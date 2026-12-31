@@ -60,12 +60,9 @@ describe('admin guard proxy host allowlist', () => {
             },
         });
 
-        try {
-            requireAdminRequest(event);
-            expect(false).toBe(true);
-        } catch (error) {
-            expect(error).toMatchObject({ statusCode: 404 });
-        }
+        expect(() => requireAdminRequest(event)).toThrow(
+            expect.objectContaining({ statusCode: 404 })
+        );
     });
 
     it('uses host header when trustProxy is disabled', () => {

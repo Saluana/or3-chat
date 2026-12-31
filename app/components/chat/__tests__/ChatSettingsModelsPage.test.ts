@@ -1,3 +1,4 @@
+import './mock-chat-theme';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
@@ -42,14 +43,6 @@ vi.mock('~/composables/chat/useWorkspaceModels', () => ({
 // page lists the catalog directly.
 vi.mock('~/core/search/useModelSearch', () => ({
     useModelSearch: () => ({ query: ref(''), results: ref([]), ready: ref(true) }),
-}));
-
-vi.mock('~/composables/useThemeResolver', () => ({
-    useThemeOverrides: () => ref({}),
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    useIcon: (name: string) => ref(name),
 }));
 
 function model(id: string, extra: Partial<OpenRouterModel> = {}): OpenRouterModel {

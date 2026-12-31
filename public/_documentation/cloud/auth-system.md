@@ -82,7 +82,7 @@ Entitlements are separate plan/feature flags resolved by a registered backend re
 
 The core server resolver in `server/auth/session.ts` verifies a registered provider session, maps the external identity through `AuthWorkspaceStore`, resolves active membership and role, and checks deployment-admin status. The result is cached on the current request. It does not directly hard-code a Convex workspace mutation.
 
-Each server process also keeps resolved sessions for up to 60 seconds to avoid repeating identity and provisioning lookups. This cache never decides access on its own. Every reuse reads the member's current role from the workspace store, so removing or downgrading someone takes effect on their next request to any worker. If the store cannot be read, the request gets a retryable `503`.
+Each server process also keeps resolved sessions for up to 60 seconds to avoid repeating identity and provisioning lookups. This cache never decides access on its own. Every reuse reads the member's current role from the workspace store, so removing or downgrading someone takes effect on their next request to any worker. A cached deployment-admin grant is checked again in the same way, so revoking it also applies on the next request. If the store cannot be read, the request gets a retryable `503`.
 
 Sync, Home and model settings check membership again before returning data or handing a write to the provider. A request that was already waiting when access was revoked is refused.
 
@@ -171,7 +171,7 @@ Instance settings, Administrators, Registration, and the Plugins **Instance** ta
 
 A workspace administrator can assign a role to an enrolled account. Use a team invitation when the recipient still needs to register.
 
-Admin APIs resolve `WorkspaceAccessStore`, `WorkspaceSettingsStore`, and `AdminUserStore` from the selected sync backend. SQLite and Convex implement the shared bridge. For providers that declare deployment-admin grant support without a dedicated checker, the host checks the canonical user's grant in that provider's admin store and rechecks it on cached sessions. SQLite supports grants on its local, Bun, and Turso runtimes; D1 does not. Unsupported providers fail explicitly rather than borrowing another backend's admin data.
+Admin APIs resolve `WorkspaceAccessStore`, `WorkspaceSettingsStore`, and `AdminUserStore` from the selected sync backend. SQLite and Convex implement the shared bridge. For providers that declare deployment-admin grant support without a dedicated checker, the host checks the canonical user's grant in that provider's admin store and rechecks it on cached sessions. A dedicated checker, such as Convex's, is rechecked on cached sessions that hold a grant. A checker should throw when it cannot read the grant, so the request gets a retryable `503`. Convex's checker currently reports a failed lookup as no grant, which can hide an administrator's access for up to 60 seconds. SQLite supports grants on its local, Bun, and Turso runtimes; D1 does not. Unsupported providers fail explicitly rather than borrowing another backend's admin data.
 
 For Clerk + Convex, a super admin can grant the linked Clerk account dashboard access through the signed enrollment bridge. The bridge requires matching `OR3_ADMIN_JWT_SECRET` values in Nuxt and Convex. Inspect and revoke persistent grants at `/admin/admin-users`.
 

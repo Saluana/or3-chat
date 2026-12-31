@@ -10,6 +10,36 @@ afterEach(() => {
 });
 
 describe('Hook Runtime V2 explicit policies', () => {
+    it('tracks filter ownership through publication, rollback, cache refresh and legacy teardown', () => {
+        const engine = createHookEngineV2();
+        const { records, activationTable } = engine._runtimeV2;
+        const pluginId = 'demo';
+        const fn = (value: unknown) => value;
+        const first = Symbol();
+        const second = Symbol();
+        for (const [generation, owner] of [first, second].entries()) {
+            records.registerManaged({ kind: 'filter', name: 'demo.*', fn, pluginId, owner, generation });
+        }
+        const empty = engine.captureFilterChain(['demo.filter']);
+        activationTable.publish({ pluginId, expected: undefined, next: first });
+        expect(empty()).toBe(false);
+        const original = engine.captureFilterChain(['demo.filter']);
+        engine.addFilter('other.*', fn);
+        expect(original()).toBe(true);
+        activationTable.publish({ pluginId, expected: first, next: second });
+        expect(original()).toBe(false);
+        activationTable.publish({ pluginId, expected: second, next: first });
+        expect(original()).toBe(true);
+        engine.addFilter('demo.*', fn);
+        expect(original()).toBe(false);
+        engine.removeFilter('demo.*', fn);
+        engine.removeAllCallbacks();
+        expect(original()).toBe(true);
+        expect(engine.hasOnlyFilter('demo.filter', fn)).toBe(true);
+        records.removeOwner(first);
+        expect(empty()).toBe(true);
+    });
+
     it('keeps browser priority introspection scoped to each explicit-policy callback frame', async () => {
         vi.stubGlobal('process', undefined);
         vi.stubGlobal('AsyncLocalStorage', undefined);

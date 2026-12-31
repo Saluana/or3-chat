@@ -1,0 +1,12 @@
+# Per-launch loopback certificate. The Mac trusts only the exact leaf on its private pipe.
+[req]
+distinguished_name = subject
+prompt = no
+x509_extensions = server
+[subject]
+CN = 127.0.0.1
+[server]
+subjectAltName = IP:127.0.0.1
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth

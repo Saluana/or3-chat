@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { enforceDocumentAiContextBudget } from '../documentAiAgentLoop';
 
 describe('document AI context budget', () => {
+    it('rounds each message separately at the reserved context boundary', () => {
+        // 6,145 minus the 4,096 reserve leaves 2,049 tokens. Two emoji take
+        // four UTF-16 code units, and the final character adds one token.
+        const text = 'x'.repeat(8_189);
+        const result = { type: 'text', text };
+        const prompt = { role: 'user', content: '🌍🌍' };
+        const messages = [prompt, { role: 'tool', content: [result] }];
+        enforceDocumentAiContextBudget(messages, 6_145);
+        expect(result.text).toBe(text);
+        prompt.content += '!';
+        enforceDocumentAiContextBudget(messages, 6_145);
+        expect(result.text).toContain('truncated');
+    });
+
     it('prunes older bulky tool results while keeping recent ones', () => {
         const bulky = 'x'.repeat(8_000);
         const messages = [

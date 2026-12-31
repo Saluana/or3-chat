@@ -4,7 +4,7 @@
  * going to another device carries on at the same step.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
-import { DOT_REQUEST, MUSE_REQUEST, museSetup, endsAt, failureText, inHalves, PATIENCE_MS, providerName, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
+import { DOT_REQUEST, CHECK_INBOX, museSetup, endsAt, failureText, inHalves, PATIENCE_MS, providerName, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
 import { useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { useIcon } from '~/composables/useIcon';
 import type { CloudProvider } from '~~/shared/mcp/cloud-agents';
@@ -21,7 +21,9 @@ const ids = useId();
 const checkIcon = useIcon('ui.check');
 const dot = props.provider === 'chatgpt';
 const muse = props.provider === 'muse';
-const direct = dot || muse;
+const providerSetup = computed(() => cloud.state.providers.find(p => p.provider === props.provider)?.setup);
+const grok = computed(() => props.provider === 'grok' && !!providerSetup.value);
+const direct = computed(() => dot || muse || grok.value);
 const service = providerService(props.provider);
 const agent = computed(() => agentId.value ? cloud.agent(agentId.value) : undefined);
 const name = ref(providerName(props.provider));
@@ -39,7 +41,7 @@ const clock = setInterval(() => { now.value = Date.now(); }, 1000);
 type Step = 'start' | 'code' | 'expired' | 'compare' | 'subscribe' | 'routine' | 'test' | 'done' | 'gone';
 const step = computed<Step>(() => {
     if (!agentId.value) return 'start';
-    if (direct && agent.value && ['pending', 'confirm', 'revoked'].includes(agent.value.status)) return 'start';
+    if (direct.value && agent.value && ['pending', 'confirm', 'revoked'].includes(agent.value.status)) return 'start';
     switch (agent.value?.status) {
         case 'pending': return invitation.value && invitation.value.expiresAt > now.value ? 'code' : 'expired';
         case 'confirm': return agent.value.inviteExpiresAt && agent.value.inviteExpiresAt <= now.value ? 'gone' : 'compare';
@@ -76,8 +78,7 @@ watch([step, () => Math.floor(now.value / 5000)], ([at]) => {
     if (at === 'test' && !document.hidden) void cloud.refresh(agentId.value!);
 }, { immediate: true });
 
-const providerSetup = computed(() => cloud.state.providers.find(p => p.provider === props.provider)?.setup);
-const waitingForApproval = () => direct && step.value === 'start';
+const waitingForApproval = () => direct.value && step.value === 'start';
 const follow = cloud.followSetup(() => agentId.value, waitingForApproval);
 // The new inbox appears only after approval in the OAuth tab.
 const existing = new Set(cloud.state.agents.map(a => a.id));
@@ -156,7 +157,18 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
             }}</h3>
         </header>
 
-        <div v-if="step === 'start' && muse" class="cloud-setup__body">
+        <div v-if="step === 'start' && grok && providerSetup" class="cloud-setup__body">
+            <p>Every Bot on your Grok account can read and reply in this chat.</p>
+            <ol class="setup-steps">
+                <li>In Grok Bot, open <b>Connect apps → Add a custom connector</b>.</li>
+                <li>Name it <b>OR3 Chat</b>. Choose <b>Remote HTTPS</b> on <b>Grok Bot’s computer</b>.
+                    <CloudCopyField label="Server URL" :value="providerSetup.endpoint" />
+                    <CloudCopyField label="Client ID" :value="providerSetup.clientId" />
+                </li>
+                <li>Leave the headers and secret blank. Choose <b>Add plugin → Connect</b>, then approve the new chat in OR3.</li>
+            </ol>
+        </div>
+        <div v-else-if="step === 'start' && muse" class="cloud-setup__body">
             <ol v-if="providerSetup" class="setup-steps">
                 <li>Send this in <a href="https://muse.ai/" target="_blank" rel="noopener noreferrer" class="underline">Muse</a>.
                     <CloudCopyField label="Setup message" prose :value="museSetup(providerSetup.endpoint, providerSetup.clientId)" />
@@ -268,13 +280,14 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
         </form>
 
         <div v-else-if="step === 'test'" class="cloud-setup__body">
-            <template v-if="muse">
-                <p>Check Muse for approval requests. If it’s connected but hasn’t replied, send this in Muse.</p>
-                <details v-if="slow">
+            <template v-if="grok || muse">
+                <p v-if="grok">Send this to your Bot in Grok and review any approval requests.</p>
+                <p v-else>Check Muse for approval requests. If it’s connected but hasn’t replied, send this in Muse.</p>
+                <details v-if="muse && slow">
                     <summary>Did Muse report a 403?</summary>
                     <p>Muse couldn’t finish signing in. Cancel setup and ask your OR3 admin to check the public token endpoint.</p>
                 </details>
-                <CloudCopyField label="Check inbox" prose :value="MUSE_REQUEST" />
+                <CloudCopyField label="Check inbox" prose :value="CHECK_INBOX" />
                 <UButton color="neutral" size="lg" :loading="busy === 'check'" @click="check">Check again</UButton>
             </template>
             <template v-else-if="dot && (slow || wakeFailed)">
@@ -304,6 +317,7 @@ const REQUEST = 'Make a routine called “OR3” that starts from a webhook. On 
                 <span v-if="muse">Muse answered the test.</span>
                 <span v-else>It answered the test. You can now chat from OR3.</span></p>
             <MuseDelivery v-if="muse && agent" :agent="agent" />
+            <p v-else-if="grok">Ask your Bot to check OR3 when you send a message, or set up automatic replies in chat settings.</p>
             <p v-else-if="agent?.accessExpiresAt">In this trial the connection lasts until {{ endsAt(agent.accessExpiresAt) }}. Then you can connect again, and this chat stays.</p>
             <div class="cloud-setup__actions">
                 <UButton color="primary" size="lg" data-primary @click="emit('open-chat', agentId!)">Open chat</UButton>

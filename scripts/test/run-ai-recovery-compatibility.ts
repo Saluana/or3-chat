@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 // Exercise real IndexedDB checkpoints across two independently installed checkouts.
+import { installedProviders, localOnly, openRouterKey } from './e2e-profile';
+import { reservePort, stopDevServer } from './e2e-launch';
 import { chromium, type BrowserContext, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 
 const candidate = process.cwd();
@@ -16,28 +17,18 @@ const versions = { base: { cwd: resolve(base), sha: sha(base) }, candidate: { cw
 // Keep this cross-run receipt and its screenshots outside that directory.
 const output = resolve('output/ai-router-qualification/cross-version-recovery');
 await mkdir(output, { recursive: true });
-const listener = createServer();
-await new Promise<void>((accept, reject) => { listener.once('error', reject); listener.listen(0, '127.0.0.1', accept); });
-const port = (listener.address() as { port: number }).port;
-await new Promise<void>((accept, reject) => listener.close(error => error ? reject(error) : accept()));
+const port = await reservePort();
 const origin = `http://127.0.0.1:${port}`;
 const env = {
     PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: process.env.TMPDIR ?? '/tmp',
-    OR3_PRODUCTION_JOURNEY_TEST_HARNESS: 'true', SSR_AUTH_ENABLED: 'false',
-    OR3_SYNC_ENABLED: 'false', OR3_CLOUD_SYNC_ENABLED: 'false', OR3_STORAGE_ENABLED: 'false',
-    OR3_CLOUD_STORAGE_ENABLED: 'false', OR3_BACKGROUND_STREAMING_ENABLED: 'false',
-    OR3_LOCAL_PROVIDERS: 'false', OR3_USE_LOCAL_PACKAGES: 'false', NUXT_SECRETS_PROVIDER: '',
-    OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '', NUXT_OPENROUTER_API_KEY: '',
+    ...localOnly, ...installedProviders, ...openRouterKey(''),
+    OR3_PRODUCTION_JOURNEY_TEST_HARNESS: 'true', NUXT_SECRETS_PROVIDER: '',
 };
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let log: number | undefined;
 async function stopServer() {
     if (!server) return;
-    server.kill('SIGTERM');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const ended = await Promise.race([server.exited.then(() => true), new Promise<boolean>(accept => { timer = setTimeout(() => accept(false), 30_000); })]);
-    clearTimeout(timer);
-    if (!ended) { server.kill('SIGKILL'); await server.exited; }
+    await stopDevServer(server);
     server = undefined;
     if (log !== undefined) closeSync(log);
     log = undefined;

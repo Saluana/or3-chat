@@ -10,12 +10,15 @@ import { publicErrorEnvelope, parseRetryAfter } from '~~/shared/errors';
  * a JSON acknowledgement. Foreground requests stream SSE until disconnect.
  * Only the selected provider credential is forwarded upstream.
  */
-import { getRequestIP, setResponseHeader } from 'h3';
+import { setResponseHeader, type H3Event } from 'h3';
 import {
-    isPayloadTooLargeError,
+    ANONYMOUS_UPLOAD_DEADLINE,
+    anonymousModelBodies,
     MODEL_REQUEST_BODY_LIMIT_BYTES,
     readLimitedJsonBody,
 } from '../../utils/security/limited-json-body';
+import { requireAccount } from '../../secrets/openrouter';
+import { OPENAI_KEY_HEADER } from '../../secrets/openai';
 import { resolveSessionContext } from '../../auth/session';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { requireCan } from '../../auth/can';
@@ -23,11 +26,12 @@ import { canUseDeviceConnectors, requireCloudAccess, requireBackgroundAdmission 
 import { requireNotPaused } from '../../admin/pauses';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import {
+    admitLlmUpload,
     checkAndRecordLlmRequest,
 } from '../../utils/llm/rate-limiter';
 import { getRateLimitProvider } from '../../utils/rate-limit/store';
 import {
-    getClientIp,
+    getClientKey,
     getProxyRequestProtocol,
     normalizeProxyTrustConfig,
 } from '../../utils/net/request-identity';
@@ -65,11 +69,75 @@ function getOptionalBodyString(
     return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
-export default defineEventHandler(async (event) => {
+/** A key the request carries itself. Without accounts it bills the caller, not the server. */
+function hasCallerKey(event: H3Event): boolean {
+    return Boolean(getHeader(event, 'x-or3-openrouter-key')?.trim()
+        || getHeader(event, OPENAI_KEY_HEADER)?.trim()
+        || getHeader(event, 'authorization')?.match(/^Bearer (.+)$/));
+}
+
+async function streamChat(event: H3Event, bodyClaim: ReturnType<typeof anonymousModelBodies.claim> | null) {
     // Every response from this route carries the marker. Clients treat a
     // 404/405 without it as "route unavailable" (static build or older
     // server); a relayed provider 404 is an ordinary provider error.
     setHeader(event, 'X-OR3-Stream-Route', '1');
+
+    // Everything that needs only headers and cookies runs before the body is
+    // read, so a refused caller's upload is never buffered.
+    const cloud = isSsrAuthEnabled(event);
+    // Without accounts, only a caller's own key excuses the origin check: the
+    // server's key requires it. Background mode is only known from the body.
+    if (cloud || !hasCallerKey(event)) requireCloudMutation(event);
+    const config = useRuntimeConfig(event);
+    // Cached on the event. Asking again after the upload also rechecks that the account is still open.
+    const getSession = async () => cloud ? resolveSessionContext(event) : null;
+    // With accounts on, every model needs a signed-in writer's credential.
+    if (cloud) requireAccount(await getSession());
+
+    // The message limits and the upload admission below share one caller key.
+    const limits = config.limits;
+    const minuteConfig =
+        limits.enabled !== false && limits.requestsPerMinute > 0
+            ? {
+                  windowMs: 60_000,
+                  maxRequests: limits.requestsPerMinute,
+              }
+            : null;
+    const dailyConfig =
+        limits.enabled !== false && limits.maxMessagesPerDay > 0
+            ? {
+                  windowMs: 24 * 60 * 60 * 1000, // 24 hours
+                  maxRequests: limits.maxMessagesPerDay,
+              }
+            : null;
+
+    // Resolve user key for rate limiting (user ID or IP)
+    let rateKey: string = 'anonymous';
+    if (minuteConfig || dailyConfig) {
+        const session = await getSession();
+        if (session?.authenticated && session.user?.id) {
+            rateKey = `user:${session.user.id}`;
+        }
+        if (rateKey === 'anonymous') {
+            rateKey = `ip:${getClientKey(event, normalizeProxyTrustConfig(config.security.proxy))}`;
+        }
+    }
+
+    function minuteLimited(result: { remaining: number; retryAfterMs?: number }) {
+        const retryAfterSec = Math.ceil((result.retryAfterMs ?? 1000) / 1000);
+        setResponseHeader(event, 'Retry-After', retryAfterSec);
+        setResponseHeader(event, 'X-RateLimit-Limit', String(minuteConfig!.maxRequests));
+        setResponseHeader(event, 'X-RateLimit-Remaining', String(result.remaining));
+        setResponseStatus(event, 429);
+        return `Rate limit exceeded. Retry after ${retryAfterSec}s`;
+    }
+    // A rate-limited caller is turned away before their body is buffered. The
+    // message limit itself is still charged only for a request that validates.
+    if (minuteConfig) {
+        const upload = admitLlmUpload(rateKey, minuteConfig);
+        if (!upload.allowed) return minuteLimited(upload);
+    }
+
     // Read the request body through the bounded reader: a chat request can
     // legitimately be large, but it must never be buffered without a ceiling,
     // and nothing below runs for a body that is not a JSON object.
@@ -78,15 +146,16 @@ export default defineEventHandler(async (event) => {
         const parsed: unknown = await readLimitedJsonBody(
             event,
             MODEL_REQUEST_BODY_LIMIT_BYTES,
-            { allowGzip: true }
+            { allowGzip: true, ...(bodyClaim && { onBytes: bodyClaim.add, deadline: ANONYMOUS_UPLOAD_DEADLINE }) }
         );
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
             throw new TypeError('The request body must be a JSON object.');
         }
         body = parsed as Record<string, unknown>;
     } catch (error) {
-        // An oversized body is a 413, not a malformed one.
-        if (isPayloadTooLargeError(error) || (error !== null && typeof error === 'object' && 'statusCode' in error && error.statusCode === 415)) throw error;
+        // A refused body (slow, oversized, wrong encoding, no room) is not a malformed one.
+        const status = (error as { statusCode?: unknown } | null)?.statusCode;
+        if (status === 408 || status === 413 || status === 415 || status === 503) throw error;
         setResponseStatus(event, 400);
         return 'Invalid request body';
     }
@@ -134,13 +203,7 @@ export default defineEventHandler(async (event) => {
     }
 
     // Req 1, 4: Select API key. Prefer caller-owned credentials when allowed.
-    const config = useRuntimeConfig(event);
-    let cachedSession: Awaited<ReturnType<typeof resolveSessionContext>> | null = null;
-    const getSession = async () => {
-        if (!isSsrAuthEnabled(event)) return null;
-        return cachedSession ??= await resolveSessionContext(event);
-    };
-    if (backgroundRequested || isSsrAuthEnabled(event)) requireCloudMutation(event);
+    if (backgroundRequested && !cloud) requireCloudMutation(event);
     const modelSession = await getSession();
     if (hasDeviceConnectorTools(body.tools) && (backgroundRequested || !await canUseDeviceConnectors(event, modelSession))) {
         setResponseStatus(event, 403);
@@ -198,57 +261,11 @@ export default defineEventHandler(async (event) => {
         background = { userId, workspaceId, validation };
     }
 
-    const limits = config.limits;
-    const minuteConfig =
-        limits.enabled !== false && limits.requestsPerMinute > 0
-            ? {
-                  windowMs: 60_000,
-                  maxRequests: limits.requestsPerMinute,
-              }
-            : null;
-    const dailyConfig =
-        limits.enabled !== false && limits.maxMessagesPerDay > 0
-            ? {
-                  windowMs: 24 * 60 * 60 * 1000, // 24 hours
-                  maxRequests: limits.maxMessagesPerDay,
-              }
-            : null;
-
-    // Resolve user key for rate limiting (user ID or IP)
-    let rateKey: string = 'anonymous';
-    if (minuteConfig || dailyConfig) {
-        const session = await getSession();
-        if (session?.authenticated && session.user?.id) {
-            rateKey = `user:${session.user.id}`;
-        }
-        if (rateKey === 'anonymous') {
-            const proxyConfig = normalizeProxyTrustConfig(config.security.proxy);
-            const ip =
-                getClientIp(event, proxyConfig) ||
-                getRequestIP(event) ||
-                'unknown';
-            rateKey = `ip:${ip}`;
-        }
-    }
-
     // Atomic check-and-record for per-minute rate limit (prevents TOCTOU race)
     let minuteResult: { allowed: boolean; remaining: number; retryAfterMs?: number } | null = null;
     if (minuteConfig) {
         minuteResult = checkAndRecordLlmRequest(rateKey, minuteConfig);
-        if (!minuteResult.allowed) {
-            const retryAfterSec = Math.ceil(
-                (minuteResult.retryAfterMs ?? 1000) / 1000
-            );
-            setResponseHeader(event, 'Retry-After', retryAfterSec);
-            setResponseHeader(event, 'X-RateLimit-Limit', String(minuteConfig.maxRequests));
-            setResponseHeader(
-                event,
-                'X-RateLimit-Remaining',
-                String(minuteResult.remaining)
-            );
-            setResponseStatus(event, 429);
-            return `Rate limit exceeded. Retry after ${retryAfterSec}s`;
-        }
+        if (!minuteResult.allowed) return minuteLimited(minuteResult);
     }
 
     // A client-supplied turn ID or round label is never proof of a previous charge.
@@ -534,5 +551,17 @@ export default defineEventHandler(async (event) => {
         }
     } finally {
         res?.off?.('close', onClientClose);
+    }
+}
+
+export default defineEventHandler(async (event) => {
+    // Bytes held for a caller without an account are given back when the request
+    // ends, however it ends: reply, refusal, error or disconnect.
+    const bodyClaim = isSsrAuthEnabled(event) ? null : anonymousModelBodies.claim(event,
+        getClientKey(event, normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy)));
+    try {
+        return await streamChat(event, bodyClaim);
+    } finally {
+        bodyClaim?.release();
     }
 });

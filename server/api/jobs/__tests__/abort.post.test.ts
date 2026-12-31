@@ -1,30 +1,24 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-// Route files use Nuxt auto-import globals (no h3 import), so the test
-// provides them on globalThis before importing the module under test.
-const globalAny = globalThis as typeof globalThis & Record<string, unknown>;
-globalAny.defineEventHandler = (handler: unknown) => handler;
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetJobRoute, route } from './route-unit-fixture';
 
 const provider = { getJob: vi.fn(), abortJob: vi.fn(), updateJob: vi.fn() };
 const emitMock = vi.fn();
-vi.mock('../../../utils/background-jobs/store', () => ({ getJobProvider: async () => provider }));
-vi.mock('../../../auth/session', () => ({ resolveSessionContext: async () => ({ authenticated: true, user: { id: 'user-1' } }) }));
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({ isSsrAuthEnabled: () => true }));
 vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
-vi.mock('../../../utils/background-jobs/access', () => ({ requireJobWorkspaceAccess: vi.fn() }));
 vi.mock('../../../utils/background-jobs/viewers', () => ({ emitJobStatus: (...args: unknown[]) => emitMock(...args) }));
-globalAny.getRouterParam = () => 'job-1';
-globalAny.setResponseStatus = vi.fn();
-globalAny.setHeader = vi.fn();
 
 let abortModule: typeof import('../[id]/abort.post');
 
-beforeAll(async () => {
-    abortModule = await import('../[id]/abort.post');
-});
-
 describe('abort route workflow projection', () => {
-    beforeEach(() => { vi.clearAllMocks(); });
+    beforeEach(async () => {
+        resetJobRoute();
+        for (const mock of Object.values(provider)) mock.mockReset();
+        emitMock.mockReset();
+        route.getJobProvider.mockResolvedValue(provider);
+        route.getRouterParam.mockReturnValue('job-1');
+        abortModule = await import('../[id]/abort.post');
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
     const job = () => ({ id: 'job-1', status: 'streaming', content: '', chunksReceived: 0,
         execution: { workspaceId: 'workspace-1' },
         workflow_state: { executionState: 'running', currentNodeId: 'node-1', version: 1 } });

@@ -1,10 +1,10 @@
-
+import './mock-chat-theme';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { importChatTextAttachment, persistAttachment } from '../file-upload-utils';
-import { config, mount, enableAutoUnmount, flushPromises, type VueWrapper } from '@vue/test-utils';
+import { config, mount, enableAutoUnmount, flushPromises, type ComponentMountingOptions, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import ChatInputDropper from '../ChatInputDropper.vue';
@@ -94,14 +94,6 @@ vi.mock('~/composables/auth/useSessionContext', async (importOriginal) => ({
     refreshCachedSessionContext: () => cloudIntake.refresh(),
 }));
 
-vi.mock('~/composables/useThemeResolver', () => ({
-    useThemeOverrides: () => ref({})
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    useIcon: (name: string) => ref(name)
-}));
-
 vi.mock('#app', () => ({
     useNuxtApp: () => ({
         $iconRegistry: { getIcon: () => 'icon-name' }
@@ -155,6 +147,26 @@ const createThemeMock = () => ({
     },
 });
 
+function mountComposer(options: ComponentMountingOptions<typeof ChatInputDropper> = {}) {
+    return mount(ChatInputDropper, {
+        props: { loading: false },
+        ...options,
+        global: { mocks: { $theme: createThemeMock() }, ...options.global },
+    });
+}
+
+function mountComposerWithWarnings() {
+    return mountComposer({
+        global: { stubs: {
+            UPopover: { name: 'UPopover', props: ['open'], template: '<div><slot/><slot v-if="open" name="content"/></div>' },
+        } },
+    });
+}
+
+function rejectUnavailableSend(payload: { registerResult(result: Promise<SendResult>): void }) {
+    payload.registerResult(Promise.resolve({ status: 'rejected', reason: 'unavailable' }));
+}
+
 function deferred<T>() {
     let resolve!: (value: T) => void;
     let reject!: (reason?: unknown) => void;
@@ -183,10 +195,7 @@ async function clearDraftFixtures(): Promise<void> {
 
 describe('ChatInputDropper', () => {
     it('exposes draft capture and card send options through the component ref', () => {
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() } },
-        });
+        const wrapper = mountComposer();
         const exposed = wrapper.vm.$.exposed as Pick<InstanceType<typeof ChatInputDropper>, 'captureDraft' | 'getSendOptions'>;
         expect(exposed.captureDraft).toBeTypeOf('function');
         expect(exposed.getSendOptions()).toHaveProperty('model');
@@ -194,10 +203,9 @@ describe('ChatInputDropper', () => {
 
 
     it('keeps the trigger through pointerdown and focus, then opens settings on the first click', async () => {
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             attachTo: document.body,
             props: { loading: false, paneId: 'settings-trigger' },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         const trigger = wrapper.get('button[aria-label="Settings"]');
         expect(trigger.attributes('aria-haspopup')).toBe('dialog');
@@ -323,9 +331,8 @@ describe('ChatInputDropper', () => {
         attachmentFilter.apply = async value => { entered.resolve(); await gate.promise; return value; };
         const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:owned-preview');
         const revoke = vi.spyOn(URL, 'revokeObjectURL');
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, ...(transition === 'draft-discard' || transition === 'tab' ? { tabId: 'source-tab' } : {}) },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         try {
             await wrapper.vm.$nextTick();
@@ -392,9 +399,8 @@ describe('ChatInputDropper', () => {
         const entered = deferred<void>(), hook = deferred<void>(), reply = deferred<SendResult>();
         const threadId = crypto.randomUUID();
         const noticesTarget = document.createElement("div");
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { noticesTarget, loading: true, streaming: true, threadId, queueAfter: reply.promise },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         try {
             const vm = wrapper.vm as unknown as { setText(text: string): void };
@@ -428,8 +434,7 @@ describe('ChatInputDropper', () => {
     });
 
     it('keeps Stop as the only send control for a stream without its own completion promise', async () => {
-        const wrapper = mount(ChatInputDropper, { props: { loading: true, streaming: true, threadId: 'reattached' },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: true, streaming: true, threadId: 'reattached' } });
         const vm = wrapper.vm as unknown as { setText(text: string): void; triggerSend(): Promise<SendResult> };
         vm.setText('Keep my draft');
         await flushPromises();
@@ -445,16 +450,15 @@ describe('ChatInputDropper', () => {
         const reply = deferred<SendResult>();
         const importFile = vi.mocked(importChatTextAttachment);
         importFile.mockResolvedValue({ id: 'notes-id', title: 'notes.md' } as Awaited<ReturnType<typeof importChatTextAttachment>>);
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: true, streaming: true, threadId: crypto.randomUUID(), queueAfter: reply.promise },
             attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) =>
                 payload.registerResult(Promise.resolve({ status: 'complete', requestId: 'queued', userMessageId: 'u', assistantMessageId: 'a' })) },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         try {
             await flushPromises();
             mockFiles.value = [new NativeFile(['Some notes'], 'notes.md', { type: 'text/markdown' })] as unknown as FileList;
-            await vi.waitFor(() => expect(wrapper.find('[aria-label="Remove notes.md"]').exists()).toBe(true));
+            await vi.waitFor(() => expect(wrapper.get<HTMLButtonElement>('[aria-label="Send after this reply"]').element.disabled).toBe(false));
             const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; setText(text: string): void };
             expect(await vm.triggerSend()).toMatchObject({ status: 'accepted', requestId: 'queued' });
             vm.setText('Another draft');
@@ -486,10 +490,7 @@ describe('ChatInputDropper', () => {
             if (file.name === 'second.csv') await last.promise;
             return { id: file.name, title: file.name } as Awaited<ReturnType<typeof importChatTextAttachment>>;
         });
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false, paneId: 'csv-pane', threadId: 'existing-chat' },
-            global: { mocks: { $theme: createThemeMock() } },
-        });
+        const wrapper = mountComposer({ props: { loading: false, paneId: 'csv-pane', threadId: 'existing-chat' } });
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
             const editor = wrapper.getComponent(EditorContent).props('editor')!;
@@ -549,14 +550,13 @@ describe('ChatInputDropper', () => {
         vi.mocked(persistAttachment).mockImplementation(async att => {
             att.status = 'ready'; att.hash = 'saved-pdf'; att.kind = 'pdf';
         });
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, paneId: 'plugin-draft-pane', tabId: 'plugin-draft-tab', threadId: 'existing-chat' },
             attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) => {
                 payload.registerResult(Promise.resolve(outcome === 'accepted'
                     ? { status: 'complete', requestId: 'plugin-send', userMessageId: 'u1', assistantMessageId: 'a1' }
                     : { status: 'rejected', reason: 'filtered' }));
             } },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
@@ -606,8 +606,7 @@ describe('ChatInputDropper', () => {
                 ? extension.configure({ bold: {} }) : extension),
             Mention,
         ];
-        const wrapper = mount(ChatInputDropper, { props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer();
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
             const editor = wrapper.getComponent(EditorContent).props('editor')!;
@@ -645,9 +644,10 @@ describe('ChatInputDropper', () => {
         const client = process.client; process.client = true;
         const entered = deferred<void>(); const gate = deferred<void>();
         beforeSendAction.apply = async () => { entered.resolve(); await gate.promise; };
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'source-tab', threadId: 'source' },
+        const wrapper = mountComposer({
+            props: { loading: false, tabId: 'source-tab', threadId: 'source' },
             attrs: { onSend: (payload: { registerResult: (result: Promise<SendResult>) => void }) => payload.registerResult(Promise.resolve({ status: 'rejected', reason: 'busy' })) },
-            global: { mocks: { $theme: createThemeMock() } } });
+        });
         try {
             await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
@@ -672,9 +672,10 @@ describe('ChatInputDropper', () => {
         const client = process.client; process.client = true;
         const entered = deferred<void>(); const gate = deferred<void>();
         beforeSendAction.apply = async () => { entered.resolve(); await gate.promise; };
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, threadId: 'source' },
+        const wrapper = mountComposer({
+            props: { loading: false, threadId: 'source' },
             attrs: { onSend: (payload: { registerResult: (result: Promise<SendResult>) => void }) => payload.registerResult(Promise.resolve({ status: 'accepted', requestId: 'clicked', userMessageId: 'clicked' })) },
-            global: { mocks: { $theme: createThemeMock() } } });
+        });
         try {
             await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
@@ -711,12 +712,9 @@ describe('ChatInputDropper', () => {
         useWorkspaceTabDrafts().write('model-tab', { version: 1, text: 'Keep this draft', attachments: [], largeTextBlocks: [],
             composer: { model: 'fixture/stale-default', modelVariant: 'online', thinkingEnabled: false,
                 imageSettings: { quality: 'medium', numResults: 1, size: '1024x1024' } }, updatedAt: Date.now() });
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, tabId: 'model-tab', threadId: thread.id },
-            attrs: { onSend: (payload: { registerResult: (result: Promise<SendResult>) => void }) => {
-                payload.registerResult(Promise.resolve({ status: 'rejected', reason: 'unavailable' }));
-            } },
-            global: { mocks: { $theme: createThemeMock() } },
+            attrs: { onSend: rejectUnavailableSend },
         });
         try {
             await vi.waitFor(() => {
@@ -750,8 +748,7 @@ describe('ChatInputDropper', () => {
         drafts.write('other', { version: 1, text: 'previous version', attachments: [], largeTextBlocks: [], updatedAt: Date.now() });
         await drafts.flush();
         const row = (await drafts.listVersions()).find(version => version.tab_id === 'other')!;
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'here' },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId: 'here' } });
         try {
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; captureDraft: () => void;
                 $: { setupState: { draftRestoration: Promise<void>; restoreSavedVersion: (version: typeof row) => Promise<void> } } };
@@ -826,10 +823,7 @@ describe('ChatInputDropper', () => {
         const previous = process.client;
         process.client = true;
         const drafts = useWorkspaceTabDrafts();
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() } },
-        });
+        const wrapper = mountComposer();
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
             mockEnsureAiSettingsLoaded.mockReturnValue(settings.promise);
@@ -851,12 +845,9 @@ describe('ChatInputDropper', () => {
     it('captures a fresh source draft when tab navigation overlaps asynchronous composer settings restoration', async () => {
         const settings = deferred<void>();
         mockEnsureAiSettingsLoaded.mockReturnValue(settings.promise);
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, threadId: 'source' },
-            attrs: { onSend: (payload: { registerResult: (result: Promise<SendResult>) => void }) => {
-                payload.registerResult(Promise.resolve({ status: 'rejected', reason: 'unavailable' }));
-            } },
-            global: { mocks: { $theme: createThemeMock() } },
+            attrs: { onSend: rejectUnavailableSend },
         });
         try {
             await wrapper.setProps({ tabId: 'source-tab' });
@@ -891,12 +882,9 @@ describe('ChatInputDropper', () => {
             },
             updatedAt: Date.now(),
         });
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, threadId: 'source' },
-            attrs: { onSend: (payload: { registerResult: (result: Promise<SendResult>) => void }) => {
-                payload.registerResult(Promise.resolve({ status: 'rejected', reason: 'unavailable' }));
-            } },
-            global: { mocks: { $theme: createThemeMock() } },
+            attrs: { onSend: rejectUnavailableSend },
         });
         try {
             await wrapper.setProps({ tabId: 'source-tab' });
@@ -917,14 +905,7 @@ describe('ChatInputDropper', () => {
     });
 
     it('processes files when file dialog selection changes', async () => {
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false },
-            global: {
-                mocks: {
-                    $theme: createThemeMock(),
-                },
-            },
-        });
+        const wrapper = mountComposer();
 
         const file = new File(['test'], 'test.png', { type: 'image/png' });
         const fileList = {
@@ -951,14 +932,7 @@ describe('ChatInputDropper', () => {
     });
 
     it('handles drop events via useDropZone', async () => {
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false },
-            global: {
-                mocks: {
-                    $theme: createThemeMock(),
-                },
-            },
-        });
+        const wrapper = mountComposer();
 
         const file = new File(['drop'], 'drop.png', { type: 'image/png' });
 
@@ -975,14 +949,7 @@ describe('ChatInputDropper', () => {
     });
 
     it('updates isDragging state on enter/leave', async () => {
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false },
-            global: {
-                mocks: {
-                    $theme: createThemeMock(),
-                },
-            },
-        });
+        const wrapper = mountComposer();
 
         mockIsOverDropZone.value = true;
         // The component watches isOverDropZone
@@ -1006,12 +973,7 @@ describe('ChatInputDropper', () => {
         const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
         mockApiKey.value = '';
         mockProviderConnected.value = false;
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() }, stubs: {
-                UPopover: { name: 'UPopover', props: ['open'], template: '<div><slot/><slot v-if="open" name="content"/></div>' },
-            } },
-        });
+        const wrapper = mountComposerWithWarnings();
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
             const editor = wrapper.getComponent(EditorContent).props('editor')!;
@@ -1049,12 +1011,11 @@ describe('ChatInputDropper', () => {
 
     it('keeps text typed while an older send was being prepared, even if it is retyped to the submitted text', async () => {
         const accepted = deferred<SendResult>();
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, threadId: 'test-thread', tabId: 'revision-tab' },
             attrs: { onSend: (payload: { registerResult: (terminal: Promise<SendResult>, acceptance: Promise<SendResult>) => void }) => {
                 payload.registerResult(Promise.resolve({ status: 'accepted', requestId: 'old', userMessageId: 'old' }), accepted.promise);
             } },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
         try {
@@ -1082,10 +1043,7 @@ describe('ChatInputDropper', () => {
 
     it('accepts typing during history load and requires a fresh send once ready', async () => {
         const client = process.client; process.client = true;
-        const wrapper = mount(ChatInputDropper, {
-            props: { historyLoading: true, threadId: 'test-thread' },
-            global: { mocks: { $theme: createThemeMock() } },
-        });
+        const wrapper = mountComposer({ props: { historyLoading: true, threadId: 'test-thread' } });
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
             const editor = wrapper.getComponent(EditorContent).props('editor')!;
@@ -1122,10 +1080,9 @@ describe('ChatInputDropper', () => {
             version: 1, text: 'saved text', attachments: [], largeTextBlocks: [], updatedAt: Date.now(),
             attachmentRefs: [{ hash: 'held-blob', name: 'held.png', mime: 'image/png', kind: 'image' }],
         });
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, threadId: 'test-thread', tabId: 'loading-tab' },
-            attrs: { onSend: (payload: { registerResult: (result: Promise<SendResult>) => void }) => payload.registerResult(Promise.resolve({ status: 'rejected', reason: 'unavailable' })) },
-            global: { mocks: { $theme: createThemeMock() } },
+            attrs: { onSend: rejectUnavailableSend },
         });
         const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
         try {
@@ -1159,9 +1116,8 @@ describe('ChatInputDropper', () => {
             composer: { pendingPromptId: 'old-prompt', model: '', modelVariant: 'off', thinkingEnabled: false,
                 imageSettings: { quality: 'medium', numResults: 1, size: '1024x1024' } },
         });
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, tabId, ...(scenario === 'existing thread' ? { threadId: 'saved-thread' } : {}) },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         try {
             await vi.waitFor(() => expect(reading).toHaveBeenCalled());
@@ -1190,8 +1146,7 @@ describe('ChatInputDropper', () => {
             role: 'owner', authorizationRevision: '1', expiresAt: new Date(Date.now() + 60000).toISOString() });
         cloudIntake.session = session('account-a'); sessionRevision.value++;
         const drafts = useWorkspaceTabDrafts();
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId } });
         try {
             await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
             (wrapper.vm as unknown as { setText(text: string): void }).setText('Private account A text');
@@ -1225,8 +1180,7 @@ describe('ChatInputDropper', () => {
             role: 'owner', authorizationRevision: '1', expiresAt: new Date(Date.now() + 60000).toISOString() });
         cloudIntake.session = session('account-a'); sessionRevision.value++;
         const drafts = useWorkspaceTabDrafts();
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId } });
         try {
             await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
             setPanePendingPrompt(tabId, 'account-a-prompt');
@@ -1253,8 +1207,7 @@ describe('ChatInputDropper', () => {
         const doc = (text: string) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
         for (const text of ['First draft', 'Second draft']) drafts.write(text, { version: 1, text, editorJson: doc(text),
             attachments: [], largeTextBlocks: [], updatedAt: Date.now() });
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'First draft' },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId: 'First draft' } });
         const editor = () => wrapper.getComponent(EditorContent).props('editor')!;
         try {
             await vi.waitFor(() => expect(editor().getText()).toBe('First draft'));
@@ -1284,8 +1237,7 @@ describe('ChatInputDropper', () => {
         const text = 'if (a <b> c)\nnext line\n\nNotes';
         drafts.write('blank', { version: 1, text: '', attachments: [], largeTextBlocks: [], updatedAt: Date.now() });
         drafts.write('literal', { version: 1, text, editorJson, attachments: [], largeTextBlocks: [], updatedAt: Date.now() });
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'blank' },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId: 'blank' } });
         const editor = () => wrapper.getComponent(EditorContent).props('editor')!;
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
@@ -1298,8 +1250,7 @@ describe('ChatInputDropper', () => {
 
     it('places programmatic text literally, keeping its line breaks', async () => {
         const previous = process.client; process.client = true;
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, threadId: 'literal-text' },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, threadId: 'literal-text' } });
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
             const editor = wrapper.getComponent(EditorContent).props('editor')!;
@@ -1314,10 +1265,7 @@ describe('ChatInputDropper', () => {
     });
 
     it('saves the composer immediately when the page is hidden, without waiting for the capture debounce', async () => {
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false, threadId: 'test-thread', tabId: 'hide-tab' },
-            global: { mocks: { $theme: createThemeMock() } },
-        });
+        const wrapper = mountComposer({ props: { loading: false, threadId: 'test-thread', tabId: 'hide-tab' } });
         const vm = wrapper.vm as unknown as { setText: (text: string) => void };
         try {
             await flushPromises();
@@ -1343,8 +1291,7 @@ describe('ChatInputDropper', () => {
             draft: { version: 1, text, attachments: [], largeTextBlocks: [], updatedAt: Date.now() } });
         const entered = deferred<void>(); const gate = deferred<void>();
         editorExtensionsAction.apply = async () => { entered.resolve(); await gate.promise; };
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId } });
         try {
             await entered.promise;
             expect(wrapper.findComponent(EditorContent).exists()).toBe(false);
@@ -1366,10 +1313,7 @@ describe('ChatInputDropper', () => {
         const gate = deferred<void>();
         const entered = deferred<void>();
         editorExtensionsAction.apply = async () => { entered.resolve(); await gate.promise; };
-        const wrapper = mount(ChatInputDropper, {
-            attachTo: document.body, props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() } },
-        });
+        const wrapper = mountComposer({ attachTo: document.body });
         await entered.promise;
         return {
             wrapper,
@@ -1480,8 +1424,7 @@ describe('ChatInputDropper', () => {
         const previous = process.client; process.client = true;
         const gate = deferred<void>();
         editorExtensionsAction.apply = () => gate.promise;
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'outgoing' },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId: 'outgoing' } });
         try {
             const drafts = useWorkspaceTabDrafts();
             await vi.waitFor(() => expect(drafts.isLoaded('outgoing')).toBe(true));
@@ -1508,8 +1451,7 @@ describe('ChatInputDropper', () => {
             draft: { version: 1, text, editorJson, attachments: [], largeTextBlocks: [], updatedAt: Date.now() } });
         const entered = deferred<void>(); const gate = deferred<void>();
         editorExtensionsAction.apply = async () => { entered.resolve(); await gate.promise; };
-        const wrapper = mount(ChatInputDropper, { props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer();
         try {
             await entered.promise; await wrapper.setProps({ tabId }); await flushPromises();
             await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
@@ -1528,10 +1470,7 @@ describe('ChatInputDropper', () => {
 
     it('keeps storage failure details behind the warning icon until removal', async () => {
         vi.mocked(persistAttachment).mockImplementationOnce(async attachment => { attachment.status = 'error'; });
-        const wrapper = mount(ChatInputDropper, { props: { loading: false },
-            global: { mocks: { $theme: createThemeMock() }, stubs: {
-                UPopover: { name: 'UPopover', props: ['open'], template: '<div><slot/><slot v-if="open" name="content"/></div>' },
-            } } });
+        const wrapper = mountComposerWithWarnings();
         try {
             mockFiles.value = [new NativeFile(['synthetic rejected bytes'], 'rejected.png', { type: 'image/png' })] as unknown as FileList;
             await flushPromises();
@@ -1555,8 +1494,7 @@ describe('ChatInputDropper', () => {
             entered.resolve(); await gate.promise;
             attachment.hash = 'synthetic-ready-hash'; attachment.status = 'ready';
         });
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId } });
         try {
             await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
             (wrapper.vm as unknown as { setText: (text: string) => void }).setText('Delayed attachment buffer');
@@ -1580,8 +1518,7 @@ describe('ChatInputDropper', () => {
         const drafts = useWorkspaceTabDrafts(); let captured = '';
         const observer = () => { captured = drafts.read(tabId)?.text ?? ''; };
         window.addEventListener('beforeunload', observer);
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId } });
         try {
             await flushPromises();
             await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
@@ -1613,8 +1550,7 @@ describe('ChatInputDropper', () => {
         vi.spyOn(db.workspace_tab_drafts, 'where').mockReturnValueOnce({ equals: () => ({
             toArray: async () => { entered.resolve(); await gate.promise; return [row]; },
         }) } as never);
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId } });
         try {
             await entered.promise;
             (wrapper.vm as unknown as { setText: (text: string) => void }).setText('new input');
@@ -1649,8 +1585,7 @@ describe('ChatInputDropper', () => {
         vi.spyOn(db.workspace_tab_drafts, 'where').mockReturnValue({ equals: () => ({
             toArray: () => Promise.reject(new DOMException('Synthetic draft read aborted', 'AbortError')),
         }) } as never);
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId } });
         try {
             await flushPromises();
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
@@ -1683,8 +1618,7 @@ describe('ChatInputDropper', () => {
         const interrupted = vi.spyOn(db.workspace_tab_drafts, 'where').mockReturnValue({ equals: () => ({
             toArray: () => Promise.reject(new DOMException('Synthetic interrupted retry read', 'AbortError')),
         }) } as never);
-        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
-            global: { mocks: { $theme: createThemeMock() } } });
+        const wrapper = mountComposer({ props: { loading: false, tabId } });
         let finishRead: (() => void) | undefined;
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
@@ -1712,10 +1646,7 @@ describe('ChatInputDropper', () => {
         const add = vi.fn(); const remove = vi.fn();
         vi.spyOn(imports, 'useToast').mockReturnValue({ add, remove } as never);
         const failing = vi.spyOn(getDb().workspace_tab_drafts, 'put').mockRejectedValue(new DOMException('full', 'QuotaExceededError'));
-        const wrapper = mount(ChatInputDropper, {
-            props: { loading: false, threadId: 'test-thread', tabId: 'quota-tab' },
-            global: { mocks: { $theme: createThemeMock() } },
-        });
+        const wrapper = mountComposer({ props: { loading: false, threadId: 'test-thread', tabId: 'quota-tab' } });
         const vm = wrapper.vm as unknown as { setText: (text: string) => void };
         const drafts = useWorkspaceTabDrafts();
         try {
@@ -1751,12 +1682,11 @@ describe('ChatInputDropper', () => {
 
     it.each(['', 'new draft'])('recovers a lost prompt without replacing newer text (%s)', async newer => {
         const terminal = deferred<SendResult>();
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, threadId: 'test-thread' },
             attrs: { onSend: (payload: { registerResult(t: Promise<SendResult>, a: Promise<SendResult>): void }) => {
                 payload.registerResult(terminal.promise, Promise.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' }));
             } },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         const vm = wrapper.vm as unknown as { setText(text: string): void; triggerSend(): Promise<SendResult> };
         vm.setText('original prompt');
@@ -1778,12 +1708,11 @@ describe('ChatInputDropper', () => {
         const previous = process.client; process.client = true;
         editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
         const terminal = deferred<SendResult>();
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: { loading: false, threadId: 'recover-mentions' },
             attrs: { onSend: (payload: { registerResult(t: Promise<SendResult>, a: Promise<SendResult>): void }) => {
                 payload.registerResult(terminal.promise, Promise.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' }));
             } },
-            global: { mocks: { $theme: createThemeMock() } },
         });
         try {
             await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
@@ -1815,12 +1744,12 @@ describe('ChatInputDropper', () => {
                 file.hash = 'saved-photo'; file.status = 'ready';
             });
             const tabId = 'optimistic-' + outcome;
-            const wrapper = mount(ChatInputDropper, {
+            const wrapper = mountComposer({
                 props: { loading: false, tabId, threadId: 'thread' },
                 attrs: { onSend: (payload: { registerResult(t: Promise<SendResult>, a: Promise<SendResult>): void }) => {
                     payload.registerResult(Promise.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' }), acceptance.promise);
                 } },
-                global: { mocks: { $theme: createThemeMock() }, stubs: { transitionGroup: false } },
+                global: { stubs: { transitionGroup: false } },
             });
             const drafts = useWorkspaceTabDrafts();
             try {
@@ -1879,7 +1808,7 @@ describe('ChatInputDropper', () => {
         const terminal = deferred<SendResult>();
         const accepted = deferred<SendResult>();
         let sentText = '';
-        const wrapper = mount(ChatInputDropper, {
+        const wrapper = mountComposer({
             props: {
                 loading: false,
                 threadId: 'test-thread',
@@ -1894,11 +1823,6 @@ describe('ChatInputDropper', () => {
                 }) => {
                     sentText = payload.text;
                     payload.registerResult(terminal.promise, accepted.promise);
-                },
-            },
-            global: {
-                mocks: {
-                    $theme: createThemeMock(),
                 },
             },
         });

@@ -1,7 +1,9 @@
 /** The hosted app's agent surfaces: connection cards and the admin switch. */
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { harnessName } from '~~/shared/agents/names';
+import { agentPopoverStub } from './agent-popover-stub';
 import AgentListSkeleton from '../AgentListSkeleton.vue';
 import AgentConnectCard from '../AgentConnectCard.vue';
 import FeaturesPage from '../../../pages/admin/features.vue';
@@ -18,10 +20,6 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-vi.mock('~/composables/useIcon', async () => {
-    const { ref } = await import('vue');
-    return { useIcon: (name: string) => ref(name) };
-});
 let visible = true;
 vi.mock('~/composables/agents/useAgentAccess', async () => {
     const { ref } = await import('vue');
@@ -211,15 +209,16 @@ describe('agent connect card', () => {
     it('puts keyboard focus on the safe choice during disconnect and restores it on Escape', async () => {
         const wrapper = mount(AgentConnectCard, {
             props: { card: { ...card, connectedBindingId: 'one' }, userEnabled: true, app: true }, attachTo: document.body,
+            global: { stubs: { UPopover: agentPopoverStub } },
         });
-        await wrapper.get('[data-details]').trigger('click');
+        await wrapper.get('[data-agent-menu]').trigger('click');
         await wrapper.get('[data-disconnect]').trigger('click');
         await flushPromises();
         const keep = wrapper.get('[data-keep-connected]');
         expect(document.activeElement).toBe(keep.element);
         await keep.trigger('keydown', { key: 'Escape' });
         await flushPromises();
-        expect(document.activeElement).toBe(wrapper.get('[data-disconnect]').element);
+        expect(document.activeElement).toBe(wrapper.get('[data-agent-menu]').element);
         expect(wrapper.emitted('disconnect')).toBeUndefined();
     });
 

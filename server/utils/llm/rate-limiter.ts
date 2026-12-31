@@ -83,3 +83,27 @@ export function checkAndRecordLlmRequest(
 ): LlmRateLimitResult {
     return rateLimitStore.checkAndRecord(key, config);
 }
+
+/** Upload attempts allowed per counted request, leaving room for ones refused after their body is read. */
+const UPLOADS_PER_REQUEST = 3;
+
+/**
+ * Purpose:
+ * Decides from the caller's key alone whether a request body may be read.
+ *
+ * Behavior:
+ * - Refuses a caller whose request limit is already used up, without charging it.
+ * - Otherwise counts the attempt against a separate upload limit, so repeated
+ *   uploads that are later rejected are bounded too.
+ */
+export function admitLlmUpload(
+    key: string,
+    config: LlmRateLimitConfig
+): LlmRateLimitResult {
+    const requests = rateLimitStore.check(key, config);
+    if (!requests.allowed) return requests;
+    return rateLimitStore.checkAndRecord(`upload:${key}`, {
+        windowMs: config.windowMs,
+        maxRequests: config.maxRequests * UPLOADS_PER_REQUEST,
+    });
+}

@@ -1,68 +1,61 @@
+import { createSideNavProps } from './sidebar-fixtures';
 import { mount } from '@vue/test-utils';
 import { describe, it, expect, vi } from 'vitest';
+import { ref, shallowRef, type Component } from 'vue';
 import SideNavContent from '../SideNavContent.vue';
 import { setupSidebarTestEnvironment } from '../../../../tests/utils/sidebar-test-helpers';
 
-vi.mock('~/composables/sidebar/useSidebarSearch', async () => {
-    const { ref } = await import('vue');
-    return {
-        useSidebarSearch: () => ({
-            query: ref(''),
-            threadResults: ref([]),
-            projectResults: ref([]),
-            documentResults: ref([]),
-        }),
-    };
-});
-
-vi.mock('~/composables/sidebar/useActiveSidebarPage', async () => {
-    const { ref, shallowRef } = await import('vue');
-    return {
-        useActiveSidebarPage: () => ({
-            activePageId: ref('sidebar-home'),
-            activePageDef: shallowRef({
-                id: 'sidebar-home',
-                usesDefaultHeader: true,
-                component: {
-                    name: 'SidebarHomePage',
-                    template:
-                        '<div data-testid="sidebar-home-page">Home Page Content</div>',
-                },
-            }),
-            setActivePage: vi.fn().mockResolvedValue(true),
-            resetToDefault: vi.fn().mockResolvedValue(true),
-        }),
-    };
-});
-
-vi.mock('~/db', () => ({
-    db: {
-        threads: {
-            orderBy: () => ({
-                reverse: () => ({
-                    filter: () => ({ toArray: async () => [] }),
-                }),
-            }),
-        },
-        projects: {
-            orderBy: () => ({
-                reverse: () => ({
-                    filter: () => ({ toArray: async () => [] }),
-                }),
-            }),
-        },
-        posts: {
-            where: () => ({
-                equals: () => ({
-                    and: () => ({ toArray: async () => [] }),
-                }),
-            }),
-        },
-    },
-    upsert: vi.fn(),
-    del: vi.fn(),
-    create: vi.fn(),
+vi.mock('~/composables/sidebar/useSidebarSearch', () => ({
+    useSidebarSearch: () => ({
+        query: ref(''),
+        threadResults: ref([]),
+        projectResults: ref([]),
+        documentResults: ref([]),
+    }),
 }));
+
+vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({
+    useActiveSidebarPage: () => ({
+        activePageId: ref('sidebar-home'),
+        activePageDef: shallowRef({
+            id: 'sidebar-home',
+            usesDefaultHeader: true,
+            component: {
+                name: 'SidebarHomePage',
+                template:
+                    '<div data-testid="sidebar-home-page">Home Page Content</div>',
+            },
+        }),
+        setActivePage: vi.fn().mockResolvedValue(true),
+        resetToDefault: vi.fn().mockResolvedValue(true),
+    }),
+}));
+
+vi.mock('~/db', () => {
+    const emptyOrderedRows = () => ({
+        orderBy: () => ({
+            reverse: () => ({
+                filter: () => ({ toArray: async () => [] }),
+            }),
+        }),
+    });
+    return {
+        db: {
+            threads: emptyOrderedRows(),
+            projects: emptyOrderedRows(),
+            posts: {
+                where: () => ({
+                    equals: () => ({
+                        and: () => ({ toArray: async () => [] }),
+                    }),
+                }),
+            },
+        },
+        upsert: vi.fn(),
+        del: vi.fn(),
+        create: vi.fn(),
+    };
+});
 
 vi.mock('dexie', async (importOriginal) => ({
     ...(await importOriginal<typeof import('dexie')>()),
@@ -113,38 +106,28 @@ vi.mock('~/components/sidebar/SideNavHeader.vue', () => ({
     },
 }));
 
+function mountPage(stubs: Record<string, Component>) {
+    return mount(SideNavContent, {
+        props: createSideNavProps(),
+        global: {
+            stubs: {
+                ClientOnly: { template: '<div><slot /></div>' },
+                UIcon: true,
+                UButton: true,
+                UTooltip: true,
+                ...stubs,
+            },
+        },
+    });
+}
+
 describe('SideNavContent', () => {
     describe('Dynamic page rendering', () => {
         it('renders default page component with proper props', async () => {
-            const wrapper = mount(SideNavContent, {
-                props: {
-                    activeThread: undefined,
-                    items: [],
-                    projects: [],
-                    expandedProjects: [],
-                    docs: [],
-                    listHeight: 400,
-                    activeSections: { projects: true, chats: true, docs: true },
-                    displayThreads: [],
-                    displayProjects: [],
-                    displayDocuments: [],
-                    sidebarQuery: '',
-                    activeDocumentIds: [],
-                    activeThreadIds: [],
-                    sidebarFooterActions: [],
-                    resolvedSidebarSections: { top: [], main: [], bottom: [] },
-                },
-                global: {
-                    stubs: {
-                        ClientOnly: { template: '<div><slot /></div>' },
-                        UIcon: true,
-                        UButton: true,
-                        UTooltip: true,
-                        SidebarHomePage: {
-                            template:
-                                '<div data-testid="sidebar-home-page">Home Page Content</div>',
-                        },
-                    },
+            const wrapper = mountPage({
+                SidebarHomePage: {
+                    template:
+                        '<div data-testid="sidebar-home-page">Home Page Content</div>',
                 },
             });
 
@@ -158,37 +141,12 @@ describe('SideNavContent', () => {
         });
 
         it('shows header for pages that use default header', async () => {
-            const wrapper = mount(SideNavContent, {
-                props: {
-                    activeThread: undefined,
-                    items: [],
-                    projects: [],
-                    expandedProjects: [],
-                    docs: [],
-                    listHeight: 400,
-                    activeSections: { projects: true, chats: true, docs: true },
-                    displayThreads: [],
-                    displayProjects: [],
-                    displayDocuments: [],
-                    sidebarQuery: '',
-                    activeDocumentIds: [],
-                    activeThreadIds: [],
-                    sidebarFooterActions: [],
-                    resolvedSidebarSections: { top: [], main: [], bottom: [] },
+            const wrapper = mountPage({
+                SideNavHeader: {
+                    template:
+                        '<div data-testid="side-nav-header">Header</div>',
                 },
-                global: {
-                    stubs: {
-                        ClientOnly: { template: '<div><slot /></div>' },
-                        UIcon: true,
-                        UButton: true,
-                        UTooltip: true,
-                        SideNavHeader: {
-                            template:
-                                '<div data-testid="side-nav-header">Header</div>',
-                        },
-                        SidebarHomePage: { template: '<div>Home Page</div>' },
-                    },
-                },
+                SidebarHomePage: { template: '<div>Home Page</div>' },
             });
 
             await wrapper.vm.$nextTick();

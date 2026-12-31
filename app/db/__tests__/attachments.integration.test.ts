@@ -1,20 +1,15 @@
-import Dexie from 'dexie';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { evictWorkspaceDb, getDb, setActiveWorkspaceDb } from '../client';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { getDb } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
+import { installTestHooksWithActionMock } from './fixtures/hooks';
 import { hardDeleteAttachment, softDeleteAttachment } from '../attachments';
 
-const hooks = vi.hoisted(() => ({ doAction: vi.fn(async (_name: string) => {}), applyFilters: vi.fn(async (_name: string, value: unknown) => value) }));
-vi.mock('~/core/hooks/useHooks', () => ({ useHooks: () => hooks }));
-let workspace: string;
+let hooks: ReturnType<typeof installTestHooksWithActionMock>;
 beforeEach(async () => {
-    hooks.doAction.mockReset();
-    workspace = `url-attachment-${crypto.randomUUID()}`;
-    await setActiveWorkspaceDb(workspace).open();
+    hooks = installTestHooksWithActionMock();
+    await openTestWorkspace('url-attachment');
     await getDb().attachments.put({ id: 'url', name: 'example', type: 'url', url: 'https://example.com/file',
         created_at: 1, updated_at: 1, deleted: false, clock: 1 });
-});
-afterEach(async () => {
-    setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(`or3-db-${workspace}`);
 });
 
 describe('URL attachment deletion', () => {

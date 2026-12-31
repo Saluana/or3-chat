@@ -1,3 +1,4 @@
+import { createSideNavProps } from './sidebar-fixtures';
 import { flushPromises, mount } from '@vue/test-utils';
 import { computed, defineComponent, h, nextTick, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,23 +74,7 @@ const inventory = {
     ],
 };
 
-const sideNavProps = {
-    activeThread: undefined,
-    items: [],
-    projects: [],
-    expandedProjects: [],
-    docs: [],
-    listHeight: 400,
-    activeSections: { projects: true, chats: true, docs: true },
-    displayThreads: [],
-    displayProjects: [],
-    displayDocuments: [],
-    sidebarQuery: '',
-    activeDocumentIds: [],
-    activeThreadIds: [],
-    sidebarFooterActions: [],
-    resolvedSidebarSections: { top: [], main: [], bottom: [] },
-};
+const sideNavProps = createSideNavProps();
 
 function registerPages(): Array<() => void> {
     const { registerSidebarPage } = useSidebarPages();

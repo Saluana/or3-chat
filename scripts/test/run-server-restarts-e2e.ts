@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
+import { filesystemStorage, fixtureSecret, openRouterKey, sqliteProfile } from './e2e-profile';
+import { reservePort, spawnPlaywright } from './e2e-launch';
 import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { X509Certificate, createHash } from 'node:crypto';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dirname } from 'node:path';
@@ -19,18 +20,12 @@ if (backgroundProvider !== 'memory' && (mode !== '--failure' || target !== 'dev'
 const data = await mkdtemp(join(tmpdir(), 'or3-restart-e2e-'));
 const output = resolve('test-results/server-restarts', new Date().toISOString().replaceAll(':', '-'));
 await mkdir(output, { recursive: true });
-const listener = createServer();
-await new Promise<void>(resolve => listener.listen(0, '127.0.0.1', resolve));
-const port = (listener.address() as { port: number }).port;
-await new Promise<void>(resolve => listener.close(() => resolve()));
+const port = await reservePort();
 let httpsPort: number | undefined;
 let certificateSpki: string | undefined;
 if (flags.includes('--https')) {
     if (target !== 'dev') throw new Error('HTTPS source qualification requires --dev');
-    const probe = createServer();
-    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
-    httpsPort = (probe.address() as { port: number }).port;
-    await new Promise<void>(resolve => probe.close(() => resolve()));
+    httpsPort = await reservePort();
     const certificate = Bun.spawn(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(data, 'dev.key'), '-out', join(data, 'dev.crt'),
         '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1'], { stdout: 'ignore', stderr: 'ignore' });
     if (await certificate.exited) throw new Error('Disposable HTTPS certificate generation failed');
@@ -38,18 +33,12 @@ if (flags.includes('--https')) {
 }
 const envFile = join(data, '.env');
 const settings: Record<string, string> = {
-    SSR_AUTH_ENABLED: 'true', OR3_AUTH_PROVIDER: 'basic-auth', AUTH_PROVIDER: 'basic-auth',
-    OR3_GUEST_ACCESS_ENABLED: 'false', OR3_AUTH_REGISTRATION_MODE: 'open',
-    OR3_AUTH_AUTO_PROVISION: 'true', OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true',
-    OR3_SYNC_PROVIDER: 'sqlite', OR3_SQLITE_DB_PATH: join(data, 'sync.sqlite'),
-    OR3_STORAGE_ENABLED: 'true', OR3_CLOUD_STORAGE_ENABLED: 'true', NUXT_PUBLIC_STORAGE_PROVIDER: 'fs',
-    OR3_STORAGE_FS_ROOT: join(data, 'storage'), OR3_STORAGE_FS_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_BASIC_AUTH_DB_PATH: join(data, 'auth.sqlite'),
-    OR3_BASIC_AUTH_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BASIC_AUTH_REFRESH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: 'restart@example.test', OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD: 'DisposableRestart!123',
-    OR3_ADMIN_DATA_DIR: join(data, 'admin'), OR3_ADMIN_USERNAME: 'restart-admin', OR3_ADMIN_PASSWORD: 'DisposableRestartAdmin!123',
-    OR3_ADMIN_ALLOW_RESTART: 'true', OR3_AUTH_INVITE_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+    ...sqliteProfile(data, 'restart@example.test', 'DisposableRestart!123'),
+    OR3_AUTH_REGISTRATION_MODE: 'open', OR3_AUTH_AUTO_PROVISION: 'true',
+    ...filesystemStorage(join(data, 'storage')), OR3_CLOUD_STORAGE_ENABLED: 'true',
+    OR3_BACKGROUND_STREAMING_ENABLED: 'false',
+    OR3_ADMIN_USERNAME: 'restart-admin', OR3_ADMIN_PASSWORD: 'DisposableRestartAdmin!123',
+    OR3_ADMIN_ALLOW_RESTART: 'true', OR3_AUTH_INVITE_TOKEN_SECRET: fixtureSecret(),
     OR3_PRODUCTION_JOURNEY_TEST_HARNESS: 'true', OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '',
     OR3_DEV_RESTART_STATE_DIR: join(data, 'lifecycle'),
     OR3_RESTART_E2E: 'true', OR3_RESTART_CLOSE_EVIDENCE: join(data, 'lifecycle-close.jsonl'),
@@ -76,8 +65,8 @@ const model = mode === '--failure' && target === 'dev' ? Bun.serve({ hostname: '
 } }) : undefined;
 if (model) Object.assign(settings, {
     OR3_BACKGROUND_STREAMING_ENABLED: 'true', OR3_BACKGROUND_STREAMING_PROVIDER: backgroundProvider,
-    OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS: 'true', OR3_BACKGROUND_ENCRYPTION_KEY: crypto.randomUUID() + crypto.randomUUID(),
-    OPENROUTER_API_KEY: 'disposable-fixture-key', OR3_OPENROUTER_API_KEY: 'disposable-fixture-key', NUXT_OPENROUTER_API_KEY: 'disposable-fixture-key',
+    OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS: 'true', OR3_BACKGROUND_ENCRYPTION_KEY: fixtureSecret(),
+    ...openRouterKey('disposable-fixture-key'),
     NUXT_OPENROUTER_BASE_URL: `http://127.0.0.1:${model.port}/api/v1`,
 });
 if (model && backgroundProvider === 'convex') {
@@ -113,9 +102,8 @@ try {
         env.PW_SKIP_WEB_SERVER = 'true';
     }
     // Playwright owns the standard launcher and its process-group cleanup.
-    const child = Bun.spawn([process.execPath, 'x', 'playwright', 'test', 'tests/e2e/server-restarts.spec.ts',
-        '--workers=1', '--reporter=line', '--trace=off', '--output', join(output, 'browser')], { cwd: process.cwd(), env, stdout: 'inherit', stderr: 'inherit' });
-    code = await child.exited;
+    code = await spawnPlaywright(['tests/e2e/server-restarts.spec.ts',
+        '--workers=1', '--reporter=line', '--trace=off', '--output', join(output, 'browser')], env, { cwd: process.cwd(), cli: 'bun-exec' }).exited;
     if (managed) {
         const after = await managed.inspect(); const afterChecksum = await managed.checksum();
         await writeFile(join(output, 'managed-identity.json'), JSON.stringify({ before, after, beforeChecksum, afterChecksum, operatorImage: managed.operatorImage }, null, 2));
@@ -140,9 +128,7 @@ try {
     try { await managed?.stop(); } catch { code = 1; cleanupError = true; }
     try {
         for (const ownedPort of [port, ...(httpsPort ? [httpsPort] : [])]) {
-            const probe = createServer();
-            await new Promise<void>((resolve, reject) => { probe.once('error', reject); probe.listen(ownedPort, '127.0.0.1', resolve); });
-            await new Promise<void>(resolve => probe.close(() => resolve()));
+            await reservePort(ownedPort);
         }
         portClosed = true;
     } catch { code = 1; }

@@ -19,6 +19,7 @@ import { emitBackgroundJobWebhookEvent } from '../webhooks/hook-emissions';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
 import { createOpenRouterClient as buildOpenRouterClient, DEFAULT_HEADERS } from '~~/shared/openrouter';
 import { normalizeOpenRouterBaseUrl } from '~~/shared/openrouter/url';
+import { fetchBoundedProviderResponse } from '~~/shared/openrouter/deadlines';
 import { canonicalHistoryContext } from '../chat/canonical-history-context';
 import { assertServerProjectExecutionSupported } from '../chat/project-policy';
 import { requireNotPaused } from '../../admin/pauses';
@@ -181,7 +182,7 @@ export function createTrustedPluginServerServices(requestEvent: H3Event, grants:
                 const target = new URL(request instanceof Request ? request.url : String(request));
                 const base = new URL(serverURL);
                 if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname.replace(/\/$/, '') + '/')) throw new Error('Provider destination refused.');
-                return fetch(request, { ...init, signal, redirect: 'error' });
+                return fetchBoundedProviderResponse(request, { ...init, signal, redirect: 'error' });
             } });
             return {
                 client: buildOpenRouterClient({ apiKey, serverURL, httpClient }),

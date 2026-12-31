@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,6 +28,7 @@ beforeEach(async () => {
     fixture.ssr = true;
     fixture.directory = await mkdtemp(join(tmpdir(), 'or3-agents-policy-'));
 });
+afterEach(() => vi.unstubAllEnvs());
 afterEach(() => rm(fixture.directory, { recursive: true, force: true }));
 
 describe('instance Agents policy', () => {
@@ -42,6 +43,19 @@ describe('instance Agents policy', () => {
         await expect(read({})).resolves.toEqual({ experimentalAgentsEnabled: false, policyGeneration: 2 });
         expect(fixture.authorize).toHaveBeenCalledWith({}, { superAdminOnly: true, mutation: true });
         expect(fixture.authorize).toHaveBeenCalledWith({}, { superAdminOnly: true });
+    });
+
+    it('defaults only the managed Mac instance to on and keeps saved or corrupt policy off', async () => {
+        vi.stubEnv('OR3_MAC_MANAGED_LOCAL', 'true');
+        await expect(read({})).resolves.toEqual({ experimentalAgentsEnabled: true, policyGeneration: 0 });
+        await expect(publicPolicy({})).resolves.toMatchObject({ instanceEnabled: true, policyGeneration: 0 });
+        fixture.ssr = false;
+        await expect(publicPolicy({})).resolves.toMatchObject({ instanceEnabled: false });
+        fixture.ssr = true;
+        await set(false);
+        await expect(publicPolicy({})).resolves.toMatchObject({ instanceEnabled: false, policyGeneration: 1 });
+        await writeFile(join(fixture.directory, 'agents-policy.json'), '{');
+        await expect(read({})).resolves.toMatchObject({ experimentalAgentsEnabled: false });
     });
 
     it('changes nothing for a denied caller or an unexpected body', async () => {

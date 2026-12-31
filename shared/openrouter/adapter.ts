@@ -2,7 +2,7 @@ import type { AiAdapter } from '../ai/runtime';
 import type { AiEvent } from '../ai/events';
 import type { AiCompletion, AiCompletionRequest } from '../ai/types';
 import { parseOpenRouterSSE, type StreamedFieldMode } from './parseOpenRouterSSE';
-import { withIdleWatchdog } from './deadlines';
+import { readResponseJsonWithIdleDeadline, withIdleWatchdog } from './deadlines';
 import { prepareOpenRouterWebSearch } from './request';
 
 /** Host metadata stays in the envelope used by the authorized server route. */
@@ -62,13 +62,16 @@ export function createOpenRouterCompletionAdapter(options: { explicitStreamFalse
     };
 }
 
+/** A whole non-streaming reply; far above any model's output allowance. */
+const MAX_COMPLETION_BODY_BYTES = 16 * 1024 * 1024;
+
 /** The Chat Completions result shape both routers return. */
 export async function decodeChatCompletion(response: Response): Promise<AiCompletion> {
     // A provider can answer with JSON `null`.
-    const payload = await response.json() as {
+    const payload = await readResponseJsonWithIdleDeadline<{
         choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }>;
         usage?: unknown;
-    } | null;
+    } | null>(response, { maxBytes: MAX_COMPLETION_BODY_BYTES });
     const choice = payload?.choices?.[0];
     return { content: choice?.message?.content, finishReason: choice?.finish_reason, usage: payload?.usage };
 }

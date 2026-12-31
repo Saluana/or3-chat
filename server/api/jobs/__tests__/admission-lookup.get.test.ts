@@ -1,50 +1,24 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetJobRoute, route } from './route-unit-fixture';
 
-const getRouterParamMock = vi.fn();
-const getQueryMock = vi.fn(() => ({ workspaceId: 'workspace-1' }));
-const requireAccessMock = vi.fn();
-vi.mock('../../../utils/background-jobs/access', () => ({ requireJobWorkspaceAccess: requireAccessMock }));
-const setResponseStatusMock = vi.fn();
-const setHeaderMock = vi.fn();
-
-// Route files use Nuxt auto-import globals (no h3 import), so the test
-// provides them on globalThis before importing the module under test.
-const globalAny = globalThis as typeof globalThis & Record<string, unknown>;
-globalAny.defineEventHandler = (handler: unknown) => handler;
-globalAny.getRouterParam = getRouterParamMock;
-globalAny.getQuery = getQueryMock;
-globalAny.setResponseStatus = setResponseStatusMock;
-globalAny.setHeader = setHeaderMock;
-
-const getJobProviderMock = vi.fn();
-vi.mock('../../../utils/background-jobs/store', () => ({
+const {
+    getRouterParam: getRouterParamMock,
+    requireJobWorkspaceAccess: requireAccessMock,
+    setResponseStatus: setResponseStatusMock,
     getJobProvider: getJobProviderMock,
-}));
-
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
     resolveSessionContext: resolveSessionContextMock,
-}));
-
-const isSsrAuthEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock,
-}));
+} = route;
 
 let handler: (event: unknown) => Promise<unknown>;
 
 beforeEach(async () => {
-    vi.clearAllMocks();
-    requireAccessMock.mockReset();
-    getQueryMock.mockReturnValue({ workspaceId: 'workspace-1' });
-    isSsrAuthEnabledMock.mockReturnValue(true);
-    resolveSessionContextMock.mockResolvedValue({
-        authenticated: true,
-        user: { id: 'user-1' },
-    });
+    resetJobRoute();
+    route.getQuery.mockReturnValue({ workspaceId: 'workspace-1' });
     const mod = await import('../admission/[admissionId].get');
     handler = mod.default as (event: unknown) => Promise<unknown>;
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('GET /api/jobs/admission/:admissionId', () => {
     it('returns the committed job for a known admission', async () => {

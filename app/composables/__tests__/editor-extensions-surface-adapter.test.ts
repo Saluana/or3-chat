@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { isReactive, toRaw } from 'vue';
 import { loadEditorExtensions } from '../editor/useEditorExtensionLoader';
@@ -20,33 +18,13 @@ import {
     type EditorMark,
     type EditorNode,
 } from '../editor/useEditorNodes';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
-import {
-    captureDifferentialSurface,
-    compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
-    type DifferentialSurfaceAdapter,
-    type DifferentialSurfaceFixture,
+import type {
+    DifferentialSurfaceAdapter,
+    DifferentialSurfaceFixture,
 } from '../../../tests/plugin-runtime/differential-surface-harness';
+import { compareProfile, surfaceSelector } from './surface-adapter.fixture';
 
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(
-            process.cwd(),
-            'planning/complete/plugin-runtime-v2/compatibility-profiles.json'
-        ),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
-
-function select(enabled: boolean) {
-    (
-        globalThis as { __or3ContributionSurfaceSelection?: unknown }
-    ).__or3ContributionSurfaceSelection = createContributionSurfaceSelection(
-        enabled ? ['editor-extensions'] : []
-    );
-}
+const select = surfaceSelector('editor-extensions');
 
 function noSubscription() {
     return () => {};
@@ -72,32 +50,22 @@ function compareFamily<T extends { id: string; order?: number }>(input: {
     const clear = () => {
         for (const id of input.listIds()) input.unregister(id);
     };
-    const capture = () =>
-        captureDifferentialSurface({
-            fixture: input.fixture,
-            adapter: adapter(),
-            getId: (value) => value.id,
-            projectValue: (value) => ({
-                id: value.id,
-                order: value.order ?? 200,
-                reactive: isReactive(value),
-                callerIdentity: toRaw(value) === lastSources.get(value.id),
-                nestedIdentity:
-                    toRaw(input.nestedIdentity(value)) ===
-                    input.nestedIdentity(lastSources.get(value.id)!),
-            }),
-        });
-
-    select(false);
-    clear();
-    const expected = capture();
-    clear();
-    select(true);
-    clear();
-    const actual = capture();
-    clear();
-    select(false);
-    expect(compareDifferentialSurfaces(expected, actual)).toEqual([]);
+    const actual = compareProfile({
+        surface: 'editor-extensions',
+        fixture: input.fixture,
+        adapter,
+        clear,
+        getId: (value) => value.id,
+        projectValue: (value) => ({
+            id: value.id,
+            order: value.order ?? 200,
+            reactive: isReactive(value),
+            callerIdentity: toRaw(value) === lastSources.get(value.id),
+            nestedIdentity:
+                toRaw(input.nestedIdentity(value)) ===
+                input.nestedIdentity(lastSources.get(value.id)!),
+        }),
+    });
     expect(actual.projectedIds).toEqual(['early', 'a', 'z']);
     expect(actual.registerReturns.every((value) => value.kind === 'undefined')).toBe(
         true
@@ -115,7 +83,6 @@ function compareFamily<T extends { id: string; order?: number }>(input: {
 
 describe('editor extension contribution adapters', () => {
     it('matches node, mark, and generic identity, replacement, ordering, IDs, and returns', () => {
-        requireCompatibilityProfile(profiles, 'registry.editor-extensions');
         const consoleWarn = vi
             .spyOn(console, 'warn')
             .mockImplementation(() => {});

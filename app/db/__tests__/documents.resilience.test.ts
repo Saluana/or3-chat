@@ -1,20 +1,13 @@
 import 'fake-indexeddb/auto';
 import { afterEach, expect, it, vi } from 'vitest';
-import { evictWorkspaceDb, getDb, setActiveWorkspaceDb } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import { listDocumentFileHashes } from '../documents';
 import { PostSchema } from '../schema';
 
-const workspace = 'document-resilience-' + crypto.randomUUID();
-afterEach(async () => {
-    vi.restoreAllMocks();
-    const db = getDb();
-    setActiveWorkspaceDb(null);
-    evictWorkspaceDb(workspace);
-    await db.delete();
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 it('preserves sparse reference ordering and deduplication when a key cursor fails', async () => {
-    const db = setActiveWorkspaceDb(workspace);
+    const { db } = await openTestWorkspace('document-resilience');
     const doc = PostSchema.parse({ id: 'a', title: 'Document', postType: 'doc', created_at: 1,
         updated_at: 1, file_hashes: '["z","a"]' });
     await db.posts.bulkAdd([

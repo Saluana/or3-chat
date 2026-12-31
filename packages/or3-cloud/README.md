@@ -440,7 +440,12 @@ snapshot and initializes/verifies a fresh history with the complete 042 ledger u
 
 ## Contributor validation
 
-`bun run check` owns the full CLI suite in candidate source qualification.
+From this directory, `bun run test` builds the CLI and dashboard lifecycle
+asset before starting the suite. For one offline file, run `bun run build`
+first, then `bun test --max-concurrency=1 test/cli-process.test.ts`.
+`bun run check` typechecks before running the full suite. Candidate qualification builds
+once and runs `bun run test:prepared` while the pack and documentation checks
+read the same output.
 `bun run check:smoke` typechecks, builds and runs the focused CLI contracts for
 routine checks and the final image-bound package. The exact packed CLI still
 passes documentation/executable checks and the candidate's managed deployment

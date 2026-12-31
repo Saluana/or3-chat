@@ -1,28 +1,14 @@
 import 'fake-indexeddb/auto';
-import Dexie from 'dexie';
+import { installTestHooks } from './fixtures/hooks';
+import { isolatedDatabase } from './fixtures/workspace';
+import { imageMeta } from './fixtures/files';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Or3DB } from '~/db/client';
+import type { Or3DB } from '~/db/client';
 import { getHookBridge, _resetHookBridge } from '~/core/sync/hook-bridge';
 import { _resetHLC } from '~/core/sync/hlc';
 import { getWriteTxTableNames } from '~/db/util';
 import type { FileMeta, Post } from '../schema';
 import { commitPreparedPostBatch } from '../posts';
-
-const hooksMock = vi.hoisted(() => ({
-    doAction: vi.fn(async () => undefined),
-    applyFilters: vi.fn(async (_name: string, value: unknown) => value),
-    applyFiltersSync: vi.fn((_: string, value: string[]) => value),
-}));
-
-vi.mock('~/core/hooks/useHooks', () => ({
-    useHooks: () => ({
-        doAction: hooksMock.doAction,
-        applyFilters: hooksMock.applyFilters,
-        _engine: {
-            applyFiltersSync: hooksMock.applyFiltersSync,
-        },
-    }),
-}));
 
 const HASH_A = `sha256:${'a'.repeat(64)}`;
 const HASH_B = `sha256:${'b'.repeat(64)}`;
@@ -38,18 +24,9 @@ const INITIAL_ROOT_CONTENT = JSON.stringify({
 });
 
 function fileMeta(hash: string, refCount = 0): FileMeta {
-    return {
-        hash,
-        name: `${hash.slice(-8)}.png`,
-        mime_type: 'image/png',
-        kind: 'image',
-        size_bytes: 128,
-        ref_count: refCount,
-        created_at: 1,
-        updated_at: 1,
-        deleted: false,
-        clock: 0,
-    };
+    return imageMeta(hash, {
+        name: `${hash.slice(-8)}.png`, size_bytes: 128, ref_count: refCount, clock: 0,
+    });
 }
 
 function post(
@@ -146,21 +123,16 @@ describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
     }
 
     beforeEach(async () => {
-        hooksMock.doAction.mockClear();
-        hooksMock.applyFilters.mockClear();
-        hooksMock.applyFiltersSync.mockClear();
+        installTestHooks();
         _resetHLC();
         _resetHookBridge();
-        db = new Or3DB(`or3-test-prepared-post-batch-${crypto.randomUUID()}`);
-        await db.open();
+        db = await isolatedDatabase('or3-test-prepared-post-batch').open();
         getHookBridge(db).start();
     });
 
-    afterEach(async () => {
+    afterEach(() => {
         _resetHookBridge();
         _resetHLC();
-        db.close();
-        await Dexie.delete(db.name);
     });
 
     it('commits content, manifest, and root together with file references and pending ops', async () => {

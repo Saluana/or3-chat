@@ -1,3 +1,4 @@
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reactive, type ComponentPublicInstance } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
@@ -9,11 +10,6 @@ import { THREAD, agentBinding, agentThread, fakeConnector } from '../../../compo
 
 enableAutoUnmount(afterEach);
 afterEach(() => setAgentSession(null));
-
-vi.mock('~/composables/useIcon', async () => {
-    const { ref } = await import('vue');
-    return { useIcon: (name: string) => ref(name) };
-});
 
 async function open(binding = agentBinding(), isResponsibleDevice = false) {
     const connector = fakeConnector({ binding, threads: [agentThread(), agentThread({ id: 'thread-2' })] });

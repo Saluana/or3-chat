@@ -16,7 +16,8 @@ export function positiveNumber(
     return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export function maxBudget(actual: number, limit: number): PerformanceBudget {
+export function maxBudget(actual: number, defaultLimit: number, override?: string): PerformanceBudget {
+    const limit = positiveNumber(override, defaultLimit);
     return { actual, limit, direction: 'max', passed: actual <= limit };
 }
 

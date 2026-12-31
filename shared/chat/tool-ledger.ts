@@ -55,3 +55,8 @@ export function decideToolCall(
     return { action: 'failed', fingerprint, error: existing.error ?? 'Tool call previously failed' };
 }
 
+export function toolReplayError(callId: string, decision: Exclude<ToolLedgerDecision, { action: 'execute' | 'replay' }>): string {
+    if (decision.action === 'conflict') return `Tool call ID "${callId}" was reused with different arguments.`;
+    if (decision.action === 'running') return `Tool call "${callId}" may already have executed; refusing replay.`;
+    return decision.error;
+}

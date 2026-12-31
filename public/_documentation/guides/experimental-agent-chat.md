@@ -32,7 +32,9 @@ Only link a local OR3 app and plugins you trust. Code running in that browser or
 
 ## Connect an agent
 
-Open **Agents** in the sidebar. Choose **Add agent** for the first one or **+ Agent** to add another. Turn on Agents if prompted and choose **Connect**. For a single agent, this opens the first chat. The connector detects installed agents and uses their existing account settings.
+Open **Agents** in the sidebar. Choose **Add agent** for the first one or **+ Agent** to add another. Look for the provider logo beside each name. Tabs, the sidebar, chat settings and the Mac **Agents** list keep your agent’s bird or photo. Turn on Agents if prompted and choose **Connect**. For a single agent, this opens the first chat. The connector detects installed agents and uses their existing account settings.
+
+On Mac, **Add agent** opens with **All** selected when both sources are available. Choose **On this Mac** or **Cloud** to narrow the list. Select a connected agent to open its chat or use **…** to manage it. With a keyboard, press **Enter** to expand a setup row, then **Tab** to reach its action.
 
 OR3 groups Hermes profiles, Codex profiles and OpenClaw agents by program. Each row shows how many you can connect. Choose **Connect**, then select an agent to open its chat. To add several, choose **Select multiple**, tick the ones you want and choose **Add**. **Add all** connects every available agent in the group. Each one you add gets its own row in the sidebar and its own chats, with its own name and picture if it has them. If one can’t be added, the others stay. Read what it says, then choose **Try again**.
 
@@ -181,7 +183,7 @@ The time beside **Copy** on a completed agent reply is when OR3 or your local co
 
 In a connected agent’s details, **Open ChatGPT** or **Open Muse** opens the service in a new browser tab on the device you’re using.
 
-> Cloud agents are an opt-in trial. The server needs an inbox-enabled SQLite or [Convex provider](/documentation/cloud/provider-convex#cloud-agent-inboxes). [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Muse supports optional automatic replies. Grok remains a local fixture.
+> Cloud agents are an opt-in trial. The server needs an inbox-enabled SQLite or [Convex provider](/documentation/cloud/provider-convex#cloud-agent-inboxes). [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Muse supports optional automatic replies. Grok Bot can check on request or through a polling routine.
 
 A cloud agent runs in its provider’s service. It gets one private chat and the messages and attachments you send there. You can give it access to individual tools in this workspace.
 
@@ -281,26 +283,22 @@ The bird on a cloud chat tab matches the Agents sidebar. It sleeps when the agen
 
 Open the sliders beside the attachment button and choose **Disconnect** to end access and keep the OR3 history. Also remove the plugin in ChatGPT. Dot trial access ends 24 hours after approval. A new connection starts a new chat.
 
-### Grok Bot (local fixture only)
+### Grok Bot
 
-**Before you connect.** What you write in that chat goes to Grok’s service, under your Grok account and its terms. Grok shares a connection with [every Bot on your account](https://docs.grok.com/grok-bot/computer-and-apps#connect-an-app), so each of them could read and answer this chat.
+Grok shares a connector with [every Bot on your account](https://docs.grok.com/grok-bot/computer-and-apps#connect-an-app). Any of those Bots can read and answer this chat, including files you send. Naming a Bot in OR3 helps you recognize the chat. It does not restrict access to that Bot.
 
-**Connect.** Choose **Agents**, **Add agent**, then **Set up** beside Grok. OR3 shows one step at a time. You can close it, reload or switch devices and carry on with **Finish setting up**.
+1. In **Agents → Add agent → Grok Bot**, copy the **Server URL** and **Client ID**. Sign in to OR3 in the browser Grok opens.
+2. In Grok Bot, choose **Connect apps → Add a custom connector**. Name it **OR3 Chat** and choose **Remote HTTPS** on **Grok Bot’s computer**.
+3. Paste the URL and `or3-grok`. Leave the headers and secret blank. Choose **Add plugin → Connect**.
+4. Check the account and workspace in OR3, name the new chat and choose **Connect**. Return to setup and send the **Check inbox** message to your Bot. Review any approvals in Grok. The six-digit reply activates the chat.
 
-1. In Grok, add OR3 with the address OR3 shows. When Grok opens an OR3 page, enter the code. It works once, for ten minutes.
-2. Compare the two numbers. Continue only if they are the same.
-3. Ask your Bot for the routine OR3 suggests, then copy its URL and key into OR3. OR3 keeps the key encrypted on the server and never shows it again.
-4. OR3 sends a test message. Grok is connected once it answers.
+**Check once.** When you send a message in OR3, choose **Check in Grok Bot** and send the copied prompt to your Bot. OR3 keeps the message queued until a Bot checks. [Grok’s MCP client](https://docs.grok.com/grok-bot/mcp) does not support Dot’s event subscriptions. If the connector needs authentication, reopen **Connect apps** and check its status before sending another message.
 
-**Chat.** Write one message at a time. While OR3 waits, you can write the next one but not send it. After a minute you can choose **Check again** or **Stop waiting**. Stopping only ends the wait in OR3. Grok may still be working, and a late answer appears in the chat. If your connection breaks while sending, OR3 finds out what happened and never sends the message twice.
+**Automatic text replies.** Open chat settings and expand **Set up automatic replies**. Send the setup message to the Bot you want to use. Review the routine in Grok Bot and keep just one per inbox. It watches `inbox_read` for a new request ID. In a live trial, an answer took about 15 minutes. Timing depends on Grok. OR3 cannot tell whether the routine is active. For a faster reply, use **Check in Grok Bot** on the queued message.
 
-**Grok asks for your OK.** Grok decides when to ask, and you answer in Grok. OR3 can’t show or answer that request. A request from a routine [expires after about 30 minutes](https://docs.grok.com/grok-bot/troubleshooting#an-approval-expired-or-is-blocked).
+**Stop automatic checks.** Pause or delete the routine in Grok Bot. A time limit in the instructions may stop replies while polling continues.
 
-**Grok can’t be reached.** Your message is kept. Check in Grok that the routine isn’t paused, then choose **Fix connection** and enter its URL and key again.
-
-**Disconnect.** Choose the sliders beside the attachment button, then **Disconnect**. It can’t read or answer here from then on, but may finish what it already started. The chat stays until you delete it. Messages already sent stay with Grok. In the trial a connection also ends by itself after 24 hours. **Connect again** starts a new chat and keeps the old one.
-
-If Grok is missing from **Add agent**, your server doesn’t offer it. Operators can read the [settings](/documentation/cloud/environment-reference#cloud-agents-trial).
+Access expires 30 days after the last successful token refresh. **Disconnect** in chat settings revokes access and keeps the history. Remove the connector in Grok too. A new approval creates a new chat. If Grok Bot is missing, check the [server settings](/documentation/cloud/environment-reference#cloud-agents-trial).
 
 ## When something goes wrong
 

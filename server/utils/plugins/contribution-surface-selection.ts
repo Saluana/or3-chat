@@ -1,5 +1,5 @@
 import {
-    normalizePluginContributionSurfaces,
+    createPluginContributionSelection,
     type PluginContributionSurfaceId,
 } from '~~/shared/plugins/contribution-surfaces';
 
@@ -15,13 +15,7 @@ type ServerSelectionGlobals = typeof globalThis & {
 export function createServerContributionSurfaceSelection(
     configured: readonly string[] | null | undefined
 ): ServerContributionSurfaceSelection {
-    const selected = normalizePluginContributionSurfaces(configured);
-    const selectedSet = new Set<PluginContributionSurfaceId>(selected);
-    return Object.freeze({
-        isSelected: (surface: PluginContributionSurfaceId) =>
-            selectedSet.has(surface),
-        listSelected: () => selected,
-    });
+    return createPluginContributionSelection(configured);
 }
 
 export function initializeServerContributionSurfaceSelection(

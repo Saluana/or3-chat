@@ -22,7 +22,7 @@
  */
 
 import type { H3Event } from 'h3';
-import { getHeader } from 'h3';
+import { getHeader, getRequestIP } from 'h3';
 import { isIP } from 'node:net';
 
 /**
@@ -193,6 +193,11 @@ export function getClientIp(
     // Trust proxy disabled: use socket address directly
     const socketAddr = event.node.req.socket.remoteAddress;
     return socketAddr || null;
+}
+
+/** The address that identifies a caller without an account in rate limits and quotas. */
+export function getClientKey(event: H3Event, cfg: ProxyTrustConfig): string {
+    return getClientIp(event, cfg) || getRequestIP(event) || 'unknown';
 }
 
 /**

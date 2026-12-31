@@ -121,17 +121,18 @@ test('the Agents panel matches the workspace, dark or light, with compact contro
     await shot(page, info, '01-dark');
 
     const codex = row(panel, 'Codex');
-    await codex.locator('[data-details]').click();
-    await expect(codex.locator('[data-rename-agent]')).toHaveText('Rename agent');
-    await shot(page, info, '02-dark-open-row');
-    // The panel is as narrow as a phone, and its controls are still the size they are in the workspace.
-    for (const control of [
-        codex.getByRole('button', { name: 'Open chat with Codex', exact: true }),
-        codex.locator('[data-rename-agent]'), codex.locator('[data-change-bird]'), codex.locator('[data-disconnect]'),
-        panel.locator('[data-link-device]'),
-    ]) expect((await size(control))[1], await control.innerText()).toBe(32);
-    for (const control of [codex.locator('[data-details]'), panel.locator('[data-settings]'), panel.locator('[data-workspace]')])
-        expect(await size(control)).toEqual([32, 32]);
+    const chat = codex.getByRole('button', { name: 'Open chat with Codex', exact: true });
+    await expect(chat).toHaveText('');
+    expect((await size(chat))[1]).toBeGreaterThanOrEqual(64);
+    const menu = codex.locator('[data-agent-menu]');
+    await menu.click();
+    await expect(page.locator('[data-rename-agent]')).toHaveText('Rename agent');
+    await expect(page.locator('[data-change-bird]')).toBeVisible();
+    await expect(page.locator('[data-disconnect]')).toBeVisible();
+    await shot(page, info, '02-dark-open-menu');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeFocused();
+    await expect(panel.locator('[data-link-device]')).toContainText('Link device');
     expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 
     await setLook(page, { mode: 'light', theme: 'blank' });
@@ -154,8 +155,9 @@ test('renaming an agent in the panel keeps its chats’ titles', async ({ page }
     expect(before.codex).toBe('Codex');
     expect(before.chats).toContain('Plan the garden');
 
-    await row(panel, 'Codex').locator('[data-details]').click();
-    const rename = panel.getByRole('button', { name: 'Rename agent Codex', exact: true });
+    const menu = row(panel, 'Codex').locator('[data-agent-menu]');
+    await menu.click();
+    const rename = page.getByRole('button', { name: 'Rename agent Codex', exact: true });
     await rename.click();
     const field = panel.getByRole('textbox', { name: 'Agent name', exact: true });
     await expect(field).toBeFocused();
@@ -165,15 +167,16 @@ test('renaming an agent in the panel keeps its chats’ titles', async ({ page }
     await field.press('Escape');
     await expect(field).toHaveCount(0);
     await expect(panel).toBeVisible();
-    await expect(rename).toBeFocused();
+    await expect(menu).toBeFocused();
     expect(await names(page)).toEqual(before);
 
+    await menu.click();
     await rename.click();
     await field.fill('Reviewer');
     await field.press('Enter');
     const renamed = row(panel, 'Reviewer');
     await expect(renamed).toContainText('Codex · Connected');
-    await expect(panel.getByRole('button', { name: 'Rename agent Reviewer', exact: true })).toBeFocused();
+    await expect(renamed.getByRole('button', { name: 'Actions for Reviewer', exact: true })).toBeFocused();
     expect(await names(page)).toEqual({ codex: 'Reviewer', chats: before.chats });
     await shot(page, info, '02-renamed');
 });

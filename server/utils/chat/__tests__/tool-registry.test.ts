@@ -309,10 +309,12 @@ describe('registered canonical history authorization', () => {
         records.set('original', { ...records.get('original')!, index: 37, order_key: '37:reindexed', clock: 2 });
         expect(await lookup()).toMatchObject({ status: 'ok', message: { text: 'EXACT_AUTHORIZED_EVIDENCE', thread_id: 'root', reference_only: true,
             index: 37, order_key: '37:reindexed', changed_since_compaction: true }, neighbors: [] });
-        expect(reads.every(read => read.actor.userId === 'owner' && read.actor.workspaceId === 'workspace')).toBe(true);
-        expect(await lookup('private')).toMatchObject({ status: 'out_of_scope' });
+        expect(reads.some(read => read.query.kind === 'messages' && read.query.message_ids.includes('original'))).toBe(true);
+        const sibling = await lookup('private');
+        expect(sibling).toMatchObject({ status: 'out_of_scope' });
+        expect(JSON.stringify(sibling)).not.toContain('NEVER_DISCLOSE_SIBLING');
         expect(await lookup('unknown')).toMatchObject({ status: 'out_of_scope' });
-        expect(JSON.stringify(await lookup('private'))).not.toContain('NEVER_DISCLOSE_SIBLING');
+        for (const { actor } of reads) expect(actor).toMatchObject({ userId: 'owner', workspaceId: 'workspace' });
     });
     it.each(['subject', 'workspaceId', 'threadId', 'messageId', 'requestId'] as const)('rejects forged %s before a canonical content read', async field => {
         const result = await executeServerTool('get_message', JSON.stringify({ message_id: 'original', include_after_compaction: true }), { ...context, [field]: 'forged' });
@@ -347,11 +349,17 @@ describe('registered canonical history authorization', () => {
         });
         const definitions = historyToolDefinitions.map(tool => ({ ...tool, runtime: 'client' as const }));
         const placed = await placeHistoryTools(definitions, { background: true, threadId: 'current', signal: new AbortController().signal });
-        expect(placed.every(tool => tool.runtime === 'hybrid')).toBe(true); expect(definitions.every(tool => tool.runtime === 'client')).toBe(true);
+        const catalog = (runtime: 'hybrid' | 'client') => [
+            { function: { name: 'get_message' }, runtime },
+            { function: { name: 'search_parent' }, runtime },
+        ];
+        expect(placed).toMatchObject(catalog('hybrid'));
+        expect(definitions).toMatchObject(catalog('client'));
         adapter.capabilities = {}; reads.length = 0;
         expect(await (await request(new Request(endpoint, { headers: { authorization: 'fixture-owner' } }))).json()).toEqual({ ready: false });
         expect(reads).toEqual([]);
-        expect((await placeHistoryTools(definitions, { background: true, threadId: 'current', signal: new AbortController().signal })).every(tool => tool.runtime === 'client')).toBe(true);
+        const fallback = await placeHistoryTools(definitions, { background: true, threadId: 'current', signal: new AbortController().signal });
+        expect(fallback).toMatchObject(catalog('client'));
         adapter.capabilities = { canonicalChatHistory: 'v1' }; const summary = records.get('summary')!; records.delete('summary');
         expect(await (await request(new Request(endpoint, { headers: { authorization: 'fixture-owner' } }))).json()).toEqual({ ready: false });
         records.set('summary', summary); allowed = false; reads.length = 0;

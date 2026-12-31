@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
     listRegisteredDashboardPluginIds,
@@ -8,29 +6,9 @@ import {
     unregisterDashboardPlugin,
     useDashboardNavigation,
 } from '../dashboard/useDashboardPlugins';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
-import {
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
-} from '../../../tests/plugin-runtime/differential-surface-harness';
+import { requireProfile, surfaceSelector } from './surface-adapter.fixture';
 
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(
-            process.cwd(),
-            'planning/complete/plugin-runtime-v2/compatibility-profiles.json'
-        ),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
-
-function select(enabled: boolean) {
-    (
-        globalThis as { __or3ContributionSurfaceSelection?: unknown }
-    ).__or3ContributionSurfaceSelection = createContributionSurfaceSelection(
-        enabled ? ['dashboard-navigation'] : []
-    );
-}
+const select = surfaceSelector('dashboard-navigation');
 
 function clearPlugins() {
     for (const id of listRegisteredDashboardPluginIds()) {
@@ -134,7 +112,7 @@ async function captureNavigation(enabled: boolean) {
 
 describe('dashboard navigation contribution adapter', () => {
     it('matches resolution, retry, replacement, removal, active state, and caches', async () => {
-        requireCompatibilityProfile(profiles, 'registry.dashboard');
+        requireProfile('registry.dashboard');
         const consoleWarn = vi
             .spyOn(console, 'warn')
             .mockImplementation(() => {});

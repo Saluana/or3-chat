@@ -5,21 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildCredentialsResetScript } from '../src/credentials/reset-script';
 import { parseEnv, serializeEnv } from '../src/deployment/env';
-import { createSandbox } from './process-harness';
+import { createSandboxScope } from './process-harness';
 import type { Sandbox } from './process-harness';
 
 // Each test drives several real CLI processes.
 setDefaultTimeout(30_000);
 
-const sandboxes: Sandbox[] = [];
-async function sandbox(options?: Parameters<typeof createSandbox>[0]) {
-  const created = await createSandbox(options);
-  sandboxes.push(created);
-  return created;
-}
-afterEach(async () => {
-  await Promise.all(sandboxes.splice(0).map((entry) => entry.cleanup()));
-});
+const { sandbox, cleanup } = createSandboxScope();
+afterEach(cleanup);
 
 const OWNER_PASSWORD = 'New-Owner-Password-9876!';
 const ADMIN_PASSWORD = 'New-Admin-Password-5432!';

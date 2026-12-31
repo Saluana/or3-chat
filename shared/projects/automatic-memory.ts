@@ -1,4 +1,5 @@
 import { getOpenRouterDecisionsUrl } from '../openrouter/url';
+import { readResponseJsonWithIdleDeadline } from '../openrouter/deadlines';
 import { z } from 'zod';
 import { MEMORY_CONTEXT_MAX_BYTES, inferenceHttpError, memoryInferenceOrigin, type MemoryInference } from './memory-classification';
 import { decisionModelFor, matchesDecisionModel } from '../ai/decision-model';
@@ -127,7 +128,8 @@ export async function analyzeAutomaticMemory(
         });
         if (!response.ok)
             throw inferenceHttpError('Memory inference unavailable.', response);
-        return response.json();
+        // One classification or a short list of memories.
+        return readResponseJsonWithIdleDeadline(response, { maxBytes: 1024 * 1024 });
     };
     const gateRequest = {
         model: classifierModel,

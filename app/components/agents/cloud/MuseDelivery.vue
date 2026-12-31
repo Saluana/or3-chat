@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import type { CloudAgent } from '~~/shared/mcp/cloud-agents';
-import { museHook, MUSE_REQUEST } from '~/composables/agents/cloud/cloudAgents';
+import { museHook, CHECK_INBOX } from '~/composables/agents/cloud/cloudAgents';
 import { useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { backupOnly, museBackup } from '~/composables/agents/cloud/museDelivery';
 import CloudCopyField from './CloudCopyField.vue';
@@ -84,7 +84,7 @@ watch(() => props.agent.delivery.kind === 'hook' && !props.agent.delivery.ready 
         </template>
         <details class="w-full">
             <summary class="cursor-pointer">Check once</summary>
-            <CloudCopyField label="Send in Muse" action-label="Copy one-time check message" prose :value="MUSE_REQUEST" />
+            <CloudCopyField label="Send in Muse" action-label="Copy one-time check message" prose :value="CHECK_INBOX" />
         </details>
         <p v-if="error" role="alert">{{ error }}</p>
     </section>

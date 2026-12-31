@@ -1,3 +1,5 @@
+import { fixtureSecret, sqliteProfile } from './e2e-profile';
+import { reservePort } from './e2e-launch';
 import { mkdtemp, mkdir, rm, writeFile, cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -26,9 +28,7 @@ const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const syncRecovery = process.argv.includes('--sync-recovery');
 const outputRoot = syncFault ? `test-results/sync-fault/${stamp}` : syncRecovery ? 'test-results/sync-hardening-cloud' : `test-results/file-backup-cloud${s3 ? '-s3' : ''}`;
 const development = process.argv.includes('--development-providers');
-const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('probe') });
-const port = probe.port!;
-await probe.stop(true);
+const port = await reservePort();
 let exitCode = 1;
 let s3CleanupComplete: boolean | undefined;
 let bucket: Awaited<ReturnType<typeof prepareS3TestBucket>> | undefined;
@@ -45,22 +45,17 @@ try {
             ...(syncFault ? { DISABLE_RATE_LIMIT: '1' } : {}),
             ...((syncRecovery || syncFault) ? { PLAYWRIGHT_JSON_OUTPUT_NAME: join(process.cwd(), outputRoot, 'playwright.json') } : {}),
             DOTENV_CONFIG_PATH: envFile,
-            SSR_AUTH_ENABLED: 'true', AUTH_PROVIDER: 'basic-auth', OR3_AUTH_PROVIDER: 'basic-auth',
-            OR3_AUTH_REGISTRATION_MODE: 'invite_only', OR3_AUTH_AUTO_PROVISION: 'false', OR3_GUEST_ACCESS_ENABLED: 'false',
+            ...sqliteProfile(directory, 'file-backup@example.test', 'DisposableBackupSuite!123'),
             OR3_LOCAL_PROVIDERS: development ? 'true' : 'false', OR3_USE_LOCAL_PACKAGES: 'false',
-            OR3_BASIC_AUTH_DB_PATH: join(directory, 'auth.sqlite'), OR3_BASIC_AUTH_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-            OR3_BASIC_AUTH_REFRESH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-            OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: 'file-backup@example.test', OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD: 'DisposableBackupSuite!123',
-            OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: 'sqlite',
-            OR3_SQLITE_DB_PATH: join(directory, 'sync.sqlite'), OR3_SQLITE_DRIVER: 'better-sqlite3',
+            OR3_SQLITE_DRIVER: 'better-sqlite3',
             OR3_STORAGE_ENABLED: 'true', OR3_CLOUD_STORAGE_ENABLED: 'true', OR3_STORAGE_PROVIDER: storageProvider, NUXT_PUBLIC_STORAGE_PROVIDER: storageProvider,
             ...bucket?.env,
-            OR3_STORAGE_FS_ROOT: join(directory, 'files'), OR3_STORAGE_FS_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+            OR3_STORAGE_FS_ROOT: join(directory, 'files'), OR3_STORAGE_FS_TOKEN_SECRET: fixtureSecret(),
             OR3_MAX_CLOUD_FILE_SIZE_BYTES: String(64 * 1024 * 1024),
             OR3_BACKGROUND_STREAMING_ENABLED: 'false',
             // File-backup qualification does not store account model credentials.
             NUXT_SECRETS_PROVIDER: '',
-            OR3_ADMIN_DATA_DIR: join(directory, 'admin'), OR3_ADMIN_USERNAME: 'backup-audit', OR3_ADMIN_PASSWORD: 'DisposableAdminSuite!123',
+            OR3_ADMIN_USERNAME: 'backup-audit', OR3_ADMIN_PASSWORD: 'DisposableAdminSuite!123',
             OR3_ADMIN_ALLOW_RESTART: 'true', OR3_DEV_RESTART_STATE_DIR: join(directory, 'lifecycle'),
             OR3_FILE_BACKUP_E2E_DIR: directory,
             PW_PORT: String(port), PW_SKIP_WEB_SERVER: syncFault ? 'true' : 'false',

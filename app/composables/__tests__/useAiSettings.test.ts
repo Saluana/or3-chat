@@ -1,18 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest';
 
-import { getDb, getWorkspaceGeneration, setActiveWorkspaceDb, evictWorkspaceDb, Or3DB } from '~/db/client';
+import { getDb, getWorkspaceGeneration, setActiveWorkspaceDb, Or3DB } from '~/db/client';
 import { readChatToolPreferences, chatToolPreferenceKey } from '~/utils/chat/tool-preferences';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { getKvByName, setKvByName } from '~/db/kv';
-import { useHooks, setHookEngine } from '~/core/hooks/useHooks';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import Dexie from 'dexie';
-import { afterEach } from 'vitest';
-
-let workspace: string;
-let dispose: (() => void) | undefined;
-
+import { useHooks } from '~/core/hooks/useHooks';
+import { createGate, installWorkspaceFixture } from './workspace.fixture';
 import {
     DEFAULT_AI_SETTINGS,
     sanitizeAiSettings,
@@ -20,22 +13,47 @@ import {
     type AiSettingsV1,
 } from '../chat/useAiSettings';
 
+let workspace: string;
+let dispose: (() => void) | undefined;
+
+function pausePreference(
+    operation: 'read' | 'write',
+    { includes, once = false }: { includes?: string; once?: boolean }
+) {
+    const hooks = useHooks();
+    const name = operation === 'read' ? 'db.kv.getByName:filter:output' : 'db.kv.upsertByName:filter:input';
+    const gate = createGate();
+    let held = false;
+    const hold = async <T extends { value?: unknown } | undefined>(row: T) => {
+        if (once && held) return row;
+        if (includes !== undefined && (typeof row?.value !== 'string' || !row.value.includes(includes))) return row;
+        held = true;
+        await gate.wait();
+        return row;
+    };
+    hooks.addFilter(name, hold);
+    dispose = () => {
+        gate.release();
+        hooks.removeFilter(name, hold);
+        dispose = undefined;
+    };
+    return { pending: gate.reached, release: gate.release, stop: dispose };
+}
+
 describe('useAiSettings', () => {
+    const createWorkspace = installWorkspaceFixture();
     beforeEach(async () => {
-        workspace = `settings-${crypto.randomUUID()}`;
-        setHookEngine(createTypedHookEngine(createHookEngine()));
-        await setActiveWorkspaceDb(workspace).open();
+        const { id, db } = createWorkspace('settings', 'active');
+        workspace = id;
+        await db.open();
         vi.clearAllMocks();
     });
 
     afterEach(async () => {
+        vi.unstubAllGlobals();
         dispose?.(); dispose = undefined;
-        const name = getDb().name;
         setActiveWorkspaceDb(null);
         await useAiSettings().ensureLoaded();
-        evictWorkspaceDb(workspace);
-        await Dexie.delete(name);
-        setHookEngine(null);
     });
 
     it('sanitizes invalid input and fills defaults (minimal schema)', () => {
@@ -50,6 +68,40 @@ describe('useAiSettings', () => {
         expect(typeof s.masterSystemPrompt).toBe('string');
         expect(s.defaultModelMode).toBe('lastSelected');
         expect(s.fixedModelId).toBeNull();
+    });
+
+    it.each([
+        ['127.0.0.1', true, true, true],
+        ['127.0.0.1', true, false, false],
+        ['127.0.0.1', false, true, false],
+        ['chat.example.org', true, true, false],
+    ] as const)('defaults Agents for %s with managed=%s and pipe=%s', async (hostname, managedLocal, pipe, enabled) => {
+        vi.stubGlobal('location', { protocol: 'https:', hostname });
+        vi.stubGlobal('__OR3_THIS_MAC__', { version: 1, showAgents: vi.fn(), managedLocal, openPipe: pipe ? vi.fn() : undefined });
+        const api = useAiSettings();
+        await api.ensureLoaded();
+        expect(api.settings.value.experimentalAgents).toBe(enabled);
+        await api.set({ masterSystemPrompt: 'unrelated' });
+        expect(api.settings.value.experimentalAgents).toBe(enabled);
+        const stored = JSON.parse((await getKvByName('ai_settings'))!.value!);
+        expect(stored.experimentalAgents).not.toBe(true);
+    });
+
+    it.each([false, undefined])('keeps managed window settings across loads with a stored choice of %s', async experimentalAgents => {
+        vi.stubGlobal('location', { protocol: 'https:', hostname: '127.0.0.1' });
+        vi.stubGlobal('__OR3_THIS_MAC__', { version: 1, showAgents: vi.fn(), managedLocal: true, openPipe: vi.fn() });
+        await setKvByName('ai_settings', JSON.stringify({ masterSystemPrompt: 'old', experimentalAgents }));
+        setActiveWorkspaceDb(null);
+        setActiveWorkspaceDb(workspace);
+        const api = useAiSettings();
+        await api.ensureLoaded();
+        expect(api.settings.value.experimentalAgents).toBe(experimentalAgents ?? true);
+        await api.set({ experimentalAgents: false });
+        await api.set({ masterSystemPrompt: 'new' });
+        setActiveWorkspaceDb(null);
+        setActiveWorkspaceDb(workspace);
+        await api.ensureLoaded();
+        expect(api.settings.value.experimentalAgents).toBe(false);
     });
 
     it('starts explicitly defaulted media tools in new chats and keeps saved chats, template exclusions and grants independent', async () => {
@@ -124,12 +176,11 @@ describe('useAiSettings', () => {
 
     it('refreshes an existing settings consumer when the active workspace changes', async () => {
         const api = useAiSettings(); await api.set({ masterSystemPrompt: 'Origin' });
-        const otherId = `settings-navigation-${crypto.randomUUID()}`;
-        const other = setActiveWorkspaceDb(otherId);
+        createWorkspace('settings-navigation', 'active');
         try {
             await vi.waitFor(() => expect(api.settings.value.masterSystemPrompt).toBe(''));
             await api.ensureLoaded();
-        } finally { setActiveWorkspaceDb(workspace); evictWorkspaceDb(otherId); await Dexie.delete(other.name); }
+        } finally { setActiveWorkspaceDb(workspace); }
     });
 
     it('keeps unsaved defaults stable on retry and picks up tool overrides arriving through sync', async () => {
@@ -201,23 +252,12 @@ describe('useAiSettings', () => {
     it('rejects a stale preference write when workspace changes during its load', async () => {
         const dbA = getDb();
         await setKvByName('ai_settings', JSON.stringify({ ...DEFAULT_AI_SETTINGS, masterSystemPrompt: 'A', maxContextTokens: 1_000_000 }), dbA);
-        let release!: () => void;
-        const gate = new Promise<void>((resolve) => { release = resolve; });
-        let entered!: () => void;
-        const pending = new Promise<void>((resolve) => { entered = resolve; });
-        const hooks = useHooks();
-        const hold: Parameters<typeof hooks.addFilter<'db.kv.getByName:filter:output'>>[1] = async (row) => {
-            if (row?.value?.includes('"masterSystemPrompt":"A"')) { entered(); await gate; }
-            return row;
-        };
-        hooks.addFilter('db.kv.getByName:filter:output', hold);
-        dispose = () => hooks.removeFilter('db.kv.getByName:filter:output', hold);
+        const { pending, release, stop } = pausePreference('read', { includes: '"masterSystemPrompt":"A"' });
         const api = useAiSettings();
         const staleSet = api.set({ masterSystemPrompt: 'Must stay in A' });
         const staleOutcome = staleSet.then(() => null, (error: unknown) => error);
         await pending;
-        const otherId = `settings-other-${crypto.randomUUID()}`;
-        const dbB = setActiveWorkspaceDb(otherId);
+        const { db: dbB } = createWorkspace('settings-other', 'active');
         try {
             await setKvByName('ai_settings', JSON.stringify({ ...DEFAULT_AI_SETTINGS, masterSystemPrompt: 'B', maxContextTokens: 64_000 }), dbB);
             await api.ensureLoaded();
@@ -225,25 +265,16 @@ describe('useAiSettings', () => {
             expect(await staleOutcome).toBeInstanceOf(Error);
             expect(api.load()).toMatchObject({ masterSystemPrompt: 'B', maxContextTokens: 64_000 });
             expect(JSON.parse((await getKvByName('ai_settings', dbB))!.value!)).toMatchObject({ masterSystemPrompt: 'B' });
-            dispose(); dispose = undefined;
+            stop();
             expect(JSON.parse((await getKvByName('ai_settings', dbA))!.value!)).toMatchObject({ masterSystemPrompt: 'A' });
-        } finally { release(); setActiveWorkspaceDb(workspace); evictWorkspaceDb(otherId); await Dexie.delete(dbB.name); }
+        } finally { release(); setActiveWorkspaceDb(workspace); }
     });
 
     it('keeps different-field concurrent saves and resumes the queue after a failed save', async () => {
         const api = useAiSettings();
         await api.ensureLoaded();
         await api.set({ masterSystemPrompt: 'initial', maxContextTokens: 100_000 });
-        const hooks = useHooks();
-        let entered!: () => void; let release!: () => void;
-        const pending = new Promise<void>((resolve) => { entered = resolve; });
-        const gate = new Promise<void>((resolve) => { release = resolve; });
-        const hold: Parameters<typeof hooks.addFilter<'db.kv.upsertByName:filter:input'>>[1] = async (row) => {
-            if (typeof row.value === 'string' && row.value.includes('"masterSystemPrompt":"first"')) { entered(); await gate; }
-            return row;
-        };
-        hooks.addFilter('db.kv.upsertByName:filter:input', hold);
-        dispose = () => hooks.removeFilter('db.kv.upsertByName:filter:input', hold);
+        const { pending, release, stop } = pausePreference('write', { includes: '"masterSystemPrompt":"first"' });
         const first = api.set({ masterSystemPrompt: 'first' });
         await pending;
         const second = api.set({ maxContextTokens: 2_000_000 });
@@ -251,7 +282,7 @@ describe('useAiSettings', () => {
         await Promise.all([first, second]);
         expect(api.load()).toMatchObject({ masterSystemPrompt: 'first', maxContextTokens: 2_000_000 });
         expect(JSON.parse((await getKvByName('ai_settings'))!.value!)).toMatchObject({ masterSystemPrompt: 'first', maxContextTokens: 2_000_000 });
-        dispose(); dispose = undefined;
+        stop();
         const failedPut = vi.spyOn(getDb().kv, 'put').mockImplementationOnce(() => {
             throw new Error('Injected preference save failure');
         });
@@ -269,21 +300,11 @@ describe('useAiSettings', () => {
         await api.ensureLoaded();
         await api.set({ masterSystemPrompt: 'initial A', maxContextTokens: 1_000_000 });
         const dbA = getDb();
-        let entered!: () => void; let release!: () => void; let held = false;
-        const pending = new Promise<void>((resolve) => { entered = resolve; });
-        const gate = new Promise<void>((resolve) => { release = resolve; });
-        const hooks = useHooks();
-        const hold: Parameters<typeof hooks.addFilter<'db.kv.upsertByName:filter:input'>>[1] = async (row) => {
-            if (!held) { held = true; entered(); await gate; }
-            return row;
-        };
-        hooks.addFilter('db.kv.upsertByName:filter:input', hold);
-        dispose = () => hooks.removeFilter('db.kv.upsertByName:filter:input', hold);
+        const { pending, release } = pausePreference('write', { once: true });
         const stale = (mode === 'set' ? api.set({ masterSystemPrompt: 'stale A' }) : api.reset())
             .then(() => null, (error: unknown) => error);
         await pending;
-        const otherId = `settings-other-${crypto.randomUUID()}`;
-        const dbB = setActiveWorkspaceDb(otherId);
+        const { db: dbB } = createWorkspace('settings-other', 'active');
         try {
             await api.ensureLoaded();
             await api.set({ masterSystemPrompt: 'B', maxContextTokens: 64_000 });
@@ -295,7 +316,7 @@ describe('useAiSettings', () => {
             expect(api.load()).toMatchObject({ masterSystemPrompt: 'new A', maxContextTokens: 2_000_000 });
             expect(JSON.parse((await getKvByName('ai_settings', dbA))!.value!)).toMatchObject({ masterSystemPrompt: 'new A', maxContextTokens: 2_000_000 });
             expect(JSON.parse((await getKvByName('ai_settings', dbB))!.value!)).toMatchObject({ masterSystemPrompt: 'B', maxContextTokens: 64_000 });
-        } finally { release(); setActiveWorkspaceDb(workspace); evictWorkspaceDb(otherId); await Dexie.delete(dbB.name); }
+        } finally { release(); setActiveWorkspaceDb(workspace); }
     });
 
     it('refuses to overwrite a separate handle preference changed while its save hook was delayed', async () => {
@@ -304,16 +325,7 @@ describe('useAiSettings', () => {
         await api.set({ masterSystemPrompt: 'initial', maxContextTokens: 100_000 });
         const externalDb = new Or3DB(getDb().name);
         await externalDb.open();
-        let entered!: () => void; let release!: () => void;
-        const pending = new Promise<void>((resolve) => { entered = resolve; });
-        const gate = new Promise<void>((resolve) => { release = resolve; });
-        const hooks = useHooks();
-        const hold: Parameters<typeof hooks.addFilter<'db.kv.upsertByName:filter:input'>>[1] = async (row) => {
-            if (typeof row.value === 'string' && row.value.includes('"masterSystemPrompt":"delayed"')) { entered(); await gate; }
-            return row;
-        };
-        hooks.addFilter('db.kv.upsertByName:filter:input', hold);
-        dispose = () => hooks.removeFilter('db.kv.upsertByName:filter:input', hold);
+        const { pending, release } = pausePreference('write', { includes: '"masterSystemPrompt":"delayed"' });
         const delayed = api.set({ masterSystemPrompt: 'delayed' }).then(() => null, (error: unknown) => error);
         try {
             await pending;
@@ -345,16 +357,7 @@ describe('useAiSettings', () => {
 
     it('awaits the real maximum read before returning a capture', async () => {
         await setKvByName('ai_settings', JSON.stringify({ ...DEFAULT_AI_SETTINGS, maxContextTokens: 125_000 }));
-        let entered!: () => void; let release!: () => void;
-        const pending = new Promise<void>((resolve) => { entered = resolve; });
-        const gate = new Promise<void>((resolve) => { release = resolve; });
-        const hooks = useHooks();
-        const hold: Parameters<typeof hooks.addFilter<'db.kv.getByName:filter:output'>>[1] = async (row) => {
-            if (row?.value?.includes('125000')) { entered(); await gate; }
-            return row;
-        };
-        hooks.addFilter('db.kv.getByName:filter:output', hold);
-        dispose = () => hooks.removeFilter('db.kv.getByName:filter:output', hold);
+        const { pending, release } = pausePreference('read', { includes: '125000' });
         try {
             const api = useAiSettings();
             let settled = false;
@@ -384,23 +387,12 @@ describe('useAiSettings', () => {
         const dbA = getDb();
         await setKvByName('ai_settings', JSON.stringify({ ...DEFAULT_AI_SETTINGS, maxContextTokens: 150_000 }), dbA);
         const generationA = getWorkspaceGeneration();
-        let entered!: () => void; let release!: () => void; let held = false;
-        const pending = new Promise<void>((resolve) => { entered = resolve; });
-        const gate = new Promise<void>((resolve) => { release = resolve; });
-        const hooks = useHooks();
-        const hold: Parameters<typeof hooks.addFilter<'db.kv.getByName:filter:output'>>[1] = async (row) => {
-            if (!held && row?.value?.includes('150000')) { held = true; entered(); await gate; }
-            return row;
-        };
-        hooks.addFilter('db.kv.getByName:filter:output', hold);
-        dispose = () => hooks.removeFilter('db.kv.getByName:filter:output', hold);
-        const otherId = `settings-capture-${crypto.randomUUID()}`;
-        let dbB: Or3DB | undefined;
+        const { pending, release } = pausePreference('read', { includes: '150000', once: true });
         try {
             const api = useAiSettings();
             const oldCapture = api.captureContextPreference().then(() => null, (error: unknown) => error);
             await pending;
-            dbB = setActiveWorkspaceDb(otherId);
+            const { db: dbB } = createWorkspace('settings-capture', 'active');
             await setKvByName('ai_settings', JSON.stringify({ ...DEFAULT_AI_SETTINGS, maxContextTokens: 64_000 }), dbB);
             expect((await api.captureContextPreference()).maxContextTokens).toBe(64_000);
             expect(setActiveWorkspaceDb(workspace)).toBe(dbA);
@@ -414,7 +406,6 @@ describe('useAiSettings', () => {
             expect(newCapture.maxContextTokens).toBe(900_000);
         } finally {
             release(); setActiveWorkspaceDb(workspace);
-            if (dbB) { evictWorkspaceDb(otherId); await Dexie.delete(dbB.name); }
         }
     });
 

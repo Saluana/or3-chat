@@ -1,3 +1,4 @@
+import { listenLocal } from '../../../../../../tests/utils/listen-local';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -83,10 +84,8 @@ describe('deployment permission approval over HTTP and SQLite', () => {
         router.post('/api/admin/plugins/packages/:pluginId/grants', grantsRoute);
         const app = createApp(); app.use(router);
         server = createServer(toNodeListener(app));
-        await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
-        const address = server.address();
-        if (!address || typeof address === 'string') throw new Error('No test server address');
-        const endpoint = `http://127.0.0.1:${address.port}/api/admin/plugins/packages/${pluginId}/grants`;
+        const port = await listenLocal(server);
+        const endpoint = `http://127.0.0.1:${port}/api/admin/plugins/packages/${pluginId}/grants`;
         const enabledIds = [...testState.workspaceIds].sort();
         const fingerprint = `sha256-${createHash('sha256').update(JSON.stringify(enabledIds)).digest('hex')}`;
         const body = { approvedGrants: ['settings.read'], expectedPackageDigest: digest, expectedAuthoritySha256: authoritySha256,

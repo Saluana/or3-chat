@@ -1,5 +1,6 @@
 // Shared harness for process-level OR3 Cloud tests: a real CLI process driven
 // against a managed-deployment fixture and a scripted stand-in for `docker`.
+import { expect } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -10,6 +11,7 @@ import { copyAssets } from '../src/deployment/assets';
 import { buildEnv, serializeEnv, withoutProvisioningCredentials } from '../src/deployment/env';
 import { stateFromEnv } from '../src/deployment/state-store';
 import type { ManagedState } from '../src/deployment/contracts';
+import { lifecycleFaults } from '../src/lifecycle-faults';
 import { PACKAGE_VERSION } from '../src/package-info';
 
 export const CLI_ENTRY = join(import.meta.dir, '../src/cli.ts');
@@ -344,9 +346,21 @@ async function runProcess(command: string[], options: { cwd: string; env: Record
   });
 }
 
-export async function createSandbox(options: { version?: string; mode?: 'local' | 'public'; postInstall?: boolean } = {}): Promise<Sandbox> {
+type SandboxOptions = { version?: string; mode?: 'local' | 'public'; postInstall?: boolean };
+
+export async function createSandbox(options: SandboxOptions = {}): Promise<Sandbox> {
+  const root = await mkdtemp(join(tmpdir(), 'or3-process-'));
+  try {
+    return await prepareSandbox(await realpath(root), options);
+  } catch (error) {
+    // A failed setup never reaches the suite's afterEach registry.
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function prepareSandbox(root: string, options: SandboxOptions): Promise<Sandbox> {
   const version = options.version ?? OLD_VERSION;
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'or3-process-')));
   const directory = join(root, 'deploy');
   const cloud = join(directory, '.or3-cloud');
   const bin = join(root, 'bin');
@@ -438,6 +452,46 @@ export async function createSandbox(options: { version?: string; mode?: 'local' 
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
   return sandbox;
+}
+
+/** Each suite owns its registry and registers cleanup with its own afterEach. */
+export function createSandboxScope() {
+  const sandboxes: Sandbox[] = [];
+  async function sandbox(options?: SandboxOptions) {
+    const created = await createSandbox(options);
+    sandboxes.push(created);
+    return created;
+  }
+  async function cleanup() {
+    await Promise.all(sandboxes.splice(0).map((entry) => entry.cleanup()));
+  }
+  return { sandbox, cleanup };
+}
+
+export async function createBackup(fixture: Sandbox) {
+  const before = await fixture.backupIds();
+  const result = await fixture.cli(['backup']);
+  expect(result.exitCode, result.output).toBe(0);
+  const created = (await fixture.backupIds()).filter((entry) => !before.includes(entry));
+  expect(created).toHaveLength(1);
+  return created[0]!;
+}
+
+export function clearLifecycleFaults() {
+  for (const key of Object.keys(lifecycleFaults)) delete lifecycleFaults[key as keyof typeof lifecycleFaults];
+}
+
+/** Only for direct command tests that need the fake Docker binary in the test process. */
+export async function inProcess(fixture: Sandbox, run: () => Promise<unknown>) {
+  const previous = process.env.PATH;
+  const bin = join(fixture.root, 'bin');
+  process.env.PATH = previous === undefined ? bin : `${bin}:${previous}`;
+  try { return await run(); }
+  finally {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+    clearLifecycleFaults();
+  }
 }
 
 export function sha256(value: string | Buffer) {

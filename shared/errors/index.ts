@@ -505,7 +505,7 @@ export function presentError(
         && (e.code === 'ERR_INTERNAL' || e.code === 'ERR_UNKNOWN' || e.code === 'ERR_STREAM_FAILURE');
     if (genericChatReply) {
         title = 'Could not get a reply';
-        message = 'Your message was saved to the chat. Retry from the conversation instead of sending it again.';
+        message = 'Your message is in the chat. Check for partial results before trying again.';
     }
     if (e.router === 'openai' && e.source === 'provider' && (e.code === 'ERR_AUTH' || e.code === 'ERR_CREDITS')) {
         // OpenAI keys are managed in AI settings; OpenRouter's key and credit actions do not apply.

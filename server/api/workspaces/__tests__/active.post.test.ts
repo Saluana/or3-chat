@@ -1,100 +1,81 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { H3Event } from 'h3';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+    invalidateSession,
+    requireCan,
+    resetWorkspaceRoute,
+    resolveSessionContext,
+    store,
+    workspaceEvent,
+    workspaceSession,
+} from './route-fixture';
+import {
+    clearHostActivationsForTests,
+    registerHostActivation,
+    resolveHostActivation,
+} from '../../../utils/plugins/isolation/activation-registry';
 
-const readBodyMock = vi.fn();
+const { default: handler } = await import('../active.post');
+const activate = (body: unknown) => handler(workspaceEvent('POST', body));
 
-vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
-
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: (...args: unknown[]) => readBodyMock(...args),
-    getHeader: (event: H3Event, key: string) => event.node?.req?.headers?.[key],
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
-
-const requireWorkspaceSessionMock = vi.fn();
-const setActiveWorkspaceMock = vi.fn();
-const listUserWorkspacesMock = vi.fn();
-const invalidateSharedSessionCacheForIdentityMock = vi.fn();
-vi.mock('../_helpers', async (importOriginal) => ({
-    ...await importOriginal<typeof import('../_helpers')>(),
-    requireWorkspaceSession: (...args: unknown[]) => requireWorkspaceSessionMock(...args),
-    resolveWorkspaceStore: () => ({
-        setActiveWorkspace: (...args: unknown[]) => setActiveWorkspaceMock(...args),
-        listUserWorkspaces: (...args: unknown[]) => listUserWorkspacesMock(...args),
-    }),
-}));
-vi.mock('../../../auth/session', () => ({
-    invalidateSharedSessionCacheForIdentity: (...args: unknown[]) =>
-        invalidateSharedSessionCacheForIdentityMock(...args),
-}));
-vi.mock('#imports', () => ({
-    useRuntimeConfig: () => ({ sync: { provider: 'test-sync' }, public: { sync: { provider: 'test-sync' } } }),
-}));
-
-function makeEvent(): H3Event {
-    return { context: {} } as H3Event;
+function registerActivation(userId: string, workspaceId: string) {
+    return registerHostActivation({
+        pluginId: 'example.plugin',
+        workspaceId,
+        userId,
+        packageDigest: null,
+        grants: {
+            requestedGrants: [],
+            approvedGrants: [],
+            revision: 'g1',
+            status: 'current',
+            authoritySha256: null,
+            packageDigest: null,
+        },
+    }).activationId;
 }
 
 describe('POST /api/workspaces/active', () => {
-    it('rejects invalid field types and oversized bodies', async () => {
-        const handler = (await import('../active.post')).default;
-        readBodyMock.mockResolvedValue({ id: 123 });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
-        readBodyMock.mockResolvedValue({ name: 'a'.repeat(9000) });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 413 });
-    });
-
     beforeEach(() => {
-        readBodyMock.mockReset();
-        requireWorkspaceSessionMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
-            role: 'owner',
-            provider: 'test-provider',
-            providerUserId: 'provider-user-1',
-        });
-        setActiveWorkspaceMock.mockReset().mockResolvedValue(undefined);
-        listUserWorkspacesMock.mockReset().mockResolvedValue([
+        resetWorkspaceRoute();
+        store.listUserWorkspaces.mockResolvedValue([
             { id: 'ws-1', name: 'Workspace 1', role: 'owner' },
             { id: 'ws-2', name: 'Workspace 2', role: 'viewer' },
         ]);
-        invalidateSharedSessionCacheForIdentityMock.mockReset();
+    });
+    afterEach(clearHostActivationsForTests);
+
+    it('rejects invalid field types and oversized bodies', async () => {
+        await expect(activate({ id: 123 })).rejects.toMatchObject({ statusCode: 400 });
+        await expect(activate({ name: 'a'.repeat(9000) })).rejects.toMatchObject({ statusCode: 413 });
+        expect(store.setActiveWorkspace).not.toHaveBeenCalled();
     });
 
     it('returns 400 when workspace id is missing', async () => {
-        const handler = (await import('../active.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({});
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
+        await expect(activate({})).rejects.toMatchObject({ statusCode: 400 });
+        expect(store.setActiveWorkspace).not.toHaveBeenCalled();
     });
 
     it('returns 401 when user is missing', async () => {
-        const handler = (await import('../active.post')).default as (event: H3Event) => Promise<unknown>;
-        requireWorkspaceSessionMock.mockResolvedValue({ authenticated: true, user: undefined });
-        readBodyMock.mockResolvedValue({ id: 'ws-2' });
+        resolveSessionContext.mockResolvedValue(workspaceSession(null));
 
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
+        await expect(activate({ id: 'ws-2' })).rejects.toMatchObject({ statusCode: 401 });
+        expect(store.listUserWorkspaces).not.toHaveBeenCalled();
+        expect(store.setActiveWorkspace).not.toHaveBeenCalled();
     });
 
     it('invokes store with exact user/workspace IDs and returns success shape', async () => {
-        const handler = (await import('../active.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ id: 'ws-2' });
-
-        await expect(handler(makeEvent())).resolves.toEqual({ ok: true });
-        expect(listUserWorkspacesMock).toHaveBeenCalledWith('user-1');
-        expect(setActiveWorkspaceMock).toHaveBeenCalledWith({
+        await expect(activate({ id: 'ws-2' })).resolves.toEqual({ ok: true });
+        expect(store.listUserWorkspaces).toHaveBeenCalledWith('user-1');
+        expect(requireCan).toHaveBeenCalledWith(
+            expect.objectContaining({ role: 'viewer' }),
+            'workspace.read',
+            { kind: 'workspace', id: 'ws-2' }
+        );
+        expect(store.setActiveWorkspace).toHaveBeenCalledWith({
             userId: 'user-1',
             workspaceId: 'ws-2',
         });
-        expect(invalidateSharedSessionCacheForIdentityMock).toHaveBeenCalledWith({
+        expect(invalidateSession).toHaveBeenCalledWith({
             provider: 'test-provider',
             providerUserId: 'provider-user-1',
             storeId: 'test-sync',
@@ -102,60 +83,32 @@ describe('POST /api/workspaces/active', () => {
     });
 
     it('revokes only the switching user activations in the old workspace', async () => {
-        const {
-            clearHostActivationsForTests,
-            registerHostActivation,
-            resolveHostActivation,
-        } = await import('../../../utils/plugins/isolation/activation-registry');
-        clearHostActivationsForTests();
-        const grants = {
-            requestedGrants: [],
-            approvedGrants: [],
-            revision: 'g1',
-            status: 'current' as const,
-            authoritySha256: null,
-            packageDigest: null,
-        };
-        const leaver = registerHostActivation({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws-1',
-            userId: 'user-1',
-            packageDigest: null,
-            grants,
-        });
-        const otherUser = registerHostActivation({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws-1',
-            userId: 'user-2',
-            packageDigest: null,
-            grants,
-        });
+        const leaver = registerActivation('user-1', 'ws-1');
+        const otherUser = registerActivation('user-2', 'ws-1');
+        const destination = registerActivation('user-1', 'ws-2');
 
-        const handler = (await import('../active.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ id: 'ws-2' });
-        await expect(handler(makeEvent())).resolves.toEqual({ ok: true });
+        await expect(activate({ id: 'ws-2' })).resolves.toEqual({ ok: true });
 
-        expect(resolveHostActivation(leaver.activationId)).toMatchObject({
+        expect(resolveHostActivation(leaver)).toMatchObject({
             ok: false,
             code: 'activation-revoked',
         });
-        expect(resolveHostActivation(otherUser.activationId).ok).toBe(true);
-        clearHostActivationsForTests();
+        expect(resolveHostActivation(otherUser).ok).toBe(true);
+        expect(resolveHostActivation(destination).ok).toBe(true);
     });
 
     it('rejects a target workspace where the user has no membership', async () => {
-        const handler = (await import('../active.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ id: 'ws-other' });
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 403 });
-        expect(setActiveWorkspaceMock).not.toHaveBeenCalled();
+        await expect(activate({ id: 'ws-other' })).rejects.toMatchObject({ statusCode: 403 });
+        expect(store.setActiveWorkspace).not.toHaveBeenCalled();
+        expect(invalidateSession).not.toHaveBeenCalled();
     });
 
-    it('surfaces store rejection', async () => {
-        const handler = (await import('../active.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ id: 'ws-2' });
-        setActiveWorkspaceMock.mockRejectedValue(new Error('failed'));
+    it('surfaces store rejection without revoking the current workspace activation', async () => {
+        const current = registerActivation('user-1', 'ws-1');
+        store.setActiveWorkspace.mockRejectedValue(new Error('failed'));
 
-        await expect(handler(makeEvent())).rejects.toThrow('failed');
+        await expect(activate({ id: 'ws-2' })).rejects.toThrow('failed');
+        expect(resolveHostActivation(current).ok).toBe(true);
+        expect(invalidateSession).not.toHaveBeenCalled();
     });
 });

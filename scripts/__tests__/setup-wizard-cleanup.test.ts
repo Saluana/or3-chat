@@ -1,9 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { stopAppServer } from '../../tests/e2e/fixtures/setup-wizard-app';
+import { removeFixture } from '../test/e2e-cleanup';
+import { reservePort } from '../test/e2e-launch';
 
 // Real disposable listeners verify that the harness never signals an unrelated
 // service even if it appears on the expected port during teardown.
@@ -40,12 +42,37 @@ describe('setup wizard test cleanup', () => {
         return { child, port };
     }
 
+    it('removes read-only extensions without changing linked dependency permissions', async () => {
+        const instance = await fixture();
+        const dependency = await fixture();
+        const extension = join(instance, 'extension');
+        await mkdir(extension);
+        await symlink(dependency, join(extension, 'node_modules'));
+        await writeFile(join(extension, 'manifest.json'), '{}');
+        await chmod(dependency, 0o500);
+        await chmod(extension, 0o500);
+        try {
+            await removeFixture(instance);
+            await expect(lstat(instance)).rejects.toMatchObject({ code: 'ENOENT' });
+            await removeFixture(instance, 'ignore-missing');
+            await expect(removeFixture(instance)).rejects.toMatchObject({ code: 'ENOENT' });
+            expect((await lstat(dependency)).mode & 0o777).toBe(0o500);
+        } finally {
+            await chmod(dependency, 0o700);
+            await chmod(extension, 0o700).catch(() => {});
+        }
+    });
+
     it('stops a listener owned by the disposable instance', async () => {
         const instance = await fixture();
         const { child, port } = await listen(instance);
+        await expect(reservePort(port)).rejects.toMatchObject({ code: 'EADDRINUSE' });
         stopAppServer(port, instance);
         await new Promise<void>(resolve => child.once('exit', () => resolve()));
         expect(child.signalCode).toBe('SIGTERM');
+        // The first probe must have released the port before the second can bind.
+        expect(await reservePort(port)).toBe(port);
+        expect(await reservePort(port)).toBe(port);
     });
 
     it('refuses to stop a listener outside the disposable instance', async () => {

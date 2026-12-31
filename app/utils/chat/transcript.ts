@@ -440,6 +440,45 @@ export function projectTranscriptForOpenRouter(
     });
 }
 
+/**
+ * A new send must not turn an unanswered instruction into part of the next
+ * user message. Only filter saved history, before adding the current draft
+ * or Retry prompt. Keep the original rows for display and recovery.
+ */
+export function requestHistoryRows<T extends StoredTranscriptMessage>(rows: T[]): T[] {
+    const emptyReplies = new Set<T>();
+    for (const row of rows) {
+        if (row.role !== 'assistant') continue;
+        const data = asObject(row.data);
+        const failed = !!row.error || (typeof data.error === 'string' && !!data.error) || data.generation_state === 'interrupted'
+            || data.generation_state === 'aborted' || data.generation_state === 'failed' || data.generation_state === 'error';
+        if (!failed || (Array.isArray(data.tool_calls) && data.tool_calls.length)) continue;
+        const reply = messageToCanonicalTranscript(row);
+        if (typeof reply.content === 'string' && !reply.content.trim() && !reply.hasMedia && !reply.fileHashes.length)
+            emptyReplies.add(row);
+    }
+    if (!emptyReplies.size) return rows;
+
+    // Preserve a question if another reply in its turn has output. A branch
+    // can include more than one thread, and legacy replies may lack links.
+    const turnKey = (row: T, id: string) => JSON.stringify([row.thread_id, id]);
+    const userTurn = (row: T) => {
+        const id = asObject(row.data).turn_id;
+        return turnKey(row, typeof id === 'string' && id ? id : row.id);
+    };
+    const answered = new Map<string, boolean>();
+    let user: T | undefined;
+    for (const row of rows) {
+        if (row.role === 'user') user = row;
+        if (row.role !== 'assistant') continue;
+        const parent = asObject(row.data).parent_turn_id;
+        const key = typeof parent === 'string' && parent ? turnKey(row, parent)
+            : user?.thread_id === row.thread_id ? userTurn(user) : undefined;
+        if (key) answered.set(key, answered.get(key) || !emptyReplies.has(row));
+    }
+    return rows.filter(row => row.role === 'user' ? answered.get(userTurn(row)) !== false : !emptyReplies.has(row));
+}
+
 /** Projects saved rows for a model request, with each tool call closed by its result. */
 export function projectProviderHistory(rows: StoredTranscriptMessage[]): ChatMessage[] {
     return projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(rows));

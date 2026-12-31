@@ -1,7 +1,98 @@
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { probeRunsCapabilities } from '../runs-probe';
 
+const capable = JSON.stringify({ features: { session_resources: true, run_events_sse: true } });
+
+/** A real socket, so the platform fetch does the chunking, gzip and abort. */
+async function withRuntime(
+    respond: (response: ServerResponse) => void,
+    probe: (baseUrl: string) => Promise<void>
+) {
+    const server = createServer((_request, response) => respond(response));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+        await probe(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+    } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+}
+
 describe('Runs capability probe', () => {
+    it('drops an oversized chunked response instead of draining it', async () => {
+        const padding = Buffer.alloc(64 * 1024, 0x20);
+        let sent = 0;
+        let closedEarly: Promise<boolean> | undefined;
+        await withRuntime(
+            (response) => {
+                closedEarly = new Promise((resolve) =>
+                    response.on('close', () => resolve(!response.writableFinished)));
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.write(capable);
+                // Ends after 16 MiB only so an unbounded reader fails, not hangs.
+                const pump = () => {
+                    while (!response.destroyed && sent < 16 * 1024 * 1024) {
+                        sent += padding.byteLength;
+                        if (!response.write(padding)) return void response.once('drain', pump);
+                    }
+                    if (!response.destroyed) response.end();
+                };
+                pump();
+            },
+            async (baseUrl) => {
+                await expect(probeRunsCapabilities(baseUrl, 'secret'))
+                    .resolves.toEqual({ sessions: false, events: false });
+                await expect(closedEarly).resolves.toBe(true);
+            }
+        );
+    });
+
+    it('applies the ceiling to the decompressed body', async () => {
+        const compressed = gzipSync(capable + ' '.repeat(1024 * 1024));
+        expect(compressed.byteLength).toBeLessThan(8 * 1024);
+        await withRuntime(
+            (response) => {
+                response.writeHead(200, {
+                    'content-type': 'application/json',
+                    'content-encoding': 'gzip',
+                    'content-length': compressed.byteLength,
+                });
+                response.end(compressed);
+            },
+            async (baseUrl) => {
+                await expect(probeRunsCapabilities(baseUrl, 'secret'))
+                    .resolves.toEqual({ sessions: false, events: false });
+            }
+        );
+    });
+
+    it('keeps the deadline over a body that stalls after its headers', async () => {
+        await withRuntime(
+            (response) => {
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.write('{');
+            },
+            async (baseUrl) => {
+                await expect(probeRunsCapabilities(baseUrl, 'secret', { timeoutMs: 250 }))
+                    .resolves.toEqual({ sessions: false, events: false });
+            }
+        );
+    });
+
+    it('cancels the body of a rejected status', async () => {
+        const cancel = vi.fn();
+        await expect(
+            probeRunsCapabilities('https://agent.example/', 'secret', {
+                fetch: async () =>
+                    new Response(new ReadableStream({ cancel }), { status: 503 }),
+            }),
+        ).resolves.toEqual({ sessions: false, events: false });
+        expect(cancel).toHaveBeenCalledOnce();
+    });
+
     it('checks the declared base path with a bearer credential', async () => {
         const requests: Array<{ url: string; init?: RequestInit }> = [];
         const result = await probeRunsCapabilities('https://agent.example/or3/', 'secret', {

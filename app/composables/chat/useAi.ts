@@ -819,7 +819,6 @@ export function useChat(
                             : 'error' in result
                               ? result.error
                               : undefined,
-                    deleteEmpty: result.status === 'aborted',
                     persistence: requestScope.jobId ? 'tracker' : 'request',
                     failureReason: 'reason' in result ? result.reason : undefined,
                 });

@@ -1,3 +1,5 @@
+import { isolatedAuthority } from './release-registry.fixture';
+import { samplePackageEvent } from './admin-route.fixture';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { createHash } from 'node:crypto';
 
@@ -24,40 +26,7 @@ const DIGEST_A = `sha256-${'a'.repeat(64)}`;
 const DIGEST_B = `sha256-${'b'.repeat(64)}`;
 const AUTHORITY_A = `sha256-${'1'.repeat(64)}`;
 const AUTHORITY_B = `sha256-${'2'.repeat(64)}`;
-const AUTHORITY_DESCRIPTOR = {
-    trust: 'isolated-client',
-    grants: [],
-    features: [],
-    engines: [],
-    destinations: [],
-    connectionScopes: [],
-    dataScopes: [],
-    writes: [],
-    setupHooks: [],
-    dependencies: [],
-};
-
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    createError: (options: {
-        statusCode: number;
-        statusMessage?: string;
-        data?: unknown;
-    }) => Object.assign(new Error(options.statusMessage ?? 'error'), options),
-    readBody: async () => body,
-    getRouterParam: () => 'or3.sample-utility',
-}));
-
-vi.mock('../../../../admin/api', () => ({
-    requireAdminApiContext: async () => ({
-        principal: { kind: 'super_admin', username: 'admin' },
-        session: { workspace: { id: 'ws-1' }, user: { id: 'admin' } },
-    }),
-}));
-
-vi.mock('../../../../admin/stores/registry', () => ({
-    getWorkspaceSettingsStore: () => ({}),
-}));
+const AUTHORITY_DESCRIPTOR = isolatedAuthority();
 
 vi.mock('../../../../admin/plugins/package-operation-support', () => ({
     pluginPackageServices: () => ({
@@ -82,14 +51,6 @@ vi.mock('../../../../utils/plugins/acquisition/config', () => ({
     acquisitionConfig: () => ({ registryOrigin: 'https://registry.test', releaseKeys: [] }),
 }));
 
-vi.mock('../../../../utils/plugins/acquisition/registry-state', () => ({
-    RegistryStateStore: class {
-        async read() {
-            return { acceptedAdvisorySequence: 0, quarantinedReleases: {} };
-        }
-    },
-}));
-
 vi.mock('../../../../utils/plugins/acquisition/route-support', () => ({
     listAllWorkspaceIds: (...args: unknown[]) => listWorkspaceIdsMock(...args),
     registryClientFor: () => ({
@@ -110,16 +71,42 @@ vi.mock('../../../../admin/plugins/local-admission', () => ({
     readLocalAdmission: (...args: unknown[]) => localAdmissionMock(...args),
 }));
 
-async function callRoute(hook: () => Promise<void> = async () => undefined): Promise<Record<string, unknown>> {
+async function callRoute(hook?: () => Promise<void>): Promise<Record<string, unknown>> {
     const handler = (await import('../packages/[pluginId]/grants.post')).default;
-    return (await handler({
-        context: { adminHooks: { doAction: hook } },
-    } as never)) as Record<string, unknown>;
+    return (await handler(samplePackageEvent(body, hook))) as Record<string, unknown>;
+}
+
+function deploymentReview(enabled: string[], updateWorkspaceId?: string) {
+    const digest = createHash('sha256').update(JSON.stringify(enabled)).digest('hex');
+    return {
+        ...body,
+        deploymentWide: true,
+        version: '1.0.0',
+        ...(updateWorkspaceId && { updateWorkspaceId }),
+        expectedEnabledWorkspaceSha256: 'sha256-' + digest,
+    };
+}
+
+function useUnstagedRelease(overrides: Record<string, unknown> = {}) {
+    readPointerMock.mockResolvedValue(null);
+    resolveReleaseMock.mockResolvedValue({
+        ok: true,
+        value: {
+            document: {
+                releaseId: 'rel_2',
+                requestedGrants: ['settings.read'],
+                archiveSha256: DIGEST_B,
+                packageTreeSha256: DIGEST_B,
+                authoritySha256: AUTHORITY_B,
+                ...overrides,
+            },
+        },
+    });
 }
 
 describe('grant consent route', () => {
     it('returns saved approvals when an optional post-commit observer fails', async () => {
-        body = { approvedGrants: [], expectedPackageDigest: DIGEST_A, expectedAuthoritySha256: AUTHORITY_A };
+        body = { ...body, approvedGrants: [] };
         const response = await callRoute(async () => { throw new Error('observer unavailable'); });
         expect(response.ok).toBe(true);
         expect(response.reviewedWorkspaces).toBe(1);
@@ -130,8 +117,7 @@ describe('grant consent route', () => {
         localAdmissionMock.mockReset().mockResolvedValue(null);
         enabledMock.mockReset().mockImplementation(async (_settings: unknown, workspaceId: string) =>
             workspaceId === 'ws-2' ? ['or3.sample-utility'] : []);
-        readManifestMock.mockReset();
-        readManifestMock.mockResolvedValue({ version: '0.1.0' });
+        readManifestMock.mockReset().mockResolvedValue({ version: '0.1.0' });
         readPointerMock.mockReset().mockResolvedValue({
             candidate: { packageDigest: DIGEST_A },
         });
@@ -141,18 +127,7 @@ describe('grant consent route', () => {
             releaseId: 'rel_1',
             packageDigest: DIGEST_A,
             authoritySha256: AUTHORITY_A,
-            authority: {
-                trust: 'isolated-client',
-                grants: ['settings.read', 'settings.write'],
-                features: [],
-                engines: [],
-                destinations: [],
-                connectionScopes: [],
-                dataScopes: [],
-                writes: [],
-                setupHooks: [],
-                dependencies: [],
-            },
+            authority: isolatedAuthority(['settings.read', 'settings.write']),
         });
         setReviewMock.mockReset().mockResolvedValue({
             requestedGrants: ['settings.read', 'settings.write'],
@@ -228,29 +203,27 @@ describe('grant consent route', () => {
     });
 
     it('reviews enabled workspaces and the disabled initiating canary without enabling it', async () => {
-        body = { ...body, deploymentWide: true, version: '1.0.0', expectedEnabledWorkspaceSha256: `sha256-${createHash('sha256').update(JSON.stringify(['ws-2'])).digest('hex')}` };
+        body = deploymentReview(['ws-2']);
         const result = await callRoute();
         expect(result.reviewedWorkspaces).toBe(2);
         expect(setReviewMock.mock.calls.map(call => call[1])).toEqual(['ws-1', 'ws-2']);
     });
 
     it('uses only the enabled workspace for a private console update', async () => {
-        body = { ...body, deploymentWide: true, version: '1.0.0', updateWorkspaceId: 'ws-2',
-            expectedEnabledWorkspaceSha256: `sha256-${createHash('sha256').update(JSON.stringify(['ws-2'])).digest('hex')}` };
+        body = deploymentReview(['ws-2'], 'ws-2');
         await callRoute();
         expect(setReviewMock.mock.calls.map(call => call[1])).toEqual(['ws-2']);
     });
 
     it('rejects a workspace outside the reviewed deployment', async () => {
-        body = { ...body, deploymentWide: true, version: '1.0.0', updateWorkspaceId: 'ws-3',
-            expectedEnabledWorkspaceSha256: `sha256-${createHash('sha256').update(JSON.stringify(['ws-2'])).digest('hex')}` };
+        body = deploymentReview(['ws-2'], 'ws-3');
         await expect(callRoute()).rejects.toMatchObject({ statusCode: 409 });
         expect(setReviewMock).not.toHaveBeenCalled();
     });
 
     it('names a partial deployment approval so the same release can be retried', async () => {
         enabledMock.mockResolvedValue(['or3.sample-utility']);
-        body = { ...body, deploymentWide: true, version: '1.0.0', expectedEnabledWorkspaceSha256: `sha256-${createHash('sha256').update(JSON.stringify(['ws-1', 'ws-2', 'ws-3'])).digest('hex')}` };
+        body = deploymentReview(['ws-1', 'ws-2', 'ws-3']);
         setReviewMock.mockResolvedValueOnce({
             approvedGrants: ['settings.read'], packageDigest: DIGEST_A, authoritySha256: AUTHORITY_A,
         }).mockRejectedValueOnce(new Error('store unavailable'));
@@ -268,28 +241,19 @@ describe('grant consent route', () => {
 
     it('refuses deployment approval when the exact site release changed', async () => {
         siteApprovedMock.mockResolvedValue(false);
-        body = { ...body, deploymentWide: true, version: '1.0.0',
-            expectedEnabledWorkspaceSha256: `sha256-${createHash('sha256').update(JSON.stringify(['ws-2'])).digest('hex')}` };
+        body = deploymentReview(['ws-2']);
         await expect(callRoute()).rejects.toMatchObject({ statusCode: 409, data: { code: 'site-approval-required' } });
         expect(setReviewMock).not.toHaveBeenCalled();
     });
 
     it('refuses grants the release does not request', async () => {
-        body = {
-            approvedGrants: ['documents.write'],
-            expectedPackageDigest: DIGEST_A,
-            expectedAuthoritySha256: AUTHORITY_A,
-        };
+        body = { ...body, approvedGrants: ['documents.write'] };
         await expect(callRoute()).rejects.toMatchObject({ statusCode: 400 });
         expect(setReviewMock).not.toHaveBeenCalled();
     });
 
     it('refuses a candidate that changed since the permissions were displayed', async () => {
-        body = {
-            approvedGrants: ['settings.read'],
-            expectedPackageDigest: DIGEST_B,
-            expectedAuthoritySha256: AUTHORITY_A,
-        };
+        body = { ...body, expectedPackageDigest: DIGEST_B };
         await expect(callRoute()).rejects.toMatchObject({
             statusCode: 409,
             data: { code: 'candidate-digest-mismatch' },
@@ -304,20 +268,11 @@ describe('grant consent route', () => {
                 release: { releaseId: 'rel_1', authoritySha256: AUTHORITY_A },
             },
         ]);
-        body = {
-            approvedGrants: ['settings.read'],
-            expectedPackageDigest: DIGEST_A,
-            expectedAuthoritySha256: AUTHORITY_A,
-        };
         await expect(callRoute()).resolves.toMatchObject({ ok: true });
     });
 
     it('refuses an authority that changed since the permissions were displayed', async () => {
-        body = {
-            approvedGrants: ['settings.read'],
-            expectedPackageDigest: DIGEST_A,
-            expectedAuthoritySha256: AUTHORITY_B,
-        };
+        body = { ...body, expectedAuthoritySha256: AUTHORITY_B };
         await expect(callRoute()).rejects.toMatchObject({
             statusCode: 409,
             data: { code: 'authority-mismatch' },
@@ -326,19 +281,7 @@ describe('grant consent route', () => {
     });
 
     it('falls back to the signed release metadata when nothing is staged', async () => {
-        readPointerMock.mockResolvedValue(null);
-        resolveReleaseMock.mockResolvedValue({
-            ok: true,
-            value: {
-                document: {
-                    releaseId: 'rel_2',
-                    requestedGrants: ['settings.read'],
-                    archiveSha256: DIGEST_B,
-                    packageTreeSha256: DIGEST_B,
-                    authoritySha256: AUTHORITY_B,
-                },
-            },
-        });
+        useUnstagedRelease();
         body = {
             approvedGrants: ['settings.read'],
             expectedPackageDigest: DIGEST_B,
@@ -367,24 +310,8 @@ describe('grant consent route', () => {
     });
 
     it('refuses a signed release whose authority changed since display', async () => {
-        readPointerMock.mockResolvedValue(null);
-        resolveReleaseMock.mockResolvedValue({
-            ok: true,
-            value: {
-                document: {
-                    releaseId: 'rel_2',
-                    requestedGrants: ['settings.read'],
-                    archiveSha256: DIGEST_B,
-                    packageTreeSha256: DIGEST_B,
-                    authoritySha256: AUTHORITY_B,
-                },
-            },
-        });
-        body = {
-            approvedGrants: ['settings.read'],
-            expectedPackageDigest: DIGEST_B,
-            expectedAuthoritySha256: AUTHORITY_A,
-        };
+        useUnstagedRelease();
+        body = { ...body, expectedPackageDigest: DIGEST_B };
         await expect(callRoute()).rejects.toMatchObject({
             statusCode: 409,
             data: { code: 'authority-mismatch' },
@@ -393,20 +320,7 @@ describe('grant consent route', () => {
     });
 
     it('persists the complete signed authority descriptor for an unstaged review', async () => {
-        readPointerMock.mockResolvedValue(null);
-        resolveReleaseMock.mockResolvedValue({
-            ok: true,
-            value: {
-                document: {
-                    releaseId: 'rel_2',
-                    requestedGrants: [],
-                    archiveSha256: DIGEST_B,
-                    packageTreeSha256: DIGEST_B,
-                    authoritySha256: AUTHORITY_B,
-                    authority: AUTHORITY_DESCRIPTOR,
-                },
-            },
-        });
+        useUnstagedRelease({ requestedGrants: [], authority: AUTHORITY_DESCRIPTOR });
         body = {
             approvedGrants: [],
             expectedPackageDigest: DIGEST_B,

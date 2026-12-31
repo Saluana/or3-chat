@@ -48,6 +48,11 @@ ln -s "$root/node_modules" "$work/source/node_modules"
 )
 rsync -a --delete --exclude='*.br' --exclude='*.gz' "$work/source/.output/public/" web/
 echo '<!DOCTYPE html><title>OR3</title>' > web/boot.html
+# Save the static client above before the authenticated server replaces .output.
+# The two builds have separate Nuxt directories and share no deployment secrets.
+mkdir -p "$work/source/desktop"
+cp local-server-entry.mjs "$work/source/desktop/"
+(cd "$work/source" && node "$desktop/local-server-build.mjs" "$resources")
 node icons.mjs
 "$tauri" build --ci --no-bundle ${features[@]+"${features[@]}"} -- --locked
 cp "$CARGO_TARGET_DIR/$profile/or3" "$app/Contents/MacOS/OR3"
@@ -91,7 +96,12 @@ fi
 if [[ $mode == check && $identity != 'Apple Development' ]]; then identity=-; fi
 if [[ $identity == 'Developer ID Application:'* ]]; then timestamp=--timestamp; fi
 sign() { codesign --force --sign "$identity" "$timestamp" --options runtime "$@"; }
-sign --entitlements node.entitlements "$resources/bin/node"
+if [[ $identity == - ]]; then
+    # Ad hoc binaries have no shared Team ID for library validation of native Node modules.
+    codesign --force --sign - "$timestamp" --entitlements node.entitlements "$resources/bin/node"
+else
+    sign --entitlements node.entitlements "$resources/bin/node"
+fi
 native="$resources/connector/node_modules/@number0/iroh-darwin-arm64/iroh.darwin-arm64.node"
 test -f "$native"
 while IFS= read -r -d '' file; do sign "$file"; done < <(find "$resources" -type f -name '*.node' -print0)
@@ -99,13 +109,11 @@ sign --entitlements app.entitlements "$app"
 codesign --verify --deep --strict "$app"
 "$resources/bin/node" --version
 "$resources/bin/node" "$resources/npm/bin/npm-cli.js" --version
-if [[ $identity != - ]]; then
-    (cd "$resources" && bin/node -e "require('./openclaw-native/fs-safe-native.node'); require('./openclaw-native/proc-safe-native.node')")
-    (cd "$resources/connector" && ../bin/node -e "require('@number0/iroh')")
-else
-    echo 'Ad hoc build. macOS library validation may block iroh.' >&2
-fi
+(cd "$resources" && bin/node -e "require('./openclaw-native/fs-safe-native.node'); require('./openclaw-native/proc-safe-native.node')")
+(cd "$resources/connector" && ../bin/node -e "require('@number0/iroh')")
+(cd "$resources/local-server/server" && ../../bin/node -e "require('better-sqlite3')(':memory:').close()")
 if [[ $mode == check ]]; then
+    OR3_MAC_SERVER_RESOURCES="$resources" node --test test/local-server.test.mjs test/local-server-backup.test.mjs
     test -n "${OR3_CHECK_DEST:-}"
     test ! -e "$OR3_CHECK_DEST"
     ditto "$app" "$OR3_CHECK_DEST"

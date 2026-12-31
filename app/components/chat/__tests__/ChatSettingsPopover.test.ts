@@ -1,3 +1,4 @@
+import './mock-chat-theme';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref, shallowRef } from 'vue';
@@ -35,14 +36,6 @@ vi.mock('~/composables/core/usePanePrompt', () => ({
 
 vi.mock('~/composables/chat/useDefaultPrompt', () => ({
     useDefaultPrompt: () => ({ defaultPromptId: ref('prompt-a') }),
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    useIcon: (name: string) => ref(name),
-}));
-
-vi.mock('~/composables/useThemeResolver', () => ({
-    useThemeOverrides: () => ref({}),
 }));
 
 vi.mock('~/utils/chat/tools-public', () => ({

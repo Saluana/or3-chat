@@ -2,6 +2,8 @@
 
 This tutorial is for developers editing a trusted OR3 source checkout. It adds a small Vue surface to the pane registry and sidebar. For a distributable extension, follow [Build your first plugin](/documentation/plugins/first-plugin) instead: private `~/` imports cannot run in a portable package.
 
+Existing source panes that import `~/components/panes/PaneHeader.vue` can keep that import. The header renders the default slot and reserves extra space for controls when several panes are open.
+
 ## 1. Start the source app
 
 Follow [development setup](/documentation/start/development-setup) and run `bun run dev`. Create `app/components/examples/ExampleWelcome.vue`:

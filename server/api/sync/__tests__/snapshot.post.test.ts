@@ -1,10 +1,9 @@
-// Incarnation negotiation has its own route-boundary suite; retain these tests' original focus.
-vi.mock('../../../utils/sync/history-incarnation', () => ({ requireHistoryCapability: () => {}, checkHistory: async () => undefined, assertHistoryResponse: () => {} }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { H3Event } from 'h3';
 
 import { gateway, makeEvent, resetGateway } from './gateway-fixture';
+import { checkDataRoute, genericFileRow } from './data-route-contract';
 
+const { default: handler } = await import('../snapshot.post');
 const snapshotMock = vi.fn();
 
 const request = {
@@ -22,7 +21,6 @@ const response = {
 
 describe('POST /api/sync/snapshot', () => {
     it('gates unavailable snapshots and passes durable markers through unchanged', async () => {
-        const handler = (await import('../snapshot.post')).default;
         const unavailable = [{ tableName: 'messages', pk: 'bad', originalKind: 'tombstone',
             snapshotId: response.snapshotId, highWatermark: 9, evidenceRef: 'e1', reason: 'invalid_revision' }];
         snapshotMock.mockResolvedValue({ ...response, unavailable });
@@ -39,10 +37,13 @@ describe('POST /api/sync/snapshot', () => {
         gateway.getActiveSyncGatewayAdapter.mockReturnValue({ snapshot: snapshotMock });
     });
 
-    it('validates, authorizes, and dispatches snapshot pages', async () => {
-        const handler = (await import('../snapshot.post')).default as
-            (input: H3Event) => Promise<unknown>;
+    checkDataRoute({
+        handler, makeBody: () => request, dispatch: snapshotMock,
+        permission: 'workspace.read', recheck: 'before delivery',
+        missingAdapterStatus: 503,
+    });
 
+    it('validates, authorizes, and dispatches snapshot pages', async () => {
         await expect(handler(makeEvent())).resolves.toEqual(response);
         expect(gateway.requireCan).toHaveBeenCalledWith(expect.anything(), 'workspace.read', {
             kind: 'workspace',
@@ -54,8 +55,6 @@ describe('POST /api/sync/snapshot', () => {
     });
 
     it('rejects malformed requests before provider dispatch', async () => {
-        const handler = (await import('../snapshot.post')).default as
-            (input: H3Event) => Promise<unknown>;
         gateway.readBody.mockResolvedValue({ scope: { workspaceId: 'ws-1' }, pageSize: 0 });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
@@ -63,32 +62,17 @@ describe('POST /api/sync/snapshot', () => {
     });
 
     it('fails closed when the active adapter has no snapshot capability', async () => {
-        const handler = (await import('../snapshot.post')).default as
-            (input: H3Event) => Promise<unknown>;
         gateway.getActiveSyncGatewayAdapter.mockReturnValue({});
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 503 });
     });
 
     it('rejects a generic file row before an older reader can apply the page', async () => {
-        const handler = (await import('../snapshot.post')).default as
-            (input: H3Event) => Promise<unknown>;
         snapshotMock.mockResolvedValue({
             ...response,
             items: [{
                 kind: 'row',
-                tableName: 'file_meta',
-                pk: 'sha256:file',
-                payload: {
-                    hash: 'sha256:file',
-                    kind: 'file',
-                    mime_type: 'text/plain',
-                    size_bytes: 1,
-                    deleted: false,
-                    created_at: 1,
-                    updated_at: 1,
-                    clock: 1,
-                },
+                ...genericFileRow(1),
                 revision: { clock: 1, hlc: '1:0:d', opId: 'op-file' },
             }],
         });
@@ -102,8 +86,6 @@ describe('POST /api/sync/snapshot', () => {
     });
 
     it('rejects malformed adapter output', async () => {
-        const handler = (await import('../snapshot.post')).default as
-            (input: H3Event) => Promise<unknown>;
         snapshotMock.mockResolvedValue({ highWatermark: -1 });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 502 });
@@ -146,23 +128,11 @@ describe('POST /api/sync/snapshot', () => {
             },
         ],
     ])('rejects adapter output with %s', async (_label, adapterResponse) => {
-        const handler = (await import('../snapshot.post')).default as (
-            input: H3Event
-        ) => Promise<unknown>;
         snapshotMock.mockResolvedValue(adapterResponse);
 
         await expect(handler(makeEvent())).rejects.toMatchObject({
             statusCode: 502,
         });
         expect(gateway.recordSyncRequest).toHaveBeenCalledWith('user-1', 'sync:snapshot');
-    });
-
-    it('returns Retry-After when snapshot paging is rate limited', async () => {
-        const handler = (await import('../snapshot.post')).default as
-            (input: H3Event) => Promise<unknown>;
-        gateway.checkSyncRateLimit.mockReturnValue({ allowed: false, retryAfterMs: 2100 });
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 429 });
-        expect(gateway.setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'Retry-After', 3);
     });
 });

@@ -22,6 +22,7 @@ import {
     projectToolResult,
 } from '~~/shared/chat/tool-limits';
 import { settleNormalizedTool } from '~~/shared/chat/normalized-stream-reducer';
+import { toolResultMessage } from '~~/shared/chat/tool-messages';
 import { canonicalToolResult } from '~~/shared/chat/canonical-tool-transcript';
 import {
     checkSyncRateLimit,
@@ -122,12 +123,7 @@ export default defineEventHandler(async (event) => {
     const messages = Array.isArray(execution.body.messages)
         ? execution.body.messages.slice()
         : [];
-    messages.push({
-        role: 'tool',
-        tool_call_id: callId,
-        name: pending.name,
-        content: [{ type: 'text', text: projected.model }],
-    });
+    messages.push(toolResultMessage(callId, pending.name, projected.model));
     const remaining = (execution.pendingToolCalls ?? []).filter(
         (call) => call.id !== callId
     );

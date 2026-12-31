@@ -1,3 +1,5 @@
+import './mock-chat-theme';
+import { promptControls } from './prompt-modal-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
@@ -66,19 +68,6 @@ vi.mock('~/db/threads', () => ({
     updateThreadSystemPrompt: vi.fn(),
 }));
 
-vi.mock('~/composables/core/usePanePrompt', () => ({
-    clearPanePendingPrompt: vi.fn(),
-    getPanePendingPrompt: vi.fn(() => null),
-    setPanePendingPrompt: vi.fn(),
-}));
-
-vi.mock('~/composables/chat/useActivePrompt', () => ({
-    useActivePrompt: () => ({
-        activePromptId: ref(null),
-        clearActivePrompt: vi.fn(),
-    }),
-}));
-
 vi.mock('~/composables/chat/useDefaultPrompt', () => ({
     useDefaultPrompt: () => ({
         defaultPromptId: ref(null),
@@ -87,53 +76,12 @@ vi.mock('~/composables/chat/useDefaultPrompt', () => ({
     }),
 }));
 
-vi.mock('~/composables/core/useTokenizer', () => ({
-    useTokenizer: () => ({
-        countTokensBatch: vi.fn(async (items: Array<{ key: string }>) =>
-            Object.fromEntries(items.map((item) => [item.key, 3]))
-        ),
-    }),
-}));
-
-vi.mock('~/composables/useThemeResolver', () => ({
-    useThemeOverrides: () => ref({}),
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    useIcon: (name: string) => ref(name),
-}));
-
 const stubs = {
-    DialogTitle: { template: '<h2><slot /></h2>' },
-    DialogDescription: { template: '<p><slot /></p>' },
+    ...promptControls,
     UModal: {
         props: ['open'],
         template:
             '<div class="modal-stub"><slot name="header" /><slot name="body" /></div>',
-    },
-    UButton: {
-        inheritAttrs: false,
-        emits: ['click'],
-        template:
-            '<button v-bind="$attrs" @click="$emit(\'click\', $event)"><slot /></button>',
-    },
-    UInput: {
-        props: ['modelValue', 'size'],
-        emits: ['update:modelValue'],
-        template:
-            '<input :value="modelValue" v-bind="$attrs" @input="$emit(\'update:modelValue\', $event.target.value)" />',
-    },
-    USelectMenu: {
-        template: '<select />',
-    },
-    UPopover: {
-        template: '<div><slot /><slot name="content" /></div>',
-    },
-    UDropdownMenu: {
-        template: '<div><slot /></div>',
-    },
-    UIcon: {
-        template: '<i />',
     },
     LazyPromptsPromptEditor: {
         template: '<div class="editor-stub" />',
@@ -146,6 +94,10 @@ describe('SystemPromptsModal', () => {
         promptState.prompts[0]!.favorite = false;
     });
 
+    const openLibrary = () => mount(SystemPromptsModal, {
+        props: { showModal: true, mode: 'home', paneId: 'pane-1' },
+        global: { stubs },
+    });
     const openEditor = () => mount(PromptEditor, {
         props: { promptId: 'prompt-1' },
         global: { stubs: { ...stubs, UTooltip: { template: '<span><slot /></span>' } } },
@@ -272,9 +224,7 @@ describe('SystemPromptsModal', () => {
     });
 
     it.each(['editor', 'detail'])('leaves composition Enter to the IME in the tag %s', async view => {
-        const wrapper = view === 'editor' ? openEditor() : mount(SystemPromptsModal, {
-            props: { showModal: true, mode: 'home', paneId: 'pane-1' }, global: { stubs },
-        });
+        const wrapper = view === 'editor' ? openEditor() : openLibrary();
         const tags = promptState.prompts[0]!.tags;
         try {
             await flushPromises();
@@ -300,10 +250,7 @@ describe('SystemPromptsModal', () => {
     });
 
     it('renders the library with tag filters and content previews', async () => {
-        const wrapper = mount(SystemPromptsModal, {
-            props: { showModal: true, mode: 'home', paneId: 'pane-1' },
-            global: { stubs },
-        });
+        const wrapper = openLibrary();
         await flushPromises();
 
         expect(wrapper.text()).toContain('Dungeon master');
@@ -313,9 +260,7 @@ describe('SystemPromptsModal', () => {
     });
 
     it('keeps keyboard activation of the star out of prompt detail', async () => {
-        const wrapper = mount(SystemPromptsModal, {
-            props: { showModal: true, mode: 'home', paneId: 'pane-1' }, global: { stubs },
-        });
+        const wrapper = openLibrary();
         await flushPromises();
         const star = wrapper.get('[data-test="system-prompt-row-prompt-1"] button[aria-label="Add to favorites"]');
         await star.trigger('keydown', { key: 'Enter' });
@@ -330,10 +275,7 @@ describe('SystemPromptsModal', () => {
     });
 
     it('drills into detail and persists favorite changes', async () => {
-        const wrapper = mount(SystemPromptsModal, {
-            props: { showModal: true, mode: 'home', paneId: 'pane-1' },
-            global: { stubs },
-        });
+        const wrapper = openLibrary();
         await flushPromises();
 
         await wrapper

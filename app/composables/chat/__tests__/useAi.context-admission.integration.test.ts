@@ -1,3 +1,4 @@
+import { stubImageDecoder } from '~~/tests/utils/image-decoder';
 import { readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 vi.unmock('~/utils/errors');
 import { setErrorToastApi } from '~/utils/errors';
@@ -104,6 +105,54 @@ afterEach(async () => {
     useToolRegistry().unregisterTool('fixture_sibling');
 });
 function chat(threadId?: string) { scope = effectScope(); return scope.run(() => useChat([], threadId))!; }
+
+it.each([false, true])('resends an empty failed turn only on explicit Retry (background=%s)', async background => {
+    external.background = background;
+    const thread = await createThreadInDb(getDb(), { title: 'Failed send' });
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+        if (url !== '/api/openrouter/stream' && !String(url).endsWith('/chat/completions')) return fallback(url, init);
+        external.bodies.push(JSON.parse(init?.body as string));
+        return Response.json({ code: 'context_full', error: 'Scripted refusal', retryable: false }, { status: 400 });
+    });
+    const owner = chat(thread.id);
+    const failed = await owner.sendMessage('Run the calculator', { model: 'fixture/model' });
+    if (failed.status !== 'failed' || !failed.assistantMessageId) throw new Error('Expected a saved failure');
+    expect(await owner.retryMessage(failed.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(external.bodies[1]?.messages).match(/Run the calculator/g)).toHaveLength(1);
+    await owner.sendMessage('Count words instead', { model: 'fixture/model' });
+    expect(external.bodies).toHaveLength(3);
+    expect(!!external.bodies[2]?._background).toBe(background);
+    const wire = JSON.stringify(external.bodies[2]?.messages);
+    expect(wire).toContain('Count words instead');
+    expect(wire).not.toContain('Run the calculator');
+});
+
+it('retains an early Stop across navigation without reviving the question', async () => {
+    const [thread, other] = await Promise.all(['Here', 'Other'].map(title => createThreadInDb(getDb(), { title })));
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    let started = false;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+        if (url !== '/api/openrouter/stream' && !String(url).endsWith('/chat/completions')) return fallback(url, init);
+        started = true;
+        return new Response(new ReadableStream({ start(controller) {
+            init?.signal?.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')));
+        } }), { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    const owner = chat(thread!.id);
+    const pending = owner.sendMessage('Stopped instruction', { model: 'fixture/model' });
+    await vi.waitFor(() => expect(started).toBe(true));
+    await owner.abort();
+    expect(await pending).toMatchObject({ status: 'aborted' });
+    vi.mocked(fetch).mockImplementation(fallback);
+    await owner.switchThread(other!.id);
+    await owner.switchThread(thread!.id);
+    expect(owner.messages.value).toMatchObject([{ role: 'user' }, { role: 'assistant', pending: false, error: 'stopped' }]);
+    expect(await owner.sendMessage('New instruction', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+    const wire = JSON.stringify(external.bodies.at(-1)?.messages);
+    expect(wire).toContain('New instruction');
+    expect(wire).not.toContain('Stopped instruction');
+});
 
 it('recovers an interrupted send read without duplicating a message or provider call', async () => {
     const db = getDb();
@@ -704,7 +753,10 @@ describe('native context admission at the actual durable boundary', () => {
             await vi.waitFor(() => expect(owner.loading.value).toBe(false), { timeout: 500 });
             expect(await sending).toMatchObject({ status: 'aborted' });
             if (action === 'stop') {
-                expect(owner.messages.value.map(message => message.role)).toEqual(['user']);
+                expect(owner.messages.value).toMatchObject([
+                    { role: 'user', text: 'Use my attachment' },
+                    { role: 'assistant', pending: false, error: 'stopped', text: '', parentTurnId: owner.messages.value[0]?.id },
+                ]);
             }
             if (switching) {
                 await switching;
@@ -719,8 +771,11 @@ describe('native context admission at the actual durable boundary', () => {
         // Let the held hook resume: the canceled scope must fence its writes.
         await new Promise(resolve => setTimeout(resolve, 50));
         expect(await db.posts.where('postType').equals(PROJECT_POST_TYPES.source).count()).toBe(0);
-        const rows = await db.messages.where('thread_id').equals(thread.id).toArray();
-        expect(rows.map(row => row.role)).toEqual(['user']);
+        const rows = await db.messages.where('thread_id').equals(thread.id).sortBy('index');
+        expect(rows).toMatchObject([
+            { role: 'user', data: { content: 'Use my attachment' } },
+            { role: 'assistant', pending: false, error: 'stopped', data: { generation_state: 'aborted', content: '' } },
+        ]);
         expect(external.bodies).toEqual([]);
     });
 
@@ -1536,7 +1591,8 @@ describe('native context admission at the actual durable boundary', () => {
 
     it('retains saved image identity and exact hydrated bytes through initial denial, reload and same-ID recovery', async () => {
         // jsdom's Blob lacks arrayBuffer and does not survive native structuredClone.
-        // Use native binary storage and adapt only the browser FileReader boundary.
+        // The embedded PNG is one pixel. Supply the browser decode and reader events.
+        stubImageDecoder({ width: 1, height: 1 });
         vi.stubGlobal('FileReader', class {
             result = ''; onload?: () => void; onerror?: () => void;
             readAsDataURL(blob: Blob) { void blob.arrayBuffer().then((buffer) => {
@@ -1548,7 +1604,7 @@ describe('native context admission at the actual durable boundary', () => {
         await useAiSettings().set({ maxContextTokens: 1 });
         const owner = chat();
         expect(await owner.sendMessage('Retain attachment', { model: 'fixture/model', file_hashes: [hash] })).toMatchObject({ status: 'rejected', reason: 'context_full' });
-        expect(await getDb().messages.count()).toBe(0); expect(await getDb().file_meta.get(hash)).toBeTruthy(); expect(external.bodies).toEqual([]);
+        expect(await getDb().messages.count()).toBe(0); expect(await getDb().file_meta.get(hash)).toMatchObject({ width: 1, height: 1 }); expect(external.bodies).toEqual([]);
         await useAiSettings().set({ maxContextTokens: null });
         const normalTransport = vi.mocked(fetch).getMockImplementation()!;
         let denied = false;
@@ -1565,7 +1621,7 @@ describe('native context admission at the actual durable boundary', () => {
         expect(await chat(checkpoint.thread_id).retryMessage(checkpoint.assistant_message_id, 'fixture/model')).toMatchObject({ status: 'complete',
             userMessageId: checkpoint.user_message_id, assistantMessageId: checkpoint.assistant_message_id });
         expect(external.bodies).toHaveLength(2); expect(external.bodies[1]!.messages).toEqual(external.bodies[0]!.messages);
-        expect(JSON.stringify(external.bodies[1]!.messages)).toContain('data:image/png;base64,');
+        expect(JSON.stringify(external.bodies[1]!.messages)).toContain('data:image/png;base64,' + Buffer.from(await blob.arrayBuffer()).toString('base64'));
         expect(await getDb().messages.count()).toBe(2);
     });
     it('retains a compacted reference ancestor in native retry and restores it after rejected retry', async () => {

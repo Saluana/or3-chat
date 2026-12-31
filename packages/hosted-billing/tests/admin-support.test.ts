@@ -209,9 +209,9 @@ describe('reviews and audited commands', () => {
         const svc = service({ subscriptions: [], calls: 0 });
         const { revision } = svc.inspectAccount('user-1');
         const reviewIds = store.reviews('user-1').map(review => review.id);
-        await expect(svc.resolveReviews('user-1', { operationId: 'i', actor: 'admin', reason: 'ok', expectedRevision: revision, reviewIds })).rejects.toThrow();
+        await expect(svc.resolveReviews('user-1', { operationId: 'i', actor: 'admin', reason: 'ok', expectedRevision: revision, reviewIds })).rejects.toThrow('disk full');
         expect(store.status('user-1').state).toBe('review');
-        expect(store.reviews('user-1').every(review => !review.resolvedAt)).toBe(true);
+        expect(store.reviews('user-1')).toMatchObject([{ id: reviewIds[0], resolvedAt: null }]);
     });
 
     it('resolving a hold keeps confirmed payment dates', async () => {

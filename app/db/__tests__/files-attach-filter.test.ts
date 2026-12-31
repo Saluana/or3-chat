@@ -1,3 +1,4 @@
+import { stubImageDecoder } from '~~/tests/utils/image-decoder';
 import Dexie from 'dexie';
 import { Blob as NativeBlob, File as NativeFile } from 'node:buffer';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -48,6 +49,8 @@ describe('files.attach:filter:input hook', () => {
     let workspace: string;
 
     beforeEach(async () => {
+        // Truncated PNG signatures are enough for classification, not decoding.
+        stubImageDecoder('error');
         originalAuth = testRuntimeConfig.value.public.ssrAuthEnabled;
         testRuntimeConfig.value.public.ssrAuthEnabled = false;
         setHookEngine(createTypedHookEngine(createHookEngine()));

@@ -15,6 +15,20 @@ Who holds that secret depends on the mode:
 
 A normal web browser doesn't use this path. It goes to OpenRouter and returns to the OR3 site itself.
 
+## Run a server on this Mac
+
+Choose **Use your own server** on the login screen or **Settings → Switch server** from a saved workspace. **View → Switch Server** (⌘3) opens the same picker directly, even on a server’s sign-in page. Both paths offer discovery and **Create local server**. The previous workspace stays selected until the new server is ready and any linked-device prompt is accepted.
+
+The shell checks the installation state without opening Keychain or starting a process until you choose it. It launches the included Node runtime on a private HTTPS address on `127.0.0.1`. It creates one Basic Auth owner and opens the workspace using a single-use desktop sign-in grant. Users need no Docker, separate Node installation or vault service.
+
+The server uses `~/Library/Application Support/OR3/Server` for its manifest, Basic Auth, SQLite sync, encrypted credential database, files and settings. With `OR3_AGENT_DATA_DIR` set it uses that path with `.local-server` appended. The shell keeps the installation key in Keychain and passes it through the child’s input pipe. It verifies the supervisor’s ephemeral TLS certificate for the exact origin. No system trust settings change.
+
+**Quit OR3** stops the child. On relaunch the shell resumes a selected local server and respects a previous sign-out. **Remove** clears the WebKit session and keeps the server files and key. Choose **Start local server** to return. Missing keys, incomplete files and a busy saved port can prevent startup. Preserve the original files and key during recovery. The agent connector’s journal snapshots exclude this directory.
+
+The Mac Settings and Agents panels share the dashboard header styles and grouped lists. In **Mac Settings** (⌘,), the selected managed server shows **Copy URL** beside **Switch server**. Expand **Server and backups** in the same list for **Admin dashboard**, **Account credentials**, maintenance actions and **Remove**. Press Escape within the expanded controls to collapse them and return focus to **Server and backups**. The owner and the super admin have separate sign-ins. The native shell authenticates with macOS before showing original credentials or opening the isolated dashboard. The shell never sends the generated passwords to the workspace. If an existing owner changes the password, a rejected automatic sign-in opens the normal Basic Auth form. The new password is not saved by the shell. The credential sheet dismisses after one minute or on leaving the app. Copies expire after one minute if the clipboard is unchanged.
+
+**Server and backups** offers stop, restart, encrypted backup and restore. Stop lasts until you start the server again or relaunch OR3. Back up to a new `.or3backup` file. The server stops for the snapshot and resumes if it was running. The archive covers the server directory, excluding WebKit data and the separate agent connector. It requires the original installation and Keychain key. Restore requires the original authenticated server.json and key, even when current databases are missing. OR3 validates the staged databases and starts the replacement before committing. Once committed, the shell clears that origin’s WebKit data before opening it. Use the password from the backup if prompted. Unsynced changes will be lost. A previous server copy stays beside the directory under `Server.before-restore-*/previous`. At next launch a pending journal rolls back the replacement. A committed replacement with a .reset-workspace marker finishes clearing WebKit before it can sync.
+
 ## Build and run
 
 Use a Mac with Xcode 26 or newer, Node 24, npm, Rust stable for aarch64-apple-darwin, and the repository's installed dependencies. Run from the repository root.
@@ -24,7 +38,7 @@ desktop/build.sh
 open desktop/dist/OR3.app
 ```
 
-The script generates the static client in a temporary source copy. Tauri CLI 2.13 builds the executable with the locked Rust dependencies. The script packages the connector with its production npm lock, the OpenClaw plugin, npm, and the official arm64 Node 24.24.0 binary checked against the release checksum list and a pinned hash. It verifies the signed app and creates `desktop/dist/OR3.dmg` with an Applications shortcut. The first build needs network access. Set `CARGO_TARGET_DIR` and `OR3_BUILD_TMP` to move build output and temporary files, and `OR3_DEST` to put the app in another folder. Do that while the app in `dist` is open, because the build replaces it.
+The script builds the static client and a separate authenticated server with the Node 24 SQLite binding. Tauri CLI 2.13 builds the executable with the locked Rust dependencies. The script packages the connector with its production npm lock, the OpenClaw plugin, npm, and the official arm64 Node 24.24.0 binary checked against the release checksum list and a pinned hash. It verifies the signed app and creates `desktop/dist/OR3.dmg` with an Applications shortcut. The first build needs network access. Set `CARGO_TARGET_DIR` and `OR3_BUILD_TMP` to move build output and temporary files, and `OR3_DEST` to put the app in another folder. Do that while the app in `dist` is open, because the build replaces it.
 
 For Apple silicon Macs running macOS 14 through 26.1, the app includes an OpenClaw dependency lock and signs the two native helpers from those locked packages. Update `openclaw-runtime-lock.json` and the version in `openclaw-runtime.ts` together. The remaining runtime downloads on demand when the user chooses Install. OR3 can start a stopped local gateway for a connected OpenClaw profile on startup or reconnect. It stops only gateways it started when you quit.
 
@@ -47,7 +61,13 @@ node desktop/test/workspace.mjs "$work/OR3.app"
 
 `workspace.mjs` runs the app against pretend OR3 servers on this Mac. They cover every wrong address, signing in, connecting OpenRouter through a local port, a page that tries to reach the app, links and trips to other sites, a server that stops, switching and removing. `e2e/agents-link/server.mjs` does the same with a real OR3 site, relay and browser. See [its guide](../e2e/agents-link/README.md). Check builds give WebKit a fixed key for what pages save, because a pretend home has no keychain. The normal app uses the Mac's.
 
-`panel.test.mjs` needs no app build, only `bun install` and Xcode's command line tools. It compiles the shell's own code around an off-screen WebKit view with the app's real screens, then closes the panel in every way during a server switch. It takes about 20 seconds. CI has no Mac and doesn't run it, so run it after changing `src/native.m`, `src/server.m` or the server screens.
+For terminal-only checks, use the resources from a local build. The disposable server test verifies the owner and admin accounts, Agents policy, synthetic credential storage and session recovery.
+
+```sh
+OR3_MAC_SERVER_RESOURCES="$work/OR3.app/Contents/Resources" node --test desktop/test/local-server.test.mjs desktop/test/local-server-backup.test.mjs
+```
+
+`panel.test.mjs` exercises native switching, cancellation and local server recovery. It launches WebKit and can interrupt work on the Mac. Run it separately when appropriate. The default fixtures need only `bun install` and Xcode's command line tools. Set the same `OR3_MAC_SERVER_RESOURCES` variable to include the real server. The test shell uses an isolated test key under `/private/tmp` and leaves your login Keychain alone.
 
 ```sh
 node --test desktop/test/panel.test.mjs
@@ -102,14 +122,14 @@ The title bar takes the page's own colour, and its text turns light or dark to m
 - Links to other sites open in the browser. A payment or sign-in page that has to come back opens in a small window without that object, and only if it has something to show. Google refuses embedded sign-in, so it goes through the browser.
 - Signing in opens the browser with `ASWebAuthenticationSession`. A server without app sign-in shows its own sign-in page in the window instead.
 - WebKit seals keys that pages save with one of its own in the login keychain, named after the bundle ID. An ad hoc build changes its signature every time, so macOS may ask about that item again.
-- `defaults write net.or3.mac workspaceAgents -bool YES` lets the server's pages use the agents, after macOS asks. It is for development, and stays off until somebody outside the project has reviewed it. [The security design](../packages/agent-link/SECURITY-DESIGN.md) describes it.
+- `defaults write net.or3.mac workspaceAgents -bool YES` lets the server's pages use the agents, after macOS asks. This development switch is off by default for external servers. The server started by this app enables workspace Agents by default. If a previous build saved Agents as off, opening a chat offers to turn them on and continue. Cancel leaves the preference unchanged. A server-wide opt-out still applies. [The security design](../packages/agent-link/SECURITY-DESIGN.md) describes it.
 
 With `workspaceAgents` on, as in the test launcher:
 
 - **Agents** first opens the app's private chooser of detected agents, before anything is linked. A server with hosted agents still lets the person choose the Mac's.
-- **Change bird** in signed-in chat settings opens the Mac picker for that agent. Only the binding ID crosses the workspace bridge. The bundled app handles previews and saves. The same picker is available from the connected agent’s expanded row.
+- **Change bird** in signed-in chat settings opens the Mac picker for that agent. Only the binding ID crosses the workspace bridge. The bundled app handles previews and saves. The same picker is available from the connected agent’s **…** menu.
 - **Rename agent** in chat settings works the same way: the page sends the binding ID and the app opens the name for editing. The page can't suggest a name. Saving or cancelling returns to the workspace.
-- The first **Open chat** asks to link this workspace. The chat then opens in that workspace. With workspace tabs, the open document stays in its tab and the same chat reuses its agent tab.
+- Select a connected agent’s row to open its chat. The first time, OR3 asks to link this workspace. The chat then opens in that workspace. With workspace tabs, the open document stays in its tab and the same chat reuses its agent tab.
 - The workspace grant covers all connected agents. The pages can read their chats and send while unlocked. Approvals stay in native dialogs.
 - Denial or an error never sends a signed-in person to the bundled client. With the setting off, the panel explains why and offers **Open chat without an account** only after a chat is selected.
 
@@ -117,7 +137,7 @@ HTTP works only for localhost or 127.0.0.1. Only `/agents/link` on that exact HT
 
 ## Signing, release and recovery
 
-Local builds use Apple Development when available. Set `OR3_SIGN_IDENTITY=-` for ad hoc or set it to the full identity name to select one. Test builds use ad hoc signing unless explicitly given `OR3_SIGN_IDENTITY='Apple Development'`. macOS may refuse to load iroh under ad hoc library validation. The script checks loading under identity-based signatures. All executables use hardened runtime. Only Node has the JIT entitlement, and only the app has the microphone one. Neither local signature is suitable for distribution.
+Local builds use Apple Development when available. Set `OR3_SIGN_IDENTITY=-` for ad hoc or set it to the full identity name to select one. Test builds use ad hoc signing unless explicitly given `OR3_SIGN_IDENTITY='Apple Development'`. The script checks iroh, SQLite and OpenClaw under both signatures. The app uses hardened runtime. For ad hoc tests only, the Node helper omits hardened runtime so it can load native modules without a shared Team ID. Only Node has the JIT entitlement, and only the app has the microphone one. Neither local signature is suitable for distribution.
 
 Before a release, follow the workspace release operations and [release guide](../docs/releasing.md), including explicit release approval, a clean qualification, unused version and matching tag. The app gets its version from `Cargo.toml`. Release credentials must stay outside this checkout.
 

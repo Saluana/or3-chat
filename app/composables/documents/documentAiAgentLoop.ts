@@ -1,3 +1,6 @@
+import type { ToolCall } from '~~/shared/ai/types';
+import { copyToolCalls, toolResultMessage } from '~~/shared/chat/tool-messages';
+import { estimateTextTokens } from '~/utils/chat/tokens';
 import { openRouterStreamWithRetry } from '~/utils/chat/openrouterStream';
 import type { ToolChoice, ToolDefinition, ToolExecutionContext } from '~/utils/chat/types';
 import type { OpenRouterReasoningConfig } from '~~/shared/openrouter/reasoning';
@@ -21,11 +24,7 @@ type ORMessage = {
     content?: string | Array<{ type: string; [key: string]: unknown }>;
     name?: string;
     tool_call_id?: string;
-    tool_calls?: Array<{
-        id: string;
-        type: 'function';
-        function: { name: string; arguments: string };
-    }>;
+    tool_calls?: ToolCall[];
     [key: string]: unknown;
 };
 
@@ -73,7 +72,7 @@ function estimateMessageTokens(message: ORMessage): number {
         }
     }
     // Cheap char≈token heuristic; exact tokenizer is too heavy for the hot loop.
-    return Math.ceil(chunks.join('\n').length / 4);
+    return estimateTextTokens(chunks.join('\n'));
 }
 
 function estimateConversationTokens(messages: readonly ORMessage[]): number {
@@ -182,23 +181,12 @@ export function documentAiToolStatusLabel(name: string): string {
  */
 export function buildAssistantToolCallMessage(params: {
     assistantText: string;
-    toolCalls: Array<{
-        id: string;
-        type: 'function';
-        function: { name: string; arguments: string };
-    }>;
+    toolCalls: ToolCall[];
 }): ORMessage {
     const text = params.assistantText.trim();
     const message: ORMessage = {
         role: 'assistant',
-        tool_calls: params.toolCalls.map((toolCall) => ({
-            id: toolCall.id,
-            type: 'function' as const,
-            function: {
-                name: toolCall.function.name,
-                arguments: toolCall.function.arguments,
-            },
-        })),
+        tool_calls: copyToolCalls(params.toolCalls),
     };
     // Providers like Moonshot reject empty text parts; omit content when there is none.
     if (text) message.content = [{ type: 'text', text }];
@@ -211,12 +199,7 @@ export function buildToolResultMessage(params: {
     resultText: string;
 }): ORMessage {
     const text = params.resultText.trim() || '{"ok":true}';
-    return {
-        role: 'tool',
-        tool_call_id: params.toolCallId,
-        name: params.name,
-        content: [{ type: 'text', text }],
-    };
+    return toolResultMessage(params.toolCallId, params.name, text);
 }
 
 /**
@@ -255,11 +238,7 @@ export async function runDocumentAiAgentLoop(
         params.onStatus?.({ type: 'iteration', iteration: iterations, maxIterations });
         enforceDocumentAiContextBudget(messages, maxContextTokens);
 
-        const pendingToolCalls: Array<{
-            id: string;
-            type: 'function';
-            function: { name: string; arguments: string };
-        }> = [];
+        const pendingToolCalls: ToolCall[] = [];
         let assistantText = '';
 
         for await (const event of openRouterStreamWithRetry({

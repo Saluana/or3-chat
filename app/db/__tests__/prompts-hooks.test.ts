@@ -1,90 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PromptRow } from '../prompts';
-
-function createTestHookEngine() {
-    const filters = new Map<string, Function[]>();
-    const actions = new Map<string, Function[]>();
-    return {
-        addFilter(name: string, fn: Function) {
-            const arr = filters.get(name) || [];
-            arr.push(fn);
-            filters.set(name, arr);
-        },
-        addAction(name: string, fn: Function) {
-            const arr = actions.get(name) || [];
-            arr.push(fn);
-            actions.set(name, arr);
-        },
-        async applyFilters<T>(name: string, value: T, ...args: any[]) {
-            const arr = filters.get(name) || [];
-            let v: any = value;
-            for (const f of arr) {
-                const res = await f(v, ...args);
-                if (res !== undefined) v = res;
-            }
-            return v as T;
-        },
-        async doAction(name: string, ...args: any[]) {
-            const arr = actions.get(name) || [];
-            for (const f of arr) {
-                try {
-                    await f(...args);
-                } catch {
-                    /* intentionally empty */
-                }
-            }
-        },
-        removeAllCallbacks() {
-            filters.clear();
-            actions.clear();
-        },
-    } as any;
-}
-
-const hookEngine = createTestHookEngine();
-vi.mock('#app', () => ({ useNuxtApp: () => ({ $hooks: hookEngine }) }));
-
-const tableState = vi.hoisted(() => {
-    const rows = new Map<string, any>();
-    return {
-        rows,
-        generation: 0,
-        clear() {
-            rows.clear();
-        },
-        clone<T>(value: T): T {
-            return JSON.parse(JSON.stringify(value));
-        },
-    };
-});
-
-vi.mock('../client', () => {
-    const state = tableState;
-    const posts = {
-        __rows: state.rows,
-        __clear: () => state.clear(),
-        async delete(id: string) { state.rows.delete(id); },
-        async put(row: any) {
-            state.rows.set(row.id, state.clone(row));
-            return row.id;
-        },
-        async get(id: string) {
-            const value = state.rows.get(id);
-            return value ? state.clone(value) : undefined;
-        },
-    };
-    const db = { posts, isOpen: () => true };
-    return { db, getDb: () => db, getWorkspaceGeneration: () => state.generation };
-});
-
-vi.mock('../util', async (importOriginal) => ({
-    newId: vi.fn(() => 'prompt-1'),
-    nowSec: vi.fn(() => 1000),
-    nextClock: vi.fn((clock?: number) => (clock ?? 0) + 1),
-    getWriteTxTableNames: vi.fn((await importOriginal<typeof import('../util')>()).getWriteTxTableNames),
-}));
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installTestHooks } from './fixtures/hooks';
+import { posts, workspace } from './fixtures/posts';
+import * as util from '../util';
 
 import {
+    type PromptRow,
     createPrompt,
     getPrompt,
     normalizePromptTags,
@@ -93,20 +13,25 @@ import {
     softDeletePrompt,
     hardDeletePrompt,
 } from '../prompts';
-import { db } from '../client';
 
-const postsTable = db.posts as any;
+vi.mock('../client', () => import('./fixtures/posts'));
+
+let hookEngine: ReturnType<typeof installTestHooks>;
+
+beforeEach(() => {
+    hookEngine = installTestHooks();
+    posts.rows.clear();
+    workspace.generation = 0;
+    vi.spyOn(util, 'newId').mockReturnValue('prompt-1');
+    vi.spyOn(util, 'nowSec').mockReturnValue(1000);
+});
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('prompt hooks integration', () => {
-    beforeEach(() => {
-        hookEngine.removeAllCallbacks();
-        postsTable.__clear();
-    });
-
     it('createPrompt works without db.transaction and applies filters', async () => {
         hookEngine.addFilter(
             'db.prompts.create:filter:input',
-            (entity: { name: string; text: string }) => ({
+            (entity) => ({
                 ...entity,
                 name: `filtered:${entity.name}`,
             })
@@ -118,13 +43,13 @@ describe('prompt hooks integration', () => {
         });
 
         expect(created.title).toBe('filtered:hello');
-        const stored = (await postsTable.get(created.id)) as PromptRow;
+        const stored = (await posts.get(created.id)) as PromptRow;
         expect(stored).toBeDefined();
         expect(stored.title).toBe('filtered:hello');
     });
 
     it('updatePrompt works without db.transaction and persists updates', async () => {
-        postsTable.__rows.set('prompt-1', {
+        posts.rows.set('prompt-1', {
             id: 'prompt-1',
             title: 'old',
             content: JSON.stringify({ type: 'doc', content: [] }),
@@ -149,7 +74,7 @@ describe('prompt hooks integration', () => {
 
         expect(updated).toBeDefined();
         expect(updated!.title).toBe('new title');
-        const stored = (await postsTable.get('prompt-1')) as PromptRow;
+        const stored = (await posts.get('prompt-1')) as PromptRow;
         expect(stored.title).toBe('new title');
         expect(parsePromptMeta(stored.meta)).toEqual({
             tags: ['Writing'],
@@ -172,7 +97,7 @@ describe('prompt hooks integration', () => {
     });
 
     it('defaults invalid legacy metadata without losing prompt content', async () => {
-        postsTable.__rows.set('legacy-prompt', {
+        posts.rows.set('legacy-prompt', {
             id: 'legacy-prompt',
             title: 'Legacy',
             content: JSON.stringify({
@@ -198,7 +123,7 @@ describe('prompt hooks integration', () => {
     });
 
     it('normalizes metadata patches and preserves them during later autosaves', async () => {
-        postsTable.__rows.set('prompt-1', {
+        posts.rows.set('prompt-1', {
             id: 'prompt-1',
             title: 'Prompt',
             content: JSON.stringify({ type: 'doc', content: [] }),
@@ -229,26 +154,23 @@ describe('prompt hooks integration', () => {
 });
 
 describe('prompt write fences', () => {
-    beforeEach(() => {
-        hookEngine.removeAllCallbacks();
-        postsTable.__clear();
-    });
-
-    it.each(['create', 'update', 'delete'])('rejects a workspace round trip during %s', async operation => {
+    it.each(['create', 'update', 'delete'] as const)('rejects a workspace round trip during %s', async operation => {
         if (operation !== 'create') await createPrompt({ title: 'Base' });
-        hookEngine.addAction(`db.prompts.${operation}:action:${operation === 'delete' ? 'hard:' : ''}before`,
-            () => { tableState.generation++; });
+        const before = operation === 'delete'
+            ? 'db.prompts.delete:action:hard:before'
+            : `db.prompts.${operation}:action:before` as const;
+        hookEngine.addAction(before, () => { workspace.generation++; });
         await expect(operation === 'create' ? createPrompt() : operation === 'update'
             ? updatePrompt('prompt-1', { title: 'Changed' }) : hardDeletePrompt('prompt-1')).rejects.toThrow(/workspace changed/);
-        expect(tableState.rows.get('prompt-1')?.title).toBe(operation === 'create' ? undefined : 'Base');
+        expect(posts.rows.get('prompt-1')?.title).toBe(operation === 'create' ? undefined : 'Base');
     });
 
     it('permanently removes a soft-deleted prompt', async () => {
         const { id } = await createPrompt();
         await softDeletePrompt(id);
-        expect(tableState.rows.get(id).deleted).toBe(true);
+        expect(posts.rows.get(id)!.deleted).toBe(true);
         await hardDeletePrompt(id);
-        expect(tableState.rows.has(id)).toBe(false);
+        expect(posts.rows.has(id)).toBe(false);
     });
 
     it('cannot resurrect a prompt deleted during update or read it as a system prompt', async () => {
@@ -256,12 +178,12 @@ describe('prompt write fences', () => {
         hookEngine.addAction('db.prompts.update:action:before', () => softDeletePrompt(id));
         await expect(updatePrompt(id, { title: 'Late' })).rejects.toThrow(/conflict/);
         expect(await getPrompt(id)).toBeUndefined();
-        expect(tableState.rows.get(id).deleted).toBe(true);
+        expect(posts.rows.get(id)!.deleted).toBe(true);
     });
 
     it('refuses deletion after an edit with the same clock', async () => {
         const { id } = await createPrompt();
-        hookEngine.addAction('db.prompts.delete:action:hard:before', () => { tableState.rows.get(id).title = 'New'; });
+        hookEngine.addAction('db.prompts.delete:action:hard:before', () => { posts.rows.get(id)!.title = 'New'; });
         await expect(hardDeletePrompt(id)).rejects.toThrow(/conflict/);
         expect((await getPrompt(id))?.title).toBe('New');
     });

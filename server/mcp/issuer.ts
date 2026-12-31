@@ -3,11 +3,8 @@ import Provider, { errors, type AdapterFactory, type Configuration } from 'oidc-
 import { inboxScopes } from './tools';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-export const museCallback = 'https://agent.meta.ai/api/hatch/oauth/callback';
-export const museClient = 'or3-muse';
-// Keep delivery identity with the server-issued binding, including after revocation.
-// Legacy grant IDs are unprefixed base64url. No provider schema migration needed.
-export const isMuse = (binding: string | null) => !!binding?.startsWith('muse:');
+import { grokCallback, grokClient, grokPrefix, isGrok, isMuse, museCallback, museClient } from './clients';
+export { isMuse, museCallback, museClient } from './clients';
 const chatGPTClient = 'https://chatgpt.com/oauth/client.json';
 export const chatGPTCallback = 'https://chatgpt.com/connector_platform_oauth_redirect';
 export const scope = inboxScopes.parse(['inbox.read', 'inbox.reply']).join(' ');
@@ -17,6 +14,7 @@ export interface IssuerOptions {
     clientId: string;
     dot?: boolean;
     muse?: boolean;
+    grok?: boolean;
     redirectUri: string;
     cookieKey: string;
     jwks: Configuration['jwks'];
@@ -28,8 +26,11 @@ export function createIssuer(options: IssuerOptions) {
     // Only real ChatGPT uses the public metadata document. Local test clients stay offline.
     const cimd = !!options.dot && redirectUri === chatGPTCallback;
     const muse = (id: unknown) => !!options.muse && id === museClient;
-    const allowed = (id: unknown): id is string => id === clientId || muse(id) || (cimd && id === chatGPTClient);
-    if (options.muse && clientId === museClient && (options.dot || redirectUri !== museCallback)) throw Error('Invalid client');
+    const grok = (id: unknown) => !!options.grok && id === grokClient;
+    const pull = (id: unknown) => muse(id) || grok(id);
+    const allowed = (id: unknown): id is string => id === clientId || pull(id) || (cimd && id === chatGPTClient);
+    if (clientId === grokClient && (!options.grok || options.dot || redirectUri !== grokCallback) ||
+        clientId === museClient && (!options.muse || options.dot || redirectUri !== museCallback)) throw Error('Invalid client');
     const resource = origin + '/api/mcp';
     const issuer = origin + '/api/mcp-issuer';
     const provider = new Provider(issuer, {
@@ -39,11 +40,14 @@ export function createIssuer(options: IssuerOptions) {
             client_id: clientId, redirect_uris: [redirectUri],
             response_types: ['code'], grant_types: ['authorization_code', 'refresh_token'],
             token_endpoint_auth_method: 'none',
-        }, ...options.muse && clientId !== museClient ? [{
-            client_id: museClient, redirect_uris: [museCallback],
+        }, ...[
+            { enabled: options.muse, id: museClient, callback: museCallback },
+            { enabled: options.grok, id: grokClient, callback: grokCallback },
+        ].filter(c => c.enabled && c.id !== clientId).map(c => ({
+            client_id: c.id, redirect_uris: [c.callback],
             response_types: ['code'] as const, grant_types: ['authorization_code', 'refresh_token'] as const,
             token_endpoint_auth_method: 'none' as const,
-        }] : []],
+        }))],
         cookies: {
             keys: [cookieKey],
             names: { session: '_or3_session', interaction: '_or3_pair', resume: '_or3_resume' },
@@ -53,8 +57,8 @@ export function createIssuer(options: IssuerOptions) {
         responseTypes: ['code'],
         pkce: { required: () => true },
         ttl: { AccessToken: 900, AuthorizationCode: 60, Interaction: 600,
-            Grant: (_ctx, grant) => muse(grant.clientId) ? 30 * 86400 : 86400,
-            RefreshToken: (_ctx, token) => muse(token.clientId) ? 30 * 86400 : 86400, },
+            Grant: (_ctx, grant) => pull(grant.clientId) ? 30 * 86400 : 86400,
+            RefreshToken: (_ctx, token) => pull(token.clientId) ? 30 * 86400 : 86400, },
         issueRefreshToken: () => true,
         expiresWithSession: () => false,
         rotateRefreshToken: true,
@@ -72,8 +76,8 @@ export function createIssuer(options: IssuerOptions) {
             userinfo: { enabled: false },
             resourceIndicators: {
                 enabled: true,
-                defaultResource: (_ctx, client) => muse(client.clientId) ? resource : undefined,
-                useGrantedResource: (_ctx, source) => muse(source.clientId),
+                defaultResource: (_ctx, client) => pull(client.clientId) ? resource : undefined,
+                useGrantedResource: (_ctx, source) => pull(source.clientId),
                 getResourceServerInfo(_ctx, indicator) {
                     if (indicator !== resource) throw new errors.InvalidTarget();
                     return { scope, audience: resource, accessTokenFormat: 'opaque', accessTokenTTL: 900 };
@@ -86,7 +90,7 @@ export function createIssuer(options: IssuerOptions) {
             return id ? ctx.oidc.provider.Grant.find(id) : undefined;
         },
         interactions: { url: (_ctx, interaction) => '/agents/cloud/consent?uid=' + interaction.uid +
-            (muse(interaction.params.client_id) ? '&provider=muse' : options.dot ? '&provider=chatgpt' : '') },
+            (grok(interaction.params.client_id) ? '&provider=grok' : muse(interaction.params.client_id) ? '&provider=muse' : options.dot ? '&provider=chatgpt' : '') },
         findAccount: (_ctx, accountId) => ({ accountId, claims: () => ({ sub: accountId }) }),
         renderError(ctx) { ctx.body = 'Authorization failed'; },
     });
@@ -108,20 +112,21 @@ export function createIssuer(options: IssuerOptions) {
     }
 
     async function consent(req: IncomingMessage, res: ServerResponse, uid: string, owner: string,
-        bind: (grantId: string) => Promise<void>, expected?: 'chatgpt' | 'muse') {
+        bind: (grantId: string) => Promise<void>, expected?: 'chatgpt' | 'muse' | 'grok') {
         const interaction = await provider.interactionDetails(req, res);
         const { params } = interaction;
         const forMuse = muse(params.client_id);
+        const forGrok = grok(params.client_id);
         if (interaction.uid !== uid || interaction.result || !allowed(params.client_id) ||
-            (expected && expected !== (forMuse ? 'muse' : 'chatgpt')) ||
-            params.redirect_uri !== (forMuse ? museCallback : redirectUri) ||
+            (expected && expected !== (forGrok ? 'grok' : forMuse ? 'muse' : 'chatgpt')) ||
+            params.redirect_uri !== (forGrok ? grokCallback : forMuse ? museCallback : redirectUri) ||
             (params.resource !== resource && !(forMuse && params.resource === undefined)) ||
             typeof params.scope !== 'string' || params.scope.split(' ').sort().join(' ') !== scope || params.code_challenge_method !== 'S256' || !params.code_challenge)
             throw new errors.AccessDenied();
         // One click creates a fresh inbox. Atomically claim the interaction before creating anything.
-        if (options.dot || forMuse) await provider.Interaction.adapter.consume(uid);
+        if (options.dot || forMuse || forGrok) await provider.Interaction.adapter.consume(uid);
         const grant = new provider.Grant({ accountId: owner, clientId: params.client_id });
-        if (forMuse) grant.jti = 'muse:' + randomBytes(32).toString('base64url');
+        if (forMuse || forGrok) grant.jti = (forGrok ? grokPrefix : 'muse:') + randomBytes(32).toString('base64url');
         grant.addResourceScope(resource, scope);
         const grantId = await grant.save();
         try {
@@ -138,7 +143,8 @@ export function createIssuer(options: IssuerOptions) {
     async function verify(value: string) {
         const token = await provider.AccessToken.find(value);
         if (!token || token.isExpired || token.aud !== resource || !allowed(token.clientId) ||
-            token.scope !== scope || !token.accountId || !token.grantId || isMuse(token.grantId) !== muse(token.clientId)) return null;
+            token.scope !== scope || !token.accountId || !token.grantId || isGrok(token.grantId) !== grok(token.clientId) ||
+            isMuse(token.grantId) !== muse(token.clientId)) return null;
         const grant = await provider.Grant.find(token.grantId);
         if (!grant || grant.isExpired || grant.accountId !== token.accountId || grant.clientId !== token.clientId ||
             grant.getResourceScope(resource) !== scope) return null;

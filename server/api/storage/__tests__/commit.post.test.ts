@@ -1,40 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import {
-    resetStorageSession,
+    checkStorageControl,
+    makeEvent,
+    readBodyMock,
+    resetStorageControl,
+    setResponseHeaderMock,
     resolveSessionContextMock,
     requireCanMock,
-    isSsrAuthEnabledMock,
-    isStorageEnabledMock,
     getActiveStorageGatewayAdapterMock,
 } from './control-fixture';
 import { testRuntimeConfig } from '../../../../tests/setup';
 import { STORAGE_CONTROL_BODY_LIMIT_BYTES } from '../../../utils/security/limited-json-body';
 
-const { readBodyMock, setResponseHeaderMock, setHeaderMock, requireCloudMutationMock } = vi.hoisted(() => ({
-    readBodyMock: vi.fn(),
-    setResponseHeaderMock: vi.fn(),
-    setHeaderMock: vi.fn(),
-    requireCloudMutationMock: vi.fn(),
-}));
-
+const requireCloudMutationMock = vi.fn();
 vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: requireCloudMutationMock }));
-
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: readBodyMock,
-    getHeader: (event: H3Event, name: string) => event.node.req.headers[name.toLowerCase()],
-    getRequestHeader: (event: H3Event, name: string) => event.node.req.headers[name.toLowerCase()],
-    setResponseHeader: setResponseHeaderMock,
-    setHeader: setHeaderMock,
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
 
 const checkSyncRateLimitMock = vi.fn();
 const recordSyncRequestMock = vi.fn();
@@ -46,13 +26,10 @@ vi.mock('../../../utils/sync/rate-limiter', async (importOriginal) => ({
 
 const recordUploadCompleteMock = vi.fn();
 vi.mock('../../../utils/storage/metrics', () => ({
-    recordUploadComplete: recordUploadCompleteMock as any,
+    recordUploadComplete: recordUploadCompleteMock,
 }));
 
 const commitMock = vi.fn();
-function makeEvent(): H3Event {
-    return { context: {}, node: { req: { headers: {} } } } as H3Event;
-}
 
 function makeValidBody() {
     return {
@@ -70,38 +47,32 @@ function makeValidBody() {
 }
 
 describe('POST /api/storage/commit', () => {
+    let handler: (event: H3Event) => Promise<unknown>;
+
+    checkStorageControl(event => handler(event), makeValidBody);
+
     beforeEach(async () => {
         const { resetSyncRateLimits } = await import('../../../utils/sync/rate-limiter');
         resetSyncRateLimits();
         testRuntimeConfig.value.limits.operationRateLimits = {};
-        readBodyMock.mockReset();
         requireCloudMutationMock.mockReset();
-        setResponseHeaderMock.mockReset();
-        setHeaderMock.mockReset();
-        resetStorageSession();
+        resetStorageControl();
         checkSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true, remaining: 10 });
         recordSyncRequestMock.mockReset();
         recordUploadCompleteMock.mockReset();
         commitMock.mockReset().mockResolvedValue(undefined);
-        getActiveStorageGatewayAdapterMock.mockReset().mockReturnValue({
+        getActiveStorageGatewayAdapterMock.mockReturnValue({
             id: 'adapter-1',
-            commit: commitMock as any,
+            commit: commitMock,
         });
+        handler = (await import('../commit.post')).default;
     });
 
     afterEach(async () => {
         const { resetSyncRateLimits } = await import('../../../utils/sync/rate-limiter');
         resetSyncRateLimits();
+        testRuntimeConfig.value.limits.operationRateLimits = {};
         vi.restoreAllMocks();
-    });
-
-    it('rejects a grant captured by another editor before dispatch', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
-        const event = makeEvent();
-        event.node.req.headers['x-or3-account-id'] = 'previous-editor';
-        readBodyMock.mockResolvedValue(makeValidBody());
-        await expect(handler(event)).rejects.toMatchObject({ statusCode: 401 });
-        expect(getActiveStorageGatewayAdapterMock).not.toHaveBeenCalled();
     });
 
     it('admits only the configured parallel commits and allows retry after the window', async () => {
@@ -119,7 +90,6 @@ describe('POST /api/storage/commit', () => {
         let release!: () => void;
         const gate = new Promise<void>((resolve) => { release = resolve; });
         commitMock.mockImplementation(() => gate);
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         const requests = Array.from({ length: 3 }, () => handler(makeEvent()).then(
             () => 200,
             (error: { statusCode: number }) => error.statusCode
@@ -149,19 +119,7 @@ describe('POST /api/storage/commit', () => {
         await expect(handler(makeEvent())).resolves.toEqual({ ok: true });
     });
 
-    it('returns 404 when auth or storage is disabled', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
-
-        isSsrAuthEnabledMock.mockReturnValue(false);
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
-
-        isSsrAuthEnabledMock.mockReturnValue(true);
-        isStorageEnabledMock.mockReturnValue(false);
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
-    });
-
     it('returns 400 for invalid request body', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ workspace_id: 'ws-1' });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
@@ -179,7 +137,6 @@ describe('POST /api/storage/commit', () => {
         }
 
         it('rejects declared oversize before parsing or authentication', async () => {
-            const handler = (await import('../commit.post')).default;
             const event = streamed([], { 'content-length': String(STORAGE_CONTROL_BODY_LIMIT_BYTES + 1) });
             await expect(handler(event)).rejects.toMatchObject({ statusCode: 413 });
             expect(readBodyMock).not.toHaveBeenCalled();
@@ -188,7 +145,6 @@ describe('POST /api/storage/commit', () => {
         });
 
         it.each([undefined, '1'])('bounds actual streamed bytes with declared length %s', async (length) => {
-            const handler = (await import('../commit.post')).default;
             const event = streamed(['{"name":"', 'x'.repeat(STORAGE_CONTROL_BODY_LIMIT_BYTES), '"}'],
                 length ? { 'content-length': length } : {});
             await expect(handler(event)).rejects.toMatchObject({ statusCode: 413 });
@@ -198,7 +154,6 @@ describe('POST /api/storage/commit', () => {
         });
 
         it('rejects malformed streamed JSON before authentication', async () => {
-            const handler = (await import('../commit.post')).default;
             await expect(handler(streamed(['{"workspace_id":']))).rejects.toMatchObject({ statusCode: 400 });
             expect(readBodyMock).not.toHaveBeenCalled();
             expect(resolveSessionContextMock).not.toHaveBeenCalled();
@@ -207,7 +162,6 @@ describe('POST /api/storage/commit', () => {
         it.each([undefined, 'text/plain', 'application/x-www-form-urlencoded'])('retains real mutation guard rejection for content type %s', async (contentType) => {
             const actual = await vi.importActual<typeof import('../../../utils/security/cloud-mutation')>('../../../utils/security/cloud-mutation');
             requireCloudMutationMock.mockImplementation(actual.requireCloudMutation);
-            const handler = (await import('../commit.post')).default;
             const headers: Record<string, string> = { 'x-or3-cloud-intent': 'mutation', authorization: 'Bearer test-only' };
             if (contentType) headers['content-type'] = contentType;
             await expect(handler(streamed([JSON.stringify(makeValidBody())], headers))).rejects.toMatchObject({ statusCode: 415 });
@@ -218,7 +172,6 @@ describe('POST /api/storage/commit', () => {
         it('preserves valid streamed JSON, including exact-limit bodies', async () => {
             const actual = await vi.importActual<typeof import('../../../utils/security/cloud-mutation')>('../../../utils/security/cloud-mutation');
             requireCloudMutationMock.mockImplementation(actual.requireCloudMutation);
-            const handler = (await import('../commit.post')).default;
             const body = makeValidBody();
             const raw = JSON.stringify(body);
             const padded = raw + ' '.repeat(STORAGE_CONTROL_BODY_LIMIT_BYTES - Buffer.byteLength(raw));
@@ -233,7 +186,6 @@ describe('POST /api/storage/commit', () => {
     });
 
     it('returns 401 when user id is missing', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         resolveSessionContextMock.mockResolvedValue({ authenticated: true, workspace: { id: 'ws-1' } });
 
@@ -241,7 +193,6 @@ describe('POST /api/storage/commit', () => {
     });
 
     it('returns 403 when workspace.write permission fails', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         requireCanMock.mockImplementation(() => {
             const err = new Error('Forbidden') as Error & { statusCode: number };
@@ -253,7 +204,6 @@ describe('POST /api/storage/commit', () => {
     });
 
     it('returns 429 when rate limit is exceeded', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         checkSyncRateLimitMock.mockReturnValue({
             allowed: false,
@@ -266,7 +216,6 @@ describe('POST /api/storage/commit', () => {
     });
 
     it('returns 500 when adapter is missing', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         getActiveStorageGatewayAdapterMock.mockReturnValue(null);
 
@@ -274,7 +223,6 @@ describe('POST /api/storage/commit', () => {
     });
 
     it('does not call adapter commit when capability is missing (no-op)', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         getActiveStorageGatewayAdapterMock.mockReturnValue({ id: 'adapter-1' });
 
@@ -283,7 +231,6 @@ describe('POST /api/storage/commit', () => {
     });
 
     it('accepts generic zero-byte commit metadata', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         const body = {
             ...makeValidBody(),
             mime_type: 'application/octet-stream',
@@ -301,7 +248,6 @@ describe('POST /api/storage/commit', () => {
     });
 
     it('returns 426 for generic commit metadata from an older writer', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         const body = {
             ...makeValidBody(),
             mime_type: 'application/octet-stream',
@@ -318,7 +264,6 @@ describe('POST /api/storage/commit', () => {
     });
 
     it('records successful upload metrics and does not charge denied rate checks', async () => {
-        const handler = (await import('../commit.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
 
         await handler(makeEvent());
