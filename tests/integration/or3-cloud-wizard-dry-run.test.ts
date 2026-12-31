@@ -147,6 +147,40 @@ describe('or3 cloud wizard dry-run flows', () => {
         } finally { await rm(dir, { recursive: true, force: true }); }
     });
 
+    it.each(['folder', 'file'])('binds invitation keys to the destination %s', async target => {
+        const instanceDir = target === 'folder'
+            ? await mkdtemp(resolve(tmpdir(), 'or3-instance-target-'))
+            : wizardHome;
+        const envFile = target === 'folder' ? '.env' : '.env.local';
+        const origin = resolve(wizardHome, '.env');
+        const destination = resolve(instanceDir, envFile);
+        const settings = (name: string) => [
+            'OR3_AUTH_INVITE_TOKEN_SECRET=' + name.repeat(48),
+            'OR3_BASIC_AUTH_JWT_SECRET=' + name.repeat(40),
+            'OR3_BASIC_AUTH_BOOTSTRAP_EMAIL=admin@example.com', '',
+        ].join('\n');
+        await writeFile(origin, settings('a'));
+        await writeFile(destination, settings('b'));
+        const api = new Or3CloudWizardApi();
+        const session = await api.createSession({ instanceDir: wizardHome });
+        await api.submitAnswers(session.id, { instanceDir, envFile });
+        const switched = await api.resumeSession(session.id);
+        expect(switched.answers.basicAuthInviteTokenSecret).toBe('b'.repeat(48));
+        expect(switched.answers.basicAuthJwtSecret).toBe('b'.repeat(40));
+        // An operator can rotate the destination key while the form is open.
+        await writeFile(destination, settings('c'));
+        await api.apply(session.id, { dryRun: false, createBackup: false });
+        expect(await readFile(destination, 'utf8')).toContain('OR3_AUTH_INVITE_TOKEN_SECRET=' + 'c'.repeat(48));
+        expect(await readFile(origin, 'utf8')).toBe(settings('a'));
+
+        const fresh = await api.submitAnswers(session.id, { instanceDir: resolve(wizardHome, 'new') });
+        expect(fresh.answers.basicAuthInviteTokenSecret).toHaveLength(48);
+        expect(fresh.answers.basicAuthInviteTokenSecret).not.toBe('b'.repeat(48));
+        expect(fresh.answers.basicAuthInviteTokenSecret).not.toBe('a'.repeat(48));
+        const same = await api.submitAnswers(session.id, { instanceDir: fresh.answers.instanceDir + '/.' });
+        expect(same.answers.basicAuthInviteTokenSecret).toBe(fresh.answers.basicAuthInviteTokenSecret);
+    });
+
     it.each(['basic-auth', 'supabase'] as const)(
         'keeps the existing invitation key through %s setup and resume', async provider => {
             const api = new Or3CloudWizardApi();

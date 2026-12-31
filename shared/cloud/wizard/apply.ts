@@ -142,6 +142,9 @@ export async function applyAnswers(
         throw error;
     });
     const current = parse(expectedContent);
+    // Setup has no invitation-key rotation control. Respect even a key
+    // installed after the session opened, including during a dry run.
+    if (current.OR3_AUTH_INVITE_TOKEN_SECRET?.trim()) delete envUpdates.OR3_AUTH_INVITE_TOKEN_SECRET;
     const previous = providerEndpoint(current.OR3_SUPABASE_URL, 'api', current.OR3_SUPABASE_CONNECTION?.trim() || 'local');
     const next = providerEndpoint(answers.supabaseUrl, 'api', answers.supabaseConnection?.trim() || 'local');
     const sameProject = previous && previous.origin === next?.origin;

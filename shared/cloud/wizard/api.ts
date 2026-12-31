@@ -789,9 +789,33 @@ export class Or3CloudWizardApi implements WizardApi {
     ): Promise<WizardSession> {
         const session = await readSession(id);
         const previous = getFullAnswersForSession(session);
+        const instanceDir = patch.instanceDir ?? previous.instanceDir;
+        const envFile = patch.envFile ?? previous.envFile;
         let nextAnswers = previous;
+        if (resolve(instanceDir, envFile) !== resolve(previous.instanceDir, previous.envFile)) {
+            // Load endpoints and their credentials together. Mixing either half
+            // of the previous stack with the new file can cross instances.
+            const { map } = await readEnvFile({ instanceDir, envFile });
+            nextAnswers = {
+                ...createDefaultAnswers({ instanceDir, envFile, existingEnv: map }),
+                cloudSetupEntry: previous.cloudSetupEntry,
+                targetAdvancedEnabled: previous.targetAdvancedEnabled,
+                deploymentTarget: previous.deploymentTarget,
+                packageManager: previous.packageManager,
+                dryRun: previous.dryRun,
+                skipWriteBackup: previous.skipWriteBackup,
+            };
+            // The target form echoes its current template and may include
+            // generated secrets. The destination owns those values.
+            patch = { ...patch };
+            for (const key of SECRET_ANSWER_KEYS) delete patch[key];
+            if (patch.wizardMode === previous.wizardMode && Object.keys(map).length) delete patch.wizardMode;
+            if (patch.presetName === previous.presetName) delete patch.presetName;
+            nextAnswers.basicAuthInviteTokenSecret ||= generateSecureSecret(48);
+        }
+        const source = nextAnswers;
 
-        if (patch.presetName && patch.presetName !== session.answers.presetName) {
+        if (patch.presetName && patch.presetName !== nextAnswers.presetName) {
             const preset = await resolvePreset(patch.presetName);
             if (preset) {
                 nextAnswers = applyPresetAnswers(nextAnswers, preset);
@@ -827,7 +851,7 @@ export class Or3CloudWizardApi implements WizardApi {
                     : {}),
             });
         }
-        dropMismatchedServiceKey(previous, nextAnswers);
+        dropMismatchedServiceKey(source, nextAnswers);
         nextAnswers = ensurePresetLocalSecrets(nextAnswers);
 
         const nextSession: WizardSession = {
