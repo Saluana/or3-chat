@@ -4,6 +4,7 @@ import { isMobile } from '~/state/global';
 import { cloudAgentRow, fakeCloud, refuse } from '~/composables/agents/cloud/__tests__/fake-cloud';
 import { setCloudAgents, startWriting } from '~/composables/agents/cloud/useCloudAgents';
 import { toolFilters } from '~/composables/agents/cloud/toolFilters';
+import museLogo from '~/assets/agent-muse.svg?inline';
 import CloudAgentAdd from '../CloudAgentAdd.vue';
 import CloudAgentDialog from '../CloudAgentDialog.vue';
 import CloudAgentDetails from '../CloudAgentDetails.vue';
@@ -68,16 +69,20 @@ describe('setting up a cloud agent', () => {
     it('offers setup instructions without creating cloud invitations on a local Mac', async () => {
         await start({ agents: [] });
         const wrapper = mount(CloudAgentAdd, { props: { active: false, localMac: true }, global, attachTo: document.body });
-        expect(wrapper.findAll('[data-provider]').map(r => r.attributes('data-provider'))).toEqual(['chatgpt', 'muse']);
-        for (const provider of ['chatgpt', 'muse']) {
-            const name = provider === 'muse' ? 'Muse' : 'ChatGPT Dot';
+        expect(wrapper.findAll('[data-provider]').map(r => r.attributes('data-provider'))).toEqual(['chatgpt', 'muse', 'grok']);
+        expect(wrapper.find('agent-avatar-stub').exists()).toBe(false);
+        expect(wrapper.get('[data-provider-logo="chatgpt"] u-icon-stub').attributes('name')).toBe('i-simple-icons-openai');
+        expect(wrapper.get('[data-provider-logo="muse"] img').attributes('src')).toBe(museLogo);
+        expect(wrapper.find('[data-provider-logo="grok"] svg.grok-bot path').exists()).toBe(true);
+        for (const provider of ['chatgpt', 'muse', 'grok']) {
+            const name = provider === 'grok' ? 'Grok Bot' : provider === 'muse' ? 'Muse' : 'ChatGPT Dot';
             expect(wrapper.get(`[data-provider="${provider}"]`).attributes('aria-label')).toBe('Set up ' + name);
             await wrapper.get(`[data-provider="${provider}"]`).trigger('click');
             await wrapper.setProps({ active: true });
             expect(wrapper.get('[data-cloud-intro] h3').text()).toBe('Connect ' + name);
             expect(wrapper.findAll('[data-cloud-intro] li')).toHaveLength(3);
             expect(wrapper.get('desktop-account-item-stub').attributes()).toHaveProperty('primary');
-            expect(wrapper.get('[data-cloud-intro]').text()).toContain(provider === 'muse' ? 'Paste the setup prompt' : 'ChatGPT Plugins');
+            expect(wrapper.get('[data-cloud-intro]').text()).toContain(provider === 'grok' ? 'custom connector' : provider === 'muse' ? 'Paste the setup prompt' : 'ChatGPT Plugins');
             expect(wrapper.findComponent(CloudAgentSetup).exists()).toBe(false);
             await wrapper.get('[data-back-agents]').trigger('click');
             await wrapper.setProps({ active: false });
@@ -126,6 +131,23 @@ describe('setting up a cloud agent', () => {
         await wrapper.get('[data-primary]').trigger('click');
         expect(wrapper.emitted('open-chat')).toEqual([[id]]);
         expect(cloud.agent(id)?.status).toBe('active');
+    });
+
+    it('uses the Grok public client and follows only the newly approved Grok inbox', async () => {
+        const { cloud, server } = await start({ agents: [] });
+        server.providers = [{ provider: 'grok', trial: true, setup: { endpoint: 'https://trial.example.org/api/mcp', clientId: 'or3-grok' } }];
+        await cloud.load();
+        const wrapper = mount(CloudAgentSetup, { props: { provider: 'grok' as const, 'onUpdate:agentId': (agentId?: string) => wrapper.setProps({ agentId }) }, global });
+        expect(wrapper.text()).toContain('or3-grok');
+        expect(wrapper.text()).toContain('Remote HTTPS');
+        server.agents.push(cloudAgentRow({ provider: 'muse', id: 'muse', status: 'testing', delivery: { kind: 'manual' } }));
+        await tick(11000);
+        expect(step(wrapper)).toBe('start');
+        server.agents.push(cloudAgentRow({ provider: 'grok', id: 'new', status: 'testing', delivery: { kind: 'manual' } }));
+        await tick(11000);
+        expect(step(wrapper)).toBe('test');
+        expect(wrapper.text()).toContain('inbox_reply');
+        expect(server.invites).toBe(0);
     });
 
     it('copies the Muse setup, then follows only a new Muse inbox without event or webhook setup', async () => {
@@ -310,12 +332,13 @@ describe('a cloud chat', () => {
         expect(cloud.unread('grok-1')).toBe(false);
     });
 
-    it('offers a one-time Muse check only while a manual message is unread', async () => {
-        const { server, cloud } = await start({ agents: [cloudAgentRow({ provider: 'muse', name: 'Muse', delivery: { kind: 'manual' } })] });
+    it.each(['muse', 'grok'] as const)('offers a one-time %s check only while a manual message is unread', async provider => {
+        const name = provider === 'muse' ? 'Muse' : 'Grok Bot';
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ provider, name, delivery: { kind: 'manual' } })] });
         server.add('Hello');
         const wrapper = await pane();
         expect(wrapper.find('.cloud-notice').exists()).toBe(false);
-        expect(wrapper.get('.cloud-line button').text()).toBe('Check in Muse');
+        expect(wrapper.get('.cloud-line button').text()).toBe('Check in ' + name);
         expect(wrapper.text()).not.toContain('inbox_read');
         await wrapper.get('.cloud-line button').trigger('click');
         expect(wrapper.get('.cloud-copy').text()).toContain('inbox_read');
@@ -629,6 +652,20 @@ describe('the sidebar and details', () => {
         await wrapper.get('[data-end]').trigger('click');
         await flushPromises();
         expect(server.agents).toHaveLength(0);
+    });
+
+    it('offers Grok polling as an opt-in prompt only while connected', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ provider: 'grok', delivery: { kind: 'manual' } })] });
+        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
+        expect(wrapper.text()).toContain('Check in Grok Bot');
+        expect(wrapper.get('details summary').text()).toBe('Set up automatic replies');
+        expect(wrapper.get('details').attributes('open')).toBeUndefined();
+        expect(wrapper.get('details .cloud-copy').text()).toContain('polls inbox_read');
+        expect(wrapper.get('details').text()).toContain('requestId');
+        server.setAgent('grok-1', { status: 'revoked' });
+        await cloud.load();
+        await flushPromises();
+        expect(wrapper.find('.cloud-copy').exists()).toBe(false);
     });
 
     it('shows Dot resume instructions only when monitoring has stopped', async () => {

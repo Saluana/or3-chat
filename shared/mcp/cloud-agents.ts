@@ -71,7 +71,7 @@ export const cloudAgentsState = z.strictObject({
 export type CloudAgentsState = z.infer<typeof cloudAgentsState>;
 
 export const connectInbox = z.strictObject({
-    uid: z.string().min(1).max(256), provider: z.enum(['chatgpt', 'muse']),
+    uid: z.string().min(1).max(256), provider: cloudProvider,
     owner: z.string().min(1), workspace: z.string().min(1), name: z.string().trim().min(1).max(80),
 });
 export type ConnectInbox = z.infer<typeof connectInbox>;

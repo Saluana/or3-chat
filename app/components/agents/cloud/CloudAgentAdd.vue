@@ -2,7 +2,7 @@
 /** The cloud agents inside "Add agent". Choosing one takes the whole dialog until it is done. */
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { useIcon } from '~/composables/useIcon';
-import AgentAvatar from '~/components/agents/AgentAvatar.vue';
+import AgentProviderLogo from '../AgentProviderLogo.vue';
 import DesktopAccountItem from '~/features/desktop/DesktopAccountItem.vue';
 import { providerName } from '~/composables/agents/cloud/cloudAgents';
 import { openCloudChat, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
@@ -11,17 +11,18 @@ import type { CloudProvider } from '~~/shared/mcp/cloud-agents';
 import CloudAgentSetup from './CloudAgentSetup.vue';
 
 /** A provider is being set up, so the rest of the dialog steps aside. */
-const props = defineProps<{ localMac?: boolean }>();
+const props = defineProps<{ localMac?: boolean; picker?: boolean; hideChoices?: boolean }>();
 const active = defineModel<boolean>('active', { required: true });
 const emit = defineEmits<{ close: [] }>();
 const cloud = useCloudAgents();
 const iconBack = useIcon('ui.chevron.left');
+const iconNext = useIcon('ui.chevron.right');
 const viewOnly = useViewOnlyAccess();
 onMounted(() => void cloud.load());
 
 /** Only agents there are instructions for. */
 const READY: CloudProvider[] = ['chatgpt', 'grok', 'muse'];
-const localChoices = (['chatgpt', 'muse'] as const).map(provider => ({
+const localChoices = (['chatgpt', 'muse', 'grok'] as const).map(provider => ({
     provider, name: providerName(provider), trial: false, unfinished: undefined,
 }));
 const choices = computed(() => viewOnly.value ? [] : props.localMac ? localChoices : cloud.state.providers.filter(({ provider, setup }) => READY.includes(provider) && (provider !== 'muse' || !!setup))
@@ -29,6 +30,7 @@ const choices = computed(() => viewOnly.value ? [] : props.localMac ? localChoic
         provider, trial, name: providerName(provider),
         unfinished: cloud.state.agents.find(a => a.provider === provider && !['active', 'revoked'].includes(a.status))?.id,
     })));
+defineExpose({ hasChoices: computed(() => choices.value.length > 0) });
 const REASONS = {
     off: '', no_sign_in: 'Cloud agents aren’t set up on this OR3 server yet.',
     no_store: 'This OR3 server can’t keep cloud agent chats yet.',
@@ -69,7 +71,7 @@ function openChat(id: string) {
             <ol class="cloud-intro__steps">
                 <li>Sign in to an OR3 server that supports {{ providerName(chosen) }}.</li>
                 <li>In <strong>Agents</strong>, choose <strong>Add agent</strong> and select {{ providerName(chosen) }}.</li>
-                <li>{{ chosen === 'chatgpt' ? 'Add the server URL to ChatGPT Plugins and approve the connection.' : 'Paste the setup prompt into Muse and approve the connection.' }}</li>
+                <li>{{ chosen === 'grok' ? 'Add a custom connector in Grok Bot with the server URL and client ID, then approve the connection.' : chosen === 'chatgpt' ? 'Add the server URL to ChatGPT Plugins and approve the connection.' : 'Paste the setup prompt into Muse and approve the connection.' }}</li>
             </ol>
             <div class="cloud-intro__sign-in">
                 <DesktopAccountItem primary @click="emit('close')" />
@@ -77,10 +79,25 @@ function openChat(id: string) {
         </section>
         <CloudAgentSetup v-else v-model:agent-id="agentId" :provider="chosen" @open-chat="openChat" @done="emit('close')" />
     </div>
+    <div v-else-if="picker && choices.length" v-show="!hideChoices" ref="rows" class="cloud-add">
+        <button v-for="{ provider, name, trial, unfinished } in choices" :key="provider" type="button"
+            class="dashboard-list-row" :aria-label="unfinished ? 'Continue setting up ' + name : 'Set up ' + name"
+            :data-provider="provider" @click="choose(provider, unfinished)">
+            <AgentProviderLogo :provider="provider" />
+            <span class="dashboard-list-text">
+                <span class="dashboard-list-label">{{ name }}</span>
+                <span class="dashboard-list-description">
+                    <span class="picker-source">Cloud</span><span v-if="trial">Trial</span>
+                </span>
+            </span>
+            <span class="dashboard-list-description">{{ unfinished ? 'Continue' : 'Connect' }}</span>
+            <UIcon :name="iconNext" class="dashboard-list-chevron" aria-hidden="true" />
+        </button>
+    </div>
     <div v-else-if="choices.length" ref="rows" class="cloud-add">
         <h3 class="text-sm font-medium text-muted">Cloud</h3>
         <div v-for="{ provider, name, trial, unfinished } in choices" :key="provider" class="cloud-add__row">
-            <AgentAvatar :agent-key="provider" />
+            <AgentProviderLogo :provider="provider" />
             <span class="cloud-add__name">{{ name }}<span v-if="trial" class="cloud-add__summary ms-2">Trial</span></span>
             <UButton color="primary" variant="soft" size="sm" class="cloud-add__action"
                 :aria-label="unfinished ? 'Continue setting up ' + name : 'Set up ' + name"
@@ -114,7 +131,7 @@ function openChat(id: string) {
 .cloud-intro__steps li::marker { color: var(--md-on-surface-variant); }
 .cloud-intro__steps strong { font-weight: 600; }
 .cloud-add { container-type: inline-size; }
-.cloud-add:not(:first-child) { margin-block-start: 1.5rem; }
+.cloud-add:has(> h3):not(:first-child) { margin-block-start: 1.5rem; }
 .cloud-add > h3 { margin: 0 0 0.5rem; }
 .cloud-add__row {
     position: relative;

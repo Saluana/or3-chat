@@ -243,6 +243,22 @@ it.each(['sqlite', 'convex'])('pairs and answers through HTTP with %s, enforces 
         expect((await call(path + '/wake', { enabled: false }, 'PUT')).status).toBe(200);
         expect((await call(retry, {})).status).toBe(403);
         vi.useRealTimers();
+        vi.stubEnv('OR3_MCP_GROK_ENABLED', 'true');
+        vi.stubEnv('OR3_MCP_DOT_ENABLED', 'true');
+        const bot = store.invite(actor, 'Grok test', 'bot-digest', 1);
+        store.pair(actor, 'bot-digest', 'muse:grok:fixture', '123456', 1);
+        store.confirm(bot.id, '123456');
+        store.routine(bot.id);
+        store.reply(bot.id, store.read(bot.id)!.requestId, '123456');
+        const all = await (await call('/owner')).json();
+        expect(all.providers.map((item: { provider: string }) => item.provider)).toEqual(['chatgpt', 'muse', 'grok']);
+        expect(all.agents).toContainEqual(expect.objectContaining({ id: bot.id, provider: 'grok', delivery: { kind: 'manual' } }));
+        const grokPath = '/owner/' + bot.id;
+        expect((await call(grokPath + '/wake', { enabled: true }, 'PUT')).status).toBe(403);
+        const sendBot = () => call(grokPath + '/turns', { text: 'hello', clientId: 'test-grok' });
+        expect((await sendBot()).status).toBe(200);
+        vi.stubEnv('OR3_MCP_GROK_ENABLED', 'false');
+        expect((await sendBot()).status).toBe(403);
         fixture.enabled = false;
         expect((await call('/api/mcp')).status).toBe(404);
         for (const value of [input.text, invitation.code, agent.routineKey, agent.routineUrl, challenge])

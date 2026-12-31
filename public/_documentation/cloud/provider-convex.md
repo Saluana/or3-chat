@@ -307,11 +307,11 @@ For [durable delegation](/documentation/cloud/background-execution), select
 Convex for both jobs and sync. The host checks both adapters before starting
 a durable turn. An unavailable or restored parent thread can change how a
 stopped job settles. Preserve pending jobs and their history receipts during
-an upgrade. Dot and Muse have additional requirements below.
+an upgrade. Dot, Muse and Grok Bot have additional requirements below.
 
 ## Cloud agent inboxes
 
-[Dot and Muse](/documentation/guides/experimental-agent-chat) require a host with
+[Dot, Muse and Grok Bot](/documentation/guides/experimental-agent-chat) require a host with
 asynchronous inbox support, a Convex provider that registers the inbox store
 and its matching deployed schema and functions. The older 0.0.33 templates
 alone do not provide this feature. Upgrade the three components together and

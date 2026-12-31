@@ -154,7 +154,7 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await expect(step(page)).toHaveAttribute('data-step', 'done', { timeout: 20_000 });
         await picture(page, '11-connected');
         await button(page, 'Open chat').click();
-        const agentName = dot ? 'ChatGPT Dot' : 'Grok';
+        const agentName = dot ? 'ChatGPT Dot' : 'Grok Bot';
         await expect(page.getByText('Message ' + agentName, { exact: true })).toBeVisible();
         await expect(box(page)).toBeFocused();
         const id = await page.locator('[data-cloud-agent]').getAttribute('data-cloud-agent');
