@@ -2847,6 +2847,23 @@ const performSend = async (
                     clearSubmittedDraft();
                 tabDrafts.discard(submittedTabId, submittedScope);
             } else if (!current || current !== saved) {
+                if (submittedTabId && saved && current && !hasDurableSendAcceptance(acceptance)) {
+                    // A later edit owns the live slot. Keep the refused message in Saved drafts.
+                    const archive = async () => {
+                        try { await tabDrafts.archiveUnsent(submittedTabId, saved, submittedScope); }
+                        catch {
+                            if (componentDisposed || submittedWorkspaceGeneration !== getWorkspaceGeneration() ||
+                                submittedScope.key !== tabDrafts.scope().key) return;
+                            toast.add({
+                                title: 'Couldn’t save the earlier message',
+                                description: 'Check browser storage and available space in Saved drafts.',
+                                color: 'warning', duration: 0,
+                                actions: [{ label: 'Retry save', onClick: archive }],
+                            });
+                        }
+                    };
+                    await archive();
+                }
                 // Detached attachment URLs no longer belong to a saved draft.
                 for (const file of submittedAttachments) {
                     if (!current?.attachments.some(item => item.url === file.url) &&

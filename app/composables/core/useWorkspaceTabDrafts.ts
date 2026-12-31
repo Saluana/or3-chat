@@ -730,6 +730,21 @@ export function useWorkspaceTabDrafts() {
     async function listVersions(scope = currentWorkspaceDraftScope()): Promise<WorkspaceDraftVersionRow[]> {
         return scope.db ? listDraftVersions(scope.db, scope.accountKey) : [];
     }
+    /** Keep a rejected submission separate from the newer draft in this tab. */
+    async function archiveUnsent(tabId: string, submitted: WorkspaceChatTabDraft, scope: WorkspaceDraftScope) {
+        const active = currentWorkspaceDraftScope();
+        if (active.key !== scope.key || active.db !== scope.db) return;
+        const draft = toPersisted(submitted);
+        const current = peek(tabId, scope);
+        if (draft === null) return;
+        if (!scope.db || !draft || hasUnsavedAttachments(submitted)) throw new Error('Could not save the unsent message.');
+        const live = current && toPersisted(current);
+        if (live && samePersistedContent(draft, live)) return;
+        await commitDraftVersion(scope.db, { account: scope.accountKey, tab: tabId,
+            writer: newId(), sequence: 1, draft, archiveOnly: true });
+        notifyVersionsChanged(scope.db, scope.accountKey);
+    }
+
     async function restoreVersion(tabId: string, version: WorkspaceDraftVersionRow, scope = currentWorkspaceDraftScope(), isCurrent: () => boolean = () => true): Promise<void> {
         if (!scope.db || version.account_key !== scope.accountKey) throw new Error('Draft account changed.');
         if (hasUnsavedAttachments(drafts.get(memoryKey(scope, tabId))?.draft)) {
@@ -796,7 +811,7 @@ export function useWorkspaceTabDrafts() {
     }
 
     return {
-        read, peek, load, isLoaded, preserveUnreadVersion, write, discard, discardAfter, clear, listVersions, restoreVersion, discardVersion, isComposerVersion,
+        read, peek, load, isLoaded, preserveUnreadVersion, write, discard, discardAfter, clear, listVersions, archiveUnsent, restoreVersion, discardVersion, isComposerVersion,
         versionsRevision: readonly(versionsRevision),
         hasSaveFailure: (tabId: string | undefined, scope = currentWorkspaceDraftScope()) =>
             Boolean(tabId && failedDrafts.has(memoryKey(scope, tabId))),

@@ -1833,6 +1833,56 @@ describe('ChatInputDropper', () => {
         }
     );
 
+    it.each(['rejected', 'accepted', 'retry'] as const)('preserves the next draft and archives only unsent work when typing overlaps admission (%s)', async outcome => {
+        const previous = process.client; process.client = true;
+        const workspace = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const drafts = useWorkspaceTabDrafts();
+        const tabId = crypto.randomUUID();
+        const admission = deferred<SendResult>();
+        const wrapper = mountComposer({
+            props: { loading: false, tabId, threadId: 'slow-admission' },
+            attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) => payload.registerResult(admission.promise) },
+        });
+        try {
+            await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            editor.commands.setContent('<p><strong>First</strong> message</p>');
+            const original = editor.getJSON();
+            await waitForSendEnabled(wrapper);
+            const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; captureDraft(): void };
+            const send = vm.triggerSend();
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+            editor.commands.setContent('New draft');
+            vm.captureDraft();
+            await drafts.flush();
+            if (outcome === 'retry') {
+                const recovery = await import('~/db/workspace-draft-recovery');
+                const fault = vi.spyOn(recovery, 'commitDraftVersion').mockRejectedValueOnce(new Error('Storage full'));
+                onTestFinished(() => fault.mockRestore());
+            }
+            admission.resolve(outcome !== 'accepted' ? { status: 'rejected', reason: 'context_full' }
+                : { status: 'accepted', requestId: 'r', userMessageId: 'u' });
+            await send;
+            if (outcome === 'retry') {
+                const notice = mockToastAdd.mock.calls.find(([value]) => value.title === 'Couldn’t save the earlier message');
+                expect(notice).toBeDefined();
+                await notice![0].actions[0].onClick();
+            }
+            await drafts.flush();
+            expect(editor.getText()).toBe('New draft');
+            expect(drafts.read(tabId)?.text).toBe('New draft');
+            const copies = (await drafts.listVersions()).filter(row => row.tab_id === tabId && !drafts.isComposerVersion(row));
+            if (outcome === 'accepted') expect(copies).toHaveLength(0);
+            else expect(copies.map(row => row.draft)).toMatchObject([{ text: 'First message', editorJson: original }]);
+            expect(wrapper.emitted('send')).toHaveLength(1);
+        } finally {
+            wrapper.unmount(); await clearDraftFixtures(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
+            await Dexie.delete(db.name); process.client = previous;
+        }
+    });
+
     it('discards the saved draft after durable acceptance without waiting for the stream', async () => {
         const terminal = deferred<SendResult>();
         const accepted = deferred<SendResult>();
