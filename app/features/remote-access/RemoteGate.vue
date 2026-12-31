@@ -6,7 +6,7 @@ import { useRemoteGate } from './useRemoteGate';
 
 const props = defineProps<{ fragment: ReturnType<typeof takeFragment>; ready: (session: SessionPayload) => void; cleanup: () => Promise<void> }>();
 const {
-    page, elsewhere, needsPairing, problem, busy, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
+    page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
     connect, owner, unlock, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
 } = useRemoteGate(props.fragment, props.ready, props.cleanup);
 const dialog = ref<HTMLDialogElement>();
@@ -69,7 +69,7 @@ watchEffect(() => {
                 <button v-if="!invited" class="secondary" :disabled="busy" @click="owner">Connect as owner</button>
             </template>
             <template v-else-if="page === 'unavailable'">
-                <button @click="connect">Try again</button>
+                <button :disabled="connecting" :aria-busy="connecting" @click="connect">Try again</button>
                 <button v-if="needsPairing" class="secondary" @click="forget">Forget this device</button>
                 <button v-else-if="!elsewhere" class="secondary" @click="end">Sign out</button>
             </template>

@@ -390,3 +390,33 @@ it.each([false, true])('keeps unsent restore input while the Mac sleeps and rech
         }, expect.anything());
     }
 });
+
+it.each([false, true])('does not restart a slow reconnect on repeated taps (automatic %s)', async automatic => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const pending = Promise.withResolvers<Response>();
+    const fetch = vi.fn().mockRejectedValueOnce(new TypeError('Mac asleep'))
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValueOnce(Response.json(host));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openOwner).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate();
+    expect(gate.page.value).toBe('unavailable');
+    if (automatic) await vi.advanceTimersByTimeAsync(1_000);
+    else void gate.connect();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(gate.connecting.value).toBe(true);
+    const signal = fetch.mock.calls[1]![1].signal as AbortSignal;
+    void gate.connect();
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(signal.aborted).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    pending.resolve(Response.json(host));
+    await flushPromises();
+    expect(ready).toHaveBeenCalledOnce();
+    expect(gate.page.value).toBe('workspace');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(gate.connecting.value).toBe(false);
+});

@@ -25,6 +25,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     const page = ref<Page>('connecting');
     const problem = ref('');
     const busy = ref(false);
+    const connecting = ref(false);
     const code = ref('');
     const challenge = shallowRef<Unlock>();
     const pin = ref('');
@@ -60,6 +61,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         clearTimeout(timer);
         controller?.abort();
         controller = undefined;
+        connecting.value = false;
         confirmTransport = undefined;
         setRemoteTransport(null);
         answer = undefined;
@@ -301,8 +303,10 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     }
 
     async function connect() {
-        if (ending) return;
+        // The retry screen stays visible during backoff and slow automatic attempts.
+        if (ending || connecting.value) return;
         stop();
+        connecting.value = true;
         needsPairing.value = elsewhere.value = shouldRetry = false;
         if (!attempts) {
             page.value = 'connecting';
@@ -358,6 +362,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             if (session.session?.authenticated || role === 'owner') accept(session, signal);
             else await member(session, signal);
         } catch (error) { failed(error, signal); }
+        finally { if (!signal.aborted) connecting.value = false; }
     }
 
     async function leave(forget: boolean, reauthenticate = false) {
@@ -401,7 +406,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     });
 
     return {
-        page, elsewhere, needsPairing, problem, busy, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
+        page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
         connect, owner, unlock, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
     };
 }
