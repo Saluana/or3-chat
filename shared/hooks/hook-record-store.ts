@@ -1,3 +1,5 @@
+import { DEFAULT_PRIORITY } from './hook-dispatch';
+import { compareRecords, globToRegExp, HookIndex } from './hook-index';
 import { ActivationTable } from '../plugins/activation-table';
 import type { HookFn, HookKind } from './hook-engine-core';
 
@@ -79,34 +81,17 @@ type StoredHookRecord = Omit<HookRecord, 'lifecycleState'> & {
     readonly matcher?: RegExp;
 };
 
-type KindBuckets = {
-    readonly exact: Map<string, StoredHookRecord[]>;
-    readonly wildcards: StoredHookRecord[];
-    readonly exactGenerations: Map<string, number>;
-    wildcardGeneration: number;
-};
+class KindBuckets extends HookIndex<StoredHookRecord> {
+    readonly exactGenerations = new Map<string, number>();
+    wildcardGeneration = 0;
+}
 
 type CachedDispatchPlan = HookDispatchPlanCacheEntry & {
     readonly records: readonly HookRecord[];
 };
 
-const DEFAULT_PRIORITY = 10;
 const VALID_HOOK_KINDS = new Set<unknown>(['action', 'filter']);
 export const HOOK_DISPATCH_PLAN_CACHE_CAPACITY = 1_024;
-
-function globToRegExp(glob: string): RegExp {
-    const escaped = glob
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '.*');
-    return new RegExp(`^${escaped}$`);
-}
-
-function compareRecords(
-    left: StoredHookRecord,
-    right: StoredHookRecord,
-): number {
-    return left.priority - right.priority || left.sequence - right.sequence;
-}
 
 function insertSorted(
     records: StoredHookRecord[],
@@ -122,15 +107,6 @@ function insertSorted(
     records.splice(low, 0, record);
 }
 
-function createBuckets(): KindBuckets {
-    return {
-        exact: new Map(),
-        wildcards: [],
-        exactGenerations: new Map(),
-        wildcardGeneration: 0,
-    };
-}
-
 /**
  * Owner-aware hook storage. Legacy records are immediately visible; managed
  * records become visible only while their owner is current in ActivationTable.
@@ -138,8 +114,8 @@ function createBuckets(): KindBuckets {
 export class HookRecordStore {
     readonly #activationTable: ActivationTable;
     readonly #buckets: Record<HookKind, KindBuckets> = {
-        action: createBuckets(),
-        filter: createBuckets(),
+        action: new KindBuckets(),
+        filter: new KindBuckets(),
     };
     readonly #recordsByOwner = new Map<symbol, Set<StoredHookRecord>>();
     readonly #stagedOwners = new Set<symbol>();
@@ -266,14 +242,7 @@ export class HookRecordStore {
             return cached.records;
         }
 
-        const matches = (buckets.exact.get(name) ?? []).filter((record) =>
-            this.#isVisible(record),
-        );
-        for (const record of buckets.wildcards) {
-            if (record.matcher!.test(name) && this.#isVisible(record))
-                matches.push(record);
-        }
-        matches.sort(compareRecords);
+        const matches = buckets.matching(name, record => this.#isVisible(record));
         const records = Object.freeze(
             matches.map((record) => this.#publicRecord(record)),
         );
@@ -299,27 +268,10 @@ export class HookRecordStore {
         priority?: number;
     }): number {
         const buckets = this.#buckets[input.kind];
-        const matches = (record: StoredHookRecord) =>
-            record.visibility === 'legacy-visible' &&
-            record.name === input.name &&
-            record.fn === input.fn &&
-            (input.priority === undefined ||
-                record.priority === input.priority);
-
-        if (input.name.includes('*')) {
-            let candidate: StoredHookRecord | undefined;
-            for (const record of buckets.wildcards) {
-                if (!matches(record)) continue;
-                if (!candidate || record.sequence < candidate.sequence)
-                    candidate = record;
-            }
-            if (!candidate) return 0;
-            this.#removeRecord(candidate);
-            return 1;
-        }
-
-        const records = buckets.exact.get(input.name) ?? [];
-        const removing = records.filter(matches);
+        const removing = buckets.forRemoval(
+            input.name, input.fn, input.priority,
+            record => record.visibility === 'legacy-visible',
+        );
         for (const record of removing) this.#removeRecord(record);
         return removing.length;
     }
@@ -349,25 +301,7 @@ export class HookRecordStore {
 
     has(kind: HookKind, name?: string, fn?: HookFn): boolean | number {
         if (!name) return this.visibleCount(kind) > 0;
-        const buckets = this.#buckets[kind];
-        if (fn) {
-            const candidates = [
-                ...(buckets.exact.get(name) ?? []),
-                ...buckets.wildcards.filter((record) => record.name === name),
-            ]
-                .filter((record) => record.fn === fn && this.#isVisible(record))
-                .sort((left, right) => left.sequence - right.sequence);
-            return candidates[0]?.priority ?? false;
-        }
-        return (
-            (buckets.exact.get(name) ?? []).some((record) =>
-                this.#isVisible(record),
-            ) ||
-            buckets.wildcards.some(
-                (record) =>
-                    record.matcher!.test(name) && this.#isVisible(record),
-            )
-        );
+        return this.#buckets[kind].has(name, fn, record => this.#isVisible(record));
     }
 
     visibleCount(kind?: HookKind): number {

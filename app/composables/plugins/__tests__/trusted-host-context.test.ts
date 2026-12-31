@@ -1,5 +1,6 @@
 import { Extension } from '@tiptap/core';
 import { createHookEngine } from '~/core/hooks/hooks';
+import { createAppHookEngine } from '~/core/hooks/runtime-kernel';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine } from '~/core/hooks/useHooks';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -397,6 +398,29 @@ describe('trusted host context', () => {
         expect(changes).toEqual(['workspace-two']);
         await trusted.dispose();
         expect(stop).toHaveBeenCalledOnce();
+    });
+
+    it.each(['v1', 'v2'] as const)('delivers and disposes Workflows subscriptions through the %s engine', async (version) => {
+        const { createTrustedHostContext } = await import('../trusted-host-context');
+        const engine = createAppHookEngine(version);
+        const trusted = createTrustedHostContext({
+            pluginId: 'fixture.workflow', version: '1.0.0', grants: ['hooks.register'],
+            subscribeHook: (name, kind, callback, options) =>
+                engine.on(name, callback, { kind, priority: options?.priority }),
+        });
+        const seen: string[] = [];
+        const action = 'ai.chat.send:action:before';
+        const filter = 'ai.chat.messages:filter:before_send';
+        trusted.context.hooks.onAction(action, () => { seen.push('workflow'); }, { priority: 100 });
+        trusted.context.hooks.onFilter(filter, async (value: string) => value + ':workflow');
+        engine.addAction(action, () => seen.push('host'));
+        await engine.doAction(action, { assistant: { id: 'a', streamId: 's' } });
+        expect(seen).toEqual(['host', 'workflow']);
+        await expect(engine.applyFilters(filter, 'input')).resolves.toBe('input:workflow');
+        await trusted.dispose();
+        await engine.doAction(action);
+        expect(seen).toEqual(['host', 'workflow', 'host']);
+        expect(engine.hasFilter(filter)).toBe(false);
     });
 
     it('forwards approved chat hooks and stops them with the plugin', async () => {

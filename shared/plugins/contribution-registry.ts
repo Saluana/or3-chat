@@ -65,6 +65,8 @@ export class ContributionRegistry<
     readonly #now: () => number;
     readonly #recordsByOwner = new Map<symbol, Map<string, StoredRecord<T, TMetadata>>>();
     readonly #legacyById = new Map<string, StoredRecord<T, TMetadata>>();
+    // Order is reserved before metadata is evaluated, even if registration
+    // throws. Only successful registrations belong in the visible ID index.
     readonly #legacyProjectionOrderById = new Map<string, number>();
     readonly #listeners = new Set<() => void>();
     readonly #unsubscribeActivation: () => void;
@@ -178,28 +180,20 @@ export class ContributionRegistry<
             id,
             owner,
             isCurrent: () => this.#legacyById.get(id)?.owner === owner,
-            remove: () => {
-                this.#legacyById.delete(id);
-                this.#legacyProjectionOrderById.delete(id);
-                this.#recordsByOwner.delete(owner);
-                this.#publishProjection();
-            },
+            remove: () => this.unregisterLegacy(id),
         });
     }
 
     unregisterLegacy(id: string): boolean {
-        return this.unregisterLegacyBatch([id]) > 0;
+        if (!this.#deleteLegacy(id)) return false;
+        this.#publishProjection();
+        return true;
     }
 
     unregisterLegacyBatch(ids: readonly string[]): number {
         let removed = 0;
         for (const id of new Set(ids)) {
-            const record = this.#legacyById.get(id);
-            if (!record) continue;
-            this.#legacyById.delete(id);
-            this.#legacyProjectionOrderById.delete(id);
-            this.#recordsByOwner.delete(record.owner);
-            removed += 1;
+            if (this.#deleteLegacy(id)) removed += 1;
         }
         if (removed) this.#publishProjection();
         return removed;
@@ -222,8 +216,7 @@ export class ContributionRegistry<
         );
         for (const record of records.values()) {
             if (record.visibility === 'legacy-visible' && this.#legacyById.get(record.id)?.owner === owner) {
-                this.#legacyById.delete(record.id);
-                this.#legacyProjectionOrderById.delete(record.id);
+                this.#deleteLegacy(record.id);
             }
         }
         this.#recordsByOwner.delete(owner);
@@ -265,6 +258,15 @@ export class ContributionRegistry<
     dispose(): void {
         this.#unsubscribeActivation();
         this.#listeners.clear();
+    }
+
+    #deleteLegacy(id: string): boolean {
+        const record = this.#legacyById.get(id);
+        if (!record) return false;
+        this.#legacyById.delete(id);
+        this.#legacyProjectionOrderById.delete(id);
+        this.#recordsByOwner.delete(record.owner);
+        return true;
     }
 
     #isRecordCurrent(record: StoredRecord<T, TMetadata>): boolean {

@@ -3,10 +3,10 @@ import { createTypedAdminHookEngine } from '../typed-hooks';
 import { createHookEngine } from '../hook-engine';
 import { createServerHookEngine } from '../runtime-kernel';
 
-describe('server hook runtime kernel lifetimes', () => {
-    it('creates isolated V2 engines for specialized server owners', async () => {
-        const authOwner = createServerHookEngine('v2');
-        const adminOwner = createServerHookEngine('v2');
+describe.each(['v1', 'v2'] as const)('server hook runtime kernel lifetimes (%s)', (version) => {
+    it('creates isolated engines for specialized server owners', async () => {
+        const authOwner = createServerHookEngine(version);
+        const adminOwner = createServerHookEngine(version);
         const callback = vi.fn();
         authOwner.addAction('server.action', callback);
 
@@ -15,12 +15,12 @@ describe('server hook runtime kernel lifetimes', () => {
 
         expect(authOwner).not.toBe(adminOwner);
         expect(callback).toHaveBeenCalledTimes(1);
-        expect('_runtimeV2' in authOwner).toBe(true);
-        expect('_runtimeV2' in adminOwner).toBe(true);
+        expect('_runtimeV2' in authOwner).toBe(version === 'v2');
+        expect('_runtimeV2' in adminOwner).toBe(version === 'v2');
     });
 
-    it('preserves typed admin wrappers and filter-kind inference over V2', async () => {
-        const engine = createServerHookEngine('v2');
+    it('preserves typed admin wrappers and filter-kind inference', async () => {
+        const engine = createServerHookEngine(version);
         const typed = createTypedAdminHookEngine(engine);
         const filter = vi.fn((value: unknown) => value);
         const dispose = engine.on('admin.demo:filter:value', filter);
@@ -35,6 +35,6 @@ describe('server hook runtime kernel lifetimes', () => {
 
     it('retains V1 as the exported production factory until startup cutover', () => {
         expect('_runtimeV2' in createHookEngine()).toBe(false);
-        expect('_runtimeV2' in createServerHookEngine('v2')).toBe(true);
+        expect('_runtimeV2' in createServerHookEngine(version)).toBe(version === 'v2');
     });
 });

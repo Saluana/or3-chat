@@ -1,12 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-    createSsrHookEngine,
-} from '../runtime-kernel';
+import { createSsrHookEngine } from '../runtime-kernel';
 
-describe('app hook runtime kernel lifetimes', () => {
-    it('creates request-local V2 engines for SSR', async () => {
-        const first = createSsrHookEngine('v2');
-        const second = createSsrHookEngine('v2');
+describe.each(['v1', 'v2'] as const)('app hook runtime kernel lifetimes (%s)', (version) => {
+    it('creates request-local engines for SSR', async () => {
+        const first = createSsrHookEngine(version);
+        const second = createSsrHookEngine(version);
         const callback = vi.fn();
         first.addAction('ssr.action', callback);
 
@@ -18,5 +16,4 @@ describe('app hook runtime kernel lifetimes', () => {
         expect(first._diagnostics.callbacks()).toBe(1);
         expect(second._diagnostics.callbacks()).toBe(0);
     });
-
 });
