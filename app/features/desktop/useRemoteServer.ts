@@ -8,11 +8,13 @@ export function useRemoteServer(active: Ref<boolean>) {
     const status = ref<RemoteAccessStatus>();
     const pending = ref<RemoteAccessAction>();
     const failed = ref<RemoteAccessAction>();
+    const copyFailed = ref(false);
+    function clearCopyFailure() { copyFailed.value = false; }
     const statusFailed = ref(false);
     const error = computed(() => {
         if (statusFailed.value) return 'Couldn’t reach OR3 on this Mac. Try again.';
+        if (copyFailed.value) return 'Couldn’t copy the remote link. Try again.';
         if (!failed.value) return '';
-        if (failed.value === 'copy') return 'Couldn’t copy the remote link. Try again.';
         return 'Couldn’t confirm that change. Check the setting and try again.';
     });
     const open = ref(false);
@@ -38,6 +40,7 @@ export function useRemoteServer(active: Ref<boolean>) {
         ++generation;
         clearTimeout(refresh);
         pending.value = failed.value = undefined;
+        clearCopyFailure();
         statusFailed.value = false;
     }
     async function act(action: RemoteAccessAction = 'status', id?: string) {
@@ -46,7 +49,8 @@ export function useRemoteServer(active: Ref<boolean>) {
         clearTimeout(refresh);
         if (action !== 'status') {
             pending.value = action;
-            failed.value = undefined;
+            clearCopyFailure();
+            if (action !== 'copy') failed.value = undefined;
             statusFailed.value = false;
         }
         try {
@@ -54,14 +58,17 @@ export function useRemoteServer(active: Ref<boolean>) {
             if (generation !== mine) return;
             // A poll can confirm reachability, but not that an earlier action succeeded.
             statusFailed.value = false;
-            if (next.problem || next.state !== status.value?.state || next.mode !== status.value.mode)
+            if (next.problem || next.state !== status.value?.state || next.mode !== status.value.mode) {
                 failed.value = undefined;
+                clearCopyFailure();
+            }
             status.value = next;
             return next;
         } catch {
             // The invitation prompt must also explain that sharing remains on.
             if (generation !== mine) return;
             if (action === 'status') statusFailed.value = true;
+            else if (action === 'copy') copyFailed.value = true;
             else if (action !== 'invite') failed.value = action;
         } finally {
             if (generation === mine) {
@@ -90,6 +97,6 @@ export function useRemoteServer(active: Ref<boolean>) {
             await act('pair');
         }
     }
-    return { status, supported, pending, open, enabled, ready, summary, act, show, close, error, statusFailed };
+    return { status, supported, pending, open, enabled, ready, summary, act, show, close, error, statusFailed, clearCopyFailure };
 }
 export type RemoteServer = ReturnType<typeof useRemoteServer>;

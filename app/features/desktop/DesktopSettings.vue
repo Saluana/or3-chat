@@ -28,12 +28,15 @@ const copyIcon = useIcon('ui.copy');
 const checkIcon = useIcon('ui.check');
 const externalIcon = useIcon('ui.open-external');
 const copied = ref<'local' | 'remote'>();
+const copyFailure = ref('');
 const remoteCopied = computed(() => copied.value === 'remote');
 const localCopied = computed(() => copied.value === 'local');
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 function clearCopy() {
     clearTimeout(copyTimer);
     copied.value = undefined;
+    copyFailure.value = '';
+    remote.clearCopyFailure();
 }
 function confirmCopy(address: 'local' | 'remote') {
     copied.value = address;
@@ -74,20 +77,21 @@ async function manage(action: LocalServerAction) {
     if (!managed.value || !bridge?.manageLocalServer || busy.value) return;
     clearCopy();
     pending.value = action;
-    notice.value = failure.value = '';
+    const report = action === 'copy' ? copyFailure : failure;
+    if (action !== 'copy') notice.value = failure.value = '';
     try {
         const result = await bridge.manageLocalServer(action);
         if (result === 'cancelled') return;
-        if (result === 'rolled-back') failure.value = 'Restore failed. Your previous server data is back in place.';
-        else if (result === 'restore-restart') failure.value = 'Backup restored. Restart OR3 to finish opening your workspace.';
-        else if (result !== 'ok') failure.value = action === 'backup' ? 'Couldn’t save the backup. Choose a new filename and try again.'
+        if (result === 'rolled-back') report.value = 'Restore failed. Your previous server data is back in place.';
+        else if (result === 'restore-restart') report.value = 'Backup restored. Restart OR3 to finish opening your workspace.';
+        else if (result !== 'ok') report.value = action === 'backup' ? 'Couldn’t save the backup. Choose a new filename and try again.'
             : action === 'restore' ? 'Couldn’t restore this backup. Check that it belongs to this installation.'
             : 'Couldn’t complete that action. Try again.';
         else if (action === 'copy') confirmCopy('local');
         else if (action === 'backup') notice.value = 'Backup saved.';
         else if (action === 'restore') notice.value = 'Backup restored.';
     } catch {
-        failure.value = 'Couldn’t reach the Mac app. Try again.';
+        report.value = 'Couldn’t reach the Mac app. Try again.';
     } finally {
         if (action !== 'copy') await server.refresh();
         pending.value = undefined;
@@ -233,7 +237,7 @@ const switches = computed(() => [
                 </div>
                 <span class="sr-only" role="status">{{ remoteCopied ? 'Remote link copied.' : localCopied ? 'Server address copied.' : '' }}</span>
                 <p v-if="doing === 'signing-in'" class="dashboard-list-footnote" role="status">Continue in your browser.</p>
-                <p v-if="problem || failure" role="alert" class="dashboard-list-footnote text-error">{{ problem || failure }}</p>
+                <p v-if="problem || copyFailure || failure" role="alert" class="dashboard-list-footnote text-error">{{ problem || copyFailure || failure }}</p>
                 <p v-else-if="notice" class="dashboard-list-footnote" role="status">{{ notice }}</p>
             </section>
 

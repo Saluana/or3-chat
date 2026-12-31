@@ -880,10 +880,30 @@ describe('Mac app settings', () => {
             await flushPromises();
             expect(copyRemote.text()).toBe('Copy remote link');
             expect(wrapper.text()).not.toContain('Remote link copied.');
+            expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t copy');
+            await copyLocal.trigger('click');
+            await flushPromises();
+            expect(copyLocal.text()).toContain('Copied');
         } else {
             expect(wrapper.text()).not.toContain('Server address copied.');
             expect(wrapper.get('[role=alert]').text()).toContain('Try again');
+            await copyRemote.trigger('click');
+            await flushPromises();
+            expect(copyRemote.text()).toBe('Copied');
         }
+        expect(wrapper.find('[role=alert]').exists()).toBe(false);
+
+        // Clipboard feedback must not dismiss unrelated server failures.
+        await wrapper.get('[data-remote-back]').trigger('click');
+        await wrapper.get('[data-server-actions]').trigger('click');
+        local.mockRejectedValueOnce(new Error('Backup unavailable'));
+        await wrapper.get('[data-local=backup]').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t reach');
+        await copyRemote.trigger('click');
+        await flushPromises();
+        expect(copyRemote.text()).toBe('Copied');
+        expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t reach');
     });
 
     it.each(['authorizing', 'ready'])('keeps an unconfirmed Mac action visible through passive status polls (%s)', async state => {
