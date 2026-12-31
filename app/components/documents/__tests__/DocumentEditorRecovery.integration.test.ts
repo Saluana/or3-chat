@@ -117,8 +117,7 @@ it('does not turn a pane conflict into historical text and a staged historical t
     const recover = () => wrapper.findAll('button').find(button => button.text() === 'Save local copy and reload')!.trigger('click');
     await recover();
     await vi.waitFor(() => expect(wrapper.text()).toContain('Your local edits were saved as'));
-    // The peer flush may still be refreshing the record as the copy commits.
-    if (wrapper.text().includes('could not be reloaded')) await recover();
+    expect(wrapper.text()).toContain('The original has been reloaded.');
     await vi.waitFor(() => expect(editor.getText()).toBe('Peer pane edit'));
     const copies = await db.posts.where('postType').equals('doc').and(item => item.id !== id).toArray();
     expect(copies).toHaveLength(1);

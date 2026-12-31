@@ -578,6 +578,37 @@ it('keeps a newer draft after a copy commits and retries a failed write for that
     expect(store.useDocumentState(id, db).pendingTitle).toBeUndefined();
 });
 
+it.each(['identical', 'changed'] as const)('checks the contents of a concurrent %s refresh during pane recovery', async mode => {
+    const store = await import('../useDocumentsStore');
+    const db = { name: 'copy-refresh-' + mode } as import('~/db/client').Or3DB;
+    const id = 'refresh-' + mode;
+    const content = { type: 'doc' as const, content: [] };
+    const base = { id, title: 'Base', content, created_at: 1, updated_at: 1, deleted: false };
+    const copy = { ...base, id: 'copy', title: 'Local (recovered copy)' };
+    const draft = { title: 'Local', content };
+    const get = vi.mocked(documentsDb.getDocumentInDb).mockResolvedValueOnce(base);
+    const create = vi.mocked(documentsDb.createDocumentInDb).mockClear().mockResolvedValueOnce(copy);
+    await store.loadDocument(id, db);
+    store.setDocumentEditorConflict(id, 'tab', { ...draft, baselineTitle: base.title, baselineContent: content }, db);
+    get.mockImplementationOnce(async () => {
+        get.mockResolvedValueOnce({ ...base, content: { ...content }, title: mode === 'changed' ? 'Peer title' : 'Base' });
+        await store.refreshDocument(id, db);
+        return base;
+    });
+    const result = store.saveDocumentRecoveryCopy(id, draft, { conflictOwner: 'tab', isCurrent: () => true }, db);
+    const state = store.useDocumentState(id, db);
+    if (mode === 'changed') {
+        await expect(result).rejects.toThrow('Newer edits');
+        expect(state.record?.title).toBe('Peer title');
+        expect(state.editorConflicts?.has('tab')).toBe(true);
+        store.setDocumentEditorConflict(id, 'tab', undefined, db);
+    } else {
+        await expect(result).resolves.toEqual(copy);
+        expect(state.editorConflicts?.has('tab')).toBe(false);
+    }
+    expect(create).toHaveBeenCalledOnce();
+});
+
 it('transfers peer image intake once and keeps the journal until a current reload succeeds', async () => {
     const store = await import('../useDocumentsStore');
     const db = { name: 'copy-peer' } as import('~/db/client').Or3DB;

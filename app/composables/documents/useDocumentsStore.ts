@@ -713,7 +713,14 @@ export async function saveDocumentRecoveryCopy(
             options.onRecoveryCopy?.(copy);
         }
     }
-    if (!options.isCurrent() || st.nextGeneration !== generation || st.record !== record || st.flushPromise
+    // A live query following a peer flush can republish the exact same row
+    // while the copy commits. Accept only when all three snapshots agree.
+    let recordChanged = st.record !== record;
+    if (recordChanged && record && st.record && latest) {
+        const original = JSON.stringify(toRaw(record));
+        recordChanged = JSON.stringify(toRaw(st.record)) !== original || JSON.stringify(latest) !== original;
+    }
+    if (!options.isCurrent() || st.nextGeneration !== generation || recordChanged || st.flushPromise
         || copies.get(owner) !== receipt || (owner && st.editorConflicts?.get(owner) !== conflict)) {
         throw new Error(`Recovery copy saved as “${copy.title}”. Newer edits remain in the original buffer.`);
     }

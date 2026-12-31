@@ -213,6 +213,9 @@ History lists versions by successful save time. Reloading the app can lose
 versions that have never reached storage.
 The current document still follows normal sync ordering; the saved version can
 be inspected and restored through the existing History controls.
+Saving a local copy can finish in one attempt if a background refresh returns
+the same original record during recovery. A changed original still keeps the
+draft available for review and retry.
 Conflict comparisons normalize the editor's automatically appended empty paragraph
 after a final code block, list or other non-paragraph block. That structural
 normalization does not count as another writer's edit or block the first save of
