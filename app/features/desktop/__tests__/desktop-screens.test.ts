@@ -795,6 +795,15 @@ describe('Mac app settings', () => {
         Object.assign(bridge, { remoteAccess: remote });
         const wrapper = mountIn(DesktopSettings);
         await see(() => expect(wrapper.find('[data-remote-access]').exists()).toBe(true));
+        expect(wrapper.get('[data-server-actions]').attributes('aria-expanded')).toBe('false');
+        const entry = wrapper.get<HTMLButtonElement>('[data-remote-access]');
+        expect(entry.isVisible()).toBe(true);
+        entry.element.focus();
+        await entry.trigger('click');
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-remote-back]').element));
+        await wrapper.get('[data-remote-back]').trigger('keydown', { key: 'Escape' });
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-remote-access]').element));
+        expect(wrapper.get('[data-server-actions]').attributes('aria-expanded')).toBe('false');
         await wrapper.get('[data-server-actions]').trigger('click');
         await wrapper.get('[data-remote-access]').trigger('click');
         await see(() => expect(wrapper.find('[data-remote-enable]').exists()).toBe(true));

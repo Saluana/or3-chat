@@ -90,7 +90,6 @@ function backToActions() {
     void refocus(section.value, '[data-remote-access]');
 }
 watch(remoteOpen, open => { if (open) void refocus(section.value, '[data-remote-back]'); });
-watch(expanded, value => { if (!value) remote.close(); });
 /** Sign in turns into Cancel, and then into what can be done with the server. */
 watch(doing, now => {
     if (now === 'signing-in') void refocus(section.value, '[data-cancel-sign-in]');
@@ -188,7 +187,11 @@ const switches = computed(() => [
                     <DashboardListRow v-if="managed && !running" icon-token="glyph.power" label="Start server" description="Start the server and reopen your workspace." data-local="start" :disabled="busy" @click="manage('start')">
                         <template #trailing><span /></template>
                     </DashboardListRow>
-                    <DashboardListRow v-if="managed" icon-token="external-agent.server" label="Server and backups"
+                    <DesktopRemoteAccess v-if="remoteOpen && remoteSupported" :remote="remote" :busy="busy"
+                        @back="backToActions" @copy-local="manage('copy')" />
+                    <DashboardListRow v-else-if="remoteSupported" data-remote-access icon-token="glyph.smartphone"
+                        label="Remote access" :description="remoteSummary" :disabled="busy" @click="remote.show" />
+                    <DashboardListRow v-if="managed && !remoteOpen" icon-token="external-agent.server" label="Server and backups"
                         :description="expanded ? undefined : running ? 'Dashboard, credentials and maintenance' : 'Back up, restore or remove this server'"
                         @keydown.esc="collapse"
                         data-server-actions :aria-expanded="expanded" :aria-controls="`${ids}-actions`" @click="expanded = !expanded">
@@ -197,28 +200,22 @@ const switches = computed(() => [
                                 :class="{ 'rotate-90': expanded }" aria-hidden="true" />
                         </template>
                     </DashboardListRow>
-                    <div v-if="managed" v-show="expanded" :id="`${ids}-actions`" class="desktop-settings__controls"
+                    <div v-if="managed" v-show="expanded && !remoteOpen" :id="`${ids}-actions`" class="desktop-settings__controls"
                         role="group" aria-label="Local server controls" @keydown.esc="collapse">
-                        <DesktopRemoteAccess v-if="remoteOpen && remoteSupported" :remote="remote" :busy="busy"
-                            @back="backToActions" @copy-local="manage('copy')" />
-                        <template v-else>
-                            <DashboardListRow v-if="remoteSupported" data-remote-access label="Remote access"
-                                :description="remoteSummary" :disabled="busy" @click="remote.show" />
-                            <DashboardListRow v-for="item in visibleActions" :key="item.action"
-                                :label="item.label" :description="item.hint"
-                                :data-local="item.action" :disabled="busy" @click="manage(item.action)">
-                                <template #trailing>
-                                    <span v-if="pending === item.action" class="dashboard-list-value" role="status">Working…</span>
-                                    <UIcon v-else-if="item.action === 'admin'" :name="externalIcon" class="dashboard-list-chevron" aria-hidden="true" />
-                                    <UIcon v-else-if="item.action === 'credentials'" :name="disclosureIcon" class="dashboard-list-chevron" aria-hidden="true" />
-                                    <span v-else aria-hidden="true" />
-                                </template>
-                            </DashboardListRow>
-                            <DashboardListRow danger label="Remove" description="Sign out and keep local files"
-                                data-forget-server :disabled="busy" @click="forget">
-                                <template #trailing><span /></template>
-                            </DashboardListRow>
-                        </template>
+                        <DashboardListRow v-for="item in visibleActions" :key="item.action"
+                            :label="item.label" :description="item.hint"
+                            :data-local="item.action" :disabled="busy" @click="manage(item.action)">
+                            <template #trailing>
+                                <span v-if="pending === item.action" class="dashboard-list-value" role="status">Working…</span>
+                                <UIcon v-else-if="item.action === 'admin'" :name="externalIcon" class="dashboard-list-chevron" aria-hidden="true" />
+                                <UIcon v-else-if="item.action === 'credentials'" :name="disclosureIcon" class="dashboard-list-chevron" aria-hidden="true" />
+                                <span v-else aria-hidden="true" />
+                            </template>
+                        </DashboardListRow>
+                        <DashboardListRow danger label="Remove" description="Sign out and keep local files"
+                            data-forget-server :disabled="busy" @click="forget">
+                            <template #trailing><span /></template>
+                        </DashboardListRow>
                     </div>
                 </div>
                 <span class="sr-only" role="status">{{ remoteCopied ? 'Remote link copied.' : copied ? 'Server address copied.' : '' }}</span>

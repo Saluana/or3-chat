@@ -28,7 +28,7 @@ async function share() {
 <template>
     <div class="remote-settings" @keydown.esc.stop.prevent="$emit('back')">
         <div class="flex items-center gap-2">
-            <UButton color="neutral" variant="ghost" :icon="backIcon" aria-label="Back to server controls" data-remote-back @click="$emit('back')" />
+            <UButton color="neutral" variant="ghost" :icon="backIcon" aria-label="Back to settings" data-remote-back @click="$emit('back')" />
             <h3 class="text-sm font-medium">Remote access</h3>
         </div>
         <p v-if="error || status?.problem" role="alert" class="text-error text-sm">{{ summary }}</p>
