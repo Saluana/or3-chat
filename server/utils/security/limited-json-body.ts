@@ -3,6 +3,7 @@ import {
     createError,
     getHeader,
     readBody,
+    setResponseHeader,
     type H3Event,
 } from 'h3';
 
@@ -23,14 +24,46 @@ export const STORAGE_CONTROL_BODY_LIMIT_BYTES = 16 * 1024;
  */
 export const MODEL_REQUEST_BODY_LIMIT_BYTES = policyNumber('chat.generation.maxRequestBodyMiB', 128) * 1024 * 1024;
 
-/** True for the error `readLimitedJsonBody` throws when a body exceeds its limit. */
-export function isPayloadTooLargeError(error: unknown): boolean {
-    return (
-        typeof error === 'object' &&
-        error !== null &&
-        (error as { statusCode?: unknown }).statusCode === 413
-    );
+/** A process-wide ceiling on the request bytes held for callers without an account. */
+export function createBodyBudget(totalBytes: number) {
+    let held = 0;
+    return {
+        /** One request's share. Release it when the request ends, however it ends. */
+        claim(event: H3Event) {
+            let own = 0;
+            let released = false;
+            return {
+                add(bytes: number): void {
+                    // A read still running after release must not hold bytes again.
+                    if (released || held + bytes > totalBytes) {
+                        setResponseHeader(event, 'Retry-After', 5);
+                        throw createError({
+                            statusCode: 503,
+                            statusMessage: 'The server is busy receiving other requests. Try again shortly.',
+                        });
+                    }
+                    held += bytes;
+                    own += bytes;
+                },
+                release(): void {
+                    released = true;
+                    held -= own;
+                    own = 0;
+                },
+            };
+        },
+    };
 }
+
+/**
+ * Without accounts nobody can be refused before their body arrives, so their
+ * model and media bodies share this much memory. Twice the request limit fits
+ * one largest gzip request: its compressed and decoded bytes both count.
+ */
+export const anonymousModelBodies = createBodyBudget(2 * MODEL_REQUEST_BODY_LIMIT_BYTES);
+
+/** A stalled upload must give its bytes back. The total matches Node's default request timeout. */
+export const ANONYMOUS_UPLOAD_DEADLINE = { idleMs: 30_000, totalMs: 5 * 60_000 };
 
 /**
  * Reads a small anonymous JSON request without allowing the framework's
@@ -39,7 +72,13 @@ export function isPayloadTooLargeError(error: unknown): boolean {
 export async function readLimitedJsonBody<T>(
     event: H3Event,
     maxBytes = CONNECT_PUBLIC_BODY_LIMIT_BYTES,
-    options: { allowGzip?: boolean } = {}
+    options: {
+        allowGzip?: boolean;
+        /** Sees every chunk, received and decompressed, before it is kept. Throws to stop. */
+        onBytes?: (bytes: number) => void;
+        /** Longest wait for the next chunk, and for the whole upload. */
+        deadline?: { idleMs: number; totalMs: number };
+    } = {}
 ): Promise<T> {
     const encoding = (getHeader(event, 'content-encoding') ?? 'identity').trim().toLowerCase();
     if (encoding !== 'identity' && !(options.allowGzip && encoding === 'gzip')) {
@@ -47,10 +86,12 @@ export async function readLimitedJsonBody<T>(
     }
     const decode = async (bytes: Uint8Array): Promise<T> => {
         if (encoding === 'identity') return parseJSON<T>(new TextDecoder().decode(bytes));
-        const chunks: Uint8Array[] = [];
+        // Decoded as it arrives, so the expanded bytes are never also joined into one buffer.
+        const decoder = new TextDecoder();
+        let text = '';
         let length = 0;
         try {
-            const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream('gzip'));
+            const stream = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream('gzip'));
             const reader = stream.getReader();
             try {
                 for (;;) {
@@ -58,17 +99,16 @@ export async function readLimitedJsonBody<T>(
                     if (done) break;
                     length += value.byteLength;
                     if (length > maxBytes) { await reader.cancel(); throw payloadTooLarge(); }
-                    chunks.push(value);
+                    options.onBytes?.(value.byteLength);
+                    text += decoder.decode(value, { stream: true });
                 }
             } finally { reader.releaseLock(); }
         } catch (error) {
-            if (isPayloadTooLargeError(error)) throw error;
+            // A refusal keeps its status; anything else is a broken gzip stream.
+            if (error !== null && typeof error === 'object' && 'statusCode' in error) throw error;
             throw createError({ statusCode: 400, statusMessage: 'Invalid gzip body.' });
         }
-        const decoded = new Uint8Array(length);
-        let offset = 0;
-        for (const chunk of chunks) { decoded.set(chunk, offset); offset += chunk.byteLength; }
-        return parseJSON<T>(new TextDecoder().decode(decoded));
+        return parseJSON<T>(text + decoder.decode());
     };
     const declared = getHeader(event, 'content-length');
     if (declared) {
@@ -95,10 +135,26 @@ export async function readLimitedJsonBody<T>(
     const nodeRequest = (
         event as unknown as {
             node?: {
-                req?: AsyncIterable<Uint8Array | Buffer | string>;
+                req?: AsyncIterable<Uint8Array | Buffer | string> & {
+                    iterator?: (options: { destroyOnReturn: boolean }) => AsyncIterator<Uint8Array | Buffer | string>;
+                    resume?: () => void;
+                };
             };
         }
     ).node?.req;
+    const endsAt = options.deadline ? Date.now() + options.deadline.totalMs : 0;
+    const inTime = <V>(read: Promise<V>): Promise<V> => {
+        if (!options.deadline) return read;
+        const wait = Math.max(0, Math.min(options.deadline.idleMs, endsAt - Date.now()));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(createError({
+                statusCode: 408,
+                statusMessage: 'The request body took too long to arrive.',
+            })), wait);
+        });
+        return Promise.race([read, late]).finally(() => clearTimeout(timer));
+    };
     if (
         !webStream?.getReader &&
         nodeRequest &&
@@ -106,13 +162,26 @@ export async function readLimitedJsonBody<T>(
     ) {
         const chunks: Buffer[] = [];
         let length = 0;
-        for await (const chunk of nodeRequest) {
-            const bytes = Buffer.isBuffer(chunk)
-                ? chunk
-                : Buffer.from(chunk);
-            length += bytes.byteLength;
-            if (length > maxBytes) throw payloadTooLarge();
-            chunks.push(bytes);
+        // Leaving a `for await` early destroys the request with the rest of the
+        // upload still on the socket, and the connection then hangs.
+        const source = nodeRequest.iterator?.({ destroyOnReturn: false }) ?? nodeRequest[Symbol.asyncIterator]();
+        try {
+            for (;;) {
+                const next = await inTime(source.next());
+                if (next.done) break;
+                const bytes = Buffer.isBuffer(next.value)
+                    ? next.value
+                    : Buffer.from(next.value);
+                length += bytes.byteLength;
+                if (length > maxBytes) throw payloadTooLarge();
+                options.onBytes?.(bytes.byteLength);
+                chunks.push(bytes);
+            }
+        } catch (error) {
+            // Discard the rest of the upload without keeping it. Not awaited:
+            // a stalled read would hold `return` until the next chunk.
+            void Promise.resolve(source.return?.()).then(() => nodeRequest.resume?.()).catch(() => undefined);
+            throw error;
         }
         return decode(Buffer.concat(chunks, length));
     }
@@ -124,15 +193,16 @@ export async function readLimitedJsonBody<T>(
         let length = 0;
         try {
             for (;;) {
-                const { done, value } = await reader.read();
+                const { done, value } = await inTime(reader.read());
                 if (done) break;
                 length += value.byteLength;
-                if (length > maxBytes) {
-                    await reader.cancel();
-                    throw payloadTooLarge();
-                }
+                if (length > maxBytes) throw payloadTooLarge();
+                options.onBytes?.(value.byteLength);
                 chunks.push(value);
             }
+        } catch (error) {
+            void reader.cancel().catch(() => undefined);
+            throw error;
         } finally {
             reader.releaseLock();
         }
