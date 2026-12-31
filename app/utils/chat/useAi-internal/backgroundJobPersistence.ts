@@ -448,11 +448,15 @@ export async function persistBackgroundJobUpdate(
                 existing.data && typeof existing.data === 'object'
                     ? (existing.data as Record<string, unknown>)
                     : {};
-            const resetsStoredUsage = resetUsage || isBackgroundUsageReset(
+            // A poll from attempt 1 receives reset flags on its first frame
+            // of attempt 2, even when a peer has already saved attempt 2.
+            const catchingUp = baseData.background_job_attempt === status.attempt &&
+                isOlderAttempt(previousAttempt, status.attempt);
+            const resetsStoredUsage = !catchingUp && (resetUsage || isBackgroundUsageReset(
                 status,
                 typeof baseData.background_job_attempt === 'number'
                     ? baseData.background_job_attempt : undefined
-            );
+            ));
             const previousUsage = readRequestUsage(baseData.usage);
             const acceptedUsage = !resetsStoredUsage && previousUsage &&
                 (!usage || usage.iteration < previousUsage.iteration)
@@ -467,11 +471,11 @@ export async function persistBackgroundJobUpdate(
                 delete preservedData.tool_calls;
             // A second tab may already have saved more of this attempt. A
             // delayed streaming prefix must not truncate its recovery copy.
-            const sameStream = status.status === 'streaming' && !resetUsage &&
+            const sameStream = status.status === 'streaming' && !resetsStoredUsage &&
                 baseData.background_job_id === tracker.jobId &&
                 typeof status.attempt === 'number' && baseData.background_job_attempt === status.attempt;
             const checkpoint = (stored: unknown, incoming: string, replace: boolean) =>
-                sameStream && !replace && typeof stored === 'string' &&
+                sameStream && (catchingUp || !replace) && typeof stored === 'string' &&
                 stored.length > incoming.length && stored.startsWith(incoming) ? stored : incoming;
             const incomingWorkflowState =
                 status.workflow_state &&

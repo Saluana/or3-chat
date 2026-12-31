@@ -302,6 +302,26 @@ describe('background projection ownership across tabs', () => {
             data: { content: 'partial reply', reasoning_text: 'why this works' } });
     });
 
+    it.each([undefined, measurement(1)])('preserves a peer checkpoint when a late tab catches up via an attempt reset (%j)', async usage => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'discarded', background_job_attempt: 1, generation_id: 'generation', background_job_id: 'job' } });
+        const fast = { ...trackerFor(db), canonicalHistory: true };
+        const slow = { ...trackerFor(db), canonicalHistory: true, lastContent: 'part', lastReasoning: 'why' };
+        const reset = { ...statusFor(), attempt: 2, content_reset: true, reasoning_reset: true };
+        await persistBackgroundJobUpdate(fast, { ...reset, usage: measurement(2) },
+            'partial reply', true, 'why this works', true, { previousAttempt: 1 });
+        slow.lastAttempt = 2;
+        slow.usageResetPending = true;
+        await persistBackgroundJobUpdate(slow, { ...reset, usage },
+            slow.lastContent, true, slow.lastReasoning, true, { previousAttempt: 1 });
+        await persistBackgroundTrackingInterruption(slow, { interrupt: true });
+        expect(await db.messages.get('assistant')).toMatchObject({
+            pending: false, error: 'stream_interrupted', data: { background_job_attempt: 2,
+                content: 'partial reply', reasoning_text: 'why this works', usage: measurement(2) },
+        });
+    });
+
     it('still accepts an explicit same-attempt reset to shorter prefixes', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
