@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import DesktopSignIn from '../desktop/sign-in.vue';
 import Authorize from '../remote-access/authorize.vue';
 import { forgetOwner, openOwner } from '~/features/remote-access/owner';
@@ -304,4 +304,47 @@ it.each([false, true])('stops retrying a denied Mac session and offers the right
         await gate.connect();
         expect(ready).toHaveBeenCalledOnce();
     }
+});
+
+it.each([false, true])('can sign in after losing an invitation confirmation (returning %s)', async returning => {
+    // jsdom has the dialog element but no modal methods.
+    const dialog = HTMLDialogElement.prototype;
+    for (const method of ['showModal', 'close'] as const) {
+        if (Object.hasOwn(dialog, method)) continue;
+        Object.defineProperty(dialog, method, { value: vi.fn(), configurable: true });
+        onTestFinished(() => { Reflect.deleteProperty(dialog, method); });
+    }
+    const { default: RemoteGate } = await import('~/features/remote-access/RemoteGate.vue');
+    const email = 'invited@example.com';
+    const ready = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null, registrationMode: 'invite_only' }))
+        .mockResolvedValueOnce(Response.json({ email, returning }))
+        .mockRejectedValueOnce(new Error('Lost confirmation'))
+        .mockResolvedValueOnce(Response.json(session));
+    const gate = mount(RemoteGate, { attachTo: document.body, props: {
+        fragment: { invite: 'ABCD2345', device: null }, ready, cleanup: vi.fn(),
+    } });
+    await flushPromises();
+    await gate.get('#password').setValue('first password');
+    if (returning) await gate.get('#new-password').setValue('updated password');
+    await gate.get('form').trigger('submit');
+    await flushPromises();
+    expect(remoteRequest).toHaveBeenCalledTimes(3);
+    const button = (label: string) => gate.findAll('button').find(item => item.text() === label);
+    expect(button('Sign in instead')).toBeDefined();
+    await button('Sign in instead')!.trigger('click');
+    expect(gate.find('#new-password').exists()).toBe(false);
+    expect(gate.get<HTMLInputElement>('#email').element.value).toBe(email);
+    expect(gate.get<HTMLInputElement>('#password').element.value).toBe('');
+    await button('Use invitation')!.trigger('click');
+    expect(gate.find('#new-password').exists()).toBe(returning);
+    await button('Sign in instead')!.trigger('click');
+    expect(remoteRequest).toHaveBeenCalledTimes(3);
+    await gate.get('#password').setValue('current password');
+    await gate.get('form').trigger('submit');
+    await flushPromises();
+    expect(remoteRequest).toHaveBeenLastCalledWith('auth.signin', { email, password: 'current password' }, expect.anything());
+    expect(ready).toHaveBeenCalledOnce();
 });

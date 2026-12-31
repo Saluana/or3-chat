@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watchEffect } from 'vue';
+import { ref, watchEffect } from 'vue';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import type { takeFragment } from './directory';
 import { useRemoteGate } from './useRemoteGate';
@@ -7,9 +7,8 @@ import { useRemoteGate } from './useRemoteGate';
 const props = defineProps<{ fragment: ReturnType<typeof takeFragment>; ready: (session: SessionPayload) => void; cleanup: () => Promise<void> }>();
 const {
     page, elsewhere, needsPairing, problem, busy, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
-    connect, owner, unlock, submit, end, forget,
+    connect, owner, unlock, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
 } = useRemoteGate(props.fragment, props.ready, props.cleanup);
-const returning = computed(() => invited.value && !signup.value);
 const dialog = ref<HTMLDialogElement>();
 watchEffect(() => {
     if (page.value === 'workspace') dialog.value?.close();
@@ -49,18 +48,21 @@ watchEffect(() => {
             </form>
             <template v-else-if="page === 'member'">
                 <form @submit.prevent="submit">
-                    <h1>{{ returning ? 'Restore access' : signup ? 'Create your account' : 'Sign in' }}</h1>
+                    <h1>{{ returning ? 'Restore access' : creating ? 'Create your account' : 'Sign in' }}</h1>
                     <p>Only continue if you trust the Mac hosting this workspace. It processes your chats and API keys.</p>
                     <label for="email">Email</label>
                     <input id="email" v-model="email" :readonly="invited" required type="email" autocomplete="username" />
                     <label for="password">{{ returning ? 'Previous password' : 'Password' }}</label>
-                    <input id="password" v-model="password" required type="password" :autocomplete="signup ? 'new-password' : 'current-password'" />
+                    <input id="password" v-model="password" required type="password" :autocomplete="creating ? 'new-password' : 'current-password'" />
                     <template v-if="returning">
                         <label for="new-password">New password (at least 8 characters)</label>
                         <input id="new-password" v-model="newPassword" required minlength="8" type="password" autocomplete="new-password" />
                     </template>
-                    <button :disabled="busy">{{ returning ? 'Change password and sign in' : signup ? 'Create account' : 'Sign in' }}</button>
-                    <button v-if="allowRegistration && !invited" class="secondary" type="button" :disabled="busy" @click="signup = !signup; password = ''; problem = ''">
+                    <button :disabled="busy">{{ returning ? 'Change password and sign in' : creating ? 'Create account' : 'Sign in' }}</button>
+                    <button v-if="inviteRecovery" class="secondary" type="button" :disabled="busy" @click="switchInvitationMode">
+                        {{ inviteRecovery === 'signin' ? 'Use invitation' : 'Sign in instead' }}
+                    </button>
+                    <button v-else-if="allowRegistration && !invited" class="secondary" type="button" :disabled="busy" @click="signup = !signup; password = ''; problem = ''">
                         {{ signup ? 'Sign in instead' : 'Create account' }}
                     </button>
                 </form>

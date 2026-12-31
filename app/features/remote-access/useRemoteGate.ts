@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import type { RemoteBootstrap, RemoteDevice } from '~~/shared/remote-access/hosted';
 import { LinkError, RECONNECT_MS, SILENCE_MS, type ChallengeAnswer, type MessagePipe } from '~~/packages/agent-link/src/contract';
 import { askPasskey, canUsePasskey } from '~~/packages/agent-link/src/secure/passkey';
@@ -34,6 +34,9 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     const newPassword = ref('');
     const signup = ref(false);
     const invited = ref(false);
+    const inviteRecovery = ref<'offer' | 'signin'>();
+    const creating = computed(() => signup.value && inviteRecovery.value !== 'signin');
+    const returning = computed(() => invited.value && !signup.value && inviteRecovery.value !== 'signin');
     const allowRegistration = ref(false);
     let answer: ((value: ChallengeAnswer) => void) | undefined;
     let controller: AbortController | undefined;
@@ -81,6 +84,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         if (page.value === 'member' && !liveAccount) {
             if (submitted) {
                 clearGuest();
+                if (invited.value) inviteRecovery.value ??= 'offer';
                 problem.value = 'The connection closed. Check that the Mac is awake and try again.';
             } else if (busy.value) problem.value = 'Couldn’t reconnect. Check that the Mac is awake and try again.';
             stop(!submitted);
@@ -207,6 +211,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         problem.value = '';
         allowRegistration.value = session.registrationMode === 'open';
         invited.value = signup.value = false;
+        inviteRecovery.value = undefined;
         if (fragment.invite) {
             const response = await remoteRequest('auth.invite', { code: fragment.invite },
                 AbortSignal.any([signal, AbortSignal.timeout(checkMs)]));
@@ -229,10 +234,15 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         page.value = 'member';
     }
 
+    function switchInvitationMode() {
+        if (busy.value || !inviteRecovery.value) return;
+        password.value = newPassword.value = problem.value = '';
+        inviteRecovery.value = inviteRecovery.value === 'offer' ? 'signin' : 'offer';
+    }
+
     async function submit() {
         if (page.value !== 'member' || busy.value || ending) return;
-        const returning = invited.value && !signup.value;
-        if (returning && newPassword.value === password.value) {
+        if (returning.value && newPassword.value === password.value) {
             problem.value = 'Choose a different password.';
             return;
         }
@@ -255,14 +265,15 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
                 connected = true;
             }
             submitted = true;
-            const result = await remoteRequest(signup.value ? 'auth.signup' : 'auth.signin', {
+            const result = await remoteRequest(creating.value ? 'auth.signup' : 'auth.signin', {
                 email: email.value.trim(), password: password.value,
-                ...(invited.value && { code: fragment.invite }),
-                ...(returning && { newPassword: newPassword.value }),
+                ...(invited.value && inviteRecovery.value !== 'signin' && { code: fragment.invite }),
+                ...(returning.value && { newPassword: newPassword.value }),
             }, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
             const payload = await result.json() as Session & { statusMessage?: string };
             signal.throwIfAborted();
             if (!result.ok) {
+                if (invited.value) inviteRecovery.value ??= 'offer';
                 problem.value = payload.statusMessage || 'Check your email and password and try again.';
                 return;
             }
@@ -389,6 +400,6 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
 
     return {
         page, elsewhere, needsPairing, problem, busy, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
-        connect, owner, unlock, submit, end, forget,
+        connect, owner, unlock, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
     };
 }

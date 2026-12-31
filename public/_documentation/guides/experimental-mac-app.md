@@ -95,6 +95,8 @@ The preview supports up to 32 member accounts and 1 GiB of files per member. Kee
 
 **Admin dashboard → Registration** starts in **Invite only** each time you enable sharing. **Registration closed** blocks new accounts. Choosing **Open registration** and confirming lets anyone with the link create an account. Existing members can still sign in with registration closed.
 
+If the connection drops after you create an account or change your password, choose **Sign in instead** and enter your current password. Choose **Use invitation** to return to the invitation form.
+
 Choose **Make private** to disconnect members and invalidate outstanding remote invitations. You can do this while the Mac is offline. Members’ accounts and files stay on the Mac.
 
 After restoring a backup, enable remote access again, pair your devices and issue new invitations. Returning members open the new invitation, enter their password from the time of the backup and choose a different password. This signs them out of their other sessions.
