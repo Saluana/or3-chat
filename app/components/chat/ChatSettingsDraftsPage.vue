@@ -9,7 +9,7 @@
     <ul v-else class="space-y-3" aria-label="Saved draft versions">
         <li v-for="row in rows" :key="row.id" class="rounded-lg border border-default p-3 text-sm">
             <p class="mb-1 text-xs text-muted">{{ new Date(row.updated_at).toLocaleString() }}</p>
-            <p v-if="row.memoryOnly" class="mb-1 text-xs text-muted">Too large to save. Download before leaving this page. Attachments are listed by reference only.</p>
+            <p v-if="row.memoryOnly" class="mb-1 text-xs text-muted">{{ row.retryable ? 'Temporary copy. Free space and retry or download before leaving.' : 'Too large to save. Download before leaving this page.' }} Attachments are listed by reference only.</p>
             <details v-if="row.draft" class="group">
                 <summary class="cursor-pointer wrap-anywhere">
                     <span class="group-open:hidden">
@@ -31,6 +31,7 @@
                     <UButton size="sm" variant="outline" color="neutral" :disabled="busy" @click="confirming = null">Cancel</UButton>
                     <UButton size="sm" color="error" :loading="busy" @click="discard(row)">Confirm discard</UButton>
                 </template>
+                <UButton v-if="row.retryable && confirming !== row" size="sm" :disabled="busy" @click="retry(row)">Retry save</UButton>
                 <UButton v-if="row.memoryOnly && confirming !== row" size="sm" :disabled="busy" @click="download(row)">Download draft</UButton>
                 <UButton v-else-if="props.restoreVersion && confirming !== row" size="sm" :disabled="busy" @click="restore(row)">Restore</UButton>
                 <UButton v-if="confirming !== row" size="sm" color="error" variant="soft" :disabled="busy" @click="confirming = row">Discard copy</UButton>
@@ -100,6 +101,17 @@ watch([workspaceRevision, () => drafts.scope().key, drafts.versionsRevision], as
         if (!cancelled) loading.value = false;
     }
 }, { immediate: true });
+
+async function retry(row: SavedDraftVersion) {
+    if (!current() || busy.value) return;
+    const owner = scope;
+    busy.value = true;
+    error.value = '';
+    try { await drafts.retryUnsent(row); }
+    catch {
+        if (owner === scope && current()) error.value = 'Could not save this copy. Check browser storage and available draft space.';
+    } finally { busy.value = false; }
+}
 
 function download(row: SavedDraftVersion) {
     if (!current() || busy.value || !row.memoryOnly || !row.draft || !rows.value.includes(row)) return;

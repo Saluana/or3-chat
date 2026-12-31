@@ -551,7 +551,9 @@ page. The download leaves your current draft intact and excludes file bytes.
 
 The default limit is 200 versions with content. Empty composers and discard
 markers retain their sequence numbers without consuming capacity. If the
-archive fills, discard an unneeded copy and retry. A full archive still allows
+archive fills, a rejected message stays available as a temporary copy in the
+original workspace. Download it or discard an unneeded version and choose
+**Retry save** before leaving the page. A full archive still allows
 reads, including recovery from a journal that cannot be imported.
 Restoring an imported journal reuses its writer head rather than publishing a
 duplicate recovery version. Recapturing unchanged durable content, including an

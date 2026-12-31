@@ -2059,14 +2059,14 @@ describe('ChatInputDropper', () => {
         }
     );
 
-    it.each(['filtered', 'accepted'] as const)('keeps an overlapping send with its original workspace during admission (%s)', async outcome => {
+    it.each(['filtered', 'accepted', 'full'] as const)('keeps an overlapping send with its original workspace during admission (%s)', async outcome => {
         const previous = process.client; process.client = true;
         const workspace = crypto.randomUUID(); const other = crypto.randomUUID();
         const db = setActiveWorkspaceDb(workspace); await db.open();
         const drafts = useWorkspaceTabDrafts();
         const tabId = crypto.randomUUID();
         const gate = deferred<void>(); const entered = deferred<void>();
-        if (outcome === 'filtered') beforeSendAction.apply = async () => { entered.resolve(); await gate.promise; };
+        if (outcome !== 'accepted') beforeSendAction.apply = async () => { entered.resolve(); await gate.promise; };
         const wrapper = mountComposer({
             props: { loading: false, tabId, threadId: 'source' },
             attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) => {
@@ -2080,6 +2080,17 @@ describe('ChatInputDropper', () => {
             const vm = wrapper.vm as unknown as { setText(text: string): void; triggerSend(): Promise<SendResult>; captureDraft(): void };
             vm.setText('Original unsent message');
             await waitForSendEnabled(wrapper);
+            if (outcome === 'full') {
+                vm.captureDraft(); await drafts.flush();
+                const { draftVersionId } = await import('~/db/workspace-draft-recovery');
+                const account = drafts.scope().accountKey;
+                await db.workspace_draft_versions.bulkPut(Array.from({ length: 199 }, (_, i) => ({
+                    id: draftVersionId(account, 'another', String(i)), account_key: account,
+                    tab_id: 'another', writer_id: String(i), sequence: 1, updated_at: i, kind: 'version' as const,
+                    draft: { version: 1 as const, text: String(i), attachments: [], largeTextBlocks: [], updatedAt: i },
+                })));
+                expect(await drafts.listVersions()).toHaveLength(200);
+            }
             const send = vm.triggerSend(); await entered.promise;
             vm.setText('Next draft'); vm.captureDraft(); await drafts.flush();
             destination = setActiveWorkspaceDb(other); await destination.open();
@@ -2090,7 +2101,23 @@ describe('ChatInputDropper', () => {
             const versions = (await drafts.listVersions()).filter(row => row.tab_id === tabId);
             expect(versions.filter(row => drafts.isComposerVersion(row)).map(row => row.draft?.text)).toContain('Next draft');
             expect(versions.filter(row => !drafts.isComposerVersion(row)).map(row => row.draft?.text))
-                .toEqual(outcome === 'filtered' ? ['Original unsent message'] : []);
+                .toEqual(outcome === 'accepted' ? [] : ['Original unsent message']);
+            if (outcome === 'full') {
+                const pending = versions.find(row => row.memoryOnly)!;
+                expect(pending.memoryOnly).toBe(true);
+                expect(drafts.needsUnloadConfirmation()).toBe(true);
+                await expect(drafts.retryUnsent(pending)).rejects.toThrow(/full/);
+                const rows = await drafts.listVersions();
+                expect(rows).toContain(pending);
+                await drafts.discardVersion(rows.find(row => row.tab_id === 'another')!);
+                await drafts.retryUnsent(pending);
+                const saved = await drafts.listVersions();
+                expect(saved).toHaveLength(200);
+                expect(saved.some(row => row.memoryOnly)).toBe(false);
+                expect(saved.filter(row => row.tab_id === tabId).map(row => row.draft?.text).sort())
+                    .toEqual(['Next draft', 'Original unsent message']);
+                expect(drafts.read(tabId)?.text).toBe('Next draft');
+            }
         } finally {
             gate.resolve(); beforeSendAction.apply = undefined; wrapper.unmount(); await clearDraftFixtures();
             setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); evictWorkspaceDb(other);

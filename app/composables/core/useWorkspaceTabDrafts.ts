@@ -63,7 +63,8 @@ interface DraftEntry {
     unopened?: boolean;
 }
 
-export type SavedDraftVersion = WorkspaceDraftVersionRow & { readonly memoryOnly?: true };
+export type SavedDraftVersion = WorkspaceDraftVersionRow & { readonly memoryOnly?: true; readonly retryable?: boolean };
+let archiving = 0;
 const temporaryVersions = new Map<string, { key: string; row: SavedDraftVersion }>();
 const drafts = new Map<string, DraftEntry>();
 const discardTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -553,7 +554,7 @@ function hasUnsavedAttachments(draft: WorkspaceChatTabDraft | undefined): boolea
 
 /** Pending writes need confirmation only when neither a receipt nor the synchronous journal protects their bytes. */
 function needsUnloadConfirmation(): boolean {
-    if (temporaryVersions.size) return true;
+    if (archiving || temporaryVersions.size) return true;
     const pending = new Map<string, { scope: WorkspaceDraftScope; tabId: string }>(dirty);
     for (const [key, entry] of drafts) pending.set(key, entry);
     for (const [key, flight] of inFlightDrafts) pending.set(key, flight);
@@ -752,22 +753,40 @@ export function useWorkspaceTabDrafts() {
         if (serialized === null) return;
         const draft = JSON.parse(serialized) as PersistedWorkspaceTabDraft;
         const current = peek(tabId, scope);
-        if (serialized.length > MAX_PERSISTED_DRAFT_CHARS) {
-            // Retrying an unchanged payload cannot fit. Expose a local export
-            // without writing to the journal, IndexedDB or the live composer.
-            const id = newId();
-            temporaryVersions.set(id, { key: scope.key, row: {
+        const id = newId();
+        function retain(retryable: boolean) {
+            const row: SavedDraftVersion = {
                 id, account_key: scope.accountKey, tab_id: tabId, writer_id: id, sequence: 1,
-                kind: 'version', updated_at: draft.updatedAt, draft, memoryOnly: true,
-            } });
+                kind: 'version', updated_at: draft.updatedAt, draft, memoryOnly: true, retryable,
+            };
+            temporaryVersions.set(id, { key: scope.key, row });
             versionsRevision.value++;
-            return 'temporary' as const;
+            return row;
         }
+        if (serialized.length > MAX_PERSISTED_DRAFT_CHARS) return retain(false);
         if (!scope.db || hasUnsavedAttachments(submitted)) throw new Error('Could not save the unsent message.');
         const live = current && toPersisted(current);
         if (live && samePersistedContent(draft, live)) return;
-        await commitDraftVersion(scope.db, { account: scope.accountKey, tab: tabId,
-            writer: newId(), sequence: 1, draft, archiveOnly: true });
+        archiving++;
+        try {
+            await commitDraftVersion(scope.db, { account: scope.accountKey, tab: tabId,
+                writer: id, sequence: 1, draft, archiveOnly: true });
+        } catch {
+            // The view that initiated the send may already be gone. Keep the
+            // same writer ID across retries so late receipts cannot duplicate it.
+            return retain(true);
+        } finally { archiving--; }
+        notifyVersionsChanged(scope.db, scope.accountKey);
+    }
+
+    async function retryUnsent(row: SavedDraftVersion) {
+        const scope = currentWorkspaceDraftScope();
+        const entry = temporaryVersions.get(row.id);
+        if (!row.retryable || !entry || entry.key !== scope.key || entry.row !== row ||
+            !scope.db || row.account_key !== scope.accountKey || !row.draft) throw new Error('Draft changed.');
+        await commitDraftVersion(scope.db, { account: scope.accountKey, tab: row.tab_id,
+            writer: row.writer_id, sequence: row.sequence, draft: row.draft, archiveOnly: true });
+        temporaryVersions.delete(row.id);
         notifyVersionsChanged(scope.db, scope.accountKey);
     }
 
@@ -844,7 +863,7 @@ export function useWorkspaceTabDrafts() {
     }
 
     return {
-        read, peek, load, isLoaded, preserveUnreadVersion, write, discard, discardAfter, clear, listVersions, archiveUnsent, restoreVersion, discardVersion, isComposerVersion,
+        read, peek, load, isLoaded, preserveUnreadVersion, write, discard, discardAfter, clear, listVersions, archiveUnsent, retryUnsent, restoreVersion, discardVersion, isComposerVersion,
         versionsRevision: readonly(versionsRevision),
         hasSaveFailure: (tabId: string | undefined, scope = currentWorkspaceDraftScope()) =>
             Boolean(tabId && failedDrafts.has(memoryKey(scope, tabId))),

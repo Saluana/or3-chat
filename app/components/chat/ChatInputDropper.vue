@@ -2828,11 +2828,28 @@ const performSend = async (
         const sameView = sameScope && !componentDisposed && !agentMode.value && props.tabId === submittedTabId &&
             (!submittedThreadId || props.threadId === submittedThreadId);
         const untouched = sameView && composerRevision === cleared.revision;
+        function offerArchiveRetry() {
+            if (componentDisposed || submittedWorkspaceGeneration !== getWorkspaceGeneration() ||
+                submittedScope.key !== tabDrafts.scope().key) return;
+            toast.add({
+                title: 'Couldn’t save the earlier message',
+                description: 'Check browser storage and available space in Saved drafts.',
+                color: 'warning', duration: 0,
+                actions: [{ label: 'Retry save', onClick: archive }],
+            });
+        }
+        let pendingCopy: Awaited<ReturnType<typeof tabDrafts.archiveUnsent>>;
         const archive = async () => {
             if (!submittedTabId || !pendingDraft) return;
             try {
-                const result = await tabDrafts.archiveUnsent(submittedTabId, pendingDraft, submittedScope);
-                if (result === 'temporary' && !componentDisposed && submittedScope.key === tabDrafts.scope().key) {
+                if (pendingCopy) {
+                    if (submittedScope.key === tabDrafts.scope().key) await tabDrafts.retryUnsent(pendingCopy);
+                    return;
+                }
+                pendingCopy = await tabDrafts.archiveUnsent(submittedTabId, pendingDraft, submittedScope);
+                if (!pendingCopy) return;
+                if (pendingCopy.retryable) return offerArchiveRetry();
+                if (!componentDisposed && submittedScope.key === tabDrafts.scope().key) {
                     toast.add({
                         title: 'Earlier message too large to save',
                         description: 'Download it from Settings → Saved drafts before closing this page.',
@@ -2840,14 +2857,7 @@ const performSend = async (
                     });
                 }
             } catch {
-                if (componentDisposed || submittedWorkspaceGeneration !== getWorkspaceGeneration() ||
-                    submittedScope.key !== tabDrafts.scope().key) return;
-                toast.add({
-                    title: 'Couldn’t save the earlier message',
-                    description: 'Check browser storage and available space in Saved drafts.',
-                    color: 'warning', duration: 0,
-                    actions: [{ label: 'Retry save', onClick: archive }],
-                });
+                offerArchiveRetry();
             }
         };
         if (pendingClear === cleared) pendingClear = undefined;
