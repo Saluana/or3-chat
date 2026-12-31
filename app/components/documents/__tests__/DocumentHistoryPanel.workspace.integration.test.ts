@@ -91,7 +91,7 @@ describe('mounted checkpoint history workspace isolation', () => {
         const id = `history-save-${crypto.randomUUID()}`;
         const db = setActiveWorkspaceDb(id);
         workspaces.push({ id, name: db.name });
-        const checkpoint = vi.fn(async () => {}).mockRejectedValueOnce(new Error('Storage is busy'));
+        const checkpoint = vi.fn(async (_retry?: boolean) => {}).mockRejectedValueOnce(new Error('Storage is busy'));
         wrapper = shallowMount(DocumentHistoryPanel, {
             props: { documentId: 'history-document', createCheckpoint: checkpoint },
             global: { directives: { theme: () => {} }, stubs: { UButton: Button, UBadge: true, AppModal: Modal }, renderStubDefaultSlot: true },
@@ -105,6 +105,7 @@ describe('mounted checkpoint history workspace isolation', () => {
         await wrapper.get('.checkpoint-button').trigger('click');
         await nextTick();
         expect(checkpoint).toHaveBeenCalledTimes(2);
+        expect(checkpoint.mock.calls).toEqual([[false], [true]]);
         expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     });
 

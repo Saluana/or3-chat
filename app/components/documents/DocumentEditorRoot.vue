@@ -2347,15 +2347,26 @@ async function restoreRevision(revision: CompleteDocumentRevision) {
     }
 }
 
-async function createManualCheckpoint() {
+// A manual retry is for the version the user selected, even if they have
+// continued editing. Keep only the immutable node and title for this panel.
+let manualCheckpoint: { title: string; document: Editor['state']['doc'] } | undefined;
+watch([documentId, editorDb, inspectorOpen, inspectorTab], () => {
+    manualCheckpoint = undefined;
+}, { flush: 'sync' });
+
+async function createManualCheckpoint(retry = false) {
     const current = editor.value;
-    if (!current || switchingDocument.value) return;
+    if (!current || editorLocked.value) throw new Error('The document is unavailable.');
+    const snapshot = retry ? manualCheckpoint : { title: titleDraft.value, document: current.state.doc };
+    if (!snapshot) throw new Error('This version is no longer available.');
+    manualCheckpoint = snapshot;
     await createDocumentRevision({
         documentId: props.documentId,
-        title: titleDraft.value,
-        content: current.getJSON(),
+        title: snapshot.title,
+        content: snapshot.document.toJSON(),
         source: 'manual',
     }, editorDb.value);
+    if (manualCheckpoint === snapshot) manualCheckpoint = undefined;
 }
 </script>
 

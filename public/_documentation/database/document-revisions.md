@@ -73,7 +73,9 @@ refresh after automatic, AI, manual and external saves. An existing preview stay
 open while its revision remains available. Subscriptions are disposed on scope
 change and unmount.
 
-A failed manual checkpoint offers **Retry save**. If a restore fails, the
+A failed manual checkpoint offers **Retry save** while History stays open.
+It saves the original title and text even if you have continued editing.
+**Save version** then captures your latest changes. If a restore fails, the
 preview stays open with **Retry restore** for that version. A history refresh
 does not erase either error. **Retry history** reloads a list that failed to load.
 

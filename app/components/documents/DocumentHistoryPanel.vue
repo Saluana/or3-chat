@@ -16,7 +16,7 @@
             />
         </div>
 
-        <p v-if="checkpointFailed" class="history-error" role="alert">This version could not be saved. Try saving it again.</p>
+        <p v-if="checkpointFailed" class="history-error" role="alert">This version could not be saved. Retry to save the original title and text.</p>
         <div v-if="loading && !revisions.length" role="status" class="or3-loading-delay space-y-2">
             <span class="sr-only">Loading revision history…</span>
             <USkeleton v-for="i in 4" :key="i" class="h-[4.5rem]" />
@@ -89,7 +89,7 @@ import {
 
 const props = defineProps<{
     documentId: string;
-    createCheckpoint?: () => Promise<void>;
+    createCheckpoint?: (retry?: boolean) => Promise<void>;
     readOnly?: boolean;
     restoreRevision?: (revision: CompleteDocumentRevision) => Promise<void>;
 }>();
@@ -159,9 +159,10 @@ async function checkpoint() {
     const requestScope = scopeGeneration;
     const isCurrent = () => !didUnmount && scopeGeneration === requestScope;
     busy.value = true;
+    const retry = checkpointFailed.value;
     checkpointFailed.value = false;
     try {
-        await props.createCheckpoint();
+        await props.createCheckpoint(retry);
     } catch {
         if (isCurrent()) checkpointFailed.value = true;
     } finally {

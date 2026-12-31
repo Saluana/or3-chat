@@ -59,6 +59,25 @@ afterEach(async () => {
     vi.restoreAllMocks();
 });
 
+it('retries the original manual checkpoint after both title and body change', async () => {
+    await mountEditor();
+    await wrapper.get('[aria-label="Outline & info"]').trigger('click');
+    const checkpoint = wrapper.getComponent(DocumentInspector).props('createCheckpoint') as (retry?: boolean) => Promise<void>;
+    controls.checkpoint.mockRejectedValueOnce(new Error('Storage busy'));
+    await expect(checkpoint(false)).rejects.toThrow('Storage busy');
+    await wrapper.get('textarea').setValue('New title');
+    editor.commands.setContent(content('New body'));
+    await checkpoint(true);
+    expect(controls.checkpoint.mock.calls[1]![0]).toMatchObject({
+        title: 'Current title', content: content('Current saved body'), source: 'manual',
+    });
+    expect(editor.getText()).toBe('New body');
+    await checkpoint(false);
+    expect(controls.checkpoint.mock.calls[2]![0]).toMatchObject({
+        title: 'New title', content: content('New body'), source: 'manual',
+    });
+});
+
 it('preserves intervening typing while history restore prepares its checkpoint', async () => {
     await mountEditor();
     let resume!: () => void;

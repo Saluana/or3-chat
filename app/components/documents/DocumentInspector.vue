@@ -136,7 +136,7 @@ const icons = reactive({
 const props = defineProps<{
     editor: Editor | null;
     documentId: string;
-    createCheckpoint: () => Promise<void>;
+    createCheckpoint: (retry?: boolean) => Promise<void>;
     readOnly?: boolean;
     restoreRevision?: (revision: CompleteDocumentRevision) => Promise<void>;
     outline: readonly DocumentOutlineItem[];
