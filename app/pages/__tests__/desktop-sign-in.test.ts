@@ -533,3 +533,27 @@ it.each([false, true])('waits for the network instead of polling an offline phon
     expect(fetch).toHaveBeenCalledTimes(4);
     expect(gate.page.value).toBe('workspace');
 });
+
+it('retires a discarded member session and signs in on a fresh pipe after workspace repair', async () => {
+    location.hash = '#signed-out';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ clientDiscarded: true }, { status: 403 }))
+        .mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate();
+    gate.email.value = 'guest@example.test';
+    gate.password.value = 'fixture';
+    await gate.submit();
+    expect(gate.page.value).toBe('member');
+    expect(gate.problem.value).toContain('personal workspace');
+    expect(gate.password.value).toBe('');
+    expect(gate.email.value).toBe('guest@example.test');
+    expect(vi.mocked(openGuest).mock.calls[0]![1].aborted).toBe(true);
+    expect(openGuest).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
+    gate.password.value = 'fixture';
+    await gate.submit();
+    expect(openGuest).toHaveBeenCalledTimes(2);
+    expect(ready).toHaveBeenCalledOnce();
+});

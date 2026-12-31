@@ -292,10 +292,18 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
                 ...(invited.value && inviteRecovery.value !== 'signin' && { code: fragment.invite }),
                 ...(returning.value && { newPassword: newPassword.value }),
             }, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
-            const payload = await result.json() as Session & { statusMessage?: string };
+            const payload = await result.json() as Session & { statusMessage?: string; clientDiscarded?: boolean };
             signal.throwIfAborted();
             if (!result.ok) {
                 if (invited.value) inviteRecovery.value ??= 'offer';
+                if (payload.clientDiscarded === true) {
+                    stop();
+                    clearGuest();
+                    problem.value = result.status === 403
+                        ? 'Check that your original personal workspace is active on the Mac and has no other members. Then sign in again.'
+                        : 'Sign in again to continue.';
+                    return;
+                }
                 problem.value = payload.statusMessage || 'Check your email and password and try again.';
                 return;
             }

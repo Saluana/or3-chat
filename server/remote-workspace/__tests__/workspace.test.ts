@@ -132,7 +132,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
     const downloads: Array<[string | undefined, string | undefined]> = [];
     const app = createApp().use(middleware).use(defineEventHandler(async event => {
         if (!event.context.remoteWorkspace) return { error: true };
-        if (event.path === '/api/basic-auth/register') {
+        if (event.path === '/api/basic-auth/register' || event.path === '/api/basic-auth/sign-in') {
             const { email } = await readBody(event);
             setCookie(event, 'sid', email.split('@')[0]);
             return { ok: true };
@@ -258,7 +258,19 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         expect(await handoff.read()).toMatchObject({ session: { user: { id: 'guest' } } });
         handoff.controller.abort('disconnected');
         await handoff.done;
-        expect(await (await connect('member', 2)).read()).toMatchObject({ session: null });
+        const nextMember = await connect('member', 2);
+        expect(await nextMember.read()).toMatchObject({ session: null });
+        sync.exec("INSERT INTO workspace_members VALUES ('workspace-guest','other','member')");
+        const refused = await nextMember.client.request('auth.signin', credentials);
+        expect(refused.status).toBe(403);
+        expect(await refused.json()).toMatchObject({ clientDiscarded: true });
+        sync.exec("DELETE FROM workspace_members WHERE workspace_id='workspace-guest' AND user_id='other'");
+        expect((await nextMember.client.request('session.read', {})).status).toBe(403);
+        nextMember.controller.abort('disconnected');
+        await nextMember.done;
+        const repaired = await connect('member', 2);
+        const accepted = await repaired.client.request('auth.signin', credentials);
+        expect(await accepted.json()).toMatchObject({ session: { user: { id: 'guest' } } });
         sync.exec("INSERT INTO workspace_members VALUES ('workspace-owner','guest','member')");
         const denied = await owner.client.request('session.read', {});
         expect(denied.status).toBe(403);

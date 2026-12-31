@@ -67,7 +67,11 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
         }, signal);
         if (!response.ok || !checked || !active()) {
             await response.body?.cancel();
-            if (active() && [401, 403].includes(response.status)) forget(key, client);
+            if (active() && [401, 403].includes(response.status)) {
+                forget(key, client);
+                // The reply can still travel on this pipe, but its dispatcher is now retired.
+                return Response.json({ clientDiscarded: true, statusMessage: 'Sign in again to continue.' }, { status: response.status });
+            }
             return problem(response.ok ? 401 : response.status, 'Sign in again to continue.');
         }
         const payload = await response.json() as {
