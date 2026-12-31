@@ -253,7 +253,9 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             if (!connected) {
                 const info = await directory<RemoteBootstrap>('bootstrap', undefined, signal);
                 signal.throwIfAborted();
-                if (info.mode !== 'shared' || info.hostKey !== guestHost?.hostKey || info.revision !== guestHost?.revision) {
+                // Bootstrap also reports private while the Mac is asleep. Nothing has been sent yet.
+                if (info.mode !== 'shared') throw new Error('Sharing unavailable');
+                if (info.hostKey !== guestHost?.hostKey || info.revision !== guestHost?.revision) {
                     stop();
                     page.value = 'unavailable';
                     problem.value = 'Sharing has changed. Try again to check access.';

@@ -348,3 +348,45 @@ it.each([false, true])('can sign in after losing an invitation confirmation (ret
     expect(remoteRequest).toHaveBeenLastCalledWith('auth.signin', { email, password: 'current password' }, expect.anything());
     expect(ready).toHaveBeenCalledOnce();
 });
+
+it.each([false, true])('keeps unsent restore input while the Mac sleeps and rechecks sharing (changed %s)', async changed => {
+    const first = Promise.withResolvers<'lost'>();
+    vi.stubGlobal('fetch', vi.fn()
+        .mockResolvedValueOnce(Response.json(host))
+        .mockResolvedValueOnce(Response.json({ mode: 'private', cloudOrigin: host.cloudOrigin }))
+        .mockResolvedValueOnce(Response.json(changed ? { ...host, revision: 2 } : host)));
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe(first.promise));
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ email: 'member@example.com', returning: true }));
+    const { gate, ready } = await startGate('ABCD2345');
+    gate.password.value = 'previous password';
+    gate.newPassword.value = 'new password';
+    first.resolve('lost');
+    await flushPromises();
+    await gate.submit();
+    expect(gate.page.value).toBe('member');
+    expect(gate.problem.value).toContain('reconnect');
+    expect(gate.password.value).toBe('previous password');
+    expect(gate.newPassword.value).toBe('new password');
+    expect(openGuest).toHaveBeenCalledOnce();
+    expect(remoteRequest).toHaveBeenCalledTimes(2);
+
+    if (!changed) {
+        vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+        vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    }
+    await gate.submit();
+    expect(gate.password.value).toBe('');
+    expect(gate.newPassword.value).toBe('');
+    if (changed) {
+        expect(gate.page.value).toBe('unavailable');
+        expect(openGuest).toHaveBeenCalledOnce();
+        expect(remoteRequest).toHaveBeenCalledTimes(2);
+    } else {
+        expect(ready).toHaveBeenCalledOnce();
+        expect(remoteRequest).toHaveBeenCalledTimes(3);
+        expect(remoteRequest).toHaveBeenLastCalledWith('auth.signin', {
+            email: 'member@example.com', code: 'ABCD2345', password: 'previous password', newPassword: 'new password',
+        }, expect.anything());
+    }
+});
