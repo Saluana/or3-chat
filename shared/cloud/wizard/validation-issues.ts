@@ -16,6 +16,7 @@ const FIELD_RULES: readonly FieldRule[] = [
     { field: 'basicAuthBootstrapPassword', stepId: 'provider-auth', patterns: ['OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD'] },
     { field: 'clerkPublishableKey', stepId: 'provider-auth', patterns: ['NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY'] },
     { field: 'clerkSecretKey', stepId: 'provider-auth', patterns: ['NUXT_CLERK_SECRET_KEY'] },
+    { field: 'syncEnabled', stepId: 'providers', patterns: ['SUPABASE STORAGE NEEDS DATA SYNC'] },
     { field: 'postgresDatabaseUrl', stepId: 'provider-sync', patterns: ['OR3_POSTGRES_DATABASE_URL'] },
     { field: 'supabaseUrl', stepId: 'provider-storage', patterns: ['SUPABASE STORAGE REQUIRES OR3_SUPABASE_URL'] },
     { field: 'supabaseUrl', stepId: 'provider-auth', patterns: ['OR3_SUPABASE_URL'] },

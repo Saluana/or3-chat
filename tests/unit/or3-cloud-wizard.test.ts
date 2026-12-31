@@ -143,6 +143,22 @@ describe('or3 cloud wizard validation', () => {
             .issues).toContainEqual(expect.objectContaining({ stepId: 'provider-sync', field: 'postgresDatabaseUrl' }));
     });
 
+    it('routes Supabase Storage without sync back to the provider switch', () => {
+        const answers: WizardAnswers = {
+            ...validRecommendedAnswers(), wizardMode: 'custom', syncProvider: 'postgresql',
+            postgresDatabaseUrl: 'postgresql://localhost/workspaces', syncEnabled: false,
+            storageProvider: 'supabase', supabaseUrl: 'http://localhost:54321',
+            supabaseBucket: 'originals', supabaseServiceRoleKey: 'fixture-service',
+        };
+        const result = validateAnswers(answers);
+        expect(result.ok).toBe(false);
+        expect(result.issues).toContainEqual(expect.objectContaining({
+            field: 'syncEnabled', stepId: 'providers', message: expect.stringContaining('Supabase Storage'),
+        }));
+        expect(validateAnswers({ ...answers, syncEnabled: true }).errors).toEqual([]);
+        expect(validateAnswers({ ...answers, storageEnabled: false }).errors).toEqual([]);
+    });
+
     it('requires explicit, independent TLS selections and keeps provider options scoped', () => {
         const answers: WizardAnswers = {
             ...validRecommendedAnswers(), wizardMode: 'custom', authProvider: 'supabase',

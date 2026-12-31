@@ -173,6 +173,9 @@ function validateSupabaseProviders(answers: WizardAnswers, errors: string[]) {
         answers.supabaseOAuthProviders.split(',').some(id => !['github', 'google'].includes(id.trim()))) {
         errors.push('OR3_SUPABASE_OAUTH_PROVIDERS accepts google and github.');
     }
+    if (storage && !answers.syncEnabled) {
+        errors.push('Supabase Storage needs data sync to verify attachments. Enable data sync or turn off file storage.');
+    }
     if (storage && !['standard', 'direct'].includes(answers.supabaseStorageTransfers ?? 'standard')) {
         errors.push('OR3_SUPABASE_STORAGE_TRANSFERS must be standard or direct.');
     }
