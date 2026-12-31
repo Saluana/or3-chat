@@ -404,6 +404,7 @@ import { useHooks } from '~/core/hooks/useHooks';
 import { loadDocumentEditorExtensions } from '~/utils/documents/document-editor-schema';
 import { DEFAULT_DOCUMENT_TITLE, DocumentConflictError, normalizeDocumentTitle } from '~/db/documents';
 import { changeRefCount, createOrRefFile } from '~/db/files';
+import { flushClosingRevisions } from '~/utils/documents/closing-revisions';
 import { createDocumentRevision, type CompleteDocumentRevision } from '~/db/document-revisions';
 import { emptyDocument, normalizedContent, withoutDisallowedLinks } from '~/utils/documents/document-content';
 import { parseNativeDocumentContent, validateDocumentContent } from '~/utils/documents/validate-document-content';
@@ -1423,20 +1424,27 @@ function onTitleEnter(event: KeyboardEvent) {
 // checks the latest complete revision's title/content hash before inserting.
 async function flushClosingEditor(id: string, db = editorDb.value) {
     const current = editor.value;
-    const snapshots = [...pendingAutomaticRevisions];
+    const snapshots = pendingAutomaticRevisions.splice(0);
     const last = snapshots.at(-1);
     if (current && loadedDocumentId === id && !switchingDocument.value
         && (last ? last.version !== localEditVersion : revisionTimer !== undefined)) {
         snapshots.push({ origin: revisionOrigin(), title: titleDraft.value, document: current.state.doc, version: localEditVersion });
     }
-    await ensureLocalDurability(id, db);
-    for (const snapshot of snapshots) {
-        if (snapshot.write) await snapshot.write;
-        else await createDocumentRevision({
-            documentId: id, title: snapshot.title, content: snapshot.document.toJSON(), source: 'auto',
-        }, db);
-    }
+    const [save] = await Promise.allSettled([ensureLocalDurability(id, db)]);
+    // A failed live draft belongs to the store's recovery flow. Displaced
+    // versions were already durable before sync replaced them and need History.
+    await flushClosingRevisions(db, id, snapshots
+        .filter(snapshot => save.status === 'fulfilled' || snapshot.displaced || snapshot.write)
+        .map(snapshot => ({ title: snapshot.title, content: snapshot.document.toJSON(), write: snapshot.write })));
+    if (save.status === 'rejected') throw save.reason;
 }
+
+watch([documentLoaded, documentReadOnly], ([loaded, locked]) => {
+    if (!loaded || locked || loadedDocumentId !== props.documentId) return;
+    void flushClosingRevisions(editorDb.value, props.documentId).catch((caught) => {
+        console.error('[DocumentEditor] Failed to retry History on reopen', caught);
+    });
+});
 
 watch(documentId, async (id, previous) => {
     if (previous && editor.value) {

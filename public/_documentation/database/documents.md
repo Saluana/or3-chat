@@ -206,6 +206,11 @@ If a synced update replaces a recently edited body in an open editor before its
 automatic checkpoint runs, the displaced local text is saved in **History**.
 If sync replaces another local edit while a version is still saving, both
 edits are queued in order, even if you close the tab during the first save.
+Closing retries a failed checkpoint once and continues with the other versions.
+If storage still fails, the editor keeps that version in memory for another
+attempt when you reopen the document with the same workspace database open.
+History lists versions by successful save time. Reloading the app can lose
+versions that have never reached storage.
 The current document still follows normal sync ordering; the saved version can
 be inspected and restored through the existing History controls.
 Conflict comparisons normalize the editor's automatically appended empty paragraph
