@@ -340,8 +340,11 @@ and backlog recovery behavior.
 The subscription manager applies a covered page and advances the durable cursor
 through its full window, including filtered versions. It does not issue a
 confirming backlog pull or rebuild the subscription after each page. A cursor
-acknowledgement is sent after the final page of a burst; unchanged idle polls do
-not produce acknowledgements. Failed application rejects the page receipt,
+acknowledgement is sent after the final page of a burst. Live pages can advance
+the durable cursor while a bootstrap acknowledgement is in flight. If the server
+throttles that request, the next terminal page after `Retry-After` acknowledges
+the newest durable cursor, even on an idle poll. Idle polls send no duplicate
+acknowledgements. Failed application rejects the page receipt,
 preceding-range gaps are refused, and `requiresSnapshot` uses the existing
 snapshot recovery path. This preserves cursor/data safety while removing
 redundant reads during foreground updates.
