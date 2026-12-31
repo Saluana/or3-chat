@@ -28,7 +28,7 @@ The source wizard is not the managed Cloud operator and does not perform image
 based upgrades. It remains available through the application repository's
 `or3-cloud` scripts.
 
-If a save fails, the browser wizard keeps the form open and shows the problem beside the navigation controls. Retry with the same button. If you edit a field while the browser wizard is saving, it keeps your changes on the current step. Choose **Continue** again to save the revised values. For Supabase and PostgreSQL, **Continue** checks the visible fields before moving on. A connection test applies to the current step and values. After editing a field, run **Test Connection** again to check the new settings.
+If a save fails, the browser wizard keeps the form open and shows the problem beside the navigation controls. Retry with the same button. If you edit a field while the browser wizard is saving, it keeps your changes on the current step. Choose **Continue** again to save the revised values. For Supabase and PostgreSQL, **Continue** checks the visible fields before moving on. If a field needs correction, focus moves to the first invalid control so you can read its error and edit it. A connection test applies to the current step and values. After editing a field, run **Test Connection** again to check the new settings.
 
 When the terminal wizard detects existing settings, choose **Update this existing setup** to keep the current provider selection. An explicit `--preset` or a switch to a different template overrides that selection.
 
