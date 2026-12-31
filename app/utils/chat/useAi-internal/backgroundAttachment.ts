@@ -307,8 +307,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
             const live = tracker.active && !tracker.canonicalFinalized && !tracker.terminalStatus &&
                 !(tracker.staleThroughAttempt !== undefined && tracker.lastAttempt !== undefined &&
                     tracker.lastAttempt <= tracker.staleThroughAttempt);
-            const replaced = isOlderAttempt(priorTrackerAttempt, params.initialAttempt) ||
-                (live && isOlderAttempt(params.initialAttempt, tracker.lastAttempt));
+            const trackerAhead = live && isOlderAttempt(params.initialAttempt, tracker.lastAttempt);
+            const replaced = trackerAhead || isOlderAttempt(priorTrackerAttempt, params.initialAttempt);
             if (target && request.ownsView() &&
                 (live || !isOlderAttempt(params.initialAttempt, priorTrackerAttempt))) {
                 const previousText = target.text;
@@ -318,7 +318,11 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 if (replaced || text.length > target.text.length) target.text = text;
                 if (typeof reasoning === 'string' && (replaced || reasoning.length > (previousReasoning?.length ?? 0)))
                     target.reasoning_text = reasoning;
-                if (target.text !== previousText || target.reasoning_text !== previousReasoning)
+                // The loaded cards belong to the stored attempt. The first
+                // ordinary delta already sees the newer request.lastAttempt.
+                const staleTools = trackerAhead && Boolean(target.toolCalls?.length);
+                if (staleTools) target.toolCalls = [];
+                if (staleTools || target.text !== previousText || target.reasoning_text !== previousReasoning)
                     publishMessage(target);
                 if (tailAssistant.value?.id === params.messageId) {
                     streamAcc.reset();

@@ -251,6 +251,7 @@ vi.mock('~/utils/chat/uiMessages', () => ({
         ...message,
         text: typeof message.content === 'string' ? message.content : '',
         pending: Boolean(message.pending),
+        ...(Array.isArray(message.data?.tool_calls) ? { toolCalls: message.data.tool_calls } : {}),
     }),
     recordRawMessage: vi.fn(),
 }));
@@ -2234,14 +2235,16 @@ describe('useChat background detach race', () => {
         } finally { chat.dispose(); storage.clear(); }
     });
 
-    it.each(['same', 'newer'] as const)('shows the live %s attempt when reattaching before storage catches up', async attempt => {
+    it.each(['same', 'newer', 'tools-only'] as const)('shows the live %s attempt when reattaching before storage catches up', async attempt => {
         vi.resetModules();
         holdBackgroundCompletion = true;
         const saved = 'earlier partial';
-        const live = attempt === 'same' ? saved + ' plus the last paragraph' : 'new';
-        const reasoning = attempt === 'same' ? 'longer thought' : '';
+        const live = attempt === 'same' ? saved + ' plus the last paragraph' : attempt === 'tools-only' ? saved : 'new';
+        const reasoning = attempt === 'same' ? 'longer thought' : attempt === 'tools-only' ? 'old' : '';
+        const tool = { id: 'stale-call', name: 'lookup', status: 'pending' as const, waitingOtherDevice: true };
+        const expectedTools = attempt === 'same' ? [tool] : [];
         const row = { id: 'lagging', role: 'assistant', thread_id: 'thread-1', pending: true,
-            data: { content: saved, reasoning_text: 'old', background_job_attempt: 1, background_job_id: 'running' } };
+            data: { content: saved, reasoning_text: 'old', tool_calls: [tool], background_job_attempt: 1, background_job_id: 'running' } };
         messageStore.set(row.id, row);
         messagesByThreadMock.mockResolvedValue([row]);
         const createTracker = ensureBackgroundJobTrackerMock.getMockImplementation()!;
@@ -2250,11 +2253,16 @@ describe('useChat background detach race', () => {
         });
         ensureBackgroundJobTrackerMock.mockImplementationOnce(params => Object.assign(tracker, { userId: params.userId }));
         const { useChat } = await import('~/composables/chat/useAi');
-        const chat = useChat([{ id: row.id, role: 'assistant', content: saved, reasoning_text: 'old', pending: true }],
+        const chat = useChat([{ id: row.id, role: 'assistant', content: saved, reasoning_text: 'old', data: row.data, pending: true }],
             row.thread_id, undefined, { historyAlreadyLoaded: true });
+        const initial = chat.messages.value;
         try {
             await vi.waitFor(() => expect(tracker.subscribers.size).toBe(1));
-            expect(chat.messages.value[0]).toMatchObject({ text: live, reasoning_text: reasoning });
+            expect(chat.messages.value[0]).toMatchObject({ text: live, reasoning_text: reasoning, toolCalls: expectedTools });
+            if (attempt === 'tools-only') expect(chat.messages.value).not.toBe(initial);
+            tracker.subscribers.values().next().value.onUpdate({ content: live, delta: '',
+                status: { status: 'streaming', attempt: tracker.lastAttempt } });
+            expect(chat.messages.value[0]?.toolCalls).toEqual(expectedTools);
             const status = { trackingInterrupted: true, trackingInterruptedKind: 'missing' };
             tracker.subscribers.values().next().value.onTransportError({ status });
             tracker.resolveCompletion(status);
