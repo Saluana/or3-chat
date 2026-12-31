@@ -85,7 +85,7 @@ export function useChatQueue(options: {
     });
     // Persist before clearing the composer or making a request. A failed write
     // must leave the draft in its original location.
-    function save(q: Queue, entries: Entry[]) {
+    function save(q: Queue, entries: Entry[], settling = false) {
         if (q.epoch !== chatQueueEpoch.value || queues.get(q.key) !== q) return false;
         try {
             if (entries.length) sessionStorage.setItem(q.key, JSON.stringify(entries));
@@ -93,6 +93,10 @@ export function useChatQueue(options: {
             q.items = entries;
             return true;
         } catch {
+            // A dispatched turn has already settled. A storage failure cannot
+            // leave the live row sending or undo a durable chat receipt. The
+            // old session snapshot recovers sending rows as unsure on reload.
+            if (settling) q.items = entries;
             options.warn('Couldn’t save the queue in this tab. Check browser storage.');
             return false;
         }
@@ -170,7 +174,8 @@ export function useChatQueue(options: {
                 const accepted = (receipt: SendResult) => {
                     if (sending !== outgoing || !hasDurableSendAcceptance(receipt)) return;
                     // A persisted turn owns its own retry, even after navigation.
-                    if (save(q, q.items.filter(row => row !== outgoing))) sending = undefined;
+                    sending = undefined;
+                    if (!save(q, q.items.filter(row => row !== outgoing), true) && current()) hold(q);
                 };
                 uncertain = true;
                 result = await options.send({ draft: item.draft, attachments, current, accepted });
@@ -186,7 +191,7 @@ export function useChatQueue(options: {
             if (current()) options.warn('Couldn’t confirm the queued message. Check the chat before sending again.');
         } finally {
             if (sending) save(q, q.items.map(row => row === sending
-                ? { ...row, state: uncertain ? 'unsure' : 'held' } : row));
+                ? { ...row, state: uncertain ? 'unsure' : 'held' } : row), true);
             forgetUnused(q);
             if (q.owner === owner && activeRun === token) hold(q);
         }

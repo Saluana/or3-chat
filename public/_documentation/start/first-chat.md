@@ -64,6 +64,8 @@ To change direction immediately, press and hold the same send arrow, then releas
 
 **Stop generation** pauses the queue. A failed reply or an unconfirmed stop also leaves messages unsent. If you leave the chat or reload this browser tab, check the queue when you return. Use the arrow beside a paused message to send it. Check the conversation before resending a message marked **May have been sent**.
 
+If browser storage fails after sending starts, the queue pauses. A message already saved in the chat leaves the open queue. After reloading, check the chat before resending because the browser may still have an older copy of the queue.
+
 The queue stays in this browser tab until you close it or sign out. Attachments depend on the original files remaining available.
 
 ## 3. Check that your work is saved

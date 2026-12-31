@@ -169,6 +169,33 @@ describe('ordinary chat follow-ups', () => {
         expect(mountQueue(q.thread).items.value.map(row => row.state)).toEqual(rows);
     });
 
+    it.each(['saved', 'refused', 'unknown'] as const)('releases a %s follow-up if storage fails after dispatch', async outcome => {
+        const q = mountQueue();
+        const reply = pending();
+        q.send.mockReturnValueOnce(reply.promise);
+        q.enqueue(draft('first'), Promise.resolve(complete));
+        q.enqueue(draft('second'), Promise.resolve(complete));
+        await flushPromises();
+        const outgoing = q.items.value[0]!;
+        expect(outgoing.state).toBe('sending');
+        const failure = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Full'); });
+        try {
+            if (outcome === 'saved') q.send.mock.calls[0]![0].accepted(complete);
+            reply.resolve(outcome === 'saved' ? complete : outcome === 'unknown'
+                ? { status: 'detached', reason: 'detached', requestId: 'r' }
+                : { status: 'failed', reason: 'stream_error', requestId: 'r', error: 'refused' });
+            await flushPromises();
+            expect(q.items.value.map(row => [row.text, row.state])).toEqual(outcome === 'saved'
+                ? [['second', 'held']]
+                : [['first', outcome === 'unknown' ? 'unsure' : 'held'], ['second', 'held']]);
+            expect(q.warn).toHaveBeenCalledWith(expect.stringContaining('storage'));
+            if (outcome === 'saved') expect(q.warn).toHaveBeenCalledOnce();
+        } finally { failure.mockRestore(); }
+        q.dispatch(outgoing.id);
+        await flushPromises();
+        expect(q.send).toHaveBeenCalledTimes(outcome === 'saved' ? 1 : 2);
+    });
+
     it('fails closed if the queue cannot be saved', async () => {
         const q = mountQueue();
         const fail = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Full'); });
