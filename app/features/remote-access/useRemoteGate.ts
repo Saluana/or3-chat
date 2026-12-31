@@ -355,6 +355,9 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             if (fragment.device) {
                 const id = fragment.device;
                 fragment.device = null;
+                // A lost one-use approval reply must not route an owner into
+                // member registration when the next device check has no cookie.
+                if (!fragment.invite) role = 'owner';
                 await finishOwner(id, signal);
             }
             let device: RemoteDevice | undefined;

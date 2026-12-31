@@ -101,11 +101,11 @@ const session = { session: { authenticated: true, workspace: { id: 'w' }, user: 
 const pipe = (closed = new Promise<'lost'>(() => {})) => ({
     closed, send: vi.fn(), close: vi.fn(), messages: { async *[Symbol.asyncIterator]() {} },
 });
-async function startGate(invite: string | null = null) {
+async function startGate(invite: string | null = null, device: string | null = null) {
     const ready = vi.fn(), cleanup = vi.fn();
     let gate!: ReturnType<typeof useRemoteGate>;
     const wrapper = mount({ setup() {
-        gate = useRemoteGate({ invite, device: null }, ready, cleanup);
+        gate = useRemoteGate({ invite, device }, ready, cleanup);
         return () => null;
     } });
     await flushPromises();
@@ -199,6 +199,33 @@ it('keeps member logout on sign-in even with a paired owner and preserves the li
     await owner.gate.connect();
     expect(history.replaceState).toHaveBeenLastCalledWith(null, '', '/#owner');
     expect(forgetOwner).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('keeps the owner flow on a shared Mac after a lost approval reply (cookie %s)', async completed => {
+    const id = 'a'.repeat(43);
+    const key = 'or3:remote:device-verifier';
+    sessionStorage.setItem(key, JSON.stringify({ id, verifier: 'b'.repeat(43) }));
+    onTestFinished(() => { sessionStorage.removeItem(key); });
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(host))
+        .mockRejectedValueOnce(new TypeError('Network changed during exchange'))
+        .mockResolvedValueOnce(Response.json(host))
+        .mockResolvedValueOnce(completed ? Response.json(host) : new Response(null, { status: 403 }));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+    vi.mocked(openOwner).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(completed ? session : { session: null }));
+    const { gate, ready } = await startGate(null, id);
+    expect(gate.page.value).toBe('unavailable');
+    expect(sessionStorage.getItem(key)).toBeNull();
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+        '/api/remote-access/bootstrap', '/api/remote-access/device/exchange',
+        '/api/remote-access/bootstrap', '/api/remote-access/device',
+    ]);
+    expect(openGuest).not.toHaveBeenCalled();
+    expect(gate.page.value).toBe(completed ? 'workspace' : 'private');
+    expect(ready).toHaveBeenCalledTimes(completed ? 1 : 0);
 });
 
 it('recovers a one-time invitation after a temporary Mac error without replaying credentials', async () => {
