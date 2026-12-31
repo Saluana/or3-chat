@@ -1,5 +1,9 @@
 import { parseRetryAfter } from '../errors';
+import { readResponseJsonWithIdleDeadline } from '../openrouter/deadlines';
 import { openAiApiUrl } from './models';
+
+/** A few probabilities per question. */
+const MAX_DECISIONS_BODY_BYTES = 1024 * 1024;
 
 /** OpenAI's Decisions model; the API serves no other. */
 export const OPENAI_DECISIONS_MODEL = 'gpt-6-luna';
@@ -40,11 +44,11 @@ export function createOpenAiDecisions(options: {
         });
         if (!response.ok) throw Object.assign(new Error('OpenAI Decisions unavailable.'), {
             status: response.status, retryAfterMs: parseRetryAfter(response.headers.get('retry-after')) });
-        const body = await response.json() as {
+        const body = await readResponseJsonWithIdleDeadline<{
             model?: unknown;
             // Untrusted JSON: entries may be null.
             answers?: Array<{ name?: unknown; type?: unknown; choice?: unknown; probabilities?: Array<{ value?: unknown; probability?: unknown } | null> } | null>;
-        };
+        }>(response, { maxBytes: MAX_DECISIONS_BODY_BYTES });
         const answers: OpenAiDecisionsResult['answers'] = {};
         for (const answer of Array.isArray(body.answers) ? body.answers : []) {
             if (typeof answer?.name !== 'string' || typeof answer.type !== 'string') continue;
