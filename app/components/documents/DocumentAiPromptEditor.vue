@@ -202,12 +202,19 @@ function removeReference(reference: DocumentAiContextReference) {
     instance.commands.focus();
 }
 
+function appendAction(text: string) {
+    const instance = editor.value;
+    if (!instance?.isEditable) return;
+    // Append plain paragraphs without flattening the draft's mention nodes.
+    instance.commands.insertContentAt(instance.state.doc.content.size, plainTextDocument(text).content);
+}
+
 function focus() {
     editor.value?.commands.focus('end');
 }
 
 onBeforeUnmount(() => editor.value?.destroy());
-defineExpose({ focus, removeReference });
+defineExpose({ focus, removeReference, appendAction });
 </script>
 
 <style scoped>

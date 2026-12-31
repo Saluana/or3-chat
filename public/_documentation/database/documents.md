@@ -258,7 +258,10 @@ composer keeps its draft, attachments and references, and shows an offline
 message. Disconnecting during preparation or generation cancels that run and
 unlocks the editor; late results cannot replace a newer request. Reconnecting
 enables Send again, but does not replay requests automatically. Send the retained
-request again to retry. Saved/plugin quick actions use this same submission path.
+request again to retry. Saved and plugin quick actions use this same submission path.
+If you have a draft, references or attachments, choosing a quick action adds
+its instructions to the prompt for review. Press Send when ready. With an empty
+composer and an online connection, **Use** still runs the action directly.
 
 In **Document AI settings → Quick actions**, **Duplicate** and **Remove**
 apply to the action you chose even if another tab has rearranged the list.

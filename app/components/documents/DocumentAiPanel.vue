@@ -187,7 +187,7 @@
                                                             <span>{{ action.prompt }}</span>
                                                         </div>
                                                         <div class="action-buttons">
-                                                            <UButton label="Use" color="primary" variant="soft" size="xs" @click="runAction(action)" />
+                                                            <UButton :label="addToPrompt ? 'Add to prompt' : 'Use'" color="primary" variant="soft" size="xs" @click="runAction(action)" />
                                                             <UButton :icon="icons.edit" color="neutral" variant="ghost" size="xs" square :aria-label="`Edit ${action.label}`" @click="editingActionId = action.id" />
                                                             <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(action.id)" />
                                                             <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(action.id)" />
@@ -472,7 +472,7 @@ const emit = defineEmits<{
     'clear-selection': [];
 }>();
 
-const promptInput = ref<{ focus: () => void; removeReference: (reference: DocumentAiContextReference) => void }>();
+const promptInput = ref<{ focus: () => void; appendAction: (text: string) => void; removeReference: (reference: DocumentAiContextReference) => void }>();
 const attachmentInput = ref<HTMLInputElement>();
 const draftKey = computed(() => `or3:document-ai:v1:${documentRecoveryScope(getDb().name)}:${props.documentId}`);
 const prompt = ref('');
@@ -844,10 +844,18 @@ watch(
         }
     },
 );
+const addToPrompt = computed(() => !!prompt.value.trim() || !!references.value.length
+    || !!attachments.value.length || !online.value);
 function runAction(action: DocumentAiAction) {
-    if (props.readOnly) return;
-    prompt.value = action.prompt;
+    if (props.readOnly || working.value) return;
     customizeOpen.value = false;
+    if (addToPrompt.value) {
+        // Never overwrite an unsent request or implicitly submit its context.
+        if (prompt.value.trim()) promptInput.value?.appendAction(action.prompt);
+        else prompt.value = action.prompt;
+        return;
+    }
+    prompt.value = action.prompt;
     send();
 }
 function setModel(value: string) {

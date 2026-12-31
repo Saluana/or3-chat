@@ -1,4 +1,5 @@
 import Dexie from 'dexie';
+import { EditorContent } from '@tiptap/vue-3';
 import { ref } from 'vue';
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import DocumentAiPanel from '~/components/documents/DocumentAiPanel.vue';
@@ -59,7 +60,7 @@ vi.mock('~/composables/chat/useModelStore', () => ({ useModelStore: () => ({
     catalog: ref([]), favoriteModels: ref([]), fetchModels: async () => [], loadCachedModels: async () => [], getFavoriteModels: async () => [],
 }) }));
 
-async function openQuickActions() {
+async function openQuickActions(withPromptEditor = false) {
     const api = useDocumentAiSettings();
     await api.ensureLoaded();
     const panel = shallowMount(DocumentAiPanel, {
@@ -67,6 +68,7 @@ async function openQuickActions() {
             proposal: null, stale: false, selectionAvailable: false, selectedText: '',
             pluginActions: [], focusNonce: 0, autocompleteEnabled: false },
         global: { directives: { theme: () => {} }, stubs: {
+            ...(withPromptEditor ? { DocumentAiPromptEditor: false, EditorContent: false } : {}),
             ChatComposerShell: { template: '<section><slot /></section>' },
             ResponsiveSettingsSurface: { template: '<div><slot name="content" /></div>' },
             UFormField: { template: '<div><slot /></div>' },
@@ -258,5 +260,60 @@ it.each(['Save as new', 'Discard draft'])('keeps a peer-deleted prompt until exp
         } else {
             expect(row!.value).not.toContain('My unpublished instructions');
         }
+    } finally { panel.unmount(); }
+});
+
+it.each(['online', 'offline'])('preserves the existing document AI request when choosing an action %s', async status => {
+    const { api, panel } = await openQuickActions(true);
+    try {
+        if (status === 'offline') window.dispatchEvent(new Event('offline'));
+        const prompt = panel.getComponent(EditorContent).props('editor')!;
+        const action = api.settings.value.quickActions[1]!;
+        prompt.commands.setContent('Keep my own instructions');
+        await flushPromises();
+        const row = panel.findAll('.quick-action-row').find(item => item.text().includes(action.label))!;
+        await row.get('.action-buttons button').trigger('click');
+        await flushPromises();
+        expect(prompt.getText({ blockSeparator: '\n' })).toBe('Keep my own instructions\n' + action.prompt);
+        expect(panel.emitted('submit')).toBeUndefined();
+        expect(row.text()).toContain('Add to prompt');
+        window.dispatchEvent(new Event('online'));
+        await flushPromises();
+        expect(panel.emitted('submit')).toBeUndefined();
+        await panel.get('[aria-label="Send to document AI"]').trigger('click');
+        expect(panel.emitted('submit')?.[0]?.[0]).toMatchObject({ prompt: 'Keep my own instructions\n' + action.prompt });
+    } finally {
+        panel.unmount();
+        window.dispatchEvent(new Event('online'));
+    }
+});
+
+it('keeps existing mention nodes when a quick action is added for review', async () => {
+    const { api, panel } = await openQuickActions(true);
+    try {
+        const prompt = panel.getComponent(EditorContent).props('editor')!;
+        const reference = { id: 'other-doc', source: 'document', label: 'Private notes' };
+        prompt.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [
+            { type: 'text', text: 'Compare ' }, { type: 'mention', attrs: reference },
+        ] }] });
+        await flushPromises();
+        expect(panel.text()).toContain('Private notes');
+        await panel.get('.quick-action-summary .action-buttons button').trigger('click');
+        await flushPromises();
+        expect(panel.emitted('submit')).toBeUndefined();
+        expect(prompt.state.doc.firstChild?.child(1).toJSON()).toMatchObject({ type: 'mention', attrs: reference });
+        await panel.get('[aria-label="Send to document AI"]').trigger('click');
+        expect(panel.emitted('submit')?.[0]?.[0]).toMatchObject({
+            references: [reference], prompt: 'Compare @Private notes\n' + api.settings.value.quickActions[1]!.prompt,
+        });
+    } finally { panel.unmount(); }
+});
+
+it('still submits a quick action directly from an empty online composer', async () => {
+    const { api, panel, button } = await openQuickActions(true);
+    try {
+        await button('Use').trigger('click');
+        expect(panel.emitted('submit')).toHaveLength(1);
+        expect(panel.emitted('submit')?.[0]?.[0]).toMatchObject({ prompt: api.settings.value.quickActions[1]!.prompt });
     } finally { panel.unmount(); }
 });
