@@ -251,6 +251,10 @@ query, preventing a stale command from deleting the wrong range.
 
 ## Document AI proposals
 
+Document AI keeps the latest saved prompt for each document. Completing a review
+in one pane leaves a newer draft in another pane intact even if the two prompts
+have identical wording. Attachments and selection details are not recovered.
+
 The document AI composer accepts a request, attachments, saved/plugin slash actions, and document/chat references. Slash actions insert a prompt without immediately sending it. References are deduplicated and resolved again before submission; a missing/deleted reference or a reference to the current document is refused.
 
 Document AI pauses network generation while the browser reports offline. The

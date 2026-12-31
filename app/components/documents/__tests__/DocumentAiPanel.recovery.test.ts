@@ -75,3 +75,39 @@ it('restores only the originating AI prompt, retains a request through preview a
     expect(input().props('modelValue')).toBe('');
     wrapper.unmount();
 });
+
+it.each(['draft', 'submitted'])('does not clear another panel’s identical %s when the first review finishes', async kind => {
+    const id = 'same-request-' + kind;
+    const first = panel(id);
+    const second = panel(id);
+    const shared = 'Shorten the selected paragraph';
+    try {
+        first.getComponent(DocumentAiPromptEditor).vm.$emit('update:modelValue', shared);
+        first.getComponent(DocumentAiPromptEditor).vm.$emit('submit');
+        second.getComponent(DocumentAiPromptEditor).vm.$emit('update:modelValue', shared);
+        if (kind === 'submitted') second.getComponent(DocumentAiPromptEditor).vm.$emit('submit');
+        await first.setProps({ resolvedReview: 1 });
+        expect(first.getComponent(DocumentAiPromptEditor).props('modelValue')).toBe('');
+    } finally {
+        first.unmount();
+        second.unmount();
+    }
+    const restored = panel(id);
+    try {
+        expect(restored.getComponent(DocumentAiPromptEditor).props('modelValue')).toBe(shared);
+        expect(restored.text().includes('Request restored')).toBe(kind === 'submitted');
+    } finally { restored.unmount(); }
+});
+
+it('keeps a rewritten request whose wording returns to the same text before resolution', async () => {
+    const wrapper = panel('same-panel-rewrite');
+    try {
+        const input = wrapper.getComponent(DocumentAiPromptEditor);
+        input.vm.$emit('update:modelValue', 'Shorten');
+        input.vm.$emit('submit');
+        input.vm.$emit('update:modelValue', 'Shorten again');
+        input.vm.$emit('update:modelValue', 'Shorten');
+        await wrapper.setProps({ resolvedReview: 1 });
+        expect(input.props('modelValue')).toBe('Shorten');
+    } finally { wrapper.unmount(); }
+});

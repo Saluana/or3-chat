@@ -478,20 +478,31 @@ const draftKey = computed(() => `or3:document-ai:v1:${documentRecoveryScope(getD
 const prompt = ref('');
 const recoveredRequest = ref(false);
 let submittedPrompt = '';
+let draftRevision: string | undefined;
 let activeDraftKey = '';
 watch(draftKey, key => {
-    const draft = readDocumentDraft(key) as { prompt?: unknown; submitted?: unknown } | undefined;
+    const draft = readDocumentDraft(key) as { prompt?: unknown; submitted?: unknown; revision?: unknown } | undefined;
+    draftRevision = typeof draft?.revision === 'string' ? draft.revision : undefined;
     prompt.value = typeof draft?.prompt === 'string' ? draft.prompt : '';
     submittedPrompt = draft?.submitted === true ? prompt.value : '';
     recoveredRequest.value = !!submittedPrompt;
     activeDraftKey = key;
 }, { immediate: true, flush: 'sync' });
-const matchesPrompt = (text: string) => (stored: unknown) =>
-    (stored as { prompt?: unknown } | undefined)?.prompt === text;
+function persistPrompt(value: string, previous: string, submitted = false) {
+    // Two panes can use the same saved action for different selections. Text
+    // alone cannot identify which request a review is acknowledging.
+    const previousRevision = draftRevision;
+    draftRevision = value ? createRuntimeUuid() : undefined;
+    writeDocumentDraft(draftKey.value, value ? { prompt: value, submitted, revision: draftRevision } : undefined, stored => {
+        const draft = stored as { prompt?: unknown; revision?: unknown } | undefined;
+        return draft?.prompt === previous && draft.revision === previousRevision;
+    });
+}
 watch(prompt, (value, previous) => {
     if (activeDraftKey !== draftKey.value) return;
     recoveredRequest.value = false;
-    writeDocumentDraft(draftKey.value, value ? { prompt: value } : undefined, matchesPrompt(previous));
+    submittedPrompt = '';
+    persistPrompt(value, previous);
 }, { flush: 'sync' });
 watch(() => props.resolvedReview, () => {
     if (submittedPrompt && prompt.value === submittedPrompt) prompt.value = '';
@@ -831,7 +842,7 @@ function send() {
     // to a previous selection. Recover the request for an explicit retry.
     submittedPrompt = prompt.value;
     recoveredRequest.value = false;
-    writeDocumentDraft(draftKey.value, { prompt: submittedPrompt, submitted: true }, matchesPrompt(submittedPrompt));
+    persistPrompt(submittedPrompt, submittedPrompt, true);
     emit('submit', payload);
 }
 
