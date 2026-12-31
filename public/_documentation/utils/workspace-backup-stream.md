@@ -12,7 +12,9 @@ records, then a required `end` marker. The format ID is
 `or3-backup-stream`.
 
 Export streams rows instead of collecting the whole database in memory. The
-default batch size is 500 rows. `file_blobs` batches contain at most 20 rows
+default read batch is 500 rows. Export splits non-blob batches into lines
+of up to 1 Mi characters. A larger row gets its own line and export stops
+if even that line exceeds the reader's 128 Mi character limit. `file_blobs` batches contain at most 20 rows
 and flush at about 256 KiB of serialized blob data; a single large blob can
 make a line exceed that threshold. Blob bytes are encoded as base64 with their
 MIME type. Export excludes sync/transport-internal tables (`pending_ops`,

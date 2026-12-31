@@ -221,6 +221,35 @@ const FILE_BLOBS_MAX_ROWS_PER_BATCH = 20;
 const FILE_BLOBS_MAX_SERIALIZED_BYTES = 256 * 1024; // ~256 KB per JSONL line
 const MAX_IMPORT_LINE_CHARS = 128 * 1024 * 1024;
 
+// A page of documents or messages can exceed the reader limit even when
+// every row fits. Serialize each row once and keep both snapshot passes aligned.
+const ROW_BATCH_TARGET_CHARS = 1024 * 1024;
+
+function* serializeSnapshotLines(line: WorkspaceBackupLine): Generator<string> {
+    if (line.type !== 'rows' || line.table === 'file_blobs') {
+        yield JSON.stringify(line);
+        return;
+    }
+    const prefix = `{"type":"rows","table":${JSON.stringify(line.table)},"rows":[`;
+    const suffix = ']}';
+    const parts: string[] = [];
+    let length = prefix.length + suffix.length;
+    for (const row of line.rows) {
+        const serialized = JSON.stringify(row);
+        if (parts.length && length + 1 + serialized.length > ROW_BATCH_TARGET_CHARS) {
+            yield prefix + parts.join(',') + suffix;
+            parts.length = 0;
+            length = prefix.length + suffix.length;
+        }
+        length += serialized.length + (parts.length ? 1 : 0);
+        if (length > MAX_IMPORT_LINE_CHARS) {
+            throw new Error(`A record in "${line.table}" exceeds the local backup line size limit.`);
+        }
+        parts.push(serialized);
+    }
+    if (parts.length) yield prefix + parts.join(',') + suffix;
+}
+
 export class WorkspaceBackupFileSizeError extends Error {
     constructor(hash: string, size: number, name?: string) {
         const original = name ? `“${name.slice(0, 100)}” (${hash})` : hash;
@@ -425,19 +454,20 @@ async function streamWorkspaceExportCore({
         };
         const fingerprint = sha256.create();
         const writeSnapshotLine = async (line: WorkspaceBackupLine) => {
-            const text = JSON.stringify(line) + '\n';
-            const bytes = textEncoder.encode(text);
-            // Export time is informational and differs between the two reads.
-            if (line.type !== 'rows' || line.table !== 'file_blobs') {
-                fingerprint.update(
-                    await digestBytes(
-                        line.type === 'meta'
-                            ? textEncoder.encode(JSON.stringify({ ...line, createdAt: '' }) + '\n')
-                            : bytes
-                    )
-                );
+            for (const text of serializeSnapshotLines(line)) {
+                const bytes = textEncoder.encode(text + '\n');
+                // Export time is informational and differs between the two reads.
+                if (line.type !== 'rows' || line.table !== 'file_blobs') {
+                    fingerprint.update(
+                        await digestBytes(
+                            line.type === 'meta'
+                                ? textEncoder.encode(JSON.stringify({ ...line, createdAt: '' }) + '\n')
+                                : bytes
+                        )
+                    );
+                }
+                await sink?.write(bytes);
             }
-            await sink?.write(bytes);
         };
         const summaries = await Promise.all(
             db.tables.filter(table => !internalTables.has(logicalStoreName(table.name))).map(async (table) => ({

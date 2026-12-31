@@ -42,6 +42,10 @@ discard that download and retry.
 
 An export stays bound to the workspace selected when you chose **Export**, including while hooks, the save picker, or the streaming fallback are loading. Switching workspaces during that wait does not retarget the export.
 
+Local export splits groups of large documents and messages into smaller records
+so they can be read back. If a single record exceeds 128 Mi characters, export
+stops. Keep your workspace until you have verified a complete backup.
+
 Local backups support original files up to 50 MiB each. Export stops if it
 finds a larger original and identifies the affected file. Use a Cloud backup
 if available. To retry a local export, keep the original separately before
