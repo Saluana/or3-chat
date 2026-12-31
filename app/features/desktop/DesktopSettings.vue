@@ -7,6 +7,8 @@ import { refocus } from '~/components/agents/link/refocus';
 import { useIcon } from '~/composables/useIcon';
 import { desktopBridge, screenRoute } from './shell';
 import { useServer } from './useServer';
+import { useRemoteServer } from './useRemoteServer';
+import DesktopRemoteAccess from './DesktopRemoteAccess.vue';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 
 const emit = defineEmits<{ forgotten: [] }>();
@@ -19,6 +21,9 @@ const server = useServer();
 const { host, inUse, doing, problem, status } = server;
 const managed = computed(() => inUse.value && status.value?.managedLocal && !!bridge?.manageLocalServer);
 const running = computed(() => !status.value?.localStopped && !status.value?.problem);
+const remote = useRemoteServer(computed(() => !!managed.value && running.value));
+const { open: remoteOpen, supported: remoteSupported, summary: remoteSummary, ready: remoteReady,
+    copied: remoteCopied, pending: remotePending } = remote;
 const copyIcon = useIcon('ui.copy');
 const checkIcon = useIcon('ui.check');
 const externalIcon = useIcon('ui.open-external');
@@ -45,7 +50,7 @@ const localActions = [
 const visibleActions = computed(() => running.value ? localActions
     : localActions.filter(item => item.action === 'backup' || item.action === 'restore'));
 const pending = ref<LocalServerAction>();
-const busy = computed(() => !!pending.value || !!doing.value);
+const busy = computed(() => !!pending.value || !!doing.value || !!remotePending.value);
 const notice = ref('');
 const failure = ref('');
 async function manage(action: LocalServerAction) {
@@ -80,6 +85,12 @@ async function forget() {
     if (!inUse.value) emit('forgotten');
 }
 const section = ref<HTMLElement>();
+function backToActions() {
+    remote.close();
+    void refocus(section.value, '[data-remote-access]');
+}
+watch(remoteOpen, open => { if (open) void refocus(section.value, '[data-remote-back]'); });
+watch(expanded, value => { if (!value) remote.close(); });
 /** Sign in turns into Cancel, and then into what can be done with the server. */
 watch(doing, now => {
     if (now === 'signing-in') void refocus(section.value, '[data-cancel-sign-in]');
@@ -156,7 +167,11 @@ const switches = computed(() => [
                             <div class="desktop-settings__actions">
                                 <UButton v-if="doing === 'signing-in'" color="neutral" variant="ghost" data-cancel-sign-in @click="server.cancel()">Cancel</UButton>
                                 <template v-else-if="inUse">
-                                    <UButton v-if="managed" color="neutral" variant="ghost" :icon="copied ? checkIcon : copyIcon"
+                                    <UButton v-if="managed && remoteReady" color="neutral" variant="ghost" :icon="remoteCopied ? checkIcon : copyIcon"
+                                        data-copy-remote :disabled="busy" aria-label="Copy remote link" @click="remote.act('copy')">
+                                        {{ remoteCopied ? 'Copied' : 'Copy remote link' }}
+                                    </UButton>
+                                    <UButton v-else-if="managed" color="neutral" variant="ghost" :icon="copied ? checkIcon : copyIcon"
                                         data-local="copy" :disabled="busy" aria-label="Copy URL" @click="manage('copy')">
                                         {{ copied ? 'Copied' : 'Copy URL' }}
                                     </UButton>
@@ -184,23 +199,29 @@ const switches = computed(() => [
                     </DashboardListRow>
                     <div v-if="managed" v-show="expanded" :id="`${ids}-actions`" class="desktop-settings__controls"
                         role="group" aria-label="Local server controls" @keydown.esc="collapse">
-                        <DashboardListRow v-for="item in visibleActions" :key="item.action"
-                            :label="item.label" :description="item.hint"
-                            :data-local="item.action" :disabled="busy" @click="manage(item.action)">
-                            <template #trailing>
-                                <span v-if="pending === item.action" class="dashboard-list-value" role="status">Working…</span>
-                                <UIcon v-else-if="item.action === 'admin'" :name="externalIcon" class="dashboard-list-chevron" aria-hidden="true" />
-                                <UIcon v-else-if="item.action === 'credentials'" :name="disclosureIcon" class="dashboard-list-chevron" aria-hidden="true" />
-                                <span v-else aria-hidden="true" />
-                            </template>
-                        </DashboardListRow>
-                        <DashboardListRow danger label="Remove" description="Sign out and keep local files"
-                            data-forget-server :disabled="busy" @click="forget">
-                            <template #trailing><span /></template>
-                        </DashboardListRow>
+                        <DesktopRemoteAccess v-if="remoteOpen && remoteSupported" :remote="remote" :busy="busy"
+                            @back="backToActions" @copy-local="manage('copy')" />
+                        <template v-else>
+                            <DashboardListRow v-if="remoteSupported" data-remote-access label="Remote access"
+                                :description="remoteSummary" :disabled="busy" @click="remote.show" />
+                            <DashboardListRow v-for="item in visibleActions" :key="item.action"
+                                :label="item.label" :description="item.hint"
+                                :data-local="item.action" :disabled="busy" @click="manage(item.action)">
+                                <template #trailing>
+                                    <span v-if="pending === item.action" class="dashboard-list-value" role="status">Working…</span>
+                                    <UIcon v-else-if="item.action === 'admin'" :name="externalIcon" class="dashboard-list-chevron" aria-hidden="true" />
+                                    <UIcon v-else-if="item.action === 'credentials'" :name="disclosureIcon" class="dashboard-list-chevron" aria-hidden="true" />
+                                    <span v-else aria-hidden="true" />
+                                </template>
+                            </DashboardListRow>
+                            <DashboardListRow danger label="Remove" description="Sign out and keep local files"
+                                data-forget-server :disabled="busy" @click="forget">
+                                <template #trailing><span /></template>
+                            </DashboardListRow>
+                        </template>
                     </div>
                 </div>
-                <span class="sr-only" role="status">{{ copied ? 'Server address copied.' : '' }}</span>
+                <span class="sr-only" role="status">{{ remoteCopied ? 'Remote link copied.' : copied ? 'Server address copied.' : '' }}</span>
                 <p v-if="doing === 'signing-in'" class="dashboard-list-footnote" role="status">Continue in your browser.</p>
                 <p v-if="problem || failure" role="alert" class="dashboard-list-footnote text-error">{{ problem || failure }}</p>
                 <p v-else-if="notice" class="dashboard-list-footnote" role="status">{{ notice }}</p>

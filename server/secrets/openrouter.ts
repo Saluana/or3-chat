@@ -42,7 +42,7 @@ function storageError(error: unknown): never {
 export async function resolveOpenRouterCredential(event: H3Event, knownSession?: SessionContext | null): Promise<{ apiKey: string | undefined; source: 'personal' | 'server' }> {
     const config = useRuntimeConfig(event);
     const cloud = isSsrAuthEnabled(event);
-    const required = config.openrouterRequireUserKey === true || (cloud && requiresPersonalAiCredentials());
+    const required = (event.context as Partial<H3Event['context']> | undefined)?.remoteWorkspace === true || config.openrouterRequireUserKey === true || (cloud && requiresPersonalAiCredentials());
     const override = required || config.openrouterAllowUserOverride !== false;
     let personal: string | undefined;
     if (cloud) {

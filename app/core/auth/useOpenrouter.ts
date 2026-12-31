@@ -1,3 +1,4 @@
+import { isRemoteAccess } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /**
  * @module app/core/auth/useOpenrouter
@@ -113,6 +114,10 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
     };
 
     const startLogin = async () => {
+        if (isRemoteAccess()) {
+            window.dispatchEvent(new Event('or3:remote-add-key'));
+            return;
+        }
         if (isLoggingIn.value) return;
         const rc = runtimeConfig;
         if (rc.public.ssrAuthEnabled === true) {

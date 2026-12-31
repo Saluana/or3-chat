@@ -1,0 +1,282 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { createError } from 'h3';
+import type { LinkOffer } from '../../packages/agent-link/src/contract/linking';
+import { makeRoute, readRoute } from '../../packages/agent-link/src/providers/iroh/route';
+import type { EnrollmentRequest, RenewRequest } from '../../shared/remote-access/hosted';
+
+export const secret = () => randomBytes(32).toString('base64url');
+export const digest = (value: string) => createHash('sha256').update(value).digest('base64url');
+export const denied = () => createError({ statusCode: 403, statusMessage: 'Remote access unavailable' });
+export const missing = () => createError({ statusCode: 404, statusMessage: 'Not found' });
+const conflict = () => createError({ statusCode: 409, statusMessage: 'Review your connected Mac and try again.' });
+const LEASE = 5 * 60_000;
+const APPROVAL = 5 * 60_000;
+export const SESSION = 24 * 60 * 60_000;
+
+export interface Binding {
+    slug: string;
+    owner: string;
+    installationId: string;
+    hostKey: string;
+    revision: number;
+    mode: 'private' | 'shared';
+    sharingGeneration: number;
+    expiresAt: number;
+    planEnd: number;
+    endpoint: string | null;
+}
+type Approval = ({ kind: 'mac' } & EnrollmentRequest | { kind: 'device'; slug: string; revision: number; verifierHash: string }) &
+    { expiresAt: number; approvedBy?: string; approvedRevision?: number };
+interface Session { slug: string; revision: number; expiresAt: number }
+interface RelayEntry extends Session {
+    kind: 'host' | 'device';
+    sessionKey?: string;
+    proof?: { hash: string; expiresAt: number };
+}
+const prune = (map: Map<string, { expiresAt: number }>, now: number) => {
+    for (const [key, value] of map) if (value.expiresAt <= now) map.delete(key);
+    if (map.size >= 10_000) throw createError({ statusCode: 503, statusMessage: 'Please try again later.' });
+};
+
+/**
+ * The hosted billing database is the sole authority for the lease. Only the binding and its
+ * version survive a process restart. Pending grants, relay admissions and offers expire closed.
+ */
+export class RemoteDirectory {
+    private readonly approvals = new Map<string, Approval>();
+    private readonly sessions = new Map<string, Session>();
+    private readonly relay = new Map<string, RelayEntry>();
+    private readonly offers = new Map<string, LinkOffer>();
+    onWithdraw?: (slug: string) => void;
+
+    constructor(
+        private readonly db: Database.Database,
+        readonly cloudOrigin: string,
+        readonly shared: boolean,
+        private readonly paidUntil: (userId: string, now: number) => number,
+        private readonly nextSlug = () => 'm-' + randomBytes(6).toString('hex'),
+    ) {
+        db.exec(`CREATE TABLE IF NOT EXISTS remote_mac_bindings (
+            slug TEXT PRIMARY KEY, owner TEXT UNIQUE, installationId TEXT UNIQUE,
+            hostKey TEXT UNIQUE, credentialHash TEXT UNIQUE, revision INTEGER NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'private' CHECK (mode IN ('private','shared')),
+            sharingGeneration INTEGER NOT NULL DEFAULT 0, expiresAt INTEGER NOT NULL DEFAULT 0,
+            planEnd INTEGER NOT NULL DEFAULT 0, endpoint TEXT UNIQUE
+        )`);
+    }
+
+    origin(slug: string) { return 'https://' + slug + '.' + new URL(this.cloudOrigin).hostname; }
+
+    byOwner(owner: string) {
+        return this.db.prepare('SELECT * FROM remote_mac_bindings WHERE owner = ?').get(owner) as Binding | undefined;
+    }
+    private byName(slug: string) {
+        return this.db.prepare('SELECT * FROM remote_mac_bindings WHERE slug = ? AND credentialHash IS NOT NULL')
+            .get(slug) as Binding | undefined;
+    }
+    reserved(slug: string) {
+        return !!this.db.prepare('SELECT 1 FROM remote_mac_bindings WHERE slug = ? AND owner IS NOT NULL').get(slug);
+    }
+    private requirePaid(owner: string, now: number) {
+        const end = this.paidUntil(owner, now);
+        if (end <= now || !Number.isSafeInteger(end)) {
+            const row = this.byOwner(owner);
+            if (row?.installationId) this.withdraw(row);
+            throw createError({ statusCode: 402, statusMessage: 'A paid OR3 plan is required.' });
+        }
+        return end;
+    }
+
+    start(input: EnrollmentRequest | { slug: string; verifierHash: string }, now: number) {
+        prune(this.approvals, now);
+        const expiresAt = now + APPROVAL;
+        const requestId = secret();
+        const item: Approval = 'slug' in input
+            ? { kind: 'device', ...input, revision: this.active(input.slug, now).revision, expiresAt }
+            : { kind: 'mac', ...input, expiresAt };
+        this.approvals.set(digest(requestId), item);
+        const fragment = item.kind === 'device' ? 'device' : 'request';
+        return { requestId, expiresAt, authorizeUrl: this.cloudOrigin + '/remote-access/authorize#' + fragment + '=' + requestId };
+    }
+    private request(requestId: string, now: number) {
+        const item = this.approvals.get(digest(requestId));
+        if (!item || item.expiresAt <= now) throw denied();
+        return item;
+    }
+    preview(requestId: string, owner: string, now: number) {
+        const item = this.request(requestId, now);
+        if (item.approvedBy) throw denied();
+        this.requirePaid(owner, now);
+        if (item.kind === 'device') {
+            const host = this.active(item.slug, now);
+            if (host.owner !== owner || host.revision !== item.revision) throw denied();
+            return { kind: item.kind, origin: this.origin(item.slug) };
+        }
+        const old = this.byOwner(owner);
+        if (old?.installationId && (old.installationId !== item.installationId || old.hostKey !== item.hostKey)) throw conflict();
+        return { kind: item.kind, installationId: item.installationId };
+    }
+    approve(requestId: string, owner: string, now: number) {
+        this.preview(requestId, owner, now);
+        const item = this.request(requestId, now);
+        item.approvedBy = owner;
+        item.approvedRevision = this.byOwner(owner)?.revision ?? 0;
+        return item.kind === 'device' ? { approved: true, returnUrl: this.origin(item.slug) + '/#device=' + requestId }
+            : { approved: true };
+    }
+    exchange(requestId: string, verifier: string, slug: string | null, now: number) {
+        const item = this.request(requestId, now);
+        if (digest(verifier) !== item.verifierHash || (item.kind === 'device' ? item.slug !== slug : slug !== null)) throw denied();
+        const owner = item.approvedBy;
+        if (!owner) return { pending: true } as const;
+        this.approvals.delete(digest(requestId));
+        const planEnd = this.requirePaid(owner, now);
+        if (item.kind === 'device') {
+            const host = this.active(item.slug, now);
+            if (host.owner !== owner || host.revision !== item.revision) throw denied();
+            prune(this.sessions, now);
+            const cookie = secret();
+            this.sessions.set(digest(cookie), { slug: item.slug, revision: item.revision, expiresAt: now + SESSION });
+            return { pending: false, cookie } as const;
+        }
+        const credential = secret();
+        const binding = this.db.transaction(() => {
+            const old = this.byOwner(owner);
+            if ((old?.revision ?? 0) !== item.approvedRevision) throw conflict();
+            const collision = this.db.prepare('SELECT 1 FROM remote_mac_bindings WHERE owner <> ? AND (installationId = ? OR hostKey = ?)')
+                .get(owner, item.installationId, item.hostKey);
+            if (collision) throw conflict();
+            if (!old) {
+                for (let i = 0; i < 8; i++) {
+                    const name = this.nextSlug();
+                    if (/^m-[0-9a-f]{12}$/.test(name) &&
+                        this.db.prepare('INSERT OR IGNORE INTO remote_mac_bindings(slug, owner, revision) VALUES (?, ?, 0)').run(name, owner).changes) break;
+                }
+            }
+            this.db.prepare(`UPDATE remote_mac_bindings SET installationId=?, hostKey=?, credentialHash=?,
+                mode='private', revision=revision+1, sharingGeneration=0, endpoint=NULL, expiresAt=0, planEnd=? WHERE owner=?`)
+                .run(item.installationId, item.hostKey, digest(credential), planEnd, owner);
+            const row = this.byOwner(owner);
+            if (!row) throw conflict();
+            return row;
+        }).immediate();
+        this.drop(binding.slug);
+        return { pending: false, binding, credential, expiresAt: Math.min(now + LEASE, planEnd) } as const;
+    }
+
+    private drop(slug: string) {
+        for (const [id, reg] of this.relay) if (reg.slug === slug) this.relay.delete(id);
+        for (const [id, session] of this.sessions) if (session.slug === slug) this.sessions.delete(id);
+        this.offers.delete(slug);
+        this.onWithdraw?.(slug);
+    }
+    withdraw(row: Binding, retire = false) {
+        const result = this.db.prepare(`UPDATE remote_mac_bindings SET owner=?, installationId=NULL, hostKey=NULL,
+            credentialHash=NULL, endpoint=NULL, expiresAt=0, planEnd=0, mode='private', revision=revision+1
+            WHERE slug=? AND revision=?`).run(retire ? null : row.owner, row.slug, row.revision);
+        if (!result.changes) throw conflict();
+        this.drop(row.slug);
+    }
+    host(credential: string, revision: number, now: number, disconnect = false) {
+        const row = this.db.prepare('SELECT * FROM remote_mac_bindings WHERE credentialHash=?')
+            .get(digest(credential)) as Binding | undefined;
+        if (!row || row.revision !== revision) throw denied();
+        if (!disconnect) {
+            if (row.planEnd <= now) {
+                this.withdraw(row);
+                throw denied();
+            }
+            row.planEnd = this.requirePaid(row.owner, now);
+        }
+        return row;
+    }
+    active(slug: string, now: number) {
+        const row = this.byName(slug);
+        if (!row || !row.endpoint || row.expiresAt <= now || row.planEnd <= now) throw missing();
+        this.requirePaid(row.owner, now);
+        return row;
+    }
+    admit(row: Binding, id: string, kind: RelayEntry['kind'], now: number, cookie?: string) {
+        if (kind === 'host' && row.endpoint && row.endpoint !== id) throw denied();
+        const sessionKey = cookie ? digest(cookie) : undefined;
+        const session = sessionKey && this.sessions.get(sessionKey);
+        if (kind === 'device' && (!session || session.slug !== row.slug || session.revision !== row.revision ||
+            session.expiresAt <= now || row.expiresAt <= now)) throw denied();
+        prune(this.relay, now);
+        const key = digest(id);
+        const mine = [...this.relay.values()].filter(v => v.slug === row.slug && v.kind === kind);
+        const previous = this.relay.get(key);
+        if (previous && (previous.slug !== row.slug || previous.kind !== kind || previous.revision !== row.revision)) throw denied();
+        if (!previous && mine.length >= (kind === 'host' ? 1 : 32)) throw denied();
+        const expiresAt = Math.min(row.planEnd, now + LEASE, session ? Math.min(row.expiresAt, session.expiresAt) : Infinity);
+        const entry: RelayEntry = { slug: row.slug, revision: row.revision, expiresAt, kind, sessionKey };
+        this.relay.set(key, entry);
+        if (kind === 'host') return { expiresAt };
+        // Even a direct connection must prove this browser still owns the cloud session.
+        const grant = secret();
+        entry.proof = { hash: digest(grant), expiresAt: Math.min(expiresAt, now + 60_000) };
+        return { expiresAt, grant };
+    }
+    private activeSession(key: string, row: Binding, now: number) {
+        const session = this.sessions.get(key);
+        if (session && session.slug === row.slug && session.revision === row.revision && session.expiresAt > now)
+            return session;
+    }
+    validate(row: Binding, grant: string, now: number) {
+        if (!row.endpoint || row.expiresAt <= now) throw denied();
+        const hash = digest(grant);
+        for (const entry of this.relay.values()) {
+            if (entry.slug !== row.slug || entry.revision !== row.revision || !entry.sessionKey ||
+                entry.proof?.hash !== hash || entry.proof.expiresAt <= now) continue;
+            delete entry.proof;
+            const session = this.activeSession(entry.sessionKey, row, now);
+            if (session) return { session: entry.sessionKey, expiresAt: session.expiresAt };
+        }
+        throw denied();
+    }
+    admits(id: string, now: number) {
+        const reg = this.relay.get(digest(id));
+        if (!reg || reg.expiresAt <= now) return false;
+        const row = this.byName(reg.slug);
+        return !!row && row.revision === reg.revision && row.planEnd > now &&
+            (reg.kind === 'host' || row.expiresAt > now) && this.paidUntil(row.owner, now) > now;
+    }
+
+    renew(row: Binding, request: RenewRequest, relayUrl: string, now: number) {
+        if (request.mode === 'shared' && !this.shared) throw denied();
+        if (request.sharingGeneration < row.sharingGeneration ||
+            (request.mode !== row.mode && request.sharingGeneration === row.sharingGeneration)) throw conflict();
+        let endpoint: string;
+        try {
+            endpoint = readRoute(request.route, relayUrl).id;
+            if (request.route.data !== makeRoute(endpoint, relayUrl).data ||
+                (request.offer && request.offer.route.data !== request.route.data)) throw denied();
+        } catch { throw denied(); }
+        if (row.endpoint && endpoint !== row.endpoint) throw conflict();
+        this.admit(row, endpoint, 'host', now);
+        const expiresAt = Math.min(now + LEASE, row.planEnd);
+        const result = this.db.prepare(`UPDATE remote_mac_bindings SET mode=?, sharingGeneration=?, endpoint=?,
+            planEnd=?, expiresAt=? WHERE slug=? AND revision=? AND sharingGeneration=? AND mode=?`)
+            .run(request.mode, request.sharingGeneration, endpoint, row.planEnd, expiresAt, row.slug, row.revision, row.sharingGeneration, row.mode);
+        if (!result.changes) throw conflict();
+        if (request.mode !== row.mode || request.sharingGeneration !== row.sharingGeneration) this.onWithdraw?.(row.slug);
+        if (request.offer && request.offer.endsAt > now) this.offers.set(row.slug, request.offer);
+        else this.offers.delete(row.slug);
+        const expiredSessions = (request.sessions ?? []).filter(key => !this.activeSession(key, row, now));
+        return { origin: this.origin(row.slug), revision: row.revision, relayUrl, expiresAt, sharedAvailable: this.shared, expiredSessions };
+    }
+    device(cookie: string, slug: string, now: number) {
+        const session = this.sessions.get(digest(cookie));
+        if (!session || session.expiresAt <= now || session.slug !== slug) throw denied();
+        const row = this.active(slug, now);
+        if (session.revision !== row.revision) throw denied();
+        const offer = this.offers.get(slug);
+        return { row, offer: offer && offer.endsAt > now ? offer : undefined };
+    }
+    logout(cookie: string) {
+        const key = digest(cookie);
+        if (!this.sessions.delete(key)) return;
+        for (const [id, entry] of this.relay) if (entry.sessionKey === key) this.relay.delete(id);
+    }
+}

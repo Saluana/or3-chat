@@ -7,3 +7,5 @@ import { useNitroApp } from 'nitropack/runtime';
 const app = useNitroApp();
 export const listener = toNodeListener(app.h3App);
 export const close = () => app.hooks.callHook('close');
+export { serveWorkspace } from '../server/remote-workspace/host.ts';
+export { configureRemoteAdmin } from '../server/admin/remote-registration.ts';

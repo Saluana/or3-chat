@@ -1,3 +1,4 @@
+import { isRemoteAccess } from '~/utils/remote-access';
 import { provideAgentShortcuts } from '~/composables/search/agentShortcuts';
 import { agentNames } from '~~/shared/agents/names';
 import { nextTick, watch } from 'vue';
@@ -28,6 +29,7 @@ const launch = takeLaunch();
 const page = { id: 'sidebar-agents', label: 'Agents', icon: 'i-lucide-bot', order: 31 };
 
 export default defineNuxtPlugin(() => {
+    if (isRemoteAccess()) return;
     const {
         visible, trustedClient, clientKind, isStaticBuild, instanceEnabled, instanceOff, undecided, userEnabled, setUserEnabled,
     } = useAgentAccess();

@@ -18,6 +18,7 @@ const { doing, failed, problem, host, usual, status } = props.server;
 const movedTo = computed(() => failed.value?.problem === 'moved' ? failed.value.movedTo : undefined);
 const bridge = props.mode === 'server' ? desktopBridge() : undefined;
 const discover = bridge?.localServers;
+const pausesRemote = ref(false);
 const currentOrigin = computed(() => status.value?.inUse ? status.value.origin : undefined);
 const managed = ref<'absent' | 'stopped' | 'running' | 'unavailable'>('unavailable');
 const canStart = computed(() => !status.value?.managedLocal && managed.value !== 'unavailable');
@@ -85,6 +86,9 @@ const field = ref<HTMLElement>();
 const focusField = () => field.value?.querySelector('input')?.focus();
 onMounted(() => {
     focusField();
+    if (status.value?.managedLocal && bridge?.remoteAccess) {
+        void bridge.remoteAccess('status').then(result => { pausesRemote.value = result.mode !== 'off'; }).catch(() => {});
+    }
     void refreshLocal();
 });
 const root = ref<HTMLElement>();
@@ -131,6 +135,7 @@ async function tryAgain() {
         </template>
 
         <form v-else-if="mode === 'server'" class="desktop-server__form" novalidate @submit.prevent="signIn(address)">
+            <p v-if="pausesRemote" class="desktop-server__hint">Switching pauses remote access until you return to this Mac’s server.</p>
             <section v-if="discover" class="desktop-server__local" aria-label="OR3 servers on this Mac">
                 <div class="desktop-server__heading">
                     <span role="status" :class="hasLocal ? 'desktop-server__label' : 'desktop-server__hint'">

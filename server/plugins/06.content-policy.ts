@@ -6,9 +6,10 @@ import { readAgentRelay, relayOrigins } from '../agents/relay';
 
 export default defineNitroPlugin(nitro => {
     nitro.hooks.hook('render:response', async (response, { event }) => {
-        if (getRequestHeader(event, SEND_POLICY_HEADER) !== '1') return;
+        const shell = event.context.remoteAccessShell as string | undefined;
+        if (!shell && getRequestHeader(event, SEND_POLICY_HEADER) !== '1') return;
         const headers = response.headers ??= {};
-        if (Object.keys(headers).some(name => name.toLowerCase() === 'content-security-policy')) return;
+        if (!shell && Object.keys(headers).some(name => name.toLowerCase() === 'content-security-policy')) return;
         let relays: string[] = [];
         try {
             const { url, draft } = await readAgentRelay(event);
@@ -16,6 +17,6 @@ export default defineNitroPlugin(nitro => {
             const isAdmin = /^\/admin(?:[/?#]|$)/.test(event.path);
             relays = [...relayOrigins(url), ...(isAdmin ? relayOrigins(draft?.url) : [])];
         } catch { /* The page works without linked devices. */ }
-        headers['content-security-policy'] = appContentPolicy([...new Set(relays)]);
+        headers['content-security-policy'] = appContentPolicy([...new Set(relays)], shell);
     });
 });

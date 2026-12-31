@@ -62,7 +62,7 @@ function abortError(signal?: AbortSignal): Error {
 export async function fetchWithResponseDeadline(
     input: RequestInfo | URL,
     init: RequestInit = {},
-    options: { signal?: AbortSignal; timeoutMs?: number } = {}
+    options: { signal?: AbortSignal; timeoutMs?: number; request?: (input: RequestInfo | URL, init: RequestInit) => Promise<Response> } = {}
 ): Promise<Response> {
     const callerSignal = options.signal ?? init.signal ?? undefined;
     const timeoutMs = options.timeoutMs ?? DEFAULT_UPSTREAM_RESPONSE_TIMEOUT_MS;
@@ -89,7 +89,7 @@ export async function fetchWithResponseDeadline(
         if (callerSignal?.aborted) onAbort();
         else callerSignal?.addEventListener('abort', onAbort, { once: true });
         return await Promise.race([
-            fetch(input, { ...init, redirect: 'error', signal: controller.signal }),
+            (options.request ?? fetch)(input, { ...init, redirect: 'error', signal: controller.signal }),
             boundary,
         ]);
     } catch (error) {

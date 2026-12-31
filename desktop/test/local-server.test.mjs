@@ -185,6 +185,13 @@ test('packaged Mac server starts offline, signs in, resumes and refuses lost sta
     const archive = action => execFileSync(existsSync(binary) ? binary : process.execPath, [join(resources, 'local-server-backup.mjs')], {
         input: JSON.stringify({ ...input, action, path }) + '\n', timeout: 15_000,
     });
+    const { DatabaseSync } = await import('node:sqlite');
+    function history() {
+        const db = new DatabaseSync(join(directory, 'sync.sqlite'), { readOnly: true });
+        try { return db.prepare('SELECT incarnation FROM sync_history WHERE id = 1').get().incarnation; }
+        finally { db.close(); }
+    }
+    const originalHistory = history();
     archive('backup');
     const secrets = join(directory, 'secrets.sqlite');
     renameSync(secrets, secrets + '.backup');
@@ -194,6 +201,7 @@ test('packaged Mac server starts offline, signs in, resumes and refuses lost sta
     const restored = await run(t, resources, input);
     assert.equal(restored.manualSignIn, true);
     assert.equal(restored.origin, server.origin);
+    assert.notEqual(history(), originalHistory);
     archive('commit');
     assert.equal(readFileSync(join(directory, '.reset-workspace'), 'utf8'), server.origin);
     assert.equal((await call(restored, '/api/basic-auth/sign-in', { email, password: newPassword })).status, 200);

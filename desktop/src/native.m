@@ -388,9 +388,11 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
 }
 - (void)sleep:(id)sender {
     [_connector power:@"sleeping"];
+    [_localServer remote:@"sleep" device:nil then:nil];
 }
 - (void)wake:(id)sender {
     [_connector power:@"awake"];
+    [_localServer remote:@"wake" device:nil then:nil];
     [self learn];
 }
 - (NSMenuItem *)add:(NSString *)title action:(SEL)action {
@@ -1309,6 +1311,65 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
         }];
     }];
 }
+- (void)remoteAccess:(NSDictionary *)message reply:(Answer)reply {
+    NSString *action = message[@"action"], *device = message[@"deviceId"];
+    NSString *screen = [_view.URL.fragment componentsSeparatedByString:@"&"].firstObject;
+    NSString *error = @"Remote access unavailable.";
+    BOOL valid = [screen isEqual:@"or3-mac=settings"] || ([action isEqual:@"status"] && [screen isEqual:@"or3-mac=server"]);
+    NSArray *actions = @[ @"status", @"enable", @"disable", @"private", @"shared", @"revoke", @"pair",
+                          @"copy", @"keepAwake", @"allowSleep", @"approve", @"decline", @"invite" ];
+    if (!valid || ![actions containsObject:action] || !_localServer.remoteDirectory || !self.managedLocal ||
+        ![_localServer.origin isEqual:_origin] || _view.hidden || _quitting || _managingLocal || _localVisit ||
+        ![_view.URL.path isEqual:@"/agents/this-mac"] || (device && !matches(device, @"^[A-Za-z0-9_.:-]{1,128}$"))) {
+        reply(nil, error);
+        return;
+    }
+    void (^receive)(NSDictionary *) = ^(NSDictionary *result) {
+        if (!result || !self.managedLocal || ![self.localServer.origin isEqual:self.origin] || self.view.hidden ||
+            ![[self.view.URL.fragment componentsSeparatedByString:@"&"].firstObject isEqual:screen]) {
+            reply(nil, error);
+            return;
+        }
+        NSMutableDictionary *status = result.mutableCopy;
+        NSString *authorization = status[@"authorizeUrl"];
+        [status removeObjectForKey:@"authorizeUrl"];
+        BOOL ok = YES;
+        if (authorization) {
+            NSURL *url = [NSURL URLWithString:authorization];
+            ok = [action isEqual:@"enable"] && [originOf(url) isEqual:self.localServer.remoteDirectory] &&
+                 [url.path isEqual:@"/remote-access/authorize"] && openLink(url);
+        } else if ([action isEqual:@"copy"]) {
+            NSString *address = status[@"origin"];
+            ok = [status[@"state"] isEqual:@"ready"] && address && secure([NSURL URLWithString:address]);
+            if (ok) {
+                [NSPasteboard.generalPasteboard clearContents];
+                ok = [NSPasteboard.generalPasteboard setString:address forType:NSPasteboardTypeString];
+            }
+        } else if ([action isEqual:@"invite"]) {
+            if ([status[@"mode"] isEqual:@"shared"] && [status[@"state"] isEqual:@"ready"]) {
+                [self.localServer access:action window:self.view.window then:^(BOOL opened) { reply(status, nil); }];
+                return;
+            }
+            ok = NO;
+        }
+        reply(ok ? status : nil, ok ? nil : error);
+    };
+    if ([action isEqual:@"enable"]) {
+        // Binding another account to this Mac can grant access to the local owner's chats.
+        [self touch:@"enable remote access to your local OR3 workspace"
+              plain:^{ reply(nil, @"Set a Mac password to enable remote access."); }
+               then:^(BOOL yes) {
+            if (!self.managedLocal || ![self.localServer.origin isEqual:self.origin] || self.view.hidden ||
+                ![[self.view.URL.fragment componentsSeparatedByString:@"&"].firstObject isEqual:screen]) {
+                reply(nil, error);
+                return;
+            }
+            [self.localServer remote:yes ? @"enable" : @"status" device:nil then:receive];
+        }];
+    } else {
+        [_localServer remote:action device:device then:receive];
+    }
+}
 /// Only a visible Settings page in the bundled shell can request these fixed actions.
 - (void)manageLocal:(NSString *)action reply:(Answer)reply {
     NSString *screen = [_view.URL.fragment componentsSeparatedByString:@"&"].firstObject;
@@ -1402,6 +1463,10 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
          then:^(BOOL yes) {
              if (!yes) {
                  reply([self about:self.info], nil);
+                 return;
+             }
+             if (self.managedLocal && ![self.localServer resetRemote]) {
+                 reply(nil, @"Couldn’t turn off remote access.");
                  return;
              }
              self.signIns++;
@@ -1664,6 +1729,8 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
         reply(_localServer.status ?: @"unavailable", nil);
     } else if ([cmd isEqual:@"manageLocalServer"]) {
         [self manageLocal:m[@"action"] reply:reply];
+    } else if ([cmd isEqual:@"remoteAccess"]) {
+        [self remoteAccess:m reply:reply];
     } else if ([cmd isEqual:@"startLocalServer"]) {
         NSString *screen = [_view.URL.fragment componentsSeparatedByString:@"&"].firstObject;
         if (!_localServer || _view.hidden || _localVisit || _managingLocal || ![_view.URL.path isEqual:@"/agents/this-mac"] ||
@@ -1791,7 +1858,10 @@ void or3_start(void *raw, const char *script, const char *workspace) {
     [controller removeAllUserScripts];
     [controller removeScriptMessageHandlerForName:@"ipc"];
     [controller addScriptMessageHandlerWithReply:shell contentWorld:WKContentWorld.pageWorld name:@"or3"];
-    [controller addUserScript:[[WKUserScript alloc] initWithSource:@(script)
+    NSString *bridge = @(script);
+    if (shell.localServer.remoteDirectory)
+        bridge = [bridge stringByReplacingOccurrencesOfString:@"/*remote-access*/false" withString:@"true"];
+    [controller addUserScript:[[WKUserScript alloc] initWithSource:bridge
                                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                   forMainFrameOnly:YES]];
     if ([[preferences() stringForKey:@"relayFrom"] isEqual:shell.origin])

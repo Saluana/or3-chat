@@ -6,6 +6,13 @@ export function requiresHostedAccess(method: string, path: string): boolean {
     if (method === 'DELETE' && path === '/api/plugins/isolation/activation') return false;
     if (/^\/api\/(?:auth|basic-auth|billing|admin)\//.test(path)) return false;
     if (method === 'POST' && new Set([
+        // The relay authenticates itself. Remote Macs and visitors use scoped authorization,
+        // and the directory validates the paid owner's account before issuing any grant.
+        '/api/agents/relay/admit',
+        '/api/remote-access/start', '/api/remote-access/exchange', '/api/remote-access/admit',
+        '/api/remote-access/renew', '/api/remote-access/validate', '/api/remote-access/disconnect', '/api/remote-access/revoke',
+        '/api/remote-access/device/start', '/api/remote-access/device/exchange',
+        '/api/remote-access/device/admit', '/api/remote-access/device/logout',
         '/api/account/deletion/preview', '/api/account/deletion/confirm',
         '/api/storage/presign-download', '/api/storage/commit', '/api/workspaces/active',
         '/api/workspace-templates/use',

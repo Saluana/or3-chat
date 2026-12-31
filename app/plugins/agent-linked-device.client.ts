@@ -1,3 +1,4 @@
+import { isRemoteAccess } from '~/utils/remote-access';
 /**
  * Lets this browser be a device linked to the computer running the agents. Nothing is downloaded until
  * it is used. Its name puts it before `agent-navigation`, which picks the way to reach agents.
@@ -10,6 +11,7 @@ import { agentRelayUrl } from '~/composables/agents/useAgentAccess';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 
 export default defineNuxtPlugin(() => {
+    if (isRemoteAccess()) return;
     // The Mac app's window and the local development page are the computer itself, and development
     // stand-ins bring their own support. Each already counts as a way to reach agents.
     if (agentClientKind() !== 'none' || !window.isSecureContext || typeof indexedDB === 'undefined') return;

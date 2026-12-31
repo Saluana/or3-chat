@@ -1,3 +1,4 @@
+import { workspaceFetch } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { err } from '~/utils/errors';
 /** Cloud exposes connection metadata; static deployments retain device-local BYOK. */
@@ -23,7 +24,7 @@ async function credentialRequest(operation: string, key?: string) {
     if (owner === 'guest' || owner === 'local') throw new Error('Sign in to connect OpenRouter.');
     // A mutation fences status reads both before it starts and while it runs.
     const generation = operation === 'status' ? kvHydrationGeneration : ++kvHydrationGeneration;
-    const response = await fetch('/api/openrouter/credentials', {
+    const response = await workspaceFetch('/api/openrouter/credentials', {
         ...(operation === 'status' ? { signal: AbortSignal.timeout(15_000) } : {}),
         method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'x-or3-account': owner },

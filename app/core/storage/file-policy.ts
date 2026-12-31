@@ -1,3 +1,4 @@
+import { workspaceFetch } from '~/utils/remote-access';
 import { useRuntimeConfig } from '#imports';
 import { FilePolicySchema, type FilePolicy } from '~~/shared/storage/file-policy';
 import { withStorageDeadline } from './storage-request';
@@ -67,7 +68,7 @@ export async function loadFilePolicy(workspaceId: string, signal?: AbortSignal):
     if (!pending) {
         const controller = new AbortController();
         const result = withStorageDeadline(async requestSignal => {
-            const response = await fetch(`/api/storage/policy?workspaceId=${encodeURIComponent(workspaceId)}`, {
+            const response = await workspaceFetch(`/api/storage/policy?workspaceId=${encodeURIComponent(workspaceId)}`, {
                 cache: 'no-store', signal: requestSignal,
             });
             if (!response.ok) throw new Error('File storage settings are unavailable. Please retry.');

@@ -382,6 +382,7 @@ export default defineNuxtConfig({
             // Our own relay for linked devices (deploy/agent-relay), set with NUXT_PUBLIC_AGENT_RELAY_URL.
             // Empty: whatever was set up in Admin, Features. `development` uses iroh's free public relays.
             agentRelayUrl: '',
+            remoteAccessOrigin: process.env.OR3_REMOTE_ACCESS_ORIGIN || '',
             clearWorkspaceOnLogout: false,
             gzipRequests: true,
             syncFairLimits: false,
@@ -523,6 +524,10 @@ export default defineNuxtConfig({
         ],
     },
     nitro: {
+        experimental: {
+            websocket: shouldLoadCloudProviderModules && !macServerBuild &&
+                process.env.OR3_HOSTED_BILLING_ENABLED === 'true' && process.env.OR3_REMOTE_ACCESS_SHARED_STAGING === 'true',
+        },
         handlers: isStaticGenerateBuild ? [] : [
             { route: '/.well-known/oauth-protected-resource/api/mcp', handler: '~~/server/mcp/discovery' },
             { route: '/.well-known/oauth-authorization-server/api/mcp-issuer', handler: '~~/server/mcp/discovery' },

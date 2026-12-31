@@ -777,6 +777,33 @@ describe('a change waiting for macOS', () => {
 });
 
 describe('Mac app settings', () => {
+    it('publishes only a ready private address and keeps sharing behind a confirmation', async () => {
+        const { bridge } = await mac();
+        const origin = 'https://127.0.0.1:48123';
+        bridge.servers.set(origin, { old: false, managedLocal: true, workspaceAgents: true });
+        await bridge.server({ action: 'signIn', address: origin });
+        bridge.manageLocalServer = async () => 'ok';
+        const remote = vi.fn(async (action: string) => ({
+            mode: action === 'status' ? 'off' : 'private',
+            state: action === 'status' ? 'off' : 'ready',
+            origin: 'https://m-0123456789ab.or3.chat', devices: [], sharedAvailable: true, pairing: true,
+            keepAwake: false,
+        }));
+        Object.assign(bridge, { remoteAccess: remote });
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-remote-access]').exists()).toBe(true));
+        await wrapper.get('[data-server-actions]').trigger('click');
+        await wrapper.get('[data-remote-access]').trigger('click');
+        await see(() => expect(wrapper.find('[data-remote-enable]').exists()).toBe(true));
+        expect(wrapper.find('[data-copy-remote]').exists()).toBe(false);
+        await wrapper.get('[data-remote-enable]').trigger('click');
+        await see(() => expect(wrapper.get('[data-copy-remote]').text()).toContain('Copy remote link'));
+        expect(wrapper.get('img').attributes('alt')).toContain('m-0123456789ab.or3.chat');
+        await wrapper.get('[data-remote-invite]').trigger('click');
+        expect(wrapper.text()).toContain('Enable sharing');
+        expect(remote.mock.calls.map(([action]) => action)).not.toContain('shared');
+    });
+
     it('shows native controls only for a managed server and serializes the actions', async () => {
         const { bridge } = await mac();
         const origin = 'https://127.0.0.1:48123';

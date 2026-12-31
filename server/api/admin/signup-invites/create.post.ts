@@ -1,3 +1,4 @@
+import { remoteAdmin } from '../../../admin/remote-registration';
 import { notifyInviteCreated } from '../../../auth/invite-created';
 import { parseAdminInput } from '../../../admin/input';
 import { randomUUID } from 'node:crypto';
@@ -23,7 +24,8 @@ export default defineEventHandler(async event => {
     const token = createSignupInviteCode();
     if (context.principal.kind !== 'super_admin') throw createError({ statusCode: 403, statusMessage: 'Forbidden' });
     await store.createSignupInvite!({ id, email, token_hash: hashSignupInviteCode(token, secret), expires_at: exp * 1000, created_by_admin: context.principal.username });
-    const inviteUrl = `/?invite=${encodeURIComponent(token)}`;
+    const shared = remoteAdmin();
+    const inviteUrl = shared ? `${shared.origin}/#invite=${encodeURIComponent(token)}` : `/?invite=${encodeURIComponent(token)}`;
     await notifyInviteCreated({
         kind: 'signup', inviteId: id, email, expiresAt: exp * 1000, inviteUrl,
     });

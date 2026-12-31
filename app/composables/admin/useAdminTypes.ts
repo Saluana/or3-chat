@@ -10,7 +10,7 @@ export type RegistrationSettings = {
     restartRequired: boolean;
     inviteSigningConfigured: boolean;
     savedRevision: string | null;
-    application: 'restart' | 'unsupported';
+    application: 'restart' | 'live' | 'unsupported';
 };
 
 export type ProviderStatus = {

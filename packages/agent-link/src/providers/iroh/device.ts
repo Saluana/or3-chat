@@ -17,6 +17,8 @@ const HOOK_MS = 5_000;
 const ASK_AGAIN_MS = 12 * 60 * 60_000;
 
 export interface IrohDeviceOptions {
+    /** Workspace admission is mandatory for every connection, including retries. */
+    workspace?: boolean;
     /** Our own relay's address, or `development` for iroh's public ones. Asked for each connection. */
     relayUrl(): string | undefined | Promise<string | undefined>;
     /**
@@ -34,27 +36,30 @@ interface Name {
     askAt: number;
 }
 
-export function createIrohDeviceProvider({ relayUrl, beforeConnect }: IrohDeviceOptions): DeviceProvider {
+export function createIrohDeviceProvider({ relayUrl, beforeConnect, workspace }: IrohDeviceOptions): DeviceProvider {
     // Kept in memory only. A copied tab would copy a stored name, and the two would push each other out.
     const unused: Name[] = [];
 
     async function introduce(name: Name, host: string, relay: string, signal: AbortSignal) {
-        if (!beforeConnect || relay === DEVELOPMENT_RELAYS || (name.host === host && Date.now() < name.askAt)) return;
+        if (workspace && (!beforeConnect || relay === DEVELOPMENT_RELAYS)) throw new LinkError('no_relay');
+        if (!beforeConnect || relay === DEVELOPMENT_RELAYS || (!workspace && name.host === host && Date.now() < name.askAt)) return;
         const limit = AbortSignal.any([signal, AbortSignal.timeout(HOOK_MS)]);
         try {
-            await Promise.race([
+            const result = await Promise.race([
                 beforeConnect({ host, device: name.identity.id }, limit),
                 new Promise((_, reject) => limit.addEventListener('abort', reject, { once: true })),
             ]);
+            if (workspace && result !== true) throw new LinkError('no_relay');
             name.host = host;
             name.askAt = Date.now() + ASK_AGAIN_MS;
         } catch {
             signal.throwIfAborted();
+            if (workspace) throw new LinkError('no_relay');
         }
     }
 
     return {
-        id: 'iroh',
+        id: workspace ? 'workspace-iroh' : 'iroh',
         async connect(route, signal) {
             signal.throwIfAborted();
             const chosen = await relayUrl();

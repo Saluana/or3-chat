@@ -44,6 +44,26 @@ This module is source-host integration code, not a published SDK package or a
 managed-release activation mechanism. Follow the repository's canonical update
 guide when deploying changes.
 
+## Mac remote access staging
+
+Leave `NUXT_PUBLIC_REMOTE_ACCESS_ORIGIN` empty to disable the directory. For a
+staging host it must match the HTTPS origin in `OR3_BILLING_BASE_URL`, without
+a port or trailing slash. Use a single Node process, authenticated OR3 relay
+and a trusted HTTPS edge. Preserve Host and overwrite forwarded host, protocol
+and client address. Serve the generated subdomains only through this edge and
+keep all cloud cookies host-only. Reserve other first-party names separately.
+
+The directory uses the billing database and checks for paid access or renewal
+grace. Pending approvals, device sessions and relay admissions are in memory.
+Disconnect invalidates the credential and retains the owner's address.
+Account deletion retires the address. Neither action deletes local Mac files.
+
+Shared access also requires `OR3_REMOTE_ACCESS_SHARED_STAGING=true` at both
+build and runtime. Forward WebSocket upgrades only for the official origin's
+`/remote-access/control` and `/remote-access/data` paths and for the generated
+subdomains' `/remote-access/guest`. Keep this off until the admission limits,
+revocation, certificate handling and reconnect flows have been verified on staging.
+
 ## Offer versioning
 
 Billing schema v4 seeds the existing annual USD $40 offer and preserves existing

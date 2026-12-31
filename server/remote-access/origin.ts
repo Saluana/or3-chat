@@ -1,0 +1,53 @@
+import { defineEventHandler, getCookie, setResponseHeader, getHeader, type H3Event } from 'h3';
+import { useRuntimeConfig } from '#imports';
+import { remoteSlug } from '../../shared/remote-access/hosted';
+import { getProxyRequestHost, getProxyRequestProtocol, normalizeProxyTrustConfig } from '../utils/net/request-identity';
+import { remoteDirectory } from './runtime';
+import { missing } from './directory';
+
+export function remoteHost(event: H3Event, cloudOrigin: string) {
+    const proxy = normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy);
+    const host = getProxyRequestHost(event, proxy);
+    // The dedicated edge preserves Host and overwrites forwarded headers.
+    if (!host || getHeader(event, 'host')?.toLowerCase() !== host ||
+        getProxyRequestProtocol(event, proxy) !== 'https') throw missing();
+    if ('https://' + host === cloudOrigin) return null;
+    const slug = remoteSlug(host, cloudOrigin);
+    if (!slug) throw missing();
+    return slug;
+}
+
+const tenantApi = /^\/api\/remote-access\/(?:bootstrap|device(?:\/(?:admit|exchange|logout|start))?)$/;
+const image = /\.(?:webp|png|svg|avif|gif|ico|jpe?g|woff2?)$/i;
+/** The workspace shell and shipped assets. Never proxy an image URL or upload. */
+export function tenantPath(path: string, method: string) {
+    if (tenantApi.test(path)) return 'api';
+    if (method !== 'GET' && method !== 'HEAD') return;
+    if (path === '/' || /^\/(?:chat|docs)(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(path)) return 'shell';
+    if (path.includes('..') || !/^\/[a-zA-Z0-9_.\/-]+$/.test(path)) return;
+    if (path.startsWith('/_nuxt/') ||
+        (/^\/(?:themes|logos|agent-birds|agent-harnesses|chat-artwork|fonts|liquid-glass)\//.test(path) && image.test(path)) ||
+        (path.indexOf('/', 1) === -1 && image.test(path))) return 'asset';
+}
+
+export function guardTenant(origin: string) {
+    const suffix = '.' + new URL(origin).hostname;
+    return defineEventHandler(event => {
+        const host = getHeader(event, 'host')?.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+        const forwarded = getHeader(event, 'x-forwarded-host')?.split(',')[0]?.trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+        if (!host?.endsWith(suffix) && !forwarded?.endsWith(suffix)) return;
+        const purpose = tenantPath(event.node.req.url?.split('?')[0] ?? '', event.method);
+        // The remote profile has no ambient cloud session, including on its error page.
+        const cookie = getCookie(event, '__Host-or3-remote');
+        delete event.node.req.headers.cookie;
+        delete event.node.req.headers.authorization;
+        event.context.nuxt = { ...event.context.nuxt, noSSR: true };
+        setResponseHeader(event, 'Referrer-Policy', 'no-referrer');
+        setResponseHeader(event, 'X-Content-Type-Options', 'nosniff');
+        if (purpose !== 'asset') setResponseHeader(event, 'Cache-Control', 'private, no-store');
+        const slug = remoteHost(event, origin);
+        if (!slug || !purpose || !remoteDirectory()?.reserved(slug)) throw missing();
+        if (purpose === 'api') event.context.remoteAccessCookie = cookie;
+        if (purpose === 'shell') event.context.remoteAccessShell = 'https://' + slug + suffix;
+    });
+}

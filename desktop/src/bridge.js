@@ -71,6 +71,11 @@
             manageLocalServer(action) {
                 return send({ cmd: 'manageLocalServer', action });
             },
+            ...(/*remote-access*/false && {
+                remoteAccess(action = 'status', deviceId) {
+                    return send({ cmd: 'remoteAccess', action, ...(deviceId && { deviceId }) });
+                },
+            }),
             localServers() {
                 return send({ cmd: 'localServers' });
             },

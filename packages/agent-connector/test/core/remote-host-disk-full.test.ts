@@ -9,6 +9,66 @@ import { MemoryNetwork } from '../../../agent-link/test-kit/memory.ts';
 import { AgentApi, createRemoteHost, type AgentApiOptions } from '../../src/index.ts';
 import { fixture } from './fixture.ts';
 import { memoryStore, until } from './linked-fixture.ts';
+import { WorkspaceHost, type HostOptions } from '../../src/remote/workspace-host.ts';
+import { join } from 'node:path';
+
+test('Mac never publishes before admission, ends a stale lease, and cannot restore a previous binding', async t => {
+    const { dataDir } = fixture(t);
+    const network = new MemoryNetwork();
+    const directory = 'https://or3.example';
+    const remote = 'https://m-0123456789ab.or3.example';
+    const calls: string[] = [];
+    let publish!: () => void, resume!: (lease: Response) => void;
+    const first = new Promise<void>(resolve => { publish = resolve; });
+    const unavailable = new Promise<Response>(resolve => { resume = resolve; });
+    const now = Date.now();
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now });
+    const options: HostOptions = {
+        directory, key: new Uint8Array(32), dataDir: join(dataDir, 'remote'), restored: false,
+        configureRemoteAdmin() {}, async serve() { assert.fail('Unexpected client'); },
+        async startHost(_, admit) {
+            await admit('endpoint');
+            return network.host().start();
+        },
+    };
+    const lease = { expiresAt: now + 300_000, revision: 1, origin: remote, sharedAvailable: false };
+    const credential = 'a'.repeat(43);
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+        const action = url.split('/').at(-1)!;
+        calls.push(action);
+        if (action === 'start') return Response.json({
+            requestId: 'r'.repeat(43), authorizeUrl: directory + '/remote-access/authorize#request=' + 'r'.repeat(43), expiresAt: lease.expiresAt,
+        });
+        if (action === 'exchange') return Response.json({ ...lease, pending: false, credential });
+        assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + credential);
+        if (action === 'admit') return Response.json({ relayUrl: 'https://relay.example/' });
+        if (action === 'renew') {
+            if (calls.length > 4) return unavailable;
+            publish();
+        }
+        return Response.json(lease);
+    });
+    let host = new WorkspaceHost(options);
+    t.after(() => host.close());
+    assert.equal((await host.request('status')).mode, 'off');
+    assert.equal((await host.request('enable')).origin, undefined);
+    t.mock.timers.tick(3_000);
+    await first;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['start', 'exchange', 'admit', 'renew']);
+    const ready = await host.request('status');
+    assert.equal(ready.mode, 'private');
+    assert.equal(ready.origin, remote);
+    assert.ok(!JSON.stringify(ready).includes(credential));
+    t.mock.timers.tick(297_000);
+    assert.equal((await host.request('status')).origin, undefined);
+    host.close();
+    host = new WorkspaceHost({ ...options, restored: true });
+    resume(Response.json({ ...lease, expiresAt: Date.now() + 300_000 }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('status')).mode, 'off');
+    assert.equal(calls.at(-1), 'disconnect');
+});
 
 type Link = ReturnType<NonNullable<AgentApiOptions['link']>>;
 const site = 'https://chat.example.com';

@@ -8,6 +8,7 @@
 import { createError, defineEventHandler, getRequestHeader, setResponseHeader } from 'h3';
 import { hearRelay, isRelay } from '../../../agents/relay';
 import { createRelayIdStore, relayIdSchema } from '../../../../shared/agents/server/relay-ids';
+import { remoteDirectory } from '../../../remote-access/runtime';
 import { readAgentsSwitch } from '../_request';
 import { resolveAdminDataDir } from '../../../admin/auth/data-paths';
 import { isSsrAuthEnabled } from '../../../utils/auth/is-ssr-auth-enabled';
@@ -26,6 +27,7 @@ export default defineEventHandler(async (event) => {
     setResponseHeader(event, 'Content-Type', 'text/plain; charset=utf-8');
     if (hearRelay(id.data, caller)) return 'true';
     if (!caller.active) throw refused();
+    if (id.success && remoteDirectory()?.admits(id.data, Date.now())) return 'true';
     const { enabled, generation } = await readAgentsSwitch();
     if (!id.success || !enabled ||
         !await createRelayIdStore(resolveAdminDataDir()).admits(id.data, generation, Date.now())) throw refused();

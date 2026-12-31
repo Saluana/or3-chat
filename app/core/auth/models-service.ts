@@ -1,3 +1,4 @@
+import { workspaceFetch } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { parseModelPrice } from '~~/shared/ai/model-catalog';
 /**
@@ -139,7 +140,7 @@ async function fetchOpenAiModels(): Promise<OpenRouterModel[]> {
     if (useRuntimeConfig().public.ssrAuthEnabled === true
         ? getCachedSessionPayload()?.session?.authenticated === false
         : !deviceKey['x-or3-openai-key'] || !isServerRouteAvailable()) return [];
-    const response = await fetch('/api/openai/models', { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+    const response = await workspaceFetch('/api/openai/models', { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
             signal: AbortSignal.timeout(20_000),
             headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, ...deviceKey }, body: '{}' });
     if (!response.ok) throw new Error('OpenAI models unavailable.');
@@ -175,7 +176,7 @@ async function fetchOpenRouterModelCatalog(opts?: CatalogOptions): Promise<Model
             const payload = getCachedSessionPayload();
             if (payload && payload.session?.authenticated !== true)
                 return { data: [], fetchedAt: null, source: 'openrouter-cache' };
-            const response = await fetch('/api/openrouter/models', { signal: AbortSignal.timeout(20_000), method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT }, body: '{}' });
+            const response = await workspaceFetch('/api/openrouter/models', { signal: AbortSignal.timeout(20_000), method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT }, body: '{}' });
             if (!response.ok) throw new Error('OpenRouter model catalog unavailable.');
             data = openRouterModelListSchema.parse(await response.json());
         } else {

@@ -130,3 +130,18 @@ docker compose up -d
 ```
 
 The relay is then at `http://127.0.0.1:23340`. Stop it with `docker compose down -v`.
+
+## Mac workspace preview
+
+Private workspaces reuse this authenticated relay. A workspace endpoint needs
+a current hosted admission and a separate encrypted handshake. The Mac checks
+a single-use account grant before proceeding with device approval or unlock.
+The transport uses the existing iroh ALPN. Workspace keys and the handshake
+purpose are separate from agent links.
+
+Shared guests never receive an iroh admission. In staging they use paired
+WebSockets on a single hosted Node process. See the
+[hosted configuration](../../packages/hosted-billing/README.md#mac-remote-access-staging)
+and [Mac build settings](../../desktop/README.md#run-a-server-on-this-mac).
+Keep the gateway disabled until the actual edge, reconnects, revocations and
+resource limits have been tested together.

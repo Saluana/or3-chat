@@ -14,6 +14,7 @@
 @property NSAlert *sheet;
 @property NSArray<NSString *> *values;
 @property NSInteger copied;
+@property BOOL invites;
 @end
 
 @implementation LocalAccess
@@ -133,7 +134,8 @@
             [self close];
             return;
         }
-        NSURL *url = [NSURL URLWithString:[self.origin stringByAppendingString:@"/admin"]];
+        NSString *path = self.invites ? @"/admin/registration?tab=invitations" : @"/admin";
+        NSURL *url = [NSURL URLWithString:[self.origin stringByAppendingString:path]];
         [self.web loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                           timeoutInterval:20]];
     }];
@@ -280,6 +282,7 @@ dispatch_block_t beginLocalAccess(LocalServer *server, NSString *action, NSWindo
     access.server = server;
     access.origin = server.origin;
     access.then = then;
-    [access start:[action isEqual:@"admin"] read:read];
+    access.invites = [action isEqual:@"invite"];
+    [access start:access.invites || [action isEqual:@"admin"] read:read];
     return ^{ [access close]; };
 }

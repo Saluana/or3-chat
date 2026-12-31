@@ -97,6 +97,23 @@ export const isWorkspaceLook = (value: unknown): value is WorkspaceLook =>
         theme: (name): name is string => typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(name),
     });
 
+export type RemoteAccessAction =
+    | 'status' | 'enable' | 'disable' | 'private' | 'shared' | 'revoke' | 'pair'
+    | 'copy' | 'keepAwake' | 'allowSleep' | 'approve' | 'decline' | 'invite';
+
+/** Only display-safe state is available to the bundled settings window. */
+export interface RemoteAccessStatus {
+    mode: 'off' | 'private' | 'shared';
+    state: 'off' | 'authorizing' | 'connecting' | 'ready' | 'unavailable' | 'expired';
+    origin?: string;
+    devices: { id: string; name: string }[];
+    sharedAvailable: boolean;
+    keepAwake: boolean;
+    pairing: boolean;
+    approval?: { id: string; code: string; name: string };
+    problem?: string;
+}
+
 export interface DesktopBridge {
     readonly version: typeof DESKTOP_BRIDGE_VERSION;
     /** 1. Call the connector. Rejects only when no answer arrived, so the outcome is unknown. */
@@ -124,6 +141,7 @@ export interface DesktopBridge {
     localServer?(): Promise<'absent' | 'stopped' | 'running' | 'unavailable'>;
     startLocalServer?(): Promise<ServerStatus>;
     manageLocalServer?(action: LocalServerAction): Promise<'ok' | 'cancelled' | 'failed' | 'rolled-back' | 'restore-restart'>;
+    remoteAccess?(action?: RemoteAccessAction, deviceId?: string): Promise<RemoteAccessStatus>;
     /**
      * 7. Connect OpenRouter in the normal browser. The page keeps the PKCE secret. Resolves with the code to
      * exchange, or nothing when the person gave up or started again.

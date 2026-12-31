@@ -1,3 +1,4 @@
+import { workspaceFetch, isRemoteAccess } from '~/utils/remote-access';
 import { EXPLORER_CAPABILITY } from '~~/shared/explorer/sync-contract';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { isHistoryProtocolBoundary } from '../history-incarnation';
@@ -250,8 +251,8 @@ async function requestJsonRaw<T>(
         };
     } = {}
 ): Promise<T> {
-    const payload = await prepareJsonBody(body, options.gzipRequests === true && baseUrl === '' && path === '/api/sync/push', options.signal);
-    const res = await fetch(`${baseUrl}${path}`, {
+    const payload = await prepareJsonBody(body, !isRemoteAccess() && options.gzipRequests === true && baseUrl === '' && path === '/api/sync/push', options.signal);
+    const res = await workspaceFetch(`${baseUrl}${path}`, {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -492,7 +493,7 @@ export function createGatewaySyncProvider(
             };
             const connectChannel = () => {
                 const EventSourceClass = (globalThis as { EventSource?: new (url: string, options: { withCredentials: boolean }) => VersionChannel }).EventSource;
-                if (!EventSourceClass || channel || !active || !canPoll()) return;
+                if (isRemoteAccess() || !EventSourceClass || channel || !active || !canPoll()) return;
                 let current: VersionChannel;
                 try {
                     current = new EventSourceClass(`${baseUrl}/api/sync/events?workspaceId=${encodeURIComponent(scope.workspaceId)}&historyIncarnationCapability=${HISTORY_INCARNATION_CAPABILITY}&historyIncarnation=${encodeURIComponent(historyIncarnation ?? '')}`, { withCredentials: true });

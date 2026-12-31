@@ -71,6 +71,32 @@ Expand **Server and backups** to see the controls directly below the server. Pre
 
 Let changes sync before restoring. OR3 checks the replacement and keeps the previous server folder. Once the restore succeeds, OR3 clears the local workspace cache, including unsynced changes. If prompted, sign in with the password you used when you made the backup. After an interruption, OR3 rolls back an unfinished replacement or finishes clearing the cache for a completed restore before reopening the workspace.
 
+### Reach your Mac from another device
+
+Remote access is an opt-in preview. It appears in builds connected to an OR3 remote access service. You need a paid OR3 account to host a Mac. Keep the local server running and the Mac awake.
+
+1. Open **Settings → Server and backups → Remote access**. Choose **Enable remote access**, confirm with macOS and approve the connection in your OR3 account.
+2. Wait for **Private**. Scan the QR code on your phone and sign in with the same OR3 account. If the code expires, choose **Pair a device**.
+3. Check that the digits match on both screens before choosing **Allow** on the Mac. Create a passkey or choose a six-digit PIN on your device.
+
+**Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. If a reply stops, let the workspace reconnect and check the chat before sending again.
+
+#### Invite someone
+
+When sharing is available, choose **Invite people** and confirm **Enable sharing**. The sign-in page becomes public. Enter an email address in the invitation form and send that person the invitation link. New invitations expire after 72 hours by default.
+
+Members use a password on your server. Each gets a separate workspace and supplies their own model keys. They don’t need a paid plan or an OR3 Cloud account. Only join a Mac you trust with your chats, files and keys. Remote access does not provide the Mac’s agent controls or admin dashboard.
+
+The preview supports up to 32 member accounts and 1 GiB of files per member. Keep more than 2 GiB free on the Mac to enable sharing and let members save changes.
+
+**Admin dashboard → Registration** starts in **Invite only** each time you enable sharing. **Registration closed** blocks new accounts. Choosing **Open registration** and confirming lets anyone with the link create an account. Existing members can still sign in with registration closed.
+
+Choose **Make private** to disconnect members and invalidate outstanding remote invitations. Their accounts and files stay on the Mac. After restoring a backup, enable remote access again, pair your devices and issue new invitations. A returning member uses their existing password with the fresh invitation.
+
+#### Disconnect a device
+
+Choose **Remove** next to a device in **Remote access**, or **Turn off remote access** to disconnect everyone. If you lose the Mac, open **Account → Remote access** on the official OR3 site and choose **Disconnect Mac**. An existing connection may take up to five minutes to close. Your local files stay on the Mac.
+
 ### Connect to an existing server
 
 If your server appears under **On this Mac**, select its address to sign in. If you just started it, use **Refresh local servers**. You can also type an address such as `chat.example.com` and choose **Continue**. The app checks that OR3 answers at the address you chose, then opens it in your browser to sign in.

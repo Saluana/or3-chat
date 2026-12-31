@@ -1,3 +1,4 @@
+import { workspaceFetch } from '~/utils/remote-access';
 import { normalizeError, presentError, parseRetryAfter, errorDiagnostics, MAX_AUTOMATIC_RETRY_MS } from '~~/shared/errors';
 /** Persistent, workspace-scoped upload and download execution queue. */
 import Dexie, { liveQuery } from 'dexie';
@@ -1308,7 +1309,7 @@ export class FileTransferQueue {
                 throw new Error('Invalid immutable Cloud upload authorization.');
             }
         }
-        const uploadResponse = await fetch(presign.url, {
+        const uploadResponse = await workspaceFetch(presign.url, {
             method: resolveUploadMethod(presign),
             headers: uploadHeaders,
             ...(managed ? { credentials: 'omit', redirect: 'error' } as const : {}),
@@ -1461,7 +1462,7 @@ export class FileTransferQueue {
             headers.set('Range', `bytes=${partial.blob.size}-`);
             headers.set('If-Range', partial.etag);
         }
-        let response = await fetch(presign.url, {
+        let response = await workspaceFetch(presign.url, {
             method: presign.method ?? 'GET',
             headers,
             credentials: managed ? 'omit' : 'include',
@@ -1482,7 +1483,7 @@ export class FileTransferQueue {
                 disposition: urlOptions.disposition, signal,
             });
             await this.assertTransferActive(transfer, context.db, signal);
-            response = await fetch(fresh.url, { method: fresh.method ?? 'GET', headers: fresh.headers, credentials: 'include', signal });
+            response = await workspaceFetch(fresh.url, { method: fresh.method ?? 'GET', headers: fresh.headers, credentials: 'include', signal });
         }
         if (signal.aborted) {
             await response.body?.cancel();

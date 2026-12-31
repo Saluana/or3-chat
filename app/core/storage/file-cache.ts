@@ -1,3 +1,4 @@
+import { workspaceFetch } from '~/utils/remote-access';
 import Dexie from 'dexie';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { readHistory, sameHistory } from '~/core/sync/history-incarnation';
@@ -286,7 +287,7 @@ async function verifyRemote(row: FileBlobRow, workspaceId: string, provider: Cac
     await guard?.();
     if (presign.storageId !== row.cache_storage_id) return false;
     if (presign.verifiedContent?.hash === row.hash && presign.verifiedContent.sizeBytes === row.blob.size) return true;
-    const response = await fetch(presign.url, { headers: presign.headers, signal, cache: 'no-store' });
+    const response = await workspaceFetch(presign.url, { headers: presign.headers, signal, cache: 'no-store' });
     if (!response.ok || !response.body) return false;
     const reader = response.body.getReader();
     const digest = sha256.create();

@@ -1,0 +1,48 @@
+import { createApp } from 'vue';
+import { isRemoteAccess } from '~/utils/remote-access';
+import type { SessionPayload } from '~/composables/auth/useSessionContext';
+import { registerAuthUiAdapter } from '~/core/auth-ui/registry';
+
+export default defineNuxtPlugin({
+    name: 'remote-access',
+    // Never open a saved workspace, start sync or initialize provider clients before the gate.
+    order: -100,
+    async setup(nuxtApp) {
+        if (!isRemoteAccess()) return;
+        const config = nuxtApp.$config.public;
+        Object.assign(config, {
+            ssrAuthEnabled: true, authProvider: 'mac-remote', guestAccessEnabled: false,
+            // The paid host lease is checked on the Mac. Local members have no Cloud billing session.
+            clearWorkspaceOnLogout: true, hostedBillingEnabled: false, cloudAccessPolicyEnabled: false,
+            backgroundStreaming: { enabled: false },
+            connect: { enabled: false }, agentRelayUrl: '', gzipRequests: false,
+            openRouter: { ...config.openRouter, hasInstanceKey: false, requireUserKey: true, allowUserOverride: true },
+            openai: { hasInstanceKey: false },
+            sync: { enabled: true, provider: 'sqlite' },
+            storage: { ...config.storage, enabled: true, provider: 'fs', versionedUploads: false },
+            admin: {
+                ...config.admin, disableNonCorePlugins: true, pluginRuntimeLoaderEnabled: false,
+                pluginRuntimeShadowEnabled: false, pluginRuntimeV2Enabled: false,
+            },
+        });
+        const session = useState<SessionPayload | null>('auth-session', () => null);
+        const { takeFragment } = await import('~/features/remote-access/directory');
+        const fragment = takeFragment();
+        const [{ default: Gate }, { default: component }] = await Promise.all([
+            import('~/features/remote-access/RemoteGate.vue'),
+            import('~/features/remote-access/RemoteAccount.vue'),
+        ]);
+        registerAuthUiAdapter({ id: 'mac-remote', component });
+        session.value = await new Promise<SessionPayload>(ready => {
+            const root = document.body.appendChild(document.createElement('div'));
+            const cleanup = async () => {
+                const workspaceAccountId = session.value?.session?.user?.id;
+                const { logoutCleanup } = await import('~/utils/logout-cleanup');
+                await nuxtApp.runWithContext(() => logoutCleanup(nuxtApp, { workspaceAccountId }));
+            };
+            const gate = createApp(Gate, { fragment, ready, cleanup });
+            gate.mount(root);
+            nuxtApp.vueApp.onUnmount(() => { gate.unmount(); root.remove(); });
+        });
+    },
+});

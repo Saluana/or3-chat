@@ -18,7 +18,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     if (import.meta.server) return;
 
     const runtimeConfig = useRuntimeConfig();
-    if (!runtimeConfig.public.ssrAuthEnabled) return;
+    if (!runtimeConfig.public.ssrAuthEnabled || runtimeConfig.public.authProvider === 'mac-remote') return;
 
     const sessionContext = useSessionContext({ autoLoad: false });
     const toast = useToast();

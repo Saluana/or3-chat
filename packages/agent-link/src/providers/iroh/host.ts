@@ -15,6 +15,8 @@ const LATER_MS = 30_000;
 const SOON_MS = 10 * 60_000;
 
 export interface IrohHostOptions {
+    /** A workspace host announces readiness only after its own relay admits it. */
+    workspace?: boolean;
     /** Dedicated 32-byte iroh identity, loaded from the connector's protected store. */
     secretKey: Uint8Array;
     /** Our own relay's address, or `development` for iroh's public ones. */
@@ -74,9 +76,10 @@ async function acceptPipe(connection: Connection) {
 
 export function createIrohHostProvider(options: IrohHostOptions): HostProvider {
     return {
-        id: 'iroh',
+        id: options.workspace ? 'workspace-iroh' : 'iroh',
         async start(): Promise<RunningHost> {
             if (options.secretKey.byteLength !== 32) throw new LinkError('protocol_error');
+            if (options.workspace && options.relayUrl === DEVELOPMENT_RELAYS) throw new LinkError('no_relay');
             const { Endpoint, RelayMode } = await import('@number0/iroh');
             const ownRelay = options.relayUrl === DEVELOPMENT_RELAYS ? undefined : relayAddress(options.relayUrl);
             // A real copy: `slice` on a Buffer would share the caller's memory, which it wipes.
@@ -193,7 +196,7 @@ export function createIrohHostProvider(options: IrohHostOptions): HostProvider {
 
             try {
                 if (await admitted(endpoint, gone.signal)) updateRoute();
-                else if (ownRelay !== undefined) {
+                else if (ownRelay !== undefined && !options.workspace) {
                     route = makeRoute(id, ownRelay);
                     waiting = knock();
                 }

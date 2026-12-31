@@ -1,9 +1,11 @@
+import { isRemoteAccess } from '~/utils/remote-access';
 import { defineNuxtPlugin } from '#app';
 import { computed, watch } from 'vue';
 import { useSessionContext, type SessionPayload } from '~/composables/auth/useSessionContext';
 import { registerDeferredBootTask } from '~/utils/deferred-boot';
 
 export default defineNuxtPlugin((nuxtApp) => {
+    if (isRemoteAccess()) return;
     const cloud = useRuntimeConfig().public.ssrAuthEnabled === true;
     const session = cloud ? useSessionContext() : undefined;
     const dispose = registerDeferredBootTask('tools', async () => {

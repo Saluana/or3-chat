@@ -59,6 +59,26 @@ describe('admin registration settings', () => {
     });
     afterEach(async () => { fixture.control?.dispose(); await rm(fixture.directory, { recursive: true, force: true }); });
 
+    it('requires explicit confirmation before opening Mac registrations and rejects a stale save', async () => {
+        const { configureRemoteAdmin } = await import('../../../admin/remote-registration');
+        vi.stubEnv('OR3_MAC_MANAGED_LOCAL', 'true');
+        vi.stubEnv('OR3_STORAGE_FS_ROOT', fixture.directory);
+        const saveMode = vi.fn();
+        try {
+            fixture.supported = false;
+            configureRemoteAdmin({ origin: 'https://m-mac.example.test', sharedSince: 1, mode: 'invite_only', saveMode });
+            const state = await readSettings({} as any);
+            expect(state).toMatchObject({ application: 'live', currentMode: 'invite_only' });
+            const body = { mode: 'open', expectedRevision: state.savedRevision };
+            fixture.readBody.mockResolvedValue(body);
+            await expect(saveSettings({} as any)).rejects.toMatchObject({ statusCode: 400 });
+            fixture.readBody.mockResolvedValue({ ...body, confirmOpen: true });
+            await expect(saveSettings({} as any)).resolves.toMatchObject({ currentMode: 'open', restartRequired: false });
+            await expect(saveSettings({} as any)).rejects.toMatchObject({ statusCode: 409 });
+            expect(saveMode).toHaveBeenCalledExactlyOnceWith('open');
+        } finally { configureRemoteAdmin(null); vi.unstubAllEnvs(); }
+    });
+
     it.each(['open', 'invite_only', 'disabled'])('persists %s without changing the active policy or unrelated values', async mode => {
         fixture.readBody.mockResolvedValue(await body(mode));
         await expect(saveSettings({} as never)).resolves.toMatchObject({ savedMode: mode, restartRequired: mode !== 'open' });
