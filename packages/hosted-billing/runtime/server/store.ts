@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { reconcileMacBilling } from '../../../../server/remote-access/runtime';
 import { isAccountClosed } from '../../../../server/utils/account-deletion/registry';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { BillingInterval, BillingStatus, BillingSettings } from '../types';
@@ -293,7 +294,10 @@ export class BillingStore {
             this.assertLease(userId, token);
             const inserted = this.db.prepare('INSERT OR IGNORE INTO billing_reviews (id, user_id, kind, source, opened_at) VALUES (?, ?, ?, ?, ?)')
                 .run(randomUUID(), userId, kind, source, now).changes > 0;
-            if (inserted) this.db.prepare('UPDATE billing_accounts SET review_required = 1, admin_revision = admin_revision + 1 WHERE user_id = ?').run(userId);
+            if (inserted) {
+                this.db.prepare('UPDATE billing_accounts SET review_required = 1, admin_revision = admin_revision + 1 WHERE user_id = ?').run(userId);
+                reconcileMacBilling(this.db, userId, 'withdraw');
+            }
             return inserted;
         }).immediate();
     }
@@ -346,6 +350,7 @@ export class BillingStore {
                 : pause('job', false);
             const keys = Object.keys(changes);
             this.db.prepare(`UPDATE billing_support SET ${keys.map(key => `${key} = @${key}`).join(', ')}, revision = revision + 1 WHERE user_id = @user`).run({ ...changes, user: userId });
+            if (command.kind === 'pause_account') reconcileMacBilling(this.db, userId, 'withdraw');
             if (command.kind === 'extend_trial' && !account.trial_offer_id) {
                 this.db.prepare('UPDATE billing_accounts SET trial_offer_id = ? WHERE user_id = ?').run(this.currentOffer()?.id ?? null, userId);
             }
@@ -452,6 +457,15 @@ export class BillingStore {
 
     byCustomer(customerId: string): BillingAccount | undefined {
         return this.db.prepare('SELECT * FROM billing_accounts WHERE customer_id = ?').get(customerId) as BillingAccount | undefined;
+    }
+
+    remotePlanEnd(userId: string, now: number) {
+        if (isAccountClosed(userId)) return 0;
+        const account = this.findAccount(userId);
+        if (!account) return 0;
+        const { access } = evaluateAccess(account, this.accountSettings(account), now, this.support(userId));
+        return access.allowed && (access.source === 'paid' || access.source === 'renewal_grace')
+            ? access.expiresAt ?? 0 : 0;
     }
 
     status(userId: string, now = Date.now()): BillingStatus {
@@ -617,7 +631,7 @@ export class BillingStore {
         finally { this.db.prepare('UPDATE billing_accounts SET lock_token = NULL, lock_until = 0 WHERE user_id = ? AND lock_token = ?').run(userId, token); }
     }
 
-    update(userId: string, token: string, values: Partial<Omit<BillingAccount, 'user_id' | 'trial_ends_at'>>) {
+    update(userId: string, token: string, values: Partial<Omit<BillingAccount, 'user_id' | 'trial_ends_at'>>, coveredFrom?: number) {
         // Field names come exclusively from this fixed server-side list.
         const fields = ['customer_id', 'subscription_id', 'subscription_status', 'paid_until', 'renewal_grace_until', 'cancel_at_period_end', 'review_required', 'checkout_attempt', 'checkout_session_id', 'matched_offer_id', 'checkout_offer_id', 'checkout_interval', 'checkout_managed', 'matched_interval'] as const;
         const entries = fields.filter(key => values[key] !== undefined).map(key => [key, values[key]] as const);
@@ -628,6 +642,13 @@ export class BillingStore {
             const result = this.db.prepare(`UPDATE billing_accounts SET ${entries.map(([key]) => `${key} = ?`).join(', ')}${changed ? ', admin_revision = admin_revision + 1' : ''} WHERE user_id = ? AND lock_token = ? AND lock_until > ?`)
                 .run(...entries.map(([, value]) => value), userId, token, Date.now());
             if (!result.changes) throw new BillingBusyError();
+            if (changed) {
+                const now = Date.now();
+                const replaced = values.subscription_id !== undefined && values.subscription_id !== current?.subscription_id;
+                reconcileMacBilling(this.db, userId, replaced ? 'withdraw' : {
+                    now, coveredFrom: coveredFrom ?? now, paidUntil: () => this.remotePlanEnd(userId, now),
+                });
+            }
         }).immediate();
     }
 

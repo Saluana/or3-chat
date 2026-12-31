@@ -68,7 +68,21 @@ export async function startOwner(event: H3Event, access: WorkspaceAccess) {
     return { ok: true as const };
 }
 
-export async function checkIdentity(event: H3Event, access: WorkspaceAccess, previous?: Identity, enroll: boolean | string = false) {
+// The Mac bundles SQLite. Session resolution returns the user's active workspace,
+// which may be a team they own. Never follow a switch to another workspace.
+function requirePersonalWorkspace(access: WorkspaceAccess, user: string, workspace: string) {
+    const db = new DatabaseSync(join(access.storageDirectory, 'sync.sqlite'), { readOnly: true });
+    try {
+        const personal = db.prepare(`SELECT workspace_id FROM workspace_members
+            WHERE workspace_id = (SELECT id FROM workspaces WHERE owner_user_id = ? AND deleted = 0
+                ORDER BY created_at, rowid LIMIT 1)
+            GROUP BY workspace_id HAVING COUNT(*) = 1 AND MIN(user_id) = ? AND MIN(role) = 'owner'`).get(user, user);
+        if (personal?.workspace_id !== workspace) deny();
+    } finally { db.close(); }
+}
+
+export async function checkIdentity(event: H3Event, access: WorkspaceAccess, previous?: Identity,
+    enroll: boolean | { resetCode: string; email: string } = false) {
     const session = await resolveSessionContext(event);
     if (!session.authenticated) throw createError({ statusCode: 401 });
     const user = session.user?.id, email = session.user?.email?.toLowerCase();
@@ -77,17 +91,19 @@ export async function checkIdentity(event: H3Event, access: WorkspaceAccess, pre
         || session.role !== 'owner' || (previous && (previous.providerId !== providerId || previous.user !== user || previous.workspace !== workspace))) deny();
     assertAccountOpen('basic-auth', providerId, user);
     requireCan(session, 'workspace.read', { kind: 'workspace', id: workspace });
+    requirePersonalWorkspace(access, user, workspace);
     if (access.role === 'member') {
         if (email === access.ownerEmail || session.deploymentAdmin) deny();
-        if (typeof enroll === 'string') {
-            // Existing accounts bypass signup provisioning. Consume the host's fresh
-            // approval only after the restored account proves its password and email.
-            await invitation(event, access, enroll, email);
-        }
-        pin(access, 'member:' + providerId, JSON.stringify([user, workspace]), !!enroll);
+        if (typeof enroll === 'object') {
+            // Consume the one-time grant only for the signed-in recipient. Do not
+            // authorize the account until Basic Auth has rotated its password.
+            if (email !== enroll.email || remoteAdmin()?.mode === 'disabled') deny();
+            await invitation(event, access, enroll.resetCode, email);
+        } else pin(access, 'member:' + providerId, JSON.stringify([user, workspace]), enroll);
     } else {
         if (email !== access.ownerEmail) deny();
         pin(access, 'owner', providerId, false);
+        pin(access, 'owner-workspace', JSON.stringify([user, workspace]), true);
     }
     return { user, providerId, workspace, email };
 }

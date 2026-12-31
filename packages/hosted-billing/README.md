@@ -56,7 +56,10 @@ keep all cloud cookies host-only. Reserve other first-party names separately.
 The directory uses the billing database and checks for paid access or renewal
 grace. Pending approvals, device sessions and relay admissions are in memory.
 Disconnect invalidates the credential and retains the owner's address.
-Account deletion retires the address. Neither action deletes local Mac files.
+Account deletion retires the address even when the directory is disabled.
+Uninterrupted renewals and grace preserve pairing without renewing the Mac’s
+live connection. A lapse, pause, review hold or replacement subscription
+requires the owner to approve the Mac again. Local files stay on the Mac.
 
 Shared access also requires `OR3_REMOTE_ACCESS_SHARED_STAGING=true` at both
 build and runtime. Forward WebSocket upgrades only for the official origin's

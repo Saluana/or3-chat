@@ -21,6 +21,7 @@ import { getPkField } from '~~/shared/sync/table-metadata';
 import { markRecentOpId } from './recent-op-cache';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { isRemoteAccess } from '~/utils/remote-access';
 
 /** Tables that should be captured for sync */
 export const SYNCED_TABLES = [
@@ -160,6 +161,7 @@ export class HookBridge {
         const existingTables = new Set(this.db.tables.map((t) => logicalStoreName(t.name)));
 
         for (const tableName of SYNCED_TABLES) {
+            if (tableName === 'kv' && isRemoteAccess()) continue;
             if (!existingTables.has(tableName)) {
                 if (import.meta.dev) {
                     console.warn(

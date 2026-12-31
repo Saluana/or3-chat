@@ -81,6 +81,10 @@ Remote access is an opt-in preview. It appears in builds connected to an OR3 rem
 
 **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. If a reply stops, let the workspace reconnect and check the chat before sending again.
 
+Remote access opens your original personal workspace. If another workspace is active or someone else belongs to that workspace, remote access is unavailable. Preferences and plugin permissions stay on each device.
+
+If your OR3 sign-in expires, sign in again with the same account. Your device stays paired. Choose **Forget this device** to clear the saved link on that device.
+
 #### Invite someone
 
 When sharing is available, choose **Invite people** and confirm **Enable sharing**. The sign-in page becomes public. Enter an email address in the invitation form and send that person the invitation link. New invitations expire after 72 hours by default.
@@ -91,7 +95,9 @@ The preview supports up to 32 member accounts and 1 GiB of files per member. Kee
 
 **Admin dashboard → Registration** starts in **Invite only** each time you enable sharing. **Registration closed** blocks new accounts. Choosing **Open registration** and confirming lets anyone with the link create an account. Existing members can still sign in with registration closed.
 
-Choose **Make private** to disconnect members and invalidate outstanding remote invitations. Their accounts and files stay on the Mac. After restoring a backup, enable remote access again, pair your devices and issue new invitations. A returning member uses their existing password with the fresh invitation.
+Choose **Make private** to disconnect members and invalidate outstanding remote invitations. You can do this while the Mac is offline. Members’ accounts and files stay on the Mac.
+
+After restoring a backup, enable remote access again, pair your devices and issue new invitations. Returning members open the new invitation, enter their password from the time of the backup and choose a different password. This signs them out of their other sessions.
 
 #### Disconnect a device
 

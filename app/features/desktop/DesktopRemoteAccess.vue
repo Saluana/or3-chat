@@ -12,11 +12,16 @@ const backIcon = useIcon('ui.arrow.left');
 const qr = computed(() => ready.value && status.value?.origin ? publicLinkImage(status.value.origin, '') : undefined);
 const approval = computed(() => status.value?.approval);
 const sharing = ref(false);
+const inviteFailed = ref(false);
 const approving = ref('');
-watch(() => status.value?.mode, () => { sharing.value = false; });
+watch(() => status.value?.mode, () => { sharing.value = inviteFailed.value = false; });
+async function invite() {
+    inviteFailed.value = false;
+    inviteFailed.value = !await act('invite');
+}
 async function share() {
     const next = await act('shared');
-    if (next?.mode === 'shared' && next.state === 'ready') await act('invite');
+    if (next?.mode === 'shared' && next.state === 'ready') await invite();
 }
 </script>
 
@@ -57,17 +62,18 @@ async function share() {
             <p v-else-if="!error && !status?.problem" role="status" class="dashboard-list-footnote">{{ summary }}</p>
             <UButton v-if="error || status?.state === 'unavailable'" color="neutral" variant="outline" :disabled="busy" @click="act()">Try again</UButton>
             <template v-if="ready && status?.sharedAvailable">
+                <p v-if="inviteFailed" class="text-error text-sm" role="alert">Sharing is on, but invitations didn’t open. Choose Invite people to try again.</p>
                 <div v-if="sharing" class="space-y-3">
                     <p class="text-sm">This makes the sign-in page public. Invited people get separate accounts and use their own keys.</p>
                     <div class="flex gap-2">
-                        <UButton :disabled="busy" @click="share">Enable sharing</UButton>
+                        <UButton data-confirm-share :disabled="busy" @click="share">Enable sharing</UButton>
                         <UButton color="neutral" variant="ghost" :disabled="busy" @click="sharing = false">Cancel</UButton>
                     </div>
                 </div>
                 <DashboardListRow v-else label="Invite people" :disabled="busy" data-remote-invite
-                    @click="status.mode === 'shared' ? act('invite') : sharing = true" />
-                <DashboardListRow v-if="status.mode === 'shared'" label="Make private" description="Disconnect members and cancel invitations" :disabled="busy" @click="act('private')" />
+                    @click="status.mode === 'shared' ? invite() : sharing = true" />
             </template>
+            <DashboardListRow v-if="status?.mode === 'shared'" data-remote-private label="Make private" description="Disconnect members and cancel invitations" :disabled="busy" @click="act('private')" />
             <template v-if="enabled">
                 <DashboardListRow v-for="device in status?.devices" :key="device.id" static :label="device.name">
                     <template #trailing>

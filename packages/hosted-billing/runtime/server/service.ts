@@ -234,6 +234,12 @@ export class BillingService {
             item.quantity === 1 && item.current_period_start * 1000 === previousEnd &&
             invoice?.billing_reason === 'subscription_cycle' && invoice.auto_advance &&
             (invoice.status === 'draft' || invoice.status === 'open') && invoice.attempt_count === 0;
+        // Only verified, adjacent billing periods can bridge a delayed webhook.
+        // A late payment after a lapse still requires a fresh Mac approval.
+        const paidAt = invoice?.status_transitions.paid_at;
+        const coveredFrom = renewing ? previousEnd
+            : paid && paidAt && item.current_period_start * 1000 === previousEnd
+                ? Math.max(previousEnd, paidAt * 1000) : undefined;
         this.store.update(userId, token, {
             renewal_grace_until: renewing ? Math.min(currentEnd, previousEnd + 24 * 3600_000) : 0,
             subscription_id: subscription.id,
@@ -242,7 +248,7 @@ export class BillingService {
             subscription_status: subscription.status,
             paid_until: paid ? currentEnd : Math.min(previousEnd, currentEnd),
             cancel_at_period_end: subscription.cancel_at_period_end || subscription.cancel_at !== null ? 1 : 0,
-        });
+        }, coveredFrom);
         return { conflict: false };
     }
 

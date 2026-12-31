@@ -23,6 +23,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     const usePin = ref(false);
     const email = ref('');
     const password = ref('');
+    const newPassword = ref('');
     const signup = ref(false);
     const invited = ref(false);
     const allowRegistration = ref(false);
@@ -31,23 +32,27 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     let cloudOrigin = '';
     let liveAccount = '';
     let role: 'owner' | 'member' | undefined;
+    let guestHost: RemoteBootstrap | undefined;
     let started = false;
     let connected = false;
+    let submitted = false;
     let checking = false;
     let attempts = 0;
     const elsewhere = ref(false);
+    const needsPairing = ref(false);
     let shouldRetry = false;
     let timer: ReturnType<typeof setTimeout>;
     let ending = false;
 
-    function stop() {
+    function stop(keepForm = false) {
         clearTimeout(timer);
         controller?.abort();
         controller = undefined;
         setRemoteTransport(null);
         answer = undefined;
-        connected = checking = busy.value = false;
-        password.value = pin.value = code.value = '';
+        submitted = connected = checking = busy.value = false;
+        if (!keepForm) password.value = newPassword.value = '';
+        pin.value = code.value = '';
         challenge.value = undefined;
     }
 
@@ -61,6 +66,16 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
 
     function failed(error: unknown, signal: AbortSignal) {
         if (signal.aborted) return;
+        // The gateway bounds pre-login time. Keep an idle form in this tab
+        // without opening another connection until its owner presses Submit.
+        if (page.value === 'member' && !liveAccount) {
+            if (submitted) {
+                clearGuest();
+                problem.value = 'The connection closed. Check that the Mac is awake and try again.';
+            } else if (busy.value) problem.value = 'Couldn’t reconnect. Check that the Mac is awake and try again.';
+            stop(!submitted);
+            return;
+        }
         stop();
         page.value = 'unavailable';
         if (error instanceof LinkError) {
@@ -74,6 +89,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
                 return retry();
             }
             if (['removed', 'link_refused', 'blocked', 'code_mismatch', 'remote_off', 'offer_expired'].includes(error.code)) {
+                needsPairing.value = error.code === 'removed' || error.code === 'blocked';
                 problem.value = error.message;
                 return;
             }
@@ -101,7 +117,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         page.value = document.hidden ? 'connecting' : 'workspace';
         busy.value = false;
         attempts = 0;
-        problem.value = email.value = password.value = '';
+        problem.value = email.value = password.value = newPassword.value = '';
         if (!document.hidden) {
             if (!started) {
                 started = true;
@@ -168,6 +184,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
 
     async function member(session: Session, signal: AbortSignal) {
         if (liveAccount) return void end();
+        problem.value = '';
         allowRegistration.value = session.registrationMode === 'open';
         invited.value = signup.value = false;
         if (fragment.invite) {
@@ -189,14 +206,35 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     }
 
     async function submit() {
-        const signal = controller?.signal;
-        if (!signal || busy.value) return;
+        if (page.value !== 'member' || busy.value || ending) return;
+        const returning = invited.value && !signup.value;
+        if (returning && newPassword.value === password.value) {
+            problem.value = 'Choose a different password.';
+            return;
+        }
+        const { signal } = controller ??= new AbortController();
         busy.value = true;
         problem.value = '';
         try {
+            if (!connected) {
+                const info = await directory<RemoteBootstrap>('bootstrap', undefined, signal);
+                signal.throwIfAborted();
+                if (info.mode !== 'shared' || info.hostKey !== guestHost?.hostKey || info.revision !== guestHost?.revision) {
+                    stop();
+                    page.value = 'unavailable';
+                    problem.value = 'Sharing has changed. Try again to check access.';
+                    return;
+                }
+                const pipe = await openGuest(info, signal);
+                if (signal.aborted) return pipe.close();
+                attach(pipe, signal);
+                connected = true;
+            }
+            submitted = true;
             const result = await remoteRequest(signup.value ? 'auth.signup' : 'auth.signin', {
                 email: email.value.trim(), password: password.value,
                 ...(invited.value && { code: fragment.invite }),
+                ...(returning && { newPassword: newPassword.value }),
             }, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
             const payload = await result.json() as Session & { statusMessage?: string };
             signal.throwIfAborted();
@@ -207,22 +245,28 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             fragment.invite = null;
             accept(payload, signal);
         } catch (error) { failed(error, signal); }
-        finally { if (!signal.aborted) busy.value = false; }
+        finally { if (!signal.aborted) submitted = busy.value = false; }
     }
 
     async function owner() {
         if (busy.value || !cloudOrigin) return;
         stop();
+        page.value = 'private';
         const { signal } = controller = new AbortController();
         busy.value = true;
         try { await authorizeOwner(cloudOrigin, signal); }
         catch (error) { failed(error, signal); }
     }
 
+    function attach(pipe: MessagePipe, signal: AbortSignal) {
+        setRemoteTransport(pipe);
+        void pipe.closed.then(() => failed(undefined, signal));
+    }
+
     async function connect() {
         if (ending) return;
         stop();
-        elsewhere.value = shouldRetry = false;
+        needsPairing.value = elsewhere.value = shouldRetry = false;
         if (!attempts) {
             page.value = 'connecting';
             problem.value = '';
@@ -238,7 +282,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
                 await finishOwner(id, signal);
             }
             let device: RemoteDevice | undefined;
-            if (role !== 'member' && !fragment.invite) {
+            if (role !== 'member' && !fragment.invite && location.hash !== '#signed-out') {
                 try { device = await directory<RemoteDevice>('device', undefined, signal); }
                 catch (error) {
                     if (!(error instanceof DirectoryError && error.status === 403)) throw error;
@@ -249,7 +293,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             if (!device && info.mode !== 'shared' && (role === 'member' || fragment.invite))
                 throw new Error('Sharing unavailable');
             if (!device && (info.mode !== 'shared' || role === 'owner')) {
-                if (liveAccount) return void end();
+                if (liveAccount) return leave(false, true);
                 page.value = 'private';
                 return;
             }
@@ -267,10 +311,10 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             } else {
                 role = 'member';
                 pipe = await openGuest(info, signal);
+                guestHost = info;
             }
             if (signal.aborted) return pipe.close();
-            setRemoteTransport(pipe);
-            void pipe.closed.then(() => failed(undefined, signal));
+            attach(pipe, signal);
             const session = await sessionRead(signal);
             signal.throwIfAborted();
             connected = true;
@@ -279,18 +323,24 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         } catch (error) { failed(error, signal); }
     }
 
-    async function end() {
+    async function leave(forget: boolean, reauthenticate = false) {
         if (ending) return;
         ending = true;
         page.value = 'connecting';
         stop();
         clearGuest();
         await Promise.allSettled([
-            ...(role === 'owner' ? [directory('device/logout', {}), forgetOwner()] : []),
+            ...(role === 'owner' && !reauthenticate ? [directory('device/logout', {})] : []),
+            ...(forget ? [forgetOwner()] : []),
             ...(started ? [cleanup()] : []),
         ]);
-        location.replace('/');
+        // Signing out as a member must never silently open an unlocked owner
+        // session on the same browser. Reauthentication keeps the approved link.
+        history.replaceState(null, '', reauthenticate ? '/#owner' : '/#signed-out');
+        location.reload();
     }
+    const end = () => leave(false);
+    const forget = () => leave(true);
     function resume() {
         if (document.hidden) {
             if (page.value === 'workspace') page.value = 'connecting';
@@ -299,6 +349,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         else if (!controller && shouldRetry) void connect();
     }
     onMounted(() => {
+        if (location.hash === '#owner') role = 'owner';
         window.addEventListener('online', resume);
         document.addEventListener('visibilitychange', resume);
         window.addEventListener('or3:remote-session-ended', end);
@@ -313,7 +364,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     });
 
     return {
-        page, elsewhere, problem, busy, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password,
-        connect, owner, unlock, submit, end,
+        page, elsewhere, needsPairing, problem, busy, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
+        connect, owner, unlock, submit, end, forget,
     };
 }

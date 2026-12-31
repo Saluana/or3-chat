@@ -23,6 +23,8 @@ The shell checks the installation state without opening Keychain or starting a p
 
 **Remote access** is opt-in. For a staging build set `OR3_MAC_REMOTE_ORIGIN` to the trusted HTTPS directory origin at build time. The build uses `OR3_REMOTE_ACCESS_ORIGIN` as a fallback. An empty value hides the feature. A working hosted directory, wildcard DNS, TLS and relay are required. Shared also requires the hosted gateway to be enabled.
 
+The bridge requires the original personal workspace to be active and have exactly one member. It excludes settings and plugin grants from sync. After a backup restore, each returning member needs a new invitation and must change their restored password before resuming access.
+
 On a running managed server choose **Settings → Server and backups → Remote access**. Authorize the Mac with a paid account, then scan the QR code on another device. Sign in with the same account, compare the numbers, approve on the Mac and set up a passkey or PIN. The Mac starts in Private. Shared adds separate sign-ins and starts with invitations only. Choosing Private disconnects members. Removing the server or restoring a backup requires a fresh authorization. Switching servers, quitting OR3 or letting the Mac sleep interrupts access. Optional stay-awake applies to idle sleep on external power only.
 
 The native shell asks for Mac owner authentication before enrollment and sends management commands over its child process pipes. The hosted account credential, workspace identity and device approvals stay encrypted with a Keychain-derived key beside the local server and outside its backups. The local HTTPS listener remains loopback only. A remote link never grants access to the Mac admin window, local agents or the desktop bridge.

@@ -286,15 +286,23 @@ export class WorkspaceHost {
             });
             await guest.ready;
             if (!this.current(epoch) || this.#gateway !== guest) return;
-            this.#options.configureRemoteAdmin({
-                origin: binding.origin, sharedSince, mode: this.#state.registrationMode ?? 'invite_only',
-                saveMode: async mode => {
-                    if (!this.active() || guest !== this.#gateway || !guest.online ||
-                        !['invite_only', 'disabled', 'open'].includes(mode)) throw Error('Sharing unavailable');
-                    this.#state.registrationMode = mode;
-                    this.saveRestriction();
-                },
-            });
+            // A live socket alone cannot serve members. On a failed disk check,
+            // close it so the next renewal must retry the local configuration.
+            try {
+                this.#options.configureRemoteAdmin({
+                    origin: binding.origin, sharedSince, mode: this.#state.registrationMode ?? 'invite_only',
+                    saveMode: async mode => {
+                        if (!this.active() || guest !== this.#gateway || !guest.online ||
+                            !['invite_only', 'disabled', 'open'].includes(mode)) throw Error('Sharing unavailable');
+                        this.#state.registrationMode = mode;
+                        this.saveRestriction();
+                    },
+                });
+            } catch (error) {
+                this.endSharing();
+                this.#problem = 'Sharing couldn’t start. Check the free space on this Mac.';
+                throw error;
+            }
         }
         this.#status = 'ready';
         this.#problem = undefined;
@@ -457,6 +465,7 @@ export class WorkspaceHost {
         };
     }
     close() {
+        if (this.#closed) return;
         this.#closed = true;
         this.pause(false);
         this.#key?.privateKey.fill(0);

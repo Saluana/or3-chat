@@ -4,12 +4,17 @@
  */
 import type { MessagePipe } from '../../packages/agent-link/src/contract/provider.ts';
 import { MAX_FRAME_BYTES, MAX_OPEN_REQUESTS, MAX_RESPONSE_BYTES } from '../../packages/agent-link/src/contract/limits.ts';
+import { MAX_UPLOAD_BYTES } from '../storage/file-policy.ts';
+
+// Keep preferences, plugin grants and other KV entries on their own device.
+// SQLite filters the table during paging and still advances the global cursor.
+export const remoteSyncTables = ['threads', 'messages', 'projects', 'posts', 'file_meta', 'notifications'] as const;
 
 export const operations = [
     'session.read', 'session.end', 'auth.signin', 'auth.signup', 'auth.invite',
     'sync.pull', 'sync.push', 'sync.snapshot', 'sync.ack',
     'chat.stream', 'router.models', 'router.credentials', 'openai.models', 'openai.credentials',
-    'file.policy', 'file.presignUpload', 'file.presignDownload', 'file.commit', 'file.delete', 'file.upload', 'file.download',
+    'file.policy', 'file.chatReferences', 'file.presignUpload', 'file.presignDownload', 'file.commit', 'file.delete', 'file.upload', 'file.download',
 ] as const;
 export type WorkspaceOp = typeof operations[number];
 export type WorkspaceHints = { account?: string; user?: string; installation?: string; file?: string };
@@ -27,6 +32,7 @@ function decode(bytes: Uint8Array) {
 const failure = () => new Error('The Mac connection was interrupted.');
 const allowedHeaders = ['content-type', 'retry-after', 'x-or3-credential-source', 'x-or3-request-id'];
 type Transfer = {
+    op: WorkspaceOp;
     stop: AbortController;
     input?: ReadableStreamDefaultController<Uint8Array>;
     end?: boolean;
@@ -98,7 +104,7 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
                 const { value, done } = await reader.read();
                 if (done) break;
                 total += value.byteLength;
-                if (total > MAX_RESPONSE_BYTES) throw failure();
+                if (total > byteLimit(item.op, !dispatch)) throw failure();
                 for (let pos = 0; pos < value.byteLength; pos += CHUNK) {
                     item.stop.signal.throwIfAborted();
                     if (!item.credit) await new Promise<void>(resolve => { item.wake = resolve; });
@@ -113,9 +119,14 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
             if (reader) await reader.cancel().catch(() => {});
         }
     }
-    function start(id: number) {
+    // Only signed file bodies get the file policy ceiling. The storage provider
+    // enforces the individual grant and the channel still grants four chunks at a time.
+    function byteLimit(op: WorkspaceOp, request: boolean) {
+        return op === (request ? 'file.upload' : 'file.download') ? MAX_UPLOAD_BYTES : MAX_RESPONSE_BYTES;
+    }
+    function start(id: number, op: WorkspaceOp) {
         if (active.size >= MAX_OPEN_REQUESTS || !id || closed || active.has(id)) throw failure();
-        const item: Transfer = { stop: new AbortController(), received: 0, credit: 0, outstanding: 0 };
+        const item: Transfer = { op, stop: new AbortController(), received: 0, credit: 0, outstanding: 0 };
         active.set(id, item);
         return item;
     }
@@ -143,7 +154,7 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
             if (!operations.some(name => name === op) || !hints || typeof hints !== 'object' || Array.isArray(hints)) throw failure();
             if (Object.entries(hints).some(([k, v]) => !['user', 'account', 'installation', 'file'].includes(k)
                 || typeof v !== 'string' || v.length > 512)) throw failure();
-            const item = start(id);
+            const item = start(id, op as WorkspaceOp);
             void serve(id, item, op as WorkspaceOp, hints).catch(() => cancel(id));
             return;
         }
@@ -175,7 +186,7 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
         if (kind !== DATA || !bytes.length || !item.outstanding || (item.input.desiredSize ?? 0) <= 0) throw failure();
         item.outstanding--;
         item.received += bytes.length;
-        if (item.received > MAX_RESPONSE_BYTES) throw failure();
+        if (item.received > byteLimit(item.op, !!dispatch)) throw failure();
         item.input.enqueue(bytes);
     }
     const done = (async () => {
@@ -190,7 +201,7 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
         const meta = encoder.encode(JSON.stringify({ op, hints }));
         if (meta.length > 2048) throw failure();
         const id = ++serial;
-        const item = start(id);
+        const item = start(id, op);
         const abort = () => cancel(id, signal?.reason);
         item.cleanup = () => signal?.removeEventListener('abort', abort);
         signal?.addEventListener('abort', abort, { once: true });

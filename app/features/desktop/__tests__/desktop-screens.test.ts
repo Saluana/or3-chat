@@ -783,25 +783,48 @@ describe('Mac app settings', () => {
         bridge.servers.set(origin, { old: false, managedLocal: true, workspaceAgents: true });
         await bridge.server({ action: 'signIn', address: origin });
         bridge.manageLocalServer = async () => 'ok';
-        const remote = vi.fn(async (action: string) => ({
-            mode: action === 'status' ? 'off' : 'private',
-            state: action === 'status' ? 'off' : 'ready',
-            origin: 'https://m-0123456789ab.or3.chat', devices: [], sharedAvailable: true, pairing: true,
-            keepAwake: false,
-        }));
+        let state = 'off', mode = 'off';
+        const remote = vi.fn(async (action: string) => {
+            if (action === 'enable') state = 'authorizing';
+            if (action === 'shared' || action === 'private') mode = action;
+            if (action === 'invite') throw new Error('Dashboard did not open');
+            const ready = state === 'ready';
+            return { mode, state, devices: [], sharedAvailable: ready, pairing: ready, keepAwake: false,
+                origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined };
+        });
         Object.assign(bridge, { remoteAccess: remote });
         const wrapper = mountIn(DesktopSettings);
         await see(() => expect(wrapper.find('[data-remote-access]').exists()).toBe(true));
         await wrapper.get('[data-server-actions]').trigger('click');
         await wrapper.get('[data-remote-access]').trigger('click');
         await see(() => expect(wrapper.find('[data-remote-enable]').exists()).toBe(true));
-        expect(wrapper.find('[data-copy-remote]').exists()).toBe(false);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        cleanups.push(() => vi.useRealTimers());
         await wrapper.get('[data-remote-enable]').trigger('click');
-        await see(() => expect(wrapper.get('[data-copy-remote]').text()).toContain('Copy remote link'));
+        await flushPromises();
+        expect(wrapper.text()).toContain('Finish connecting');
+        expect(wrapper.find('[data-copy-remote], img').exists()).toBe(false);
+        mode = 'private';
+        state = 'connecting';
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(wrapper.text()).toContain('Connecting');
+        expect(wrapper.find('[data-copy-remote], img').exists()).toBe(false);
+        state = 'ready';
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(wrapper.get('[data-copy-remote]').text()).toContain('Copy remote link');
         expect(wrapper.get('img').attributes('alt')).toContain('m-0123456789ab.or3.chat');
         await wrapper.get('[data-remote-invite]').trigger('click');
         expect(wrapper.text()).toContain('Enable sharing');
         expect(remote.mock.calls.map(([action]) => action)).not.toContain('shared');
+        await wrapper.get('[data-confirm-share]').trigger('click');
+        await flushPromises();
+        expect(remote.mock.calls.slice(-2).map(([action]) => action)).toEqual(['shared', 'invite']);
+        expect(wrapper.get('[role=alert]').text()).toContain('Sharing is on');
+        state = 'connecting';
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(wrapper.find('[data-remote-invite]').exists()).toBe(false);
+        await wrapper.get('[data-remote-private]').trigger('click');
+        expect(mode).toBe('private');
     });
 
     it('shows native controls only for a managed server and serializes the actions', async () => {

@@ -1,6 +1,6 @@
 /** Mac-only entry, called after workspace link verification. Never proxy an arbitrary route. */
 import type { MessagePipe } from '../../packages/agent-link/src/contract/provider';
-import { MAX_BODY_BYTES } from '../../packages/agent-link/src/contract/limits';
+import { MAX_BODY_BYTES, MAX_RESPONSE_BYTES } from '../../packages/agent-link/src/contract/limits';
 import { workspaceChannel, type Dispatch } from '../../shared/remote-access/workspace';
 import { hasSharingSpace, remoteAdmin } from '../admin/remote-registration';
 import { localSession } from './loopback';
@@ -50,7 +50,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
     const active = () => clients.get(key) === client && allowed(access);
     const guard = async () => { if (!active()) throw new Error('This connection ended'); };
     const { local } = client;
-    const session = async (signal: AbortSignal, enroll: boolean | string = false) => {
+    const session = async (signal: AbortSignal, enroll = false, expected = client.identity) => {
         if (access.role === 'owner' && !client.identity) {
             const started = await local.call({ method: 'POST', path: '/api/desktop/remote-owner' },
                 event => startOwner(event, access), signal);
@@ -60,18 +60,19 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
         let checked: Identity | undefined;
         const response = await local.call({ method: 'GET', path: '/api/auth/session' }, async event => {
             await guard();
-            checked = await checkIdentity(event, access, client.identity, enroll);
+            checked = await checkIdentity(event, access, expected, enroll);
         }, signal);
         if (!response.ok || !checked || !active()) {
             await response.body?.cancel();
-            if ([401, 403].includes(response.status)) forget(key, client);
+            if (active() && [401, 403].includes(response.status)) forget(key, client);
             return problem(response.ok ? 401 : response.status, 'Sign in again to continue.');
         }
         const payload = await response.json() as {
-            appAccessAllowed?: boolean; session?: { user?: { id: string } };
+            appAccessAllowed?: boolean; session?: { user?: { id: string }; workspace?: { id: string } };
             secretStoreEnabled?: boolean; workspaceItemCapability?: string; explorerCapability?: string;
         };
-        if (!payload.appAccessAllowed || payload.session?.user?.id !== checked.user || !active()) return problem(403);
+        if (!payload.appAccessAllowed || payload.session?.user?.id !== checked.user ||
+            payload.session.workspace?.id !== checked.workspace || !active()) return problem(403);
         client.identity = checked;
         if (!confirmed) { access.authenticated(); confirmed = true; }
         return Response.json({
@@ -98,9 +99,11 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
         if (auth) client.busy = true;
         let reservedSignup = false;
         try {
+            if (!auth && !client.identity) return problem(401);
             if (access.role === 'member' && memberWrites.has(op) && !hasSharingSpace())
                 return problem(507, 'Your host needs to free up space on the Mac.');
-            const data = op === 'file.upload' ? {} : await readInput(body, auth ? 4096 : MAX_BODY_BYTES);
+            const limit = auth ? 4096 : op === 'chat.stream' ? MAX_RESPONSE_BYTES : MAX_BODY_BYTES;
+            const data = op === 'file.upload' ? {} : await readInput(body, limit);
             if (!active()) return problem(403);
             if (op === 'session.end') {
                 try {
@@ -133,6 +136,11 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
                 const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
                 if (!email || email === access.ownerEmail || (invited && invited.email.toLowerCase() !== email)
                     || typeof data.password !== 'string') return problem(403, 'Check your email and password.');
+                if (invited && signup === invited.returning) return problem(409, 'Reopen the invitation to continue.');
+                const reset = invited?.returning && typeof data.code === 'string' ? data.code : undefined;
+                if (reset && (typeof data.newPassword !== 'string' || data.newPassword.length < 8 ||
+                    Buffer.byteLength(data.newPassword) > 72 || data.newPassword === data.password))
+                    return problem(400, 'Choose a different password with at least 8 characters and at most 72 bytes.');
                 if (signup) {
                     if (!canRegisterMember(access, pendingSignups)) return problem(409, 'This Mac has reached its member limit.');
                     pendingSignups++;
@@ -142,12 +150,33 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
                     path: signup ? '/api/basic-auth/register' : '/api/basic-auth/sign-in', method: 'POST',
                     body: Buffer.from(JSON.stringify({ email, password: data.password,
                         ...(signup ? { confirmPassword: data.password } : {}),
-                        ...(invited ? { inviteToken: data.code } : {}) })),
+                        ...(invited && signup ? { inviteToken: data.code } : {}) })),
                 }, guard, signal);
                 await login.body?.cancel();
                 if (!login.ok) return problem(login.status, login.status === 429 ? 'Try again in a minute.'
                     : signup ? 'Check your invitation and password, or sign in if you already joined.' : 'Check your email and password.');
-                return await session(signal, !signup && invited && typeof data.code === 'string' ? data.code : signup);
+                if (!reset) return await session(signal, signup);
+
+                // The provider revokes all previous sessions on password change.
+                // Only a new sign-in to the same account may create the new membership pin.
+                let verified: Identity | undefined;
+                const changed = await local.call({
+                    path: '/api/basic-auth/change-password', method: 'POST',
+                    body: Buffer.from(JSON.stringify({ currentPassword: data.password,
+                        newPassword: data.newPassword, confirmNewPassword: data.newPassword })),
+                }, async event => {
+                    await guard();
+                    verified = await checkIdentity(event, access, undefined, { resetCode: reset, email });
+                }, signal);
+                await changed.body?.cancel();
+                if (!changed.ok || !verified || !active()) return problem(403, 'Ask the host for a new invitation.');
+                const renewed = await local.call({
+                    path: '/api/basic-auth/sign-in', method: 'POST',
+                    body: Buffer.from(JSON.stringify({ email, password: data.newPassword })),
+                }, guard, signal);
+                await renewed.body?.cancel();
+                if (!renewed.ok) return problem(renewed.status, 'Password changed. Ask the host for a fresh invitation.');
+                return await session(signal, true, verified);
             }
             const identity = client.identity;
             if (!identity) return problem(401);
@@ -185,14 +214,18 @@ export async function serveWorkspace(pipe: MessagePipe, access: WorkspaceAccess)
         if (!record.closePipe && now - record.lastSeen >= inactiveMs) forget(name, record);
     }
     let client = clients.get(key);
-    if (client) { clearTimeout(client.expiry); client.closePipe?.(); }
+    if (client) { clearTimeout(client.expiry); }
     else {
         if (clients.size >= (access.role === 'owner' ? 64 : 56)) return pipe.close();
         client = { local: localSession(access), lastSeen: now, busy: false };
         clients.set(key, client);
     }
+    // A real socket can synchronously fire its revoke handler during close().
+    // Transfer ownership first so the old handler cannot discard the new session.
+    const previous = client.closePipe;
     const channel = workspaceChannel(pipe, dispatcher(key, client, access));
     client.closePipe = channel.close;
+    previous?.();
     const revoke = () => {
         channel.close();
         if (client.closePipe === channel.close && access.signal.reason !== 'disconnected') forget(key, client);

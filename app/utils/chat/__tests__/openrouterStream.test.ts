@@ -23,6 +23,7 @@ import { countTokensApprox } from '../tokens';
 import { Blob as NodeBlob } from 'node:buffer';
 import { gunzipSync } from 'node:zlib';
 import { shallowRef } from 'vue';
+import * as remoteAccess from '~/utils/remote-access';
 import type { OfflineWorkspace } from '~/composables/auth/offline-workspace';
 import type { SessionContext } from '~/core/hooks/hook-types';
 
@@ -706,7 +707,8 @@ describe('openrouterStream', () => {
         expect(isBackgroundStreamingEnabled()).toBe(true);
     });
 
-    it('openRouterStreamWithRetry gives up after maxRetries', async () => {
+    it.each([false, true])('only retries a 429 before the first event on a non-remote workspace (remote=%s)', async remote => {
+        vi.spyOn(remoteAccess, 'isRemoteAccess').mockReturnValue(remote);
         const fetchMock = vi.fn((url: RequestInfo | URL) => {
             if (url !== '/api/openrouter/stream') {
                 return Promise.resolve(createStreamResponse());
@@ -734,7 +736,7 @@ describe('openrouterStream', () => {
             })()
         ).rejects.toMatchObject({ status: 429, retryable: true, retryAfterMs: 0 });
 
-        expect(fetchMock).toHaveBeenCalledTimes(2); // initial + 1 retry
+        expect(fetchMock).toHaveBeenCalledTimes(remote ? 1 : 2);
     });
 });
 

@@ -33,6 +33,7 @@ function paidSubscription(id = 'sub_1', created = 1) {
         id, created, status: 'active', cancel_at_period_end: false, cancel_at: null, pause_collection: null,
         items: { data: [{ id: `si_${id}`, quantity: 1, price: { id: PRICE }, current_period_start: start, current_period_end: end }] },
         latest_invoice: {
+            status_transitions: { paid_at: start },
             id: `in_${id}`, status: 'paid', customer: 'cus_1', parent: { subscription_details: { subscription: id } },
             lines: { has_more: false, data: [{
                 quantity: 1, currency: 'usd', pricing: { price_details: { price: PRICE } }, period: { start, end },

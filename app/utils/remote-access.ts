@@ -56,6 +56,7 @@ const routes: Record<string, WorkspaceOp> = {
     '/api/openrouter/stream': 'chat.stream', '/api/openrouter/models': 'router.models',
     '/api/openrouter/credentials': 'router.credentials', '/api/openai/models': 'openai.models',
     '/api/openai/credentials': 'openai.credentials', '/api/storage/policy': 'file.policy',
+    '/api/storage/chat-attachment-capability': 'file.chatReferences',
     '/api/storage/presign-upload': 'file.presignUpload', '/api/storage/presign-download': 'file.presignDownload',
     '/api/storage/commit': 'file.commit', '/api/storage/delete': 'file.delete',
     '/api/storage/fs/upload': 'file.upload', '/api/storage/fs/download': 'file.download',

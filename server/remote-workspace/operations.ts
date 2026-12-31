@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { WorkspaceHints, WorkspaceOp } from '../../shared/remote-access/workspace';
-import { isLocalOnlyKvChange } from '../../shared/sync/local-only-kv';
+import { remoteSyncTables, type WorkspaceHints, type WorkspaceOp } from '../../shared/remote-access/workspace';
 import type { LocalOperation } from './loopback';
 import type { Identity } from './identity';
 
@@ -8,12 +7,13 @@ const routes: Partial<Record<WorkspaceOp, string>> = {
     'sync.pull': '/api/sync/pull', 'sync.push': '/api/sync/push',
     'sync.snapshot': '/api/sync/snapshot', 'sync.ack': '/api/sync/update-cursor',
     'chat.stream': '/api/openrouter/stream',
+    'file.chatReferences': '/api/storage/chat-attachment-capability',
     'router.models': '/api/openrouter/models', 'router.credentials': '/api/openrouter/credentials',
     'openai.models': '/api/openai/models', 'openai.credentials': '/api/openai/credentials',
     'file.presignUpload': '/api/storage/presign-upload', 'file.presignDownload': '/api/storage/presign-download',
     'file.commit': '/api/storage/commit', 'file.delete': '/api/storage/delete',
 };
-const tables = new Set(['threads', 'messages', 'projects', 'posts', 'file_meta', 'notifications', 'kv']);
+const tables = new Set<string>(remoteSyncTables);
 function record(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -35,14 +35,18 @@ export function jsonOperation(op: WorkspaceOp, data: unknown, hints: WorkspaceHi
         }
         if (op === 'sync.push') {
             if (!Array.isArray(data.ops) || !data.ops.every(row => record(row) && typeof row.tableName === 'string'
-                && tables.has(row.tableName) && !isLocalOnlyKvChange(row.tableName, String(row.pk), row.payload))) return;
+                && tables.has(row.tableName))) return;
         }
         if (op === 'sync.snapshot' || op === 'sync.pull') {
             if (data.tables !== undefined && (!Array.isArray(data.tables) || data.tables.some(table => !tables.has(table)))) return;
             if (!Array.isArray(data.tables) || !data.tables.length) data.tables = [...tables];
         }
     }
-    if (op.startsWith('file.') && data.workspace_id !== workspace) return;
+    // Attachment preflight takes only files and uses the checked session's workspace.
+    if (op === 'file.chatReferences') {
+        if (!Array.isArray(data.files)) return;
+        return { method: 'POST', path, headers, body: Buffer.from(JSON.stringify({ files: data.files })) };
+    } else if (op.startsWith('file.') && data.workspace_id !== workspace) return;
     if (op.endsWith('.credentials')) {
         if (hints.account !== JSON.stringify(['basic-auth', user])) return;
         headers['x-or3-account'] = hints.account;

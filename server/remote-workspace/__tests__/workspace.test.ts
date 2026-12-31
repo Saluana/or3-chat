@@ -44,7 +44,7 @@ async function pair() {
 
 afterEach(() => { configureRemoteAdmin(null); vi.unstubAllEnvs(); });
 
-it('streams files and concurrent replies with backpressure, cancellation and no resend on loss', async () => {
+it('streams files and concurrent replies with backpressure, cancellation and interruption on loss', async () => {
     const { server, client, network } = await pair();
     let pullCount = 0;
     const cancelled = vi.fn();
@@ -77,6 +77,27 @@ it('streams files and concurrent replies with backpressure, cancellation and no 
     expect(sends).toBe(2);
 });
 
+it('streams files beyond the 32 MiB message ceiling in either direction', async () => {
+    const { server, client } = await pair();
+    const size = 33 * 1024 * 1024;
+    const file = new Blob([new Uint8Array(size)]);
+    const count = async (stream: ReadableStream<Uint8Array>) => {
+        const reader = stream.getReader();
+        let bytes = 0;
+        for (;;) {
+            const chunk = await reader.read();
+            if (chunk.done) return bytes;
+            bytes += chunk.value.byteLength;
+        }
+    };
+    const host = workspaceChannel(server, async (op, input) => op === 'file.upload'
+        ? Response.json(await count(input)) : new Response(file.stream()));
+    try {
+        expect(await (await client.request('file.upload', file)).json()).toBe(size);
+        expect(await count((await client.request('file.download', {})).body!)).toBe(size);
+    } finally { client.close(); await host.done; }
+});
+
 it('limits scope and keeps tools and background work off the Mac', () => {
     const identity = { user: 'alice', workspace: 'w', providerId: 'alice', email: 'alice@example.test' };
     expect(jsonOperation('sync.pull', { scope: { workspaceId: 'another' } }, {}, identity)).toBeUndefined();
@@ -84,6 +105,14 @@ it('limits scope and keeps tools and background work off the Mac', () => {
     expect(jsonOperation('chat.stream', { _background: true }, {}, identity)).toBeUndefined();
     expect(jsonOperation('router.credentials', {}, { account: 'other' }, identity)).toBeUndefined();
     expect(jsonOperation('file.commit', { workspace_id: 'other' }, {}, identity)).toBeUndefined();
+    const scope = { workspaceId: 'w' };
+    for (const op of ['sync.pull', 'sync.snapshot'] as const) {
+        const read = jsonOperation(op, { scope }, {}, identity);
+        expect(JSON.parse(read!.body!.toString()).tables).not.toContain('kv');
+        expect(jsonOperation(op, { scope, tables: ['kv'] }, {}, identity)).toBeUndefined();
+    }
+    expect(jsonOperation('sync.push', { scope, ops: [{ tableName: 'threads' }, { tableName: 'kv', pk: 'ai_settings' }] }, {}, identity)).toBeUndefined();
+    expect(jsonOperation('file.chatReferences', { files: [] }, {}, identity)?.path).toBe('/api/storage/chat-attachment-capability');
 });
 
 it('pins the listener, separates cookie jars, resumes an approved guest and rejects a withdrawn generation', async () => {
@@ -99,7 +128,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
             return { ok: true };
         }
         const id = getCookie(event, 'sid');
-        return { session: { authenticated: true, user: { id }, deploymentAdmin: true }, appAccessAllowed: true };
+        return { session: { authenticated: true, user: { id }, workspace: { id: 'workspace-' + id }, deploymentAdmin: true }, appAccessAllowed: true };
     }));
     const listener = createServer({ key, cert }, toNodeListener(app));
     listener.listen(0, '127.0.0.1');
@@ -113,7 +142,10 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         const { server, client } = await pair();
         const controller = new AbortController();
         controllers.push(controller);
-        const done = serveWorkspace(server, {
+        const done = serveWorkspace({
+            messages: server.messages, closed: server.closed, send: bytes => server.send(bytes),
+            close: () => { controller.abort(); server.close(); },
+        }, {
             role, deviceId: role, revision: 1, sharingGeneration: generation, sharedSince,
             origin, storageDirectory, signal: controller.signal, authenticated: vi.fn(),
             loopbackOrigin: 'https://127.0.0.1:' + (listener.address() as AddressInfo).port,
@@ -125,6 +157,11 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         mkdirSync(join(storageDirectory, 'admin'));
         using db = new DatabaseSync(join(storageDirectory, 'auth.sqlite'));
         db.exec("CREATE TABLE basic_auth_accounts (id TEXT, email TEXT); INSERT INTO basic_auth_accounts VALUES ('owner','owner@example.test')");
+        using sync = new DatabaseSync(join(storageDirectory, 'sync.sqlite'));
+        sync.exec(`CREATE TABLE workspaces (id TEXT, owner_user_id TEXT, created_at INT, deleted INT);
+            CREATE TABLE workspace_members (workspace_id TEXT, user_id TEXT, role TEXT);
+            INSERT INTO workspaces VALUES ('workspace-owner','owner',1,0), ('workspace-guest','guest',2,0);
+            INSERT INTO workspace_members VALUES ('workspace-owner','owner','owner'), ('workspace-guest','guest','owner');`);
         configureRemoteAdmin({ origin, sharedSince, mode: 'open' });
         const owner = await connect('owner');
         const member = await connect('member');
@@ -140,16 +177,21 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         expect((await member.client.request('auth.signup', credentials)).status).toBe(409);
         db.exec("DELETE FROM basic_auth_accounts WHERE id = '0'");
         const signup = await member.client.request('auth.signup', credentials);
-        expect(await signup.json()).toMatchObject({ session: { user: { id: 'guest' } } });
+        expect(await signup.json()).toMatchObject({ session: { user: { id: 'guest' }, workspace: { id: 'workspace-guest' } } });
         expect(signup.headers.has('set-cookie')).toBe(false);
         member.controller.abort('disconnected');
         await member.done;
         const rejoined = await connect('member');
         expect(await rejoined.read()).toMatchObject({ session: { user: { id: 'guest' } } });
         expect(await owner.read()).toMatchObject({ session: { user: { id: 'owner' } } });
-        rejoined.controller.abort();
+        const handoff = await connect('member');
         await rejoined.done;
+        expect(await handoff.read()).toMatchObject({ session: { user: { id: 'guest' } } });
+        handoff.controller.abort('disconnected');
+        await handoff.done;
         expect(await (await connect('member', 2)).read()).toMatchObject({ session: null });
+        sync.exec("INSERT INTO workspace_members VALUES ('workspace-owner','guest','member')");
+        expect((await owner.client.request('session.read', {})).status).toBe(403);
     } finally {
         controllers.forEach(controller => controller.abort());
         listener.close();

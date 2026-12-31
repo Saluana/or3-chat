@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { createError } from 'h3';
+import { withdrawStoredMac } from './runtime';
 import type { LinkOffer } from '../../packages/agent-link/src/contract/linking';
 import { makeRoute, readRoute } from '../../packages/agent-link/src/providers/iroh/route';
 import type { EnrollmentRequest, RenewRequest } from '../../shared/remote-access/hosted';
@@ -171,11 +172,9 @@ export class RemoteDirectory {
         this.offers.delete(slug);
         this.onWithdraw?.(slug);
     }
+    uses(db: Database.Database) { return db === this.db; }
     withdraw(row: Binding, retire = false) {
-        const result = this.db.prepare(`UPDATE remote_mac_bindings SET owner=?, installationId=NULL, hostKey=NULL,
-            credentialHash=NULL, endpoint=NULL, expiresAt=0, planEnd=0, mode='private', revision=revision+1
-            WHERE slug=? AND revision=?`).run(retire ? null : row.owner, row.slug, row.revision);
-        if (!result.changes) throw conflict();
+        if (!withdrawStoredMac(this.db, row, retire)) throw conflict();
         this.drop(row.slug);
     }
     host(credential: string, revision: number, now: number, disconnect = false) {
@@ -183,6 +182,7 @@ export class RemoteDirectory {
             .get(digest(credential)) as Binding | undefined;
         if (!row || row.revision !== revision) throw denied();
         if (!disconnect) {
+            // Billing reconciliation moves this boundary for continuous coverage only.
             if (row.planEnd <= now) {
                 this.withdraw(row);
                 throw denied();

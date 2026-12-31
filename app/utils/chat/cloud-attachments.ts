@@ -1,4 +1,5 @@
 import { maxChatReferenceBytes } from '~~/shared/chat/attachment-limits';
+import { workspaceFetch } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
@@ -121,7 +122,7 @@ async function preflight(candidates: AttachmentIdentity[], workspaceId: string, 
     const timer = setTimeout(() => controller.abort(), 3000);
     let eligible: number[] = [];
     try {
-        const response = await fetch('/api/storage/chat-attachment-capability', { method: 'POST', credentials: 'include', signal: controller.signal,
+        const response = await workspaceFetch('/api/storage/chat-attachment-capability', { method: 'POST', credentials: 'include', signal: controller.signal,
             headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: JSON.stringify({ files: candidates.map(({ hash, storageId, mime, size }) => ({ hash, storageId, mime, size })) }) });
         if (response.ok) {

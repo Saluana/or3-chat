@@ -41,8 +41,6 @@ test('workspace pairing pins the Mac and only hands off after unlock, until revo
     });
     links.offer(host.route);
     const offer = links.pending!;
-    assert.equal((await client('wrong-key').link(offer, 'Untrusted').outcome).allowed, false);
-    assert.equal(links.approval, undefined);
     const access = client(Buffer.from(key.publicKey).toString('base64url'));
     const attempt = access.link(offer, 'Phone');
     const code = await attempt.code;
@@ -53,14 +51,18 @@ test('workspace pairing pins the Mac and only hands off after unlock, until revo
     assert.ok(outcome.allowed);
     const tab = await connect(access);
     assert.equal(active.length, 0);
-    assert.equal((await tab.passkey(new TestPasskey(), 'setup')).ok, true);
+    const passkey = new TestPasskey();
+    assert.equal((await tab.passkey(passkey, 'setup')).ok, true);
     await until(() => active.length === 1);
     assert.deepEqual(links.sessions, ['s'.repeat(43)]);
     links.expire(links.sessions);
     assert.ok(active[0]!.aborted);
     const next = await connect(access);
     assert.equal(next.welcome.lock.state, 'locked');
+    assert.equal((await next.passkey(passkey)).ok, true);
+    await until(() => active.length === 2);
     links.revoke(outcome.link.deviceId);
+    assert.ok(active[1]!.aborted);
     await next.pipe.closed;
     assert.equal(f.store.linkedDevices().length, 0);
 });

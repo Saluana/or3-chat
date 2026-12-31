@@ -1347,7 +1347,9 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
             }
         } else if ([action isEqual:@"invite"]) {
             if ([status[@"mode"] isEqual:@"shared"] && [status[@"state"] isEqual:@"ready"]) {
-                [self.localServer access:action window:self.view.window then:^(BOOL opened) { reply(status, nil); }];
+                [self.localServer access:action window:self.view.window then:^(BOOL opened) {
+                    reply(opened ? status : nil, opened ? nil : error);
+                }];
                 return;
             }
             ok = NO;

@@ -19,7 +19,7 @@ import { useRuntimeConfig } from '#imports';
 import { installGateway } from '~~/server/remote-access/websocket';
 import { RemoteDirectory } from '~~/server/remote-access/directory';
 import { installRemoteDirectory } from '~~/server/remote-access/runtime';
-import { evaluateAccess, pauseActive } from './entitlement';
+import { pauseActive } from './entitlement';
 import { requireStorageWorkspaceAccess } from '~~/server/utils/storage/workspace-access';
 import type { CloudAccess } from '~~/shared/cloud/access';
 
@@ -39,14 +39,7 @@ export default defineNitroPlugin(app => {
     const remote = remoteOrigin ? new RemoteDirectory(
         store.db, remoteOrigin,
         import.meta._websocket === true && process.env.OR3_REMOTE_ACCESS_SHARED_STAGING === 'true',
-        (userId, now) => {
-            if (isAccountClosed(userId)) return 0;
-            const account = store.findAccount(userId);
-            if (!account) return 0;
-            const { access } = evaluateAccess(account, store.accountSettings(account), now, store.support(userId));
-            return access.allowed && (access.source === 'paid' || access.source === 'renewal_grace')
-                ? access.expiresAt ?? 0 : 0;
-        },
+        (userId, now) => store.remotePlanEnd(userId, now),
     ) : undefined;
     const releaseDirectory = remote && installRemoteDirectory(remote);
     if (remote?.shared) installGateway(app, remote, configRuntime.security.proxy);

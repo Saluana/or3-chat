@@ -53,7 +53,8 @@ export function useRemoteServer(active: Ref<boolean>) {
             }
             return next;
         } catch {
-            if (generation === mine) error.value = 'Couldn’t reach OR3 on this Mac. Try again.';
+            // The invitation prompt must also explain that sharing remains on.
+            if (generation === mine && action !== 'invite') error.value = 'Couldn’t reach OR3 on this Mac. Try again.';
         } finally {
             if (generation === mine) {
                 pending.value = undefined;

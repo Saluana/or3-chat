@@ -12,7 +12,7 @@ import { memoryStore, until } from './linked-fixture.ts';
 import { WorkspaceHost, type HostOptions } from '../../src/remote/workspace-host.ts';
 import { join } from 'node:path';
 
-test('Mac never publishes before admission, ends a stale lease, and cannot restore a previous binding', async t => {
+async function macFixture(t: TestContext, sharedAvailable = false) {
     const { dataDir } = fixture(t);
     const network = new MemoryNetwork();
     const directory = 'https://or3.example';
@@ -31,7 +31,7 @@ test('Mac never publishes before admission, ends a stale lease, and cannot resto
             return network.host().start();
         },
     };
-    const lease = { expiresAt: now + 300_000, revision: 1, origin: remote, sharedAvailable: false };
+    const lease = { expiresAt: now + 300_000, revision: 1, origin: remote, sharedAvailable };
     const credential = 'a'.repeat(43);
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
         const action = url.split('/').at(-1)!;
@@ -43,12 +43,12 @@ test('Mac never publishes before admission, ends a stale lease, and cannot resto
         assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + credential);
         if (action === 'admit') return Response.json({ relayUrl: 'https://relay.example/' });
         if (action === 'renew') {
-            if (calls.length > 4) return unavailable;
+            if (!sharedAvailable && calls.length > 4) return unavailable;
             publish();
         }
         return Response.json(lease);
     });
-    let host = new WorkspaceHost(options);
+    const host = new WorkspaceHost(options);
     t.after(() => host.close());
     assert.equal((await host.request('status')).mode, 'off');
     assert.equal((await host.request('enable')).origin, undefined);
@@ -60,14 +60,61 @@ test('Mac never publishes before admission, ends a stale lease, and cannot resto
     assert.equal(ready.mode, 'private');
     assert.equal(ready.origin, remote);
     assert.ok(!JSON.stringify(ready).includes(credential));
+    return { host, options, calls, resume, lease };
+}
+
+test('Mac never publishes before admission, ends a stale lease, and cannot restore a previous binding', async t => {
+    const { host, options, calls, resume, lease } = await macFixture(t);
     t.mock.timers.tick(297_000);
     assert.equal((await host.request('status')).origin, undefined);
     host.close();
-    host = new WorkspaceHost({ ...options, restored: true });
+    const restored = new WorkspaceHost({ ...options, restored: true });
+    t.after(() => restored.close());
     resume(Response.json({ ...lease, expiresAt: Date.now() + 300_000 }));
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal((await host.request('status')).mode, 'off');
+    assert.equal((await restored.request('status')).mode, 'off');
     assert.equal(calls.at(-1), 'disconnect');
+});
+
+test('Shared resumes only after registration recovers and stays private when switched offline', async t => {
+    const { host, options } = await macFixture(t, true);
+    const native = globalThis.WebSocket;
+    t.after(() => { globalThis.WebSocket = native; });
+    let sockets = 0;
+    globalThis.WebSocket = class {
+        static OPEN = 1;
+        readyState = 1;
+        onmessage?: (event: { data: string }) => void;
+        constructor() {
+            sockets++;
+            queueMicrotask(() => this.onmessage?.({ data: '{"type":"ready"}' }));
+        }
+        close() { if (this.readyState === 1) sockets--; this.readyState = 3; }
+    } as unknown as typeof WebSocket;
+    let full = false, configured = false;
+    options.configureRemoteAdmin = state => {
+        if (state && full) throw Error('No space');
+        configured = !!state;
+    };
+    assert.equal((await host.request('shared')).mode, 'shared');
+    await host.request('sleep');
+    full = true;
+    await host.request('wake');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sockets, 0);
+    assert.equal((await host.request('status')).origin, undefined);
+    full = false;
+    t.mock.timers.tick(10_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(configured);
+    assert.equal((await host.request('status')).state, 'ready');
+    await host.request('sleep');
+    assert.equal((await host.request('private')).mode, 'private');
+    await host.request('wake');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('status')).state, 'ready');
+    assert.equal(configured, false);
+    assert.equal(sockets, 0);
 });
 
 type Link = ReturnType<NonNullable<AgentApiOptions['link']>>;

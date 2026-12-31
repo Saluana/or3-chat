@@ -2,15 +2,19 @@ import { computed, ref } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DesktopSignIn from '../desktop/sign-in.vue';
+import Authorize from '../remote-access/authorize.vue';
+import { forgetOwner, openOwner } from '~/features/remote-access/owner';
 import { useRemoteGate } from '~/features/remote-access/useRemoteGate';
 import { remoteRequest } from '~/utils/remote-access';
 import { openGuest } from '~/features/remote-access/guest';
 
 vi.mock('~/utils/remote-access', () => ({ remoteRequest: vi.fn(), setRemoteTransport: vi.fn() }));
+vi.mock('~/features/remote-access/owner', () => ({ openOwner: vi.fn(), forgetOwner: vi.fn() }));
 vi.mock('~/features/remote-access/guest', () => ({ openGuest: vi.fn(), clearGuest: vi.fn() }));
 
+const cloud = vi.hoisted(() => ({ user: { id: 'u', email: 'reader@example.com' }, refresh: vi.fn() }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
-    useSessionContext: () => ({ data: { value: { session: { user: { email: 'reader@example.com' } } } } }),
+    useSessionContext: () => ({ data: { value: { session: cloud } }, refresh: cloud.refresh }),
 }));
 
 const grant = vi.fn();
@@ -23,11 +27,17 @@ const open = () => mount(DesktopSignIn, {
 enableAutoUnmount(afterEach);
 beforeEach(() => {
     grant.mockReset().mockResolvedValue({ code: 'example' });
+    vi.mocked(remoteRequest).mockReset();
+    vi.mocked(openGuest).mockReset();
+    vi.mocked(openOwner).mockReset();
+    vi.mocked(forgetOwner).mockReset();
+    cloud.user.id = 'u';
     Object.entries({
-        computed, ref, definePageMeta: () => {}, useIcon: (name: string) => name,
+        computed, ref, definePageMeta: vi.fn(), useHead: vi.fn(), useIcon: (name: string) => name,
         useRoute: () => ({ query: { challenge, state } }),
         useRuntimeConfig: () => ({ public: { branding: {}, ssrAuthEnabled: true } }),
-        location: { href: '' }, $fetch: grant,
+        location: { href: '', hash: '', reload: vi.fn(), replace: vi.fn() }, $fetch: grant,
+        history: { replaceState: vi.fn() },
     }).forEach(([name, value]) => vi.stubGlobal(name, value));
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -56,37 +66,133 @@ it('lets the person retry when OR3 could not start the handoff', async () => {
     expect(page.get('[role=status]').text()).toContain('Open OR3 to finish signing in.');
 });
 
-it('keeps invitation credentials off the directory and resumes without resubmitting signup', async () => {
-    const first = Promise.withResolvers<'lost'>();
-    const host = { mode: 'shared', cloudOrigin: 'https://example.com', hostKey: 'pin', revision: 1 };
-    const fetch = vi.fn(async () => Response.json(host));
+it('keeps the request through mandatory sign-in and billing recovery', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 402 }))
+        .mockResolvedValueOnce(Response.json({ kind: 'mac' }));
     vi.stubGlobal('fetch', fetch);
-    const pipe = { closed: first.promise, send: vi.fn(), close: vi.fn(), messages: { async *[Symbol.asyncIterator]() {} } };
-    vi.mocked(openGuest).mockResolvedValueOnce(pipe).mockResolvedValueOnce({ ...pipe, closed: new Promise(() => {}) });
-    const session = { session: { authenticated: true, workspace: { id: 'w' }, user: { id: 'u' } }, appAccessAllowed: true };
-    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
-        .mockResolvedValueOnce(Response.json({ email: 'member@example.com' }))
-        .mockImplementation(async () => Response.json(session));
-    const ready = vi.fn();
+    const show = () => mount(Authorize, {
+        global: { stubs: { UIcon: true, UButton: { template: '<button><slot /></button>' } } },
+    });
+    cloud.user.id = '';
+    location.hash = '#request=' + challenge;
+    const first = show();
+    await flushPromises();
+    expect(definePageMeta).toHaveBeenCalledWith(expect.objectContaining({ lockPageSignInRequired: true }));
+    expect(location.replace).toHaveBeenCalledWith('/welcome?next=%2Fremote-access%2Fauthorize');
+    first.unmount();
+    location.hash = '';
+    cloud.user.id = 'u';
+    const returned = show();
+    await flushPromises();
+    expect(returned.get('[to="/billing"]').text()).toBe('View plans');
+    await returned.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
+    await flushPromises();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('/api/remote-access/request?id=' + challenge));
+    expect(returned.text()).toContain('Enable remote access?');
+    sessionStorage.clear();
+});
+
+const host = { mode: 'shared', cloudOrigin: 'https://example.com', hostKey: 'pin', revision: 1 };
+const session = { session: { authenticated: true, workspace: { id: 'w' }, user: { id: 'u' } }, appAccessAllowed: true };
+const pipe = (closed = new Promise<'lost'>(() => {})) => ({
+    closed, send: vi.fn(), close: vi.fn(), messages: { async *[Symbol.asyncIterator]() {} },
+});
+async function startGate(invite: string | null = null) {
+    const ready = vi.fn(), cleanup = vi.fn();
     let gate!: ReturnType<typeof useRemoteGate>;
-    mount({ setup() {
-        gate = useRemoteGate({ invite: 'invite', device: null }, ready, vi.fn());
+    const wrapper = mount({ setup() {
+        gate = useRemoteGate({ invite, device: null }, ready, cleanup);
         return () => null;
     } });
     await flushPromises();
-    expect(gate.email.value).toBe('member@example.com');
-    expect(gate.signup.value).toBe(true);
+    return { gate, ready, cleanup, wrapper };
+}
+
+it.each([false, true])('keeps invitation credentials on the Mac and resumes once (returning %s)', async returning => {
+    const first = Promise.withResolvers<'lost'>();
+    const fetch = vi.fn(async () => Response.json(host));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe(first.promise)).mockResolvedValueOnce(pipe());
+    const email = 'member@example.com', code = 'ABCD2345', password = 'local password', newPassword = 'fresh password';
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ email, returning }))
+        .mockImplementation(async () => Response.json(session));
+    const { gate, ready } = await startGate(code);
+    expect(gate.email.value).toBe(email);
+    expect(gate.signup.value).toBe(!returning);
     expect(ready).not.toHaveBeenCalled();
-    gate.password.value = 'local password';
+    gate.password.value = password;
+    if (returning) {
+        gate.newPassword.value = password;
+        await gate.submit();
+        expect(gate.problem.value).toContain('different password');
+        gate.newPassword.value = newPassword;
+    }
     await gate.submit();
-    expect(ready).toHaveBeenCalledOnce();
+    expect(vi.mocked(remoteRequest).mock.calls[2]?.slice(0, 2)).toEqual([
+        returning ? 'auth.signin' : 'auth.signup', { email, code, password, ...(returning && { newPassword }) },
+    ]);
     first.resolve('lost');
     await flushPromises();
     expect(gate.page.value).toBe('unavailable');
     await gate.connect();
     expect(gate.page.value).toBe('workspace');
     expect(ready).toHaveBeenCalledOnce();
-    expect(vi.mocked(remoteRequest).mock.calls.map(([op]) => op)).toEqual(['session.read', 'auth.invite', 'auth.signup', 'session.read']);
+    expect(remoteRequest).toHaveBeenCalledTimes(4);
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(fetch).toHaveBeenCalledWith('/api/remote-access/bootstrap', expect.objectContaining({ method: 'GET', body: undefined }));
+});
+
+it('keeps a pending signup across the login deadline without retrying submitted credentials', async () => {
+    location.hash = '#signed-out';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    const first = Promise.withResolvers<'lost'>();
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe(first.promise)).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null, registrationMode: 'open' }))
+        .mockRejectedValueOnce(new Error('Disconnected after send'));
+    const { gate } = await startGate();
+    gate.signup.value = true;
+    gate.email.value = 'new@example.com';
+    gate.password.value = 'a new password';
+    first.resolve('lost');
+    await flushPromises();
+    expect(gate.page.value).toBe('member');
+    expect(gate.password.value).toBe('a new password');
+    expect(openGuest).toHaveBeenCalledOnce();
+    await gate.submit();
+    expect(openGuest).toHaveBeenCalledTimes(2);
+    expect(remoteRequest).toHaveBeenLastCalledWith('auth.signup', { email: 'new@example.com', password: 'a new password' }, expect.anything());
+    expect(gate.password.value).toBe('');
+    expect(gate.problem.value).toContain('connection closed');
+});
+
+it('keeps member logout on sign-in even with a paired owner and preserves the link at session expiry', async () => {
+    const fetch = vi.fn(async () => Response.json(host));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openGuest).mockImplementation(async () => pipe());
+    vi.mocked(openOwner).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ email: 'member@example.com' }))
+        .mockResolvedValueOnce(Response.json(session))
+        .mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json(session));
+    const member = await startGate('ABCD2345');
+    member.gate.password.value = 'new member password';
+    await member.gate.submit();
+    await member.gate.end();
+    expect(member.cleanup).toHaveBeenCalledOnce();
+    expect(history.replaceState).toHaveBeenCalledWith(null, '', '/#signed-out');
+    member.wrapper.unmount();
+    location.hash = '#signed-out';
+    const signedOut = await startGate();
+    expect(signedOut.gate.page.value).toBe('member');
+    expect(openOwner).not.toHaveBeenCalled();
+    signedOut.wrapper.unmount();
+    location.hash = '';
+    const owner = await startGate();
+    expect(owner.ready).toHaveBeenCalledOnce();
+    fetch.mockResolvedValueOnce(Response.json(host)).mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await owner.gate.connect();
+    expect(history.replaceState).toHaveBeenLastCalledWith(null, '', '/#owner');
+    expect(forgetOwner).not.toHaveBeenCalled();
 });
