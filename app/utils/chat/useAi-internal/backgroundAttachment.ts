@@ -406,6 +406,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     ) {
                         return;
                     }
+                    const newAttempt = isOlderAttempt(request.lastAttempt, status.attempt);
                     if (typeof status.attempt === 'number')
                         request.lastAttempt = status.attempt;
                     const target = resolveUiMessage(params.messageId);
@@ -424,9 +425,10 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         target.reasoning_text = reasoning;
                     }
 
-                    const nextToolCalls = normalizeBackgroundToolCalls(
-                        status.tool_calls
-                    );
+                    // Missing tool metadata can accompany an ordinary delta,
+                    // but a new attempt must not inherit the old tool cards.
+                    const nextToolCalls = normalizeBackgroundToolCalls(status.tool_calls) ??
+                        (newAttempt && target.toolCalls?.length ? [] : undefined);
                     const hasToolUpdate = nextToolCalls !== undefined;
                     const toolsChanged = hasToolUpdate && !sameToolCalls(target.toolCalls, nextToolCalls);
                     if (toolsChanged) {

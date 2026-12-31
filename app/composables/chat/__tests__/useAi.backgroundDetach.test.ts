@@ -1447,6 +1447,32 @@ describe('useChat background detach race', () => {
         }
     });
 
+    it('retires discarded tool cards when a replacement attempt has no tools', async () => {
+        vi.resetModules();
+        holdBackgroundCompletion = true;
+        const row = { id: 'partial', role: 'assistant', thread_id: 'thread-1', pending: true,
+            data: { content: '', background_job_id: 'running', background_job_attempt: 1 } };
+        messageStore.set(row.id, row);
+        messagesByThreadMock.mockResolvedValue([row]);
+        const { useChat } = await import('~/composables/chat/useAi');
+        const chat = useChat([{ id: row.id, role: 'assistant', content: '', pending: true }],
+            row.thread_id, undefined, { historyAlreadyLoaded: true });
+        try {
+            await waitForCall(subscribeBackgroundJobMock);
+            const subscriber = subscribeBackgroundJobMock.mock.calls[0]![1];
+            const tool = { id: 'old', name: 'lookup', status: 'pending', waitingOtherDevice: true };
+            subscriber.onUpdate({ content: '', delta: '', status: { status: 'streaming', attempt: 1, tool_calls: [tool] } });
+            subscriber.onUpdate({ content: 'part', delta: 'part', status: { status: 'streaming', attempt: 1 } });
+            expect(chat.messages.value[0]?.toolCalls).toMatchObject([tool]);
+            subscriber.onUpdate({ content: 'new', delta: '', replace: true,
+                status: { status: 'streaming', attempt: 2, content_reset: true } });
+            expect(chat.messages.value[0]?.text).toBe('new');
+            expect(chat.messages.value[0]?.toolCalls ?? []).toEqual([]);
+            subscriber.onUpdate({ content: 'late', delta: '', status: { status: 'streaming', attempt: 1, tool_calls: [tool] } });
+            expect(chat.messages.value[0]?.toolCalls ?? []).toEqual([]);
+        } finally { chat.dispose(); }
+    });
+
     it('shows validated delegated child metadata in background updates', async () => {
         holdBackgroundCompletion = true;
         vi.resetModules();
