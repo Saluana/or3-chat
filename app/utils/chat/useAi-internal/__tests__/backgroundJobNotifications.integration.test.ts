@@ -36,3 +36,34 @@ it('stores detached completion in its originating workspace even with a current-
         expect(stored.actions?.[0]?.data?.workspaceId).toBe(originId);
     } finally { stop(); }
 });
+
+it.each(['visible', 'server', 'account'] as const)('skips a stale alert when delivery changes during the storage filter: %s', async change => {
+    vi.resetModules();
+    const id = crypto.randomUUID();
+    ids.push(id);
+    const db = setActiveWorkspaceDb(id);
+    await db.open();
+    const raw = createHookEngine();
+    vi.stubGlobal('__OR3_TEST_CLIENT', true);
+    vi.stubGlobal('__NUXT_HOOKS__', raw);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const tracker = { jobId: 'job', userId: 'owner', threadId: 'thread', messageId: 'reply',
+        originDb: db, workspaceId: id, subscribers: new Set([{}]),
+        preferServerNotifications: change === 'server' } as BackgroundJobTracker;
+    const filter = vi.fn((payload: unknown) => {
+        if (change === 'visible') visibility.mockReturnValue('visible');
+        if (change === 'server') tracker.subscribers.clear();
+        if (change === 'account') session.current.user.id = 'other';
+        return payload;
+    });
+    raw.addFilter('notify:filter:before_store', filter);
+    try {
+        const { emitBackgroundComplete } = await import('../backgroundJobNotifications');
+        await emitBackgroundComplete(tracker, { status: 'complete' } as BackgroundJobStatus);
+        expect(filter).toHaveBeenCalledOnce();
+        expect(await db.notifications.count()).toBe(0);
+    } finally {
+        session.current.user.id = 'owner';
+        visibility.mockRestore();
+    }
+});

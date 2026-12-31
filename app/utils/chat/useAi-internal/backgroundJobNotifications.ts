@@ -78,19 +78,16 @@ export async function emitBackgroundComplete(
         if (!session?.authenticated || !session.user?.id) return !authenticatedAtStart;
         return session.user.id === tracker.userId;
     };
-    if (!belongsToCurrentAccount()) return;
-
-    const hasSubscribers = tracker.subscribers.size > 0;
-    if (tracker.preferServerNotifications && !hasSubscribers) return;
-
-    const isTabHidden =
-        typeof document !== 'undefined' &&
-        document.visibilityState === 'hidden';
-    if (hasSubscribers && !isTabHidden) return;
+    // The mute read, plugin filters and deduplication can all outlive the
+    // current viewer. Check the same policy again just before insertion.
+    const shouldNotify = () => {
+        if (!belongsToCurrentAccount()) return false;
+        if (!tracker.subscribers.size) return !tracker.preferServerNotifications;
+        return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    };
+    if (!shouldNotify()) return;
     if (await isThreadMuted(tracker.threadId, tracker.userId, originDb)) return;
-    // A completion can outlive the account that admitted it, including while
-    // the mute lookup awaits IndexedDB. Never hand its payload to a new user.
-    if (!belongsToCurrentAccount()) return;
+    if (!shouldNotify()) return;
 
     const hooks = resolveNotificationHooks();
     if (!hooks) return;
@@ -137,6 +134,7 @@ export async function emitBackgroundComplete(
             resolveNotificationUserId(session);
         await new NotificationService(originDb, hooks, userId).create(payload, {
             idempotencyKey: `background-job:${tracker.jobId}`,
+            isCurrent: shouldNotify,
         });
     } catch {
         // Notifications are best-effort and must never fail job finalization.

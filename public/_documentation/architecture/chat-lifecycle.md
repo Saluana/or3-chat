@@ -446,6 +446,8 @@ With workspace tabs enabled, opening a chat or document notification focuses
 its existing tab or opens a new one. Unsent text stays in the original tab.
 Repeated taps while an alert opens run its action once. If a new notification
 replaces the row before it opens, select the new alert to open it.
+Returning to a visible chat before its local completion alert is stored
+suppresses that alert.
 
 Sidebar and tab resource selection stays within the mounted workspace shell.
 Direct chat/document URLs mount that shell immediately and use its initial
