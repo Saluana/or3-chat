@@ -356,7 +356,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useVisibleDialogFrame } from '~/composables/ui/useDialogViewport';
 import { onClickOutside, useDebounceFn, useMediaQuery } from '@vueuse/core';
-import { getSchema, isTextSelection, type ChainedCommands } from '@tiptap/core';
+import { getSchema, isTextSelection, type ChainedCommands, type EditorEvents } from '@tiptap/core';
 import type { BubbleMenuPluginProps } from '@tiptap/extension-bubble-menu';
 import { downloadBlob } from '~/utils/download-blob';
 import { MAX_SYNC_PAYLOAD_BYTES, sanitizePayloadForSync } from '~~/shared/sync/sanitize';
@@ -984,18 +984,45 @@ async function insertFiles(files: File[]) {
     const owner = { assertCurrent() {
         if (!isCurrent()) throw new Error('Document editor changed while attaching image');
     } };
+    // A later selection is never a replacement target for an earlier paste.
+    // Map the insertion point through typing while storage is pending.
+    let anchor = current.state.selection.to;
+    let preserveSelection = false;
+    let anchorDeleted = false;
+    const trackAnchor = ({ transaction, appendedTransactions }: EditorEvents['transaction']) => {
+        for (const tr of [transaction, ...appendedTransactions]) {
+            if (tr.selectionSet || tr.docChanged) preserveSelection = true;
+            if (!tr.docChanged) continue;
+            const mapped = tr.mapping.mapResult(anchor, -1);
+            anchorDeleted ||= mapped.deletedAcross;
+            anchor = mapped.pos;
+        }
+    };
     for (const file of files.filter((item) => item.type.startsWith('image/'))) {
         try {
             owner.assertCurrent();
-            const stored = await createOrRefFile(file, file.name || 'Document image', owner);
+            let stored;
+            current.on('transaction', trackAnchor);
+            try {
+                stored = await createOrRefFile(file, file.name || 'Document image', owner);
+            } finally {
+                current.off('transaction', trackAnchor);
+            }
             let transferred = false;
             try {
                 owner.assertCurrent();
-                const inserted = chainAfterSelectedBlock(current).insertContent({
-                    type: 'or3Image',
-                    attrs: { hash: stored.hash, alt: file.name.replace(/\.[^.]+$/u, ''), width: 100 },
-                }).run();
-                if (!inserted) throw new Error('Document image insertion failed.');
+                if (anchorDeleted) throw new Error('Document image insertion point was removed.');
+                const attrs = { hash: stored.hash, alt: file.name.replace(/\.[^.]+$/u, ''), width: 100 };
+                if (preserveSelection) {
+                    const tr = current.state.tr.insert(anchor, current.schema.node('or3Image', attrs));
+                    if (!tr.docChanged) throw new Error('Document image insertion failed.');
+                    anchor = tr.mapping.map(anchor);
+                    current.view.dispatch(tr);
+                } else {
+                    const inserted = chainAfterSelectedBlock(current).insertContent({ type: 'or3Image', attrs }).run();
+                    if (!inserted) throw new Error('Document image insertion failed.');
+                    anchor = current.state.selection.to;
+                }
                 captureContent(id, db);
                 if (!paneConflict.value) transferred = registerDocumentIntake(id, stored.hash, db);
             } finally {

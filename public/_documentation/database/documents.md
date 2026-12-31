@@ -275,7 +275,9 @@ Document image node views capture their database, workspace generation and accou
 When an image is selected, adding another image or a table places it directly
 after the selected image. This also applies when a document opens with its
 first image selected. If you choose several images together, the editor keeps
-them in the order you chose them.
+them in the order you chose them. If you keep typing or select other text
+while an image loads, the editor tracks the original insertion point and
+leaves your newer selection intact.
 
 Selecting an image shows its own toolbar; the text-formatting popup appears only
 for a nonempty text selection. Image controls include alt text, a labeled Resize

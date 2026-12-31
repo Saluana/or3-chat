@@ -446,6 +446,46 @@ describe('mounted document editor workspace lifecycle', () => {
         } finally { release(); await Promise.all(pending); await flushPromises(); }
     });
 
+    it.each(['typing', 'replacement'] as const)('protects a newer selection during delayed image insertion after %s', async edit => {
+        vi.stubGlobal('Blob', NodeBlob);
+        vi.stubGlobal('Image', undefined);
+        vi.stubGlobal('requestAnimationFrame', vi.fn(() => 0));
+        const { dbA, editor, hooks } = await mountedWorkspaces(undefined, true);
+        let release!: () => void;
+        let entered = false;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        hooks.addFilter('db.files.create:filter:input', async value => { entered = true; await gate; return value; });
+        const image = new NodeBlob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82])], { type: 'image/png' });
+        Object.defineProperty(image, 'name', { value: 'delayed.png' });
+        const input = wrapper!.get('input[type="file"]');
+        Object.defineProperty(input.element, 'files', { value: [image], configurable: true });
+        editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+        try {
+            await input.trigger('change');
+            await vi.waitFor(() => expect(entered).toBe(true));
+            if (edit === 'replacement') editor.commands.setContent(content('Keep replacement'));
+            else {
+                editor.commands.setTextSelection(1);
+                editor.commands.insertContent('Keep ');
+            }
+            editor.commands.setTextSelection({ from: 1, to: 5 });
+        } finally { release(); }
+        if (edit === 'replacement') {
+            await vi.waitFor(() => expect(wrapper!.text()).toContain('Image could not be added'));
+            expect(editor.getText()).toBe('Keep replacement');
+            expect((await dbA.file_meta.toArray()).map(file => file.ref_count)).toEqual([0]);
+            return;
+        }
+        await vi.waitFor(() => expect(JSON.stringify(editor.getJSON())).toContain('or3Image'));
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.posts.get(documentId))?.content).toContain('Keep A original body');
+        expect(editor.state.doc.child(1).type.name).toBe('or3Image');
+        const { from, to } = editor.state.selection;
+        expect(editor.state.doc.textBetween(from, to)).toBe('Keep');
+        expect((await dbA.file_meta.toArray()).map(file => file.ref_count)).toEqual([1]);
+    });
+
     it('reports an image intake storage failure and preserves the document through a successful retry', async () => {
         vi.stubGlobal('Blob', NodeBlob); vi.stubGlobal('Image', undefined);
         vi.stubGlobal('requestAnimationFrame', vi.fn(() => 0));
