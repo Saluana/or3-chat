@@ -15,7 +15,7 @@ import Mention from '@tiptap/extension-mention';
 import type { SendResult } from '~/utils/chat/types';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { clearPanePendingPrompt, getPanePendingPrompt, setPanePendingPrompt } from '~/composables/core/usePanePrompt';
-import { programmaticSend } from '~/composables/chat/useChatInputBridge';
+import { programmaticInsertReference, programmaticSend } from '~/composables/chat/useChatInputBridge';
 
 const mockEnsureAiSettingsLoaded = vi.fn().mockResolvedValue(undefined);
 vi.mock('~/composables/chat/useAiSettings', () => ({
@@ -1068,6 +1068,45 @@ describe('ChatInputDropper', () => {
         } finally {
             wrapper.unmount();
             process.client = client;
+        }
+    });
+
+    it.each(['same tab', 'switched tab'])('waits for the saved draft before adding a Files reference (%s)', async scenario => {
+        const previous = process.client; process.client = true;
+        editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
+        const tabId = crypto.randomUUID();
+        const paneId = crypto.randomUUID();
+        const drafts = useWorkspaceTabDrafts();
+        const blobRead = deferred<undefined>();
+        const reading = vi.spyOn(getDb().file_blobs, 'get').mockImplementation(() => blobRead.promise as never);
+        drafts.write(tabId, {
+            version: 1, text: 'Unsent notes', attachments: [], largeTextBlocks: [], updatedAt: Date.now(),
+            attachmentRefs: [{ hash: 'held-blob', name: 'held.png', mime: 'image/png', kind: 'image' }],
+        });
+        const wrapper = mountComposer({ props: { loading: false, tabId, paneId } });
+        try {
+            await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const reference = { id: 'notes', source: 'document' as const, label: 'Notes' };
+            const adding = programmaticInsertReference(paneId, reference);
+            await flushPromises();
+            if (scenario === 'switched tab') await wrapper.setProps({ tabId: 'other' });
+            blobRead.resolve(undefined);
+            const result = await adding;
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            if (scenario === 'switched tab') {
+                expect(result.status).toBe('unavailable');
+                expect(editor.getText()).toBe('');
+                expect(drafts.read(tabId)?.text).toBe('Unsent notes');
+            } else {
+                expect(result.status).toBe('ready');
+                expect(editor.getText()).toContain('Unsent notes');
+                expect(drafts.read(tabId)?.text).toContain('Unsent notes');
+                expect(JSON.stringify(editor.getJSON())).toContain('"type":"mention"');
+            }
+        } finally {
+            blobRead.resolve(undefined); reading.mockRestore(); wrapper.unmount();
+            drafts.discard(tabId); drafts.discard('other'); editorExtensionsFilter.apply = undefined; process.client = previous;
         }
     });
 

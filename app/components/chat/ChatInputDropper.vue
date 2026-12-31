@@ -2991,17 +2991,12 @@ function sendText(text: string): Promise<SendResult> {
 }
 async function insertReference(reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText = ''): Promise<boolean> {
     if (agentMode.value || !isMentionSourceEnabled(reference.source === 'chat' ? 'conversations' : 'documents')) return false;
-    const tab = props.tabId;
-    const generation = getWorkspaceGeneration();
-    if (!editor.value) await ensureEditorInitialized();
-    if (componentDisposed || props.tabId !== tab || generation !== getWorkspaceGeneration()) return false;
-    const current = editor.value;
-    if (!current?.schema.nodes.mention) return false;
-    const inserted = current.chain().focus('end').insertContent([
-        { type: 'mention', attrs: reference }, { type: 'text', text: ` ${afterText}` },
-    ]).run();
-    if (inserted) captureDraft();
-    return inserted;
+    return insertIntoRestoredDraft(current => {
+        if (!current.schema.nodes.mention) return false;
+        return current.chain().focus('end').insertContent([
+            { type: 'mention', attrs: reference }, { type: 'text', text: ` ${afterText}` },
+        ]).run();
+    });
 }
 async function attachFile(file: File): Promise<boolean> {
     if (agentMode.value) return false;
@@ -3036,8 +3031,8 @@ async function attachMentionImage(id: string): Promise<void> {
         }
     }
 }
-async function appendWidgetPrompt(text: string) {
-    if (agentMode.value) return;
+async function insertIntoRestoredDraft(insert: (editor: Editor) => boolean): Promise<boolean> {
+    if (agentMode.value) return false;
     const owner = registeredInput;
     const generation = getWorkspaceGeneration();
     const revision = draftRestoreRevision;
@@ -3053,12 +3048,19 @@ async function appendWidgetPrompt(text: string) {
     }
     // An insert counts as typing and would otherwise supersede the unread draft.
     await draftRestoration;
-    if (!current()) return;
+    if (!current()) return false;
     await ensureEditorInitialized();
-    if (!current() || !editor.value || editor.value.isDestroyed) return;
-    const chain = editor.value.chain().focus('end', { scrollIntoView: false });
-    if (!editor.value.isEmpty) chain.insertContent({ type: 'paragraph' });
-    if (chain.insertContent({ type: 'text', text }).run()) captureDraft();
+    if (!current() || !editor.value || editor.value.isDestroyed) return false;
+    const inserted = insert(editor.value as Editor);
+    if (inserted) captureDraft();
+    return inserted;
+}
+async function appendWidgetPrompt(text: string) {
+    await insertIntoRestoredDraft(current => {
+        const chain = current.chain().focus('end', { scrollIntoView: false });
+        if (!current.isEmpty) chain.insertContent({ type: 'paragraph' });
+        return chain.insertContent({ type: 'text', text }).run();
+    });
 }
 // Only the agent pane can put a prior message back in the private composer.
 function reuseAgentText(text: string) {
