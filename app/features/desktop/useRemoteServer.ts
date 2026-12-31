@@ -7,7 +7,14 @@ export function useRemoteServer(active: Ref<boolean>) {
     const bridge = desktopBridge();
     const status = ref<RemoteAccessStatus>();
     const pending = ref<RemoteAccessAction>();
-    const error = ref('');
+    const failed = ref<RemoteAccessAction>();
+    const statusFailed = ref(false);
+    const error = computed(() => {
+        if (statusFailed.value) return 'Couldn’t reach OR3 on this Mac. Try again.';
+        if (!failed.value) return '';
+        if (failed.value === 'copy') return 'Couldn’t copy the remote link. Try again.';
+        return 'Couldn’t confirm that change. Check the setting and try again.';
+    });
     const open = ref(false);
     let refresh: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
@@ -30,22 +37,32 @@ export function useRemoteServer(active: Ref<boolean>) {
     function clear() {
         ++generation;
         clearTimeout(refresh);
-        pending.value = undefined;
+        pending.value = failed.value = undefined;
+        statusFailed.value = false;
     }
     async function act(action: RemoteAccessAction = 'status', id?: string) {
         if (!supported.value || !bridge?.remoteAccess || pending.value) return;
         const mine = ++generation;
         clearTimeout(refresh);
-        if (action !== 'status') pending.value = action;
-        error.value = '';
+        if (action !== 'status') {
+            pending.value = action;
+            failed.value = undefined;
+            statusFailed.value = false;
+        }
         try {
             const next = await bridge.remoteAccess(action, id);
             if (generation !== mine) return;
+            // A poll can confirm reachability, but not that an earlier action succeeded.
+            statusFailed.value = false;
+            if (next.problem || next.state !== status.value?.state || next.mode !== status.value.mode)
+                failed.value = undefined;
             status.value = next;
             return next;
         } catch {
             // The invitation prompt must also explain that sharing remains on.
-            if (generation === mine && action !== 'invite') error.value = 'Couldn’t reach OR3 on this Mac. Try again.';
+            if (generation !== mine) return;
+            if (action === 'status') statusFailed.value = true;
+            else if (action !== 'invite') failed.value = action;
         } finally {
             if (generation === mine) {
                 pending.value = undefined;
@@ -73,6 +90,6 @@ export function useRemoteServer(active: Ref<boolean>) {
             await act('pair');
         }
     }
-    return { status, supported, pending, open, enabled, ready, summary, act, show, close, error };
+    return { status, supported, pending, open, enabled, ready, summary, act, show, close, error, statusFailed };
 }
 export type RemoteServer = ReturnType<typeof useRemoteServer>;

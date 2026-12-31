@@ -886,6 +886,51 @@ describe('Mac app settings', () => {
         }
     });
 
+    it.each(['authorizing', 'ready'])('keeps an unconfirmed Mac action visible through passive status polls (%s)', async state => {
+        const { bridge } = await mac();
+        const origin = 'https://127.0.0.1:48123';
+        bridge.servers.set(origin, { old: false, managedLocal: true, workspaceAgents: true });
+        await bridge.server({ action: 'signIn', address: origin });
+        bridge.manageLocalServer = async () => 'ok';
+        const ready = state === 'ready';
+        const remote = vi.fn(async (action: string) => {
+            if (action === 'disable' || action === 'copy') throw new Error('No confirmation');
+            return { mode: ready ? 'private' : 'off', state, devices: [], pairing: ready,
+                sharedAvailable: false, keepAwake: false, origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined };
+        });
+        Object.assign(bridge, { remoteAccess: remote });
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-remote-access]').exists()).toBe(true));
+        await wrapper.get('[data-remote-access]').trigger('click');
+        await flushPromises();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        cleanups.push(() => vi.useRealTimers());
+        const action = ready ? wrapper.get('[data-copy-remote]') : wrapper.findAll('button').find(b => b.text() === 'Cancel')!;
+        await action.trigger('click');
+        await flushPromises();
+        const alert = wrapper.get('[role=alert]');
+        const text = alert.text();
+        const before = remote.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(4500);
+        expect(remote.mock.calls.slice(before).map(([name]) => name)).toEqual(['status', 'status', 'status']);
+        expect(wrapper.find('[role=alert]').exists()).toBe(true);
+        expect(wrapper.get('[role=alert]').element).toBe(alert.element);
+        expect(wrapper.text().split(text)).toHaveLength(2);
+        remote.mockRejectedValueOnce(new Error('Status unavailable'));
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t reach');
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(wrapper.get('[role=alert]').text()).toBe(text);
+        remote.mockResolvedValueOnce({ mode: ready ? 'private' : 'off', state: ready ? 'ready' : 'off',
+            sharedAvailable: false, keepAwake: false, pairing: ready, devices: [],
+            origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined });
+        await action.trigger('click');
+        await flushPromises();
+        expect(wrapper.find('[role=alert]').exists()).toBe(false);
+        if (ready) expect(action.text()).toBe('Copied');
+        else expect(wrapper.find('[data-remote-enable]').exists()).toBe(true);
+    });
+
     it('shows native controls only for a managed server and serializes the actions', async () => {
         const { bridge } = await mac();
         const origin = 'https://127.0.0.1:48123';

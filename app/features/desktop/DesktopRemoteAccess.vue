@@ -7,7 +7,7 @@ import type { RemoteServer } from './useRemoteServer';
 
 const props = defineProps<{ remote: RemoteServer; busy: boolean; localCopied: boolean }>();
 defineEmits<{ back: []; copyLocal: [] }>();
-const { status, summary, ready, enabled, act, pending, error } = props.remote;
+const { status, summary, ready, enabled, act, pending, error, statusFailed } = props.remote;
 const backIcon = useIcon('ui.arrow.left');
 const qr = computed(() => ready.value && status.value?.origin ? publicLinkImage(status.value.origin, '') : undefined);
 const approval = computed(() => status.value?.approval);
@@ -55,12 +55,17 @@ async function share() {
                 <img v-if="status?.pairing" :src="qr.image" :alt="'Scan to open ' + qr.address" class="size-32 rounded-md" />
                 <div class="min-w-0 flex-1 space-y-1">
                     <p class="text-sm font-medium break-all">{{ qr.address }}</p>
-                    <p class="dashboard-list-footnote">{{ summary }} · {{ status?.pairing ? 'Scan on your device' : 'This Mac must stay awake' }}</p>
+                    <p class="dashboard-list-footnote">
+                        <template v-if="!error && !status?.problem">{{ summary }} · </template>
+                        {{ status?.pairing ? 'Scan on your device' : 'This Mac must stay awake' }}
+                    </p>
                     <UButton v-if="!status?.pairing" color="neutral" variant="outline" class="mt-2" :disabled="busy" @click="act('pair')">Pair a device</UButton>
                 </div>
             </div>
             <p v-else-if="!error && !status?.problem" role="status" class="dashboard-list-footnote">{{ summary }}</p>
-            <UButton v-if="error || status?.state === 'unavailable'" color="neutral" variant="outline" :disabled="busy" @click="act()">Try again</UButton>
+            <UButton v-if="error || status?.state === 'unavailable'" color="neutral" variant="outline" :disabled="busy" @click="act()">
+                {{ error && !statusFailed ? 'Check status' : 'Try again' }}
+            </UButton>
             <template v-if="ready && status?.sharedAvailable">
                 <p v-if="inviteFailed" class="text-error text-sm" role="alert">Sharing is on, but invitations didn’t open. Choose Invite people to try again.</p>
                 <div v-if="sharing" class="space-y-3">
