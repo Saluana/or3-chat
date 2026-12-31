@@ -380,6 +380,38 @@ async function gateComponent() {
     return RemoteGate;
 }
 
+it.each(['wake', 'manual'])('finds member sign-in when a sleeping Mac starts sharing again (%s)', async mode => {
+    const RemoteGate = await gateComponent();
+    const asleep = { mode: 'private', cloudOrigin: host.cloudOrigin };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(asleep))
+        .mockResolvedValueOnce(Response.json(asleep))
+        .mockResolvedValueOnce(Response.json(host));
+    vi.stubGlobal('fetch', fetch);
+    location.hash = '#signed-out';
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }));
+    const gate = mount(RemoteGate, { props: {
+        fragment: { invite: null, device: null }, ready: vi.fn(), cleanup: vi.fn(),
+    } });
+    await flushPromises();
+    expect(gate.text()).toContain('Sign in with OR3');
+    const check = async () => {
+        if (mode === 'wake') window.dispatchEvent(new Event('online'));
+        else await gate.get('[data-check-sharing]').trigger('click');
+        await flushPromises();
+    };
+    await check();
+    expect(openGuest).not.toHaveBeenCalled();
+    expect(gate.text()).toContain('Sign in with OR3');
+    if (mode === 'manual') expect(gate.get('[role=alert]').text()).toContain('Mac is awake');
+    await check();
+    expect(gate.find('#email').exists()).toBe(true);
+    expect(openGuest).toHaveBeenCalledOnce();
+    expect(openOwner).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(Array(3).fill('/api/remote-access/bootstrap'));
+    expect(remoteRequest).toHaveBeenCalledOnce();
+});
+
 it.each([
     { returning: false, enrolled: true }, { returning: true, enrolled: true },
     { returning: false, enrolled: false }, { returning: true, enrolled: false },

@@ -95,6 +95,8 @@ The preview supports up to 32 member accounts and 1 GiB of files per member. Kee
 
 **Admin dashboard → Registration** starts in **Invite only** each time you enable sharing. **Registration closed** blocks new accounts. Choosing **Open registration** and confirming lets anyone with the link create an account. Existing members can still sign in with registration closed.
 
+If a shared link opens **Private workspace**, the Mac may be asleep. Once the host wakes it and turns on sharing, choose **Check for member access**. OR3 also checks when you return to the tab or come back online.
+
 If the connection drops while you create an account or change your password, try **Sign in instead** with your current password. This works if the Mac finished setting up access. If it saved your password but access is incomplete, ask the host for a new invitation and open it with your current password. If the original invitation is still valid, **Use invitation** returns to that form.
 
 Choose **Make private** to disconnect members and invalidate outstanding remote invitations. You can do this while the Mac is offline. Members’ accounts and files stay on the Mac.

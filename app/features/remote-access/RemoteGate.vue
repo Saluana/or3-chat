@@ -7,7 +7,7 @@ import { useRemoteGate } from './useRemoteGate';
 const props = defineProps<{ fragment: ReturnType<typeof takeFragment>; ready: (session: SessionPayload) => void; cleanup: () => Promise<void> }>();
 const {
     page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
-    connect, owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
+    connect, canCheckSharing, checkSharing, owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
 } = useRemoteGate(props.fragment, props.ready, props.cleanup);
 const dialog = ref<HTMLDialogElement>();
 const pinInput = ref<HTMLInputElement>();
@@ -28,6 +28,8 @@ watchEffect(() => {
                 <h1>Private workspace</h1>
                 <p v-if="!problem">Use the OR3 account connected to this Mac.</p>
                 <button :disabled="busy" @click="owner">Sign in with OR3</button>
+                <button v-if="canCheckSharing" class="secondary" data-check-sharing :disabled="busy || connecting"
+                    :aria-busy="connecting" @click="checkSharing">Check for member access</button>
             </template>
             <template v-else-if="page === 'pair'">
                 <h1>Check this code on your Mac</h1>

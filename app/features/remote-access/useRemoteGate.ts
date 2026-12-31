@@ -337,13 +337,17 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         void pipe.closed.then(() => failed(undefined, signal));
     }
 
-    async function connect() {
+    // Bootstrap intentionally presents a sleeping shared Mac as private.
+    // Recheck only public availability, never a saved owner session.
+    const canCheckSharing = computed(() => page.value === 'private' && !role && !fragment.invite);
+    async function connect(sharing?: 'manual' | 'wake') {
+        if (sharing && (!canCheckSharing.value || busy.value)) return;
         // The retry screen stays visible during backoff and slow automatic attempts.
         if (ending || connecting.value) return;
         stop();
         connecting.value = true;
         needsPairing.value = elsewhere.value = shouldRetry = false;
-        if (!attempts) {
+        if (!attempts && !sharing) {
             page.value = 'connecting';
             problem.value = '';
         }
@@ -352,6 +356,15 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             const info = await directory<RemoteBootstrap>('bootstrap', undefined, signal);
             signal.throwIfAborted();
             cloudOrigin = info.cloudOrigin;
+            if (sharing) {
+                if (info.mode !== 'shared') {
+                    if (sharing === 'manual') problem.value = 'Check that the Mac is awake and sharing is on.';
+                    return;
+                }
+                role = 'member';
+                problem.value = '';
+                page.value = 'connecting';
+            }
             if (fragment.device) {
                 const id = fragment.device;
                 fragment.device = null;
@@ -399,8 +412,11 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             connected = true;
             if (session.session?.authenticated || role === 'owner') accept(session, signal);
             else await member(session, signal);
-        } catch (error) { failed(error, signal); }
-        finally { if (!signal.aborted) connecting.value = false; }
+        } catch (error) {
+            if (sharing && !role && !signal.aborted) {
+                problem.value = 'Couldn’t check member access. Check your connection and try again.';
+            } else failed(error, signal);
+        } finally { if (!signal.aborted) connecting.value = false; }
     }
 
     async function leave(forget: boolean, reauthenticate = false) {
@@ -426,6 +442,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             if (page.value === 'workspace') page.value = 'connecting';
             clearTimeout(timer);
         } else if (liveAccount && controller) void check();
+        else if (canCheckSharing.value && navigator.onLine !== false) void connect('wake');
         else if (!controller && shouldRetry && navigator.onLine !== false) void connect();
     }
     onMounted(() => {
@@ -445,6 +462,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
 
     return {
         page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
-        connect, owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
+        connect: () => connect(), canCheckSharing, checkSharing: () => connect('manual'),
+        owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
     };
 }
