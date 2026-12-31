@@ -45,6 +45,37 @@ type FieldErrorMap = Partial<Record<keyof WizardAnswers, string>>;
 const STEP_STORAGE_KEY = 'or3:wizard:step-id';
 const SESSION_STORAGE_KEY = 'or3:wizard:session-id';
 const WIZARD_TOKEN_KEY = 'or3:wizard:token';
+const SAVE_TIMEOUT_MS = 15_000;
+const RECONCILE_TIMEOUT_MS = 5_000;
+const SESSION_LOAD_TIMEOUT_MS = 15_000;
+const CONNECTION_TEST_TIMEOUT_MS = 25_000;
+
+class WizardRequestTimeoutError extends Error {
+    constructor() {
+        super('Request timed out.');
+        this.name = 'TimeoutError';
+    }
+}
+
+function isTimeoutError(error: unknown): boolean {
+    return error instanceof Error && (error.name === 'TimeoutError' || error instanceof WizardRequestTimeoutError);
+}
+
+function sameAnswerValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    if (Array.isArray(a) && Array.isArray(b)) {
+        return a.length === b.length && a.every((item, index) => Object.is(item, b[index]));
+    }
+    return false;
+}
+
+function patchMatchesAnswers(
+    patch: Partial<WizardAnswers>,
+    answers: Partial<WizardAnswers>
+): boolean {
+    const keys = Object.keys(patch) as (keyof WizardAnswers)[];
+    return keys.every((key) => sameAnswerValue(answers[key], patch[key]));
+}
 
 function normalizeAnswers(input: Partial<WizardAnswers>): WizardAnswers {
     const defaults = createDefaultAnswers({
@@ -186,32 +217,86 @@ async function wizardFetch<T>(
         body?: unknown;
         query?: Record<string, string>;
         signal?: AbortSignal;
+        timeoutMs?: number;
     } = {}
 ): Promise<T> {
     const url = new URL(path, globalThis.location.origin);
     for (const [key, value] of Object.entries(options.query ?? {})) {
         url.searchParams.set(key, value);
     }
-    const hasBody = options.body !== undefined;
-    const response = await fetch(url, {
-        method: options.method ?? 'GET',
-        headers: {
-            ...options.headers,
-            ...(hasBody ? { 'content-type': 'application/json' } : {}),
-        },
-        body: hasBody ? JSON.stringify(options.body) : undefined,
-        signal: options.signal,
-    });
-    const payload = (await response.json().catch(() => undefined)) as
-        | { message?: string; statusMessage?: string; data?: unknown }
-        | undefined;
-    if (!response.ok) {
-        throw Object.assign(
-            new Error(payload?.message || payload?.statusMessage || `HTTP ${response.status}`),
-            { data: payload?.data, statusCode: response.status }
-        );
+    const controller = new AbortController();
+    const external = options.signal;
+    const onExternalAbort = () => controller.abort(external?.reason);
+    if (external) {
+        if (external.aborted) {
+            controller.abort(external.reason);
+        } else {
+            external.addEventListener('abort', onExternalAbort, { once: true });
+        }
     }
-    return payload as T;
+    const timer =
+        options.timeoutMs !== undefined
+            ? setTimeout(() => {
+                  controller.abort(new WizardRequestTimeoutError());
+              }, options.timeoutMs)
+            : undefined;
+    try {
+        const hasBody = options.body !== undefined;
+        const response = await fetch(url, {
+            method: options.method ?? 'GET',
+            headers: {
+                ...options.headers,
+                ...(hasBody ? { 'content-type': 'application/json' } : {}),
+            },
+            body: hasBody ? JSON.stringify(options.body) : undefined,
+            signal: controller.signal,
+        });
+        let payload: { message?: string; statusMessage?: string; data?: unknown } | undefined;
+        try {
+            payload = (await new Promise((resolveJson, rejectJson) => {
+                if (controller.signal.aborted) {
+                    void response.body?.cancel().catch(() => {});
+                    rejectJson(controller.signal.reason ?? new DOMException('Aborted', 'AbortError'));
+                    return;
+                }
+                const onAbort = () => {
+                    void response.body?.cancel().catch(() => {});
+                    rejectJson(controller.signal.reason ?? new DOMException('Aborted', 'AbortError'));
+                };
+                controller.signal.addEventListener('abort', onAbort, { once: true });
+                response.json().then(
+                    (value) => {
+                        controller.signal.removeEventListener('abort', onAbort);
+                        resolveJson(value);
+                    },
+                    (err) => {
+                        controller.signal.removeEventListener('abort', onAbort);
+                        rejectJson(err);
+                    }
+                );
+            })) as {
+                message?: string;
+                statusMessage?: string;
+                data?: unknown;
+            };
+        } catch (error) {
+            if (isTimeoutError(controller.signal.reason)) throw controller.signal.reason;
+            if (controller.signal.aborted || response.ok) throw error;
+        }
+        if (!response.ok) {
+            throw Object.assign(
+                new Error(payload?.message || payload?.statusMessage || `HTTP ${response.status}`),
+                { data: payload?.data, statusCode: response.status }
+            );
+        }
+        return payload as T;
+    } catch (error) {
+        if (isTimeoutError(controller.signal.reason)) throw controller.signal.reason;
+        throw error;
+    } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        external?.removeEventListener('abort', onExternalAbort);
+    }
 }
 
 function normalizeErrorMessage(error: unknown): string {
@@ -480,6 +565,32 @@ export function useWizardSession() {
         return patch;
     }
 
+    function applyServerSession(
+        submitted: WizardSession,
+        nextSession: WizardSession
+    ): boolean {
+        // Inputs remain editable on slow connections. Keep the server's
+        // computed defaults, but never advance past a newer local edit.
+        if (!session.value || session.value.id !== submitted.id) return false;
+        if (session.value !== submitted) {
+            const current = session.value.answers;
+            const keys = Object.keys(current) as (keyof WizardAnswers)[];
+            const changed = keys.filter(key => !Object.is(current[key], submitted.answers[key]));
+            if (changed.length) {
+                const mergedAnswers = { ...nextSession.answers };
+                for (const key of changed) mergedAnswers[key] = current[key] as never;
+                session.value = { ...nextSession, answers: mergedAnswers };
+                const editNotice = 'You edited this step while it was saving. Select Continue to save your changes.';
+                if (currentStepId.value === 'review') statusMessage.value = editNotice;
+                else stepSaveMessage.value = editNotice;
+                return false;
+            }
+        }
+        session.value = nextSession;
+        setSessionStorageItem(SESSION_STORAGE_KEY, nextSession.id);
+        return true;
+    }
+
     async function persistAnswerPatch(
         patch: Partial<WizardAnswers>
     ): Promise<boolean> {
@@ -497,28 +608,34 @@ export function useWizardSession() {
                     sessionId: session.value.id,
                     patch,
                 },
+                timeoutMs: SAVE_TIMEOUT_MS,
             });
-            // Inputs remain editable on slow connections. Keep the server's
-            // computed defaults, but never advance past a newer local edit.
-            if (session.value.id !== submitted.id) return false;
-            if (session.value !== submitted) {
-                const current = session.value.answers;
-                const keys = Object.keys(current) as (keyof WizardAnswers)[];
-                const changed = keys.filter(key => !Object.is(current[key], submitted.answers[key]));
-                if (changed.length) {
-                    for (const key of changed) response.session.answers[key] = current[key] as never;
-                    session.value = response.session;
-                    stepSaveMessage.value = 'You edited this step while it was saving. Select Continue to save your changes.';
-                    return false;
+            if (!hasSession(response)) throw new Error('Setup session unavailable.');
+            return applyServerSession(submitted, response.session);
+        } catch (error) {
+            if (isTimeoutError(error)) {
+                try {
+                    const reconciled = await wizardFetch<SessionResponse>('/api/wizard/session', {
+                        headers: wizardFetchHeaders(),
+                        query: { sessionId: submitted.id },
+                        timeoutMs: RECONCILE_TIMEOUT_MS,
+                    });
+                    if (
+                        hasSession(reconciled) &&
+                        reconciled.session.id === submitted.id &&
+                        patchMatchesAnswers(patch, reconciled.session.answers)
+                    ) {
+                        return applyServerSession(submitted, reconciled.session);
+                    }
+                } catch {
+                    // Fall through to the timeout notice without replaying the write.
                 }
             }
-            session.value = response.session;
-            setSessionStorageItem(SESSION_STORAGE_KEY, response.session.id);
-            return true;
-        } catch (error) {
-            const message = error instanceof TypeError
-                ? 'Couldn’t confirm the save. Check your connection and try again.'
-                : `Couldn’t save this step. ${normalizeErrorMessage(error)}`;
+            const message = isTimeoutError(error)
+                ? 'Saving timed out. Check your connection and try again.'
+                : error instanceof TypeError
+                  ? 'Couldn’t confirm the save. Check your connection and try again.'
+                  : `Couldn’t save this step. ${normalizeErrorMessage(error)}`;
             if (currentStepId.value === 'review') statusMessage.value = message;
             else stepSaveMessage.value = message;
             return false;
@@ -650,6 +767,7 @@ export function useWizardSession() {
                     headers: wizardFetchHeaders(),
                     body: request,
                     signal: check.signal,
+                    timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
                 }
             );
             if (check.signal.aborted) return null;
@@ -657,7 +775,9 @@ export function useWizardSession() {
             return response.result;
         } catch (error) {
             if (check.signal.aborted) return null;
-            const message = normalizeErrorMessage(error);
+            const message = isTimeoutError(error)
+                ? 'Connection check timed out. Try again.'
+                : normalizeErrorMessage(error);
             connectionResult.value = {
                 success: false,
                 message,
@@ -799,11 +919,13 @@ export function useWizardSession() {
                     return wizardFetch<SessionResponse>('/api/wizard/session', {
                         headers: wizardFetchHeaders(),
                         query: bootstrapQuery,
+                        timeoutMs: SESSION_LOAD_TIMEOUT_MS,
                     });
                 }
                 return wizardFetch<SessionResponse>('/api/wizard/session', {
                     headers: wizardFetchHeaders(),
                     query: { sessionId },
+                    timeoutMs: SESSION_LOAD_TIMEOUT_MS,
                 });
             };
 

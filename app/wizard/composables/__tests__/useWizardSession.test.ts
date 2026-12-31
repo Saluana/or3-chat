@@ -125,3 +125,97 @@ it('catches Supabase setup mistakes before leaving the relevant step or sending 
     expect(wizard.currentStepId.value).toBe('provider-sync');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 });
+
+it('releases hung saves on timeout, reconciles lost acknowledgements without replaying writes, and times out stalled connection checks', async () => {
+    vi.useFakeTimers();
+    try {
+        const { wizard, session, fetchMock } = setup();
+        const hang = (_input: RequestInfo | URL, init?: RequestInit) =>
+            new Promise<Response>((_, reject) => {
+                init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError')), { once: true });
+            });
+
+        // Case 1: Hung PATCH never reached server -> timeout, reconcile sees stale value, keep local edit, no replay.
+        wizard.updateAnswer('supabaseAnonKey', 'unsaved-key');
+        fetchMock.mockImplementationOnce(hang);
+        fetchMock.mockResolvedValueOnce(Response.json({ session }));
+        const firstAttempt = wizard.goToNextStep();
+        expect(wizard.isSaving.value).toBe(true);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(await firstAttempt).toBe(false);
+        expect(wizard.isSaving.value).toBe(false);
+        expect(wizard.currentStepId.value).toBe('provider-auth');
+        expect(wizard.answers.value.supabaseAnonKey).toBe('unsaved-key');
+        expect(wizard.stepSaveMessage.value).toContain('timed out');
+        expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);
+        expect(fetchMock.mock.calls[1]?.[0]?.toString()).toContain('/api/wizard/session?sessionId=fixture');
+
+        // Case 1b: PATCH returns 200 headers immediately, then stalls during JSON body delivery -> timeout releases UI without replay.
+        fetchMock.mockClear();
+        const stalledBodyResponse = new Response(new ReadableStream({ start() {} }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+        });
+        fetchMock.mockResolvedValueOnce(stalledBodyResponse);
+        fetchMock.mockResolvedValueOnce(Response.json({ session }));
+        const bodyStallAttempt = wizard.goToNextStep();
+        expect(wizard.isSaving.value).toBe(true);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(await bodyStallAttempt).toBe(false);
+        expect(wizard.isSaving.value).toBe(false);
+        expect(wizard.canNavigateToStep('target')).toBe(true);
+        expect(wizard.currentStepId.value).toBe('provider-auth');
+        expect(wizard.answers.value.supabaseAnonKey).toBe('unsaved-key');
+        expect(wizard.stepSaveMessage.value).toContain('timed out');
+        expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);
+
+        // Case 2: Hung PATCH committed on server (lost ACK) -> reconcile confirms persisted value and advances without a second PATCH.
+        fetchMock.mockClear();
+        const committedSession: WizardSession = {
+            ...wizard.session.value!,
+            updatedAt: '2026-12-31T16:10:00.000Z',
+            answers: { ...wizard.session.value!.answers },
+        };
+        fetchMock.mockImplementationOnce(hang);
+        fetchMock.mockResolvedValueOnce(Response.json({ session: committedSession }));
+        const secondAttempt = wizard.goToNextStep();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(await secondAttempt).toBe(true);
+        expect(wizard.isSaving.value).toBe(false);
+        expect(wizard.currentStepId.value).toBe('provider-sync');
+        expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);
+
+        // Case 3: Hung PATCH committed on server, but user edited again before timeout -> preserve newer edit and stay on step.
+        fetchMock.mockClear();
+        wizard.currentStepId.value = 'provider-auth';
+        wizard.updateAnswer('supabaseAnonKey', 'mid-flight-key');
+        const midCommitted: WizardSession = {
+            ...wizard.session.value!,
+            answers: { ...wizard.session.value!.answers },
+        };
+        fetchMock.mockImplementationOnce(hang);
+        fetchMock.mockResolvedValueOnce(Response.json({ session: midCommitted }));
+        const thirdAttempt = wizard.goToNextStep();
+        wizard.updateAnswer('supabaseAnonKey', 'newer-local-key');
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(await thirdAttempt).toBe(false);
+        expect(wizard.answers.value.supabaseAnonKey).toBe('newer-local-key');
+        expect(wizard.currentStepId.value).toBe('provider-auth');
+
+        // Case 4: Stalled connection check releases button state cleanly on timeout.
+        fetchMock.mockClear();
+        wizard.updateAnswer('storageProvider', 's3');
+        wizard.currentStepId.value = 'provider-storage';
+        wizard.updateAnswer('s3Bucket', 'my-bucket');
+        fetchMock.mockResolvedValueOnce(Response.json({ session: wizard.session.value }));
+        fetchMock.mockImplementationOnce(hang);
+        const connCheck = wizard.testConnectionForCurrentStep();
+        await vi.advanceTimersByTimeAsync(25_000);
+        const result = await connCheck;
+        expect(result).toMatchObject({ success: false });
+        expect(result?.message).toContain('timed out');
+        expect(wizard.isTestingConnection.value).toBe(false);
+    } finally {
+        vi.useRealTimers();
+    }
+});
