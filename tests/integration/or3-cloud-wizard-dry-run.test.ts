@@ -37,6 +37,48 @@ describe('or3 cloud wizard dry-run flows', () => {
         expect(persisted).not.toContain(hydrated.answers.basicAuthBootstrapPassword);
     });
 
+    it.each([true, false])('keeps Connect persistence and account limits on a rename (override=%s)', async override => {
+        const api = new Or3CloudWizardApi();
+        const existingEnvMap = {
+            OR3_AUTH_PROVIDER: 'supabase',
+            OR3_SUPABASE_URL: 'http://localhost:54321',
+            OR3_SUPABASE_ANON_KEY: 'fixture-anon',
+            OR3_SYNC_PROVIDER: 'postgresql',
+            OR3_POSTGRES_DATABASE_URL: 'postgresql://localhost/workspaces',
+            OR3_STORAGE_FS_TOKEN_SECRET: 'fixture-files-'.repeat(3),
+            OR3_ADMIN_PASSWORD: 'FixturePassword123!',
+            OR3_CONNECT_ENABLED: 'true',
+            OR3_CONNECT_PUBLIC_URL: 'https://chat.example.test',
+            OR3_CONNECT_HOSTNAME_SUFFIX: 'connect.example.test',
+            OR3_CONNECT_CLOUDFLARE_API_TOKEN: 'fixture-token',
+            OR3_CONNECT_ENCRYPTION_KEY: 'fixture-key-'.repeat(4),
+            ...(override ? { OR3_CONNECT_PROVIDER: 'sqlite' } : {}),
+            OR3_CONNECT_MAX_COMPUTERS: '1',
+            OR3_CONNECT_CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+            OR3_CONNECT_CLOUDFLARE_ZONE_ID: 'b'.repeat(32),
+            OR3_LOGO_URL: 'https://chat.example.test/logo.svg',
+            OR3_FAVICON_URL: 'https://chat.example.test/icon.png',
+        };
+        const session = await api.createSession({ instanceDir: wizardHome, existingEnvMap });
+        await api.submitAnswers(session.id, { or3SiteName: 'Renamed' });
+        const plan = await api.apply(session.id, { dryRun: true });
+        expect(plan.envUpdates).toMatchObject({
+            OR3_CONNECT_PROVIDER: override ? 'sqlite' : 'postgresql',
+            OR3_CONNECT_MAX_COMPUTERS: '1',
+            OR3_CONNECT_CLOUDFLARE_ACCOUNT_ID: existingEnvMap.OR3_CONNECT_CLOUDFLARE_ACCOUNT_ID,
+            OR3_CONNECT_CLOUDFLARE_ZONE_ID: existingEnvMap.OR3_CONNECT_CLOUDFLARE_ZONE_ID,
+            OR3_LOGO_URL: existingEnvMap.OR3_LOGO_URL,
+            OR3_FAVICON_URL: existingEnvMap.OR3_FAVICON_URL,
+        });
+        expect(plan.providerModules.includes('or3-provider-sqlite/nuxt')).toBe(override);
+        await api.submitAnswers(session.id, { connectAdvancedEnabled: false, baseAdvancedEnabled: false });
+        const reset = await api.apply(session.id, { dryRun: true });
+        expect(reset.envUpdates).toMatchObject({
+            OR3_CONNECT_PROVIDER: 'postgresql', OR3_CONNECT_MAX_COMPUTERS: '3',
+            OR3_LOGO_URL: null, OR3_FAVICON_URL: null,
+        });
+    });
+
     it('preserves cloud policies on a site rename until explicitly reset', async () => {
         const envPath = resolve(wizardHome, '.env');
         const policy = [

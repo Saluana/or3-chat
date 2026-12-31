@@ -959,14 +959,19 @@ export function createDefaultAnswers(
         ...envOverrides,
     };
 
-    // Skipped sections are reset on the first session normalization, before
-    // anyone can open them. Keep provider and cloud overrides editable.
-    for (const section of ['auth', 'sync', 'storage', 'cloud'] as const) {
-        merged[`${section}AdvancedEnabled`] = ADVANCED_SECTION_KEYS[section].some(
-            key => key === 'allowedOrigins'
-                ? Boolean(envOverrides.allowedOrigins?.length)
-                : envOverrides[key] !== undefined && envOverrides[key] !== withModeDefaults[key]
-        );
+    // Connect inherits the selected workspace store, even when a different
+    // advanced setting (such as the computer limit) opens that section.
+    const defaults = { ...withModeDefaults, connectProvider: resolveEffectiveConnectProvider(merged) };
+    merged.connectProvider = envOverrides.connectProvider || defaults.connectProvider;
+
+    // Skipped sections reset on first normalization. Keep imported overrides
+    // editable until the operator explicitly turns off the section.
+    for (const section of advancedSections) {
+        merged[`${section}AdvancedEnabled`] = ADVANCED_SECTION_KEYS[section].some(key => {
+            const value = envOverrides[key];
+            if (Array.isArray(value)) return value.length > 0;
+            return value !== undefined && value !== defaults[key];
+        });
     }
 
     const hasProviderOverride =

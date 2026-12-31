@@ -46,7 +46,7 @@ Updating or resuming an existing setup reuses the instance invitation key across
 3. Collects provider-specific answers only for selected providers, including a
    SQLite runtime selector: existing local `better-sqlite3`, Bun, Turso/libSQL,
    or a preconfigured Cloudflare D1 binding.
-4. Supports per-section advanced toggles with a global expert mode switch. When you update an existing setup, the wizard keeps non-default account, database, storage and cloud settings active. This includes the limits backend, daily message cap, allowed origins and the requirement to supply a personal OpenRouter key. Review custom database paths, file roots and S3 endpoints before applying. Switching off a section’s advanced options restores its defaults.
+4. Supports per-section advanced toggles with a global expert mode switch. When you update an existing setup, the wizard keeps non-default settings active across sections. It preserves custom logos, favicons, Connect record storage, relay settings and computer limits. It also keeps the limits backend, daily message cap, allowed origins and the requirement to supply a personal OpenRouter key. Review custom database paths, file roots and S3 endpoints before applying. Switching off a section’s advanced options restores its defaults.
 5. Prompts only visible fields (conditional prompts respect prior answers).
    - Auto-generated secrets (JWT, bootstrap password, FS token, admin password) stay behind advanced options
    - Safe path defaults (`./.data/...` and `<instance>/.data/or3-storage`) stay behind advanced options
