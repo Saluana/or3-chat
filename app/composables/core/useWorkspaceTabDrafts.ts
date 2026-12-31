@@ -63,6 +63,8 @@ interface DraftEntry {
     unopened?: boolean;
 }
 
+export type SavedDraftVersion = WorkspaceDraftVersionRow & { readonly memoryOnly?: true };
+const temporaryVersions = new Map<string, { key: string; row: SavedDraftVersion }>();
 const drafts = new Map<string, DraftEntry>();
 const discardTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const dirty = new Map<string, { scope: WorkspaceDraftScope; tabId: string }>();
@@ -139,8 +141,7 @@ function clearDiscardTimer(key: string): void {
     discardTimers.delete(key);
 }
 
-/** Null means empty; undefined means too large to persist, never a discard. */
-function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft | null | undefined {
+function serializeDraft(draft: WorkspaceChatTabDraft): string | null {
     const attachments: PersistedDraftAttachment[] = [
         ...draft.attachments.flatMap((attachment) =>
             attachment.status === 'ready' && attachment.hash
@@ -161,7 +162,7 @@ function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft |
     });
     if (!draft.text.trim() && !attachments.length && !draft.largeTextBlocks.length && !draft.quotes?.length
         && typeof draft.composer?.pendingPromptId !== 'string') return null;
-    const serialized = JSON.stringify({
+    return JSON.stringify({
         version: 1,
         text: draft.text,
         editorJson: draft.editorJson,
@@ -171,6 +172,12 @@ function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft |
         composer: draft.composer,
         updatedAt: draft.updatedAt,
     } satisfies PersistedWorkspaceTabDraft);
+}
+
+/** Null means empty; undefined means too large to persist, never a discard. */
+function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft | null | undefined {
+    const serialized = serializeDraft(draft);
+    if (serialized === null) return null;
     if (serialized.length > MAX_PERSISTED_DRAFT_CHARS) return undefined;
     // The round trip also strips Vue proxies, which structured clone rejects.
     return JSON.parse(serialized) as PersistedWorkspaceTabDraft;
@@ -546,6 +553,7 @@ function hasUnsavedAttachments(draft: WorkspaceChatTabDraft | undefined): boolea
 
 /** Pending writes need confirmation only when neither a receipt nor the synchronous journal protects their bytes. */
 function needsUnloadConfirmation(): boolean {
+    if (temporaryVersions.size) return true;
     const pending = new Map<string, { scope: WorkspaceDraftScope; tabId: string }>(dirty);
     for (const [key, entry] of drafts) pending.set(key, entry);
     for (const [key, flight] of inFlightDrafts) pending.set(key, flight);
@@ -724,20 +732,38 @@ export function useWorkspaceTabDrafts() {
     }
 
     function clear(): void {
+        if (temporaryVersions.size) {
+            temporaryVersions.clear();
+            versionsRevision.value++;
+        }
         for (const { scope, tabId } of [...drafts.values()]) discard(tabId, scope);
     }
 
-    async function listVersions(scope = currentWorkspaceDraftScope()): Promise<WorkspaceDraftVersionRow[]> {
-        return scope.db ? listDraftVersions(scope.db, scope.accountKey) : [];
+    async function listVersions(scope = currentWorkspaceDraftScope()): Promise<SavedDraftVersion[]> {
+        const stored = scope.db ? await listDraftVersions(scope.db, scope.accountKey) : [];
+        const temporary = [...temporaryVersions.values()].filter(item => item.key === scope.key).map(item => item.row);
+        return [...temporary.reverse(), ...stored];
     }
     /** Keep a rejected submission separate from the newer draft in this tab. */
     async function archiveUnsent(tabId: string, submitted: WorkspaceChatTabDraft, scope: WorkspaceDraftScope) {
         // Admission can finish while another workspace is active. This local-only
         // alternative belongs exclusively to the captured account and DB handle.
-        const draft = toPersisted(submitted);
+        const serialized = serializeDraft(submitted);
+        if (serialized === null) return;
+        const draft = JSON.parse(serialized) as PersistedWorkspaceTabDraft;
         const current = peek(tabId, scope);
-        if (draft === null) return;
-        if (!scope.db || !draft || hasUnsavedAttachments(submitted)) throw new Error('Could not save the unsent message.');
+        if (serialized.length > MAX_PERSISTED_DRAFT_CHARS) {
+            // Retrying an unchanged payload cannot fit. Expose a local export
+            // without writing to the journal, IndexedDB or the live composer.
+            const id = newId();
+            temporaryVersions.set(id, { key: scope.key, row: {
+                id, account_key: scope.accountKey, tab_id: tabId, writer_id: id, sequence: 1,
+                kind: 'version', updated_at: draft.updatedAt, draft, memoryOnly: true,
+            } });
+            versionsRevision.value++;
+            return 'temporary' as const;
+        }
+        if (!scope.db || hasUnsavedAttachments(submitted)) throw new Error('Could not save the unsent message.');
         const live = current && toPersisted(current);
         if (live && samePersistedContent(draft, live)) return;
         await commitDraftVersion(scope.db, { account: scope.accountKey, tab: tabId,
@@ -795,7 +821,14 @@ export function useWorkspaceTabDrafts() {
             (drafts.has(key) && !drafts.get(key)?.unopened) || dirty.has(key) || inFlightDrafts.has(key));
     }
 
-    async function discardVersion(version: WorkspaceDraftVersionRow, scope = currentWorkspaceDraftScope()): Promise<void> {
+    async function discardVersion(version: SavedDraftVersion, scope = currentWorkspaceDraftScope()): Promise<void> {
+        if (version.memoryOnly) {
+            const entry = temporaryVersions.get(version.id);
+            if (entry?.key !== scope.key || entry.row !== version) throw new Error('Draft changed.');
+            temporaryVersions.delete(version.id);
+            versionsRevision.value++;
+            return;
+        }
         if (!scope.db) throw new Error('Browser storage is unavailable.');
         if (isComposerVersion(version, scope)) {
             throw new Error('Clear this draft in its editor and wait for its save before discarding the saved version.');

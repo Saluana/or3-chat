@@ -2062,6 +2062,63 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it('can export a rejected oversized paste after further edits without replacing the current draft', async () => {
+        const previous = process.client; process.client = true;
+        const workspace = crypto.randomUUID(); const tabId = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const drafts = useWorkspaceTabDrafts();
+        const admission = deferred<SendResult>();
+        const downloads = await import('~/utils/download-blob');
+        const download = vi.spyOn(downloads, 'downloadBlob').mockImplementation(() => {});
+        const wrapper = mountComposer({
+            props: { loading: false, tabId, threadId: 'oversized' },
+            attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) => payload.registerResult(admission.promise) },
+        });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            editor.commands.setContent('Review the paste');
+            const content = 'pasted notes '.repeat(40000) + 'last line';
+            const paste = new Event('paste', { bubbles: true, cancelable: true });
+            Object.assign(paste, { clipboardData: { items: [], getData: (type: string) => type === 'text/plain' ? content : '' } });
+            editor.view.dom.dispatchEvent(paste); await waitForSendEnabled(wrapper);
+            const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; captureDraft(): void };
+            const send = vm.triggerSend();
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+            editor.commands.setContent('New draft'); vm.captureDraft();
+            admission.resolve({ status: 'rejected', reason: 'context_full' }); await send;
+            expect(mockToastAdd.mock.calls.some(([value]) => value.actions?.some((a: { label: string }) => a.label === 'Retry save'))).toBe(false);
+            mockToastAdd.mockClear();
+            editor.commands.setContent('New draft edited'); vm.captureDraft(); await drafts.flush();
+            expect((await db.workspace_draft_versions.toArray()).some(row => row.draft?.text === 'Review the paste')).toBe(false);
+            const { default: Page } = await import('../ChatSettingsDraftsPage.vue');
+            const page = mount(Page, { global: { stubs: { UButton: { template: '<button><slot /></button>' } } },
+                props: { restoreVersion: vi.fn() } });
+            const button = (label: string) => page.findAll('button').find(item => item.text() === label);
+            await vi.waitFor(() => expect(button('Download draft')).toBeDefined());
+            expect(button('Restore')).toBeUndefined();
+            await button('Download draft')!.trigger('click');
+            const blob = download.mock.calls[0]![0];
+            const json = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error);
+                reader.readAsText(blob);
+            });
+            const exported = JSON.parse(json);
+            expect(exported.text).toBe('Review the paste');
+            expect(exported.largeTextBlocks[0].text === content).toBe(true);
+            expect(editor.getText()).toBe('New draft edited');
+            await button('Discard copy')!.trigger('click'); await button('Confirm discard')!.trigger('click');
+            await vi.waitFor(() => expect(button('Download draft')).toBeUndefined());
+            expect((await drafts.listVersions()).some(row => row.memoryOnly)).toBe(false);
+            expect(drafts.read(tabId)?.text).toBe('New draft edited');
+            page.unmount();
+        } finally {
+            download.mockRestore(); wrapper.unmount(); await clearDraftFixtures(); setActiveWorkspaceDb(null);
+            evictWorkspaceDb(workspace); await Dexie.delete(db.name); process.client = previous;
+        }
+    });
+
     it.each(['rejected', 'accepted', 'retry'] as const)('preserves the next draft and archives only unsent work when typing overlaps admission (%s)', async outcome => {
         const previous = process.client; process.client = true;
         const workspace = crypto.randomUUID();

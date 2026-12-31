@@ -543,6 +543,12 @@ and workspace, including those left by older app versions. They can include
 unsent text from another browser tab. **Restore** copies a saved version into the active composer and archives its prior content. Wait for pending attachments to finish before restoring. Choose **Discard copy** and **Confirm
 discard** to remove only the version you reviewed. Changes made after review
 require a fresh confirmation. Open drafts are managed in their editors.
+If you start another draft and an earlier rejected message exceeds the storage
+limit, **Download draft** saves its text, pasted blocks, quotes, editor data and
+file references as JSON. This temporary copy is available only in the original
+workspace and account on this page. Download it before reloading or closing the
+page. The download leaves your current draft intact and excludes file bytes.
+
 The default limit is 200 versions with content. Empty composers and discard
 markers retain their sequence numbers without consuming capacity. If the
 archive fills, discard an unneeded copy and retry. A full archive still allows

@@ -2830,8 +2830,16 @@ const performSend = async (
         const untouched = sameView && composerRevision === cleared.revision;
         const archive = async () => {
             if (!submittedTabId || !pendingDraft) return;
-            try { await tabDrafts.archiveUnsent(submittedTabId, pendingDraft, submittedScope); }
-            catch {
+            try {
+                const result = await tabDrafts.archiveUnsent(submittedTabId, pendingDraft, submittedScope);
+                if (result === 'temporary' && !componentDisposed && submittedScope.key === tabDrafts.scope().key) {
+                    toast.add({
+                        title: 'Earlier message too large to save',
+                        description: 'Download it from Settings → Saved drafts before closing this page.',
+                        color: 'warning',
+                    });
+                }
+            } catch {
                 if (componentDisposed || submittedWorkspaceGeneration !== getWorkspaceGeneration() ||
                     submittedScope.key !== tabDrafts.scope().key) return;
                 toast.add({
