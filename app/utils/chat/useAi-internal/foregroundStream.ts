@@ -71,8 +71,10 @@ import {
     projectToolResultBounded,
     utf8Bytes,
 } from '~~/shared/chat/tool-limits';
+import { assistantToolMessage, toolResultMessage } from '~~/shared/chat/tool-messages';
 import {
     decideToolCall,
+    toolReplayError,
     toolCallFingerprint,
     type ToolLedgerEntry,
 } from '~~/shared/chat/tool-ledger';
@@ -602,29 +604,11 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                 const routing = admittedByName.has(TOOL_ROUTING_TOOL) ? ctx.toolRouting : undefined;
                 const iterationCalls = routing ? routingDiscoveriesLast(pendingToolCalls) : pendingToolCalls;
                 const toolResultsForNextLoop: ToolResultPayload[] = [];
-                const assistantMessage: OpenRouterMessage = {
-                    role: 'assistant',
-                    content: [{ type: 'text', text: normalizedState.iterationText }],
-                    ...(providerState.length ? { _openai_reasoning: providerState } : {}),
-                    tool_calls: iterationCalls.map((toolCall) => ({
-                        id: toolCall.id,
-                        type: 'function' as const,
-                        function: {
-                            name: toolCall.function.name,
-                            arguments: toolCall.function.arguments,
-                        },
-                    })),
-                };
-                const toolMessage = ({ call, result }: ToolResultPayload): OpenRouterMessage => ({
-                    role: 'tool', tool_call_id: call.id, name: call.function.name,
-                    content: [{ type: 'text', text: result }],
-                });
+                const assistantMessage = assistantToolMessage(normalizedState.iterationText, iterationCalls, providerState);
+                const toolMessage = ({ call, result }: ToolResultPayload) => toolResultMessage(call.id, call.function.name, result);
                 const continuationPolicy = ctx.contextPolicy && { ...ctx.contextPolicy,
                     measuredUsage: normalizedState.requestUsage ?? ctx.contextPolicy.measuredUsage };
                 const decide = (call: ToolCall) => decideToolCall(toolLedger.get(call.id), { id: call.id, ...call.function });
-                const replayError = (call: ToolCall, decision: Exclude<ReturnType<typeof decide>, { action: 'execute' | 'replay' }>) =>
-                    decision.action === 'conflict' ? `Tool call ID "${call.id}" was reused with different arguments.`
-                        : decision.action === 'running' ? `Tool call "${call.id}" may already have executed; refusing replay.` : decision.error;
                 const toolErrorResult = (call: ToolCall, error: string) => `Error executing tool "${call.function.name}": ${error}`;
                 let discoveries: Map<string, string> | undefined;
                 // Consecutive rounds can have the same text offset. Save the
@@ -709,7 +693,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             const candidate = call === toolCall ? decision : decide(call);
                             const result = candidate.action === 'execute' ? await toolRouting.discover(call.function.arguments)
                                 : candidate.action === 'replay' ? await toolRouting.replayDiscovery(call.function.arguments, candidate.result)
-                                    : toolErrorResult(call, replayError(call, candidate));
+                                    : toolErrorResult(call, toolReplayError(call.id, candidate));
                             results.set(call.id, result);
                         }
                         discoveries = continuationPolicy ? await fitRoutingDiscoveries(results, candidate =>
@@ -728,7 +712,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     } else if (decision.action !== 'execute') {
                         execution = {
                             result: null, toolName: toolCall.function.name, timedOut: false,
-                            error: replayError(toolCall, decision),
+                            error: toolReplayError(toolCall.id, decision),
                         };
                     } else {
                         await journal('start', async () => {

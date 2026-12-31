@@ -74,7 +74,7 @@ export function useContextPreview(options: {
             return count;
         };
         try {
-            const [{ resolveThreadProjection }, { storedMessagesToCanonicalTranscript, projectTranscriptForOpenRouter },
+            const [{ resolveThreadProjection }, { requestHistoryRows, projectProviderHistory },
                 { buildSystemPromptMessage }, { estimateMeasuredChatRequest },
                 { buildOpenRouterRequestBody, isBackgroundStreamingEnabled }, { selectOpenRouterImageCandidates }] = await Promise.all([
                 import('~/utils/chat/compaction/history'), import('~/utils/chat/transcript'),
@@ -102,7 +102,7 @@ export function useContextPreview(options: {
                 const projection = threadId ? await resolveThreadProjection(threadId, db, undefined, { projectProvenance: false }) : undefined;
                 if (!current()) return;
                 const history = projection
-                    ? projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(projection.messages)) : [];
+                    ? projectProviderHistory(requestHistoryRows(projection.messages)) : [];
                 const messages: CountableChatMessage[] = history.map(({ role, content, name, tool_call_id, tool_calls }) =>
                     ({ role, content, name, tool_call_id, tool_calls }));
                 // File costs are unknown until the provider measures them. Use stored hashes in this preview.

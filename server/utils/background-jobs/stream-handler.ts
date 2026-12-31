@@ -12,7 +12,7 @@ import { normalizeOpenAiUsage } from '~~/shared/ai/events';
 import { readRequestUsage } from '~~/shared/chat/compaction';
 import type { CountableChatMessage, ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { captureContextEnvelope } from '~~/shared/chat/context-budget';
-import { resolveServerContextPolicy, admitServerProviderBody, admitBackgroundProviderBody } from '../chat/context-admission';
+import { resolveServerContextPolicy, admitServerProviderBody, admitBackgroundProviderBody, withoutOr3RequestMetadata } from '../chat/context-admission';
 import { countTokensApprox } from '~/utils/chat/tokens';
 /**
  * @module server/utils/background-jobs/stream-handler
@@ -92,14 +92,17 @@ import {
     projectToolResultBounded,
     utf8Bytes,
 } from '~~/shared/chat/tool-limits';
+import { assistantToolMessage, toolResultMessage } from '~~/shared/chat/tool-messages';
 import {
     decideToolCall,
+    toolReplayError,
     toolCallFingerprint,
     type ToolLedgerEntry,
 } from '~~/shared/chat/tool-ledger';
 import {
     beginNormalizedIteration,
     createNormalizedStreamState,
+    type NormalizedStreamState,
     finishNormalizedIteration,
     reduceNormalizedStreamEvent,
     settleNormalizedTool,
@@ -118,7 +121,7 @@ import {
     assertBackgroundHistoryProvider,
     reconcileBackgroundJobHistory,
 } from './history';
-import { createContinuationDeltaNormalizer, readContinuationEvents } from '~~/shared/chat/continuation';
+import { createContinuationDeltaNormalizer, readContinuationEvents, type ContinuationDeltaNormalizer } from '~~/shared/chat/continuation';
 import { canonicalHistoryContext } from '../chat/canonical-history-context';
 import { createHistoryRetrievalService } from '~~/shared/chat/history-retrieval';
 import { HISTORY_TOOL_NAMES } from '~~/shared/chat/history-tools';
@@ -331,6 +334,16 @@ async function persistTerminalGenerationSnapshot(
     }
 }
 
+interface BackgroundConsumer {
+    jobId: string;
+    context: BackgroundStreamParams;
+    provider: DurableBackgroundJobProvider;
+    abortSignal?: AbortSignal;
+    initialJob?: BackgroundJob | null;
+    shouldNotify?: () => boolean;
+    streamedFieldMode?: StreamedFieldMode;
+}
+
 type StreamProgress = Pick<TerminalGenerationSnapshot, 'content' | 'reasoning' | 'usage' | 'toolCalls'> & {
     attempt?: number;
     chunksReceived: number;
@@ -339,12 +352,7 @@ type StreamProgress = Pick<TerminalGenerationSnapshot, 'content' | 'reasoning' |
 /** Commit the fenced result before publishing it to viewers, hooks and notifications.
  * Both stream consumers finish their own pending progress writes first. */
 function createStreamTerminal(
-    params: {
-        jobId: string;
-        context: BackgroundStreamParams;
-        provider: DurableBackgroundJobProvider;
-        shouldNotify?: () => boolean;
-    },
+    params: BackgroundConsumer,
     streamKind: 'chat' | 'tools',
     readProgress: () => StreamProgress
 ) {
@@ -710,6 +718,54 @@ export async function startBackgroundStream(
     return { jobId, status: 'streaming', historyVersion: 1 };
 }
 
+interface BackgroundDispatch extends BackgroundConsumer {
+    body: Record<string, unknown>;
+    apiKey: string;
+    referer: string;
+    contextPolicy?: ContextRequestPolicy;
+}
+
+/** One dispatch marker per admitted iteration. Recheck authority on every POST,
+ * including the optional retry after a confirmed credit refusal. */
+async function openBackgroundModelStream(
+    params: BackgroundDispatch,
+    providerBody: Record<string, unknown>,
+    toolIteration?: number,
+) {
+    const { jobId, context, provider, abortSignal: signal, contextPolicy } = params;
+    const { assertServerProjectExecutionSupported } = await import('../chat/project-policy');
+    let dispatchRecorded = false;
+    const openUpstream = async (body: Record<string, unknown>) => {
+        await assertServerProjectExecutionSupported({ subject: context.userId, workspaceId: context.workspaceId,
+            threadId: context.threadId, abortSignal: signal ?? AbortSignal.timeout(10_000) }, 'workspace.write');
+        await assertJobNotAborted({ provider, jobId, abortSignal: signal });
+        if (!dispatchRecorded) await beginModelDispatch(jobId, context, provider);
+        await assertModelDispatchLease(jobId, context, provider, signal);
+        dispatchRecorded = true;
+        return openChatUpstream(body, params.apiKey, { referer: params.referer, signal });
+    };
+    const { response, errorText: refusedText } = await sendWithAffordableReply(openUpstream, providerBody, {
+        defaultAllowance: context.execution?.delegationRecoveryPolicy !== 'v1' &&
+            !!contextPolicy && contextPolicy.requestedCompletionTokens == null,
+        signal,
+    });
+    if (response.ok && response.body) return response.body;
+
+    const errorText = refusedText ?? await readResponseTextWithIdleDeadline(response, { signal }).catch(() => '<no body>');
+    if (toolIteration !== undefined) {
+        logBackgroundEvent('warn', 'background.tools.upstream_rejected', {
+            jobId, iteration: toolIteration, status: response.status, responseMetadata: sensitiveValueMetadata(errorText),
+        });
+    }
+    const model = toolIteration === undefined ? providerBody.model : params.body.model;
+    const metadata = { ...normalizeProviderResponseError(errorText, response.status, {
+        credentialSource: context.credentialSource ?? context.execution?.credentialSource,
+        router: isOpenAiModel(model) ? 'openai' : undefined,
+    }), retryAfterMs: parseRetryAfter(response.headers.get('retry-after')) };
+    throw Object.assign(new OpenRouterStreamError(presentError(metadata).message, { ...metadata, status: response.status }),
+        { confirmedModelRejection: !response.ok });
+}
+
 /** Bound time spent waiting for decoded model progress, excluding consumer work. */
 async function* readBackgroundModelEvents(stream: ReadableStream<Uint8Array>, model: unknown,
     mode?: StreamedFieldMode, signal?: AbortSignal) {
@@ -749,7 +805,7 @@ async function* readBackgroundModelEvents(stream: ReadableStream<Uint8Array>, mo
 
 /** Live viewers and durable checkpoints advance independently over the same output. */
 function createStreamProgress(
-    params: { jobId: string; provider: DurableBackgroundJobProvider; context: BackgroundStreamParams; abortSignal?: AbortSignal },
+    params: BackgroundConsumer,
     read: () => StreamProgress,
     readTools?: () => BackgroundJob['tool_calls'],
 ) {
@@ -879,105 +935,132 @@ function initialStreamState(context: BackgroundStreamParams, job?: BackgroundJob
     };
 }
 
-export async function consumeBackgroundStream(params: {
-    abortSignal?: AbortSignal;
-    jobId: string;
+/** Keep partial output visible to recovery even if the next read or write fails.
+ * Tool scheduling and terminal decisions stay with the owning loop. */
+function createBackgroundOutput(
+    params: BackgroundConsumer,
+    job: BackgroundJob | null | undefined,
+    state: NormalizedStreamState,
+    readTools?: () => BackgroundJob['tool_calls'],
+) {
+    const contentBase = params.context.execution?.contentBase ?? '';
+    const reasoningBase = params.context.execution?.reasoningBase ?? '';
+    const attempt = params.context.attempt ?? job?.attempts;
+    const output = {
+        state, content: contentBase, reasoning: reasoningBase,
+        usage: readRequestUsage(job?.usage) ?? readRequestUsage(state.requestUsage),
+    };
+    const readProgress = () => ({
+        content: output.content, reasoning: output.reasoning, usage: output.usage,
+        attempt, chunksReceived: output.state.chunks,
+    });
+    const progress = createStreamProgress(params, readProgress, readTools);
+    const terminal = readTools
+        ? createStreamTerminal(params, 'tools', () => ({ ...readProgress(), toolCalls: readTools() }))
+        : createStreamTerminal(params, 'chat', readProgress);
+    let normalizer: ContinuationDeltaNormalizer | null = null;
+
+    function drainContinuation(reason?: 'interrupted' | 'stopped') {
+        const tail = normalizer?.finish(reason);
+        if (!tail) return;
+        output.state = reduceNormalizedStreamEvent(output.state, { type: 'text', text: tail });
+        output.content = contentBase + output.state.cumulativeText;
+    }
+
+    async function consumeIteration(
+        events: ReturnType<typeof readBackgroundModelEvents>,
+        usagePrefix: UsagePrefix | undefined,
+        requestId: string,
+        continuation: ContinuationDeltaNormalizer | null,
+        onToolCall?: (call: ToolCall) => Promise<void>,
+    ) {
+        normalizer = continuation;
+        let firstText = true;
+        let firstReasoning = true;
+        let providerState: Record<string, unknown>[] = [];
+        const stream = normalizer
+            ? readContinuationEvents(events, error => progress.drainOnReadFailure(error, drainContinuation))
+            : events;
+        for await (let event of stream) {
+            progress.check();
+            if (event.type === 'provider_state') {
+                if (onToolCall) providerState = event.items;
+                continue;
+            }
+            if (event.type === 'usage') {
+                const usage = normalizeOpenAiUsage(event.usage, usagePrefix?.model ?? '');
+                event = { ...event, usage, requestUsage: attachRequestUsage(usagePrefix, usage, {
+                    requestId, iteration: output.state.iteration, measuredAt: Date.now(),
+                }) };
+            } else if (event.type === 'text') {
+                if (normalizer) event = { ...event, text: normalizer.push(event.text) };
+                if (!event.text) continue;
+            }
+            output.state = reduceNormalizedStreamEvent(output.state, event);
+            if (event.type === 'usage' && output.state.requestUsage) {
+                output.usage = output.state.requestUsage;
+                await progress.saveUsage();
+            } else if (event.type === 'text') {
+                output.content = contentBase + output.state.cumulativeText;
+                progress.delta(firstText);
+                firstText = false;
+            } else if (event.type === 'reasoning' && event.text) {
+                output.reasoning = reasoningBase + output.state.reasoningText;
+                progress.delta(firstReasoning);
+                firstReasoning = false;
+            } else if (event.type === 'tool_call' && onToolCall) {
+                await onToolCall(event.tool_call);
+            }
+        }
+        drainContinuation();
+        await progress.flush();
+        return providerState;
+    }
+
+    return {
+        output, progress, terminal, readProgress, consumeIteration,
+        start() {
+            initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: output.usage });
+        },
+        async fail(error: unknown) {
+            if (isBackgroundJobLeaseLost(error)) throw error;
+            await progress.recover();
+            await terminal.fail(error, output.state.iteration, () => drainContinuation('stopped'));
+        },
+        dispose() {
+            progress.dispose();
+            pauseJobLiveState(params.jobId, attempt);
+        },
+    };
+}
+
+export async function consumeBackgroundStream(params: BackgroundConsumer & {
     stream: ReadableStream<Uint8Array>;
-    context: BackgroundStreamParams;
-    initialJob?: BackgroundJob | null;
-    provider: DurableBackgroundJobProvider;
-    shouldNotify?: () => boolean;
-    streamedFieldMode?: StreamedFieldMode;
     usagePrefix?: UsagePrefix;
 }): Promise<void> {
     const usagePrefix = params.usagePrefix ?? await captureBackgroundUsagePrefix(params.context.body);
     const usageRequestId = crypto.randomUUID();
     const initialJob = params.initialJob === undefined
         ? await params.provider.getJob(params.jobId, params.context.userId) : params.initialJob;
-    const attempt = params.context.attempt ?? initialJob?.attempts;
-    let requestUsage = readRequestUsage(initialJob?.usage);
-    const contentBase = params.context.execution?.contentBase ?? '';
-    const reasoningBase = params.context.execution?.reasoningBase ?? '';
-    const continuationNormalizer = params.context.execution?.continuation
-        ? createContinuationDeltaNormalizer(
-              contentBase,
-              params.context.execution.continuation.prefix
-          )
-        : null;
-    let fullContent = contentBase;
-    let fullReasoning = reasoningBase;
-    let normalizedState = beginNormalizedIteration(initialStreamState(params.context, initialJob));
-    let chunks = normalizedState.chunks;
-    const readProgress = () => ({
-        content: fullContent, reasoning: fullReasoning, usage: requestUsage, attempt, chunksReceived: chunks,
-    });
-    const terminal = createStreamTerminal(params, 'chat', readProgress);
-    const progress = createStreamProgress(params, readProgress);
-    let firstText = true;
-    let firstReasoning = true;
-    initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
-    const drainContinuation = (reason?: 'interrupted' | 'stopped') => {
-        const continuationTail = continuationNormalizer?.finish(reason) ?? '';
-        if (continuationTail) {
-            normalizedState = reduceNormalizedStreamEvent(normalizedState, {
-                type: 'text',
-                text: continuationTail,
-            });
-            fullContent = contentBase + normalizedState.cumulativeText;
-            chunks = normalizedState.chunks;
-        }
-    };
-
+    const run = createBackgroundOutput(params, initialJob, beginNormalizedIteration(initialStreamState(params.context, initialJob)));
+    const { output, terminal } = run;
+    const continuation = params.context.execution?.continuation;
+    const normalizer = continuation ? createContinuationDeltaNormalizer(output.content, continuation.prefix) : null;
+    run.start();
     try {
         const events = readBackgroundModelEvents(params.stream, params.context.body.model, params.streamedFieldMode, params.abortSignal);
-        const stream = continuationNormalizer
-            ? readContinuationEvents(events, error => progress.drainOnReadFailure(error, drainContinuation))
-            : events;
-        for await (const evt of stream) {
-            progress.check();
-            const usage = evt.type === 'usage' ? normalizeOpenAiUsage(evt.usage, usagePrefix?.model ?? '') : undefined;
-            const measuredEvent = evt.type === 'usage' && usage
-                ? { ...evt, usage, requestUsage: attachRequestUsage(usagePrefix, usage, {
-                    requestId: usageRequestId, iteration: normalizedState.iteration, measuredAt: Date.now(),
-                }) } : evt;
-            const normalizedEvent =
-                evt.type === 'text' && continuationNormalizer
-                    ? { ...evt, text: continuationNormalizer.push(evt.text) }
-                    : measuredEvent;
-            if (normalizedEvent.type === 'text' && !normalizedEvent.text) continue;
-            normalizedState = reduceNormalizedStreamEvent(normalizedState, normalizedEvent);
-            if (evt.type === 'usage' && normalizedState.requestUsage) {
-                requestUsage = normalizedState.requestUsage;
-                await progress.saveUsage();
-            }
-            if (normalizedEvent.type === 'text') {
-                fullContent = contentBase + normalizedState.cumulativeText;
-                chunks = normalizedState.chunks;
-                progress.delta(firstText);
-                firstText = false;
-            } else if (evt.type === 'reasoning' && evt.text) {
-                fullReasoning = reasoningBase + normalizedState.reasoningText;
-                progress.delta(firstReasoning);
-                firstReasoning = false;
-            }
-        }
-
-        drainContinuation();
-        await progress.flush();
-        normalizedState = finishNormalizedIteration(
-            normalizedState,
+        await run.consumeIteration(events, usagePrefix, usageRequestId, normalizer);
+        output.state = finishNormalizedIteration(
+            output.state,
             params.context.execution?.chatLimits?.toolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations
         ).state;
 
         await terminal.requireStreaming();
-        await terminal.complete(normalizedState.completionNotice);
+        await terminal.complete(output.state.completionNotice);
     } catch (err) {
-        if (isBackgroundJobLeaseLost(err)) throw err;
-        await progress.recover();
-        await terminal.fail(err, normalizedState.iteration, () => drainContinuation('stopped'));
+        await run.fail(err);
     } finally {
-        progress.dispose();
-        pauseJobLiveState(params.jobId, attempt);
+        run.dispose();
     }
 }
 
@@ -990,43 +1073,22 @@ export async function consumeBackgroundStream(params: {
  * - Updates job metadata with tool call status.
  * - Continues multi-turn tool loops (configured round limit, unlimited by default).
  */
-export async function consumeBackgroundStreamWithTools(params: {
-    jobId: string;
-    body: Record<string, unknown>;
-    apiKey: string;
-    referer: string;
-    provider: DurableBackgroundJobProvider;
-    context: BackgroundStreamParams;
-    initialJob?: BackgroundJob | null;
+export async function consumeBackgroundStreamWithTools(params: BackgroundDispatch & {
     toolRuntime?: Record<string, string>;
     toolRouting?: ToolRoutingAdmission;
-    shouldNotify?: () => boolean;
-    abortSignal?: AbortSignal;
-    streamedFieldMode?: StreamedFieldMode;
-    contextPolicy?: ContextRequestPolicy;
 }): Promise<void> {
     const toolIterationLimit = params.context.execution?.chatLimits?.toolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations;
     const historyAdmission = params.context.execution?.history;
     const persistedJob = params.initialJob === undefined
         ? await params.provider.getJob(params.jobId, params.context.userId) : params.initialJob;
     const historyJob = historyAdmission ? persistedJob : null;
-    const contentBase = params.context.execution?.contentBase ?? '';
-    const reasoningBase = params.context.execution?.reasoningBase ?? '';
-    let fullContent = contentBase;
-    let fullReasoning = reasoningBase;
     const initial = initialStreamState(params.context, persistedJob);
     const resumed = params.context.execution?.normalizedToolState;
-    let normalizedState = resumed ? {
+    const initialState = resumed ? {
         ...resumed, cumulativeText: '', iterationText: '', reasoningText: '',
         outputBytes: 0, outputJsonBytes: 0, outputLimitBytes: initial.outputLimitBytes,
         chunks: initial.chunks,
     } : initial;
-    let chunks = initial.chunks;
-    const readProgress = () => ({
-        content: fullContent, reasoning: fullReasoning, usage: requestUsage, attempt, chunksReceived: chunks,
-    });
-    const readTools = () => Array.from(toolStates.values());
-    const terminal = createStreamTerminal(params, 'tools', () => ({ ...readProgress(), toolCalls: readTools() }));
     const tools = snapshotToolDefinitions(
         Array.isArray(params.body.tools)
             ? (params.body.tools as ToolDefinition[])
@@ -1072,8 +1134,6 @@ export async function consumeBackgroundStreamWithTools(params: {
         });
     }
     const toolLedger = new Map<string, ToolLedgerEntry>();
-    const attempt = params.context.attempt ?? persistedJob?.attempts;
-    let requestUsage = readRequestUsage(persistedJob?.usage) ?? readRequestUsage(normalizedState.requestUsage);
     for (const call of persistedJob?.tool_calls ?? []) {
         if (!call.id) continue;
         const fingerprint = call.argument_fingerprint
@@ -1096,7 +1156,9 @@ export async function consumeBackgroundStreamWithTools(params: {
         });
     }
 
-    const progress = createStreamProgress(params, readProgress, readTools);
+    const readTools = () => Array.from(toolStates.values());
+    const run = createBackgroundOutput(params, persistedJob, initialState, readTools);
+    const { output, progress, terminal } = run;
 
     const emitToolState = async () => {
         const tool_calls = Array.from(toolStates.values());
@@ -1106,9 +1168,9 @@ export async function consumeBackgroundStreamWithTools(params: {
             result: call.result === undefined ? undefined : projectToolResult(call.result).ui,
         }));
         emitJobStatus(params.jobId, 'streaming', {
-            attempt, content: fullContent, reasoning: fullReasoning, usage: requestUsage,
-            contentLength: fullContent.length, reasoningLength: fullReasoning.length,
-            chunksReceived: chunks, tool_calls: publicToolCalls,
+            ...run.readProgress(),
+            contentLength: output.content.length, reasoningLength: output.reasoning.length,
+            tool_calls: publicToolCalls,
         });
     };
 
@@ -1140,9 +1202,9 @@ export async function consumeBackgroundStreamWithTools(params: {
                 ...(routing ? { _toolRouting: { ...routing, known: [...known].slice(0, 384) } } : {}),
             },
             ...(params.context.execution.modelDispatch ? { modelDispatch: 'ready' as const } : {}),
-            contentBase: fullContent,
-            reasoningBase: fullReasoning,
-            normalizedToolState: normalizedState,
+            contentBase: output.content,
+            reasoningBase: output.reasoning,
+            normalizedToolState: output.state,
             checkpointedToolCallIds: Array.from(toolStates.values())
                 .filter(
                     (call) =>
@@ -1177,18 +1239,10 @@ export async function consumeBackgroundStreamWithTools(params: {
             tool_choice: providerTools ? (choice === undefined ? 'auto' : choice) : undefined, stream: true,
         })) as Record<string, unknown>;
         return admitServerProviderBody(requestBody, params.contextPolicy ? {
-            ...params.contextPolicy, measuredUsage: normalizedState.requestUsage,
+            ...params.contextPolicy, measuredUsage: output.state.requestUsage,
         } : undefined, params.abortSignal);
     };
-    const toolMessage = (call: ToolCall, result: string) => ({
-        role: 'tool', tool_call_id: call.id, name: call.function.name,
-        content: [{ type: 'text', text: result }],
-    });
-
     const decide = (call: ToolCall) => decideToolCall(toolLedger.get(call.id), { id: call.id, ...call.function });
-    const replayError = (call: ToolCall, decision: Exclude<ReturnType<typeof decide>, { action: 'execute' | 'replay' }>) =>
-        decision.action === 'conflict' ? `Tool call ID "${call.id}" was reused with different arguments.`
-            : decision.action === 'running' ? `Tool call "${call.id}" may already have executed; refusing replay.` : decision.error;
     const readReplay = async (callId: string, result: string) => {
         if (!parseToolResultArtifact(result)) return result;
         const admission = historyJob && getChatJobExecution(historyJob)?.history;
@@ -1370,13 +1424,13 @@ export async function consumeBackgroundStreamWithTools(params: {
                         results.set(call.id, query && query.action !== 'call'
                             ? routingLookupResult(query, routedActions, recent) : invalidRoutingCall);
                     } else {
-                        results.set(call.id, replayError(call, candidate));
+                        results.set(call.id, toolReplayError(call.id, candidate));
                     }
                 }
                 const choice = isForcedFunctionToolChoice(activeToolChoice) ? 'auto' : activeToolChoice;
                 discoveries = await fitRoutingDiscoveries(results, candidate =>
                     prepareIteration([...orMessages, ...searches.map(call =>
-                        toolMessage(call, projectToolResult(candidate.get(call.id)!).model))], choice));
+                        toolResultMessage(call.id, call.function.name, projectToolResult(candidate.get(call.id)!).model))], choice));
             }
             const replayReference = decision.action === 'replay' && (isDiscovery || parseToolResultArtifact(decision.result))
                 ? decision.result : undefined;
@@ -1395,7 +1449,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                 toolResultText = discoveries?.get(toolCall.id) ?? await readReplay(toolCall.id, decision.result);
             } else if (decision.action !== 'execute') {
                 status = 'error';
-                errorMessage = replayError(toolCall, decision);
+                errorMessage = toolReplayError(toolCall.id, decision);
                 toolResultText = errorMessage;
             } else if (isDiscovery) {
                 toolResultText = discoveries!.get(toolCall.id)!;
@@ -1506,8 +1560,8 @@ export async function consumeBackgroundStreamWithTools(params: {
             if (!published) finishTool(toolCall, decision.fingerprint, status,
                 durableResult ? 'server' : runtimeHint === 'client' || runtimeHint === 'hybrid' ? runtimeHint : 'server',
                 projectedResult.durable, errorMessage);
-            normalizedState = settleNormalizedTool(
-                normalizedState,
+            output.state = settleNormalizedTool(
+                output.state,
                 toolCall.id,
                 status === 'complete'
                     ? { status: 'complete', result: projectedResult.durable }
@@ -1517,10 +1571,10 @@ export async function consumeBackgroundStreamWithTools(params: {
                       }
             );
             if (!published) await emitToolState();
-            orMessages.push(toolMessage(toolCall, projectedResult.model));
+            orMessages.push(toolResultMessage(toolCall.id, toolCall.function.name, projectedResult.model));
         }
-        normalizedState = finishNormalizedIteration(
-            normalizedState,
+        output.state = finishNormalizedIteration(
+            output.state,
             toolIterationLimit
         ).state;
         await persistToolCheckpoint(undefined, undefined);
@@ -1536,29 +1590,26 @@ export async function consumeBackgroundStreamWithTools(params: {
         requestedTools: tools?.map((tool) => tool.function.name) ?? [],
     });
 
-    initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
-    let drainContinuation: (reason?: 'interrupted' | 'stopped') => void = () => {};
+    run.start();
     try {
         const resumedQueue = params.context.execution?.pendingToolCalls as ToolCall[] | undefined;
         if (resumed?.terminal === 'failed' || resumed?.terminal === 'aborted')
             throw new Error('Cannot resume a failed or aborted generation.');
-        if (normalizedState.terminal === 'active' && resumedQueue?.length) {
+        if (output.state.terminal === 'active' && resumedQueue?.length) {
             // Older checkpoints may have a queue without a reducer snapshot.
-            if (!resumed) normalizedState.iterationToolCallIds = resumedQueue.map(call => call.id);
+            if (!resumed) output.state.iterationToolCallIds = resumedQueue.map(call => call.id);
             const parked = await processToolQueue(routing ? routingDiscoveriesLast(resumedQueue) : resumedQueue);
             if (parked) return;
         } else if (resumed?.terminal === 'active' && resumed.iteration > 0) {
             // A browser result can settle the last call without a remaining queue.
-            normalizedState = finishNormalizedIteration(normalizedState, toolIterationLimit).state;
+            output.state = finishNormalizedIteration(output.state, toolIterationLimit).state;
         }
-        while (normalizedState.terminal === 'active') {
-            let firstText = true;
-            let firstReasoning = true;
+        while (output.state.terminal === 'active') {
             const continuation = params.context.execution?.continuation;
-            const normalizer = continuation && normalizedState.iteration === 0
-                ? createContinuationDeltaNormalizer(contentBase, continuation.prefix) : null;
-            normalizedState = beginNormalizedIteration(normalizedState);
-            const loopIteration = normalizedState.iteration;
+            const normalizer = continuation && output.state.iteration === 0
+                ? createContinuationDeltaNormalizer(output.content, continuation.prefix) : null;
+            output.state = beginNormalizedIteration(output.state);
+            const loopIteration = output.state.iteration;
             logBackgroundEvent('info', 'background.tools.iteration.started', {
                 jobId: params.jobId,
                 iteration: loopIteration,
@@ -1572,149 +1623,55 @@ export async function consumeBackgroundStreamWithTools(params: {
             const { providerBody } = await prepareIteration();
             const usagePrefix = await captureBackgroundUsagePrefix(providerBody);
             const usageRequestId = crypto.randomUUID();
-            const { assertServerProjectExecutionSupported } = await import('../chat/project-policy');
-
-            let dispatchRecorded = false;
-            const openUpstream = async (body: Record<string, unknown>) => {
-                await assertServerProjectExecutionSupported({ subject: params.context.userId,
-                    workspaceId: params.context.workspaceId, threadId: params.context.threadId,
-                    abortSignal: params.abortSignal ?? AbortSignal.timeout(10_000) }, 'workspace.write');
-                await assertJobNotAborted({ provider: params.provider, jobId: params.jobId, abortSignal: params.abortSignal });
-                if (!dispatchRecorded) await beginModelDispatch(params.jobId, params.context, params.provider);
-                await assertModelDispatchLease(params.jobId, params.context, params.provider, params.abortSignal);
-                dispatchRecorded = true;
-                return openChatUpstream(body, params.apiKey, { referer: params.referer, signal: params.abortSignal });
-            };
-            const { response: upstream, errorText: refusedText } = await sendWithAffordableReply(openUpstream, providerBody, {
-                defaultAllowance: params.context.execution?.delegationRecoveryPolicy !== 'v1' &&
-                    !!params.contextPolicy && params.contextPolicy.requestedCompletionTokens == null,
-                signal: params.abortSignal,
-            });
-
-            if (!upstream.ok || !upstream.body) {
-                const errorText = refusedText ?? await readResponseTextWithIdleDeadline(upstream, {
-                    signal: params.abortSignal,
-                }).catch(() => '<no body>');
-                logBackgroundEvent('warn', 'background.tools.upstream_rejected', {
-                    jobId: params.jobId,
-                    iteration: loopIteration,
-                    status: upstream.status,
-                    responseMetadata: sensitiveValueMetadata(errorText),
-                });
-                const metadata = { ...normalizeProviderResponseError(errorText, upstream.status,
-                    { credentialSource: params.context.credentialSource ?? params.context.execution?.credentialSource,
-                        router: isOpenAiModel(params.body.model) ? 'openai' : undefined }),
-                    retryAfterMs: parseRetryAfter(upstream.headers.get('retry-after')) };
-                throw Object.assign(new OpenRouterStreamError(presentError(metadata).message, { ...metadata, status: upstream.status }),
-                    { confirmedModelRejection: !upstream.ok });
-            }
+            const streamBody = await openBackgroundModelStream(params, providerBody, loopIteration);
 
             const pendingToolCalls: ToolCall[] = [];
-            let loopContent = '';
-            let providerState: Record<string, unknown>[] = [];
-            drainContinuation = (reason) => {
-                const tail = normalizer?.finish(reason);
-                if (tail) {
-                    normalizedState = reduceNormalizedStreamEvent(normalizedState, { type: 'text', text: tail });
-                    fullContent = contentBase + normalizedState.cumulativeText;
-                    loopContent = normalizedState.iterationText;
-                    chunks = normalizedState.chunks;
-                }
-            };
-            const events = readBackgroundModelEvents(upstream.body, params.body.model, params.streamedFieldMode, params.abortSignal);
-            const stream = normalizer
-                ? readContinuationEvents(events, error => progress.drainOnReadFailure(error, drainContinuation))
-                : events;
-            for await (const evt of stream) {
-                progress.check();
-                if (evt.type === 'provider_state') { providerState = evt.items; continue; }
-                const usage = evt.type === 'usage' ? normalizeOpenAiUsage(evt.usage, usagePrefix?.model ?? '') : undefined;
-                const measuredEvent = evt.type === 'usage' && usage
-                    ? { ...evt, usage, requestUsage: attachRequestUsage(usagePrefix, usage, {
-                        requestId: usageRequestId, iteration: loopIteration, measuredAt: Date.now(),
-                    }) } : evt;
-                const event = evt.type === 'text' && normalizer
-                    ? { ...evt, text: normalizer.push(evt.text) } : measuredEvent;
-                if (event.type === 'text' && !event.text) continue;
-                normalizedState = reduceNormalizedStreamEvent(normalizedState, event);
-                if (evt.type === 'usage' && normalizedState.requestUsage) {
-                    requestUsage = normalizedState.requestUsage;
-                    await progress.saveUsage();
-                }
-                if (event.type === 'text') {
-                    fullContent = contentBase + normalizedState.cumulativeText;
-                    loopContent = normalizedState.iterationText;
-                    chunks = normalizedState.chunks;
-                    progress.delta(firstText);
-                    firstText = false;
-                }
-                if (evt.type === 'reasoning' && evt.text) {
-                    fullReasoning = reasoningBase + normalizedState.reasoningText;
-                    progress.delta(firstReasoning);
-                    firstReasoning = false;
-                }
-                if (evt.type === 'tool_call') {
-                    const toolCall = evt.tool_call;
-                    logBackgroundEvent('info', 'background.tools.call.received', {
-                        jobId: params.jobId,
-                        iteration: loopIteration,
-                        toolCallId: toolCall.id,
-                        toolName: toolCall.function.name,
-                        argumentMetadata: sensitiveValueMetadata(toolCall.function.arguments),
+            const events = readBackgroundModelEvents(streamBody, params.body.model, params.streamedFieldMode, params.abortSignal);
+            const providerState = await run.consumeIteration(events, usagePrefix, usageRequestId, normalizer, async toolCall => {
+                logBackgroundEvent('info', 'background.tools.call.received', {
+                    jobId: params.jobId,
+                    iteration: loopIteration,
+                    toolCallId: toolCall.id,
+                    toolName: toolCall.function.name,
+                    argumentMetadata: sensitiveValueMetadata(toolCall.function.arguments),
+                });
+                pendingToolCalls.push(toolCall);
+                if (!toolStates.has(toolCall.id)) {
+                    const fingerprint = toolCallFingerprint(
+                        toolCall.function.name,
+                        toolCall.function.arguments
+                    );
+                    setToolState(toolCall.id, {
+                        id: toolCall.id,
+                        name: toolCall.function.name,
+                        status: 'pending',
+                        text_offset: output.content.length,
+                        args: toolCall.function.arguments,
+                        argument_fingerprint: fingerprint,
                     });
-                    pendingToolCalls.push(toolCall);
-                    if (!toolStates.has(toolCall.id)) {
-                        const fingerprint = toolCallFingerprint(
-                            toolCall.function.name,
-                            toolCall.function.arguments
-                        );
-                        setToolState(toolCall.id, {
-                            id: toolCall.id,
-                            name: toolCall.function.name,
-                            status: 'pending',
-                            text_offset: fullContent.length,
-                            args: toolCall.function.arguments,
-                            argument_fingerprint: fingerprint,
-                        });
-                        toolLedger.set(toolCall.id, {
-                            callId: toolCall.id,
-                            name: toolCall.function.name,
-                            argumentFingerprint: fingerprint,
-                            state: 'pending',
-                        });
-                    }
-                    await emitToolState();
+                    toolLedger.set(toolCall.id, {
+                        callId: toolCall.id,
+                        name: toolCall.function.name,
+                        argumentFingerprint: fingerprint,
+                        state: 'pending',
+                    });
                 }
-            }
+                await emitToolState();
+            });
 
-            drainContinuation();
-            await progress.flush();
-
-            if (normalizedState.iterationToolCallIds.length === 0) {
-                normalizedState = finishNormalizedIteration(
-                    normalizedState,
+            if (output.state.iterationToolCallIds.length === 0) {
+                output.state = finishNormalizedIteration(
+                    output.state,
                     toolIterationLimit
                 ).state;
                 break;
             }
 
             const iterationCalls = routing ? routingDiscoveriesLast(pendingToolCalls) : pendingToolCalls;
-            orMessages.push({
-                role: 'assistant',
-                content: [{ type: 'text', text: loopContent || '' }],
-                ...(providerState.length ? { _openai_reasoning: providerState } : {}),
-                tool_calls: iterationCalls.map((toolCall) => ({
-                    id: toolCall.id,
-                    type: 'function' as const,
-                    function: {
-                        name: toolCall.function.name,
-                        arguments: toolCall.function.arguments,
-                    },
-                })),
-            });
+            orMessages.push(assistantToolMessage(output.state.iterationText, iterationCalls, providerState));
             for (const [position, toolCall] of iterationCalls.entries()) {
                 toolReplay.set(toolCall.id, {
-                    text_offset: fullContent.length,
+                    text_offset: output.content.length,
                     tool_round: nextToolRound,
                     tool_round_position: position,
                 });
@@ -1730,14 +1687,11 @@ export async function consumeBackgroundStreamWithTools(params: {
 
         await terminal.requireStreaming();
         await progress.flush();
-        await terminal.complete(normalizedState.completionNotice);
+        await terminal.complete(output.state.completionNotice);
     } catch (err) {
-        if (isBackgroundJobLeaseLost(err)) throw err;
-        await progress.recover();
-        await terminal.fail(err, normalizedState.iteration, () => drainContinuation('stopped'));
+        await run.fail(err);
     } finally {
-        progress.dispose();
-        pauseJobLiveState(params.jobId, attempt);
+        run.dispose();
     }
 }
 
@@ -1764,95 +1718,31 @@ export async function executeBackgroundJob(
         provider.getAbortController?.(jobId)?.signal ??
         new AbortController().signal;
 
-    // Strip internal fields from body before sending to OpenRouter
-    const {
-        _background,
-        _threadId,
-        _messageId,
-        _backgroundAdmissionId,
-        _backgroundMode,
-        _toolRuntime,
-        _toolRouting,
-        _clientDeviceId,
-        _streamedFieldMode,
-        _history,
-        _context,
-        _delegationDefaults,
-        _durableDelegation,
-        _mediaDefaults,
-        ...cleanBody
-    } = admittedBody;
+    const { _toolRuntime, _toolRouting, _streamedFieldMode } = admittedBody;
+    const cleanBody = withoutOr3RequestMetadata(admittedBody);
     const toolRuntime =
         typeof _toolRuntime === 'object' && _toolRuntime !== null
             ? (_toolRuntime as Record<string, string>)
             : undefined;
     const streamedFieldMode = normalizeStreamedFieldMode(_streamedFieldMode);
 
-    const hasTools =
-        Array.isArray(cleanBody.tools) && cleanBody.tools.length > 0;
-
-    if (hasTools) {
-
+    const contextPolicy = await resolveServerContextPolicy(admittedBody, params.apiKey, useRuntimeConfig().openrouterBaseUrl, signal);
+    const job = {
+        jobId, initialJob: admittedJob, provider, context: params, abortSignal: signal,
+        shouldNotify: () => !hasJobViewers(jobId), streamedFieldMode,
+    };
+    const dispatch = { ...job, body: cleanBody, apiKey: params.apiKey, referer: params.referer, contextPolicy };
+    if (Array.isArray(cleanBody.tools) && cleanBody.tools.length > 0) {
         await consumeBackgroundStreamWithTools({
-            jobId, initialJob: admittedJob,
-            body: cleanBody,
-            apiKey: params.apiKey,
-            referer: params.referer,
-            provider,
-            context: params,
-            toolRuntime,
-            toolRouting: toolRoutingAdmission.safeParse(_toolRouting).data,
-            shouldNotify: () => !hasJobViewers(jobId),
-            abortSignal: signal,
-            streamedFieldMode,
-            contextPolicy: await resolveServerContextPolicy(admittedBody, params.apiKey, useRuntimeConfig().openrouterBaseUrl, signal),
+            ...dispatch, toolRuntime, toolRouting: toolRoutingAdmission.safeParse(_toolRouting).data,
         });
         return;
     }
 
-    const contextPolicy = await resolveServerContextPolicy(admittedBody, params.apiKey, useRuntimeConfig().openrouterBaseUrl, signal);
     const { providerBody } = await admitServerProviderBody(cleanBody, contextPolicy, signal);
     const usagePrefix = await captureBackgroundUsagePrefix(providerBody);
-    const { assertServerProjectExecutionSupported } = await import('../chat/project-policy');
-    let dispatchRecorded = false;
-    const openUpstream = async (body: Record<string, unknown>) => {
-        await assertServerProjectExecutionSupported({ subject: params.userId, workspaceId: params.workspaceId,
-            threadId: params.threadId, abortSignal: signal }, 'workspace.write');
-        await assertJobNotAborted({ provider, jobId, abortSignal: signal });
-        if (!dispatchRecorded) await beginModelDispatch(jobId, params, provider);
-        await assertModelDispatchLease(jobId, params, provider, signal);
-        dispatchRecorded = true;
-        return openChatUpstream(body, params.apiKey, { referer: params.referer, signal });
-    };
-    const { response: upstream, errorText: refusedText } = await sendWithAffordableReply(openUpstream, providerBody, {
-        defaultAllowance: params.execution?.delegationRecoveryPolicy !== 'v1' &&
-            !!contextPolicy && contextPolicy.requestedCompletionTokens == null,
-        signal,
-    });
-
-    if (!upstream.ok || !upstream.body) {
-        const errorText = refusedText ?? await readResponseTextWithIdleDeadline(upstream, {
-            signal,
-        }).catch(() => '<no body>');
-
-        const metadata = { ...normalizeProviderResponseError(errorText, upstream.status,
-            { credentialSource: params.credentialSource ?? params.execution?.credentialSource,
-                router: isOpenAiModel(providerBody.model) ? 'openai' : undefined }),
-            retryAfterMs: parseRetryAfter(upstream.headers.get('retry-after')) };
-        throw Object.assign(new OpenRouterStreamError(presentError(metadata).message, { ...metadata, status: upstream.status }),
-            { confirmedModelRejection: !upstream.ok });
-    }
-
-    await consumeBackgroundStream({
-        jobId, initialJob: admittedJob,
-        stream: upstream.body,
-        abortSignal: signal,
-        context: params,
-        provider,
-        shouldNotify: () => !hasJobViewers(jobId),
-        streamedFieldMode,
-        usagePrefix,
-    });
+    const stream = await openBackgroundModelStream(dispatch, providerBody);
+    await consumeBackgroundStream({ ...job, stream, usagePrefix });
 }
 
 /**

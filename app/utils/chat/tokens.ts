@@ -12,7 +12,12 @@
 /**
  * Approximate token count for a string. Returns 0 for empty input.
  */
-export async function countTokensApprox(text: string): Promise<number> {
+export function estimateTextTokens(text: string): number {
     if (!text) return 0;
     return Math.ceil(text.length / 4);
+}
+
+/** Async counter contract used by admission and the tokenizer composable. */
+export async function countTokensApprox(text: string): Promise<number> {
+    return estimateTextTokens(text);
 }

@@ -128,7 +128,7 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
             if (providerMessages === orMessages && !toolRouting?.directTools.length) await prepareRequest(providerMessages);
             if (isRequestCancelled(requestScope)) {
                 reportFinalization(await finalizeRequest(requestScope, {
-                    outcome: 'aborted', messageError: 'stopped', deleteEmpty: true,
+                    outcome: 'aborted', messageError: 'stopped',
                 }));
                 return { status: 'aborted', requestId, reason: 'aborted', ...messageIds };
             }

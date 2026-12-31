@@ -53,7 +53,7 @@ describe('error toast bridge', () => {
 
     it.each([
         ['chat_send', 'Send unconfirmed', 'Check your chat and draft before sending again.'],
-        ['chat_reply', 'Could not get a reply', 'Your message was saved to the chat. Retry from the conversation instead of sending it again.'],
+        ['chat_reply', 'Could not get a reply', 'Your message is in the chat. Check for partial results before trying again.'],
     ] as const)('makes an unclassified %s failure actionable without leaking exception text', (operation, title, description) => {
         setErrorToastApi({ add: mocks.addToast });
         reportError(new Error('private exception text'), { operation });
@@ -141,7 +141,8 @@ describe('error toast bridge', () => {
             expect(toast.toasts.value).toHaveLength(1);
             const latest = toast.toasts.value[0]!;
             expect(latest.title).toBe('Could not get a reply');
-            expect(latest.description).toMatch(/message was saved.*Retry from the conversation instead of sending it again/i);
+            expect(latest.description).toMatch(/message is in the chat.*check for partial results/i);
+            expect(latest.description).not.toContain('Retry');
             const openDetails = latest.actions?.find(action => action.label === 'Details')?.onClick;
             if (typeof openDetails === 'function') openDetails(new MouseEvent('click'));
             expect(details).toHaveBeenCalledWith(expect.objectContaining({
