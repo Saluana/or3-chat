@@ -29,21 +29,6 @@ describe.each([
         expect(engine.applyFiltersSync(name, 'start')).toBe('undefined:new');
     });
 
-    it('uses registration order for duplicate wildcard lookup and disposal, even at priority zero', () => {
-        const engine = createHookEngine();
-        const callback = vi.fn();
-        const dispose = engine.on('demo.*', callback, { priority: 20 });
-        engine.on('demo.*', callback, { priority: 0 });
-        expect(engine.hasAction('demo.*', callback)).toBe(20);
-        expect(engine.hasAction('demo.event', callback)).toBe(false);
-        engine.removeAction('demo.*', callback);
-        dispose();
-        expect(engine.hasAction('demo.*', callback)).toBe(0);
-        engine.doActionSync('demo.event');
-        expect(callback).toHaveBeenCalledOnce();
-        expect(() => engine.off(() => { throw new Error('dispose'); })).toThrow('dispose');
-    });
-
     it('settles a wildcard once listener before re-entry and accounts for rejection on its pattern', async () => {
         const engine = createHookEngine();
         const listener = vi.fn(async () => {
@@ -53,6 +38,7 @@ describe.each([
         engine.onceAction('demo.*', listener);
         await engine.doAction('demo.outer');
         expect(listener).toHaveBeenCalledOnce();
+        expect(engine.hasAction('demo.*')).toBe(false);
         expect(engine._diagnostics.errors).toEqual({ 'demo.*': 1 });
         expect(engine._diagnostics.timings['demo.outer']).toHaveLength(1);
     });
@@ -140,19 +126,6 @@ describe.each([
         const result = engine.applyFiltersSync('demo:filter:throw', 'start');
         expect(result).toBe('start-ok-after');
         expect(engine._diagnostics.errors['demo:filter:throw']).toBe(1);
-    });
-
-    it('records onceAction async rejection without leaving unhandled failures', async () => {
-        const engine = createHookEngine();
-        engine.onceAction('demo:action:fail', async () => {
-            throw new Error('boom');
-        });
-
-        await expect(
-            engine.doAction('demo:action:fail'),
-        ).resolves.toBeUndefined();
-        expect(engine._diagnostics.errors['demo:action:fail']).toBe(1);
-        expect(engine.hasAction('demo:action:fail')).toBe(false);
     });
 
     it('allows disposing onceAction before it fires', async () => {
@@ -384,17 +357,20 @@ describe.each([
         const wildcard = vi.fn();
         engine.addAction('demo:action:remove', exact, 10);
         engine.addAction('demo:action:remove', exact, 20);
-        engine.addAction('demo:action:*', wildcard, 10);
-        engine.addAction('demo:action:*', wildcard, 10);
+        const stale = engine.on('demo:action:*', wildcard, { priority: 20 });
+        engine.addAction('demo:action:*', wildcard, 0);
+        expect(engine.hasAction('demo:action:*', wildcard)).toBe(20);
+        expect(engine.hasAction('demo:action:remove', wildcard)).toBe(false);
 
         engine.removeAction('demo:action:remove', exact);
         engine.removeAction('demo:action:*', wildcard);
+        stale();
         await engine.doAction('demo:action:remove');
 
         expect(exact).not.toHaveBeenCalled();
         expect(wildcard).toHaveBeenCalledTimes(1);
         expect(engine.hasAction('demo:action:remove', exact)).toBe(false);
-        expect(engine.hasAction('demo:action:*', wildcard)).toBe(10);
+        expect(engine.hasAction('demo:action:*', wildcard)).toBe(0);
     });
 
     it('removes all callbacks or only callbacks at the requested priority', async () => {
@@ -503,5 +479,6 @@ describe.each([
 
         expect(callback).not.toHaveBeenCalled();
         expect(onOffError).toHaveBeenCalledWith(error);
+        expect(() => createHookEngine().off(() => { throw error; })).toThrow(error);
     });
 });

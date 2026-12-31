@@ -405,58 +405,33 @@ describe('trusted host context', () => {
         const engine = createAppHookEngine(version);
         const trusted = createTrustedHostContext({
             pluginId: 'fixture.workflow', version: '1.0.0', grants: ['hooks.register'],
+            features: ['or3-trusted-host-v1', 'chat.send.prepare-commit-v1'],
             subscribeHook: (name, kind, callback, options) =>
                 engine.on(name, callback, { kind, priority: options?.priority }),
-        });
-        const seen: string[] = [];
-        const action = 'ai.chat.send:action:before';
-        const filter = 'ai.chat.messages:filter:before_send';
-        trusted.context.hooks.onAction(action, () => { seen.push('workflow'); }, { priority: 100 });
-        trusted.context.hooks.onFilter(filter, async (value: string) => value + ':workflow');
-        engine.addAction(action, () => seen.push('host'));
-        await engine.doAction(action, { assistant: { id: 'a', streamId: 's' } });
-        expect(seen).toEqual(['host', 'workflow']);
-        await expect(engine.applyFilters(filter, 'input')).resolves.toBe('input:workflow');
-        await trusted.dispose();
-        await engine.doAction(action);
-        expect(seen).toEqual(['host', 'workflow', 'host']);
-        expect(engine.hasFilter(filter)).toBe(false);
-    });
-
-    it('forwards approved chat hooks and stops them with the plugin', async () => {
-        const { createTrustedHostContext } = await import('../trusted-host-context');
-        const listeners = new Map<string, (...args: unknown[]) => unknown>();
-        const disposed: string[] = [];
-        const trusted = createTrustedHostContext({
-            pluginId: 'fixture.workflow', version: '1.0.0', grants: ['hooks.register'],
-            features: ['or3-trusted-host-v1', 'chat.send.prepare-commit-v1'],
-            subscribeHook(name, kind, callback) {
-                const key = `${kind}:${name}`;
-                listeners.set(key, callback);
-                return () => { listeners.delete(key); disposed.push(key); };
-            },
         });
         const seen: unknown[] = [];
         expect(trusted.context.features.has('chat.send.prepare-commit-v1')).toBe(true);
         trusted.context.hooks.onFilter('ai.chat.send:filter:prepare', (payload: import('~~/shared/hooks/hook-domain-types').ChatSendPreparation) => payload);
         trusted.context.hooks.onFilter('ai.chat.send:filter:commit', (payload: import('~~/shared/hooks/hook-domain-types').ChatSendCommit) => ({ ...payload, status: 'handled' as const }));
-        trusted.context.hooks.onAction('ai.chat.send:action:before', (payload) => {
-            seen.push(payload);
-        });
-        trusted.context.hooks.onFilter('ai.chat.messages:filter:before_send', (payload) => ({
-            messages: [], original: payload,
-        }));
+        const action = 'ai.chat.send:action:before';
+        const filter = 'ai.chat.messages:filter:before_send';
+        trusted.context.hooks.onAction(action, (payload) => { seen.push(payload); }, { priority: 100 });
+        trusted.context.hooks.onFilter(filter, async (payload) => ({ messages: [], original: payload }));
+        engine.addAction(action, () => seen.push('host'));
         const context = { assistant: { id: 'assistant-1', streamId: 'stream-1' } };
-        await listeners.get('action:ai.chat.send:action:before')?.(context);
-        expect(seen).toEqual([context]);
-        expect(await listeners.get('filter:ai.chat.messages:filter:before_send')?.({ messages: [1] }))
-            .toEqual({ messages: [], original: { messages: [1] } });
+        await engine.doAction(action, context);
+        expect(seen).toEqual(['host', context]);
+        await expect(engine.applyFilters(filter, { messages: [1] }))
+            .resolves.toEqual({ messages: [], original: { messages: [1] } });
+        expect(engine.hasFilter('ai.chat.send:filter:prepare')).toBe(true);
+        expect(engine.hasFilter('ai.chat.send:filter:commit')).toBe(true);
         // @ts-expect-error A JavaScript plugin can still request an unapproved hook.
         expect(() => trusted.context.hooks.onAction('auth.session:action:changed', () => {}))
             .toThrow(/not available/);
         await trusted.dispose();
-        expect(listeners.size).toBe(0);
-        expect(disposed).toHaveLength(4);
+        await engine.doAction(action, context);
+        expect(seen).toEqual(['host', context, 'host']);
+        expect(engine.hasFilter()).toBe(false);
     });
 
     it('scopes workflow completion and strips output, and only narrows eligible tools', async () => {

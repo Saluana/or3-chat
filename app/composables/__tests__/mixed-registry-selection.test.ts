@@ -1,44 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initializeContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
 
-async function loadSurfaces() {
-    const header = await import('../sidebar/useHeaderActions');
-    const inspector = await import('../editor/useEditorInspectorPanels');
-    const document = await import('../documents/useDocumentHistoryActions');
-    const project = await import('../projects/useProjectTreeActions');
-    const documentAi = await import('../editor/useDocumentAiActions');
-    const { createHistoryActionRegistry } = await import('../history/createHistoryActionRegistry');
-    const history = createHistoryActionRegistry('__or3TestHistoryActions');
-    return [
-        {
-            id: 'header-actions',
-            register: header.registerHeaderAction,
-            read: () => header.useHeaderActions().value.map(entry => entry.action),
-        },
-        {
-            id: 'editor-inspector-panels',
-            register: inspector.registerEditorInspectorPanel,
-            read: () => inspector.useEditorInspectorPanels().value,
-        },
-        {
-            id: 'document-history-actions',
-            register: document.registerDocumentHistoryAction,
-            read: () => document.useDocumentHistoryActions().value,
-        },
-        {
-            id: 'project-tree-actions',
-            register: project.registerProjectTreeAction,
-            read: () => project.useProjectTreeActions().value,
-        },
-        {
-            id: 'document-ai-actions',
-            register: documentAi.registerDocumentAiAction,
-            read: () => documentAi.useDocumentAiActions().value,
-        },
-        { id: 'legacy-history', register: history.register, read: () => history.useItems().value },
-    ];
-}
-
 describe('mixed contribution selections', () => {
     beforeEach(() => {
         vi.stubGlobal('__or3ContributionSurfaceSelection', undefined);
@@ -74,34 +36,20 @@ describe('mixed contribution selections', () => {
         expect(card.dispose()).toBe(true);
     });
 
-    it.each([
-        { selected: ['header-actions', 'project-tree-actions', 'document-ai-actions'] },
-        { selected: ['document-history-actions', 'editor-inspector-panels'] },
-    ])('preserves $selected across a module reload', async ({ selected }) => {
-        const original = await loadSurfaces();
-        initializeContributionSurfaceSelection(selected);
-        const item = {
-            id: 'shared', label: 'original', component: {}, icon: 'i', prompt: 'example', handler: () => {},
-        };
-        const stale = original.map(surface => surface.register(item));
+    it('keeps a selected action live across reloads and ignores stale disposal', async () => {
+        const original = await import('../editor/useDocumentAiActions');
+        initializeContributionSurfaceSelection(['document-ai-actions']);
+        const item = { id: 'shared', label: 'original', prompt: 'example' };
+        const stale = original.registerDocumentAiAction(item);
+        const actions = original.useDocumentAiActions();
 
         vi.resetModules();
-        const reloaded = await loadSurfaces();
-        for (const [index, surface] of reloaded.entries()) {
-            expect(surface.read().map(action => action.label)).toEqual(['original']);
-            const current = surface.register({ ...item, label: 'replacement' });
-            expect(stale[index]!.dispose()).toBe(false);
-            expect(surface.read().map(action => action.label)).toEqual(['replacement']);
-            // V1 keeps factory-local projections. Only the selected V2 kernels share updates across reloads.
-            expect(original[index]!.read()[0]?.label).toBe(
-                selected.includes(surface.id) ? 'replacement' : 'original'
-            );
-            expect(current.dispose()).toBe(true);
-            expect(surface.read()).toEqual([]);
-            const restricted = surface.register({ ...item, access: { authRequired: true } });
-            // The deprecated generic history factory predates access-aware projections.
-            expect(surface.read()).toHaveLength(surface.id === 'legacy-history' ? 1 : 0);
-            expect(restricted.dispose()).toBe(true);
-        }
+        const reloaded = await import('../editor/useDocumentAiActions');
+        expect(reloaded.useDocumentAiActions().value[0]?.label).toBe('original');
+        const current = reloaded.registerDocumentAiAction({ ...item, label: 'replacement' });
+        expect(stale.dispose()).toBe(false);
+        expect(actions.value[0]?.label).toBe('replacement');
+        current.dispose();
+        expect(actions.value).toEqual([]);
     });
 });

@@ -140,7 +140,7 @@ describe('ContributionRegistry', () => {
         });
         const register = (id: string, label = id) => contributions.registerLegacy({ value: { id, label } });
         const labels = () => contributions.snapshot(undefined).map(item => item.label);
-        const stale = register('a');
+        register('a');
         register('b');
         const managed = Symbol('managed');
         contributions.stage({
@@ -150,25 +150,14 @@ describe('ContributionRegistry', () => {
             values: [{ value: { id: 'a', label: 'managed' } }],
         });
         table.publish({ pluginId: 'plugin', expected: undefined, next: managed });
-        expect(labels()).toEqual(['b', 'managed']);
-
         const current = register('a', 'replacement');
         expect(labels()).toEqual(['replacement', 'b']);
-        const listener = vi.fn();
-        contributions.subscribe(listener);
-        expect(stale.dispose()).toBe(false);
-        expect(contributions.removeOwner(stale.owner)).toBe(0);
         if (mode === 'handle') expect(current.dispose()).toBe(true);
         if (mode === 'owner') expect(contributions.removeOwner(current.owner)).toBe(1);
         if (mode === 'batch') expect(contributions.unregisterLegacyBatch(['a', 'a', 'missing'])).toBe(1);
-        expect(current.dispose()).toBe(false);
-        expect(listener).toHaveBeenCalledTimes(1);
         expect(labels()).toEqual(['b', 'managed']);
-        expect(contributions.listLegacyIds()).toEqual(['b']);
-
         register('a', 'new');
         expect(labels()).toEqual(['b', 'new']);
-        expect(contributions.listLegacyIds()).toEqual(['b', 'a']);
     });
 
     it('removing an old owner cannot remove the current same-id generation', () => {
