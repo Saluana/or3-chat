@@ -38,6 +38,11 @@ const Title = defineComponent({
     name: 'TitleFixture', props: ['modelValue'], emits: ['update:model-value'],
     template: '<textarea :value="modelValue" @input="$emit(\'update:model-value\', $event.target.value)" />',
 });
+const FindInput = defineComponent({
+    props: ['modelValue'], emits: ['update:modelValue'],
+    template: `<input ref="inputRef" :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`,
+    setup: () => ({ inputRef: ref<HTMLInputElement>() }),
+});
 const documentId = 'copied-document';
 const content = (text: string) => ({ type: 'doc' as const, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 let wrapper: VueWrapper | undefined;
@@ -60,7 +65,7 @@ afterEach(async () => {
     vi.unstubAllGlobals();
 });
 
-async function mountedWorkspaces(initialAvailability?: 'trashed' | 'missing', mountEditorContent = false) {
+async function mountedWorkspaces(initialAvailability?: 'trashed' | 'missing', mountEditorContent = false, host?: HTMLElement) {
     const hooks = createTypedHookEngine(createHookEngine());
     setHookEngine(hooks);
     let editor!: Editor;
@@ -88,8 +93,10 @@ async function mountedWorkspaces(initialAvailability?: 'trashed' | 'missing', mo
     if (initialAvailability === 'trashed') await dbA.posts.update(documentId, { meta: JSON.stringify({ 'or3.workspace-item': { version: 1, trashed_at: 1 } }) });
     if (initialAvailability === 'missing') await dbA.posts.delete(documentId);
     wrapper = shallowMount(DocumentEditorRoot, {
+        attachTo: host,
         props: { documentId, paneId: 'fixture-pane', tabId: 'fixture-tab' },
         global: { directives: { theme: () => {} }, stubs: {
+            ...(host ? { UInput: FindInput, UButton: { template: '<button />' } } : {}),
             EditorContent: !mountEditorContent, NodeViewWrapper: false, USlider: true,
             UTextarea: Title, USelect: true, UDropdownMenu: true, UFormField: true, USwitch: true,
         } },
@@ -417,6 +424,58 @@ describe('mounted document editor workspace lifecycle', () => {
         // Opening is not an edit: the saved row stays as it was.
         expect((await dbA.posts.get(created.id))?.content).toContain('tel:+15551234');
         await releaseDocument(created.id, { flush: false });
+    });
+
+    async function openFind() {
+        const host = document.body.appendChild(document.createElement('div'));
+        const { editor } = await mountedWorkspaces(undefined, true, host);
+        // jsdom has no layout for the range used when ProseMirror scrolls.
+        vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({ left: 0, right: 0, top: 0, bottom: 0 });
+        editor.commands.setContent(content('foo and foo and foo'));
+        const toggle = wrapper!.get('.find-toggle-button');
+        await toggle.trigger('click');
+        await flushPromises();
+        const field = wrapper!.get('input[aria-label="Find text"]');
+        await field.setValue('foo');
+        expect(document.activeElement).toBe(field.element);
+        function key(key: string, init: KeyboardEventInit = {}) {
+            const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+            field.element.dispatchEvent(event);
+            return event;
+        }
+        return { editor, toggle, field, key, host };
+    }
+
+    it('keeps repeated Enter and Shift+Enter in Find and returns focus on Escape', async () => {
+        const { editor, toggle, field, key, host } = await openFind();
+        try {
+            for (const [shiftKey, from] of [[false, 1], [false, 9], [true, 1], [true, 17]] as const) {
+                expect(key('Enter', { shiftKey }).defaultPrevented).toBe(true);
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                expect(document.activeElement).toBe(field.element);
+                expect(editor.state.selection.from).toBe(from);
+                expect(editor.view.dom.querySelector('.document-find-match')?.textContent).toBe('foo');
+            }
+            expect(key('Escape').defaultPrevented).toBe(true);
+            await flushPromises();
+            expect(document.activeElement).toBe(toggle.element);
+            expect(wrapper!.find('.find-bar').exists()).toBe(false);
+            expect(editor.view.dom.querySelector('.document-find-match')).toBeNull();
+            expect(editor.getText()).toBe('foo and foo and foo');
+        } finally { host.remove(); }
+    });
+
+    it('leaves composing Enter and Escape to the Find input method', async () => {
+        const { editor, field, key, host } = await openFind();
+        try {
+            const previous = editor.state.selection;
+            expect(key('Enter', { isComposing: true }).defaultPrevented).toBe(false);
+            expect(key('Enter', { keyCode: 229 }).defaultPrevented).toBe(false);
+            expect(key('Escape', { isComposing: true }).defaultPrevented).toBe(false);
+            await flushPromises();
+            expect(editor.state.selection.eq(previous)).toBe(true);
+            expect(document.activeElement).toBe(field.element);
+        } finally { host.remove(); }
     });
 
     it('moves past a replacement that contains the search text', async () => {

@@ -220,7 +220,10 @@ in the origin workspace's in-memory document state while switching workspaces;
 they are restored when that tab returns. They are not a committed save, so the
 same unsaved-change confirmation applies before refreshing or leaving.
 
-Find matches span inline formatting such as bold and links. Replace and All
+Find matches span inline formatting such as bold and links. In the Find field,
+press **Enter** for the next match or **Shift+Enter** for the previous one.
+The field keeps focus as the document scrolls to the match. **Escape** closes
+Find and returns focus to the toolbar. Replace and All
 insert literal text, including angle brackets, and refresh the result count as
 the document changes. Replacement, table editing and image controls respect
 the editor's read-only state. Image controls remain usable at reduced widths.

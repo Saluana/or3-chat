@@ -187,9 +187,9 @@
 
         <Transition name="or3-disclosure" @before-leave="makeLeavingInert">
         <div v-if="findOpen" class="or3-disclosure document-find-disclosure">
-            <div v-theme="'document.find-bar'" class="find-bar" role="search">
+            <div v-theme="'document.find-bar'" class="find-bar" role="search" @keydown.esc="closeFindOnEscape">
                 <div class="find-row">
-                    <UInput ref="findInput" v-model="findQuery" class="find-input" size="sm" placeholder="Find" aria-label="Find text" @keydown.enter.prevent="findNext" />
+                    <UInput ref="findInput" v-model="findQuery" class="find-input" size="sm" placeholder="Find" aria-label="Find text" @keydown.enter="onFindEnter" />
                     <span class="find-status" role="status">{{ findStatus }}</span>
                     <UButton :icon="icons.previous" color="neutral" variant="ghost" size="sm" square aria-label="Previous match" @click="findPrevious" />
                     <UButton :icon="icons.next" color="neutral" variant="ghost" size="sm" square aria-label="Next match" @click="findNext" />
@@ -362,7 +362,8 @@ import { downloadBlob } from '~/utils/download-blob';
 import { MAX_SYNC_PAYLOAD_BYTES, sanitizePayloadForSync } from '~~/shared/sync/sanitize';
 import { isSyncPayloadTooLarge } from '~/core/sync/sync-payload-size';
 import { Editor, EditorContent } from '@tiptap/vue-3';
-import { EditorState, NodeSelection, Selection } from '@tiptap/pm/state';
+import { EditorState, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { BubbleMenu } from '@tiptap/vue-3/menus';
 import { VIEW_ONLY_NOTICE, useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
 import ToolbarButton from './ToolbarButton.vue';
@@ -520,6 +521,7 @@ const findOpen = ref(false);
 const findQuery = ref('');
 const replaceQuery = ref('');
 const findIndex = ref(-1);
+let keyboardFindSelection: Selection | undefined;
 const slashOpen = ref(false);
 const slashQuery = ref('');
 const slashDismissed = ref(false);
@@ -1058,6 +1060,10 @@ async function makeEditor(
                 'aria-label': 'Document body',
                 'aria-multiline': 'true',
             },
+            // A native selection is invisible while typing in the Find field.
+            decorations: ({ doc, selection }) => selection === keyboardFindSelection
+                ? DecorationSet.create(doc, [Decoration.inline(selection.from, selection.to, { class: 'document-find-match' })])
+                : null,
             handlePaste: (_view, event) => {
                 const files = [...(event.clipboardData?.files ?? [])];
                 if (!files.some((file) => file.type.startsWith('image/'))) return false;
@@ -1611,6 +1617,7 @@ watch(() => [state.value.record?.title, state.value.pendingTitle], syncCleanTitl
 watch(() => [state.value.record?.content, state.value.pendingContent], syncCleanBuffers);
 
 watch(findOpen, async (open) => {
+    if (!open) clearFindHighlight();
     if (open && !suppressFindAutofocus) {
         await nextTick();
         findInput.value?.inputRef?.focus();
@@ -1618,6 +1625,7 @@ watch(findOpen, async (open) => {
 });
 
 watch(findQuery, () => {
+    clearFindHighlight();
     findIndex.value = -1;
 });
 
@@ -2082,11 +2090,44 @@ const findStatus = computed(() => {
     const count = searchMatches.value.length;
     return count ? `${Math.min(count, Math.max(1, findIndex.value + 1))} / ${count}` : 'No results';
 });
-function selectMatch(index: number) {
+function clearFindHighlight() {
+    if (!keyboardFindSelection) return;
+    keyboardFindSelection = undefined;
+    const current = editor.value;
+    if (current && !current.isDestroyed) current.view.updateState(current.state);
+}
+function closeFindOnEscape(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    findOpen.value = false;
+    const root = rootElement.value;
+    const trigger = root?.querySelector<HTMLElement>('.find-toggle-button') ?? root?.querySelector<HTMLElement>('.more-button');
+    trigger?.focus({ preventScroll: true });
+}
+function onFindEnter(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const index = findIndex.value;
+    selectMatch(event.shiftKey ? (index < 0 ? -1 : index - 1) : index + 1, true);
+}
+function selectMatch(index: number, keepFindFocus = false) {
     const results = searchMatches.value;
     if (!results.length) return;
     findIndex.value = (index + results.length) % results.length;
-    editor.value?.chain().focus().setTextSelection(results[findIndex.value]!).scrollIntoView().run();
+    const current = editor.value;
+    if (!current) return;
+    const match = results[findIndex.value]!;
+    if (!keepFindFocus) {
+        keyboardFindSelection = undefined;
+        current.chain().focus().setTextSelection(match).scrollIntoView().run();
+        return;
+    }
+    keyboardFindSelection = TextSelection.create(current.state.doc, match.from, match.to);
+    current.view.dispatch(current.state.tr.setSelection(keyboardFindSelection));
+    // ProseMirror skips scrolling when the DOM selection is outside the editor.
+    current.view.dom.querySelector('.document-find-match')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
 function findNext() {
     selectMatch(findIndex.value + 1);
