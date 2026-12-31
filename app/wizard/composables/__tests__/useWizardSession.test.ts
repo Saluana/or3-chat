@@ -1,5 +1,6 @@
 // Server wizard tests submit complete patches. Only the interactive session
 // can receive another edit while waiting for a previous step to save.
+import { nextTick } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultAnswers } from '~~/shared/cloud/wizard/catalog';
 import type { WizardSession } from '~~/shared/cloud/wizard/types';
@@ -88,4 +89,39 @@ it('discards a slow connection result after credentials change in flight', async
     expect(await wizard.testConnectionForCurrentStep()).toBeNull();
     expect(wizard.connectionResult.value).toBeNull();
     expect(wizard.isTestingConnection.value).toBe(false);
+});
+
+it('catches Supabase setup mistakes before leaving the relevant step or sending a patch', async () => {
+    const { wizard, fetchMock } = setup();
+    wizard.updateAnswer('syncProvider', 'postgresql');
+    wizard.updateAnswer('storageProvider', 'supabase');
+    wizard.updateAnswer('supabaseUrl', 'https://project.example.test');
+    wizard.updateAnswer('supabaseAnonKey', '');
+    wizard.updateAnswer('postgresDatabaseUrl', 'postgresql://db.example.test/or3');
+    wizard.updateAnswer('supabaseBucket', 'invalid/bucket');
+    wizard.updateAnswer('supabaseServiceRoleKey', '');
+    await nextTick();
+    const steps = wizard.visibleSteps.value.map(step => step.id);
+    fetchMock.mockImplementation(async () => Response.json({ session: wizard.session.value }));
+    const cases = [
+        ['provider-auth', ['supabaseUrl', 'supabaseAnonKey']],
+        ['provider-sync', ['postgresDatabaseUrl']],
+        ['provider-storage', ['supabaseBucket', 'supabaseServiceRoleKey']],
+    ] as const;
+    for (const [id, fields] of cases) {
+        wizard.currentStepId.value = id;
+        expect(steps.indexOf('review') - steps.indexOf(id)).toBeGreaterThan(1);
+        expect(await wizard.goToNextStep()).toBe(false);
+        expect(wizard.currentStepId.value).toBe(id);
+        for (const field of fields) expect(wizard.fieldErrors.value[field], field).toBeTruthy();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    wizard.currentStepId.value = 'provider-auth';
+    wizard.updateAnswer('supabaseConnection', 'tls');
+    expect(wizard.fieldErrors.value.supabaseUrl).toBeUndefined();
+    wizard.updateAnswer('supabaseAnonKey', 'corrected-key');
+    fetchMock.mockResolvedValueOnce(Response.json({ session: wizard.session.value }));
+    expect(await wizard.goToNextStep()).toBe(true);
+    expect(wizard.currentStepId.value).toBe('provider-sync');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 });

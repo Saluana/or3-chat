@@ -7,6 +7,8 @@ import {
     normalizeAdvancedToggles,
 } from '~~/shared/cloud/wizard/catalog';
 import { generateAdminPassword } from '~~/shared/cloud/wizard/admin-dashboard';
+import { validateSupabaseProviders } from '~~/shared/cloud/wizard/supabase-validation';
+import { createWizardValidationIssues } from '~~/shared/cloud/wizard/validation-issues';
 import { getWizardSteps } from '~~/shared/cloud/wizard/steps';
 import type {
     WizardAnswers,
@@ -405,6 +407,10 @@ export function useWizardSession() {
 
         const nextErrors = { ...fieldErrors.value };
         delete nextErrors[key];
+        // A connection mode change can make the existing URL valid.
+        if (key === 'supabaseConnection') delete nextErrors.supabaseUrl;
+        if (key === 'postgresConnection') delete nextErrors.postgresDatabaseUrl;
+        if (key === 'storageEnabled' || key === 'storageProvider') delete nextErrors.syncEnabled;
         fieldErrors.value = nextErrors;
 
         const stepId = findStepIdForField(key);
@@ -533,7 +539,17 @@ export function useWizardSession() {
 
     function validateStepFields(step: WizardStep): boolean {
         const errors: FieldErrorMap = {};
-        for (const field of getVisibleWizardFields(step, answers.value)) {
+        const fields = getVisibleWizardFields(step, answers.value);
+        if (step.id === 'providers' || step.id.startsWith('provider-')) {
+            const messages: string[] = [];
+            validateSupabaseProviders(answers.value, messages);
+            for (const issue of createWizardValidationIssues(messages)) {
+                if (issue.stepId === step.id && issue.field && fields.some(field => field.key === issue.field)) {
+                    errors[issue.field] = issue.message;
+                }
+            }
+        }
+        for (const field of fields) {
             const error = field.validate?.(answers.value[field.key] as never, answers.value);
             if (error) errors[field.key] = error;
         }
