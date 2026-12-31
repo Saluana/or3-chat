@@ -314,7 +314,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and check workspace history. Local backups split large batches and verify original file hashes. Recover older prompts with blank titles, including those in Trash. Explains save picker cancellation, file save errors and slow Cloud downloads."
+                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and check workspace history. Local backups split large batches, verify original file hashes and reset replace and overwrite choices for each file. Recover older prompts with blank titles, including those in Trash. Explains save picker cancellation, file save errors and slow Cloud downloads."
                 }
             ]
         },

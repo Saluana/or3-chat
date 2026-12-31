@@ -63,6 +63,8 @@ Keep the downloaded file in a safe place. Local JSONL exports exclude raw sync t
 
 Choose a backup file; the page validates it and shows its size, table count, and row count. Import mode choices appear only after a file validates. The importer recognizes stream backups and supported older Dexie backup files. Use the same or a newer compatible application schema; backups from a newer database version can be rejected.
 
+Choosing a new backup or clearing the selected file resets the import mode to **Append & merge** with **Overwrite conflicts** off. Choose **Replace workspace** or enable overwriting only for the file you intend to import. Retrying the same selection keeps your choices.
+
 Choose the destination workspace before importing and keep it selected for the operation. Import captures the selected destination, mode, and overwrite setting when it starts. Later control changes cannot turn Append into Replace. If you change account or workspace before a local import commits, its changes roll back. The backup workflow uses the captured browser database. A backup's filename does not authorize or select a Cloud workspace.
 
 | Mode | Effect |
