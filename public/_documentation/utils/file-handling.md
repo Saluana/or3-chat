@@ -121,7 +121,8 @@ to build a selection. Use breadcrumbs to navigate and **Move to…** to choose
 a destination. In Files and projects, filtering out the selected folder pauses
 the move. Clear the search to return to it or select another visible destination.
 If another tab removes the folder, choose a new destination. A folder you create
-here is selected immediately. **Cancel folder creation** returns to the selected destination without closing the move dialog.
+here is selected immediately. If it disappears before the first folder refresh,
+the move pauses until you choose another destination. **Cancel folder creation** returns to the selected destination without closing the move dialog.
 **Select all results** includes rows outside the visible list.
 On narrow panes, open **Files options** to select all after selecting some results.
 A move or bulk removal can change up to 100 records, including related

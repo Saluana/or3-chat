@@ -125,3 +125,26 @@ it('shows the newly created destination before refresh and retires it on deletio
     expect(button('Move').attributes('disabled')).toBeDefined();
     expect(dialog.text()).not.toContain('Notes / Reports');
 });
+
+it.each(['during creation', 'after creation'])('retires the new target when refresh skips straight to deletion %s', async timing => {
+    let release!: (id: string) => void;
+    const pending = new Promise<string>(resolve => { release = resolve; });
+    const { dialog, folders, button } = moveDialog(() => pending);
+    await button('New folder in Files root').trigger('click');
+    await dialog.get('input[aria-label="Folder name"]').setValue('Short lived');
+    await dialog.get('form').trigger('submit');
+    if (timing === 'during creation') await dialog.setProps({ folders: [...folders] });
+    release('deleted');
+    await flushPromises();
+    if (timing === 'after creation') {
+        expect(dialog.find('input[value="deleted"]').exists()).toBe(true);
+        await dialog.setProps({ folders: [...folders] });
+    }
+    expect(dialog.find('input[value="deleted"]').exists()).toBe(false);
+    expect(button('New folder').attributes('disabled')).toBeDefined();
+    await button('Move').trigger('click');
+    expect(dialog.emitted('move')).toBeUndefined();
+    await dialog.get('input[value="notes"]').setValue();
+    await button('Move').trigger('click');
+    expect(dialog.emitted('move')).toEqual([['notes']]);
+});

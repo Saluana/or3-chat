@@ -26,9 +26,9 @@ const visibleFolders = shallowRef(props.folders);
 watch([open, () => props.folders], ([active, folders]) => {
     if (!active) return;
     visibleFolders.value = folders;
-    if (createdFolder.value && folders.some(folder => folder.id === createdFolder.value?.id)) {
-        createdFolder.value = undefined;
-    }
+    // Each new destination list supersedes the temporary row, including
+    // when creation and deletion were coalesced into a single live update.
+    createdFolder.value = undefined;
 });
 function afterLeave() {
     if (open.value) return;
@@ -60,12 +60,11 @@ async function submitFolder() {
     try {
         const name = folderName.value.trim();
         const path = destination.value ? destinationLabel.value + ' / ' + name : name;
+        const before = visibleFolders.value;
         const created = await props.createFolder(name, destination.value || null);
         if (owner !== opening) return;
-        // The write may finish before the live tree refresh. Show the actual
-        // selected path until the tree takes over, including later deletions.
-        createdFolder.value = visibleFolders.value.some(folder => folder.id === created)
-            ? undefined : { id: created, path };
+        // A refresh may already have arrived while the write was resolving.
+        createdFolder.value = visibleFolders.value === before ? { id: created, path } : undefined;
         destination.value = created;
         search.value = '';
         adding.value = false;
