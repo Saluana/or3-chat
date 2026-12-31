@@ -79,6 +79,17 @@ describe('documentAiAgentLoop message builders', () => {
         }]);
     });
 
+    it('detaches only wire fields and trims document prose and results', () => {
+        const call = { id: 'c', type: 'function' as const, index: 1, function: { name: 'lookup', arguments: '{}', extra: true } };
+        const message = buildAssistantToolCallMessage({ assistantText: '  read  ', toolCalls: [call] });
+        call.function.arguments = 'changed';
+        expect(message).toEqual({ role: 'assistant', tool_calls: [{ id: 'c', type: 'function', function: { name: 'lookup', arguments: '{}' } }],
+            content: [{ type: 'text', text: 'read' }] });
+        expect(buildToolResultMessage({ toolCallId: 'c', name: 'lookup', resultText: ' ok ' })).toEqual({
+            role: 'tool', tool_call_id: 'c', name: 'lookup', content: [{ type: 'text', text: 'ok' }],
+        });
+    });
+
     it('never sends empty tool result text', () => {
         expect(buildToolResultMessage({
             toolCallId: 'call_1',

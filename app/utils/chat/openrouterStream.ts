@@ -429,26 +429,12 @@ export async function* openRouterStreamWithRetry(
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-            const stream = openRouterStream(streamParams);
-            const iterator = stream[Symbol.asyncIterator]();
-            try {
-                const first = await iterator.next();
-                if (first.done) {
-                    return;
-                }
+            // for-await also closes the provider iterator on early consumer exit.
+            for await (const event of openRouterStream(streamParams)) {
                 yieldedAnyEvent = true;
-                yield first.value;
-                // First event succeeded; drain the rest without retry to avoid duplicates.
-                for (;;) {
-                    const next = await iterator.next();
-                    if (next.done) return;
-                    yield next.value;
-                }
-            } finally {
-                // Manual next() forwarding does not close the inner generator
-                // when the outer consumer breaks or returns early.
-                await iterator.return();
+                yield event;
             }
+            return;
         } catch (e) {
             if (e instanceof Error && e.name === 'AbortError') throw e;
             // Local admission is a final decision for this exact full payload;

@@ -13,6 +13,7 @@ import {
     executeBackgroundJob,
     startBackgroundStream,
 } from '../stream-handler';
+import { buildDelegationResume } from '../delegation-resume';
 import { clearAllJobs, memoryJobProvider } from '../providers/memory';
 import { reconcileBackgroundJobHistory, reconcilePendingBackgroundHistory } from '../history';
 import { registerSyncGatewayAdapter } from '../../../sync/gateway/registry';
@@ -1408,6 +1409,51 @@ describe('background usage through terminal history', () => {
         return { job: reloaded, snapshot: delivered[0]! };
     }
 
+    it.each([false, true])('keeps OpenAI state on the tool round and commits measured usage (tools %s)', async tools => {
+        const { jobId, context, body } = await admitted(tools);
+        body.model = '@openai/gpt-5.4';
+        const state = { type: 'reasoning', encrypted_content: 'synthetic' };
+        const call = { type: 'function_call', call_id: 'c1', name: 'server_echo', arguments: '{"value":" ok "}' };
+        const upstream = vi.fn(async (_url: string, init: RequestInit) => {
+            const input = JSON.parse(String(init.body)).input;
+            const firstRound = tools && input.length === 1;
+            if (tools && !firstRound) expect(input.slice(1)).toEqual([
+                state, { role: 'assistant', content: [{ type: 'output_text', text: '' }] }, call,
+                { type: 'function_call_output', call_id: 'c1', output: ' ok ' },
+            ]);
+            return new Response(makeSseStream([
+                { type: 'response.reasoning_summary_text.delta', delta: 'thinking' },
+                ...(firstRound ? [] : [{ type: 'response.output_text.delta', delta: 'answer' }]),
+                { type: 'response.completed', response: {
+                    id: firstRound ? 'r1' : 'r2', model: 'gpt-5.4-snapshot', output: firstRound ? [state, call] : [],
+                    usage: { input_tokens: firstRound ? 11 : 13, output_tokens: 2, output_tokens_details: { reasoning_tokens: 1 } },
+                } },
+            ]));
+        });
+        vi.stubGlobal('fetch', upstream);
+        await executeBackgroundJob(jobId, context, memoryJobProvider);
+        expect(upstream).toHaveBeenCalledTimes(tools ? 2 : 1);
+        const { job, snapshot } = await terminal(jobId);
+        expect(snapshot).toMatchObject({ status: 'complete', content: 'answer', reasoning: tools ? 'thinkingthinking' : 'thinking',
+            usage: { model: body.model, request_id: 'r2', prompt_tokens: 13, iteration: tools ? 2 : 1,
+                totals: { requests: tools ? 2 : 1, prompt_tokens: tools ? 24 : 13, reasoning_tokens: tools ? 2 : 1 } } });
+        expect(job.chunksReceived).toBe(1);
+    });
+
+    it.each([false, true])('strips host fields and preserves partial output on unverified EOF (tools %s)', async tools => {
+        const { jobId, context, body } = await admitted(tools);
+        Object.assign(body, { _backgroundMode: 'chat', _backgroundAdmissionId: 'fixture', _toolRuntime: {},
+            _clientDeviceId: 'fixture', _streamedFieldMode: 'delta', _delegationDefaults: {}, _mediaDefaults: {}, _durableDelegation: false });
+        const upstream = vi.fn(async (_url: string, init: RequestInit) => {
+            expect(Object.keys(JSON.parse(String(init.body))).filter(key => key.startsWith('_'))).toEqual([]);
+            return new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n');
+        });
+        vi.stubGlobal('fetch', upstream);
+        await expect(executeBackgroundJob(jobId, context, memoryJobProvider)).rejects.toMatchObject({ kind: 'protocol' });
+        expect(upstream).toHaveBeenCalledOnce();
+        expect((await terminal(jobId)).snapshot).toMatchObject({ status: 'error', content: 'partial' });
+    });
+
     it.each([false, true])('keeps repeated digits in saved continuations (tools %s)', async (tools) => {
         const { jobId, context } = await admitted(tools);
         Object.assign(context.execution, { contentBase: 'Total: 100', continuation: { prefix: '>>' } });
@@ -1793,6 +1839,14 @@ describe('background usage through terminal history', () => {
                 settlement: { kind: 'unavailable', code: scenario === 'child-error' ? 'Delegated chat is unavailable.' :
                     'Model capacity is unavailable. Refresh models or choose a model with known capacity.' } });
             expect(JSON.stringify(parked)).not.toContain('private-child-secret');
+            const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
+            const resumed = buildDelegationResume({ ...job, execution: parked }, {});
+            expect(resumed.execution.body.messages).toEqual([
+                ...(parked!.body.messages as unknown[]),
+                { role: 'tool', tool_call_id: 'call-1', name: 'delegate_chat', content: [{ type: 'text', text: resumed.rawResult }] },
+            ]);
+            expect(resumed.execution.pendingToolCalls?.map(call => call.id)).toEqual(['later']);
+            expect(resumed.execution.checkpointedToolCallIds).toContain('call-1');
             return;
         }
         expect(parked?.pendingToolCalls?.map(call => call.id)).toEqual(['call-1', 'later']);
