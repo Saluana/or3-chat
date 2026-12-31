@@ -311,6 +311,16 @@ export function useWizardSession() {
     const isSaving = ref(false);
     const isDeploying = ref(false);
     const isTestingConnection = ref(false);
+    let connectionCheck: AbortController | undefined;
+
+    function invalidateConnectionCheck() {
+        connectionCheck?.abort();
+        connectionCheck = undefined;
+        connectionResult.value = null;
+        isTestingConnection.value = false;
+    }
+
+    watch(currentStepId, invalidateConnectionCheck, { flush: 'sync' });
 
     const answers = computed<WizardAnswers>(() =>
         normalizeAnswers(session.value?.answers ?? {})
@@ -381,6 +391,7 @@ export function useWizardSession() {
         value: WizardAnswers[TKey]
     ): void {
         if (!session.value) return;
+        if (!Object.is(session.value.answers[key], value)) invalidateConnectionCheck();
 
         session.value = {
             ...session.value,
@@ -599,13 +610,14 @@ export function useWizardSession() {
 
     async function testConnectionForCurrentStep(): Promise<WizardConnectionTestResult | null> {
         const step = currentStep.value;
-        if (!step) return null;
+        if (!step || isTestingConnection.value || !canTestConnection.value) return null;
+        const saved = await saveStep(step);
+        if (!saved || currentStepId.value !== step.id) return null;
         const request = buildConnectionRequest(step, answers.value);
         if (!request) return null;
 
-        const saved = await saveStep(step);
-        if (!saved) return null;
-
+        const check = new AbortController();
+        connectionCheck = check;
         isTestingConnection.value = true;
         connectionResult.value = null;
         try {
@@ -615,11 +627,14 @@ export function useWizardSession() {
                     method: 'POST',
                     headers: wizardFetchHeaders(),
                     body: request,
+                    signal: check.signal,
                 }
             );
+            if (check.signal.aborted) return null;
             connectionResult.value = response.result;
             return response.result;
         } catch (error) {
+            if (check.signal.aborted) return null;
             const message = normalizeErrorMessage(error);
             connectionResult.value = {
                 success: false,
@@ -627,7 +642,10 @@ export function useWizardSession() {
             };
             return connectionResult.value;
         } finally {
-            isTestingConnection.value = false;
+            if (connectionCheck === check) {
+                connectionCheck = undefined;
+                isTestingConnection.value = false;
+            }
         }
     }
 

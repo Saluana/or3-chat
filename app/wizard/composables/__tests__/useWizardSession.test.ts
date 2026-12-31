@@ -54,3 +54,38 @@ it('prevents a second navigation from racing an in-flight provider patch', async
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(wizard.currentStepId.value).toBe('provider-sync');
 });
+
+it('clears a successful connection check when a provider field or step changes', async () => {
+    const { wizard, fetchMock } = setup();
+    wizard.updateAnswer('authProvider', 'clerk');
+    wizard.updateAnswer('clerkSecretKey', 'first-key');
+    const result = { success: true, message: 'Clerk verified' };
+    fetchMock.mockImplementation(async (_, init) => Response.json(
+        init?.method === 'PATCH' ? { session: wizard.session.value } : { result }
+    ));
+    await wizard.testConnectionForCurrentStep();
+    expect(wizard.connectionResult.value).toEqual(result);
+    wizard.updateAnswer('clerkSecretKey', 'new-key');
+    expect(wizard.connectionResult.value).toBeNull();
+    await wizard.testConnectionForCurrentStep();
+    expect(wizard.connectionResult.value).toEqual(result);
+    wizard.updateAnswer('storageProvider', 's3');
+    wizard.currentStepId.value = 'provider-storage';
+    expect(wizard.canTestConnection.value).toBe(true);
+    expect(wizard.connectionResult.value).toBeNull();
+});
+
+it('discards a slow connection result after credentials change in flight', async () => {
+    const { wizard, fetchMock } = setup();
+    wizard.updateAnswer('storageProvider', 's3');
+    wizard.currentStepId.value = 'provider-storage';
+    wizard.updateAnswer('s3Bucket', 'old-bucket');
+    fetchMock.mockResolvedValueOnce(Response.json({ session: wizard.session.value }));
+    fetchMock.mockImplementationOnce(async () => {
+        wizard.updateAnswer('s3Bucket', 'new-bucket');
+        return Response.json({ result: { success: true, message: 'Old bucket reachable' } });
+    });
+    expect(await wizard.testConnectionForCurrentStep()).toBeNull();
+    expect(wizard.connectionResult.value).toBeNull();
+    expect(wizard.isTestingConnection.value).toBe(false);
+});
