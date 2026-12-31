@@ -78,6 +78,8 @@ The editor retries after 5, 30 and 60 seconds, then waits for an explicit **Retr
 saved version** or a later edit. Retries keep document, workspace and account
 ownership and never overwrite the body. Restoring a version locks editing while
 preparing the pre-restore checkpoint and refuses intervening changes.
+If another pane edits the same text while your draft is still open, restore
+stops before changing the title or body. Resolve the draft conflict first.
 
 Pruning verifies complete, checksummed checkpoints before selecting retention.
 It validates canonical chunk IDs, row types and parent ownership; a manifest

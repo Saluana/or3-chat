@@ -2318,6 +2318,12 @@ async function restoreRevision(revision: CompleteDocumentRevision) {
         const row = await db.posts.get(id);
         assertCurrent();
         if (!row || row.postType !== 'doc' || !isVisibleWorkspaceItem(row)) throw new Error('This document is unavailable.');
+        // A dirty pane does not adopt a peer's pending body. Comparing only
+        // the visible editor to "before" would miss that conflict and stage
+        // a historical title alongside the peer's body before the flush fails.
+        captureContent(id, db);
+        if (paneConflict.value) throw new DocumentConflictError('Resolve the local draft before restoring this version.');
+        assertCurrent();
         current.commands.setContent(replacement, { emitUpdate: true, errorOnInvalidContent: true });
         titleDraft.value = revision.snapshot.title;
         setDocumentTitle(id, titleDraft.value, db);

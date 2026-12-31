@@ -78,6 +78,53 @@ it('preserves intervening typing while history restore prepares its checkpoint',
     expect(JSON.stringify(controls.checkpoint.mock.calls[0]![0])).not.toContain('NEW TYPING');
 });
 
+it('restores both fields when a local draft has no competing pane', async () => {
+    await mountEditor();
+    editor.commands.setContent(content('Local unsaved edit'), { emitUpdate: true });
+    await wrapper.get('[aria-label="Outline & info"]').trigger('click');
+    wrapper.getComponent(DocumentInspector).vm.$emit('restore', {
+        manifest: { documentId: id, revisionId: 'old-version' }, snapshot: { title: 'Historical title', content: content('Historical body') },
+    });
+    await vi.waitFor(async () => {
+        const row = await db.posts.get(id);
+        expect(row?.title).toBe('Historical title');
+        expect(row?.content).toContain('Historical body');
+    });
+    expect(editor.getText()).toBe('Historical body');
+    expect(JSON.stringify(controls.checkpoint.mock.calls[0]![0])).toContain('Local unsaved edit');
+});
+
+it('does not turn a pane conflict into historical text and a staged historical title during restore', async () => {
+    await mountEditor();
+    editor.commands.setContent(content('Local unsaved edit'), { emitUpdate: true });
+    let resume!: () => void;
+    controls.checkpoint.mockReturnValueOnce(new Promise<void>(resolve => { resume = resolve; }));
+    await wrapper.get('[aria-label="Outline & info"]').trigger('click');
+    wrapper.getComponent(DocumentInspector).vm.$emit('restore', {
+        manifest: { documentId: id, revisionId: 'old-version' }, snapshot: { title: 'Historical title', content: content('Historical body') },
+    });
+    await vi.waitFor(() => expect(controls.checkpoint).toHaveBeenCalledTimes(1));
+    setDocumentContent(id, content('Peer pane edit'), db);
+    await nextTick();
+    resume();
+    await vi.waitFor(() => expect(editor.isEditable).toBe(true));
+    expect.soft(editor.getText()).toBe('Local unsaved edit');
+    expect(wrapper.text()).toContain('This document changed in another tab or pane');
+    await flush(id, db);
+    const row = await db.posts.get(id);
+    expect.soft(row?.title).toBe('Current title');
+    expect(row?.content).toContain('Peer pane edit');
+    const recover = () => wrapper.findAll('button').find(button => button.text() === 'Save local copy and reload')!.trigger('click');
+    await recover();
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Your local edits were saved as'));
+    // The peer flush may still be refreshing the record as the copy commits.
+    if (wrapper.text().includes('could not be reloaded')) await recover();
+    await vi.waitFor(() => expect(editor.getText()).toBe('Peer pane edit'));
+    const copies = await db.posts.where('postType').equals('doc').and(item => item.id !== id).toArray();
+    expect(copies).toHaveLength(1);
+    expect(copies[0]!.content).toContain('Local unsaved edit');
+});
+
 it('warns on unload only while AI edits await review and never commits the proposal', async () => {
     await mountEditor();
     const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
