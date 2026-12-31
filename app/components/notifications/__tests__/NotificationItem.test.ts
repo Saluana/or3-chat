@@ -5,6 +5,7 @@ import Dexie from 'dexie';
 import { evictWorkspaceDb, getActiveWorkspaceId, getDb, setActiveWorkspaceDb } from '~/db/client';
 import { getGlobalMultiPaneApi, setGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import NotificationItem from '../NotificationItem.vue';
+import { NOTIFICATION_POPOVER_CLOSE_KEY } from '../notification-popover';
 import type { Notification } from '~/db/schema';
 
 const pushMock = vi.fn();
@@ -124,6 +125,29 @@ describe('NotificationItem', () => {
             expect(onMarkRead).toHaveBeenCalledOnce();
             expect(kind === 'navigate' ? pushMock : doActionMock).toHaveBeenCalledOnce();
         } finally { wrapper.unmount(); }
+    });
+
+    it.each(['navigate', 'callback'] as const)('cancels a pending %s when the notification unmounts during mark-read', async kind => {
+        const notification = baseNotification();
+        if (kind === 'callback') notification.actions = [{ id: 'run', kind, label: 'Run' }];
+        const close = vi.fn();
+        let release!: () => void;
+        const onMarkRead = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+        const wrapper = mount(NotificationItem, {
+            props: { notification, onMarkRead },
+            global: {
+                provide: { [NOTIFICATION_POPOVER_CLOSE_KEY]: close },
+                stubs: { UButton: { ...UButtonStub, emits: ['click'] }, UIcon: UIconStub },
+            },
+        });
+        await (kind === 'navigate' ? wrapper : wrapper.get('button')).trigger('click');
+        expect(onMarkRead).toHaveBeenCalledExactlyOnceWith('n1');
+        wrapper.unmount();
+        release();
+        await flushPromises();
+        expect(pushMock).not.toHaveBeenCalled();
+        expect(doActionMock).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
     });
 
     it('does not redirect an old activation to a replacement notification while marking read', async () => {

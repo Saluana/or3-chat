@@ -82,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, inject, watch } from 'vue';
+import { computed, ref, inject, onBeforeUnmount, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useIcon } from '~/composables/useIcon';
 import { useHooks } from '~/core/hooks/useHooks';
@@ -197,6 +197,7 @@ function handleClick() {
 // A slow mark-read transaction leaves the row interactive. Keep the activation
 // tied to the notification the user selected, even if its group updates.
 let activating: string | undefined;
+onBeforeUnmount(() => { activating = undefined; });
 async function handleActionClick(action?: NotificationAction) {
     const { id, user_id } = props.notification;
     if (activating === id || (action && !actionIsCurrent(action))) return;
@@ -204,7 +205,7 @@ async function handleActionClick(action?: NotificationAction) {
     activating = id;
     try {
         await markReadOnce();
-        if (generation !== getWorkspaceGeneration() || props.notification.id !== id ||
+        if (activating !== id || generation !== getWorkspaceGeneration() || props.notification.id !== id ||
             props.notification.user_id !== user_id || (action && !actionIsCurrent(action))) return;
         closePopover?.();
         if (action) await executeAction(action);
