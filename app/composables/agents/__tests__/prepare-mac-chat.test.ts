@@ -104,13 +104,6 @@ describe('getting ready for the Mac app’s Open chat', () => {
         expect(f.device.link).not.toHaveBeenCalled();
     });
 
-    it('does not offer to override server policy', async () => {
-        const f = fixture({ accounts: true, linked: true, managedLocal: true, instanceOff: true });
-        expect(await f.prepare()).toBe(false);
-        expect(f.confirmEnable).not.toHaveBeenCalled();
-        expect(f.userEnabled.value).toBe(false);
-    });
-
     it('continues the original request after unlocking in the sidebar', async () => {
         const f = fixture({ linked: true });
         f.session.state.readingLocked = true;
@@ -238,9 +231,10 @@ describe('getting ready for the Mac app’s Open chat', () => {
         expect(f.session.connect).not.toHaveBeenCalled();
     });
 
-    it('leaves the switches alone when the server has Agents off', async () => {
-        const f = fixture({ instanceOff: true });
+    it.each([false, true])('respects disabled server policy (managed=%s)', async managedLocal => {
+        const f = fixture({ instanceOff: true, managedLocal, accounts: managedLocal, linked: managedLocal });
         expect(await f.run(f.prepare())).toBe(false);
+        expect(f.confirmEnable).not.toHaveBeenCalled();
         expect(f.userEnabled.value).toBe(false);
         expect(f.device.link).not.toHaveBeenCalled();
     });

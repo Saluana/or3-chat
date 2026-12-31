@@ -72,14 +72,9 @@ async function open(catalog: DetectedAgentCard[], bindings = [] as ReturnType<ty
 }
 
 describe('several agents of one product', () => {
-    it('shows a distinct product logo for each local provider in Add agent', async () => {
-        const view = await open([card(), card({ agentKey: 'codex', displayName: 'Codex' }), card({ agentKey: 'hermes', displayName: 'Hermes' })]);
-        expect(view.wrapper.findAll('[data-provider-logo] .local')).toHaveLength(3);
-        expect(view.wrapper.findAll('[data-provider-logo]').map(el => el.attributes('data-provider-logo'))).toEqual(['openclaw', 'codex', 'hermes']);
-        expect(view.wrapper.find('.agent-avatar').exists()).toBe(false);
-    });
     it('shows progress on the agent being connected and blocks duplicate connection attempts', async () => {
         const view = await open([card(), card({ agentKey: 'codex', displayName: 'Codex' })]);
+        expect(view.wrapper.findAll('[data-provider-logo]').map(el => el.attributes('data-provider-logo'))).toEqual(['openclaw', 'codex']);
         view.slow.on = true;
         const buttons = view.wrapper.findAll('[data-connect]');
         await buttons[0]!.trigger('click');
