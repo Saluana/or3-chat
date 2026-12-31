@@ -263,6 +263,9 @@ Each operation saves together with your edits in the original workspace.
 Switching workspaces cannot repeat it in the next workspace.
 You can edit several actions before choosing **Done**. Each action keeps its
 draft, and saving a prompt preserves a label changed in another tab.
+If another tab removes an action while you edit it, **Done** saves the other
+edits and keeps the missing action’s draft in the panel. Choose **Save as new**
+to create a separate action or **Discard draft** to let the edit go.
 Blank fields keep their saved values. To delete an action, use **Remove**.
 If saving fails, your edits stay in the open panel. Choose **Done** to retry.
 

@@ -127,6 +127,22 @@
                                             <UButton :icon="icons.plus" label="Add action" color="neutral" variant="outline" size="sm" :disabled="readOnly || settings.quickActions.length >= maxQuickActions" @click="addQuickAction" />
                                         </div>
 
+                                        <div v-for="action in missingQuickActions" :key="action.id"
+                                            class="quick-action-row quick-action-recovery grid gap-2 wrap-anywhere">
+                                            <p role="status">“{{ action.label }}” was removed elsewhere. Your draft is still here.</p>
+                                            <p class="whitespace-pre-wrap text-sm text-muted">{{ action.prompt }}</p>
+                                            <p v-if="settings.quickActions.length >= maxQuickActions" class="text-sm text-muted">Remove another action to make room.</p>
+                                            <div class="flex flex-wrap gap-2">
+                                                <UButton label="Save as new" color="primary" size="sm"
+                                                    :aria-label="'Save ' + action.label + ' as new'"
+                                                    :loading="recoveringAction === action.id"
+                                                    :disabled="readOnly || !!recoveringAction || settings.quickActions.length >= maxQuickActions"
+                                                    @click="recoverActionDraft(action)" />
+                                                <UButton label="Discard draft" color="neutral" variant="ghost" size="sm"
+                                                    :aria-label="'Discard draft for ' + action.label"
+                                                    :disabled="!!recoveringAction" @click="discardActionDraft(action.id)" />
+                                            </div>
+                                        </div>
                                         <div v-if="settings.quickActions.length" class="action-list" role="list">
                                             <div
                                                 v-for="(action, index) in editableQuickActions"
@@ -181,7 +197,7 @@
                                             </div>
                                         </div>
 
-                                        <div v-else class="quick-action-empty">
+                                        <div v-else-if="!missingQuickActions.length" class="quick-action-empty">
                                             <div>
                                                 <strong>No quick actions yet</strong>
                                                 <span>Add a reusable prompt for edits you make often.</span>
@@ -504,7 +520,8 @@ const instructionDraft = ref<string | null>(null);
 // Switching rows must not throw away earlier edits or stage untouched
 // fields that another tab may have changed since this panel opened.
 type QuickActionDraft = Partial<Pick<DocumentAiQuickActionSetting, 'label' | 'prompt'>>;
-const quickActionDrafts = reactive(new Map<string, QuickActionDraft>());
+const quickActionDrafts = reactive(new Map<string, { base: DocumentAiQuickActionSetting; edits: QuickActionDraft }>());
+const recoveringAction = ref<string>();
 function mergeQuickAction(action: DocumentAiQuickActionSetting, draft?: QuickActionDraft) {
     // The storage sanitizer drops incomplete actions. A temporarily empty
     // field is not a request to delete the entire saved action.
@@ -524,13 +541,17 @@ function draftInstruction(value: string) {
     instructionDraft.value = value;
 }
 function draftQuickAction(id: string, field: 'label' | 'prompt', value: string | number) {
+    const previous = quickActionDrafts.get(id);
+    const base = previous?.base ?? settings.value.quickActions.find(item => item.id === id);
+    if (!base) return;
     draftOrigin ??= settingsOrigin();
-    quickActionDrafts.set(id, { ...quickActionDrafts.get(id), [field]: String(value) });
+    quickActionDrafts.set(id, { base, edits: { ...previous?.edits, [field]: String(value) } });
 }
 let panelAlive = true;
 function clearSettingsDrafts() {
     instructionDraft.value = null;
     quickActionDrafts.clear();
+    recoveringAction.value = undefined;
     draftOrigin = undefined;
     editingActionId.value = null;
 }
@@ -543,6 +564,7 @@ type QuickActionChange = (items: DocumentAiQuickActionSetting[]) => DocumentAiQu
 async function saveSettingsDrafts(change?: QuickActionChange) {
     const instruction = instructionDraft.value;
     const actions = new Map(quickActionDrafts);
+    const applied = new Set<string>();
     if (!draftOrigin && !change) return true;
     const origin = draftOrigin ?? settingsOrigin();
     if (!currentSettingsOrigin(origin)) {
@@ -554,7 +576,11 @@ async function saveSettingsDrafts(change?: QuickActionChange) {
         // One guarded write owns both the drafts and the clicked operation.
         // A post-commit hook can outlive the panel or switch workspaces.
         await update(previous => {
-            const items = previous.quickActions.map(item => mergeQuickAction(item, actions.get(item.id)));
+            const items = previous.quickActions.map(item => {
+                const draft = actions.get(item.id);
+                if (draft) applied.add(item.id);
+                return mergeQuickAction(item, draft?.edits);
+            });
             return {
                 ...(instruction !== null ? { systemInstruction: instruction } : {}),
                 ...(actions.size || change ? { quickActions: change ? change(items) : items } : {}),
@@ -567,7 +593,9 @@ async function saveSettingsDrafts(change?: QuickActionChange) {
     if (!currentSettingsOrigin(origin)) return false;
     if (instructionDraft.value === instruction) instructionDraft.value = null;
     for (const [id, draft] of actions) {
-        if (quickActionDrafts.get(id) === draft) quickActionDrafts.delete(id);
+        // A peer can delete a row before this write. Only acknowledge fields
+        // actually merged into the fresh list, leaving the missing draft visible.
+        if (applied.has(id) && quickActionDrafts.get(id) === draft) quickActionDrafts.delete(id);
     }
     if (instructionDraft.value === null && !quickActionDrafts.size) draftOrigin = undefined;
     return !draftOrigin;
@@ -617,9 +645,36 @@ const automaticScope = computed<DocumentAiScope>(() =>
 const INHERIT_MODEL_VALUE = 'inherit';
 const { settings, update } = useDocumentAiSettings();
 const editableQuickActions = computed(() => settings.value.quickActions.map(action => {
-    const draft = quickActionDrafts.get(action.id);
+    const draft = quickActionDrafts.get(action.id)?.edits;
     return editingActionId.value === action.id ? { ...action, ...draft } : mergeQuickAction(action, draft);
 }));
+const missingQuickActions = computed(() => [...quickActionDrafts.values()]
+    .filter(({ base }) => !settings.value.quickActions.some(item => item.id === base.id))
+    .map(({ base, edits }) => mergeQuickAction(base, edits)));
+function discardActionDraft(id: string) {
+    quickActionDrafts.delete(id);
+    if (editingActionId.value === id) editingActionId.value = null;
+    if (!quickActionDrafts.size && instructionDraft.value === null) draftOrigin = undefined;
+}
+async function recoverActionDraft(action: DocumentAiQuickActionSetting) {
+    const origin = draftOrigin;
+    const draft = quickActionDrafts.get(action.id);
+    if (!origin || !draft || !currentSettingsOrigin(origin) || props.readOnly || recoveringAction.value) return;
+    recoveringAction.value = action.id;
+    try {
+        const id = createRuntimeUuid();
+        await update(current => {
+            if (current.quickActions.length >= maxQuickActions) return {};
+            return { quickActions: [...current.quickActions, { ...action, id }] };
+        });
+        if (currentSettingsOrigin(origin) && settings.value.quickActions.some(item => item.id === id)
+            && quickActionDrafts.get(action.id) === draft) discardActionDraft(action.id);
+    } catch {
+        if (currentSettingsOrigin(origin)) useSettingsSaveError();
+    } finally {
+        if (currentSettingsOrigin(origin)) recoveringAction.value = undefined;
+    }
+}
 const toolRegistry = useToolRegistry();
 const { catalog, favoriteModels, fetchModels, loadCachedModels, getFavoriteModels } = useModelStore();
 const toolToggleRows = computed(() =>

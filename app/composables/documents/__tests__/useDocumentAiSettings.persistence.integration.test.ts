@@ -230,3 +230,33 @@ it.each(['Remove', 'Duplicate'])('%s commits once in A even if its post-commit h
         await Dexie.delete(name);
     }
 });
+
+it.each(['Save as new', 'Discard draft'])('keeps a peer-deleted prompt until explicit %s', async choice => {
+    const { api, panel, prompt, button } = await openQuickActions();
+    try {
+        await prompt().setValue('My unpublished instructions');
+        await panel.get('[aria-label="Edit Make concise"]').trigger('click');
+        await prompt().setValue('My other edit');
+        const actions = api.settings.value.quickActions.filter(item => item.id !== 'improve');
+        await setKvByName(key, JSON.stringify({ quickActions: actions }));
+        await button('Done').trigger('click');
+        await vi.waitFor(() => expect(api.settings.value.quickActions[0]?.prompt).toBe('My other edit'));
+        await flushPromises();
+        expect(panel.text()).toContain('My unpublished instructions');
+        expect(api.settings.value.quickActions.map(item => item.id)).toEqual(actions.map(item => item.id));
+        await button(choice).trigger('click');
+        await vi.waitFor(() => expect(panel.find('.quick-action-recovery').exists()).toBe(false));
+        const { row } = await getKvRecordByName(key);
+        const saved = JSON.parse(row!.value!) as { quickActions: { id: string; prompt: string }[] };
+        expect(saved.quickActions.some(item => item.id === 'improve')).toBe(false);
+        expect(saved.quickActions[0]!.prompt).toBe('My other edit');
+        expect(saved.quickActions).toHaveLength(actions.length + Number(choice === 'Save as new'));
+        if (choice === 'Save as new') {
+            expect(saved.quickActions.at(-1)).toMatchObject({
+                label: 'Improve writing', prompt: 'My unpublished instructions', defaultScope: 'section',
+            });
+        } else {
+            expect(row!.value).not.toContain('My unpublished instructions');
+        }
+    } finally { panel.unmount(); }
+});
