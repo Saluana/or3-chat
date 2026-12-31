@@ -444,6 +444,8 @@ and Marketplace listings without the keyboard covering the list. Tap a field to
 type. Choosing Search, Find, Rename or Edit still takes you straight to the input.
 With workspace tabs enabled, opening a chat or document notification focuses
 its existing tab or opens a new one. Unsent text stays in the original tab.
+Repeated taps while an alert opens run its action once. If a new notification
+replaces the row before it opens, select the new alert to open it.
 
 Sidebar and tab resource selection stays within the mounted workspace shell.
 Direct chat/document URLs mount that shell immediately and use its initial
