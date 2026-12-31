@@ -91,6 +91,23 @@ it('discards a slow connection result after credentials change in flight', async
     expect(wizard.isTestingConnection.value).toBe(false);
 });
 
+it('defaults blank provider modes on resumed interactive steps', async () => {
+    const { wizard, session, fetchMock } = setup();
+    // Old disk sessions may still contain raw blank strings.
+    Object.assign(session.answers, {
+        syncProvider: 'postgresql', storageProvider: 'supabase',
+        postgresDatabaseUrl: 'postgresql://localhost/workspaces',
+        supabaseBucket: 'originals', supabaseServiceRoleKey: 'fixture',
+        postgresConnection: '', supabaseConnection: '  ', supabaseStorageTransfers: '',
+    });
+    fetchMock.mockImplementation(async () => Response.json({ session: wizard.session.value }));
+    for (const id of ['provider-auth', 'provider-sync', 'provider-storage']) {
+        wizard.currentStepId.value = id;
+        expect(await wizard.goToNextStep(), id).toBe(true);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
 it('catches Supabase setup mistakes before leaving the relevant step or sending a patch', async () => {
     const { wizard, fetchMock } = setup();
     wizard.updateAnswer('syncProvider', 'postgresql');

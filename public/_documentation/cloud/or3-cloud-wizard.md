@@ -8,7 +8,7 @@ This page documents the repository-local wizard for contributors and advanced
 custom-provider deployments. Normal local or VPS installations should use the
 managed `@or3/cloud` distribution documented in [Set up Cloud](/documentation/cloud/setup).
 
-The custom source flow also supports [PostgreSQL and Supabase](/documentation/cloud/provider-supabase). The wizard requests the pinned npm version unless you have a local sibling checkout. Build that checkout first if present. Choose local or TLS connections independently. The managed Docker profiles exclude these roles. The review hides credentials, including the database URL.
+The custom source flow also supports [PostgreSQL and Supabase](/documentation/cloud/provider-supabase). The wizard requests the pinned npm version unless you have a local sibling checkout. Build that checkout first if present. Choose local or TLS connections independently. Blank PostgreSQL and Supabase connection modes use local loopback. A blank transfer mode uses the standard gateway. The managed Docker profiles exclude these roles. The review hides credentials, including the database URL.
 
 ## Quick Start
 

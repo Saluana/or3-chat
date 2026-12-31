@@ -143,6 +143,31 @@ describe('or3 cloud wizard validation', () => {
             .issues).toContainEqual(expect.objectContaining({ stepId: 'provider-sync', field: 'postgresDatabaseUrl' }));
     });
 
+    it('defaults blank provider modes and rejects unknown settings at final validation', () => {
+        const prefill = (mode: string) => createDefaultAnswers({
+            instanceDir: '/tmp/or3',
+            existingEnv: {
+                OR3_AUTH_PROVIDER: 'supabase', OR3_SYNC_PROVIDER: 'postgresql',
+                NUXT_PUBLIC_STORAGE_PROVIDER: 'supabase',
+                OR3_POSTGRES_DATABASE_URL: 'postgresql://localhost/workspaces',
+                OR3_SUPABASE_URL: 'http://localhost:54321', OR3_SUPABASE_ANON_KEY: 'anon',
+                OR3_SUPABASE_SERVICE_ROLE_KEY: 'service', OR3_SUPABASE_BUCKET: 'originals',
+                OR3_ADMIN_PASSWORD: 'AdminPassword123',
+                OR3_POSTGRES_CONNECTION: mode, OR3_SUPABASE_CONNECTION: mode,
+                OR3_SUPABASE_STORAGE_TRANSFERS: mode,
+            },
+        });
+        const local = prefill('  ');
+        expect(validateAnswers(local).errors).toEqual([]);
+        expect(local).toMatchObject({
+            postgresConnection: 'local', supabaseConnection: 'local', supabaseStorageTransfers: 'standard',
+        });
+        const errors = validateAnswers(prefill('unknown')).errors.join();
+        for (const key of ['OR3_POSTGRES_DATABASE_URL', 'OR3_SUPABASE_URL', 'OR3_SUPABASE_STORAGE_TRANSFERS']) {
+            expect(errors).toContain(key);
+        }
+    });
+
     it('routes Supabase Storage without sync back to the provider switch', () => {
         const answers: WizardAnswers = {
             ...validRecommendedAnswers(), wizardMode: 'custom', syncProvider: 'postgresql',

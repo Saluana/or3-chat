@@ -15,12 +15,12 @@ export function validateSupabaseProviders(answers: WizardAnswers, errors: string
         errors.push('The local Supabase package requires a source installation. Choose a different Docker profile.');
     }
     if (database) {
-        if (!providerEndpoint(answers.postgresDatabaseUrl, 'database', answers.postgresConnection)) {
+        if (!providerEndpoint(answers.postgresDatabaseUrl, 'database', answers.postgresConnection?.trim() || 'local')) {
             errors.push('OR3_POSTGRES_DATABASE_URL must match the PostgreSQL connection mode.');
         }
     }
     if (auth || storage) {
-        if (!providerEndpoint(answers.supabaseUrl, 'api', answers.supabaseConnection)) {
+        if (!providerEndpoint(answers.supabaseUrl, 'api', answers.supabaseConnection?.trim() || 'local')) {
             errors.push(`Supabase ${auth ? 'Auth' : 'Storage'} requires OR3_SUPABASE_URL matching the API connection mode.`);
         }
     }
@@ -31,7 +31,7 @@ export function validateSupabaseProviders(answers: WizardAnswers, errors: string
     if (storage && !answers.syncEnabled) {
         errors.push('Supabase Storage needs data sync to verify attachments. Enable data sync or turn off file storage.');
     }
-    if (storage && !['standard', 'direct'].includes(answers.supabaseStorageTransfers ?? 'standard')) {
+    if (storage && !['standard', 'direct'].includes(answers.supabaseStorageTransfers?.trim() || 'standard')) {
         errors.push('OR3_SUPABASE_STORAGE_TRANSFERS must be standard or direct.');
     }
     if (auth && !answers.supabaseAnonKey?.trim()) {
