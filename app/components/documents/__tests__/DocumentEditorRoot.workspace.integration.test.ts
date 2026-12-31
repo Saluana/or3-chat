@@ -454,6 +454,41 @@ describe('mounted document editor workspace lifecycle', () => {
         }
     });
 
+    it('ignores a native image picker returning after a same-ID workspace switch', async () => {
+        vi.stubGlobal('Blob', NodeBlob);
+        vi.stubGlobal('Image', undefined);
+        vi.stubGlobal('requestAnimationFrame', vi.fn(() => 0));
+        const { dbB, idB, currentEditor } = await mountedWorkspaces(undefined, true);
+        const files = await import('~/db/files');
+        const intake = vi.spyOn(files, 'createOrRefFile');
+        const choose = () => (wrapper!.vm as unknown as { insertTools: { image: { run(): void } } }).insertTools.image.run();
+        const input = wrapper!.get('input[type="file"]');
+        const finish = async (name: string) => {
+            const image = new NodeBlob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82])], { type: 'image/png' });
+            Object.defineProperty(image, 'name', { value: name });
+            Object.defineProperty(input.element, 'files', { value: [image], configurable: true });
+            await input.trigger('change');
+            await Promise.all(intake.mock.results.map(result => result.value));
+            await flushPromises();
+        };
+        choose();
+        setActiveWorkspaceDb(idB);
+        await vi.waitFor(() => expect(currentEditor().getText()).toBe('B original body'));
+        await vi.waitFor(() => expect(currentEditor().isEditable).toBe(true));
+        await finish('workspace-A.png');
+        expect(await dbB.file_meta.count()).toBe(0);
+        expect(await dbB.file_blobs.count()).toBe(0);
+        expect(intake).not.toHaveBeenCalled();
+        choose();
+        await finish('workspace-B.png');
+        expect(intake).toHaveBeenCalledOnce();
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        const saved = await dbB.posts.get(documentId);
+        expect(saved?.content).toContain('workspace-B');
+        expect(saved?.content).not.toContain('workspace-A');
+    });
+
     it('does not commit an image intake after its originating editor unmounts', async () => {
         vi.stubGlobal('Blob', NodeBlob);
         vi.stubGlobal('Image', undefined);

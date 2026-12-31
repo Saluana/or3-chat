@@ -294,6 +294,9 @@ slider with a percentage, and left/center/right alignment buttons. Alignment is
 stored on the native `or3Image` node as `align` and defaults to center for older
 documents. The toolbar wraps within the document column at narrow widths.
 
+If you switch documents or workspaces while the image picker is open, its
+selection is ignored. Open the picker again in the destination document.
+
 Image intake uses the file API ownership callback bound to the mounted editor, document, database, account and workspace generation. An upload paused before commit is canceled if its editor closes or changes scope. A local storage rejection shows a persistent "Image could not be added" banner and leaves the document intact; selecting the file again retries intake. The file API and its transaction contracts are unchanged.
 
 ## Titles for documents created from messages

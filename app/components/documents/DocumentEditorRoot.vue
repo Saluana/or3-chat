@@ -304,7 +304,7 @@
             </Transition>
         </div>
 
-        <input ref="imageInput" hidden tabindex="-1" aria-hidden="true" type="file" accept="image/*" multiple @change="onImageInput" />
+        <input ref="imageInput" hidden tabindex="-1" aria-hidden="true" type="file" accept="image/*" multiple @change="onImageInput" @cancel="cancelImagePicker" />
 
         <AppModal v-model:open="linkDialogOpen" title="Edit link" description="Add a safe web address to the selected text.">
             <template #default>
@@ -1822,7 +1822,7 @@ const insertTools = computed(() => ({
     ordered: toggleTool('ordered', 'Numbered list', icons.orderedList, 'orderedList', chain => chain.toggleOrderedList()),
     tasks: toggleTool('tasks', 'Task list', icons.taskList, 'taskList', chain => chain.toggleTaskList()),
     quote: toggleTool('quote', 'Quote', icons.quote, 'blockquote', chain => chain.toggleBlockquote()),
-    image: { id: 'image', label: 'Image', icon: icons.image, run: () => imageInput.value?.click() },
+    image: { id: 'image', label: 'Image', icon: icons.image, run: openImagePicker },
     codeBlock: { id: 'codeblock', label: 'Code block', icon: icons.codeBlock, run: editorCommand(chain => chain.toggleCodeBlock()) },
     divider: { id: 'divider', label: 'Divider', icon: icons.divider, run: editorCommand(chain => chain.setHorizontalRule()) },
     table: { id: 'table', label: 'Table', icon: icons.table, run: openTableDialog },
@@ -1997,9 +1997,21 @@ function insertTable() {
     editorStateVersion.value += 1;
 }
 
+// The native chooser can outlive a document or workspace switch. Capture
+// its owner before the picker opens, not when file storage starts.
+let imagePickerCurrent: (() => boolean) | undefined;
+function openImagePicker() {
+    imagePickerCurrent = revisionOrigin().isCurrent;
+    imageInput.value?.click();
+}
+function cancelImagePicker() {
+    imagePickerCurrent = undefined;
+}
 function onImageInput(event: Event) {
     const input = event.target as HTMLInputElement;
-    void insertFiles([...(input.files ?? [])]);
+    const current = imagePickerCurrent;
+    cancelImagePicker();
+    if (!current || current()) void insertFiles([...(input.files ?? [])]);
     input.value = '';
 }
 
