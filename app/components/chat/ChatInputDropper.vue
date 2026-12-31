@@ -2899,18 +2899,30 @@ const performSend = async (
         }
         if (!accepted || !submission.result) return acceptance;
         const sendResult = submission.result;
-        if (!sameScope) return await sendResult;
-        void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
-        if (!ownsDraft || !sameView) return await sendResult;
+        if (sameScope) void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
+        if (!ownsDraft) return await sendResult;
         const clearedRevision = composerRevision;
         const clearedThread = props.threadId;
         try {
             const result = await sendResult;
             if (result.status === 'failed' && result.recoverPrompt &&
-                (submittedText || submittedQuotes.length || submittedLargeTexts.length) &&
-                !componentDisposed && submittedWorkspaceGeneration === getWorkspaceGeneration() &&
-                submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
-                props.threadId === clearedThread && !agentMode.value) {
+                (submittedText || submittedQuotes.length || submittedLargeTexts.length)) {
+                const stillOwnsEditor = sameView && !componentDisposed && !agentMode.value &&
+                    submittedWorkspaceGeneration === getWorkspaceGeneration() &&
+                    submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
+                    props.threadId === clearedThread;
+                if (!stillOwnsEditor) {
+                    // The missing-row check can precede a slow error hook. Never
+                    // touch the replacement editor or revive removed history.
+                    const db = submittedScope.db;
+                    const originThread = submittedThreadId ?? (sameView ? clearedThread : undefined);
+                    const messageId = result.userMessageId;
+                    if (db && messageId && await db.transaction('r', db.threads, db.messages, async () =>
+                        !(originThread && (await db.threads.get(originThread))?.deleted) &&
+                        !await db.messages.get(messageId)
+                    ).catch(() => false)) await archive();
+                    return result;
+                }
                 if (!untouched || composerRevision !== clearedRevision || hasSendableDraft.value || promptText.value) {
                     // The confirmed missing turn has no saved Retry target.
                     // Keep its original draft separate from subsequent typing.

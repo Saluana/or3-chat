@@ -1912,7 +1912,7 @@ describe('ChatInputDropper', () => {
         }
     });
 
-    it.each(['before acceptance', 'during streaming', 'ordinary failure'] as const)(
+    it.each(['before acceptance', 'during streaming', 'ordinary failure', 'workspace', 'unmount', 'deleted'] as const)(
         'keeps the next draft and archives a confirmed missing turn only (%s)', async timing => {
             const previous = process.client; process.client = true;
             const workspace = crypto.randomUUID();
@@ -1920,6 +1920,8 @@ describe('ChatInputDropper', () => {
             const drafts = useWorkspaceTabDrafts();
             const tabId = crypto.randomUUID();
             const admission = deferred<SendResult>(), terminal = deferred<SendResult>();
+            const other = crypto.randomUUID();
+            let destination: typeof db | undefined;
             const wrapper = mountComposer({
                 props: { loading: false, tabId, threadId: 'lost-turn' },
                 attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>, accepted: Promise<SendResult>): void }) =>
@@ -1943,17 +1945,32 @@ describe('ChatInputDropper', () => {
                 }
                 vm.captureDraft();
                 await drafts.flush();
-                terminal.resolve({ status: 'failed', requestId: 'r', userMessageId: 'u',
-                    reason: 'stream_error', error: 'failed', recoverPrompt: timing !== 'ordinary failure' ? true : undefined });
+                // The turn was confirmed missing before the error hook awaited.
+                const failure: SendResult = { status: 'failed', requestId: 'r', userMessageId: 'u',
+                    reason: 'stream_error', error: 'failed', recoverPrompt: timing !== 'ordinary failure' ? true : undefined };
+                if (timing === 'workspace' || timing === 'deleted') {
+                    if (timing === 'deleted') await db.threads.put({ id: 'lost-turn', title: 'Deleted',
+                        created_at: 1, updated_at: 1, clock: 1, deleted: true,
+                        pinned: false, forked: false, status: 'active' });
+                    destination = setActiveWorkspaceDb(other); await destination.open();
+                }
+                if (timing === 'unmount') wrapper.unmount();
+                terminal.resolve(failure);
                 await send;
-                expect(editor.getText()).toBe('Next draft');
+                if (destination) {
+                    expect(await drafts.listVersions()).toHaveLength(0);
+                    setActiveWorkspaceDb(workspace);
+                }
+                if (timing !== 'unmount') expect(editor.getText()).toBe('Next draft');
                 expect(drafts.read(tabId)?.text).toBe('Next draft');
                 const copies = (await drafts.listVersions()).filter(row => row.tab_id === tabId && !drafts.isComposerVersion(row));
-                if (timing === 'ordinary failure') expect(copies).toHaveLength(0);
+                if (timing === 'ordinary failure' || timing === 'deleted') expect(copies).toHaveLength(0);
                 else expect(copies.map(row => row.draft)).toMatchObject([{ text: 'Original request', editorJson: original }]);
-                expect(wrapper.emitted('send')).toHaveLength(1);
+                if (timing !== 'unmount') expect(wrapper.emitted('send')).toHaveLength(1);
             } finally {
-                wrapper.unmount(); await clearDraftFixtures(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
+                if (timing !== 'unmount') wrapper.unmount();
+                await clearDraftFixtures(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
+                evictWorkspaceDb(other); if (destination) await Dexie.delete(destination.name);
                 await Dexie.delete(db.name); process.client = previous;
             }
         }
