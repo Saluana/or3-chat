@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { generateProviderHostContract } from '../generate-provider-host-contracts';
 import { resolveQualificationProvider } from '../test/workspace-cloud-providers';
 
 // Qualification must not substitute a sibling for installed bytes, accept a
@@ -39,4 +40,16 @@ describe('installed cloud qualification', () => {
         else await writeFile(join(installed, 'package.json'), JSON.stringify({ name: kind === 'wrong-name' ? 'wrong-provider' : 'or3-provider-sqlite', version: kind === 'wrong-version' ? '0.0.13' : '0.0.14' }));
         await expect(resolveQualificationProvider(app, 'or3-provider-sqlite', false, {})).rejects.toThrow(/installed|pin|package/i);
     });
+});
+
+it('generates the same inbox registration contract for named and namespace host imports', async () => {
+    const { installed } = await fixture();
+    const src = join(installed, 'src');
+    await mkdir(src);
+    const file = join(src, 'register.ts');
+    await writeFile(file, "import { registerInboxStore } from '~~/server/mcp/store';");
+    const named = generateProviderHostContract(installed);
+    expect(named).toContain('export declare const registerInboxStore: (item: unknown) => void;');
+    await writeFile(file, "import * as inbox from '~~/server/mcp/store'; inbox.registerInboxStore({});");
+    expect(generateProviderHostContract(installed)).toBe(named);
 });

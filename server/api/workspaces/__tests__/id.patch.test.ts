@@ -1,124 +1,71 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { H3Event } from 'h3';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+    invalidateSession,
+    requireCan,
+    resetWorkspaceRoute,
+    resolveSessionContext,
+    store,
+    workspaceEvent,
+    workspaceSession,
+} from './route-fixture';
 
-const readBodyMock = vi.fn();
-const getRouterParamMock = vi.fn();
-
-vi.mock('h3', () => ({
-    getRequestHeader: () => undefined,
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: (...args: unknown[]) => readBodyMock(...args),
-    getRouterParam: (...args: unknown[]) => getRouterParamMock(...args),
-    getHeader: (event: H3Event, key: string) => event.node?.req?.headers?.[key],
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
-
-const requireWorkspaceSessionMock = vi.fn();
-const resolveTargetWorkspaceSessionMock = vi.fn();
-const updateWorkspaceMock = vi.fn();
-const requireCanMock = vi.fn();
-vi.mock('../_helpers', () => ({
-    requireWorkspaceSession: (...args: unknown[]) => requireWorkspaceSessionMock(...args),
-    resolveTargetWorkspaceSession: (...args: unknown[]) =>
-        resolveTargetWorkspaceSessionMock(...args),
-    resolveWorkspaceStore: () => ({
-        updateWorkspace: (...args: unknown[]) => updateWorkspaceMock(...args),
-    }),
-}));
-vi.mock('../../../auth/can', () => ({
-    requireCan: (...args: unknown[]) => requireCanMock(...args),
-}));
-const invalidateSharedSessionCacheForIdentityMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
-    invalidateSharedSessionCacheForIdentity: (...args: unknown[]) =>
-        invalidateSharedSessionCacheForIdentityMock(...args),
-}));
-vi.mock('#imports', () => ({
-    useRuntimeConfig: () => ({ sync: { provider: 'test-sync' }, public: { sync: { provider: 'test-sync' } } }),
-}));
-
-function makeEvent(): H3Event {
-    return { context: {} } as H3Event;
-}
+const { default: handler } = await import('../[id].patch');
+const patch = (body: unknown) => handler(workspaceEvent('PATCH', body, 'ws-2'));
 
 describe('PATCH /api/workspaces/:id', () => {
-    it('rejects invalid field types and oversized bodies', async () => {
-        const handler = (await import('../[id].patch')).default;
-        readBodyMock.mockResolvedValue({ name: 123 });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
-        readBodyMock.mockResolvedValue({ name: 'a'.repeat(9000) });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 413 });
+    beforeEach(() => {
+        resetWorkspaceRoute();
+        resolveSessionContext.mockResolvedValue({ ...workspaceSession(), provider: 'basic-auth' });
     });
 
-    beforeEach(() => {
-        readBodyMock.mockReset();
-        getRouterParamMock.mockReset().mockReturnValue('ws-2');
-        invalidateSharedSessionCacheForIdentityMock.mockReset();
-        requireWorkspaceSessionMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            provider: 'basic-auth',
-            providerUserId: 'provider-user-1',
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
-            role: 'owner',
-        });
-        resolveTargetWorkspaceSessionMock.mockReset().mockImplementation(
-            async (session: Record<string, unknown>, _store: unknown, workspaceId: string) => ({
-                ...session,
-                workspace: { id: workspaceId, name: 'Workspace 2' },
-                role: 'owner',
-            })
-        );
-        updateWorkspaceMock.mockReset().mockResolvedValue(undefined);
-        requireCanMock.mockReset();
+    it('rejects invalid field types and oversized bodies', async () => {
+        await expect(patch({ name: 123 })).rejects.toMatchObject({ statusCode: 400 });
+        await expect(patch({ name: 'a'.repeat(9000) })).rejects.toMatchObject({ statusCode: 413 });
+        expect(store.updateWorkspace).not.toHaveBeenCalled();
     });
 
     it('validates workspace id extraction', async () => {
-        const handler = (await import('../[id].patch')).default as (event: H3Event) => Promise<unknown>;
-        getRouterParamMock.mockReturnValue(undefined);
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
+        await expect(handler(workspaceEvent('PATCH', { name: 'Name' }))).rejects.toMatchObject({
+            statusCode: 400,
+            statusMessage: 'Workspace id is required',
+        });
+        expect(store.updateWorkspace).not.toHaveBeenCalled();
     });
 
     it('validates name and description limits', async () => {
-        const handler = (await import('../[id].patch')).default as (event: H3Event) => Promise<unknown>;
+        await expect(patch({ name: '   ' })).rejects.toMatchObject({ statusCode: 400 });
+        await expect(patch({ name: 'n'.repeat(101) })).rejects.toMatchObject({ statusCode: 400 });
+        await expect(patch({ name: 'ok', description: 'd'.repeat(1001) })).rejects.toMatchObject({ statusCode: 400 });
+        expect(store.updateWorkspace).not.toHaveBeenCalled();
+    });
 
-        readBodyMock.mockResolvedValue({ name: '   ' });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
+    it('does not grant writes to an active owner who can only view the target', async () => {
+        store.listUserWorkspaces.mockResolvedValue([
+            { id: 'ws-2', name: 'Workspace 2', role: 'viewer' },
+        ]);
 
-        readBodyMock.mockResolvedValue({ name: 'n'.repeat(101) });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
-
-        readBodyMock.mockResolvedValue({ name: 'ok', description: 'd'.repeat(1001) });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
+        await expect(patch({ name: 'Name' })).rejects.toMatchObject({ statusCode: 403 });
+        expect(store.updateWorkspace).not.toHaveBeenCalled();
+        expect(invalidateSession).not.toHaveBeenCalled();
     });
 
     it('trims inputs and updates workspace with exact payload', async () => {
-        const handler = (await import('../[id].patch')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ name: '  Name  ', description: '  Desc  ' });
-
-        await expect(handler(makeEvent())).resolves.toEqual({ ok: true });
-        expect(requireCanMock).toHaveBeenCalledWith(
+        await expect(patch({ name: '  Name  ', description: '  Desc  ' })).resolves.toEqual({ ok: true });
+        expect(store.listUserWorkspaces).toHaveBeenCalledWith('user-1');
+        expect(requireCan).toHaveBeenCalledWith(
             expect.objectContaining({
                 workspace: expect.objectContaining({ id: 'ws-2' }),
             }),
             'workspace.write',
             { kind: 'workspace', id: 'ws-2' }
         );
-
-        expect(updateWorkspaceMock).toHaveBeenCalledWith({
+        expect(store.updateWorkspace).toHaveBeenCalledWith({
             userId: 'user-1',
             workspaceId: 'ws-2',
             name: 'Name',
             description: 'Desc',
         });
-        expect(invalidateSharedSessionCacheForIdentityMock).toHaveBeenCalledWith({
+        expect(invalidateSession).toHaveBeenCalledWith({
             provider: 'basic-auth',
             providerUserId: 'provider-user-1',
             storeId: 'test-sync',
@@ -126,18 +73,17 @@ describe('PATCH /api/workspaces/:id', () => {
     });
 
     it('returns 401 when helper session has no user', async () => {
-        const handler = (await import('../[id].patch')).default as (event: H3Event) => Promise<unknown>;
-        requireWorkspaceSessionMock.mockResolvedValue({ authenticated: true, user: undefined });
-        readBodyMock.mockResolvedValue({ name: 'Name' });
+        resolveSessionContext.mockResolvedValue(workspaceSession(null));
 
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
+        await expect(patch({ name: 'Name' })).rejects.toMatchObject({ statusCode: 401 });
+        expect(store.listUserWorkspaces).not.toHaveBeenCalled();
+        expect(store.updateWorkspace).not.toHaveBeenCalled();
     });
 
     it('propagates store errors', async () => {
-        const handler = (await import('../[id].patch')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ name: 'Name' });
-        updateWorkspaceMock.mockRejectedValue(new Error('update failed'));
+        store.updateWorkspace.mockRejectedValue(new Error('update failed'));
 
-        await expect(handler(makeEvent())).rejects.toThrow('update failed');
+        await expect(patch({ name: 'Name' })).rejects.toThrow('update failed');
+        expect(invalidateSession).not.toHaveBeenCalled();
     });
 });

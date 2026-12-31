@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto';
 import { Blob as NodeBlob } from 'node:buffer';
-import Dexie from 'dexie';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installTestHooks } from './fixtures/hooks';
+import { isolatedDatabase } from './fixtures/workspace';
+import { imageMeta } from './fixtures/files';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Or3DB, getDefaultDb } from '~/db/client';
 import { getHookBridge, _resetHookBridge } from '~/core/sync/hook-bridge';
 import { _resetHLC } from '~/core/sync/hlc';
@@ -17,22 +19,6 @@ import type { SnapshotResponse } from '~~/shared/sync/types';
 import type { FileMeta, Post } from '../schema';
 import { mergeWorkspaceItemMetadata } from '~~/shared/posts/workspace-item';
 import { workspaceRevision } from '~~/shared/posts/workspace-revision';
-
-const hooksMock = vi.hoisted(() => ({
-    doAction: vi.fn(async () => undefined),
-    applyFilters: vi.fn(async (_name: string, value: unknown) => value),
-    applyFiltersSync: vi.fn((_: string, value: string[]) => value),
-}));
-
-vi.mock('~/core/hooks/useHooks', () => ({
-    useHooks: () => ({
-        doAction: hooksMock.doAction,
-        applyFilters: hooksMock.applyFilters,
-        _engine: {
-            applyFiltersSync: hooksMock.applyFiltersSync,
-        },
-    }),
-}));
 
 const HASH_A = `sha256:${'a'.repeat(64)}`;
 const HASH_B = `sha256:${'b'.repeat(64)}`;
@@ -61,55 +47,25 @@ function docPost(
     };
 }
 
-function fileMeta(
-    hash: string,
-    overrides: Partial<FileMeta> & { kind?: string } = {}
-): FileMeta {
-    return {
-        hash,
-        name: `${hash.slice(-4)}.png`,
-        mime_type: 'image/png',
-        kind: 'image',
-        size_bytes: 100,
-        ref_count: 0,
-        created_at: 10,
-        updated_at: 10,
-        deleted: false,
-        clock: 1,
-        ...overrides,
-    } as FileMeta;
+function fileMeta(hash: string, overrides: Partial<FileMeta> = {}): FileMeta {
+    return imageMeta(hash, {
+        name: `${hash.slice(-4)}.png`, created_at: 10, updated_at: 10, ...overrides,
+    });
 }
 
-async function openFreshDb(): Promise<Or3DB> {
-    const db = new Or3DB(`or3-test-derived-${crypto.randomUUID()}`);
-    await db.open();
-    return db;
-}
+const freshDb = () => isolatedDatabase('or3-test-derived').open();
 
 describe('derived index maintenance', () => {
-    const databases: Or3DB[] = [];
-
     beforeEach(() => {
-        hooksMock.doAction.mockClear();
-        hooksMock.applyFilters.mockClear();
+        installTestHooks();
         _resetHLC();
         _resetHookBridge();
     });
 
-    afterEach(async () => {
+    afterEach(() => {
         _resetHookBridge();
         _resetHLC();
-        for (const db of databases.splice(0)) {
-            db.close();
-            await Dexie.delete(db.name);
-        }
     });
-
-    async function freshDb(): Promise<Or3DB> {
-        const db = await openFreshDb();
-        databases.push(db);
-        return db;
-    }
 
     it('updates explorer state for dotted metadata diffs emitted by put', async () => {
         const db = await freshDb();
@@ -124,9 +80,9 @@ describe('derived index maintenance', () => {
     });
 
     it('backfills and maintains explorer keys without changing canonical post revisions', async () => {
-        const name = `or3-explorer-index-${crypto.randomUUID()}`;
-        const legacy = new Dexie(name);
-        const schema = new Or3DB(name);
+        const database = isolatedDatabase('or3-explorer-index');
+        const legacy = database.legacy();
+        const schema = new Or3DB(legacy.name);
         const stores = Object.fromEntries(schema.tables.map(table => [
             table.name,
             [table.schema.primKey.src, ...table.schema.indexes.map(index => index.src)]
@@ -140,7 +96,7 @@ describe('derived index maintenance', () => {
         await legacy.table('current_threads').bulkPut([compacted, { id: 'parent', summary_message_id: null }]);
         legacy.close();
 
-        const aborted = new Or3DB(name);
+        const aborted = new Or3DB(legacy.name);
         aborted.version(36).stores({}).upgrade(() => { throw new Error('Abort explorer index upgrade'); });
         await expect(aborted.open()).rejects.toThrow('Abort explorer index upgrade');
         aborted.close();
@@ -148,9 +104,7 @@ describe('derived index maintenance', () => {
         expect(await legacy.table('current_posts').get(doc.id)).toStrictEqual(doc);
         legacy.close();
 
-        const db = new Or3DB(name);
-        databases.push(db);
-        await db.open();
+        const db = await database.open();
         expect(await db.threads.orderBy('summary_message_id').primaryKeys()).toEqual(['compacted']);
         expect(await db.threads.get('compacted')).toEqual(compacted);
         const key = ['active', 'document', 10, doc.title, doc.id, '', 'full', 1];
@@ -171,14 +125,14 @@ describe('derived index maintenance', () => {
     // Local ownership keys must backfill legacy data, follow bulk/remote writes,
     // ignore forged projections, roll back atomically and never enter sync payloads.
     it('upgrades and maintains local project membership lookup keys', async () => {
-        const name = `or3-project-index-${crypto.randomUUID()}`;
-        const legacy = new Dexie(name);
+        const database = isolatedDatabase('or3-project-index');
+        const legacy = database.legacy();
         legacy.version(25).stores({ projects: 'id, name, clock, created_at, updated_at' });
         await legacy.open();
         const row = { id: 'legacy-project', name: 'Legacy', data: JSON.stringify(['chat', { id: 'doc', kind: 'doc' }]),
             clock: 7, created_at: 1, updated_at: 1, deleted: false };
         await legacy.table('projects').put(row); legacy.close();
-        const db = new Or3DB(name); databases.push(db); await db.open();
+        const db = await database.open();
         expect(await db.projects.where('chat_ids').equals('chat').primaryKeys()).toEqual(['legacy-project']);
         expect((await db.projects.get(row.id))?.clock).toBe(7);
         await db.projects.update(row.id, { data: [{ id: 'new-chat' }] });
@@ -200,8 +154,8 @@ describe('derived index maintenance', () => {
     });
 
     it('upgrades a real v14 database without touching canonical fields', async () => {
-        const name = `or3-test-derived-upgrade-${crypto.randomUUID()}`;
-        const legacy = new Dexie(name);
+        const database = isolatedDatabase('or3-test-derived-upgrade');
+        const legacy = database.legacy();
         legacy.version(14).stores({
             posts: V15_POSTS_STORES,
             file_meta: V15_FILE_META_STORES,
@@ -243,9 +197,7 @@ describe('derived index maintenance', () => {
         ]);
         legacy.close();
 
-        const db = new Or3DB(name);
-        databases.push(db);
-        await db.open();
+        const db = await database.open();
         expect(db.verno).toBe(35);
         expect(await db.snapshot_staging.count()).toBe(0);
 
@@ -638,8 +590,8 @@ describe('derived index maintenance', () => {
     });
 
     it.each([16, 18, 19])('preserves outbox rows from schema %i and keeps them queryable across reopen', async (sourceVersion) => {
-        const name = `or3-test-readyat-upgrade-${crypto.randomUUID()}`;
-        const legacy = new Dexie(name);
+        const database = isolatedDatabase('or3-test-readyat-upgrade');
+        const legacy = database.legacy();
         legacy.version(sourceVersion).stores({
             pending_ops: sourceVersion >= 19
                 ? 'id, status, [status+readyAt+createdAt+id]'
@@ -693,9 +645,7 @@ describe('derived index maintenance', () => {
         if (sourceVersion >= 18) await legacy.table('snapshot_staging').put(sentinel);
         legacy.close();
 
-        const db = new Or3DB(name);
-        databases.push(db);
-        await db.open();
+        const db = await database.open();
         expect(db.verno).toBe(35);
         if (sourceVersion >= 18) expect(await db.snapshot_staging.get('__active__')).toEqual(sentinel);
 
@@ -741,9 +691,7 @@ describe('derived index maintenance', () => {
         expect(dueRetry.map((op) => op.id)).toEqual(['legacy-due']);
 
         db.close();
-        const reopened = new Or3DB(name);
-        databases.push(reopened);
-        await reopened.open();
+        const reopened = await database.open();
         expect(await reopened.pending_ops.get('legacy-missing-time')).toMatchObject({
             readyAt: 0,
         });
@@ -826,6 +774,7 @@ describe('derived index maintenance', () => {
 
 describe('default database hooks', () => {
     it('installs derived hooks on the module default database', async () => {
+        installTestHooks();
         const db = getDefaultDb();
         await db.open();
         try {

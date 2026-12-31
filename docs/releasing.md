@@ -23,13 +23,21 @@ The detailed acceptance inventory is the [Cloud release checklist](cloud-release
 
 ## CI lanes
 
+After checkout, local actions in `.github/actions` share the frozen install,
+read-only Bun cache restore and Chromium setup. Keep registry credentials,
+cache writes and release permissions in the calling workflows. When changing
+these actions, run the workflow and browser setup tests in
+`packages/or3-cloud/test/security-assets.test.ts`.
+
 The **Checks** workflow (`.github/workflows/tests.yml`) separates a fast source
 gate from compatibility checks and from image publication:
 
 - **Core checks** is the blocking gate: type-check, core tests, changed-file
-  lint, documentation, and banned-import checks. Chat/OpenAI browser harnesses
-  run for application, auth, shared/runtime, harness, or dependency changes,
-  and on manual dispatch; docs-only and CLI-only changes skip them.
+  lint, documentation, Vitest project discovery, and banned-import checks. The
+  Chat tools browser job also runs the offline Home widget containment checks.
+  Chat and OpenAI browser harnesses run for application, auth, shared runtime,
+  harness or dependency changes and on manual dispatch. Docs-only and CLI-only
+  changes skip them.
 - **Contracts and compatibility** runs in parallel: script and release-policy
   tests, Cloud package contracts, and plugin compatibility checks. It does not
   gate development images.

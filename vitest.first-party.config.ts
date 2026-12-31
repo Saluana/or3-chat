@@ -1,6 +1,6 @@
 // Opt in with OR3_TEST_PLUGIN_ROOT=/path/to/trusted/checkouts bun run vitest run --config vitest.first-party.config.ts
 import { resolve } from 'node:path';
-import config from './vitest.config.ts';
+import config, { appSetup } from './vitest.config.ts';
 
 const root = process.env.OR3_TEST_PLUGIN_ROOT;
 if (!root) throw new Error('Set OR3_TEST_PLUGIN_ROOT to a trusted first-party checkout directory.');
@@ -20,6 +20,7 @@ export default {
     },
     test: {
         ...config.test,
+        setupFiles: appSetup,
         maxWorkers: 1,
         projects: [
             {

@@ -1,4 +1,5 @@
 /** The hosted app's agent surfaces: connection cards and the admin switch. */
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { harnessName } from '~~/shared/agents/names';
@@ -19,10 +20,6 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-vi.mock('~/composables/useIcon', async () => {
-    const { ref } = await import('vue');
-    return { useIcon: (name: string) => ref(name) };
-});
 let visible = true;
 vi.mock('~/composables/agents/useAgentAccess', async () => {
     const { ref } = await import('vue');

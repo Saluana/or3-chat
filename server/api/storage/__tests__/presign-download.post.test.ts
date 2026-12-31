@@ -1,51 +1,29 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import {
-    resetStorageSession,
+    checkStorageControl,
+    makeEvent,
+    readBodyMock,
+    resetStorageControl,
+    setResponseHeaderMock,
     resolveSessionContextMock,
     requireCanMock,
-    isSsrAuthEnabledMock,
-    isStorageEnabledMock,
     getActiveStorageGatewayAdapterMock,
 } from './control-fixture';
 import { checkPresignBodyBounds } from './presign-bounds';
-
-const { readBodyMock, setResponseHeaderMock, setHeaderMock } = vi.hoisted(() => ({
-    readBodyMock: vi.fn(),
-    setResponseHeaderMock: vi.fn(),
-    setHeaderMock: vi.fn(),
-}));
-
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: readBodyMock,
-    getHeader: (event: { node?: { req?: { headers?: Record<string, string | undefined> } } }, name: string) =>
-        event.node?.req?.headers?.[name.toLowerCase()],
-    setResponseHeader: setResponseHeaderMock,
-    setHeader: setHeaderMock,
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-            statusMessage?: string;
-        };
-        err.statusCode = opts.statusCode;
-        err.statusMessage = opts.statusMessage;
-        return err;
-    },
-}));
 
 vi.mock('../../../utils/storage/workspace-access', () => ({ requireStorageWorkspaceAccess: vi.fn() }));
 
 const checkSyncRateLimitMock = vi.fn();
 const recordSyncRequestMock = vi.fn();
 vi.mock('../../../utils/sync/rate-limiter', () => ({
-    checkSyncRateLimit: checkSyncRateLimitMock as any,
-    recordSyncRequest: recordSyncRequestMock as any,
+    checkSyncRateLimit: checkSyncRateLimitMock,
+    recordSyncRequest: recordSyncRequestMock,
 }));
 
 const recordDownloadStartMock = vi.fn();
 vi.mock('../../../utils/storage/metrics', () => ({
-    recordDownloadStart: recordDownloadStartMock as any,
+    recordDownloadStart: recordDownloadStartMock,
 }));
 
 const presignDownloadMock = vi.fn();
@@ -55,10 +33,6 @@ vi.mock('../../../sync/gateway/registry', () => ({
         queryCanonicalStorage: queryCanonicalStorageMock,
     }),
 }));
-
-function makeEvent(): H3Event {
-    return { context: {}, node: { req: { headers: {} } } } as H3Event;
-}
 
 function makeValidBody() {
     return {
@@ -70,11 +44,14 @@ function makeValidBody() {
 }
 
 describe('POST /api/storage/presign-download', () => {
-    beforeEach(() => {
-        readBodyMock.mockReset();
-        setResponseHeaderMock.mockReset();
-        setHeaderMock.mockReset();
-        resetStorageSession();
+    let handler: (event: H3Event) => Promise<unknown>;
+
+    checkStorageControl(event => handler(event), makeValidBody);
+
+    afterEach(() => { vi.useRealTimers(); });
+
+    beforeEach(async () => {
+        resetStorageControl();
         checkSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true, remaining: 10 });
         recordSyncRequestMock.mockReset();
         recordDownloadStartMock.mockReset();
@@ -95,42 +72,20 @@ describe('POST /api/storage/presign-download', () => {
             url: 'https://download.example',
             expiresAt: 9_999,
         });
-        getActiveStorageGatewayAdapterMock.mockReset().mockReturnValue({
+        getActiveStorageGatewayAdapterMock.mockReturnValue({
             id: 'adapter-1',
-            presignDownload: presignDownloadMock as any,
+            presignDownload: presignDownloadMock,
         });
-    });
-
-    it('rejects a grant captured by another editor before dispatch', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
-        const event = makeEvent();
-        event.node.req.headers['x-or3-account-id'] = 'previous-editor';
-        readBodyMock.mockResolvedValue(makeValidBody());
-        await expect(handler(event)).rejects.toMatchObject({ statusCode: 401 });
-        expect(getActiveStorageGatewayAdapterMock).not.toHaveBeenCalled();
-    });
-
-    it('returns 404 when auth or storage flags are disabled', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
-
-        isSsrAuthEnabledMock.mockReturnValue(false);
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
-
-        isSsrAuthEnabledMock.mockReturnValue(true);
-        isStorageEnabledMock.mockReturnValue(false);
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
+        handler = (await import('../presign-download.post')).default;
     });
 
     it('returns 400 for body schema failures', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ workspace_id: 'ws-1' });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
     });
 
     it('returns 400 for invalid expires_in_ms bounds/type', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
-
         readBodyMock.mockResolvedValue({ ...makeValidBody(), expires_in_ms: 0 });
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
 
@@ -142,14 +97,12 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('returns 400 for invalid disposition values', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ ...makeValidBody(), disposition: 'attachment; filename="x"' });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
     });
 
     it('returns 400 for a non-canonical hash', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ ...makeValidBody(), hash: 'raw-object-key' });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
@@ -157,7 +110,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('returns 401 when session is unauthenticated', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         resolveSessionContextMock.mockResolvedValue({ authenticated: false });
 
@@ -165,7 +117,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('returns 403 when workspace.read fails', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         requireCanMock.mockImplementation(() => {
             const err = new Error('Forbidden') as Error & { statusCode: number };
@@ -179,7 +130,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('returns 429 and Retry-After when rate limited', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         checkSyncRateLimitMock.mockReturnValue({ allowed: false, retryAfterMs: 1900 });
 
@@ -190,7 +140,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('returns 500 when adapter is missing', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         getActiveStorageGatewayAdapterMock.mockReturnValue(null);
 
@@ -198,7 +147,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('returns a generic 404 for missing, soft-deleted, or pending metadata', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
 
         for (const items of [
@@ -231,7 +179,6 @@ describe('POST /api/storage/presign-download', () => {
     it('uses provider expiresAt when provided', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-02-06T12:00:00.000Z'));
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         const now = Date.now();
         for (const [provider, expiresAt] of [
@@ -244,14 +191,11 @@ describe('POST /api/storage/presign-download', () => {
                 url: 'https://download.example', expiresAt, storageId: 'storage-live', disposition: 'attachment',
             });
         }
-
-        vi.useRealTimers();
     });
 
     it('falls back to default expiry when provider omits expiresAt', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-02-06T12:00:00.000Z'));
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         presignDownloadMock.mockResolvedValue({
             url: 'https://download.example',
@@ -264,12 +208,9 @@ describe('POST /api/storage/presign-download', () => {
             storageId: 'storage-live',
             disposition: 'attachment',
         });
-
-        vi.useRealTimers();
     });
 
     it('records metrics and rate limit accounting on success', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
 
         await handler(makeEvent());
@@ -279,7 +220,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('forwards expiry/disposition to adapter', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         const body = makeValidBody();
         readBodyMock.mockResolvedValue(body);
 
@@ -303,7 +243,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('forces generic files to inert attachment downloads despite caller hints', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue({ ...makeValidBody(), disposition: 'inline', file_kind_capability: 'v1' });
         queryCanonicalStorageMock.mockResolvedValue({
             items: [{
@@ -330,7 +269,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('returns 426 before presigning a generic file for an older reader', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         queryCanonicalStorageMock.mockResolvedValue({
             items: [{
                 kind: 'metadata',
@@ -354,7 +292,6 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     it('passes through download method/headers/storageId from adapter response', async () => {
-        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
         presignDownloadMock.mockResolvedValue({
             url: '/api/storage/fs/download?token=abc',
@@ -375,8 +312,7 @@ describe('POST /api/storage/presign-download', () => {
     });
 
     checkPresignBodyBounds({
-        load: async () => (await import('../presign-download.post')).default,
-        readBodyMock,
+        handler: event => handler(event),
         makeValidBody,
         presignMock: presignDownloadMock,
     });

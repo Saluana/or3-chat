@@ -1,5 +1,6 @@
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { computed, defineComponent, nextTick, ref } from 'vue';
+import { defineComponent, nextTick, ref } from 'vue';
 import { shallowMount, type VueWrapper } from '@vue/test-utils';
 import SideBar from '../SideBar.vue';
 import SidebarProjectsPage from '../SidebarProjectsPage.vue';
@@ -37,11 +38,9 @@ vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({ data: ref(null), refresh: vi.fn() }),
     getCachedSessionContext: () => null, getCachedSessionPayload: () => null,
 }));
-vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 vi.mock('~/composables/useOr3Config', () => ({
     useOr3Config: () => ({ features: { documents: { enabled: true } } }),
 }));
-vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => computed(() => ({})) }));
 vi.mock('~/composables/search/useCommandPalette', () => ({
     useCommandPalette: () => ({ open: vi.fn() }), ensurePaletteHostContext: vi.fn(),
 }));

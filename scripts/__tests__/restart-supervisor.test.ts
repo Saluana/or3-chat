@@ -1,3 +1,4 @@
+import { listenLocal } from '../../tests/utils/listen-local';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -72,9 +73,9 @@ describe('durable restart supervision', () => {
             response.writeHead(200, { 'Content-Type': ready ? 'application/json' : 'text/html' });
             response.end(ready ? JSON.stringify({ status: 'ready' }) : 'x'.repeat(128 * 1024));
         });
-        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const port = await listenLocal(server);
         try {
-            const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+            const origin = `http://127.0.0.1:${port}`;
             await expect(probeDevelopmentReadiness(origin)).rejects.toThrow('readiness_response_limit');
             ready = true;
             await expect(probeDevelopmentReadiness(origin)).resolves.toBeUndefined();
@@ -88,8 +89,7 @@ describe('durable restart supervision', () => {
         const key = join(directory, 'key.pem'), cert = join(directory, 'cert.pem');
         execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' });
         const reservation = createServer();
-        await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve));
-        const port = (reservation.address() as { port: number }).port;
+        const port = await listenLocal(reservation);
         await new Promise<void>(resolve => reservation.close(() => resolve()));
         const previous = { cert: process.env.OR3_DEV_HTTPS_CERT, key: process.env.OR3_DEV_HTTPS_KEY, port: process.env.OR3_DEV_HTTPS_PORT };
         Object.assign(process.env, { OR3_DEV_HTTPS_CERT: cert, OR3_DEV_HTTPS_KEY: key, OR3_DEV_HTTPS_PORT: String(port) });
@@ -97,7 +97,7 @@ describe('durable restart supervision', () => {
         server.on('upgrade', (_request, socket) => {
             if (ready) socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
         });
-        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        await listenLocal(server);
         const upgrade = () => httpsRequest(`https://127.0.0.1:${port}/_nuxt/`, {
             rejectUnauthorized: false, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'vite-ping' },
         });
@@ -145,9 +145,8 @@ describe('durable restart supervision', () => {
         const server = createHttpsServer({ key: await readFile(key), cert: await readFile(cert) }, (_request, response) => {
             response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ status: 'ready' }));
         });
-        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const port = await listenLocal(server);
         try {
-            const port = (server.address() as { port: number }).port;
             await probeDevelopmentReadiness(`http://127.0.0.1:${port}`);
             expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).not.toBe('0');
         } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }

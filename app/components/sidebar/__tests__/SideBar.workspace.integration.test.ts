@@ -1,3 +1,4 @@
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, computed, h, ref, KeepAlive, nextTick } from 'vue';
 import { mount, shallowMount, type VueWrapper } from '@vue/test-utils';
@@ -20,11 +21,9 @@ vi.mock('~/composables/auth/useSessionContext', () => ({
 }));
 // Keep UI-only registries/themes out of the fixture; data subscriptions,
 // workspace switching, search and display projection are production owners.
-vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 vi.mock('~/composables/useOr3Config', () => ({
     useOr3Config: () => ({ features: { documents: { enabled: true } } }),
 }));
-vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => computed(() => ({})) }));
 vi.mock('~/composables/search/useCommandPalette', () => ({ useCommandPalette: () => ({ open: () => {} }) }));
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({
     useActiveSidebarPage: () => ({ activePageId: ref('sidebar-home'), resetToDefault: () => {} }),

@@ -1,3 +1,4 @@
+import { listenLocal } from '../../../../../../tests/utils/listen-local';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -82,10 +83,8 @@ describe('rollout HTTP routes with SQLite provider', () => {
         const app = createApp();
         app.use(router);
         server = createServer(toNodeListener(app));
-        await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
-        const address = server.address();
-        if (!address || typeof address === 'string') throw new Error('No test server address');
-        const base = `http://127.0.0.1:${address.port}/api/admin/plugins/rollouts`;
+        const port = await listenLocal(server);
+        const base = `http://127.0.0.1:${port}/api/admin/plugins/rollouts`;
         const startedAt = Date.now();
         const post = async (url: string, body: unknown) => {
             const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

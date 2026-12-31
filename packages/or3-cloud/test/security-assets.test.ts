@@ -19,6 +19,7 @@ const CLOUD_SOURCE_DIR = resolve(import.meta.dir, '../src');
 const DASHBOARD_OPERATOR = resolve(ASSET_ROOT, 'dashboard-operator.mjs');
 const RELEASE_WORKFLOW = resolve(import.meta.dir, '../../../.github/workflows/release-cloud.yml');
 const DEVELOPMENT_WORKFLOW = resolve(import.meta.dir, '../../../.github/workflows/tests.yml');
+const EXTENDED_WORKFLOW = resolve(import.meta.dir, '../../../.github/workflows/extended-validation.yml');
 const DEV_COMPOSE = resolve(import.meta.dir, '../../../compose.dev.yaml');
 const CANDIDATE_WORKFLOW = resolve(import.meta.dir, '../../../.github/workflows/release-cloud-candidate.yml');
 const CANDIDATE_RECEIPT = resolve(import.meta.dir, '../../../scripts/release/candidate-receipt.mjs');
@@ -31,16 +32,58 @@ function asset(name: string): string {
   return readFileSync(resolve(ASSET_ROOT, name), 'utf8');
 }
 
+type WorkflowStep = {
+  id?: string;
+  if?: string;
+  run?: string;
+  shell?: string;
+  uses?: string;
+  with?: Record<string, string>;
+  env?: Record<string, string>;
+};
+
 function parseWorkflow(yaml: string) {
   type Permissions = Record<string, string>;
   type Job = {
     if?: string;
     needs?: string | string[];
     permissions?: Permissions;
+    env?: Record<string, string>;
     outputs?: Record<string, string>;
-    steps: { id?: string; run?: string; uses?: string; with?: Record<string, string> }[];
+    steps: WorkflowStep[];
   };
   return Bun.YAML.parse(yaml) as { permissions: Permissions; jobs: Record<string, Job> };
+}
+
+// Only expand the three input-free setup actions. Their only nesting is the
+// shared Bun restore inside install-dependencies. Guards apply to the whole call.
+function expandSetup(steps: WorkflowStep[], parent?: string): WorkflowStep[] {
+  return steps.flatMap(step => {
+    if (!step.uses?.startsWith('./')) return [step];
+    const path = step.uses;
+    expect(path).toMatch(/^\.\/\.github\/actions\/(install-dependencies|setup-bun-cache|setup-chromium)$/);
+    if (parent) {
+      expect(parent).toBe('./.github/actions/install-dependencies');
+      expect(path).toBe('./.github/actions/setup-bun-cache');
+    }
+    expect(Object.keys(step).filter(key => !['name', 'uses', 'if'].includes(key))).toEqual([]);
+    const file = resolve(import.meta.dir, '../../..', path, 'action.yml');
+    const action = Bun.YAML.parse(readFileSync(file, 'utf8')) as { runs: { using: string; steps: WorkflowStep[] } };
+    expect(Object.keys(action).sort()).toEqual(['description', 'name', 'runs']);
+    const { runs } = action;
+    expect(runs.using).toBe('composite');
+    for (const child of runs.steps) {
+      expect(Object.keys(child).filter(key => !['name', 'id', 'if', 'uses', 'with', 'shell', 'run'].includes(key))).toEqual([]);
+      if (child.run) expect(child.shell).toBe('bash');
+    }
+    const expanded = expandSetup(runs.steps, path);
+    expect(expanded).toHaveLength(path.endsWith('/setup-bun-cache') ? 2 : 4);
+    if (step.if === undefined) return expanded;
+    return expanded.map(child => {
+      expect(child.if).toBeUndefined();
+      return { ...child, if: step.if };
+    });
+  });
 }
 
 /** All CLI modules in path order: contracts are about the shipped code, not its file layout. */
@@ -524,6 +567,135 @@ test('compose failures capture redacted state before cleanup', () => {
   expect(cli.match(/Captured Docker diagnostics:/g)?.length).toBe(2);
 });
 
+test('workflow setup preserves guarded checks, frozen installs and registry isolation', () => {
+  const [checks, extended, candidate, release] = [DEVELOPMENT_WORKFLOW, EXTENDED_WORKFLOW, CANDIDATE_WORKFLOW, RELEASE_WORKFLOW]
+    .map(path => parseWorkflow(readFileSync(path, 'utf8')));
+  const { engines, packageManager } = JSON.parse(readFileSync(ROOT_MANIFEST, 'utf8'));
+  const buildProfile = extended.jobs['performance-build'].env;
+  expect(buildProfile).toEqual(extended.jobs['performance-browser'].env);
+  expect(buildProfile).toMatchObject({
+    OR3_AUTH_PROVIDER: 'basic-auth', OR3_SYNC_PROVIDER: 'sqlite', NUXT_PUBLIC_STORAGE_PROVIDER: 'fs',
+    OR3_BASIC_AUTH_REFRESH_SECRET: expect.any(String),
+  });
+  const filters = Bun.YAML.parse(checks.jobs.changes.steps.find(step => step.id === 'changes')!.with!.filters!) as Record<string, string[]>;
+  for (const lane of ['agent_link', 'browser', 'recovery', 'cloud']) {
+    expect(filters[lane]).toContain('.github/actions/**');
+  }
+  expect(checks.jobs.agents.steps.some(step => step.run ===
+    'node --experimental-strip-types --test packages/agent-link/test/*.test.ts packages/agent-link/iroh-web/test/*.test.mjs desktop/test/control.test.mjs')).toBe(true);
+  expect(checks.jobs.agents.steps.some(step => step.run ===
+    'node --experimental-test-module-mocks --test packages/agent-link/iroh-web/test/host-route.mjs')).toBe(true);
+  const lane = "env.RUN_LANE == 'true'";
+  const guarded = ['core-lint-typecheck', 'core-tests', 'browser-e2e', 'browser-recovery'];
+  expect(checks.jobs['core-lint-typecheck'].steps.find(step => step.run === 'bun run check:test-projects')?.if).toBe(lane);
+  expect(checks.jobs['browser-e2e'].steps.find(step => step.run === 'bun run test:e2e:home-widget-containment')?.if)
+    .toBe(lane + " && matrix.suite == 'chat-tools'");
+  const cache = checks.jobs['core-lint-typecheck'].steps.find(step => step.id === 'bun_cache')!;
+  expect(cache.with).toEqual({
+    path: '~/.bun/install/cache',
+    key: "bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}",
+    'restore-keys': 'bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-',
+  });
+  for (const [workflow, names] of [
+    [checks, [...guarded, 'agents', 'contracts']],
+    [extended, ['full-unit-tests', 'browser-recovery-sync', 'browser-storage-auth', 'hosted-billing', 'browser-s3',
+      'lint', 'performance-browser', 'performance-build', 'plugin-runtime', 'plugin-runtime-builds', 'fixed-cloud-image']],
+    [candidate, ['source-validation', 'chat-tools', 'package']],
+    [release, []],
+  ] as const) {
+    const { jobs } = workflow;
+    const callers = Object.keys(jobs).filter(name => jobs[name].steps.some(step => step.uses?.startsWith('./')));
+    expect(callers.sort()).toEqual(names.filter(name => name !== 'core-lint-typecheck').sort());
+    for (const name of names) {
+      const permissions = jobs[name].permissions ?? workflow.permissions ?? {};
+      expect(Object.values(permissions).every(value => value === 'read')).toBe(true);
+      const steps = expandSetup(jobs[name].steps);
+      const guard = workflow === checks && guarded.includes(name) ? lane : undefined;
+      expect(steps[0].uses).toBe('actions/checkout@v7');
+      expect(steps[0].if).toBe(guard);
+      expect(Object.keys(steps[0].with ?? {}).filter(key => key !== 'fetch-depth')).toEqual([]);
+      const [, node, bun, restore] = steps;
+      expect([node.uses, bun.uses, restore.uses]).toEqual(['actions/setup-node@v7', 'oven-sh/setup-bun@v2', 'actions/cache/restore@v6']);
+      const registry = workflow === candidate && name !== 'chat-tools';
+      expect(node.with).toEqual({
+        'node-version': engines.node.slice(1),
+        ...(registry ? { 'registry-url': 'https://registry.npmjs.org' } : {}),
+        ...(registry || name === 'fixed-cloud-image' ? { 'package-manager-cache': false } : {}),
+      });
+      expect('bun@' + bun.with?.['bun-version']).toBe(packageManager);
+      expect(restore.with).toEqual(cache.with);
+      const command = name === 'core-lint-typecheck' ? 'bun install --frozen-lockfile --backend=copyfile' : 'bun install --frozen-lockfile';
+      const install = steps.find(step => step.run === command)!;
+      expect(steps.indexOf(install)).toBeGreaterThan(steps.indexOf(restore));
+      for (const step of [node, bun, restore, install]) {
+        expect(step.if).toBe(guard);
+      }
+      const saves = steps.filter(step => step.uses === 'actions/cache/save@v6');
+      const writer = name === 'core-lint-typecheck' || name === 'browser-e2e';
+      expect(saves).toHaveLength(writer ? 1 : 0);
+      if (writer) {
+        const browser = name === 'browser-e2e';
+        const id = browser ? 'chromium_cache' : 'bun_cache';
+        const suite = browser ? " && matrix.suite == 'chat-tools'" : '';
+        expect(saves[0].if).toBe(`${lane} && github.event_name == 'push'${suite} && steps.${id}.outputs.cache-hit != 'true'`);
+        expect(saves[0].with).toEqual({
+          path: steps.find(step => step.id === id)?.with?.path,
+          key: '${{ steps.' + id + '.outputs.cache-primary-key }}',
+        });
+      }
+    }
+  }
+  for (const name of ['marketplace-cli', 'or3-marketplace-check', 'or3-marketplace', 'publish-openclaw']) {
+    const path = resolve(import.meta.dir, '../../../.github/workflows', name + '.yml');
+    const { jobs } = parseWorkflow(readFileSync(path, 'utf8'));
+    // The Marketplace draft calls a reusable workflow at job level, with no local steps.
+    for (const job of Object.values(jobs)) expect(job.steps?.some(step => step.uses?.startsWith('./')) ?? false).toBe(false);
+  }
+  for (const job of [candidate.jobs.identity, candidate.jobs['image-contracts'], candidate.jobs.lifecycle,
+    release.jobs.promote, release.jobs['publish-npm'], release.jobs['dashboard-lifecycle']]) {
+    const node = job.steps.find(step => step.uses === 'actions/setup-node@v7');
+    expect(node?.with).toEqual({
+      'node-version': engines.node.slice(1), 'registry-url': 'https://registry.npmjs.org', 'package-manager-cache': false,
+    });
+  }
+  expect(release.jobs['publish-npm'].steps.some(step => step.uses?.startsWith('actions/checkout@'))).toBe(false);
+});
+
+test('browser setup restores the matching shell and keeps library checks on qualification jobs', () => {
+  const checks = parseWorkflow(readFileSync(DEVELOPMENT_WORKFLOW, 'utf8')).jobs;
+  const extended = parseWorkflow(readFileSync(EXTENDED_WORKFLOW, 'utf8')).jobs;
+  const candidate = parseWorkflow(readFileSync(CANDIDATE_WORKFLOW, 'utf8')).jobs;
+  for (const job of [checks['browser-e2e'], checks['browser-recovery'], candidate['chat-tools'],
+    extended['browser-recovery-sync'], extended['browser-storage-auth'], extended['hosted-billing'],
+    extended['browser-s3'], extended['performance-browser']]) {
+    const guarded = job === checks['browser-e2e'] || job === checks['browser-recovery'];
+    const steps = expandSetup(job.steps);
+    const index = steps.findIndex(step => step.id === 'playwright_version');
+    const dependencies = steps.findIndex(step => step.run === 'bun install --frozen-lockfile');
+    expect(dependencies).toBeGreaterThan(0);
+    expect(index).toBeGreaterThan(dependencies);
+    const [version, cache, install, libraries] = steps.slice(index);
+    expect(version.run).toContain('@playwright/test/package.json');
+    expect(version.if).toBe(guarded ? "env.RUN_LANE == 'true'" : undefined);
+    expect(cache.if).toBe(version.if);
+    expect(cache.uses).toBe('actions/cache/restore@v6');
+    expect(cache.id).toBe('chromium_cache');
+    expect(cache.with).toEqual({
+      path: '~/.cache/ms-playwright',
+      key: 'playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}',
+    });
+    expect(install.run).toBe('bunx playwright install --only-shell chromium');
+    expect(install.if).toBe((guarded ? "env.RUN_LANE == 'true' && " : '') + "steps.chromium_cache.outputs.cache-hit != 'true'");
+    if (guarded) {
+      expect(steps.some(step => step.run?.includes('playwright install-deps'))).toBe(false);
+    } else {
+      expect(libraries.if).toBeUndefined();
+      expect(libraries.run).toContain(`if ldd "$browser" | grep '=> not found'; then`);
+      expect(libraries.run).toContain('bunx playwright install-deps chromium');
+    }
+  }
+});
+
 test('candidate verification reuses the exact built digest without rebuilding', () => {
   const workflow = readFileSync(CANDIDATE_WORKFLOW, 'utf8');
   const verifier = readFileSync(resolve(import.meta.dir, '../../../scripts/release/verify-image-contract.mjs'), 'utf8');
@@ -842,6 +1014,17 @@ test('candidate workflow retains source-bound image and scan qualifications', ()
   expect(scan).toContain('--qualification-out scanArm64.json');
   expect(scan).toContain('if-no-files-found: error');
   const receipt = workflow.slice(workflow.indexOf('  receipt:'));
+  const evidence = parseWorkflow(workflow).jobs.receipt.steps.filter(step => step.run?.includes('candidate-receipt.mjs verify-basic-evidence'));
+  expect(evidence).toHaveLength(2);
+  for (const step of evidence) {
+    expect(step.env).toEqual({
+      CANDIDATE_IMAGE: '${{ needs.identity.outputs.image }}',
+      CANDIDATE_OPERATOR_IMAGE: '${{ needs.identity.outputs.operator }}',
+      CANDIDATE_DIGEST: '${{ needs.build-app.outputs.digest }}',
+      OPERATOR_DIGEST: '${{ needs.build-operator.outputs.digest }}',
+      CANDIDATE_TARBALL: 'release-artifact/or3-cloud-${{ needs.identity.outputs.version }}.tgz',
+    });
+  }
   expect(receipt).toContain('candidate-receipt.mjs verify-basic-evidence');
   expect(receipt.indexOf('candidate-receipt.mjs verify-basic-evidence')).toBeLessThan(receipt.indexOf('candidate-receipt.mjs create'));
   expect(receipt.lastIndexOf('candidate-receipt.mjs verify-basic-evidence')).toBeGreaterThan(receipt.indexOf('Publish receipt and exact tarball as candidate evidence'));

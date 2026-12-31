@@ -17,8 +17,12 @@ const value = (flag) => {
     return result;
 };
 
-async function sha(path, algorithm) {
-    return createHash(algorithm).update(await readFile(path)).digest(algorithm === 'sha512' ? 'base64' : 'hex');
+async function tarballChecksums(path) {
+    const bytes = await readFile(path);
+    return {
+        tarballSha256: createHash('sha256').update(bytes).digest('hex'),
+        tarballIntegrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+    };
 }
 
 async function imageDigest(image) {
@@ -62,7 +66,8 @@ async function requireDirectoryContents(path, names) {
     const info = await lstat(path);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Qualification evidence directory is invalid.');
     const actual = (await readdir(path)).sort();
-    if (actual.length !== names.length || actual.some((name, index) => name !== [...names].sort()[index])) throw new Error('Qualification evidence has missing or unexpected entries.');
+    const expected = [...names].sort();
+    if (actual.length !== expected.length || actual.some((name, index) => name !== expected[index])) throw new Error('Qualification evidence has missing or unexpected entries.');
 }
 
 async function readEvidenceFile(path) {
@@ -129,7 +134,7 @@ async function twoProfileCommand() {
     const manifest = await readPackedManifest(tarball, version, 2);
     const meta = manifest.or3Cloud;
     const images = { 'basic-sqlite-fs': meta.imageDigest, 'clerk-sqlite-s3': meta.launchImageDigest };
-    const tarballSha256 = await sha(tarball, 'sha256');
+    const { tarballSha256, tarballIntegrity } = await tarballChecksums(tarball);
     if (command === 'create') {
         const sourceSha = value('--source-sha');
         const workflowRunId = value('--run-id');
@@ -138,7 +143,7 @@ async function twoProfileCommand() {
             schemaVersion: 2, kind: 'or3-cloud-qualified-candidate', version, sourceSha,
             applications: PROFILES.map((profile) => ({ profile, candidateImage: profile === 'basic-sqlite-fs' ? image : launchImage, candidateDigest: images[profile], qualification: qualifications[profile] })),
             operatorCandidateImage: operatorImage, operatorCandidateDigest: meta.operatorImageDigest,
-            tarballFile: basename(tarball), tarballSha256, tarballIntegrity: `sha512-${await sha(tarball, 'sha512')}`,
+            tarballFile: basename(tarball), tarballSha256, tarballIntegrity,
             workflowRunId, qualifiedAt: new Date().toISOString(),
         });
         assertPackedBindings(manifest, images['basic-sqlite-fs'], meta.operatorImageDigest, sourceSha, images['clerk-sqlite-s3']);
@@ -153,7 +158,7 @@ async function twoProfileCommand() {
         const launch = receipt.applications.find((entry) => entry.profile === 'clerk-sqlite-s3');
         if (receipt.version !== version || basic.candidateImage !== image || launch.candidateImage !== launchImage || receipt.operatorCandidateImage !== operatorImage || basename(tarball) !== receipt.tarballFile) throw new Error('Two-profile candidate identity mismatch.');
         assertPackedBindings(manifest, basic.candidateDigest, receipt.operatorCandidateDigest, receipt.sourceSha, launch.candidateDigest);
-        if (tarballSha256 !== receipt.tarballSha256 || `sha512-${await sha(tarball, 'sha512')}` !== receipt.tarballIntegrity) throw new Error('Qualified tarball checksum mismatch.');
+        if (tarballSha256 !== receipt.tarballSha256 || tarballIntegrity !== receipt.tarballIntegrity) throw new Error('Qualified tarball checksum mismatch.');
         const qualifications = await readQualifications(evidence, receipt.sourceSha, receipt.workflowRunId, images, receipt.operatorCandidateDigest, tarballSha256);
         for (const app of receipt.applications) for (const check of CHECKS) {
             if (qualifications[app.profile].checks[check].artifactSha256 !== app.qualification.checks[check].artifactSha256) throw new Error('Qualification artifact checksum mismatch.');
@@ -176,14 +181,16 @@ if (command === 'verify-basic-evidence' && schema === '1') {
     const candidateImage = value('--image'), operatorCandidateImage = value('--operator-image');
     const candidateDigest = value('--candidate-digest'), operatorCandidateDigest = value('--operator-digest');
     const tarball = resolve(value('--tarball')), evidence = resolve(value('--evidence-dir'));
-    const tarballSha256 = await sha(tarball, 'sha256'), tarballIntegrity = `sha512-${await sha(tarball, 'sha512')}`;
-    assertCandidateReceipt({ schemaVersion: 1, kind: 'or3-cloud-qualified-candidate', version, sourceSha, candidateImage, candidateDigest, operatorCandidateImage, operatorCandidateDigest, tarballFile: basename(tarball), tarballSha256, tarballIntegrity, workflowRunId, qualifiedAt: new Date().toISOString() });
+    const expected = {
+        version, sourceSha, workflowRunId, candidateImage, candidateDigest, operatorCandidateImage, operatorCandidateDigest,
+        tarballFile: basename(tarball), ...await tarballChecksums(tarball),
+    };
+    assertCandidateReceipt({ schemaVersion: 1, kind: 'or3-cloud-qualified-candidate', ...expected, qualifiedAt: new Date().toISOString() });
     const manifest = await readPackedManifest(tarball, version);
     assertPackedBindings(manifest, candidateDigest, operatorCandidateDigest, sourceSha);
-    await readProfileQualifications(evidence, 'basic-sqlite-fs', sourceSha, workflowRunId, candidateDigest, operatorCandidateDigest, tarballSha256);
+    await readProfileQualifications(evidence, 'basic-sqlite-fs', sourceSha, workflowRunId, candidateDigest, operatorCandidateDigest, expected.tarballSha256);
     if (args.includes('--receipt')) {
         const receipt = assertCandidateReceipt(JSON.parse(await readFile(resolve(value('--receipt')), 'utf8')));
-        const expected = { version, sourceSha, workflowRunId, candidateImage, candidateDigest, operatorCandidateImage, operatorCandidateDigest, tarballFile: basename(tarball), tarballSha256, tarballIntegrity };
         if (Object.entries(expected).some(([key, expectedValue]) => receipt[key] !== expectedValue)) throw new Error('Basic qualification does not match the retained candidate receipt.');
     }
     console.log('Basic candidate evidence has matching source, run and artifact identities.');
@@ -211,8 +218,7 @@ if (command === 'verify-basic-evidence' && schema === '1') {
         operatorCandidateImage,
         operatorCandidateDigest,
         tarballFile: basename(tarball),
-        tarballSha256: await sha(tarball, 'sha256'),
-        tarballIntegrity: `sha512-${await sha(tarball, 'sha512')}`,
+        ...await tarballChecksums(tarball),
         workflowRunId,
         qualifiedAt: new Date().toISOString(),
     });
@@ -234,8 +240,9 @@ if (command === 'verify-basic-evidence' && schema === '1') {
     if (basename(tarball) !== receipt.tarballFile) throw new Error('Receipt tarball filename does not match the supplied artifact.');
     const packageManifest = await readPackedManifest(tarball, receipt.version);
     assertPackedBindings(packageManifest, receipt.candidateDigest, receipt.operatorCandidateDigest, receipt.sourceSha);
-    if (await sha(tarball, 'sha256') !== receipt.tarballSha256) throw new Error('Qualified tarball SHA-256 mismatch.');
-    if (`sha512-${await sha(tarball, 'sha512')}` !== receipt.tarballIntegrity) throw new Error('Qualified tarball integrity mismatch.');
+    const { tarballSha256, tarballIntegrity } = await tarballChecksums(tarball);
+    if (tarballSha256 !== receipt.tarballSha256) throw new Error('Qualified tarball SHA-256 mismatch.');
+    if (tarballIntegrity !== receipt.tarballIntegrity) throw new Error('Qualified tarball integrity mismatch.');
     if (await imageDigest(receipt.candidateImage) !== receipt.candidateDigest) throw new Error('Qualified candidate image digest mismatch.');
     if (await imageDigest(receipt.operatorCandidateImage) !== receipt.operatorCandidateDigest) throw new Error('Qualified operator candidate image digest mismatch.');
     await verifyImageLabels(receipt.candidateImage, receipt.candidateDigest, receipt.sourceSha, receipt.version, 'Candidate image');

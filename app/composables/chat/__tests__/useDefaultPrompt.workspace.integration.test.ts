@@ -1,33 +1,47 @@
-import 'fake-indexeddb/auto';
-import Dexie from 'dexie';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { evictWorkspaceDb, getWorkspaceDb, setActiveWorkspaceDb, type Or3DB } from '~/db/client';
+import Dexie, { type PromiseExtended } from 'dexie';
+import type { Kv } from '~/db/schema';
+import { describe, expect, it, vi } from 'vitest';
+import { useHooks } from '~/core/hooks/useHooks';
+import { createGate, installWorkspaceFixture } from '../../__tests__/workspace.fixture';
+import { setActiveWorkspaceDb, type Or3DB } from '~/db/client';
 import { getDefaultPromptId, useDefaultPrompt } from '../useDefaultPrompt';
 
 vi.mock('#imports', async original => ({
     ...await original<typeof import('#imports')>(), useHooks: () => useHooks(),
 }));
 
-const databases: Array<{ id: string; db: Or3DB }> = [];
-afterEach(async () => {
-    vi.restoreAllMocks();
-    setActiveWorkspaceDb(null);
-    for (const { id, db } of databases.splice(0)) {
-        evictWorkspaceDb(id); await Dexie.delete(db.name);
-    }
-    setHookEngine(null);
-});
+const createWorkspace = installWorkspaceFixture();
 
 async function fixture(label: string) {
-    const id = `default-prompt-${label}-${crypto.randomUUID()}`;
-    const db = getWorkspaceDb(id);
-    databases.push({ id, db });
+    const { id, db } = createWorkspace(`default-prompt-${label}`);
     await db.kv.put({ id: 'identical-default-row', name: 'default_system_prompt_id',
         value: `${label}-existing`, clock: 1, created_at: 1, updated_at: 1, deleted: false });
     return { id, db };
+}
+
+// Intercept only this workspace's first() reads. Keep the original where
+// available for assertions that must bypass the suspended read.
+type ReadDefault = () => PromiseExtended<Kv | undefined>;
+function interceptRead(db: Or3DB, read: (first: ReadDefault) => ReturnType<ReadDefault>) {
+    const where = db.kv.where.bind(db.kv);
+    const spy = vi.spyOn(db.kv, 'where').mockImplementation(((index: string) => {
+        const query = where(index);
+        const equals = query.equals.bind(query);
+        query.equals = value => {
+            const collection = equals(value);
+            const first = collection.first.bind(collection);
+            vi.spyOn(collection, 'first').mockImplementation(() => read(first));
+            return collection;
+        };
+        return query;
+    }) as typeof db.kv.where);
+    return { where, spy };
+}
+
+function observeChanges() {
+    const changed = vi.fn();
+    useHooks().addAction('chat.systemPrompt.default:action:update', changed);
+    return changed;
 }
 
 // Fault inventory: an admitted A action waits for initial KV loading, then the
@@ -39,28 +53,12 @@ describe('default prompt workspace continuation with real KV', () => {
         ['switch', 'A-new'], ['switch', null],
         ['return', 'A-new'], ['return', null],
     ] as const)('keeps a suspended default preference write in its originating workspace (%s, %s)', async (transition, selection) => {
-        setHookEngine(createTypedHookEngine(createHookEngine()));
         const origin = await fixture('A');
         const target = await fixture('B');
+        const { wait, release, reached } = createGate();
+        const { where } = interceptRead(origin.db, first =>
+            first().then(row => Dexie.Promise.resolve(wait()).then(() => row)));
         setActiveWorkspaceDb(origin.id);
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => { release = resolve; });
-        let entered!: () => void;
-        const reached = new Promise<void>(resolve => { entered = resolve; });
-        const where = origin.db.kv.where.bind(origin.db.kv);
-        vi.spyOn(origin.db.kv, 'where').mockImplementation(((index: string) => {
-            const query = where(index);
-            const equals = query.equals.bind(query);
-            query.equals = value => {
-                const collection = equals(value);
-                const first = collection.first.bind(collection);
-                vi.spyOn(collection, 'first').mockImplementation(() => first().then(row => {
-                    entered(); return Dexie.Promise.resolve(gate).then(() => row);
-                }));
-                return collection;
-            };
-            return query;
-        }) as typeof origin.db.kv.where);
         const prompt = useDefaultPrompt();
         const writing = selection === null ? prompt.clearDefaultPrompt() : prompt.setDefaultPrompt(selection);
         await reached;
@@ -75,30 +73,18 @@ describe('default prompt workspace continuation with real KV', () => {
     });
 
     it.each(['success', 'failure'] as const)('does not publish a captured origin default after a newer destination load (%s)', async outcome => {
-        setHookEngine(createTypedHookEngine(createHookEngine()));
         const origin = await fixture('A');
         const target = await fixture('B');
+        const { wait, release, reached } = createGate();
+        interceptRead(origin.db, first =>
+            first().then(row => Dexie.Promise.resolve(wait()).then(() => {
+                if (outcome === 'failure') throw new Error('Synthetic old default read failure');
+                return row;
+            })));
         setActiveWorkspaceDb(origin.id);
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => { release = resolve; });
         const prompt = useDefaultPrompt();
-        const where = origin.db.kv.where.bind(origin.db.kv);
-        vi.spyOn(origin.db.kv, 'where').mockImplementation(((index: string) => {
-            const query = where(index);
-            const equals = query.equals.bind(query);
-            query.equals = value => {
-                const collection = equals(value);
-                const first = collection.first.bind(collection);
-                vi.spyOn(collection, 'first').mockImplementation(() =>
-                    first().then(row => Dexie.Promise.resolve(gate).then(() => {
-                        if (outcome === 'failure') throw new Error('Synthetic old default read failure');
-                        return row;
-                    })));
-                return collection;
-            };
-            return query;
-        }) as typeof origin.db.kv.where);
         const oldLoad = prompt.ensureLoaded();
+        await reached;
         setActiveWorkspaceDb(target.id);
         try {
             await prompt.ensureLoaded();
@@ -110,11 +96,9 @@ describe('default prompt workspace continuation with real KV', () => {
     });
 
     it('persists and reports a current-workspace preference normally', async () => {
-        setHookEngine(createTypedHookEngine(createHookEngine()));
         const current = await fixture('Current');
         setActiveWorkspaceDb(current.id);
-        const changed = vi.fn();
-        useHooks().addAction('chat.systemPrompt.default:action:update', changed);
+        const changed = observeChanges();
         const prompt = useDefaultPrompt();
         await prompt.setDefaultPrompt('current-new');
         expect(prompt.defaultPromptId.value).toBe('current-new');
@@ -123,11 +107,9 @@ describe('default prompt workspace continuation with real KV', () => {
     });
 
     it('does not report an uncommitted preference when the KV write fails, and recovers on retry', async () => {
-        setHookEngine(createTypedHookEngine(createHookEngine()));
         const current = await fixture('Current');
         setActiveWorkspaceDb(current.id);
-        const changed = vi.fn();
-        useHooks().addAction('chat.systemPrompt.default:action:update', changed);
+        const changed = observeChanges();
         const prompt = useDefaultPrompt();
         await prompt.ensureLoaded();
         vi.spyOn(current.db.kv, 'put').mockImplementationOnce(() =>
@@ -143,21 +125,16 @@ describe('default prompt workspace continuation with real KV', () => {
     });
 
     it('suppresses old-workspace update hooks when an admitted KV write completes after switching', async () => {
-        setHookEngine(createTypedHookEngine(createHookEngine()));
         const origin = await fixture('A');
         const target = await fixture('B');
         setActiveWorkspaceDb(origin.id);
         const prompt = useDefaultPrompt();
         await prompt.ensureLoaded();
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => { release = resolve; });
-        let entered!: () => void;
-        const reached = new Promise<void>(resolve => { entered = resolve; });
+        const { wait, release, reached } = createGate();
         useHooks().addFilter('db.kv.upsertByName:filter:input', async record => {
-            entered(); await gate; return record;
+            await wait(); return record;
         });
-        const changed = vi.fn();
-        useHooks().addAction('chat.systemPrompt.default:action:update', changed);
+        const changed = observeChanges();
         const writing = prompt.setDefaultPrompt('A-new');
         await reached;
         setActiveWorkspaceDb(target.id);
@@ -170,20 +147,9 @@ describe('default prompt workspace continuation with real KV', () => {
     });
 
     it('recovers the current default after an initial KV read failure', async () => {
-        setHookEngine(createTypedHookEngine(createHookEngine()));
         const current = await fixture('Current');
-        const where = current.db.kv.where.bind(current.db.kv);
-        const failedRead = vi.spyOn(current.db.kv, 'where').mockImplementation(((index: string) => {
-            const query = where(index);
-            const equals = query.equals.bind(query);
-            query.equals = value => {
-                const collection = equals(value);
-                vi.spyOn(collection, 'first').mockImplementation(() =>
-                    Dexie.Promise.reject(new Error('Synthetic current default read failure')));
-                return collection;
-            };
-            return query;
-        }) as typeof current.db.kv.where);
+        const { spy: failedRead } = interceptRead(current.db, () =>
+            Dexie.Promise.reject(new Error('Synthetic current default read failure')));
         setActiveWorkspaceDb(current.id);
         const prompt = useDefaultPrompt();
         await prompt.ensureLoaded();
@@ -195,12 +161,10 @@ describe('default prompt workspace continuation with real KV', () => {
     });
 
     it('reports the committed default when a KV input filter transforms the preference', async () => {
-        setHookEngine(createTypedHookEngine(createHookEngine()));
         const current = await fixture('Current');
         setActiveWorkspaceDb(current.id);
         useHooks().addFilter('db.kv.upsertByName:filter:input', record => ({ ...record, value: 'canonical-default' }));
-        const changed = vi.fn();
-        useHooks().addAction('chat.systemPrompt.default:action:update', changed);
+        const changed = observeChanges();
         const prompt = useDefaultPrompt();
         await prompt.setDefaultPrompt('requested-default');
         expect(await getDefaultPromptId()).toBe('canonical-default');
@@ -209,21 +173,16 @@ describe('default prompt workspace continuation with real KV', () => {
     });
 
     it('reports overlapping current-workspace writes in actual commit order', async () => {
-        setHookEngine(createTypedHookEngine(createHookEngine()));
         const current = await fixture('Current');
         setActiveWorkspaceDb(current.id);
         const prompt = useDefaultPrompt();
         await prompt.ensureLoaded();
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => { release = resolve; });
-        let entered!: () => void;
-        const reached = new Promise<void>(resolve => { entered = resolve; });
+        const { wait, release, reached } = createGate();
         useHooks().addFilter('db.kv.upsertByName:filter:input', async record => {
-            if (record.value === 'first-admitted') { entered(); await gate; }
+            if (record.value === 'first-admitted') { await wait(); }
             return record;
         });
-        const changed = vi.fn();
-        useHooks().addAction('chat.systemPrompt.default:action:update', changed);
+        const changed = observeChanges();
         const first = prompt.setDefaultPrompt('first-admitted');
         await reached;
         try {

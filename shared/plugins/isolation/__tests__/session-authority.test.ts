@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginGrantReviewSnapshot } from '../../grant-review';
-import {
-    HostRpcBroker,
-    type HostRpcMethodSpec,
-} from '../host-rpc-broker';
+import { HostRpcBroker } from '../host-rpc-broker';
 import {
     createRpcRequest,
     parseRpcEnvelope,
@@ -38,46 +35,32 @@ function grants(
     };
 }
 
-function createAuthority(overrides: Partial<{
-    generation: number;
-    now: () => number;
-}> = {}) {
-    let clock = 1_000;
+function createAuthority(now = () => 1_000) {
     return new HostSessionAuthority({
         pluginId: 'host.owned.plugin',
         workspaceId: 'ws_host',
-        generation: overrides.generation ?? 4,
+        generation: 4,
         sourceId: 'src_host_1',
         sessionTtlMs: 1_000,
-        now: overrides.now ?? (() => clock),
+        now,
         generateSessionId: (pluginId, generation) => `${pluginId}-${generation}-fixed`,
     });
 }
 
-function createBroker(options: {
-    authority: HostSessionAuthority;
-    handler?: HostRpcMethodSpec['handler'];
-    inbox: RpcEnvelope[];
-    requireHostSession?: boolean;
-}) {
-    const handler =
-        options.handler ??
-        (async () => ({ ok: true }));
-    return new HostRpcBroker({
+function createBroker(authority?: HostSessionAuthority) {
+    const handler = vi.fn(async () => ({ value: 'secret' }));
+    const inbox: RpcEnvelope[] = [];
+    const broker = new HostRpcBroker({
         pluginId: 'host.owned.plugin',
         workspaceId: 'ws_host',
         generation: 4,
         grants: grants(),
         methods: [{ method: 'storage.get', grant: 'storage.read', handler }],
-        send: (envelope) => options.inbox.push(envelope),
-        requireHostSession: options.requireHostSession ?? true,
-        verifyInbound: (request) =>
-            options.authority.verifyInbound({
-                sessionId: request.sessionId,
-                sourceId: request.sourceId,
-                generation: request.generation,
-            }),
+        send: (envelope) => inbox.push(envelope),
+        requireHostSession: true,
+        ...(authority && { verifyInbound: authority.verifyInbound.bind(authority) }),
     });
+    return { broker, handler, inbox };
 }
 
 describe('host session authority (4.2)', () => {
@@ -174,7 +157,7 @@ describe('host session authority (4.2)', () => {
 
     it('expires sessions', () => {
         let clock = 1_000;
-        const authority = createAuthority({ now: () => clock });
+        const authority = createAuthority(() => clock);
         const session = authority.echoFields;
         clock += 1_001;
         expect(authority.verifyInbound(session)).toMatchObject({
@@ -185,9 +168,7 @@ describe('host session authority (4.2)', () => {
 
     it('denies forged and stale broker calls with no handler side effects (RT06, RT09)', async () => {
         const authority = createAuthority();
-        const handler = vi.fn(async () => ({ value: 'secret' }));
-        const inbox: RpcEnvelope[] = [];
-        const broker = createBroker({ authority, handler, inbox });
+        const { broker, handler, inbox } = createBroker(authority);
 
         // Forged plugin identity in arguments and on the wire is ignored.
         const forged = createRpcRequest({
@@ -205,10 +186,9 @@ describe('host session authority (4.2)', () => {
             status: 'rejected',
             code: 'session-missing',
         });
-        const errorEnvelope = inbox.find(
-            (envelope) => envelope.kind === 'error'
-        ) as Extract<RpcEnvelope, { kind: 'error' }>;
-        expect(errorEnvelope.details).toMatchObject({ authority: 'session-missing' });
+        expect(inbox).toMatchObject([{
+            kind: 'error', id: 'req-1', code: 'policy-denied', details: { authority: 'session-missing' },
+        }]);
         expect(handler).not.toHaveBeenCalled();
 
         // The rotated-away session is no longer accepted at all ...
@@ -257,21 +237,14 @@ describe('host session authority (4.2)', () => {
     });
 
     it('denies missing session fields on a host with no authority object', async () => {
-        const handler = vi.fn(async () => ({}));
-        const inbox: RpcEnvelope[] = [];
-        const broker = new HostRpcBroker({
-            pluginId: 'host.owned.plugin',
-            workspaceId: 'ws_host',
-            generation: 4,
-            grants: grants(),
-            methods: [{ method: 'storage.get', grant: 'storage.read', handler }],
-            send: (envelope) => inbox.push(envelope),
-            requireHostSession: true,
-        });
+        const { broker, handler, inbox } = createBroker();
         const outcome = await broker.dispatch(
             createRpcRequest({ id: 'req-no-auth', method: 'storage.get', params: {} })
         );
         expect(outcome).toMatchObject({ status: 'rejected', code: 'policy-denied' });
+        expect(inbox).toMatchObject([{
+            kind: 'error', id: 'req-no-auth', code: 'policy-denied', details: { authority: 'session-missing' },
+        }]);
         expect(handler).not.toHaveBeenCalled();
         broker.dispose();
     });
@@ -285,9 +258,10 @@ describe('host session authority (4.2)', () => {
             ...authority.echoFields,
         });
         const roundTrip = parseRpcEnvelope(serializeRpcEnvelope(request));
-        expect(roundTrip.ok).toBe(true);
-        if (!roundTrip.ok || roundTrip.envelope.kind !== 'request') return;
-        expect(roundTrip.envelope).toMatchObject(authority.echoFields);
+        expect(roundTrip).toMatchObject({
+            ok: true,
+            envelope: { kind: 'request', ...authority.echoFields },
+        });
     });
 
 });

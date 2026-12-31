@@ -1,7 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { watch } from 'vue';
 import {
     listRegisteredSidebarFooterActionIds,
     registerSidebarFooterAction,
@@ -24,56 +21,8 @@ import {
     useThreadHistoryActions,
     type ThreadHistoryAction,
 } from '../threads/useThreadHistoryActions';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
-import {
-    captureDifferentialSurface,
-    compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
-    type DifferentialSurfaceAdapter,
-    type DifferentialSurfaceFixture,
-} from '../../../tests/plugin-runtime/differential-surface-harness';
-import type { PluginContributionSurfaceId } from '~~/shared/plugins/contribution-surfaces';
-
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(process.cwd(), 'planning/complete/plugin-runtime-v2/compatibility-profiles.json'),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
-
-function select(surfaces: PluginContributionSurfaceId[]) {
-    (globalThis as { __or3ContributionSurfaceSelection?: unknown }).__or3ContributionSurfaceSelection =
-        createContributionSurfaceSelection(surfaces);
-}
-
-function clear(ids: () => string[], unregister: (id: string) => void) {
-    for (const id of ids()) unregister(id);
-}
-
-function compareProfile<TRegistration, TProjection>(input: {
-    surface: PluginContributionSurfaceId;
-    fixture: DifferentialSurfaceFixture<TRegistration>;
-    adapter: () => DifferentialSurfaceAdapter<TRegistration, TProjection>;
-    getId: (value: TRegistration) => string;
-    getProjectedId: (value: TProjection) => string;
-    identityValue: (value: TProjection) => unknown;
-    projectValue: (value: TProjection) => unknown;
-    clear: () => void;
-}) {
-    requireCompatibilityProfile(profiles, input.fixture.profileId);
-    select([]);
-    input.clear();
-    const expected = captureDifferentialSurface({ ...input, adapter: input.adapter() });
-    input.clear();
-    select([input.surface]);
-    input.clear();
-    const actual = captureDifferentialSurface({ ...input, adapter: input.adapter() });
-    input.clear();
-    select([]);
-    expect(compareDifferentialSurfaces(expected, actual)).toEqual([]);
-    return actual;
-}
+import type { DifferentialSurfaceFixture } from '../../../tests/plugin-runtime/differential-surface-harness';
+import { clear, compareProfile, reactiveAdapter } from './surface-adapter.fixture';
 
 describe('footer and history contribution adapters', () => {
     it('matches footer visibility, disabled, access, order, and handle behavior', () => {
@@ -91,15 +40,11 @@ describe('footer and history contribution adapters', () => {
         const actual = compareProfile({
             surface: 'sidebar-footer-actions',
             fixture,
-            adapter: () => {
-                const items = useSidebarFooterActions();
-                return {
-                    register: registerSidebarFooterAction,
-                    unregister: unregisterSidebarFooterAction,
-                    snapshot: () => items.value,
-                    subscribe: (listener) => watch(items, listener, { flush: 'sync' }),
-                };
-            },
+            adapter: () => reactiveAdapter(
+                useSidebarFooterActions(),
+                registerSidebarFooterAction,
+                unregisterSidebarFooterAction
+            ),
             getId: (value) => value.id,
             getProjectedId: (value: SidebarFooterActionEntry) => value.action.id,
             identityValue: (value: SidebarFooterActionEntry) => value.action,
@@ -148,15 +93,11 @@ describe('footer and history contribution adapters', () => {
         const actual = compareProfile<Action, Action>({
             surface: surface.surface,
             fixture,
-            adapter: () => {
-                const items = surface.useItems();
-                return {
-                    register: surface.register as (value: Action) => unknown,
-                    unregister: surface.unregister,
-                    snapshot: () => items.value as readonly Action[],
-                    subscribe: (listener) => watch(items, listener, { flush: 'sync' }),
-                };
-            },
+            adapter: () => reactiveAdapter<Action, Action>(
+                surface.useItems(),
+                surface.register as (value: Action) => unknown,
+                surface.unregister
+            ),
             getId: (value) => value.id,
             getProjectedId: (value) => value.id,
             identityValue: (value) => value,

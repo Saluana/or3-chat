@@ -1,12 +1,10 @@
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-    evictWorkspaceDb,
-    setActiveWorkspaceDb,
-    type Or3DB,
-} from '~/db/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Or3DB } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import type { FileMeta } from '../schema';
+import { imageMeta as meta } from './fixtures/files';
 
 import {
     getImageMetasByHashes,
@@ -18,44 +16,16 @@ import {
     imageSummaryCounts,
 } from '~/pages/images/image-library';
 
-function meta(
-    hash: string,
-    overrides: Partial<FileMeta> = {}
-): FileMeta {
-    return {
-        hash,
-        name: `${hash}.png`,
-        mime_type: 'image/png',
-        kind: 'image',
-        size_bytes: 100,
-        ref_count: 0,
-        created_at: 1,
-        updated_at: 1,
-        deleted: false,
-        clock: 1,
-        ...overrides,
-    } as FileMeta;
-}
-
 describe('image gallery page queries', () => {
     let db: Or3DB;
-    let workspaceId: string;
     let reads = 0;
 
     beforeEach(async () => {
-        workspaceId = `gallery-pages-${crypto.randomUUID()}`;
-        db = setActiveWorkspaceDb(workspaceId);
-        await db.open();
+        ({ db } = await openTestWorkspace('gallery-pages'));
         db.file_meta.hook('reading', (value) => {
             reads += 1;
             return value;
         });
-    });
-
-    afterEach(async () => {
-        setActiveWorkspaceDb(null);
-        evictWorkspaceDb(workspaceId);
-        await Dexie.delete(db.name);
     });
 
     async function seed(rows: FileMeta[]): Promise<void> {

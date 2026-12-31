@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 // Direct-OpenAI adapter journey: a real local vault, the fixed Cloud profile and one
 // scripted upstream that answers both OpenRouter and a strict Chat Completions surface.
+import { filesystemStorage, fixtureSecret, installedProviders, openRouterKey, sqliteProfile } from './e2e-profile';
+import { reservePort, spawnPlaywright } from './e2e-launch';
 import { closeSync, openSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parse } from 'dotenv';
-import { prepareSourceSecrets } from '../../shared/dev/secrets';
+import { linkVaultProject, openFixtureVault, type FixtureVault } from './e2e-vault';
 
 const output = resolve(process.env.OR3_OPENAI_E2E_OUTPUT_DIR ?? 'output/openai-adapter-e2e');
 await mkdir(output, { recursive: true });
@@ -194,34 +195,22 @@ const provider = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     return new Response('Not found', { status: 404 });
 } });
 
-const port = await new Promise<number>((accept, reject) => {
-    const probe = createServer().listen(0, '127.0.0.1', () => {
-        const address = probe.address();
-        probe.close(() => typeof address === 'object' && address ? accept(address.port) : reject(new Error('No port')));
-    });
-});
+const port = await reservePort();
 const environment: Record<string, string> = {
     PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: process.env.TMPDIR ?? '/tmp',
-    OR3_LOCAL_PROVIDERS: 'false', OR3_USE_LOCAL_PACKAGES: 'false', SSR_AUTH_ENABLED: 'true',
-    AUTH_PROVIDER: 'basic-auth', OR3_AUTH_PROVIDER: 'basic-auth', OR3_AUTH_REGISTRATION_MODE: 'invite_only',
-    OR3_AUTH_INVITE_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_AUTH_AUTO_PROVISION: 'false', OR3_GUEST_ACCESS_ENABLED: 'false',
+    ...installedProviders,
+    OR3_AUTH_INVITE_TOKEN_SECRET: fixtureSecret(),
     // Browser scenarios reuse one loopback IP and bootstrap account. Auth throttling has its own suite.
     OR3_RATE_LIMIT_OVERRIDES_JSON: JSON.stringify({
         'auth:session': { maxRequests: 240 },
         'auth:session:account': { maxRequests: 240 },
     }),
-    OR3_BASIC_AUTH_DB_PATH: join(data, 'auth.sqlite'), OR3_BASIC_AUTH_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BASIC_AUTH_REFRESH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: 'openai-adapter@example.test', OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD: 'DisposableOpenAiAdapter!123',
-    OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: 'sqlite', OR3_SQLITE_DRIVER: 'better-sqlite3',
-    OR3_SQLITE_DB_PATH: join(data, 'sync.sqlite'), OR3_STORAGE_ENABLED: 'true', OR3_CLOUD_STORAGE_ENABLED: 'true',
-    NUXT_PUBLIC_STORAGE_PROVIDER: 'fs', OR3_STORAGE_FS_ROOT: join(data, 'storage'), OR3_STORAGE_FS_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BACKGROUND_STREAMING_ENABLED: process.env.OR3_OPENAI_E2E_BACKGROUND === 'false' ? 'false' : 'true', OR3_BACKGROUND_STREAMING_PROVIDER: 'sqlite', OR3_BACKGROUND_ENCRYPTION_KEY: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_ADMIN_DATA_DIR: join(data, 'admin'),
+    ...sqliteProfile(data, 'openai-adapter@example.test', 'DisposableOpenAiAdapter!123'), OR3_SQLITE_DRIVER: 'better-sqlite3',
+    ...filesystemStorage(join(data, 'storage')), OR3_CLOUD_STORAGE_ENABLED: 'true',
+    OR3_BACKGROUND_STREAMING_ENABLED: process.env.OR3_OPENAI_E2E_BACKGROUND === 'false' ? 'false' : 'true', OR3_BACKGROUND_STREAMING_PROVIDER: 'sqlite', OR3_BACKGROUND_ENCRYPTION_KEY: fixtureSecret(),
     // Only a deployment admin saves the workspace fast model.
-    OR3_ADMIN_USERNAME: 'openai-adapter-admin', OR3_ADMIN_PASSWORD: adminPassword, OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OPENROUTER_API_KEY: instanceOpenRouterKey, OR3_OPENROUTER_API_KEY: instanceOpenRouterKey, NUXT_OPENROUTER_API_KEY: instanceOpenRouterKey,
+    OR3_ADMIN_USERNAME: 'openai-adapter-admin', OR3_ADMIN_PASSWORD: adminPassword, OR3_ADMIN_JWT_SECRET: fixtureSecret(),
+    ...openRouterKey(instanceOpenRouterKey),
     OR3_OPENROUTER_BASE_URL: `http://127.0.0.1:${provider.port}/api/v1`, NUXT_OPENROUTER_BASE_URL: `http://127.0.0.1:${provider.port}/api/v1`,
     OR3_OPENAI_BASE_URL: `http://127.0.0.1:${provider.port}/v1`,
     PW_PORT: String(port), PW_SKIP_WEB_SERVER: 'true', OR3_OPENAI_E2E: 'true', OR3_OPENAI_E2E_FIXTURE_URL: `http://127.0.0.1:${provider.port}`,
@@ -231,14 +220,13 @@ const environment: Record<string, string> = {
 };
 
 let server: ReturnType<typeof Bun.spawn> | undefined;
-let vault: Awaited<ReturnType<typeof prepareSourceSecrets>> | undefined;
+let vault: FixtureVault | undefined;
 let exitCode = 1;
 try {
     // Personal keys need the real vault; never weaken Cloud credential policy for a test.
-    await symlink(join(process.cwd(), 'node_modules'), join(data, 'node_modules'));
-    await writeFile(join(data, 'package.json'), '{}');
-    vault = await prepareSourceSecrets(data, { PATH: process.env.PATH, HOME: process.env.HOME, SSR_AUTH_ENABLED: 'true', NODE_ENV: 'development' }, { mode: 'auto' });
-    Object.assign(environment, Object.fromEntries(Object.entries(vault.env).filter(([key]) => key.startsWith('NUXT_SECRETS_'))));
+    await linkVaultProject(data);
+    vault = await openFixtureVault(data);
+    Object.assign(environment, vault.env);
     const log = openSync(join(output, 'server.log'), 'w');
     server = Bun.spawn(['bun', 'run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port)], { env: { ...environment, ...(liveKey ? { OR3_OPENAI_API_KEY: liveKey } : {}) }, stdout: log, stderr: log });
     const deadline = Date.now() + 180_000;
@@ -248,9 +236,8 @@ try {
         await Bun.sleep(250);
     }
     closeSync(log);
-    const child = Bun.spawn(['bunx', 'playwright', 'test', live ? 'tests/e2e/openai-live-journey.spec.ts' : 'tests/e2e/openai-adapter.spec.ts', '--workers=1', '--reporter=line',
-        '--output', join(output, 'browser'), ...process.argv.slice(2)], { env: environment, stdout: 'inherit', stderr: 'inherit' });
-    exitCode = await child.exited;
+    exitCode = await spawnPlaywright([live ? 'tests/e2e/openai-live-journey.spec.ts' : 'tests/e2e/openai-adapter.spec.ts', '--workers=1', '--reporter=line',
+        '--output', join(output, 'browser'), ...process.argv.slice(2)], environment).exited;
 } finally {
     await writeFile(join(output, 'upstream-requests.json'), JSON.stringify(requests, null, 2));
     server?.kill('SIGTERM');

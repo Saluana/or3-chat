@@ -58,6 +58,11 @@ function makeEditor() {
     return editor;
 }
 
+function makeTimedEditor() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    return makeEditor();
+}
+
 describe('AutocompleteExtension decorations', () => {
     it.each([
         { cloud: false, model: 'google/gemini-2.5-flash:nitro' },
@@ -116,7 +121,7 @@ describe('AutocompleteExtension decorations', () => {
         openRouterStream.mockImplementation(async function* () {
             yield { type: 'text', text: '<next_line> continuation</next_line>' };
         });
-        const current = makeEditor();
+        const current = makeTimedEditor();
         current.commands.setTextSelection(current.state.doc.content.size - 1);
         current.view.focus();
         current.commands.insertContent('A');
@@ -126,11 +131,12 @@ describe('AutocompleteExtension decorations', () => {
             online.mockReturnValue(true);
             window.dispatchEvent(new Event('online'));
         }
-        await new Promise(resolve => setTimeout(resolve, 750));
+        await vi.advanceTimersByTimeAsync(750);
         expect(openRouterStream).not.toHaveBeenCalled();
         online.mockReturnValue(true);
         window.dispatchEvent(new Event('online'));
         current.commands.insertContent('B');
+        await vi.advanceTimersByTimeAsync(600);
         await vi.waitFor(() => expect(openRouterStream).toHaveBeenCalledOnce());
         await vi.waitFor(() => expect(current.view.dom.querySelector('.autocomplete-suggestion')?.textContent).toContain('continuation'));
     });
@@ -153,10 +159,11 @@ describe('AutocompleteExtension decorations', () => {
         }).mockImplementationOnce(async function* () {
             yield { type: 'text', text: '<next_line> reconnected</next_line>' };
         });
-        const current = makeEditor();
+        const current = makeTimedEditor();
         current.commands.setTextSelection(current.state.doc.content.size - 1);
         current.view.focus();
         current.commands.insertContent('A');
+        await vi.advanceTimersByTimeAsync(600);
         try {
             await vi.waitFor(() => expect(openRouterStream).toHaveBeenCalledOnce());
             const signal: AbortSignal = openRouterStream.mock.calls[0]![0].signal;
@@ -167,10 +174,11 @@ describe('AutocompleteExtension decorations', () => {
             window.dispatchEvent(new Event('online'));
             finish();
             await vi.waitFor(() => expect(completed).toBe(true));
-            await new Promise(resolve => setTimeout(resolve, 0));
+            await vi.advanceTimersByTimeAsync(0);
             expect(current.view.dom.querySelector('.autocomplete-suggestion')).toBeNull();
             expect(errors).not.toHaveBeenCalled();
             current.commands.insertContent('B');
+            await vi.advanceTimersByTimeAsync(600);
             await vi.waitFor(() => expect(current.view.dom.querySelector('.autocomplete-suggestion')?.textContent).toContain('reconnected'));
         } finally { finish(); }
     });
@@ -192,11 +200,18 @@ describe('AutocompleteExtension decorations', () => {
         openRouterStream.mockImplementation(async function* () {
             yield { type: 'text', text: '<next_line> continuation</next_line>' };
         });
-        const current = makeEditor();
+        const current = makeTimedEditor();
+        // Wait for the real model lookup, even when credentials prevent streaming.
+        const suggestions: (string | null)[] = [];
+        current.on('transaction', ({ transaction }) => {
+            const result = transaction.getMeta('suggestionSet');
+            if (result !== undefined) suggestions.push(result);
+        });
         current.commands.setTextSelection(current.state.doc.content.size - 1);
         current.view.focus();
         current.commands.insertContent('A');
-        await new Promise(resolve => setTimeout(resolve, 750));
+        await vi.advanceTimersByTimeAsync(750);
+        await vi.waitFor(() => expect(suggestions).toHaveLength(1), { interval: 0 });
         expect(openRouterStream).toHaveBeenCalledTimes(calls);
         if (calls) expect(current.view.dom.querySelector('.autocomplete-suggestion')).not.toBeNull();
     });
@@ -205,11 +220,11 @@ describe('AutocompleteExtension decorations', () => {
         globalState.value.openrouterKey = 'synthetic-key';
         AutocompleteState.value.isEnabled = true;
         openRouterStream.mockImplementation(async function* () {});
-        const current = makeEditor();
+        const current = makeTimedEditor();
         current.view.focus();
         current.commands.setContent('<p>Restored content</p>', { emitUpdate: false });
         current.commands.setTextSelection(current.state.doc.content.size - 1);
-        await new Promise(resolve => setTimeout(resolve, 750));
+        await vi.advanceTimersByTimeAsync(750);
         expect(openRouterStream).not.toHaveBeenCalled();
     });
 
@@ -303,14 +318,16 @@ describe('AutocompleteExtension decorations', () => {
         AutocompleteState.value.isEnabled = true;
         openRouterStream.mockImplementationOnce(async function* () { await new Promise(() => {}); })
             .mockImplementationOnce(async function* () { yield { type: 'text', text: '<next_line> latest</next_line>' }; });
-        const current = makeEditor();
+        const current = makeTimedEditor();
         current.commands.setTextSelection(current.state.doc.content.size - 1);
         current.view.focus();
         current.commands.insertContent('A');
+        await vi.advanceTimersByTimeAsync(600);
         await vi.waitFor(() => expect(openRouterStream).toHaveBeenCalledOnce());
         const signal = openRouterStream.mock.calls[0]![0].signal as AbortSignal;
         current.commands.insertContent('B');
         expect(signal.aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(600);
         await vi.waitFor(() => expect(current.view.dom.querySelector('.autocomplete-suggestion')?.textContent).toContain('latest'), { timeout: 2000 });
     });
 
@@ -319,11 +336,11 @@ describe('AutocompleteExtension decorations', () => {
         globalState.value.openrouterKey = null;
         localStorage.setItem('openrouter_api_key', 'legacy-key');
 
-        const current = makeEditor();
+        const current = makeTimedEditor();
         current.commands.setTextSelection(current.state.doc.content.size - 1);
         current.commands.insertContent('A');
 
-        await new Promise((resolve) => setTimeout(resolve, 700));
+        await vi.advanceTimersByTimeAsync(700);
         expect(openRouterStream).not.toHaveBeenCalled();
     });
 });
@@ -334,17 +351,22 @@ it('times out a hung autocomplete and allows the next edit to request a suggesti
     AutocompleteState.value.isEnabled = true;
     openRouterStream.mockImplementationOnce(async function* () { await new Promise(() => {}); })
         .mockImplementationOnce(async function* () { yield { type: 'text', text: '<next_line> recovered</next_line>' }; });
-    const current = makeEditor();
+    const current = makeTimedEditor();
     current.view.focus();
     current.commands.setTextSelection(current.state.doc.content.size - 1);
     current.commands.insertContent('A');
-    await vi.waitFor(() => expect(openRouterStream).toHaveBeenCalledTimes(1));
-    expect(openRouterStream).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(599);
+    expect(openRouterStream).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    // Let IndexedDB finish without advancing the request timeout.
+    await vi.waitFor(() => expect(openRouterStream).toHaveBeenCalledTimes(1), { interval: 0 });
     const signal = openRouterStream.mock.calls[0]![0].signal;
-    await vi.waitFor(() => expect(signal.aborted).toBe(true), { timeout: 6000 });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     expect(signal.aborted).toBe(true);
     current.commands.insertContent('B');
-    await new Promise(resolve => setTimeout(resolve, 750));
+    await vi.advanceTimersByTimeAsync(750);
+    await vi.waitFor(() => expect(current.view.dom.querySelector('.autocomplete-suggestion')?.textContent).toContain('recovered'));
     expect(openRouterStream).toHaveBeenCalledTimes(2);
-    expect(current.view.dom.querySelector('.autocomplete-suggestion')?.textContent).toContain('recovered');
 });

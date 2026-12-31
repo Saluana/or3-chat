@@ -1,5 +1,6 @@
 // Published pre-vault baseline -> published compatibility bridge -> candidate
 // assets -> backup -> rollback. Candidate images remain local and unpublished.
+import { reservePort } from './e2e-launch';
 import { mkdtemp, realpath, readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -46,8 +47,7 @@ try {
     const baselineCli = join(dir, 'package/dist/cli.mjs');
     const bridgeCli = join(bridge, 'package/dist/cli.mjs');
     const candidateCli = join(candidate, 'package/dist/cli.mjs');
-    const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('probe') });
-    const port = probe.port!; await probe.stop(true);
+    const port = await reservePort();
     await writeFile(join(dir, 'password'), 'DisposableLifecycleSuite!123', { mode: 0o600 });
     await run(['node', baselineCli, 'init', deployment, '--local', '--admin-email', 'lifecycle@example.test', '--admin-password-file', join(dir, 'password'), '--port', String(port)], dir,
         { OR3_CLOUD_SKIP_PULL: 'true' });
@@ -109,8 +109,7 @@ try {
     // no credential endpoint. No source vault is replayed or destroyed.
     for (const suffix of ['data', 'key', 'run', 'client']) await run(['docker', 'volume', 'inspect', `${env.OR3_VOLUME_NAME}-vault-${suffix}`]);
     record('Managed rollback returns to published image and preserves vault custody');
-    const freshProbe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('probe') });
-    const freshPort = freshProbe.port!; await freshProbe.stop(true);
+    const freshPort = await reservePort();
     await run(['node', candidateCli, 'init', fresh, '--local', '--admin-email', 'fresh@example.test', '--admin-password-file', join(dir, 'password'), '--port', String(freshPort)], dir,
         { OR3_CLOUD_SKIP_PULL: 'true', OR3_CLOUD_TEST_IMAGE: image });
     const freshHealth = await fetch(`http://127.0.0.1:${freshPort}/api/health?deep=true`);

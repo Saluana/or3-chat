@@ -1,7 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ref, watch } from 'vue';
+import { ref } from 'vue';
 import {
     listRegisteredProjectTreeActionIds,
     registerProjectTreeAction,
@@ -16,54 +14,8 @@ import {
     useEditorToolbarButtons,
     type EditorToolbarButton,
 } from '../editor/useEditorToolbar';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
-import {
-    captureDifferentialSurface,
-    compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
-    type DifferentialSurfaceAdapter,
-    type DifferentialSurfaceFixture,
-} from '../../../tests/plugin-runtime/differential-surface-harness';
-import type { PluginContributionSurfaceId } from '~~/shared/plugins/contribution-surfaces';
-
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(process.cwd(), 'planning/complete/plugin-runtime-v2/compatibility-profiles.json'),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
-
-function select(surfaces: PluginContributionSurfaceId[]) {
-    (globalThis as { __or3ContributionSurfaceSelection?: unknown }).__or3ContributionSurfaceSelection =
-        createContributionSurfaceSelection(surfaces);
-}
-
-function clear(ids: () => string[], unregister: (id: string) => void) {
-    for (const id of ids()) unregister(id);
-}
-
-function compareProfile<T>(input: {
-    surface: PluginContributionSurfaceId;
-    fixture: DifferentialSurfaceFixture<T>;
-    adapter: () => DifferentialSurfaceAdapter<T>;
-    getId: (value: T) => string;
-    projectValue: (value: T) => unknown;
-    clear: () => void;
-}) {
-    requireCompatibilityProfile(profiles, input.fixture.profileId);
-    select([]);
-    input.clear();
-    const expected = captureDifferentialSurface({ ...input, adapter: input.adapter() });
-    input.clear();
-    select([input.surface]);
-    input.clear();
-    const actual = captureDifferentialSurface({ ...input, adapter: input.adapter() });
-    input.clear();
-    select([]);
-    expect(compareDifferentialSurfaces(expected, actual)).toEqual([]);
-    return actual;
-}
+import type { DifferentialSurfaceFixture } from '../../../tests/plugin-runtime/differential-surface-harness';
+import { clear, compareProfile, reactiveAdapter } from './surface-adapter.fixture';
 
 describe('project tree and editor toolbar adapters', () => {
     it('matches project-tree handle returns, replacement, stored showOn, and ordering', () => {
@@ -79,15 +31,11 @@ describe('project tree and editor toolbar adapters', () => {
         const actual = compareProfile({
             surface: 'project-tree-actions',
             fixture,
-            adapter: () => {
-                const items = useProjectTreeActions();
-                return {
-                    register: registerProjectTreeAction,
-                    unregister: unregisterProjectTreeAction,
-                    snapshot: () => items.value,
-                    subscribe: (listener) => watch(items, listener, { flush: 'sync' }),
-                };
-            },
+            adapter: () => reactiveAdapter(
+                useProjectTreeActions(),
+                registerProjectTreeAction,
+                unregisterProjectTreeAction
+            ),
             getId: (value) => value.id,
             projectValue: (value) => ({
                 id: value.id,
@@ -123,15 +71,11 @@ describe('project tree and editor toolbar adapters', () => {
         const actual = compareProfile({
             surface: 'editor-toolbar',
             fixture,
-            adapter: () => {
-                const items = useEditorToolbarButtons(ref({} as never));
-                return {
-                    register: registerEditorToolbarButton,
-                    unregister: unregisterEditorToolbarButton,
-                    snapshot: () => items.value,
-                    subscribe: (listener) => watch(items, listener, { flush: 'sync' }),
-                };
-            },
+            adapter: () => reactiveAdapter(
+                useEditorToolbarButtons(ref({} as never)),
+                registerEditorToolbarButton,
+                unregisterEditorToolbarButton
+            ),
             getId: (value) => value.id,
             projectValue: (value) => ({ id: value.id, icon: value.icon, order: value.order ?? 200 }),
             clear: () =>

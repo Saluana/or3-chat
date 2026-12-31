@@ -3,16 +3,15 @@ import type { Thread } from '../schema';
 import { beforeEach, afterEach, describe, it, expect } from 'vitest';
 import { getWriteTxTableNames } from '../util';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import { getHookBridge, _resetHookBridge } from '~/core/sync/hook-bridge';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
+import { installTestHooks } from './fixtures/hooks';
+import { useHooks } from '~/core/hooks/useHooks';
 import { captureCompaction, validateCompactionSummary, createCompactedFork } from '../compaction';
 let workspace: string;
 beforeEach(async () => {
-    workspace = `compacted-write-${crypto.randomUUID()}`;
-    setHookEngine(createTypedHookEngine(createHookEngine()));
-    await setActiveWorkspaceDb(workspace).open();
+    installTestHooks();
+    ({ workspaceId: workspace } = await openTestWorkspace('compacted-write'));
     await getDb().projects.put({ id: 'project', name: 'Project', data: [], created_at: 1, updated_at: 1, deleted: false, clock: 1 });
     await getDb().threads.put({ id: 'source', title: 'Original', status: 'ready', deleted: false, pinned: true, forked: false,
         created_at: 1, updated_at: 1, clock: 1, project_id: 'project', system_prompt_id: 'prompt' });
@@ -21,7 +20,7 @@ beforeEach(async () => {
         deleted: false, pending: false, clock: 1, created_at: 1, updated_at: 1, order_key: `1:${index}` });
     getHookBridge(getDb()).start();
 });
-afterEach(async () => { _resetHookBridge(); const name = getDb().name; setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(name); setHookEngine(null); });
+afterEach(() => { _resetHookBridge(); });
 const markdown = '## Objective\nComplete the task.\n## Important Details\nPreserve exact evidence.\n## Work State\nTwo turns settled.\n## Next Move\nContinue implementation.\n## Relevant Files\nNone.';
 const countText = async (text: string) => Math.ceil(text.length / 4);
 async function prepared(sourceThreadId = 'source', anchorMessageId = 'm3') {

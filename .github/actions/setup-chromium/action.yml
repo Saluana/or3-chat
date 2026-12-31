@@ -1,0 +1,27 @@
+name: Set up Chromium for qualification
+description: Restore the matching headless shell and check system libraries even on a cache hit.
+runs:
+  using: composite
+  steps:
+    - name: Resolve Playwright version
+      id: playwright_version
+      shell: bash
+      run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+    - name: Restore Chromium
+      id: chromium_cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+    - name: Install Chromium
+      if: steps.chromium_cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: bunx playwright install --only-shell chromium
+    - name: Install missing Chromium system libraries
+      shell: bash
+      run: |
+        browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
+        test -n "$browser"
+        if ldd "$browser" | grep '=> not found'; then
+          bunx playwright install-deps chromium
+        fi

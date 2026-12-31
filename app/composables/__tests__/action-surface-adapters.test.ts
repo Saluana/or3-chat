@@ -1,7 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { watch } from 'vue';
 import {
     listRegisteredMessageActionIds,
     registerMessageAction,
@@ -25,78 +22,8 @@ import {
     type ComposerAction,
     type ComposerActionEntry,
 } from '../sidebar/useComposerActions';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
-import {
-    captureDifferentialSurface,
-    compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
-    type DifferentialSurfaceAdapter,
-    type DifferentialSurfaceFixture,
-} from '../../../tests/plugin-runtime/differential-surface-harness';
-import type { PluginContributionSurfaceId } from '~~/shared/plugins/contribution-surfaces';
-
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(process.cwd(), 'planning/complete/plugin-runtime-v2/compatibility-profiles.json'),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
-
-function select(surfaces: PluginContributionSurfaceId[]) {
-    (
-        globalThis as typeof globalThis & {
-            __or3ContributionSurfaceSelection?: ReturnType<
-                typeof createContributionSurfaceSelection
-            >;
-        }
-    ).__or3ContributionSurfaceSelection = createContributionSurfaceSelection(surfaces);
-}
-
-function clear(ids: () => string[], unregister: (id: string) => void) {
-    for (const id of ids()) unregister(id);
-}
-
-function compareProfile<TRegistration, TProjection>(input: {
-    profileId: string;
-    surface: PluginContributionSurfaceId;
-    fixture: DifferentialSurfaceFixture<TRegistration>;
-    adapter: () => DifferentialSurfaceAdapter<TRegistration, TProjection>;
-    getId: (value: TRegistration) => string;
-    getProjectedId: (value: TProjection) => string;
-    identityValue: (value: TProjection) => unknown;
-    projectValue: (value: TProjection) => unknown;
-    clear: () => void;
-}) {
-    requireCompatibilityProfile(profiles, input.profileId);
-    select([]);
-    input.clear();
-    const expected = captureDifferentialSurface({
-        fixture: input.fixture,
-        adapter: input.adapter(),
-        getId: input.getId,
-        getProjectedId: input.getProjectedId,
-        identityValue: input.identityValue,
-        projectValue: input.projectValue,
-    });
-    input.clear();
-
-    select([input.surface]);
-    input.clear();
-    const actual = captureDifferentialSurface({
-        fixture: input.fixture,
-        adapter: input.adapter(),
-        getId: input.getId,
-        getProjectedId: input.getProjectedId,
-        identityValue: input.identityValue,
-        projectValue: input.projectValue,
-    });
-    input.clear();
-    select([]);
-
-    expect(compareDifferentialSurfaces(expected, actual)).toEqual([]);
-    return actual;
-}
+import type { DifferentialSurfaceFixture } from '../../../tests/plugin-runtime/differential-surface-harness';
+import { clear, compareProfile, reactiveAdapter } from './surface-adapter.fixture';
 
 describe('first-wave contribution surface adapters', () => {
     it('matches the message-action profile', () => {
@@ -112,18 +39,13 @@ describe('first-wave contribution surface adapters', () => {
             disposeRegistrations: [0],
         };
         const actual = compareProfile({
-            profileId: fixture.profileId,
             surface: 'message-actions',
             fixture,
-            adapter: () => {
-                const items = useMessageActions({ role: 'assistant' });
-                return {
-                    register: registerMessageAction,
-                    unregister: unregisterMessageAction,
-                    snapshot: () => items.value,
-                    subscribe: (listener) => watch(items, listener, { flush: 'sync' }),
-                };
-            },
+            adapter: () => reactiveAdapter(
+                useMessageActions({ role: 'assistant' }),
+                registerMessageAction,
+                unregisterMessageAction
+            ),
             getId: (value) => value.id,
             getProjectedId: (value) => value.id,
             identityValue: (value) => value,
@@ -145,18 +67,13 @@ describe('first-wave contribution surface adapters', () => {
             disposeRegistrations: [0],
         };
         const actual = compareProfile({
-            profileId: fixture.profileId,
             surface: 'header-actions',
             fixture,
-            adapter: () => {
-                const items = useHeaderActions();
-                return {
-                    register: registerHeaderAction,
-                    unregister: unregisterHeaderAction,
-                    snapshot: () => items.value,
-                    subscribe: (listener) => watch(items, listener, { flush: 'sync' }),
-                };
-            },
+            adapter: () => reactiveAdapter(
+                useHeaderActions(),
+                registerHeaderAction,
+                unregisterHeaderAction
+            ),
             getId: (value) => value.id,
             getProjectedId: (value: HeaderActionEntry) => value.action.id,
             identityValue: (value: HeaderActionEntry) => value.action,
@@ -185,18 +102,13 @@ describe('first-wave contribution surface adapters', () => {
             disposeRegistrations: [0],
         };
         const actual = compareProfile({
-            profileId: fixture.profileId,
             surface: 'composer-actions',
             fixture,
-            adapter: () => {
-                const items = useComposerActions();
-                return {
-                    register: registerComposerAction,
-                    unregister: unregisterComposerAction,
-                    snapshot: () => items.value,
-                    subscribe: (listener) => watch(items, listener, { flush: 'sync' }),
-                };
-            },
+            adapter: () => reactiveAdapter(
+                useComposerActions(),
+                registerComposerAction,
+                unregisterComposerAction
+            ),
             getId: (value) => value.id,
             getProjectedId: (value: ComposerActionEntry) => value.action.id,
             identityValue: (value: ComposerActionEntry) => value.action,

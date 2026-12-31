@@ -4,21 +4,13 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { PACKAGE_VERSION, packagedSourceRevision } from '../src/package-info';
 import { parseEnv, serializeEnv } from '../src/deployment/env';
-import { createSandbox, deadPid, NEW_DIGEST, REPOSITORY, writeLease } from './process-harness';
-import type { Sandbox } from './process-harness';
+import { createSandboxScope, deadPid, NEW_DIGEST, REPOSITORY, writeLease } from './process-harness';
 
 // Each test drives several real CLI processes.
 setDefaultTimeout(30_000);
 
-const sandboxes: Sandbox[] = [];
-async function sandbox(options?: Parameters<typeof createSandbox>[0]) {
-  const created = await createSandbox(options);
-  sandboxes.push(created);
-  return created;
-}
-afterEach(async () => {
-  await Promise.all(sandboxes.splice(0).map((entry) => entry.cleanup()));
-});
+const { sandbox, cleanup } = createSandboxScope();
+afterEach(cleanup);
 
 const LEASE_REFUSAL = 'Another OR3 Cloud operation owns';
 const DOCKER_MUTATIONS = /compose .* (up|stop|down|restart)\b|volume rm|tar xzf|find \/data/;

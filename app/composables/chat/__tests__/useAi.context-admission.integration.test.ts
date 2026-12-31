@@ -1,3 +1,4 @@
+import { stubImageDecoder } from '~~/tests/utils/image-decoder';
 import { readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 vi.unmock('~/utils/errors');
 import { setErrorToastApi } from '~/utils/errors';
@@ -1590,7 +1591,8 @@ describe('native context admission at the actual durable boundary', () => {
 
     it('retains saved image identity and exact hydrated bytes through initial denial, reload and same-ID recovery', async () => {
         // jsdom's Blob lacks arrayBuffer and does not survive native structuredClone.
-        // Use native binary storage and adapt only the browser FileReader boundary.
+        // The embedded PNG is one pixel. Supply the browser decode and reader events.
+        stubImageDecoder({ width: 1, height: 1 });
         vi.stubGlobal('FileReader', class {
             result = ''; onload?: () => void; onerror?: () => void;
             readAsDataURL(blob: Blob) { void blob.arrayBuffer().then((buffer) => {
@@ -1602,7 +1604,7 @@ describe('native context admission at the actual durable boundary', () => {
         await useAiSettings().set({ maxContextTokens: 1 });
         const owner = chat();
         expect(await owner.sendMessage('Retain attachment', { model: 'fixture/model', file_hashes: [hash] })).toMatchObject({ status: 'rejected', reason: 'context_full' });
-        expect(await getDb().messages.count()).toBe(0); expect(await getDb().file_meta.get(hash)).toBeTruthy(); expect(external.bodies).toEqual([]);
+        expect(await getDb().messages.count()).toBe(0); expect(await getDb().file_meta.get(hash)).toMatchObject({ width: 1, height: 1 }); expect(external.bodies).toEqual([]);
         await useAiSettings().set({ maxContextTokens: null });
         const normalTransport = vi.mocked(fetch).getMockImplementation()!;
         let denied = false;
@@ -1619,7 +1621,7 @@ describe('native context admission at the actual durable boundary', () => {
         expect(await chat(checkpoint.thread_id).retryMessage(checkpoint.assistant_message_id, 'fixture/model')).toMatchObject({ status: 'complete',
             userMessageId: checkpoint.user_message_id, assistantMessageId: checkpoint.assistant_message_id });
         expect(external.bodies).toHaveLength(2); expect(external.bodies[1]!.messages).toEqual(external.bodies[0]!.messages);
-        expect(JSON.stringify(external.bodies[1]!.messages)).toContain('data:image/png;base64,');
+        expect(JSON.stringify(external.bodies[1]!.messages)).toContain('data:image/png;base64,' + Buffer.from(await blob.arrayBuffer()).toString('base64'));
         expect(await getDb().messages.count()).toBe(2);
     });
     it('retains a compacted reference ancestor in native retry and restores it after rejected retry', async () => {

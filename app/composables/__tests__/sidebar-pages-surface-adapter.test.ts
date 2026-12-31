@@ -1,44 +1,23 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import { isReactive, watch, type Component } from 'vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isReactive, type Component } from 'vue';
 import {
     useSidebarPages,
-    type RegisteredSidebarPage,
     type SidebarPageDef,
 } from '../sidebar/useSidebarPages';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
-import {
-    captureDifferentialSurface,
-    compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
-    type DifferentialSurfaceAdapter,
-    type DifferentialSurfaceFixture,
-} from '../../../tests/plugin-runtime/differential-surface-harness';
+import type { DifferentialSurfaceFixture } from '../../../tests/plugin-runtime/differential-surface-harness';
+import { compareProfile, reactiveAdapter, surfaceSelector } from './surface-adapter.fixture';
 
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(
-            process.cwd(),
-            'planning/complete/plugin-runtime-v2/compatibility-profiles.json'
-        ),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
-const originalClient = process.client;
+const originalClient = Object.getOwnPropertyDescriptor(process, 'client');
+afterEach(() => {
+    if (originalClient) Object.defineProperty(process, 'client', originalClient);
+    else Reflect.deleteProperty(process, 'client');
+});
 
 function setClient(value: boolean) {
     Object.defineProperty(process, 'client', { value, configurable: true });
 }
 
-function select(enabled: boolean) {
-    (
-        globalThis as { __or3ContributionSurfaceSelection?: unknown }
-    ).__or3ContributionSurfaceSelection = createContributionSurfaceSelection(
-        enabled ? ['sidebar-pages'] : []
-    );
-}
+const select = surfaceSelector('sidebar-pages');
 
 function clear() {
     const pages = useSidebarPages();
@@ -48,18 +27,13 @@ function clear() {
     pages.unregisterSidebarPage('denied-page');
 }
 
-function adapter(): DifferentialSurfaceAdapter<
-    SidebarPageDef,
-    RegisteredSidebarPage
-> {
+function adapter() {
     const pages = useSidebarPages();
-    return {
-        register: pages.registerSidebarPage,
-        unregister: pages.unregisterSidebarPage,
-        snapshot: () => pages.listSidebarPages.value,
-        subscribe: (listener) =>
-            watch(pages.listSidebarPages, listener, { flush: 'sync' }),
-    };
+    return reactiveAdapter(
+        pages.listSidebarPages,
+        pages.registerSidebarPage,
+        pages.unregisterSidebarPage
+    );
 }
 
 describe('sidebar pages contribution adapter', () => {
@@ -115,7 +89,6 @@ describe('sidebar pages contribution adapter', () => {
             ],
             disposeRegistrations: [3],
         };
-        requireCompatibilityProfile(profiles, fixture.profileId);
         const consoleError = vi
             .spyOn(console, 'error')
             .mockImplementation(() => {});
@@ -124,43 +97,36 @@ describe('sidebar pages contribution adapter', () => {
             .mockImplementation(() => {});
         setClient(true);
 
-        const capture = () =>
-            captureDifferentialSurface({
-                fixture,
-                adapter: adapter(),
-                getId: (page) => page.id,
-                projectValue: (page) => ({
-                    id: page.id,
-                    label: page.label,
-                    order: page.order,
-                    usesDefaultHeader: page.usesDefaultHeader,
-                    staticComponentIdentity:
-                        page.component === replacementComponent,
-                    asyncWrapped: Boolean(
-                        (page.component as { __asyncLoader?: unknown })
-                            .__asyncLoader
-                    ),
-                    componentReactive: isReactive(page.component),
-                    callbackIdentity:
-                        page.provideContext === provideContext &&
-                        page.canActivate === canActivate &&
-                        page.onActivate === onActivate &&
-                        page.onDeactivate === onDeactivate,
-                }),
-            });
-
-        select(false);
-        clear();
-        const expected = capture();
-        clear();
-        select(true);
-        clear();
-        const actual = capture();
-
-        const pages = useSidebarPages();
-        expect(pages.getSidebarPage('z-page')?.label).toBe('Replacement');
-        expect(pages.getSidebarPage('denied-page')).toBeDefined();
-        expect(compareDifferentialSurfaces(expected, actual)).toEqual([]);
+        const actual = compareProfile({
+            surface: 'sidebar-pages',
+            fixture,
+            adapter,
+            clear,
+            verifySelected() {
+                const pages = useSidebarPages();
+                expect(pages.getSidebarPage('z-page')?.label).toBe('Replacement');
+                expect(pages.getSidebarPage('denied-page')).toBeDefined();
+            },
+            getId: (page) => page.id,
+            projectValue: (page) => ({
+                id: page.id,
+                label: page.label,
+                order: page.order,
+                usesDefaultHeader: page.usesDefaultHeader,
+                staticComponentIdentity:
+                    page.component === replacementComponent,
+                asyncWrapped: Boolean(
+                    (page.component as { __asyncLoader?: unknown })
+                        .__asyncLoader
+                ),
+                componentReactive: isReactive(page.component),
+                callbackIdentity:
+                    page.provideContext === provideContext &&
+                    page.canActivate === canActivate &&
+                    page.onActivate === onActivate &&
+                    page.onDeactivate === onDeactivate,
+            }),
+        });
         expect(actual.projectedIds).toEqual([
             'z-page',
             'a-page',
@@ -210,9 +176,6 @@ describe('sidebar pages contribution adapter', () => {
             },
         ]);
 
-        clear();
-        select(false);
-        setClient(originalClient ?? true);
         consoleWarn.mockRestore();
         consoleError.mockRestore();
     });
@@ -233,7 +196,6 @@ describe('sidebar pages contribution adapter', () => {
             });
             expect(pages.getSidebarPage('server-page')).toBeUndefined();
             expect(dispose()).toBeUndefined();
-            setClient(originalClient ?? true);
             select(false);
         }
     );

@@ -1,10 +1,11 @@
 import 'fake-indexeddb/auto';
+import './mock-chat-theme';
+import { promptControls } from './prompt-modal-fixture';
 import PromptEditor from '~/components/prompts/PromptEditor.vue';
 import type { Editor } from '@tiptap/vue-3';
 import Dexie from 'dexie';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { ref } from 'vue';
 import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
@@ -20,66 +21,13 @@ vi.unmock('~/utils/errors');
 vi.mock('#imports', async original => ({
     ...await original<typeof import('#imports')>(), useHooks: () => useHooks(),
 }));
-vi.mock('~/composables/core/usePanePrompt', () => ({
-    clearPanePendingPrompt: vi.fn(),
-    getPanePendingPrompt: vi.fn(() => null),
-    setPanePendingPrompt: vi.fn(),
-}));
-
-vi.mock('~/composables/chat/useActivePrompt', () => ({
-    useActivePrompt: () => ({
-        activePromptId: ref(null),
-        clearActivePrompt: vi.fn(),
-    }),
-}));
-
-vi.mock('~/composables/core/useTokenizer', () => ({
-    useTokenizer: () => ({
-        countTokensBatch: vi.fn(async (items: Array<{ key: string }>) =>
-            Object.fromEntries(items.map((item) => [item.key, 3]))
-        ),
-    }),
-}));
-
-vi.mock('~/composables/useThemeResolver', () => ({
-    useThemeOverrides: () => ref({}),
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    useIcon: (name: string) => ref(name),
-}));
 
 const stubs = {
-    DialogTitle: { template: '<h2><slot /></h2>' },
-    DialogDescription: { template: '<p><slot /></p>' },
+    ...promptControls,
     UModal: {
         props: ['open'],
         template:
             '<div class="modal-stub"><slot name="header" /><slot name="body" /><slot name="footer" /></div>',
-    },
-    UButton: {
-        inheritAttrs: false,
-        emits: ['click'],
-        template:
-            '<button v-bind="$attrs" @click="$emit(\'click\', $event)"><slot /></button>',
-    },
-    UInput: {
-        props: ['modelValue', 'size'],
-        emits: ['update:modelValue'],
-        template:
-            '<input :value="modelValue" v-bind="$attrs" @input="$emit(\'update:modelValue\', $event.target.value)" />',
-    },
-    USelectMenu: {
-        template: '<select />',
-    },
-    UPopover: {
-        template: '<div><slot /><slot name="content" /></div>',
-    },
-    UDropdownMenu: {
-        template: '<div><slot /></div>',
-    },
-    UIcon: {
-        template: '<i />',
     },
     LazyPromptsPromptEditor: {
         methods: { flush: () => Promise.resolve(true) },
@@ -87,6 +35,9 @@ const stubs = {
     },
 };
 
+function openLibrary() {
+    return mount(SystemPromptsModal, { props: { showModal: true, mode: 'home' }, global: { stubs } });
+}
 
 const databases: Array<{ id: string; db: Or3DB }> = [];
 let wrapper: VueWrapper | undefined;
@@ -134,7 +85,7 @@ describe('prompt library workspace continuation with real saved prompts', () => 
             }
             return records;
         });
-        wrapper = mount(SystemPromptsModal, { props: { showModal: true, mode: 'home' }, global: { stubs } });
+        wrapper = openLibrary();
         // Also admit an explicit library refresh so its complete continuation
         // is awaitable even when a switch synchronously resets the spinner.
         const refreshing = modalState().loadPrompts();
@@ -163,7 +114,7 @@ describe('prompt library workspace continuation with real saved prompts', () => 
         if (selection === 'missing') await current.db.kv.update('same-default-row', { value: 'missing-prompt' });
         setActiveWorkspaceDb(current.id);
         const defaults = useDefaultPrompt(); await defaults.ensureLoaded();
-        wrapper = mount(SystemPromptsModal, { props: { showModal: true, mode: 'home' }, global: { stubs } });
+        wrapper = openLibrary();
         await vi.waitFor(async () => {
             await flushPromises();
             expect(modalState().loading).toBe(false);
@@ -187,7 +138,7 @@ describe('prompt library workspace continuation with real saved prompts', () => 
             await list(limit); entered(); await gate;
             throw new Error('Synthetic captured A library failure');
         });
-        wrapper = mount(SystemPromptsModal, { props: { showModal: true, mode: 'home' }, global: { stubs } });
+        wrapper = openLibrary();
         const state = modalState(); const refreshing = state.loadPrompts();
         await reached;
         if (transition === 'switch') { setActiveWorkspaceDb(target.id); await defaults.ensureLoaded(); }
@@ -208,7 +159,7 @@ describe('prompt library workspace continuation with real saved prompts', () => 
         vi.spyOn(savedPrompts, 'listPrompts').mockImplementation(async limit => {
             await list(limit); throw new Error('Synthetic current library failure');
         });
-        wrapper = mount(SystemPromptsModal, { props: { showModal: true, mode: 'home' }, global: { stubs } });
+        wrapper = openLibrary();
         await modalState().loadPrompts(); await flushPromises();
         expect(modalState().errorMessage).toBe('Failed to load prompts.');
         expect(modalState().loading).toBe(false);
@@ -231,7 +182,7 @@ describe('prompt library workspace continuation with real saved prompts', () => 
         setHookEngine(createTypedHookEngine(createHookEngine()));
         const current = await fixture('Current'); setActiveWorkspaceDb(current.id);
         const defaults = useDefaultPrompt(); await defaults.ensureLoaded();
-        wrapper = mount(SystemPromptsModal, { props: { showModal: true, mode: 'home' }, global: { stubs } });
+        wrapper = openLibrary();
         await modalState().loadPrompts(); await flushPromises();
         const bridge = new HookBridge(current.db); bridge.start();
         const original = IDBObjectStore.prototype.put;
@@ -267,7 +218,7 @@ describe('prompt library workspace continuation with real saved prompts', () => 
         const target = await fixture('B', 'shared-prompt');
         setActiveWorkspaceDb(origin.id);
         const defaults = useDefaultPrompt(); await defaults.ensureLoaded();
-        wrapper = mount(SystemPromptsModal, { props: { showModal: true, mode: 'home' }, global: { stubs } });
+        wrapper = openLibrary();
         await modalState().loadPrompts(); await flushPromises();
         await wrapper.findAll('button').find(button => button.text() === 'Delete')!.trigger('click');
         expect(wrapper.findAllComponents(AppModal)[1]!.props('open')).toBe(true);
@@ -317,7 +268,7 @@ describe('prompt library workspace continuation with real saved prompts', () => 
         setHookEngine(createTypedHookEngine(createHookEngine()));
         const origin = await fixture('A'); const target = await fixture('B');
         setActiveWorkspaceDb(origin.id);
-        wrapper = mount(SystemPromptsModal, { props: { showModal: true, mode: 'home' }, global: { stubs } });
+        wrapper = openLibrary();
         await modalState().loadPrompts(); await modalState().startEditing(origin.promptId);
         let release!: () => void;
         const gate = new Promise<void>(resolve => { release = resolve; });

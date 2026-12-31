@@ -3,6 +3,7 @@ import { Blob as NodeBlob } from 'node:buffer';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictWorkspaceDb, getDb, Or3DB, setActiveWorkspaceDb } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import { readImagePreview, reclaimImagePreviewBytes, saveImagePreview, trimImagePreviews } from '../image-previews';
 import { allowThumbnailDownload, imagePreview, warmSelectedImage } from '~/utils/files/image-previews';
 import { captureImageOwner, offerImageOriginal, readImageOriginal } from '~/utils/files/image-originals';
@@ -36,22 +37,17 @@ const decode = vi.fn(async () => ({ width: 1800, height: 2100, close() {} }));
 beforeEach(async () => {
     auth.cloud = false;
     auth.user = 'one';
-    id = 'previews-' + crypto.randomUUID();
     vi.stubGlobal('Blob', NodeBlob);
     vi.stubGlobal('createImageBitmap', decode);
     vi.stubGlobal('OffscreenCanvas', class {
         getContext() { return { drawImage() {} }; }
         convertToBlob = encode;
     });
-    db = setActiveWorkspaceDb(id);
-    await db.open();
+    ({ db, workspaceId: id } = await openTestWorkspace('previews'));
     await db.file_meta.put(meta);
     original = jpeg(meta.size_bytes);
 });
-afterEach(async () => {
-    setActiveWorkspaceDb(null);
-    evictWorkspaceDb(id);
-    await Dexie.delete(db.name);
+afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.clearAllMocks();

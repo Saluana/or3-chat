@@ -1,5 +1,7 @@
 // Two independent Nitro processes share disposable SQLite stores and a loopback model.
 // Run from a Basic Auth + SQLite production build. Only the spawned worker is terminated.
+import { fixtureSecret, openRouterKey } from './e2e-profile';
+import { reservePort } from './e2e-launch';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, open, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -48,17 +50,16 @@ const environment = {
     OR3_AUTH_PROVIDER: 'basic-auth', SSR_AUTH_ENABLED: 'true', AUTH_PROVIDER: 'basic-auth',
     NUXT_AUTH_REGISTRATION_MODE: capacityOnly ? 'open' : 'invite_only',
     OR3_AUTH_REGISTRATION_MODE: capacityOnly ? 'open' : 'invite_only', OR3_GUEST_ACCESS_ENABLED: 'false',
-    OR3_BASIC_AUTH_DB_PATH: join(dir, 'auth.sqlite'), OR3_BASIC_AUTH_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BASIC_AUTH_REFRESH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+    OR3_BASIC_AUTH_DB_PATH: join(dir, 'auth.sqlite'), OR3_BASIC_AUTH_JWT_SECRET: fixtureSecret(),
+    OR3_BASIC_AUTH_REFRESH_SECRET: fixtureSecret(),
     NUXT_AUTH_BOOTSTRAP_EMAIL: email, OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: email, OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD: password,
     OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: 'sqlite',
     OR3_SQLITE_DRIVER: 'better-sqlite3', OR3_SQLITE_DB_PATH: join(dir, 'sync.sqlite'),
     OR3_STORAGE_FS_ROOT: join(dir, 'storage'), OR3_STORAGE_FS_TOKEN_SECRET: crypto.randomUUID(),
     OR3_BACKGROUND_STREAMING_ENABLED: 'true', OR3_BACKGROUND_STREAMING_PROVIDER: 'sqlite',
-    OR3_BACKGROUND_ENCRYPTION_KEY: crypto.randomUUID() + crypto.randomUUID(), OR3_ADMIN_DATA_DIR: join(dir, 'admin'),
+    OR3_BACKGROUND_ENCRYPTION_KEY: fixtureSecret(), OR3_ADMIN_DATA_DIR: join(dir, 'admin'),
     NUXT_OPENROUTER_BASE_URL: mock.url.origin + '/api/v1', OR3_OPENROUTER_BASE_URL: mock.url.origin + '/api/v1',
-    OPENROUTER_BASE_URL: mock.url.origin + '/api/v1', NUXT_OPENROUTER_API_KEY: 'fixture-only',
-    OPENROUTER_API_KEY: 'fixture-only', OR3_OPENROUTER_API_KEY: 'fixture-only',
+    OPENROUTER_BASE_URL: mock.url.origin + '/api/v1', ...openRouterKey('fixture-only'),
     NUXT_SECRETS_PROVIDER: '', NITRO_HOST: '127.0.0.1',
 };
 const servers: ReturnType<typeof Bun.spawn>[] = [];
@@ -68,9 +69,8 @@ async function waitFor<T>(read: () => T | Promise<T>, timeout = 10000): Promise<
     throw new Error('Timed out waiting for ' + read.toString().slice(0, 100));
 }
 async function server(name: string) {
-    const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
-    const origin = probe.url.origin, port = String(probe.port);
-    await probe.stop(true);
+    const port = String(await reservePort());
+    const origin = 'http://127.0.0.1:' + port;
     const log = await open(join(dir, name + '.log'), 'w');
     const process = Bun.spawn(['node', entry], { cwd: dir, env: { ...environment, NITRO_PORT: port, PORT: port },
         stdout: log.fd, stderr: log.fd });

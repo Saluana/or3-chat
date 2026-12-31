@@ -1,4 +1,5 @@
 /** Several agents of one product in the Add agent dialog, against a made-up connector. */
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import AgentConnectDialog from '../AgentConnectDialog.vue';
@@ -10,10 +11,6 @@ import type { DetectedAgentCard } from '~~/shared/agents/types';
 enableAutoUnmount(afterEach);
 afterEach(() => setAgentSession(null));
 
-vi.mock('~/composables/useIcon', async () => {
-    const { ref } = await import('vue');
-    return { useIcon: (name: string) => ref(name) };
-});
 vi.mock('~/composables/agents/useAgentAccess', async () => {
     const { ref } = await import('vue');
     return { useAgentAccess: () => ({ visible: ref(true), userEnabled: ref(true), setUserEnabled: vi.fn() }) };

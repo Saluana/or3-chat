@@ -1,3 +1,5 @@
+import { fixtureSecret, installedProviders, openRouterKey, sqliteProfile } from './e2e-profile';
+import { reservePort, spawnPlaywright, stopDevServer } from './e2e-launch';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -21,7 +23,7 @@ if (liveDurable && ((draftDelegation && !liveSimulation) || jobProvider !== 'sql
 const liveModel = process.env.OR3_DELEGATION_LIVE_MODEL ?? 'openai/gpt-6-luna';
 if (liveDurable && !/^[a-z0-9][a-z0-9._~-]*\/[a-z0-9][a-z0-9._~:-]*$/i.test(liveModel))
     throw new Error('The durable live model must be an exact provider/model ID.');
-const proxyToken = crypto.randomUUID() + crypto.randomUUID();
+const proxyToken = fixtureSecret();
 const liveKey = liveDurable ? parseEnv(await readFile(process.env.OR3_LIVE_ENV_PATH!, 'utf8')).OPENROUTER_API_KEY : undefined;
 if (liveDurable && !liveKey) throw new Error('OPENROUTER_API_KEY is missing from the environment file.');
 if (liveSimulation && liveKey !== 'disposable-fixture-key') throw new Error('The simulated profile requires its disposable fixture key.');
@@ -170,52 +172,36 @@ const provider = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         : sseFrame({ content: 'Cloud fixture completed.' }, 'stop') + 'data: [DONE]\n\n';
     return new Response(data, { headers: { 'content-type': 'text/event-stream' } });
 } });
-const portProbe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('probe') });
-const port = portProbe.port!;
-await portProbe.stop(true);
+const port = await reservePort();
+const suite = liveDurable ? 'chat-delegation-durable-live' : 'chat-tools-cloud';
+const outputDirectory = `test-results/${suite}`;
 let exitCode = 1;
 let server: ReturnType<typeof Bun.spawn> | undefined;
 async function stopServer() {
     if (!server) return;
-    const running = server;
-    running.kill('SIGTERM');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-        const ended = await Promise.race([running.exited.then(() => true), new Promise<boolean>(resolve => {
-            timer = setTimeout(() => resolve(false), 30_000);
-        })]);
-        if (!ended) { running.kill('SIGKILL'); await running.exited; }
-    } finally { clearTimeout(timer); server = undefined; }
+    try { await stopDevServer(server); }
+    finally { server = undefined; }
 }
 try {
-    const environment = { ...process.env,
-            SSR_AUTH_ENABLED: 'true', AUTH_PROVIDER: 'basic-auth', OR3_AUTH_PROVIDER: 'basic-auth',
-            OR3_AUTH_REGISTRATION_MODE: 'invite_only', OR3_AUTH_AUTO_PROVISION: 'false', OR3_GUEST_ACCESS_ENABLED: 'false',
-            OR3_LOCAL_PROVIDERS: 'false', OR3_USE_LOCAL_PACKAGES: 'false',
-            OR3_BASIC_AUTH_DB_PATH: join(directory, 'auth.sqlite'), OR3_BASIC_AUTH_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-            OR3_BASIC_AUTH_REFRESH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-            OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: 'chat-tools@example.test', OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD: 'DisposableToolSuite!123',
-            OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: 'sqlite',
-            OR3_SQLITE_DB_PATH: join(directory, 'sync.sqlite'), OR3_SQLITE_DRIVER: 'better-sqlite3',
+    const environment = { ...process.env, ...installedProviders,
+            ...sqliteProfile(directory, 'chat-tools@example.test', 'DisposableToolSuite!123'),
+            OR3_SQLITE_DRIVER: 'better-sqlite3',
             OR3_STORAGE_ENABLED: 'false', OR3_CLOUD_STORAGE_ENABLED: 'false',
             OR3_BACKGROUND_STREAMING_ENABLED: 'true', OR3_BACKGROUND_STREAMING_PROVIDER: jobProvider,
             OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS: 'true',
             OR3_DELEGATION_FIXTURE_URL: draftDelegation || liveDurable ? `http://127.0.0.1:${provider.port}/control` : '',
             OR3_DELEGATION_FIXTURE_TOKEN: draftDelegation || liveDurable ? controlToken : '',
-            OR3_BACKGROUND_ENCRYPTION_KEY: crypto.randomUUID() + crypto.randomUUID(),
-            OR3_ADMIN_DATA_DIR: join(directory, 'admin'),
+            OR3_BACKGROUND_ENCRYPTION_KEY: fixtureSecret(),
             // This harness uses only the server-managed fixture key.
             NUXT_SECRETS_PROVIDER: '',
-            OPENROUTER_API_KEY: liveDurable ? proxyToken : 'disposable-fixture-key',
-            OR3_OPENROUTER_API_KEY: liveDurable ? proxyToken : 'disposable-fixture-key',
-            NUXT_OPENROUTER_API_KEY: liveDurable ? proxyToken : 'disposable-fixture-key',
+            ...openRouterKey(liveDurable ? proxyToken : 'disposable-fixture-key'),
             OR3_DELEGATION_LIVE_MODEL: liveModel,
             NUXT_OPENROUTER_BASE_URL: `http://127.0.0.1:${provider.port}/api/v1`,
             OR3_OPENROUTER_BASE_URL: `http://127.0.0.1:${provider.port}/api/v1`,
             PW_PORT: String(port), PW_SKIP_WEB_SERVER: managedServer ? 'true' : 'false',
             OR3_DELEGATION_PROCESS_FILE: join(directory, 'server.pid'),
             OR3_DELEGATION_COORDINATOR_GATE: safeGate ? gatePath : '',
-            PLAYWRIGHT_JSON_OUTPUT_NAME: join(process.cwd(), `test-results/${liveDurable ? 'chat-delegation-durable-live' : 'chat-tools-cloud'}/results.json`),
+            PLAYWRIGHT_JSON_OUTPUT_NAME: join(process.cwd(), outputDirectory, 'results.json'),
     };
     const startServer = async () => {
         await rm(environment.OR3_DELEGATION_PROCESS_FILE, { force: true });
@@ -248,11 +234,8 @@ try {
             restartCount++;
         };
     }
-    const child = Bun.spawn(['bunx', 'playwright', 'test', liveDurable ? 'tests/e2e/chat-delegation-durable-live.spec.ts' : 'tests/e2e/chat-tools-cloud.spec.ts', '--workers=1', '--reporter=line,json',
-        `--output=test-results/${liveDurable ? 'chat-delegation-durable-live' : 'chat-tools-cloud'}/browser`, ...process.argv.slice(2)], {
-        stdout: 'inherit', stderr: 'inherit', env: environment,
-    });
-    exitCode = await child.exited;
+    exitCode = await spawnPlaywright([`tests/e2e/${suite}.spec.ts`, '--workers=1', '--reporter=line,json',
+        `--output=${outputDirectory}/browser`, ...process.argv.slice(2)], environment).exited;
     process.exitCode = exitCode;
     releaseChildren();
     liveProxy?.release();
@@ -263,7 +246,6 @@ try {
     await stopServer();
     await provider.stop(true);
     await rm(directory, { recursive: true, force: true });
-    const outputDirectory = `test-results/${liveDurable ? 'chat-delegation-durable-live' : 'chat-tools-cloud'}`;
     await mkdir(outputDirectory, { recursive: true });
     await writeFile(`${outputDirectory}/receipt.json`, JSON.stringify({
         commit: execFileSync('git', ['-C', process.env.OR3_E2E_SOURCE_ROOT ?? process.cwd(), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),

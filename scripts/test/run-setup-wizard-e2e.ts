@@ -3,7 +3,9 @@
 // Source setup wizard journeys W1–W6 (planning/setup-ux/journeys.md).
 // The wizard writes settings and credentials and starts OR3 on port 3000, so
 // it targets a disposable copy of this checkout, never this checkout's .env.
-import { chmod, lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawnPlaywright } from './e2e-launch';
+import { removeFixture } from './e2e-cleanup';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { connect } from 'node:net';
 import { constants } from 'node:os';
@@ -41,19 +43,6 @@ if (stale.length > 0) {
     process.exit(1);
 }
 
-// Copied installed extensions have read-only folders, which rm cannot empty.
-async function removeInstance(directory: string): Promise<void> {
-    async function makeWritable(path: string): Promise<void> {
-        await chmod(path, (await lstat(path)).mode | 0o700);
-        // Directory entries never include the linked dependencies' targets.
-        for (const entry of await readdir(path, { withFileTypes: true })) {
-            if (entry.isDirectory()) await makeWritable(join(path, entry.name));
-        }
-    }
-    await makeWritable(directory);
-    await rm(directory, { recursive: true, force: true });
-}
-
 // A stop signal ends the children; the run then unwinds into the cleanup below.
 let stoppedBy: 'SIGINT' | 'SIGTERM' | 'SIGHUP' | undefined;
 const children = new Set<Bun.Subprocess>();
@@ -71,7 +60,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal
 const instanceDir = await createDisposableInstance(root);
 const timingsFile = `${instanceDir}-timings.json`;
 if (stoppedBy) {
-    await removeInstance(instanceDir);
+    await removeFixture(instanceDir);
     process.exit(128 + constants.signals[stoppedBy]);
 }
 const launchedAt = Date.now();
@@ -104,29 +93,16 @@ try {
     })();
 
     if (stoppedBy) throw new Error(`The run was stopped by ${stoppedBy}.`);
-    const playwright = Bun.spawn(
-        [
-            'bunx', 'playwright', 'test', 'tests/e2e/setup-wizard.spec.ts',
-            '--workers=1', '--reporter=line', `--output=${outputDir}`,
-            // Full traces of passing runs cost hundreds of MB; ask for them when needed.
-            `--trace=${process.env.OR3_E2E_TRACE === 'on' ? 'on' : 'retain-on-failure'}`,
-            ...process.argv.slice(2),
-        ],
-        {
-            cwd: root,
-            stdout: 'inherit',
-            stderr: 'inherit',
-            env: {
-                ...process.env,
-                OR3_SETUP_WIZARD_URL: wizardUrl,
-                OR3_SETUP_WIZARD_INSTANCE: instanceDir,
-                OR3_SETUP_WIZARD_TIMINGS: timingsFile,
-                OR3_DEV_OWNER_PID: String(process.pid),
-                PW_PORT: String(APP_PORT),
-                PW_SKIP_WEB_SERVER: 'true',
-            },
-        }
-    );
+    const playwright = spawnPlaywright([
+        'tests/e2e/setup-wizard.spec.ts', '--workers=1', '--reporter=line', `--output=${outputDir}`,
+        // Full traces of passing runs cost hundreds of MB; ask for them when needed.
+        `--trace=${process.env.OR3_E2E_TRACE === 'on' ? 'on' : 'retain-on-failure'}`,
+        ...process.argv.slice(2),
+    ], {
+        ...process.env, OR3_SETUP_WIZARD_URL: wizardUrl, OR3_SETUP_WIZARD_INSTANCE: instanceDir,
+        OR3_SETUP_WIZARD_TIMINGS: timingsFile, OR3_DEV_OWNER_PID: String(process.pid),
+        PW_PORT: String(APP_PORT), PW_SKIP_WEB_SERVER: 'true',
+    }, { cwd: root });
     children.add(playwright);
     process.exitCode = await playwright.exited;
 
@@ -142,7 +118,7 @@ try {
     wizard.kill('SIGTERM');
     await wizard.exited;
     stopAppServer(APP_PORT, instanceDir);
-    await removeInstance(instanceDir);
+    await removeFixture(instanceDir);
     await rm(timingsFile, { force: true });
     if (stoppedBy) process.exit(128 + constants.signals[stoppedBy]);
 }
