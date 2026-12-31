@@ -352,6 +352,35 @@ describe('background projection ownership across tabs', () => {
         expect(saved?.data?.usage).toBeUndefined();
     });
 
+    it.each(['progress', 'terminal', 'newer', 'deleted', 'superseded'] as const)(
+        'merges a missing-job checkpoint against peer %s at the write boundary', async change => {
+            const old = { id: 'assistant', thread_id: 'thread', role: 'assistant' as const, index: 1,
+                created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+                data: { content: 'part', generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1 } };
+            await db.messages.put(old);
+            const peer = { ...old, clock: 8, pending: change !== 'terminal', deleted: change === 'deleted',
+                data: { ...old.data, content: 'partial from peer', background_job_attempt: change === 'newer' ? 3 : 1,
+                    generation_id: change === 'superseded' ? 'other' : 'generation' } };
+            const tracker = { ...trackerFor(db), canonicalHistory: true, lastAttempt: 2,
+                lastContent: 'fresh', lastReasoning: 'new thought' };
+            const transaction = db.transaction.bind(db);
+            // A peer advances the row just before the interruption opens its write transaction.
+            const gate = vi.spyOn(db, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+                await db.messages.put(peer);
+                return Reflect.apply(transaction, db, args);
+            }) as typeof db.transaction);
+            try {
+                await persistBackgroundTrackingInterruption(tracker, { interrupt: true });
+                const saved = await db.messages.get('assistant');
+                if (change === 'progress') expect(saved).toMatchObject({
+                    pending: false, clock: 8, error: 'stream_interrupted',
+                    data: { content: 'fresh', reasoning_text: 'new thought', background_job_attempt: 2 },
+                });
+                else expect(saved).toEqual(peer);
+            } finally { gate.mockRestore(); }
+        }
+    );
+
     it('preserves a shorter server reset when a stale tab pauses tracking', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
@@ -362,6 +391,20 @@ describe('background projection ownership across tabs', () => {
         await persistBackgroundTrackingInterruption(tracker, { interrupt: false, message: 'Sign in again' });
         expect(await db.messages.get('assistant')).toMatchObject({ pending: true,
             data: { content: 'new', reasoning_text: 'reset' } });
+    });
+
+    it('retries a legacy interruption when peer progress wins during the preparation hook', async () => {
+        const old = { id: 'assistant', thread_id: 'thread', role: 'assistant' as const, index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'part', generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1 } };
+        await db.messages.put(old);
+        beforePatch.mockImplementationOnce(async () => {
+            await db.messages.put({ ...old, data: { ...old.data, content: 'partial from peer' } });
+        });
+        await persistBackgroundTrackingInterruption({ ...trackerFor(db), lastAttempt: 2, lastContent: 'new' }, { interrupt: true });
+        expect(await db.messages.get('assistant')).toMatchObject({
+            pending: false, error: 'stream_interrupted', data: { content: 'new', background_job_attempt: 2 },
+        });
     });
 
     it('does not interrupt a replacement job committed while the old lost-job patch awaits a hook', async () => {

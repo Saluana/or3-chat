@@ -81,6 +81,12 @@ export function isBackgroundUsageReset(
         isOlderAttempt(previousAttempt, status.attempt);
 }
 
+type BackgroundMessagePatch = {
+    pending?: boolean;
+    error?: string | null;
+    data?: Record<string, unknown>;
+};
+
 /**
  * Apply browser-only metadata after canonical admission without advancing the
  * row revision or creating an outbox operation. The server owns the next clock.
@@ -88,11 +94,7 @@ export function isBackgroundUsageReset(
 export async function projectCanonicalBackgroundMessage(
     db: Or3DB,
     messageId: string,
-    patch: {
-        pending?: boolean;
-        error?: string | null;
-        data?: Record<string, unknown>;
-    },
+    update: BackgroundMessagePatch | ((current: StoredMessage) => BackgroundMessagePatch | undefined),
     expected?: { generationId?: string; jobId?: string; admissionId?: string; current?: (row: StoredMessage) => boolean }
 ): Promise<boolean> {
     return await db.transaction(
@@ -126,6 +128,8 @@ export async function projectCanonicalBackgroundMessage(
                         data.background_job_id !== expected.jobId))
             )
                 return false;
+            const patch = typeof update === 'function' ? update(existing) : update;
+            if (!patch) return false;
             await invalidateFirstBindEligibility(db);
             await db.messages.put({
                 ...existing,
@@ -266,9 +270,43 @@ export async function persistBackgroundTrackingInterruption(
 ): Promise<void> {
     if (!isClientRuntime()) return;
     const db = tracker.originDb ?? getDb();
-    const existing = await db.messages.get(tracker.messageId) as StoredMessage | undefined;
-    const data = existing?.data;
-    if (!existing?.pending || !data || data.background_job_id !== tracker.jobId) return;
+    const build = (row: StoredMessage) => interruptionPatch(row, tracker, options);
+    if (tracker.canonicalHistory) {
+        // The current row can advance between a preliminary read and the
+        // final write. Derive the checkpoint inside the projection transaction.
+        await projectCanonicalBackgroundMessage(db, tracker.messageId, build);
+        return;
+    }
+    // Legacy writes prepare plugin filters outside the transaction. Retry a
+    // moving checkpoint, but never a replaced or already-settled generation.
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const existing = await db.messages.get(tracker.messageId) as StoredMessage | undefined;
+        if (!existing) return;
+        const patch = build(existing);
+        if (!patch) return;
+        const state = { changed: false };
+        await updateMessageRecord(db, tracker.messageId, patch, existing, latest => {
+            const row = latest as StoredMessage | undefined;
+            if (!row || !build(row)) return false;
+            state.changed = row.data?.background_job_attempt !== existing.data?.background_job_attempt ||
+                row.data?.content !== existing.data?.content || row.data?.reasoning_text !== existing.data?.reasoning_text ||
+                !sameSnapshot(row.data?.tool_calls, existing.data?.tool_calls);
+            return !state.changed;
+        });
+        if (!state.changed) return;
+    }
+    throw new Error('Background checkpoint kept changing during interruption.');
+}
+
+function interruptionPatch(
+    existing: StoredMessage,
+    tracker: BackgroundJobTracker,
+    options: Parameters<typeof persistBackgroundTrackingInterruption>[1]
+) {
+    const data = existing.data;
+    if (!existing.pending || existing.deleted || !data || data.background_job_id !== tracker.jobId ||
+        isReplacedReply(data) || (tracker.generationId && data.generation_id !== tracker.generationId) ||
+        isOlderAttempt(tracker.lastAttempt ?? 0, data.background_job_attempt)) return;
     const error = options.interrupt ? 'stream_interrupted' : options.message;
     const tools = durableTools(options.tools);
     const storedContent = data.content ?? (typeof existing.content === 'string' ? existing.content : '');
@@ -281,7 +319,7 @@ export async function persistBackgroundTrackingInterruption(
             (old.status !== 'complete' && old.status !== 'error' ||
                 (next.status === old.status && (old.result == null || next.result === old.result)));
     });
-    const patch = {
+    return {
         pending: !options.interrupt,
         error,
         data: {
@@ -301,21 +339,6 @@ export async function persistBackgroundTrackingInterruption(
                 ? { reasoning_text: tracker.lastReasoning } : {}),
         },
     };
-    const current = (latest: StoredMessage | undefined) => {
-        const next = latest?.data;
-        return latest?.pending === true && !latest.deleted && !!next &&
-            next.background_job_id === tracker.jobId && !isReplacedReply(next) &&
-            (!tracker.generationId || next.generation_id === tracker.generationId) &&
-            !(typeof next.background_job_attempt === 'number' && next.background_job_attempt > (tracker.lastAttempt ?? 0)) &&
-            next.background_job_attempt === data.background_job_attempt &&
-            next.content === data.content && next.reasoning_text === data.reasoning_text &&
-            JSON.stringify(next.tool_calls) === JSON.stringify(data.tool_calls);
-    };
-    if (tracker.canonicalHistory) {
-        await projectCanonicalBackgroundMessage(db, tracker.messageId, patch, { current });
-    } else {
-        await updateMessageRecord(db, tracker.messageId, patch, existing, latest => current(latest as StoredMessage | undefined));
-    }
 }
 
 export async function persistBackgroundJobUpdate(
