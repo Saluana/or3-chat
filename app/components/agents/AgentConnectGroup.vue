@@ -1,15 +1,19 @@
 <script setup lang="ts">
 /** Several agents of one product behind one button, which opens a list in place to choose which to add. */
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, inject, nextTick, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { agentListCopy } from '~~/shared/agents/copy';
 import AgentAvatar from './AgentAvatar.vue';
+import AgentProviderLogo, { inAddAgent } from './AgentProviderLogo.vue';
+import { preferredPhoto } from './birds';
 import type { ConnectCard } from './connect-rows';
 import './agent-rows.css';
 import './connect-row.css';
 
+const showLogos = inject(inAddAgent, false);
 const props = defineProps<{
     product: string;
+    picker?: boolean;
     cards: ConnectCard[];
     /** Others of this product are already connected, so this is only a quiet offer. */
     more?: boolean;
@@ -37,6 +41,7 @@ const multiple = computed(() => selecting.value || !!props.failed);
 const ids = useId();
 const iconBusy = useIcon('ui.loading');
 const iconAdded = useIcon('ui.check');
+const iconNext = useIcon('ui.chevron.right');
 const iconCollapse = useIcon('ui.chevron.up');
 const busy = computed(() => props.adding.length > 0);
 const shown = computed(() => props.failed ? props.cards.filter(card => props.failed!.includes(card.id)) : props.cards);
@@ -82,7 +87,8 @@ function escape(event: KeyboardEvent) {
 <template>
     <section ref="root" class="connect-row connect-group" :class="{ 'connect-group--more': more }" :aria-labelledby="`${ids}-title`">
         <header class="connect-row__header" :class="{ 'agent-wide-row': !disabled && !busy }">
-            <AgentAvatar v-if="!more" class="connect-row__avatar" :agent-key="cards[0]!.agentKey" />
+            <AgentProviderLogo v-if="!more && showLogos" class="connect-row__avatar" :provider="cards[0]!.agentKey" />
+            <AgentAvatar v-else-if="!more" class="connect-row__avatar" :agent-key="cards[0]!.agentKey" />
             <h3 :id="`${ids}-title`" class="connect-row__title">{{ title }}</h3>
             <p v-if="!more" class="connect-row__summary">{{ agentListCopy.count(cards.length) }}</p>
             <UButton size="sm" :color="open || more ? 'neutral' : 'primary'" :variant="open ? 'ghost' : 'soft'"
@@ -91,7 +97,10 @@ function escape(event: KeyboardEvent) {
                 :aria-label="open ? `Collapse ${title}` : more ? `Add ${title}` : `Connect ${product}, ${agentListCopy.count(cards.length)}`"
                 :disabled="busy || (!open && disabled)" @click="open ? emit('cancel') : emit('open')">
                 <UIcon v-if="open" :name="iconCollapse" class="size-4" aria-hidden="true" />
-                <template v-else>{{ more ? 'Add' : 'Connect' }}</template>
+                <template v-else>
+                    {{ more ? 'Add' : 'Connect' }}
+                    <UIcon v-if="picker && !more" :name="iconNext" class="picker-group-chevron dashboard-list-chevron" aria-hidden="true" />
+                </template>
             </UButton>
         </header>
 
@@ -104,7 +113,10 @@ function escape(event: KeyboardEvent) {
                         :type="multiple ? undefined : 'button'" :disabled="!multiple && (disabled || busy)"
                         :aria-label="multiple ? undefined : `Connect ${card.name}`"
                         @click="!multiple && !busy && !disabled && emit('add', [card])">
-                        <span class="connect-group__picture"><AgentAvatar :agent-key="card.agentKey" :avatar="card.avatar" :bird="card.bird" size="tab" /></span>
+                        <span class="connect-group__picture">
+                            <AgentProviderLogo v-if="showLogos && !preferredPhoto(card.avatar, card.bird)" :provider="card.agentKey" />
+                            <AgentAvatar v-else :agent-key="card.agentKey" :avatar="card.avatar" :bird="card.bird" size="tab" />
+                        </span>
                         <span class="connect-group__who">
                             <span :title="card.name" class="connect-group__name">{{ card.name }}</span>
                             <span v-if="errors[card.id]" :id="`${ids}-${card.id}`" class="connect-group__error">{{ errors[card.id] }}</span>
@@ -153,6 +165,7 @@ button.connect-group__pick { width: calc(100% + 1rem); text-align: start; }
 .connect-group__pick:disabled, .connect-group__pick:has(input:disabled) { cursor: default; }
 @media (hover: hover) { .connect-group__pick:enabled:hover, .connect-group__pick:has(input:enabled):hover { background: var(--md-surface-hover); } }
 .connect-group__pick:focus-visible, .connect-group__pick:has(input:focus-visible) { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: calc(-1 * var(--app-focus-ring-width)); }
+.connect-group__picture > * { width: 100%; height: 100%; }
 .connect-group__picture { flex: none; width: 32px; height: 32px; }
 .connect-group__who { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .connect-group__name { overflow: hidden; font-size: 0.9375rem; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }

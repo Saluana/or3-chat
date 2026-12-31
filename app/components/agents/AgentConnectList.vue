@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /** The agents found on this computer, for the Add agent dialog and the Mac app's agents page. */
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, ref, watch } from 'vue';
 import { supportsNewSession } from '~~/shared/agents/readiness';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import type { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
 import type { InstallState } from '../../../packages/agent-link/src/contract';
+import { inAddAgent } from './AgentProviderLogo.vue';
 import AgentConnectCard from './AgentConnectCard.vue';
 import AgentConnectGroup from './AgentConnectGroup.vue';
 import { connectRows, type ConnectCard, type ConnectRow } from './connect-rows';
@@ -28,6 +29,7 @@ const emit = defineEmits<{
 }>();
 
 const session = useAgentSession();
+const inPicker = inject(inAddAgent, false);
 const { busyCard, errors, list, news, connect, openChat, openList, closeList, tick, add, checkAgain, disconnect } = props.actions;
 
 function rank(agentKey: string, rows: ConnectRow[]) {
@@ -92,7 +94,7 @@ const cardProps = (card: ConnectCard) => ({
 const root = ref<HTMLElement>();
 /** The keyboard is nowhere in particular: on the page, or on the dialog around the rows. */
 const adrift = () => !document.activeElement || document.activeElement.contains(root.value!);
-async function focusProduct(agentKey: string, selector = 'button.connect-row__action:enabled:not(.invisible)') {
+async function focusProduct(agentKey: string, selector = 'button:is(.connect-row__action, [data-open-chat]):enabled:not(.invisible)') {
     await nextTick();
     if (!root.value || !adrift()) return;
     [...root.value.querySelectorAll<HTMLElement>('[data-product]')].filter(row => row.dataset.product === agentKey)
@@ -116,10 +118,10 @@ watch(list, (now, before) => {
 <template>
     <div ref="root">
         <p class="sr-only" role="status">{{ news }}</p>
-        <div>
+        <div :class="{ 'dashboard-list': app && !inPicker }">
             <template v-for="row in rows" :key="row.id">
-                <AgentConnectCard v-if="row.kind === 'card'" v-bind="cardProps(row.card)" :data-product="row.agentKey" />
-                <AgentConnectGroup v-else :data-product="row.agentKey" :product="row.product" :cards="row.cards" :more="row.more"
+                <AgentConnectCard v-if="row.kind === 'card'" v-bind="cardProps(row.card)" :class="{ 'dashboard-list-row': app }" :data-product="row.agentKey" />
+                <AgentConnectGroup v-else :picker="app && inPicker" :class="{ 'dashboard-list-row': app }" :data-product="row.agentKey" :product="row.product" :cards="row.cards" :more="row.more"
                     :open="list?.agentKey === row.id" :disabled="!userEnabled || busy || (!!list?.adding.length && list.agentKey !== row.id)"
                     :unticked="list?.unticked ?? []" :adding="list?.adding ?? []" :added="list?.added ?? []" :failed="list?.failed"
                     :errors="errors" @open="openList(row.id)" @cancel="closeList" @tick="tick" @add="add">

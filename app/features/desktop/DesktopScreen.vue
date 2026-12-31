@@ -50,6 +50,7 @@ const title = computed(() => {
     switch (screen.value) {
         case 'server': return 'Switch server';
         case 'offline':
+            if (status.value?.localStopped) return 'Local server stopped';
             return status.value?.problem === 'sign_in' ? 'Signing in didn’t finish'
                 : `Can’t ${status.value?.problem === 'unreachable' ? 'reach' : 'open'} ${host.value}`;
         case 'settings': return 'Settings';
@@ -111,15 +112,24 @@ async function forgotten() {
         </DesktopServer>
     </LockPageShell>
     <UTheme v-else v-bind="panel ? compact : {}">
-        <FocusScope as="main" class="desktop-screen" :class="{ 'desktop-screen--panel': panel }" :trapped="panel" :loop="panel"
+        <FocusScope as="main" :id="panel ? 'dashboard-shell' : undefined" class="desktop-screen" :class="{ 'desktop-screen--panel dashboard-shell': panel }" :trapped="panel" :loop="panel"
             @mount-auto-focus.prevent @unmount-auto-focus.prevent @keydown.esc="closePanel">
-            <header v-if="panel" class="desktop-screen__bar">
-                <UButton v-if="screen !== 'agents'" color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconBack" :aria-label="screen === 'server' ? 'Back to settings' : 'Back to agents'" data-back
-                    @click="show(screen === 'server' ? 'settings' : 'agents')" />
-                <h1 ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
-                <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconSettings" aria-label="Settings" data-settings
-                    @click="show('settings')" />
-                <UButton color="neutral" variant="ghost" size="sm" square class="size-8 shrink-0 justify-center max-md:px-0!" :icon="iconClose" aria-label="Close" data-workspace @click="server.open()" />
+            <header v-if="panel" class="desktop-screen__bar" :class="{ 'desktop-screen__bar--root': screen === 'agents' }">
+                <div class="dashboard-header-text">
+                    <button v-if="screen !== 'agents'" type="button" class="dashboard-back-button" data-back
+                        :aria-label="screen === 'server' ? 'Back to settings' : 'Back to agents'"
+                        @click="show(screen === 'server' ? 'settings' : 'agents')">
+                        <UIcon :name="iconBack" class="size-4 shrink-0" aria-hidden="true" />
+                        {{ screen === 'server' ? 'Settings' : 'Agents' }}
+                    </button>
+                    <h1 ref="heading" tabindex="-1" class="desktop-screen__title dashboard-shell-title">{{ title }}</h1>
+                </div>
+                <div class="flex shrink-0 items-center gap-1">
+                    <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" square :icon="iconSettings"
+                        aria-label="Settings" data-settings @click="show('settings')" />
+                    <UButton color="neutral" variant="ghost" square class="dashboard-close-button" data-slot="close"
+                        :icon="iconClose" aria-label="Close" data-workspace @click="server.open()" />
+                </div>
             </header>
             <nav v-else class="desktop-screen__nav" aria-label="OR3">
                 <UButton v-if="screen === 'agents'" color="neutral" variant="ghost" :icon="iconBack" data-back @click="show('offline')">Back</UButton>
@@ -130,7 +140,7 @@ async function forgotten() {
                     @click="show('settings')">Settings</UButton>
             </nav>
 
-            <div class="desktop-screen__column">
+            <div :key="screen" :class="panel ? 'dashboard-page-frame desktop-screen__content' : 'desktop-screen__column'">
                 <h1 v-if="!panel" ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
 
                 <DesktopServer v-if="screen === 'server' || screen === 'offline'" :key="screen" class="desktop-screen__server" :server="server" :mode="screen"
@@ -149,6 +159,7 @@ async function forgotten() {
     </UTheme>
 </template>
 
+<style scoped src="../../components/dashboard/dashboard-header.css"></style>
 <style scoped>
 /* Room for the tallest step and one line of trouble, so the picture and the headline never move. */
 .desktop-login__form { min-height: 13rem; }
@@ -172,20 +183,22 @@ async function forgotten() {
     gap: 0.25rem;
     padding: calc(0.75rem + var(--or3-safe-top, 0px)) 0.75rem 0.25rem;
 }
-/* The dashboard's look, since that is where these are without a server. The shell rounds the corners. */
 .desktop-screen__bar {
-    position: sticky;
-    z-index: 2;
-    top: 0;
     display: flex;
     flex: none;
-    align-items: center;
-    gap: 0.25rem;
-    min-height: 3.5rem;
-    padding: 0.5rem 0.75rem;
-    border-bottom: var(--md-border-width) solid var(--md-border-color);
-    background: var(--md-surface);
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    padding: 1rem var(--dashboard-gutter) 1.25rem;
 }
+.desktop-screen__bar--root { align-items: center; }
+.desktop-screen__bar--root .dashboard-header-text { min-height: 0; }
+.desktop-screen__content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+.desktop-screen__content > * { flex-shrink: 0; }
 .desktop-screen__column {
     display: flex;
     flex-direction: column;
@@ -195,9 +208,17 @@ async function forgotten() {
     margin-inline: auto;
     padding: clamp(1.5rem, 8vh, 5rem) 1.5rem 3rem;
 }
-.desktop-screen--panel .desktop-screen__column { padding-block: 1.5rem 2rem; }
-.desktop-screen__title { margin: 0; font-size: clamp(1.375rem, 4vw, 1.75rem); font-weight: 650; line-height: 1.25; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
-.desktop-screen__bar .desktop-screen__title { flex: 1; padding-inline-start: 0.5rem; font-size: 1.0625rem; text-align: start; }
+.desktop-screen--panel {
+    --dashboard-gutter: clamp(16px, 3.75vw, 24px);
+    box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, var(--md-on-surface) 22%, var(--md-border-color));
+    border-radius: 12px;
+}
+.desktop-screen__column .desktop-screen__title { margin: 0; font-size: clamp(1.375rem, 4vw, 1.75rem); font-weight: 650; line-height: 1.25; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+@media (max-width: 639px), (max-height: 500px) {
+    .desktop-screen__bar { padding-block: 12px 16px; }
+    .dashboard-shell-title { font-size: 26px; }
+}
 .desktop-screen__title:focus { outline: none; }
 .desktop-screen__server { max-width: 21rem; margin-inline: auto; }
 .desktop-screen__note { margin: 0; font-size: 0.875rem; text-align: center; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }

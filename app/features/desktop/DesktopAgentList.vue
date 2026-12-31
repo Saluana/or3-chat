@@ -195,7 +195,7 @@ async function retry() {
                 {{ errors.optin }}
             </p>
 
-            <AgentListSkeleton v-if="!ready || (session.state.detection !== 'ready' && !cards.length)" label="Looking for agents on this Mac…" />
+            <AgentListSkeleton app v-if="!ready || (session.state.detection !== 'ready' && !cards.length)" label="Looking for agents on this Mac…" />
             <p v-else-if="!cards.length" class="desktop-agents__line">
                 No agents found. <UButton size="sm" color="neutral" variant="link" class="px-1" @click="session.rescan()">Check again</UButton>
             </p>

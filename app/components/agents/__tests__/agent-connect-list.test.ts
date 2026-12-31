@@ -72,6 +72,12 @@ async function open(catalog: DetectedAgentCard[], bindings = [] as ReturnType<ty
 }
 
 describe('several agents of one product', () => {
+    it('shows a distinct product logo for each local provider in Add agent', async () => {
+        const view = await open([card(), card({ agentKey: 'codex', displayName: 'Codex' }), card({ agentKey: 'hermes', displayName: 'Hermes' })]);
+        expect(view.wrapper.findAll('[data-provider-logo] .local')).toHaveLength(3);
+        expect(view.wrapper.findAll('[data-provider-logo]').map(el => el.attributes('data-provider-logo'))).toEqual(['openclaw', 'codex', 'hermes']);
+        expect(view.wrapper.find('.agent-avatar').exists()).toBe(false);
+    });
     it('shows progress on the agent being connected and blocks duplicate connection attempts', async () => {
         const view = await open([card(), card({ agentKey: 'codex', displayName: 'Codex' })]);
         view.slow.on = true;
@@ -104,6 +110,7 @@ describe('several agents of one product', () => {
         expect(view.boxes().every(box => !box.element.checked)).toBe(true);
         expect(document.activeElement).toBe(view.boxes()[0]!.element);
         expect(view.wrapper.findAll('[data-pick] img')).toHaveLength(1);
+        expect(view.wrapper.findAll('[data-pick] [data-provider-logo="openclaw"]')).toHaveLength(2);
         await view.boxes()[1]!.setValue(true);
         expect(view.add().text()).toBe('Add Research');
         await view.boxes()[1]!.setValue(false);

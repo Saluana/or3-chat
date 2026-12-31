@@ -11,7 +11,7 @@ function signedIn(id = 'owner'): SessionPayload {
     return { appAccessAllowed: true, session: { authenticated: true, user: { id }, workspace: { id: 'first', name: 'First' } } };
 }
 
-function fixture({ linked = false, allow = true, instanceOff = false, accounts = false } = {}) {
+function fixture({ linked = false, allow = true, instanceOff = false, accounts = false, managedLocal = false } = {}) {
     const payload = ref<SessionPayload | null>(signedIn());
     const pending = ref(false);
     const refresh = vi.fn(async () => {});
@@ -40,12 +40,15 @@ function fixture({ linked = false, allow = true, instanceOff = false, accounts =
     const open = ref(true);
     const revealUnlock = vi.fn(async () => () => open.value);
     const readSaved = vi.fn(async () => (saved ? {} : undefined));
+    const confirmEnable = vi.fn(async () => false);
+    const policyOff = ref(instanceOff);
     const prepare = createMacChatPreparer({
+        managedLocal, confirmEnable,
         auth: accounts ? { data: computed(() => payload.value), pending, refresh } : undefined,
         session: session as never,
         visible: computed(() => visible.value),
         undecided: computed(() => false),
-        instanceOff: computed(() => instanceOff),
+        instanceOff: computed(() => policyOff.value),
         userEnabled: computed(() => userEnabled.value),
         setUserEnabled: async () => { userEnabled.value = visible.value = true; },
         refreshPolicy: async () => {},
@@ -59,12 +62,54 @@ function fixture({ linked = false, allow = true, instanceOff = false, accounts =
         await vi.advanceTimersByTimeAsync(20_000);
         return result;
     };
-    return { revealUnlock, open, payload, pending, refresh, readSaved, prepare, run, device, session, say, userEnabled, visible, forget: () => { saved = false; } };
+    return { confirmEnable, policyOff, revealUnlock, open, payload, pending, refresh, readSaved, prepare, run, device, session, say, userEnabled, visible, forget: () => { saved = false; } };
 }
 
 describe('getting ready for the Mac app’s Open chat', () => {
     beforeEach(() => { scope = 'owner|first'; vi.useFakeTimers(); });
     afterEach(() => { vi.useRealTimers(); });
+
+    it('keeps a managed workspace opt-out when a chat is opened', async () => {
+        const f = fixture({ accounts: true, linked: true, managedLocal: true });
+        expect(await f.prepare()).toBe(false);
+        expect(f.userEnabled.value).toBe(false);
+        expect(f.device.link).not.toHaveBeenCalled();
+        expect(f.session.connect).not.toHaveBeenCalled();
+        expect(f.confirmEnable).toHaveBeenCalledOnce();
+        expect(f.say).not.toHaveBeenCalled();
+    });
+
+    it('lets upgraded users turn Agents on once and continues the requested Mac chat', async () => {
+        const f = fixture({ accounts: true, linked: true, managedLocal: true });
+        f.confirmEnable.mockResolvedValue(true);
+        const first = f.prepare();
+        expect(f.prepare()).toBe(first);
+        expect(await f.run(first)).toBe(true);
+        expect(f.userEnabled.value).toBe(true);
+        expect(await f.run(f.prepare())).toBe(true);
+        expect(f.confirmEnable).toHaveBeenCalledOnce();
+        expect(f.say).not.toHaveBeenCalled();
+    });
+
+    it.each(['account', 'server'])('discards approval if the %s changes while asking', async change => {
+        const f = fixture({ accounts: true, linked: true, managedLocal: true });
+        f.confirmEnable.mockImplementation(async () => {
+            if (change === 'account') f.payload.value = signedIn('another');
+            else f.policyOff.value = true;
+            return true;
+        });
+        expect(await f.prepare()).toBe(false);
+        expect(f.userEnabled.value).toBe(false);
+        expect(f.session.connect).not.toHaveBeenCalled();
+        expect(f.device.link).not.toHaveBeenCalled();
+    });
+
+    it('does not offer to override server policy', async () => {
+        const f = fixture({ accounts: true, linked: true, managedLocal: true, instanceOff: true });
+        expect(await f.prepare()).toBe(false);
+        expect(f.confirmEnable).not.toHaveBeenCalled();
+        expect(f.userEnabled.value).toBe(false);
+    });
 
     it('continues the original request after unlocking in the sidebar', async () => {
         const f = fixture({ linked: true });

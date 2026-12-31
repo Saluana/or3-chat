@@ -1,4 +1,5 @@
 /** The Mac app's screens against the pretend computer, over the pretend bridge. */
+import { agentPopoverStub } from '~/components/agents/__tests__/agent-popover-stub';
 import { renderSVG } from 'uqr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
@@ -10,6 +11,8 @@ import { pretendDesktop, pretendInstaller, PretendConnector, type PretendDesktop
 import { createDesktopTransport } from '~/composables/agents/desktopTransport';
 import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
 import AgentTrustedDevicesPanel from '~/components/agents/AgentTrustedDevicesPanel.vue';
+import AgentConnectDialog from '~/components/agents/AgentConnectDialog.vue';
+import EnableWorkspaceAgents from '~/components/agents/EnableWorkspaceAgents.vue';
 import AgentConnectCard from '~/components/agents/AgentConnectCard.vue';
 import DesktopAccountItem from '../DesktopAccountItem.vue';
 import DesktopAgentList from '../DesktopAgentList.vue';
@@ -27,7 +30,7 @@ vi.mock('~/composables/useIcon', async () => {
 });
 vi.mock('~/composables/agents/useAgentAccess', async () => {
     const { ref } = await import('vue');
-    return { useAgentAccess: () => ({ userEnabled: ref(true), setUserEnabled: vi.fn() }) };
+    return { useAgentAccess: () => ({ visible: ref(true), trustedClient: true, userEnabled: ref(true), setUserEnabled: vi.fn() }) };
 });
 
 const openAgentThread = vi.hoisted(() => vi.fn());
@@ -58,6 +61,7 @@ afterEach(async () => {
 });
 
 const stubs = {
+    UPopover: agentPopoverStub,
     USelect: {
         props: ['modelValue', 'items'], emits: ['update:modelValue'],
         template: `<select :value="modelValue" @change="$emit('update:modelValue', Number($event.target.value))">
@@ -101,7 +105,7 @@ const openclaw = (ends: 'ready' | 'failed' = 'ready', stepMs = 5) => pretendInst
 const row = (wrapper: ReturnType<typeof mount>, name: string) => wrapper.findAll('article').find(item => item.get('h3').text() === name)!;
 
 describe('agents on this Mac', () => {
-    it('targets the requested bird from a workspace and opens the same picker from an expanded row', async () => {
+    it('targets the requested bird from a workspace and opens the same picker from the agent menu', async () => {
         const { session } = await mac();
         session.state.birdIds = ['pip'];
         session.state.canHatch = true;
@@ -111,7 +115,7 @@ describe('agents on this Mac', () => {
         expect(wrapper.find('.desktop-bird [data-hatch]').exists()).toBe(true);
         await wrapper.vm.$router.replace({ hash: '#or3-mac=agents&server' });
         await see(() => expect(row(wrapper, 'Hermes')).toBeTruthy());
-        await row(wrapper, 'Hermes').get('[data-details]').trigger('click');
+        await row(wrapper, 'Hermes').get('[data-agent-menu]').trigger('click');
         await row(wrapper, 'Hermes').get('[data-change-bird]').trigger('click');
         expect(wrapper.get('.desktop-bird h2').text()).toBe('Change bird for Hermes');
         await wrapper.get('.desktop-bird [aria-label="Back"]').trigger('click');
@@ -122,12 +126,27 @@ describe('agents on this Mac', () => {
         const { session } = await mac();
         const wrapper = mountIn(DesktopAgentsPage);
         await see(() => expect(row(wrapper, 'Codex')?.get('[role=status]').text()).toBe('Connected'));
+        const agent = row(wrapper, 'Codex');
+        expect(agent.element.matches('.dashboard-list > .dashboard-list-row')).toBe(true);
+        expect(agent.find('.agent-avatar').exists()).toBe(true);
+        expect(agent.find('[data-provider-logo]').exists()).toBe(false);
+        expect(agent.get('.dashboard-list-label').text()).toBe('Codex');
+        expect(agent.get('.dashboard-list-description').text()).toBe('Connected');
+        expect(agent.get('[data-open-chat]').attributes('aria-label')).toBe('Open chat with Codex');
+        expect(agent.text()).not.toContain('Open chat');
+        expect(agent.get('.connect-row__chat-hint').text()).toBe('Chat');
+        openAgentThread.mockClear();
+        await agent.get('[data-agent-menu]').trigger('click');
+        await agent.get('[data-agent-facts]').trigger('click');
+        expect(agent.find('dl').exists()).toBe(true);
+        expect(agent.find('[data-agent-facts]').exists()).toBe(false);
+        expect(openAgentThread).not.toHaveBeenCalled();
         const codex = session.state.bindings.find(binding => binding.agentKey === 'codex')!;
         await session.renameAgent(codex.id, 'strawbz');
         await see(() => expect(row(wrapper, 'strawbz')?.get('[role=status]').text()).toBe('Codex · Connected'));
     });
 
-    it('opens the connected app from details only when the Mac offers it', async () => {
+    it('opens the connected app from its menu only when the Mac offers it', async () => {
         const { session } = await mac();
         const wrapper = mountIn(DesktopAgentsPage);
         await see(() => expect(row(wrapper, 'Codex')).toBeTruthy());
@@ -135,7 +154,7 @@ describe('agents on this Mac', () => {
         codex.canOpenApp = true;
         const open = vi.spyOn(session, 'openApp').mockResolvedValue({ ok: true });
         expect(row(wrapper, 'Codex').find('[data-open-app]').exists()).toBe(false);
-        await row(wrapper, 'Codex').get('[data-details]').trigger('click');
+        await row(wrapper, 'Codex').get('[data-agent-menu]').trigger('click');
         const button = row(wrapper, 'Codex').get('[data-open-app]');
         expect(button.text()).toBe('Open Codex');
         await button.trigger('click');
@@ -150,7 +169,7 @@ describe('agents on this Mac', () => {
         const codex = session.state.bindings.find(binding => binding.agentKey === 'codex')!;
         // Nothing beside the name. It is with the row's other actions.
         expect(row(wrapper, 'Codex').find('[data-rename-agent]').exists()).toBe(false);
-        await row(wrapper, 'Codex').get('[data-details]').trigger('click');
+        await row(wrapper, 'Codex').get('[data-agent-menu]').trigger('click');
         const action = row(wrapper, 'Codex').get('[data-rename-agent]');
         expect([action.text(), action.attributes('aria-label')]).toEqual(['Rename agent', 'Rename agent Codex']);
         await action.trigger('click');
@@ -164,8 +183,9 @@ describe('agents on this Mac', () => {
         await input.trigger('keydown', { key: 'Escape' });
         document.removeEventListener('keydown', outside);
         expect(outside).not.toHaveBeenCalled();
-        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-rename-agent]').element));
+        await see(() => expect(document.activeElement).toBe(row(wrapper, 'Codex').get('[data-agent-menu]').element));
 
+        await row(wrapper, 'Codex').get('[data-agent-menu]').trigger('click');
         await row(wrapper, 'Codex').get('[data-rename-agent]').trigger('click');
         const rename = session.renameAgent;
         session.renameAgent = async () => ({ ok: false, error: 'Couldn’t rename the agent. Try again.' });
@@ -232,29 +252,80 @@ describe('agents on this Mac', () => {
         expect(wrapper.find('[data-link-device]').exists()).toBe(false);
     });
 
-    it('gives each agent one button, installs and connects in place, then opens a chat', async () => {
+    it.each(['Cancel', 'Turn on Agents', 'Dismiss'])('only enables workspace Agents on explicit approval (%s)', async label => {
+        const wrapper = mount(EnableWorkspaceAgents, {
+            props: { open: true },
+            global: { stubs: { AppModal: {
+                template: '<div><button @click="$emit(\'update:open\', false)">Dismiss</button><slot /><slot name="footer" /></div>',
+            } } },
+        });
+        await wrapper.findAll('button').find(button => button.text() === label)!.trigger('click');
+        expect(wrapper.emitted('close')).toEqual([[label === 'Turn on Agents']]);
+    });
+
+    it('filters Add agent without losing the selection or starting an install on disclosure', async () => {
+        const { host } = await mac({ installers: [openclaw()] });
+        const wrapper = mount(AgentConnectDialog, {
+            attachTo: document.body,
+            props: { open: true },
+            global: { stubs: { ...stubs, AppModal: { template: '<div><slot /></div>' }, DesktopAccountItem: true } },
+        });
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        expect(wrapper.findAll('[data-provider]').map(item => item.attributes('data-provider'))).toEqual(['chatgpt', 'muse', 'grok']);
+        expect(wrapper.get('[data-filter=all]').attributes('aria-pressed')).toBe('true');
+        expect(row(wrapper, 'Codex').get('.picker-status').text()).toBe('Connected');
+        await wrapper.get('[data-filter=cloud]').trigger('click');
+        expect(wrapper.get('.desktop-agents').isVisible()).toBe(false);
+        await wrapper.get('[data-provider=grok]').trigger('click');
+        expect(wrapper.get('[data-cloud-intro]').text()).toContain('Grok Bot');
+        expect(wrapper.find('.agent-filters').exists()).toBe(false);
+        await wrapper.get('[data-back-agents]').trigger('click');
+        expect(wrapper.get('[data-filter=cloud]').attributes('aria-pressed')).toBe('true');
+        await wrapper.get('[data-filter=mac]').trigger('click');
+        expect(wrapper.get('.cloud-add').isVisible()).toBe(false);
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        const claw = row(wrapper, 'OpenClaw');
+        expect(claw.find('[data-install]').exists()).toBe(false);
+        const disclosure = claw.get<HTMLButtonElement>('[data-details]');
+        disclosure.element.focus();
+        await disclosure.trigger('click');
+        expect(document.activeElement).toBe(disclosure.element);
+        const tabOrder = claw.findAll('button:enabled').map(button => button.element);
+        expect(tabOrder[tabOrder.indexOf(disclosure.element) + 1]).toBe(claw.get('[data-install]').element);
+        expect(claw.get('dl').text()).toContain('Folder');
+        expect(host.agents.bindings.map(item => item.agentKey)).not.toContain('openclaw');
+        await claw.get('[data-install]').trigger('click');
+        await see(() => expect(claw.find('[data-open-chat]').exists()).toBe(true));
+        await claw.get('[data-open-chat]').trigger('click');
+        await see(() => expect(wrapper.emitted('open-thread')).toHaveLength(1));
+        await wrapper.setProps({ open: false });
+        await wrapper.setProps({ open: true });
+        expect(wrapper.get('[data-filter=all]').attributes('aria-pressed')).toBe('true');
+    });
+
+    it('keeps Install explicit and turns the connected row into a chat target', async () => {
         const { host } = await mac({ installers: [openclaw()] });
         const wrapper = mount(DesktopAgentList, { global: { stubs } });
         await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
         expect(wrapper.findAll('article').map(item => item.get('h3').text())).toEqual(['Codex', 'Hermes', 'OpenClaw']);
-        expect(row(wrapper, 'Codex').text()).toContain('Open chat');
+        expect(row(wrapper, 'Codex').get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with');
         await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
         await see(() => expect(row(wrapper, 'OpenClaw').find('[role=progressbar]').exists()).toBe(true));
-        await see(() => expect(row(wrapper, 'OpenClaw').text()).toContain('Open chat'));
+        await see(() => expect(row(wrapper, 'OpenClaw').get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with'));
         expect(host.agents.bindings.map(item => item.agentKey)).toContain('openclaw');
         // Nobody is taken away from what they are doing.
         expect(wrapper.emitted('open-thread')).toBeUndefined();
-        await row(wrapper, 'OpenClaw').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await row(wrapper, 'OpenClaw').get('[data-open-chat]').trigger('click');
         await see(() => expect(wrapper.emitted('open-thread')).toHaveLength(1));
 
-        await row(wrapper, 'OpenClaw').get('[data-details]').trigger('click');
+        await row(wrapper, 'OpenClaw').get('[data-agent-menu]').trigger('click');
         await row(wrapper, 'OpenClaw').get('[data-disconnect]').trigger('click');
         expect(host.agents.bindings.map(item => item.agentKey)).toContain('openclaw');
         await row(wrapper, 'OpenClaw').get('[data-confirm-disconnect]').trigger('click');
         await see(() => expect(host.agents.bindings.map(item => item.agentKey)).not.toContain('openclaw'));
     });
 
-    it('updates the plugin from OpenClaw details without disconnecting or opening a chat', async () => {
+    it('updates the plugin from the OpenClaw menu without disconnecting or opening a chat', async () => {
         // A binding refresh can replace the catalog during the update. Report
         // the available update from the computer until installation completes.
         const installer = openclaw();
@@ -274,7 +345,7 @@ describe('agents on this Mac', () => {
         const claw = () => row(wrapper, 'OpenClaw');
         await see(() => expect(claw()).toBeTruthy());
         await claw().get('[data-install]').trigger('click');
-        await see(() => expect(claw().text()).toContain('Open chat'));
+        await see(() => expect(claw().get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with'));
         const install = installer.install.bind(installer);
         installer.install = async (plan, report, signal) => {
             report({ phase: 'downloading', sentence: 'Downloading OpenClaw.', progress: 0 });
@@ -284,8 +355,8 @@ describe('agents on this Mac', () => {
         };
         const ids = () => host.agents.bindings.map(binding => binding.id);
         const before = ids();
-        await claw().get('[data-details]').trigger('click');
-        expect(claw().text()).toContain('Open chat');
+        await claw().get('[data-agent-menu]').trigger('click');
+        expect(claw().get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with');
         await claw().get('[data-update-plugin]').trigger('click');
         try {
             await session.rescan();
@@ -293,7 +364,7 @@ describe('agents on this Mac', () => {
         } finally { finish.resolve(); }
         await see(() => {
             expect(updated).toBe(true);
-            expect(claw().text()).toContain('Open chat');
+            expect(claw().get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with');
             expect(claw().find('[data-update-plugin]').exists()).toBe(false);
         });
         expect(ids()).toEqual(before);
@@ -310,7 +381,7 @@ describe('agents on this Mac', () => {
         expect(row(wrapper, 'OpenClaw').get('[role=status]').text()).toContain('The download stopped.');
         installer.ends = 'ready';
         await row(wrapper, 'OpenClaw').get('[data-retry]').trigger('click');
-        await see(() => expect(row(wrapper, 'OpenClaw').text()).toContain('Open chat'));
+        await see(() => expect(row(wrapper, 'OpenClaw').get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with'));
     });
 
     it('stops an install and goes back to the first button', async () => {
@@ -329,7 +400,7 @@ describe('agents on this Mac', () => {
         await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
         await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
         window.dispatchEvent(new Event('or3-panel-dismissed'));
-        await see(() => expect(row(wrapper, 'OpenClaw').text()).toContain('New chat'));
+        await see(() => expect(row(wrapper, 'OpenClaw').get('[data-open-chat]').attributes('aria-label')).toContain('New chat with'));
         expect(wrapper.emitted('open-thread')).toBeUndefined();
     });
 
@@ -721,6 +792,74 @@ describe('a change waiting for macOS', () => {
 });
 
 describe('Mac app settings', () => {
+    it('shows native controls only for a managed server and serializes the actions', async () => {
+        const { bridge } = await mac();
+        const origin = 'https://127.0.0.1:48123';
+        bridge.servers.set(origin, { old: false, managedLocal: true, workspaceAgents: true });
+        await bridge.server({ action: 'signIn', address: origin });
+        let finish!: (value: 'ok' | 'failed' | 'restore-restart') => void;
+        const manage = vi.fn(() => new Promise<'ok' | 'failed' | 'restore-restart'>(resolve => { finish = resolve; }));
+        bridge.manageLocalServer = manage;
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-local=credentials]').exists()).toBe(true));
+        const header = wrapper.get('.desktop-settings__server');
+        expect(header.findAll('button').map(button => button.text())).toEqual(['Copy URL', 'Switch server']);
+        const disclosure = wrapper.get('[data-server-actions]');
+        expect(disclosure.attributes('aria-expanded')).toBe('false');
+        const actions = wrapper.get('[aria-label="Local server controls"]');
+        expect(actions.attributes('id')).toBe(disclosure.attributes('aria-controls'));
+        expect(actions.element.parentElement).toBe(header.element.parentElement);
+        expect(actions.classes()).not.toContain('dashboard-list');
+        expect(actions.isVisible()).toBe(false);
+        await disclosure.trigger('click');
+        expect(disclosure.attributes('aria-expanded')).toBe('true');
+        expect(actions.isVisible()).toBe(true);
+        expect(actions.findAll('button.dashboard-list-row .dashboard-list-label').map(label => label.text())).toEqual([
+            'Admin dashboard', 'Account credentials', 'Back up', 'Restore', 'Restart', 'Stop server', 'Remove',
+        ]);
+        for (const action of actions.findAll('button.dashboard-list-row')) {
+            expect(action.get('.dashboard-list-description').text()).toMatch(/^[^.]+$/);
+        }
+        expect(actions.get('[data-local=backup]').text()).toContain('encrypted backup');
+        expect(actions.get('[data-local=restore]').text()).toContain('this installation and its Keychain');
+        expect(actions.get('[data-forget-server]').text()).toContain('keep local files');
+        expect(actions.get('[data-forget-server]').classes()).toContain('dashboard-list-row--danger');
+        const admin = actions.get<HTMLButtonElement>('[data-local=admin]');
+        admin.element.focus();
+        await admin.trigger('keydown', { key: 'Escape' });
+        expect(actions.isVisible()).toBe(false);
+        expect(document.activeElement).toBe(disclosure.element);
+        await disclosure.trigger('click');
+        const serverRequest = vi.spyOn(bridge, 'server');
+        await wrapper.get('[data-local=copy]').trigger('click');
+        expect(manage).toHaveBeenCalledWith('copy');
+        expect(wrapper.get('[data-switch-server]').attributes('disabled')).toBeDefined();
+        expect(wrapper.get('[data-local=admin]').attributes('disabled')).toBeDefined();
+        finish('ok');
+        await see(() => expect(wrapper.text()).toContain('Server address copied'));
+        expect(header.get('[data-local=copy]').text()).toBe('Copied');
+        expect(serverRequest).not.toHaveBeenCalled();
+        serverRequest.mockRestore();
+        await wrapper.get('[data-local=restore]').trigger('click');
+        finish('failed');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t restore'));
+        expect(manage).toHaveBeenLastCalledWith('restore');
+        await wrapper.get('[data-local=restore]').trigger('click');
+        finish('restore-restart');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toContain('Backup restored. Restart OR3'));
+    });
+    it('hides local controls for a manually selected loopback address', async () => {
+        const { bridge } = await mac();
+        const origin = 'https://127.0.0.1:48123';
+        bridge.servers.set(origin, { old: false });
+        await bridge.server({ action: 'signIn', address: origin });
+        bridge.manageLocalServer = async () => 'ok';
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.text()).toContain('127.0.0.1'));
+        expect(wrapper.find('[data-local]').exists()).toBe(false);
+        expect(wrapper.find('.desktop-settings__server [data-forget-server]').exists()).toBe(true);
+        expect(wrapper.find('[data-server-actions]').exists()).toBe(false);
+    });
     it('saves a switch', async () => {
         const { bridge } = await mac();
         const wrapper = mountIn(DesktopSettings);
@@ -770,7 +909,7 @@ describe('Mac app settings', () => {
         const wrapper = mountIn(DesktopSettings);
         await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
         expect(wrapper.text()).toContain('No account');
-        expect(wrapper.find('.desktop-settings__server .desktop-settings__hint').exists()).toBe(false);
+        expect(wrapper.find('.desktop-settings__server .dashboard-list-description').exists()).toBe(false);
         await wrapper.get('[data-sign-in]').trigger('click');
         await see(() => expect(wrapper.find('[data-forget-server]').exists()).toBe(true));
         expect(wrapper.text()).toContain('or3.example');
@@ -846,6 +985,124 @@ describe('the first screen and the server', () => {
         ]);
     });
 
+    it.each([
+        ['absent', 'Create local server'], ['stopped', 'Start local server'], ['running', 'Open local server'],
+    ] as const)('waits for the owner before opening a %s local installation', async (state, label) => {
+        const origin = 'https://127.0.0.1:48123';
+        const read = vi.fn(async () => state);
+        const { bridge, wrapper } = await open('', bridge => {
+            bridge.localServers = async () => [];
+            bridge.localServer = read;
+            bridge.servers.set(origin, { old: false, managedLocal: true });
+            bridge.startLocalServer = vi.fn(() => bridge.server({ action: 'signIn', address: origin }));
+        });
+        await see(() => expect(wrapper.find('[data-own-server]').exists()).toBe(true));
+        expect(read).not.toHaveBeenCalled();
+        await wrapper.get('[data-own-server]').trigger('click');
+        await see(() => expect(wrapper.get('[data-start-local-server]').text()).toContain(label));
+        expect(bridge.startLocalServer).not.toHaveBeenCalled();
+        await wrapper.get('[data-start-local-server]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Agents'));
+        expect(bridge.startLocalServer).toHaveBeenCalledTimes(1);
+        expect(needsSignIn()).toBe(false);
+    });
+
+    it('offers discovery and local setup from Switch server with or3.chat already selected', async () => {
+        const cloud = 'https://or3.chat';
+        const local = 'https://127.0.0.1:48123';
+        const discover = vi.fn(async () => ['http://127.0.0.1:3001']);
+        const { bridge, wrapper } = await open('#or3-mac=settings&server', async bridge => {
+            bridge.servers.set(cloud, { old: false });
+            await bridge.server({ action: 'signIn', address: cloud });
+            bridge.localServers = discover;
+            bridge.localServer = async () => 'absent';
+            bridge.servers.set(local, { old: false, managedLocal: true });
+            bridge.startLocalServer = vi.fn(() => bridge.server({ action: 'signIn', address: local }));
+        });
+        await see(() => expect(wrapper.find('[data-forget-server]').exists()).toBe(true));
+        expect(discover).not.toHaveBeenCalled();
+        await wrapper.get('[data-switch-server]').trigger('click');
+        await see(() => expect(wrapper.get('[data-start-local-server]').text()).toContain('Create local server'));
+        expect(wrapper.get('[data-local-server]').text()).toContain('127.0.0.1:3001');
+        expect(bridge.startLocalServer).not.toHaveBeenCalled();
+        expect((await bridge.settings()).siteOrigin).toBe(cloud);
+        await wrapper.get('[data-start-local-server]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Agents'));
+        expect(bridge.startLocalServer).toHaveBeenCalledTimes(1);
+        expect((await bridge.settings()).siteOrigin).toBe(local);
+        expect(bridge.asked.some(request => request.action === 'forget')).toBe(false);
+    });
+
+    it('keeps the saved workspace when a local switch fails or is cancelled', async () => {
+        const { bridge, wrapper } = await open('#or3-mac=server&server', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.localServers = async () => [];
+            bridge.localServer = async () => 'stopped';
+            bridge.startLocalServer = async () => ({ ...await bridge.server(), problem: 'unreachable' });
+        });
+        await see(() => expect(wrapper.get('[data-start-local-server]').text()).toContain('Start local server'));
+        await wrapper.get('[data-start-local-server]').trigger('click');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t start'));
+        bridge.startLocalServer = () => new Promise(() => {});
+        await wrapper.get('[data-start-local-server]').trigger('click');
+        await wrapper.get('[data-cancel-sign-in]').trigger('click');
+        await wrapper.get('[data-back]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Settings'));
+        expect(bridge.asked).toContainEqual({ action: 'cancelServer' });
+        expect(await bridge.server()).toMatchObject({ origin: 'https://or3.example', inUse: true });
+    });
+
+    it('omits the selected server and still lists other local servers', async () => {
+        const selected = 'https://127.0.0.1:48123';
+        const { wrapper } = await open('#or3-mac=server&server', async bridge => {
+            bridge.servers.set(selected, { old: false, managedLocal: true });
+            await bridge.server({ action: 'signIn', address: selected });
+            bridge.localServers = async () => [selected, 'http://127.0.0.1:3001'];
+            bridge.localServer = async () => 'running';
+            bridge.startLocalServer = () => bridge.server();
+        });
+        await see(() => expect(wrapper.findAll('[data-local-server]').map(row => row.text())).toEqual(['127.0.0.1:3001']));
+        expect(wrapper.find('[data-start-local-server]').exists()).toBe(false);
+        expect(wrapper.find('[data-usual-server]').exists()).toBe(true);
+    });
+
+    it('cancels local startup and ignores a late answer', async () => {
+        let finish!: () => void;
+        const { bridge, wrapper } = await open('#or3-mac=server', bridge => {
+            bridge.localServers = async () => [];
+            bridge.localServer = async () => 'absent';
+            bridge.startLocalServer = () => new Promise(resolve => {
+                finish = () => resolve({ origin: 'https://127.0.0.1:48123', old: false, inUse: true });
+            });
+        });
+        await see(() => expect(wrapper.find('[data-start-local-server]').exists()).toBe(true));
+        await wrapper.get('[data-start-local-server]').trigger('click');
+        expect(wrapper.text()).toContain('Starting your local server');
+        await wrapper.get('[data-cancel-sign-in]').trigger('click');
+        expect(bridge.asked).toContainEqual({ action: 'cancelServer' });
+        finish();
+        await flushPromises();
+        expect(wrapper.find('[data-start-local-server]').exists()).toBe(true);
+        expect(needsSignIn()).toBe(true);
+    });
+
+    it('keeps discovery and manual entry available if local startup fails', async () => {
+        const { wrapper } = await open('#or3-mac=server', bridge => {
+            bridge.localServers = async () => ['http://127.0.0.1:3000'];
+            bridge.localServer = async () => 'stopped';
+            bridge.startLocalServer = async () => { throw new Error('private detail'); };
+        });
+        await see(() => expect(wrapper.find('[data-start-local-server]').exists()).toBe(true));
+        await wrapper.get('input').setValue('or3.example');
+        await wrapper.get('[data-start-local-server]').trigger('click');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toContain('local server'));
+        expect(wrapper.text()).not.toContain('private detail');
+        expect(wrapper.find('[data-local-server]').exists()).toBe(true);
+        expect(wrapper.get('input').element.value).toBe('or3.example');
+        await wrapper.get('form').trigger('submit');
+        await see(() => expect(title(wrapper)).toBe('Agents'));
+    });
+
     it('keeps a typed address through refresh and a local server disappearing', async () => {
         const discover = vi.fn(async () => ['http://127.0.0.1:3000']).mockResolvedValueOnce([]);
         const { bridge, wrapper } = await open('#or3-mac=server', bridge => { bridge.localServers = discover; });
@@ -904,7 +1161,7 @@ describe('the first screen and the server', () => {
         const previous = await session.newSession(codex.id);
         if (!previous.ok) throw new Error(previous.error);
         session.setDraft(previous.threadId, { text: 'Keep me', attachments: [], largeTexts: [] });
-        const button = () => row(wrapper, 'Codex')?.findAll('button').find(item => item.text() === 'New chat');
+        const button = () => row(wrapper, 'Codex')?.findAll('[data-open-chat]').find(item => item.attributes('aria-label') === 'New chat with Codex');
         await see(() => expect(button()).toBeDefined());
         openAgentThread.mockClear();
         await button()!.trigger('click');
@@ -929,7 +1186,7 @@ describe('the first screen and the server', () => {
         expect(linkAsked.value).toBe(false);
         expect(bridge.opened).toHaveLength(1);
         openAgentThread.mockClear();
-        await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await row(wrapper, 'Codex').get('[data-open-chat]').trigger('click');
         await see(() => expect(openAgentThread).toHaveBeenCalledWith(expect.any(String), true));
         expect(wrapper.vm.$route.path).toBe('/');
     });
@@ -1081,10 +1338,10 @@ describe('the first screen and the server', () => {
         });
         await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
         await wrapper.get('[data-open-agents]').trigger('click');
-        await see(() => expect(row(wrapper, 'Codex')?.text()).toContain('Open chat'));
+        await see(() => expect(row(wrapper, 'Codex')?.get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with'));
         expect(wrapper.text()).not.toContain('Workspace agent chats are turned off');
         chosen = true;
-        await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await row(wrapper, 'Codex').get('[data-open-chat]').trigger('click');
         if (local) await see(() => expect(openAgentThread).toHaveBeenCalledTimes(1));
         else {
             await see(() => expect(wrapper.find('[data-retry-chat]').exists()).toBe(true));
@@ -1110,8 +1367,8 @@ describe('the first screen and the server', () => {
         });
         await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
         await wrapper.get('[data-open-agents]').trigger('click');
-        await see(() => expect(row(wrapper, 'Codex')?.text()).toContain('Open chat'));
-        await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await see(() => expect(row(wrapper, 'Codex')?.get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with'));
+        await row(wrapper, 'Codex').get('[data-open-chat]').trigger('click');
         await see(() => expect(openAgentThread).toHaveBeenCalledTimes(1));
         expect(openCalls).toHaveLength(0);
     });
@@ -1130,7 +1387,7 @@ describe('the first screen and the server', () => {
         });
         await see(() => expect(title(wrapper)).toBe('Agents on this Mac'));
         expect(wrapper.find('.desktop-screen--panel').exists()).toBe(false);
-        await row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await row(wrapper, 'Codex').get('[data-open-chat]').trigger('click');
         await see(() => expect(openAgentThread).toHaveBeenCalledTimes(1));
         expect(openCalls).toHaveLength(0);
     });
@@ -1162,10 +1419,20 @@ describe('opening a chat while signed in', () => {
         });
         const wrapper = mountIn(DesktopAgentsPage, '#or3-mac=agents&server');
         await wrapper.vm.$router.isReady();
-        await see(() => expect(row(wrapper, 'Codex')?.text()).toContain('Open chat'));
-        const open = () => row(wrapper, 'Codex').findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        await see(() => expect(row(wrapper, 'Codex')?.get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with'));
+        const open = () => row(wrapper, 'Codex').get('[data-open-chat]').trigger('click');
         return { wrapper, tries, open };
     }
+
+    it('keeps the device trust reminder inside the dashboard link row and pads the active offer', async () => {
+        const { wrapper } = await panel(async () => true, true, true);
+        await see(() => expect(wrapper.get('[data-link-device]').classes()).toContain('dashboard-list-row'));
+        const link = wrapper.get('[data-link-device]');
+        expect(link.get('.dashboard-list-label').text()).toBe('Link device');
+        expect(link.get('.dashboard-list-description').text()).toBe('Only link devices on an OR3 site you trust.');
+        await link.trigger('click');
+        await see(() => expect(wrapper.find('.dashboard-list-body [data-cancel-link]').exists()).toBe(true));
+    });
 
     it('explains disabled workspace chats before opening and waits for an explicit local choice', async () => {
         const { wrapper, tries, open } = await panel(async () => false, true, false);
@@ -1289,6 +1556,8 @@ describe('where the Mac app opens', () => {
         expect(router.currentRoute.value.fullPath).toBe(SCREEN_PATH + '#or3-mac=link&server');
         await router.push('/chat#or3-mac=offline&server');
         expect(router.currentRoute.value.path).toBe(SCREEN_PATH);
+        await router.push('/chat#or3-mac=server&server');
+        expect(router.currentRoute.value.fullPath).toBe(SCREEN_PATH + '#or3-mac=server&server');
     });
 
     it('offers linking only when there is a relay, or a device to take back', async () => {
@@ -1486,7 +1755,7 @@ describe('signing in to Hermes from the app', () => {
         await see(() => expect(row(wrapper, 'Hermes').find('[data-cancel-sign-in]').exists()).toBe(true));
         window.dispatchEvent(new Event('or3-panel-dismissed'));
         finish('done');
-        await see(() => expect(row(wrapper, 'Hermes').text()).toContain('Open chat'));
+        await see(() => expect(row(wrapper, 'Hermes').get('[data-open-chat]').attributes('aria-label')).toContain('Open chat with'));
         expect(wrapper.emitted('open-thread')).toBeUndefined();
     });
 
