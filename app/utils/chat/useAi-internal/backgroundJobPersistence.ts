@@ -454,9 +454,10 @@ export async function persistBackgroundJobUpdate(
             const usageCleared = resetsStoredUsage && !acceptedUsage;
             const preservedData = { ...baseData };
             if (usageCleared) delete preservedData.usage;
-            // A replacement attempt can legitimately start with no calls.
-            // Do not resurrect the discarded attempt's tools from the local row.
-            if (!persistedToolCalls && isOlderAttempt(baseData.background_job_attempt, status.attempt))
+            // A failed reset write can leave storage an attempt behind the
+            // live tracker. Empty output on the new attempt is authoritative.
+            const replacesStoredAttempt = isOlderAttempt(baseData.background_job_attempt, status.attempt);
+            if (!persistedToolCalls && replacesStoredAttempt)
                 delete preservedData.tool_calls;
             const incomingWorkflowState =
                 status.workflow_state &&
@@ -484,12 +485,12 @@ export async function persistBackgroundJobUpdate(
                     ...preservedData,
                     ...(includeWorkflowState ? workflowState : {}),
                     content:
-                        replaceContent || content.length > 0
+                        replacesStoredAttempt || replaceContent || content.length > 0
                             ? content
                             : ((baseData.content as string | undefined) ?? ''),
-                    ...(reasoning !== undefined &&
-                    (replaceReasoning || reasoning.length > 0)
-                        ? { reasoning_text: reasoning }
+                    ...(replacesStoredAttempt || (reasoning !== undefined &&
+                        (replaceReasoning || reasoning.length > 0))
+                        ? { reasoning_text: reasoning ?? '' }
                         : {}),
                     background_job_id: tracker.jobId,
                     background_job_status: status.status,

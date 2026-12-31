@@ -194,6 +194,34 @@ describe('background projection ownership across tabs', () => {
         expect(projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript([stored]))[0]?.data?.usage).toBeUndefined();
     });
 
+    it.each(['', 'new reply'])('does not revive discarded fields if saving the attempt reset failed (reply=%s)', async content => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'discarded reply', reasoning_text: 'discarded reasoning',
+                generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1,
+                tool_calls: [{ name: 'lookup', status: 'complete', result: 'discarded' }], usage: measurement() } });
+        const tracker = { ...trackerFor(db), canonicalHistory: true };
+        const reset = { ...statusFor(), attempt: 2, content_reset: true, reasoning_reset: true };
+        const quota = () => { throw new DOMException('quota', 'QuotaExceededError'); };
+        db.messages.hook('updating', quota);
+        await expect(persistBackgroundJobUpdate(tracker, reset, '', true, '', true))
+            .rejects.toMatchObject({ name: 'QuotaExceededError' });
+        db.messages.hook('updating').unsubscribe(quota);
+
+        // The live tracker has already accepted attempt 2. The next frame no
+        // longer carries reset flags, while the durable row is still attempt 1.
+        tracker.lastAttempt = 2;
+        tracker.usageResetPending = true;
+        const terminal = { ...statusFor(undefined, content ? 'complete' : 'error'), attempt: 2 };
+        await persistBackgroundJobUpdate(tracker, terminal, content, false, '');
+        db.close();
+        await db.open();
+        const saved = await db.messages.get('assistant');
+        expect(saved).toMatchObject({ pending: false, data: { content, reasoning_text: '', background_job_attempt: 2 } });
+        expect(saved?.data).not.toHaveProperty('tool_calls');
+        expect(saved?.data).not.toHaveProperty('usage');
+    });
+
     it('accepts a measured recovery checkpoint even when its iteration precedes the discarded attempt', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 1, pending: true, deleted: false,
