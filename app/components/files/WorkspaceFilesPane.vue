@@ -190,6 +190,7 @@ const filesReveal = useFilesExplorerReveal();
 const { openProjectSidebar } = useProjectSidebar();
 let revealId: string | undefined;
 let uploadSelection: { origin: WorkspaceOperationScope; destination: string | null } | undefined;
+let activeUpload: symbol | undefined;
 let uploadResultTimer: ReturnType<typeof setTimeout> | undefined;
 const readOnly = ref(false);
 const typeFilter = ref('all');
@@ -1124,21 +1125,25 @@ watch(() => switchingPreview.value ? undefined : selected.value?.id, (id, _, onC
     onCleanup(() => sub.unsubscribe());
 });
 
-async function run(action: (origin: WorkspaceOperationScope) => Promise<void>, failureMessage = 'The file action could not be completed. Try again.') {
-    if (busy.value) return;
+async function run(action: (origin: WorkspaceOperationScope) => Promise<void>, failureMessage = 'The file action could not be completed. Try again.',
+    current: () => boolean = () => !disposed) {
+    if (busy.value || !current()) return;
     busy.value = true; error.value = '';
     try {
         const origin = scope ?? capture();
         origin.assertCurrent('write');
         await action(origin);
+        if (!current()) return;
         origin.assertCurrent();
         await refresh();
-    } catch (caught) { error.value = fileErrorMessage(caught, failureMessage); }
-    finally { busy.value = false; }
+    } catch (caught) { if (current()) error.value = fileErrorMessage(caught, failureMessage); }
+    finally { if (current()) busy.value = false; }
 }
 
 async function intake(files: File[], retryId: number | null, destination: string | null) {
-    if (!files.length) return;
+    if (!files.length || !scope || busy.value) return;
+    const request = activeUpload = Symbol();
+    const current = () => !disposed && request === activeUpload;
     clearTimeout(uploadResultTimer); uploadResult.value = ''; uploadReveal.value = undefined;
     await run(async origin => {
         // Show the strip before any await: large Cloud files are hashed and
@@ -1146,6 +1151,7 @@ async function intake(files: File[], retryId: number | null, destination: string
         uploadStatus.value = { name: files[0]!.name, index: 1, total: files.length, uploading: false };
         try {
             const { importWorkspaceFile } = await import('~/db/workspace-files');
+            if (!current()) return;
             origin.assertCurrent('write');
             if (retryId !== null) failures.value = failures.value.filter(failure => failure.id !== retryId);
             let saved = 0; let background = 0; let note = '';
@@ -1156,8 +1162,10 @@ async function intake(files: File[], retryId: number | null, destination: string
                 let direct = false;
                 try {
                     const result = await importWorkspaceFile(origin, file, file.name, { onDirectUpload: () => {
-                        direct = true; uploadStatus.value = { ...status, uploading: true };
+                        if (current()) uploadStatus.value = { ...status, uploading: true };
+                        direct = true;
                     } });
+                    if (!current()) return;
                     saved++;
                     if (!direct) background++;
                     if (activeExplorer.value && result.duplicate) uploadReveal.value = result.post;
@@ -1167,9 +1175,13 @@ async function intake(files: File[], retryId: number | null, destination: string
                             await moveExplorerRows(origin, filesScope,
                                 [{ row: { kind: 'item', item: { kind: 'file', item_id: result.post.id } }, expected: null }],
                                 destination);
-                        } catch { feedback.value = 'Upload saved to Files root. The selected folder could not be used.'; }
+                        } catch {
+                            if (current()) feedback.value = 'Upload saved to Files root. The selected folder could not be used.';
+                        }
+                        if (!current()) return;
                     }
                 } catch (caught) {
+                    if (!current()) return;
                     origin.assertCurrent('write');
                     failures.value.push({ id: ++nextFailureId, file, destination, error: fileErrorMessage(caught, 'The file could not be uploaded. Try again.') });
                 }
@@ -1185,8 +1197,9 @@ async function intake(files: File[], retryId: number | null, destination: string
             uploadResult.value = !(files.length === 1 && note) && (syncing || paused)
                 ? `${summary} · ${syncing ? 'Syncing in background' : 'Cloud paused'}` : summary;
             uploadResultTimer = setTimeout(() => { uploadResult.value = ''; }, 4000);
-        } finally { uploadStatus.value = null; }
-    });
+        } finally { if (current()) uploadStatus.value = null; }
+    }, undefined, current);
+    if (current()) activeUpload = undefined;
 }
 async function upload(event: Event) {
     const input = event.target as HTMLInputElement;
@@ -1593,6 +1606,13 @@ function resetScope(resumePreviewId?: string) {
     inspectorScope.value++;
     releaseInspectors();
     uploadSelection = undefined;
+    // Retire the old upload UI immediately, even if its transport is stalled.
+    if (activeUpload) {
+        activeUpload = undefined;
+        busy.value = false;
+    }
+    uploadStatus.value = null;
+    uploadReveal.value = undefined;
     generation++; scope = null; pendingBackfill.value = null; organization.value = undefined;
     filesWorkspace.value = getActiveWorkspaceId() ?? 'local';
     clearSelection(); revealId = undefined; rows.value = []; fileDetails.value = {}; clearPreview(); rename.value = false;

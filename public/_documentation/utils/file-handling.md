@@ -108,6 +108,9 @@ on startup and every 15 minutes.
 
 ### Organize Files and projects
 
+Switching workspaces clears the previous upload’s name and progress immediately.
+You can start an upload in the new workspace without waiting for the previous one to finish.
+
 **Retry upload** uses the folder you originally chose, even if you have since opened another folder. If the original folder is no longer available, check the Files root for the saved upload.
 
 Opening a linked file shows its preview. If you select another file while it loads, the latest selection wins. Opening **Files** without a file selected returns to the browser and clears the previous preview.
