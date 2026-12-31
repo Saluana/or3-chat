@@ -71,6 +71,8 @@ When a local JSONL or supported older Dexie backup contains a prompt with a blan
 
 Streaming replace validates that every current portable table is declared before clearing data, validates every row against its schema, preserves local-only device credentials, and suppresses sync outbox capture during local restore. Duplicate source primary keys, including file hashes across separate batches, are rejected inside the import transaction; all changes roll back. The overwrite option only permits a source record to replace a destination record, not duplicate source identities. Its import transaction rolls back when the stream is truncated, has unknown record types, lacks a terminal marker, or contains trailing records. Supported older Dexie archives validate all decoded rows and blob hashes before clearing existing data in Replace mode. Do not generalize those guarantees to every historical format or invent a recovery policy from a partial backup; inspect the actual error and format.
 
+If an original fails its file hash check during local export, OR3 stops before completing the backup. Keep the workspace and recover the affected original from a known good copy before trying again.
+
 If a recognized file hash fails verification during JSONL restore, the import rolls back and keeps the previous original. After completion, reopen representative chats and documents and check attachments. Local restore accepts files up to 50 MiB each. A failed streaming restore rolls back the transaction, including Replace clears. Existing oversized local originals are preserved until the user explicitly replaces data. Local archives are not complete Cloud recovery copies.
 
 ## Integrate backup controls in source UI

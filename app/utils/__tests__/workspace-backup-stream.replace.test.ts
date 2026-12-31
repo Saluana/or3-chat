@@ -173,6 +173,29 @@ describe('workspace backup export reliability', () => {
         expect(restored?.blob.size).toBe(STATIC_FILE_CEILING);
         await expect(computeHashHex(restored!.blob, 'sha256')).resolves.toBe(originalHash.slice('sha256:'.length));
     });
+    it.each(['sha256', 'md5', 'bare-md5'] as const)('aborts export when stored bytes disagree with the %s original', async algorithm => {
+        const db = new Or3DB(`backup-damaged-original-${crypto.randomUUID()}`);
+        databases.push(db);
+        await db.open();
+        const hex = await computeHashHex(createBlob(['original']), algorithm === 'sha256' ? 'sha256' : 'md5');
+        const hash = algorithm === 'bare-md5' ? hex : `${algorithm}:${hex}`;
+        // Both snapshot reads see identical data, but restore would reject it.
+        await db.file_blobs.put({ hash, blob: createBlob(['damaged!']) });
+        const chunks: Uint8Array[] = [];
+        const abort = vi.fn();
+        const close = vi.fn();
+        await expect(streamWorkspaceExportToWritable({
+            db,
+            writable: new WritableStream<Uint8Array>({
+                write(chunk) { chunks.push(chunk); }, abort, close,
+            }).getWriter(),
+        })).rejects.toThrow(hash);
+        expect(abort).toHaveBeenCalledOnce();
+        expect(close).not.toHaveBeenCalled();
+        expect(await createBlob(chunks).text()).not.toContain('{"type":"end"}');
+        expect(await (await db.file_blobs.get(hash))!.blob.text()).toBe('damaged!');
+    });
+
     it.each(['sha256', 'md5', 'bare-md5'] as const)('verifies %s original bytes and rolls back a corrupted replacement', async algorithm => {
         const db = new Or3DB(`backup-checksum-${crypto.randomUUID()}`);
         databases.push(db);

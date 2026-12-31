@@ -20,6 +20,7 @@
  */
 
 import Dexie from 'dexie';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
 import { bytesToBase64 } from './bytes-to-base64';
@@ -186,8 +187,16 @@ export function validateBackupRow(name: string, row: unknown, decoded = false) {
 
 export async function validateBackupBlob(hash: string, blob: Blob) {
     if (blob.size > STATIC_FILE_CEILING) throw new Error('Local restore cannot import files larger than 50 MiB.');
+    await verifyOriginalHash(hash, blob);
+}
+
+async function verifyOriginalHash(hash: string, blob: Blob, sha256Digest?: Uint8Array) {
     const identity = parseHash(hash);
-    if (identity && await computeHashHex(blob, identity.algorithm) !== identity.hex) {
+    if (!identity) return;
+    const actual = identity.algorithm === 'sha256' && sha256Digest
+        ? bytesToHex(sha256Digest)
+        : await computeHashHex(blob, identity.algorithm);
+    if (actual !== identity.hex) {
         throw new Error(`Backup original failed its content hash check: ${hash}`);
     }
 }
@@ -534,8 +543,12 @@ async function streamWorkspaceExportCore({
                                 )
                             )
                         );
-                        fingerprint.update(await digestBytes(bytes));
+                        const digest = await digestBytes(bytes);
+                        fingerprint.update(digest);
                         if (!sink) continue;
+                        // Matching snapshot reads alone cannot detect an already
+                        // damaged original. Check the same identity as restore.
+                        await verifyOriginalHash(row.hash, row.blob, digest);
                         const base64 = { data: bytesToBase64(bytes), type: row.blob.type };
                         chunkPayload.push({
                             hash: row.hash,

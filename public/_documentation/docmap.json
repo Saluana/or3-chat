@@ -314,7 +314,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and restore with file hash and workspace history checks. Recover older prompts with blank titles, including those in Trash. Explains save picker cancellation, file save errors and slow Cloud downloads."
+                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and verify original file hashes during local export and restore, and check workspace history. Recover older prompts with blank titles, including those in Trash. Explains save picker cancellation, file save errors and slow Cloud downloads."
                 }
             ]
         },
@@ -443,7 +443,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 5,
-                    "summary": "Maintain local JSONL privacy filters and export limits and workspace-scoped transactional restore, and Cloud binary archives with bounded buffers, original-file hashes, and fresh-workspace recovery. Covers cancellation and idle timeouts."
+                    "summary": "Maintain local JSONL privacy filters, export limits, original-file verification and workspace-scoped transactional restore, and Cloud binary archives with bounded buffers, original-file hashes, and fresh-workspace recovery. Covers cancellation and idle timeouts."
                 }
             ]
         },

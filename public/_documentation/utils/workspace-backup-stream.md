@@ -29,6 +29,10 @@ Export checks each original's byte length before encoding it and aborts the
 destination if it exceeds the local restore limit of 50 MiB. The error
 identifies the original by filename when available and by its content hash.
 
+Export also verifies recognized SHA-256 and legacy MD5 file identities against
+the original bytes before encoding them. A mismatch aborts the backup even
+when two successive reads return identical bytes.
+
 Before writing the terminal marker or committing the destination, export checks
 its SHA-256 fingerprint against a second read in one database transaction.
 The fingerprint covers table declarations, row counts, records, and each
