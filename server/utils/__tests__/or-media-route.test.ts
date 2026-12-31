@@ -4,7 +4,7 @@ import { setResponseStatus, type H3Event } from 'h3';
 
 const state = vi.hoisted(() => ({
     body: {} as Record<string, unknown>, key: 'personal' as string | undefined, allowed: true,
-    narrow: false, user: 'alice', access: vi.fn(), model: vi.fn(), mutation: vi.fn(), fetch: vi.fn(), rate: vi.fn(),
+    narrow: false, user: 'alice', access: vi.fn(), plan: vi.fn(), read: vi.fn(), model: vi.fn(), mutation: vi.fn(), fetch: vi.fn(), rate: vi.fn(),
 }));
 vi.mock('../or-media/packages', () => ({ selectedMedia: async (_event: unknown, _workspace: string, kind?: string) => {
     const { fixtures } = await import('~~/shared/or-media/__tests__/fixtures');
@@ -27,14 +27,14 @@ vi.mock('~~/shared/or-media/catalog', async load => ({
                 parameters: { task: { values: ['generate', 'extend'] }, duration: { values: [5] } } }),
         })),
 }));
-vi.mock('../security/limited-json-body', () => ({ MODEL_REQUEST_BODY_LIMIT_BYTES: 10000, readLimitedJsonBody: async () => state.body }));
+vi.mock('../security/limited-json-body', () => ({ MODEL_REQUEST_BODY_LIMIT_BYTES: 10000, readLimitedJsonBody: state.read }));
 vi.mock('../security/cloud-mutation', () => ({ requireCloudMutation: state.mutation }));
 vi.mock('../auth/is-ssr-auth-enabled', () => ({ isSsrAuthEnabled: () => true }));
 vi.mock('../../auth/session', () => ({ resolveSessionContext: async () => ({
     authenticated: true, user: { id: state.user }, workspace: { id: 'space' },
 }) }));
 vi.mock('../../auth/can', () => ({ requireCan: state.access }));
-vi.mock('../../cloud/access', () => ({ requireCloudAccess: vi.fn() }));
+vi.mock('../../cloud/access', () => ({ requireCloudAccess: state.plan }));
 vi.mock('../../secrets/openrouter', () => ({ resolveOpenRouterCredential: async () => ({ apiKey: state.key }) }));
 vi.mock('../chat/workspace-models', () => ({
     requireWorkspaceModel: state.model,
@@ -55,9 +55,25 @@ beforeEach(() => {
     state.rate.mockImplementation(async () => ({ allowed: state.allowed }));
     state.key = 'personal';
     state.fetch.mockReset();
+    state.read.mockImplementation(async () => state.body);
     vi.stubGlobal('fetch', state.fetch);
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it('never reads the upload of a caller who may not write in the workspace', async () => {
+    state.access.mockImplementationOnce(() => { throw Object.assign(new Error('Unauthorized'), { statusCode: 401 }); });
+    await expect(route(event)).rejects.toMatchObject({ statusCode: 401 });
+    expect(state.read).not.toHaveBeenCalled();
+});
+
+it('never reads the upload of a caller whose plan does not allow it', async () => {
+    state.plan.mockImplementationOnce(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        throw Object.assign(new Error('Payment required'), { statusCode: 402 });
+    });
+    await expect(route(event)).rejects.toMatchObject({ statusCode: 402 });
+    expect(state.read).not.toHaveBeenCalled();
+});
 
 it('blocks new work during upload pauses or known format bans but still retrieves existing jobs', async () => {
     pause.mockRejectedValueOnce(new Error('paused'));

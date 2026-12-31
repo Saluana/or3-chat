@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setResponseHeader, type H3Event } from 'h3';
 import { checkAndRecordLlmRequest } from '../../../utils/llm/rate-limiter';
@@ -77,6 +78,7 @@ vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
 
 vi.mock('../../../utils/llm/rate-limiter', () => ({
     checkAndRecordLlmRequest: vi.fn(),
+    admitLlmUpload: vi.fn(() => ({ allowed: true, remaining: 1 })),
 }));
 
 vi.mock('../../../utils/rate-limit/store', () => ({
@@ -983,6 +985,215 @@ describe('POST /api/openrouter/stream credential authorization', () => {
 
             expect(setResponseStatusMock).toHaveBeenLastCalledWith(expect.anything(), 400);
             expect(fetch).not.toHaveBeenCalled();
+        });
+    });
+
+    // Regression: up to 128 MiB was buffered, gunzipped and parsed before the
+    // session, origin and rate checks, so callers who were about to be refused
+    // (and any number of them at once) could exhaust the process.
+    describe('admission before the body is read', () => {
+        const limits = () => vi.importActual<typeof import('../../../utils/security/limited-json-body')>('../../../utils/security/limited-json-body');
+        beforeEach(() => { bodyReader.useActual = true; });
+        afterEach(() => { vi.mocked(isSsrAuthEnabled).mockReturnValue(true); });
+        const noAccounts = () => vi.mocked(isSsrAuthEnabled).mockReturnValue(false);
+
+        /** A request that records whether anything started reading its body. */
+        function unread(headers: Record<string, string> = {}) {
+            const event = makeEvent(headers);
+            const read = vi.fn();
+            (event.node.req as unknown as Record<symbol, unknown>)[Symbol.asyncIterator] = () => {
+                read();
+                return { next: async () => ({ done: true, value: undefined }) };
+            };
+            return { event, read };
+        }
+
+        /** Everything anonymous callers can hold, minus `spare` bytes, held by two other clients. */
+        async function fillBudget(spare = 0) {
+            const { anonymousModelBodies, MODEL_REQUEST_BODY_LIMIT_BYTES } = await import('../../../utils/security/limited-json-body');
+            const others = ['198.51.100.1', '198.51.100.2'].map(client => anonymousModelBodies.claim(makeEvent(), client));
+            const release = () => others.forEach(claim => claim.release());
+            try {
+                others[0]!.add(2 * MODEL_REQUEST_BODY_LIMIT_BYTES);
+                others[1]!.add(MODEL_REQUEST_BODY_LIMIT_BYTES - spare);
+            } catch (error) { release(); throw error; }
+            return { release };
+        }
+        /** Succeeds only when no request still holds any bytes. */
+        const expectBudgetFree = async () => (await fillBudget()).release();
+
+        const body = JSON.stringify({ model: 'test/model' });
+
+        it('refuses a signed-out caller on an accounts server', async () => {
+            resolveSessionContextMock.mockResolvedValue({ authenticated: false });
+            const { event, read } = unread({ 'x-or3-openrouter-key': 'caller-key' });
+            await expect(handler(event)).rejects.toMatchObject({ statusCode: 401 });
+            expect(read).not.toHaveBeenCalled();
+        });
+
+        it.each([true, false])('refuses a cross-site request (accounts: %s)', async accounts => {
+            if (!accounts) noAccounts();
+            const { event, read } = unread({ origin: 'https://evil.test' });
+            await expect(handler(event)).rejects.toMatchObject({ statusCode: 403 });
+            expect(read).not.toHaveBeenCalled();
+            expect(checkAndRecordLlmRequest).not.toHaveBeenCalledWith('user:user-1', expect.anything());
+        });
+
+        describe('with the real rate limiter', () => {
+            beforeEach(async () => {
+                const real = await vi.importActual<typeof import('../../../utils/llm/rate-limiter')>('../../../utils/llm/rate-limiter');
+                const mocked = await import('../../../utils/llm/rate-limiter');
+                vi.mocked(mocked.admitLlmUpload).mockImplementation(real.admitLlmUpload);
+                vi.mocked(checkAndRecordLlmRequest).mockImplementation(real.checkAndRecordLlmRequest);
+                runtimeConfig.limits = { enabled: true, requestsPerMinute: 2, maxMessagesPerDay: 0 };
+            });
+            afterEach(async () => {
+                const mocked = await import('../../../utils/llm/rate-limiter');
+                vi.mocked(mocked.admitLlmUpload).mockReset().mockReturnValue({ allowed: true, remaining: 1 });
+                vi.mocked(checkAndRecordLlmRequest).mockReset();
+            });
+            const as = (id: string) => resolveSessionContextMock.mockResolvedValue({
+                authenticated: true, user: { id }, workspace: { id: 'workspace-1' }, role: 'editor',
+            });
+
+            it('refuses a rate-limited caller with the same status and headers', async () => {
+                as('limited-user');
+                await handler(makeStreamedEvent([Buffer.from(body)]));
+                await handler(makeStreamedEvent([Buffer.from(body)]));
+                vi.mocked(setResponseHeader).mockClear();
+                const { event, read } = unread();
+                await expect(handler(event)).resolves.toMatch(/^Rate limit exceeded\. Retry after \d+s$/);
+                expect(read).not.toHaveBeenCalled();
+                expect(setResponseStatusMock).toHaveBeenLastCalledWith(expect.anything(), 429);
+                expect(setResponseHeader).toHaveBeenCalledWith(event, 'Retry-After', expect.any(Number));
+                expect(setResponseHeader).toHaveBeenCalledWith(event, 'X-RateLimit-Limit', '2');
+                expect(setResponseHeader).toHaveBeenCalledWith(event, 'X-RateLimit-Remaining', '0');
+                expect(fetch).toHaveBeenCalledTimes(2);
+            });
+
+            it('bounds uploads that are refused only after they are read', async () => {
+                as('invalid-uploads');
+                const invalid = () => handler(makeStreamedEvent([Buffer.from('not json')]));
+                for (let i = 0; i < 6; i++) await expect(invalid()).resolves.toBe('Invalid request body');
+                const { event, read } = unread();
+                await expect(handler(event)).resolves.toMatch(/^Rate limit exceeded/);
+                expect(read).not.toHaveBeenCalled();
+            });
+        });
+
+        it('bounds concurrent uploads without accounts and keeps serving after they leave', async () => {
+            noAccounts();
+            const others = await fillBudget(1500);
+            try {
+                let drop!: () => void;
+                const stalled = makeStreamedEvent([]);
+                const arrived = vi.fn();
+                (stalled.node.req as unknown as Record<symbol, unknown>)[Symbol.asyncIterator] = async function* () {
+                    yield Buffer.alloc(1000, ' ');
+                    arrived();
+                    await new Promise<void>((_, reject) => { drop = () => reject(new Error('aborted')); });
+                };
+                const first = handler(stalled);
+                await vi.waitFor(() => expect(arrived).toHaveBeenCalled());
+
+                await expect(handler(makeStreamedEvent([Buffer.from(body.padEnd(1000))])))
+                    .rejects.toMatchObject({ statusCode: 503 });
+                expect(fetch).not.toHaveBeenCalled();
+
+                drop(); // the first client disconnects
+                await expect(first).resolves.toBe('Invalid request body');
+                await handler(makeStreamedEvent([Buffer.from(body.padEnd(1000))]));
+                expect(fetch).toHaveBeenCalledTimes(1);
+            } finally { others.release(); }
+        });
+
+        it('keeps serving other clients while one holds all it can', async () => {
+            noAccounts();
+            const { anonymousModelBodies, MODEL_REQUEST_BODY_LIMIT_BYTES } = await import('../../../utils/security/limited-json-body');
+            const from = (address: string, payload: string) => {
+                const event = makeStreamedEvent([Buffer.from(payload)]);
+                (event.node.req.socket as { remoteAddress: string }).remoteAddress = address;
+                return event;
+            };
+            const greedy = anonymousModelBodies.claim(makeEvent(), '198.51.100.7');
+            try {
+                greedy.add(2 * MODEL_REQUEST_BODY_LIMIT_BYTES);
+                await expect(handler(from('198.51.100.7', body))).rejects.toMatchObject({ statusCode: 503 });
+                expect(fetch).not.toHaveBeenCalled();
+                await handler(from('198.51.100.8', JSON.stringify({ model: 'test/model',
+                    messages: [{ role: 'user', content: 'x'.repeat(28 * 1024 * 1024) }] })));
+                expect(fetch).toHaveBeenCalledTimes(1);
+            } finally { greedy.release(); }
+            await expectBudgetFree();
+        });
+
+        it('holds a share while the reply streams and frees it on disconnect, errors and success', async () => {
+            noAccounts();
+            let end!: (error: Error) => void;
+            sendStreamMock.mockImplementationOnce(() => new Promise((_, reject) => { end = reject; }) as never);
+            const streaming = handler(makeStreamedEvent([Buffer.from(body)]));
+            await vi.waitFor(() => expect(sendStreamMock).toHaveBeenCalled());
+            await expect(fillBudget()).rejects.toMatchObject({ statusCode: 503 });
+            end(new Error('client went away'));
+            await expect(streaming).rejects.toThrow('client went away');
+            await expectBudgetFree();
+
+            vi.mocked(fetch).mockResolvedValueOnce(new Response('upstream broke', { status: 500 }));
+            await handler(makeStreamedEvent([Buffer.from(body)]));
+            await expectBudgetFree();
+
+            await handler(makeStreamedEvent([Buffer.from(body)]));
+            await expectBudgetFree();
+        });
+
+        it('rejects a small gzip body that expands past the limit', async () => {
+            noAccounts();
+            const { MODEL_REQUEST_BODY_LIMIT_BYTES } = await limits();
+            const bomb = gzipSync(Buffer.alloc(MODEL_REQUEST_BODY_LIMIT_BYTES + 1, 'a'), { level: 9 });
+            expect(bomb.byteLength).toBeLessThan(1024 * 1024);
+            await expect(handler(makeStreamedEvent([bomb], { 'content-encoding': 'gzip' })))
+                .rejects.toMatchObject({ statusCode: 413 });
+            expect(fetch).not.toHaveBeenCalled();
+            await expectBudgetFree();
+        }, 30_000);
+
+        it('counts decompressed bytes against the shared budget', async () => {
+            noAccounts();
+            const others = await fillBudget(64 * 1024);
+            try {
+                const expands = gzipSync(JSON.stringify({ model: 'test/model', filler: 'a'.repeat(256 * 1024) }));
+                await expect(handler(makeStreamedEvent([expands], { 'content-encoding': 'gzip' })))
+                    .rejects.toMatchObject({ statusCode: 503 });
+            } finally { others.release(); }
+        });
+
+        it('accepts a signed-in caller\'s large attachment while anonymous room is used up', async () => {
+            const others = await fillBudget();
+            try {
+                await handler(makeStreamedEvent([Buffer.from(JSON.stringify({ model: 'test/model',
+                    messages: [{ role: 'user', content: 'x'.repeat(28 * 1024 * 1024) }] }))]));
+                expect(fetch).toHaveBeenCalledTimes(1);
+            } finally { others.release(); }
+        });
+
+        it('still serves a server without accounts, with the caller\'s key or the server\'s', async () => {
+            noAccounts();
+            // A caller's own key needs no browser origin.
+            const keyed = makeStreamedEvent([Buffer.from(body)]);
+            delete (keyed.node.req.headers as Record<string, string>).origin;
+            delete (keyed.node.req.headers as Record<string, string>)['x-or3-cloud-intent'];
+            await handler(keyed);
+            const hosted = makeStreamedEvent([Buffer.from(body)]);
+            delete (hosted.node.req.headers as Record<string, string>)['x-or3-openrouter-key'];
+            await handler(hosted);
+            expect(vi.mocked(fetch).mock.calls.map(([, init]) => (init!.headers as Record<string, string>).Authorization))
+                .toEqual(['Bearer caller-key', 'Bearer managed-key']);
+        });
+
+        it('still origin-checks a background request without accounts', async () => {
+            noAccounts();
+            await expect(handler(makeStreamedEvent([Buffer.from('{"model":"test/model","_background":true}')],
+                { origin: 'https://evil.test' }))).rejects.toMatchObject({ statusCode: 403 });
         });
     });
 });
