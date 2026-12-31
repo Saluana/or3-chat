@@ -1838,6 +1838,53 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it.each(['before acceptance', 'during streaming', 'ordinary failure'] as const)(
+        'keeps the next draft and archives a confirmed missing turn only (%s)', async timing => {
+            const previous = process.client; process.client = true;
+            const workspace = crypto.randomUUID();
+            const db = setActiveWorkspaceDb(workspace); await db.open();
+            const drafts = useWorkspaceTabDrafts();
+            const tabId = crypto.randomUUID();
+            const admission = deferred<SendResult>(), terminal = deferred<SendResult>();
+            const wrapper = mountComposer({
+                props: { loading: false, tabId, threadId: 'lost-turn' },
+                attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>, accepted: Promise<SendResult>): void }) =>
+                    payload.registerResult(terminal.promise, admission.promise) },
+            });
+            try {
+                await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
+                await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+                const editor = wrapper.getComponent(EditorContent).props('editor')!;
+                editor.commands.setContent('<p><strong>Original</strong> request</p>');
+                const original = editor.getJSON();
+                await waitForSendEnabled(wrapper);
+                const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; captureDraft(): void };
+                const send = vm.triggerSend();
+                await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+                if (timing === 'before acceptance') editor.commands.setContent('Next draft');
+                admission.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' });
+                if (timing !== 'before acceptance') {
+                    await vi.waitFor(() => expect(drafts.peek(tabId)).toBeUndefined());
+                    editor.commands.setContent('Next draft');
+                }
+                vm.captureDraft();
+                await drafts.flush();
+                terminal.resolve({ status: 'failed', requestId: 'r', userMessageId: 'u',
+                    reason: 'stream_error', error: 'failed', recoverPrompt: timing !== 'ordinary failure' ? true : undefined });
+                await send;
+                expect(editor.getText()).toBe('Next draft');
+                expect(drafts.read(tabId)?.text).toBe('Next draft');
+                const copies = (await drafts.listVersions()).filter(row => row.tab_id === tabId && !drafts.isComposerVersion(row));
+                if (timing === 'ordinary failure') expect(copies).toHaveLength(0);
+                else expect(copies.map(row => row.draft)).toMatchObject([{ text: 'Original request', editorJson: original }]);
+                expect(wrapper.emitted('send')).toHaveLength(1);
+            } finally {
+                wrapper.unmount(); await clearDraftFixtures(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
+                await Dexie.delete(db.name); process.client = previous;
+            }
+        }
+    );
+
     it('recovers a lost prompt with its mentions and line spacing', async () => {
         const previous = process.client; process.client = true;
         editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];

@@ -2825,6 +2825,20 @@ const performSend = async (
         const sameView = sameScope && !componentDisposed && !agentMode.value && props.tabId === submittedTabId &&
             (!submittedThreadId || props.threadId === submittedThreadId);
         const untouched = sameView && composerRevision === cleared.revision;
+        const archive = async () => {
+            if (!submittedTabId || !saved) return;
+            try { await tabDrafts.archiveUnsent(submittedTabId, saved, submittedScope); }
+            catch {
+                if (componentDisposed || submittedWorkspaceGeneration !== getWorkspaceGeneration() ||
+                    submittedScope.key !== tabDrafts.scope().key) return;
+                toast.add({
+                    title: 'Couldn’t save the earlier message',
+                    description: 'Check browser storage and available space in Saved drafts.',
+                    color: 'warning', duration: 0,
+                    actions: [{ label: 'Retry save', onClick: archive }],
+                });
+            }
+        };
         if (pendingClear === cleared) pendingClear = undefined;
         if (ownsDraft && (sameScope || !submittedTabId)) {
             // Save intervening edits before releasing previews from the submitted draft.
@@ -2849,19 +2863,6 @@ const performSend = async (
             } else if (!current || current !== saved) {
                 if (submittedTabId && saved && current && !hasDurableSendAcceptance(acceptance)) {
                     // A later edit owns the live slot. Keep the refused message in Saved drafts.
-                    const archive = async () => {
-                        try { await tabDrafts.archiveUnsent(submittedTabId, saved, submittedScope); }
-                        catch {
-                            if (componentDisposed || submittedWorkspaceGeneration !== getWorkspaceGeneration() ||
-                                submittedScope.key !== tabDrafts.scope().key) return;
-                            toast.add({
-                                title: 'Couldn’t save the earlier message',
-                                description: 'Check browser storage and available space in Saved drafts.',
-                                color: 'warning', duration: 0,
-                                actions: [{ label: 'Retry save', onClick: archive }],
-                            });
-                        }
-                    };
                     await archive();
                 }
                 // Detached attachment URLs no longer belong to a saved draft.
@@ -2875,7 +2876,7 @@ const performSend = async (
         const sendResult = submission.result;
         if (!sameScope) return await sendResult;
         void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
-        if (!ownsDraft || !untouched) return await sendResult;
+        if (!ownsDraft || !sameView) return await sendResult;
         const clearedRevision = composerRevision;
         const clearedThread = props.threadId;
         try {
@@ -2884,8 +2885,13 @@ const performSend = async (
                 (submittedText || submittedQuotes.length || submittedLargeTexts.length) &&
                 !componentDisposed && submittedWorkspaceGeneration === getWorkspaceGeneration() &&
                 submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
-                props.threadId === clearedThread && composerRevision === clearedRevision &&
-                !hasSendableDraft.value && !promptText.value) {
+                props.threadId === clearedThread && !agentMode.value) {
+                if (!untouched || composerRevision !== clearedRevision || hasSendableDraft.value || promptText.value) {
+                    // The confirmed missing turn has no saved Retry target.
+                    // Keep its original draft separate from subsequent typing.
+                    await archive();
+                    return result;
+                }
                 // Keep a recoverable draft, never a second persisted turn.
                 if (editor.value) editor.value.commands.setContent(contentForEditor(draftDoc, editor.value as Editor), { emitUpdate: true });
                 else setText(submittedText);
