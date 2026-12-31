@@ -230,6 +230,43 @@ describe('mounted document editor workspace lifecycle', () => {
         expect((await dbA.posts.get(documentId))!.content).toContain('Remote winning draft');
     });
 
+    it.each(['open', 'closed'] as const)('retains a second displaced edit while the first History write is in flight (%s)', async state => {
+        vi.stubGlobal('Blob', NodeBlob);
+        const { dbA, editor } = await mountedWorkspaces();
+        const history = await import('~/db/document-revisions');
+        const write = history.createDocumentRevision;
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const checkpoint = vi.spyOn(history, 'createDocumentRevision').mockImplementationOnce(async (...args) => {
+            await gate;
+            return write(...args);
+        });
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        const session = getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!;
+        const displace = async (version: number) => {
+            editor.commands.setContent(content('Offline edit ' + version), { emitUpdate: true });
+            await session.ensureLocalDurability();
+            expect((await dbA.posts.get(documentId))!.content).toContain('Offline edit ' + version);
+            await dbA.posts.update(documentId, { content: JSON.stringify(content('Remote ' + version)), clock: 1000 * version });
+            await loadDocument(documentId, dbA);
+            await vi.waitFor(() => expect(editor.getText()).toBe('Remote ' + version));
+        };
+        try {
+            await displace(1);
+            await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledTimes(1));
+            await displace(2);
+            if (state === 'closed') {
+                wrapper!.unmount();
+                wrapper = undefined;
+            }
+        } finally { release(); }
+        await vi.waitFor(async () => {
+            const versions = await history.listCompleteDocumentRevisions(documentId, dbA);
+            expect(versions.map(row => row.snapshot.content)).toEqual([content('Offline edit 2'), content('Offline edit 1')]);
+        });
+        expect((await dbA.posts.get(documentId))!.content).toContain('Remote 2');
+    });
+
     it('releases a closed document only after its last split pane saves', async () => {
         const { dbA, currentEditor } = await mountedWorkspaces();
         const peer = shallowMount(DocumentEditorRoot, {

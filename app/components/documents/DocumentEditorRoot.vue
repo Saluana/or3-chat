@@ -542,13 +542,15 @@ const checkpointBusy = ref(false);
 let revisionGeneration = 0;
 let automaticRetryCount = 0;
 let localEditVersion = 0;
-let pendingAutomaticRevision: {
+interface AutomaticRevision {
     origin: ReturnType<typeof revisionOrigin>;
     document: Editor['state']['doc'];
     title: string;
     version: number;
     write?: ReturnType<typeof createDocumentRevision>;
-} | undefined;
+    displaced?: boolean;
+}
+const pendingAutomaticRevisions: AutomaticRevision[] = [];
 let didUnmount = false;
 const captureSave = useDebounceFn((origin: ReturnType<typeof revisionOrigin>) => {
     if (!origin.isCurrent()) return;
@@ -739,7 +741,7 @@ function discardLocalEdits() {
     if (revisionTimer) clearTimeout(revisionTimer);
     revisionTimer = undefined;
     revisionGeneration++;
-    pendingAutomaticRevision = undefined;
+    pendingAutomaticRevisions.length = 0;
     discardDocumentDraft(props.documentId, paneConflict.value ? conflictKey() : undefined, editorDb.value);
     void loadActiveDocument(props.documentId);
 }
@@ -822,29 +824,32 @@ function revisionOrigin() {
 }
 
 async function saveAutomaticRevision(token: number) {
-    const retained = pendingAutomaticRevision;
+    const retained = pendingAutomaticRevisions[0];
     const origin = retained?.origin ?? revisionOrigin();
     const { current, db, id } = origin;
     if (!current || !origin.isCurrent() || token !== revisionGeneration || itemReadOnly.value || externalWrite.value) return;
-    const candidate = pendingAutomaticRevision = retained ?? {
+    const candidate: AutomaticRevision = retained ?? {
         origin, document: current.state.doc, title: titleDraft.value, version: localEditVersion, write: undefined,
     };
+    if (!retained) pendingAutomaticRevisions.push(candidate);
     checkpointBusy.value = true;
     try {
         await ensureLocalDurability(id, db);
         if (!origin.isCurrent() || token !== revisionGeneration) return;
-        if (!retained && (current.state.doc !== candidate.document || titleDraft.value !== candidate.title)) {
-            pendingAutomaticRevision = undefined;
+        if (!retained && !candidate.displaced && (current.state.doc !== candidate.document || titleDraft.value !== candidate.title)) {
+            pendingAutomaticRevisions.shift();
+            if (pendingAutomaticRevisions.length) return await saveAutomaticRevision(token);
             scheduleAutomaticRevision();
             return;
         }
         candidate.write = createDocumentRevision({ documentId: id, title: candidate.title, content: candidate.document.toJSON(), source: 'auto' }, db);
         await candidate.write;
         if (!origin.isCurrent() || token !== revisionGeneration) return;
-        pendingAutomaticRevision = undefined;
+        pendingAutomaticRevisions.shift();
         checkpointError.value = false;
         automaticRetryCount = 0;
         lastAutomaticRevisionAt = Date.now();
+        if (pendingAutomaticRevisions.length) return await saveAutomaticRevision(token);
         if (localEditVersion !== candidate.version) scheduleAutomaticRevision();
     } catch {
         if (!origin.isCurrent() || token !== revisionGeneration) return;
@@ -866,8 +871,8 @@ function retryAutomaticRevision() {
 function scheduleAutomaticRevision() {
     localEditVersion++;
     // Keep the failed immutable snapshot and its existing retry deadline while
-    // typing continues. Only one owned recovery snapshot is retained.
-    if (pendingAutomaticRevision && (checkpointBusy.value || revisionTimer !== undefined)) return;
+    // typing continues. Only a sync displacement queues another snapshot.
+    if (pendingAutomaticRevisions.length && (checkpointBusy.value || revisionTimer !== undefined)) return;
     if (revisionTimer) clearTimeout(revisionTimer);
     const token = ++revisionGeneration;
     automaticRetryCount = 0;
@@ -1412,14 +1417,15 @@ function onTitleEnter(event: KeyboardEvent) {
 // checks the latest complete revision's title/content hash before inserting.
 async function flushClosingEditor(id: string, db = editorDb.value) {
     const current = editor.value;
-    const retained = pendingAutomaticRevision;
-    const latest = current && loadedDocumentId === id && !switchingDocument.value
-        && (retained ? retained.version !== localEditVersion : revisionTimer !== undefined)
-        ? { title: titleDraft.value, document: current.state.doc } : undefined;
+    const snapshots = [...pendingAutomaticRevisions];
+    const last = snapshots.at(-1);
+    if (current && loadedDocumentId === id && !switchingDocument.value
+        && (last ? last.version !== localEditVersion : revisionTimer !== undefined)) {
+        snapshots.push({ origin: revisionOrigin(), title: titleDraft.value, document: current.state.doc, version: localEditVersion });
+    }
     await ensureLocalDurability(id, db);
-    for (const snapshot of [retained, latest]) {
-        if (!snapshot) continue;
-        if (snapshot === retained && retained.write) await retained.write;
+    for (const snapshot of snapshots) {
+        if (snapshot.write) await snapshot.write;
         else await createDocumentRevision({
             documentId: id, title: snapshot.title, content: snapshot.document.toJSON(), source: 'auto',
         }, db);
@@ -1436,7 +1442,7 @@ watch(documentId, async (id, previous) => {
     revisionTimer = undefined;
     lastAutomaticRevisionAt = 0;
     revisionGeneration++;
-    pendingAutomaticRevision = undefined;
+    pendingAutomaticRevisions.length = 0;
     checkpointError.value = false;
     checkpointBusy.value = false;
     findOpen.value = false;
@@ -1470,7 +1476,7 @@ const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
     const generation = ++loadGeneration;
     lastAutomaticRevisionAt = 0;
     revisionGeneration++;
-    pendingAutomaticRevision = undefined;
+    pendingAutomaticRevisions.length = 0;
     checkpointError.value = false;
     checkpointBusy.value = false;
     editorDb.value = getDb();
@@ -1529,10 +1535,19 @@ watch(isCompactToolbar, (compact) => {
 });
 
 function retainDisplacedRevision(current: Editor) {
-    if (revisionTimer === undefined || pendingAutomaticRevision) return false;
+    const last = pendingAutomaticRevisions.at(-1);
+    if (!last && revisionTimer === undefined) return false;
+    // The title and body can both refresh for one row. Retain each local
+    // edit once, even if an earlier checkpoint is still writing or retrying.
+    if (last?.version === localEditVersion) {
+        last.displaced = true;
+        return false;
+    }
+    pendingAutomaticRevisions.push({ origin: revisionOrigin(), document: current.state.doc,
+        title: titleDraft.value, version: localEditVersion, displaced: true });
+    if (last) return false;
     clearTimeout(revisionTimer);
     revisionTimer = undefined;
-    pendingAutomaticRevision = { origin: revisionOrigin(), document: current.state.doc, title: titleDraft.value, version: localEditVersion };
     return true;
 }
 
@@ -1698,7 +1713,7 @@ onBeforeUnmount(() => {
     });
     didUnmount = true;
     revisionGeneration++;
-    pendingAutomaticRevision = undefined;
+    pendingAutomaticRevisions.length = 0;
     stopWorkspaceSubscription();
     itemSubscription?.unsubscribe();
     keepCaretInShrinkingPane.cancel();
