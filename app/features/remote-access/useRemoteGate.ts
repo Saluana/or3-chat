@@ -13,6 +13,14 @@ type Page = 'connecting' | 'unavailable' | 'private' | 'pair' | 'unlock' | 'memb
 type Session = SessionPayload & { registrationMode?: 'open' | 'disabled' | 'invite_only' };
 const checkMs = 15_000;
 
+class WorkspaceDenied extends Error {
+    constructor(readonly pairingRequired: boolean) {
+        super(pairingRequired
+            ? 'Forget this device, then pair it again with your Mac.'
+            : 'Check that your original personal workspace is active on the Mac and has no other members.');
+    }
+}
+
 export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: (session: SessionPayload) => void, cleanup: () => Promise<void>) {
     const page = ref<Page>('connecting');
     const problem = ref('');
@@ -80,6 +88,11 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         }
         stop();
         page.value = 'unavailable';
+        if (error instanceof WorkspaceDenied) {
+            needsPairing.value = error.pairingRequired;
+            problem.value = error.message;
+            return;
+        }
         if (error instanceof LinkError) {
             if (error.code === 'too_many_connections') {
                 elsewhere.value = true;
@@ -134,6 +147,10 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     async function sessionRead(signal: AbortSignal): Promise<Session> {
         const limit = AbortSignal.any([signal, AbortSignal.timeout(checkMs)]);
         const response = await remoteRequest('session.read', {}, limit);
+        if (response.status === 403) {
+            const denial = await response.json() as { pairingRequired?: boolean } | null;
+            throw new WorkspaceDenied(role === 'owner' && denial?.pairingRequired === true);
+        }
         if (!response.ok) throw new Error('Mac unavailable');
         return response.json();
     }

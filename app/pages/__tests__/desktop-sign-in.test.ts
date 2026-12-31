@@ -282,3 +282,26 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
         await mac.stop();
     }
 });
+
+it.each([false, true])('stops retrying a denied Mac session and offers the right recovery (pair again %s)', async pairingRequired => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openOwner).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockImplementation(async () => Response.json({ pairingRequired }, { status: 403 }));
+    const { gate, ready } = await startGate();
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(openOwner).toHaveBeenCalledOnce();
+    expect(gate.page.value).toBe('unavailable');
+    expect(gate.needsPairing.value).toBe(pairingRequired);
+    expect(gate.problem.value).toContain(pairingRequired ? 'Forget this device' : 'personal workspace');
+    expect(ready).not.toHaveBeenCalled();
+    expect(forgetOwner).not.toHaveBeenCalled();
+    if (pairingRequired) {
+        await gate.forget();
+        expect(forgetOwner).toHaveBeenCalledOnce();
+    } else {
+        vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+        await gate.connect();
+        expect(ready).toHaveBeenCalledOnce();
+    }
+});

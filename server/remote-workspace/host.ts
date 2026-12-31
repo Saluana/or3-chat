@@ -55,7 +55,10 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             const started = await local.call({ method: 'POST', path: '/api/desktop/remote-owner' },
                 event => startOwner(event, access), signal);
             await started.body?.cancel();
-            if (!started.ok) return problem(403, 'Allow this device again on your Mac.');
+            if (started.status === 403) return Response.json({
+                statusMessage: 'Allow this device again on your Mac.', pairingRequired: true,
+            }, { status: 403 });
+            if (!started.ok) return problem(502);
         }
         let checked: Identity | undefined;
         const response = await local.call({ method: 'GET', path: '/api/auth/session' }, async event => {

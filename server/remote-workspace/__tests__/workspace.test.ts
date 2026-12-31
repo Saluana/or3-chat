@@ -21,8 +21,9 @@ import * as identity from '../identity';
 import { jsonOperation } from '../operations';
 
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({}) }));
+const version = vi.hoisted(() => vi.fn(async () => '1'));
 vi.mock('../../auth/registry', () => ({ getAuthProvider: () => ({
-    appSessionVersion: async () => '1',
+    appSessionVersion: version,
     startAppSession: async (event: Parameters<typeof setCookie>[0], id: string) => {
         setCookie(event, 'sid', id);
         return true;
@@ -259,7 +260,15 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         await handoff.done;
         expect(await (await connect('member', 2)).read()).toMatchObject({ session: null });
         sync.exec("INSERT INTO workspace_members VALUES ('workspace-owner','guest','member')");
-        expect((await owner.client.request('session.read', {})).status).toBe(403);
+        const denied = await owner.client.request('session.read', {});
+        expect(denied.status).toBe(403);
+        expect(await denied.json()).not.toHaveProperty('pairingRequired');
+        sync.exec("DELETE FROM workspace_members WHERE workspace_id='workspace-owner' AND user_id='guest'");
+        version.mockResolvedValueOnce('2');
+        const stale = await connect('owner');
+        const expired = await stale.client.request('session.read', {});
+        expect(expired.status).toBe(403);
+        expect(await expired.json()).toMatchObject({ pairingRequired: true });
     } finally {
         setRemoteTransport(null);
         vi.unstubAllGlobals();
