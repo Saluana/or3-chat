@@ -2208,6 +2208,34 @@ describe('useChat background detach race', () => {
         } finally { chat.dispose(); storage.clear(); }
     });
 
+    it.each(['same', 'newer'] as const)('shows the live %s attempt when reattaching before storage catches up', async attempt => {
+        vi.resetModules();
+        holdBackgroundCompletion = true;
+        const saved = 'earlier partial';
+        const live = attempt === 'same' ? saved + ' plus the last paragraph' : 'new';
+        const reasoning = attempt === 'same' ? 'longer thought' : '';
+        const row = { id: 'lagging', role: 'assistant', thread_id: 'thread-1', pending: true,
+            data: { content: saved, reasoning_text: 'old', background_job_attempt: 1, background_job_id: 'running' } };
+        messageStore.set(row.id, row);
+        messagesByThreadMock.mockResolvedValue([row]);
+        const createTracker = ensureBackgroundJobTrackerMock.getMockImplementation()!;
+        const tracker = Object.assign(createTracker({ jobId: 'running', messageId: row.id, threadId: row.thread_id }), {
+            lastAttempt: attempt === 'same' ? 1 : 2, lastContent: live, lastReasoning: reasoning, streaming: true,
+        });
+        ensureBackgroundJobTrackerMock.mockImplementationOnce(params => Object.assign(tracker, { userId: params.userId }));
+        const { useChat } = await import('~/composables/chat/useAi');
+        const chat = useChat([{ id: row.id, role: 'assistant', content: saved, reasoning_text: 'old', pending: true }],
+            row.thread_id, undefined, { historyAlreadyLoaded: true });
+        try {
+            await vi.waitFor(() => expect(tracker.subscribers.size).toBe(1));
+            expect(chat.messages.value[0]).toMatchObject({ text: live, reasoning_text: reasoning });
+            const status = { trackingInterrupted: true, trackingInterruptedKind: 'missing' };
+            tracker.subscribers.values().next().value.onTransportError({ status });
+            tracker.resolveCompletion(status);
+            expect(chat.messages.value[0]).toMatchObject({ text: live, reasoning_text: reasoning, error: 'stream_interrupted' });
+        } finally { chat.dispose(); }
+    });
+
     it('releases paused tracking controls and binds a new subscriber on reconnect', async () => {
         vi.resetModules();
         holdBackgroundCompletion = true;

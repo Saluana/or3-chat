@@ -55,6 +55,8 @@ When a pane plugin sends text through the native composer, the request uses the 
 
 Create `useChat()` during component setup and dispose it on unmount. A disposed controller rejects new sends and retries and ignores continuation requests. Thread switching waits for foreground settlement but applies only if that navigation still owns the controller, account and workspace. Saved retry recovery checks the same origin again after reading the saved attempt. Reuse the existing `ChatContainer.vue` send and acceptance handling when extending product actions: it watches the matching request's `persisted` or `streaming` state, then the terminal result, and fences draft clearing against text edits and navigation. `hasDurableSendAcceptance()` identifies the same saved user row.
 
+Reopening a chat while a reply runs in the background shows the latest partial text and reasoning already received on this device, even if the next update cannot arrive. When the server starts a newer attempt, its shorter reply can replace an older partial reply.
+
 History synchronization and background-job recovery use browser-local storage.
 They must remain client-only even when a native chat route renders its shell on
 the server. Server rendering must never start IndexedDB reads or stream recovery.
