@@ -23,6 +23,11 @@ export function isRemoteAccess(): boolean {
     return remote = !!remoteSlug(hostname, String(origin ?? ''));
 }
 
+/** The phone can be online while the Mac is asleep or still verifying the workspace. */
+export function isRemoteWorkspacePaused() {
+    return remote && (!current || !workspaceReady);
+}
+
 export function setRemoteTransport(pipe: MessagePipe | null) {
     workspaceReady = false;
     const last = current;

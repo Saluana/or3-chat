@@ -295,14 +295,17 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
     try {
         const { gate, ready, wrapper } = await startGate();
         await vi.waitFor(() => expect(gate.page.value).toBe('workspace'));
+        expect(transport.isRemoteWorkspacePaused()).toBe(false);
         const reconnect = gate.connect();
         await checking.promise;
+        expect(transport.isRemoteWorkspacePaused()).toBe(true);
         const pull = () => transport.workspaceFetch('/api/sync/pull', { body: JSON.stringify({ scope: { workspaceId: 'w' } }) });
         await expect(pull()).rejects.toThrow(TypeError);
         expect(calls).toEqual(['session.read', 'session.read']);
         expect(restored).not.toHaveBeenCalled();
         resume.resolve();
         await reconnect;
+        expect(transport.isRemoteWorkspacePaused()).toBe(false);
         expect(restored).toHaveBeenCalledOnce();
         window.dispatchEvent(new Event('online'));
         await vi.waitFor(() => expect(reads).toBe(3));
@@ -312,6 +315,7 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
         expect(calls.at(-1)).toBe('sync.pull');
         expect(ready).toHaveBeenCalledOnce();
         wrapper.unmount();
+        expect(transport.isRemoteWorkspacePaused()).toBe(true);
     } finally {
         resume.resolve();
         window.removeEventListener('or3:remote-workspace-reconnected', restored);
