@@ -72,6 +72,34 @@ const runners = { runners: [{
     auth_status: 'ready', supports: {},
 }] };
 
+const CHUNK_BYTES = 64 * 1024;
+
+/**
+ * A chunked response with no Content-Length: the given JSON followed by padding.
+ * It ends after 16 MiB only so that an unbounded reader fails instead of hanging,
+ * and would then parse as a perfectly valid answer.
+ */
+function oversizedResponse(payload: unknown, status = 200) {
+    const observed = { bytes: 0, cancelled: false };
+    const padding = new Uint8Array(CHUNK_BYTES).fill(0x20);
+    const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+            const head = new TextEncoder().encode(JSON.stringify(payload));
+            observed.bytes += head.byteLength;
+            controller.enqueue(head);
+        },
+        pull(controller) {
+            if (observed.bytes >= 16 * 1024 * 1024) return controller.close();
+            observed.bytes += padding.byteLength;
+            controller.enqueue(padding);
+        },
+        cancel() {
+            observed.cancelled = true;
+        },
+    });
+    return { response: new Response(body, { status }), observed };
+}
+
 const event = { context: {} } as H3Event;
 const environmentId = 'env-abcdefgh';
 const authorization = {
@@ -254,6 +282,51 @@ describe('Connect device online status', () => {
                 workspaceId: 'workspace-a',
             }
         );
+    });
+
+    it.each([
+        ['health', health, 64 * 1024, { stage: 'installing' }],
+        ['readiness', readiness, 512 * 1024, { stage: 'online', readiness: false }],
+        ['chat-runners', runners, 4 * 1024 * 1024, { stage: 'installing' }],
+    ])('stops reading an oversized %s response and cancels it', async (endpoint, payload, ceiling, expected) => {
+        const oversized = oversizedResponse(payload);
+        const answer = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation(async (input: string | URL) =>
+            new URL(String(input)).pathname === `/internal/v1/${endpoint}`
+                ? oversized.response
+                : answer(input));
+        const handler = await statusHandler();
+
+        await expect(handler(event)).resolves.toEqual(expected);
+        expect(oversized.observed.cancelled).toBe(true);
+        expect(oversized.observed.bytes).toBeLessThanOrEqual(ceiling + 3 * CHUNK_BYTES);
+    });
+
+    it('cancels the body of a rejected probe status', async () => {
+        const rejected = oversizedResponse(health, 500);
+        const answer = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation(async (input: string | URL) =>
+            new URL(String(input)).pathname === '/internal/v1/health'
+                ? rejected.response
+                : answer(input));
+        const handler = await statusHandler();
+
+        await expect(handler(event)).resolves.toEqual({ stage: 'installing' });
+        expect(rejected.observed.cancelled).toBe(true);
+    });
+
+    it('accepts a runner list carrying a large model catalog', async () => {
+        const models = Array.from({ length: 2_000 }, (_, index) => ({
+            id: `provider/model-${index}`, display_name: 'x'.repeat(200),
+        }));
+        const answer = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation(async (input: string | URL) =>
+            new URL(String(input)).pathname === '/internal/v1/chat-runners'
+                ? Response.json({ runners: [{ ...runners.runners[0], models, runtime: { models } }] })
+                : answer(input));
+        const handler = await statusHandler();
+
+        await expect(handler(event)).resolves.toEqual({ stage: 'online', readiness: true });
     });
 
     it('stays installing while credential redemption precedes service startup', async () => {
