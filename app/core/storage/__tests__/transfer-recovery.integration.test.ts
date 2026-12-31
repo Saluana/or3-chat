@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import 'fake-indexeddb/auto';
 import { MemoryNetwork } from '~~/packages/agent-link/test-kit/memory';
+import * as remote from '~/utils/remote-access';
 import { workspaceChannel } from '~~/shared/remote-access/workspace';
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -778,6 +779,36 @@ describe('durable storage recovery contracts', () => {
         expect(await db.file_transfers.get(transfer!.id)).toMatchObject({ state: 'queued', attempts: 0 });
         online.mockReturnValue(true); window.dispatchEvent(new Event('online'));
         await until(async () => (await db.file_transfers.get(transfer!.id))?.state === 'done');
+    });
+
+    it.each(['before', 'during'])('wakes a queued upload on Mac verification after losing the route %s upload', async timing => {
+        const db = await database(); await original(db);
+        const storage = provider();
+        let paused = timing === 'before';
+        vi.spyOn(remote, 'isRemoteWorkspacePaused').mockImplementation(() => paused);
+        const upload = vi.fn(async () => {
+            if (paused) throw new TypeError('The Mac is unavailable.');
+            return new Response(null);
+        });
+        if (!paused) upload.mockImplementationOnce(async () => {
+            paused = true;
+            throw new DOMException('The Mac connection was interrupted.', 'NetworkError');
+        });
+        vi.stubGlobal('fetch', upload);
+        const executor = queue(db, storage, { backoffBaseMs: 60_000 });
+        executor.setWorkspaceId('ws');
+        const transfer = await executor.enqueue(hash, 'upload');
+        const read = () => db.file_transfers.get(transfer!.id);
+        if (timing === 'during') await until(async () => paused && (await read())?.state === 'queued');
+        window.dispatchEvent(new Event('online'));
+        await new Promise(resolve => setTimeout(resolve, 80));
+        expect(storage.getPresignedUploadUrl).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1);
+        expect(await read()).toMatchObject({ state: 'queued', attempts: 0, retry_at: 0 });
+        paused = false;
+        window.dispatchEvent(new Event('or3:remote-workspace-reconnected'));
+        await until(async () => (await read())?.state === 'done');
+        expect(storage.commitUpload).toHaveBeenCalledOnce();
+        expect(await db.file_meta.get(hash)).toMatchObject({ storage_id: 'verified-original' });
     });
 
     it('preserves the upload retry budget when the Mac pipe drops while the browser is online', async () => {

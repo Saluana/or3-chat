@@ -1,4 +1,4 @@
-import { workspaceFetch } from '~/utils/remote-access';
+import { isRemoteWorkspacePaused, workspaceFetch } from '~/utils/remote-access';
 import { normalizeError, presentError, parseRetryAfter, errorDiagnostics, MAX_AUTOMATIC_RETRY_MS } from '~~/shared/errors';
 /** Persistent, workspace-scoped upload and download execution queue. */
 import Dexie, { liveQuery } from 'dexie';
@@ -69,6 +69,10 @@ const OFFLINE_ABORT = new DOMException('Device went offline', 'AbortError');
 
 function isBrowserOffline(): boolean {
     return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function isTransferPaused(): boolean {
+    return isBrowserOffline() || isRemoteWorkspacePaused();
 }
 
 function isAbortError(error: unknown): boolean {
@@ -155,6 +159,7 @@ export class FileTransferQueue {
         this.dbResolver = config.dbResolver;
         this.workspaceDbResolver = config.workspaceDbResolver ?? getWorkspaceDb;
         this.activity.addEventListener?.('online', this.onOnline);
+        this.activity.addEventListener?.('or3:remote-workspace-reconnected', this.onOnline);
         this.activity.addEventListener?.('pageshow', this.onOnline);
         this.activity.addEventListener?.('focus', this.onOnline);
         this.activity.document?.addEventListener?.('visibilitychange', this.onVisibility);
@@ -319,6 +324,7 @@ export class FileTransferQueue {
         for (const timer of this.leaseRenewals.values()) clearInterval(timer);
         this.leaseRenewals.clear();
         this.activity.removeEventListener?.('online', this.onOnline);
+        this.activity.removeEventListener?.('or3:remote-workspace-reconnected', this.onOnline);
         this.activity.removeEventListener?.('pageshow', this.onOnline);
         this.activity.removeEventListener?.('focus', this.onOnline);
         this.activity.document?.removeEventListener?.('visibilitychange', this.onVisibility);
@@ -701,7 +707,7 @@ export class FileTransferQueue {
     }
 
     private async processQueue(): Promise<void> {
-        if (!this.workspaceId || isBrowserOffline()) return;
+        if (!this.workspaceId || isTransferPaused()) return;
         if (this.processing) { this.processAgain = true; return; }
         if (this.running.size >= this.concurrency) return;
         this.processing = true;
@@ -718,7 +724,7 @@ export class FileTransferQueue {
             await this.recoverOrphanUploads(context);
             if (!this.isBoundContextCurrent(context)) return;
             await this.cleanupOldTransfers();
-            if (!this.isBoundContextCurrent(context) || isBrowserOffline()) return;
+            if (!this.isBoundContextCurrent(context) || isTransferPaused()) return;
             // A first commit would destroy the proof that startup edits have
             // never left this device. Capture immediately, publish after binding.
             const history = await this.configuredHistory(context.db);
@@ -729,7 +735,7 @@ export class FileTransferQueue {
 
             this.localDeferrals = 0;
             for (const transfer of candidates) {
-                if (!this.isBoundContextCurrent(context) || isBrowserOffline() ||
+                if (!this.isBoundContextCurrent(context) || isTransferPaused() ||
                     (transfer.direction === 'upload' && !this.uploadsEnabled)) {
                     await this.safeUpdateTransfer(transfer.id, { state: 'queued', retry_at: 0,
                         lease_owner: undefined, lease_token: undefined, lease_expires_at: undefined }, context.db, transfer.lease_token);
@@ -753,7 +759,7 @@ export class FileTransferQueue {
                 });
             }
             // A long transfer must not delay a retry or lease expiry in a free slot.
-            if (this.running.size < this.concurrency && this.isBoundContextCurrent(context) && !isBrowserOffline()) {
+            if (this.running.size < this.concurrency && this.isBoundContextCurrent(context) && !isTransferPaused()) {
                 await this.scheduleNextPersistedRetry(context, waitingForHistory);
             }
         } catch (error) {
@@ -917,11 +923,11 @@ export class FileTransferQueue {
             const errorName = (error as Error | undefined)?.name;
             const networkError = error instanceof TypeError || errorName === 'NetworkError' || isAbortError(error) ||
                 errorName === 'UnknownError' || errorName === 'TransactionInactiveError';
-            // Leave offline-only failures due so the next online event (or
-            // startup) can resume them. Offline pumps exit before claiming work.
-            const offlineOnly = offline && (networkError || metadata.code === 'ERR_NETWORK') &&
+            // Keep connection losses due for the browser or Mac reconnect.
+            // Real server deferrals retain their own deadlines.
+            const offlineOnly = (offline || isRemoteWorkspacePaused()) && (networkError || metadata.code === 'ERR_NETWORK') &&
                 !admissionDeferred && (metadata.status ?? 0) === 0 && metadata.retryAfterMs === undefined;
-            const deferred = admissionDeferred || offline || metadata.status === 401 ||
+            const deferred = admissionDeferred || offline || offlineOnly || metadata.status === 401 ||
                 metadata.status === 429 || metadata.status === 408 || (metadata.status !== undefined && metadata.status >= 500) ||
                 networkError || errorName === 'TimeoutError';
             const attempts = transfer.attempts + (deferred ? 0 : 1);
