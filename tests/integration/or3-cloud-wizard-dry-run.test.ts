@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDefaultAnswers } from '../../shared/cloud/wizard/catalog';
+import { saveStoredPreset } from '../../shared/cloud/wizard/store';
 import { Or3CloudWizardApi } from '../../shared/cloud/wizard/api';
 
 describe('or3 cloud wizard dry-run flows', () => {
@@ -187,6 +188,51 @@ describe('or3 cloud wizard dry-run flows', () => {
             expect(migrated).toContain('OR3_SUPABASE_SERVICE_ROLE_KEY=project-b-service-key');
             expect(migrated).not.toContain('project-a-service-key');
         } finally { await rm(dir, { recursive: true, force: true }); }
+    });
+
+    it.each([
+        ['folder', true], ['folder', false], ['file', true], ['file', false],
+    ] as const)('keeps the selected destination when importing a preset from another %s (invitation key=%s)', async (kind, hasKey) => {
+        const api = new Or3CloudWizardApi();
+        const target = { instanceDir: wizardHome, envFile: '.env' as const };
+        const other = kind === 'folder'
+            ? { instanceDir: await mkdtemp(resolve(wizardHome, 'other-')), envFile: '.env' as const }
+            : { instanceDir: wizardHome, envFile: '.env.local' as const };
+        const settings = (project: string, port: number) => [
+            'OR3_AUTH_PROVIDER=supabase',
+            'OR3_SYNC_PROVIDER=sqlite',
+            'NUXT_PUBLIC_STORAGE_PROVIDER=supabase',
+            'OR3_SUPABASE_URL=http://localhost:' + port,
+            'OR3_SUPABASE_ANON_KEY=' + project + '-anon',
+            'OR3_SUPABASE_SERVICE_ROLE_KEY=' + project + '-service',
+            'OR3_SUPABASE_BUCKET=' + project + '-files',
+            'OR3_ADMIN_PASSWORD=FixturePassword123!',
+            hasKey ? 'OR3_AUTH_INVITE_TOKEN_SECRET=' + project.repeat(48) : '', '',
+        ].join('\n');
+        const a = resolve(target.instanceDir, target.envFile);
+        const b = resolve(other.instanceDir, other.envFile);
+        await writeFile(a, settings('a', 54321));
+        await writeFile(b, settings('b', 54322));
+        const source = await api.createSession(other);
+        await api.savePreset(source.id, 'other');
+        const preset = await api.loadPreset('other');
+        expect(preset.answers.instanceDir).toBeUndefined();
+        expect(preset.answers.envFile).toBeUndefined();
+        // Legacy presets saved the source paths alongside the provider settings.
+        await saveStoredPreset({ ...preset, answers: { ...preset.answers, ...other } });
+        const created = await api.createSession({ ...target, presetName: 'other' });
+        const edited = await api.createSession(target);
+        await api.submitAnswers(edited.id, { presetName: 'other' });
+        for (const { id } of [created, edited]) {
+            const { answers } = await api.getSession(id, { includeSecrets: true });
+            expect(answers).toMatchObject({ ...target, supabaseUrl: 'http://localhost:54322', supabaseBucket: 'b-files' });
+            expect(answers.supabaseServiceRoleKey).toBeUndefined();
+            expect(answers.basicAuthInviteTokenSecret).toBe(hasKey ? 'a'.repeat(48) : undefined);
+            await api.resumeSession(id);
+            await expect(api.apply(id, { dryRun: false })).rejects.toThrow(/OR3_SUPABASE_SERVICE_ROLE_KEY/);
+        }
+        expect(await readFile(a, 'utf8')).toBe(settings('a', 54321));
+        expect(await readFile(b, 'utf8')).toBe(settings('b', 54322));
     });
 
     it.each(['folder', 'file'])('binds invitation keys to the destination %s', async target => {

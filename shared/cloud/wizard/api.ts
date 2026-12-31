@@ -459,13 +459,22 @@ export function generateSecureSecret(length = 32): string {
     return randomBytes(bytes).toString('base64url').slice(0, safeLength);
 }
 
+// A preset supplies defaults for the selected file. Older presets also
+// recorded the source paths, so filter on import as well as on save.
+function portablePresetAnswers(answers: Partial<WizardAnswers>): Partial<WizardAnswers> {
+    const defaults = sanitizeAnswersForSession(answers, false);
+    delete defaults.instanceDir;
+    delete defaults.envFile;
+    return defaults;
+}
+
 function applyPresetAnswers(
     base: WizardAnswers,
     preset: WizardPreset
 ): WizardAnswers {
     return {
         ...base,
-        ...preset.answers,
+        ...portablePresetAnswers(preset.answers),
     };
 }
 
@@ -653,15 +662,13 @@ export class Or3CloudWizardApi implements WizardApi {
             }
         }
 
-        let answers = createDefaultAnswers({
+        const source = createDefaultAnswers({
             instanceDir,
             envFile,
             presetName: input.presetName,
             existingEnv,
         });
-        if (preset) {
-            answers = applyPresetAnswers(answers, preset);
-        }
+        let answers = preset ? applyPresetAnswers(source, preset) : source;
         if (input.wizardMode) {
             answers = applyWizardModeDefaults(answers, input.wizardMode);
         }
@@ -684,6 +691,7 @@ export class Or3CloudWizardApi implements WizardApi {
                 : {}),
         };
         answers = ensurePresetLocalSecrets(completeAnswers(answers));
+        dropMismatchedServiceKey(source, answers);
 
         const session: WizardSession = {
             id: randomUUID(),
@@ -1074,7 +1082,7 @@ export class Or3CloudWizardApi implements WizardApi {
         await saveStoredPreset({
             name,
             createdAt: nowIso(),
-            answers: sanitizeAnswersForSession(answers, false),
+            answers: portablePresetAnswers(answers),
         });
     }
 
